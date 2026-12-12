@@ -192,11 +192,12 @@ MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
 SUBJECTIVE_CHECKS = 10
 
 FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
-    "lenient": frozenset({Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT}),
-    "strict": frozenset({Status.OPEN, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "lenient": frozenset({Status.OPEN, Status.QUARANTINED, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "strict": frozenset({Status.OPEN, Status.QUARANTINED, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
     "verified_strict": frozenset(
         {
             Status.OPEN,
+            Status.QUARANTINED,
             Status.WONTFIX,
             Status.AUTO_RESOLVED,
             Status.FIXED,

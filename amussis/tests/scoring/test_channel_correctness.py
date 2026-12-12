@@ -520,3 +520,23 @@ def test_loc_weighted_charge_ignores_confidence_by_design():
     )["lenient"] == detector_stats_by_mode(
         "test_coverage", {"a": low}, 100
     )["lenient"] == (0.9, 1, 10.0)
+
+
+def test_quarantined_counts_against_score_in_every_mode():
+    """A quarantined finding is unresolved work, not a resolution.
+
+    Review-import quarantine means "the reviewer went silent, deletion is
+    suspected but unconfirmed" — nothing was fixed, verified, or attested.
+    Score-free quarantine would let reviewer omission launder open debt out
+    of the strict score, so it is charged in every mode exactly like open.
+    """
+    from amussis.base.enums import Status
+    from amussis.engine._scoring.policy.core import (
+        FAILURE_STATUSES_BY_MODE,
+        is_failure,
+    )
+
+    issue = {"status": Status.QUARANTINED}
+    for mode in ("lenient", "strict", "verified_strict"):
+        assert Status.QUARANTINED in FAILURE_STATUSES_BY_MODE[mode]
+        assert is_failure(issue, mode) is True

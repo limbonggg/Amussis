@@ -216,6 +216,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   unaffected.
 
 ### Fixed
+- Quarantined review findings now count against the score in every mode (they were silently score-free, letting reviewer omission launder open debt out of the strict score).
 
 - Score-channel correctness (S1–S9 audit findings + coverage-scaled pool): verified-only debt now gets
   a synthesized denominator (an unverified `fixed`/`false_positive` with no
