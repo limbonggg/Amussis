@@ -270,9 +270,14 @@ def _reconcile_plan_post_scan_locked(
 
     phase_before = current_lifecycle_phase(plan)
 
-    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan else 0
+    # The measurement lane never resets the cycle: ``force_rescan`` effects
+    # are lifecycle semantics, and a contradictory caller (both flags) is
+    # refused at the CLI/runtime boundary — guard here as well so no path
+    # into this function can reset a cycle through a measurement.
+    force_rescan_effective = force_rescan and not measure_only
+    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan_effective else 0
     dirty = rescan_reset_count > 0
-    if force_rescan and phase_before == "plan":
+    if force_rescan_effective and phase_before == "plan":
         old_postflight_scan_count = None
         refresh_state = plan.get("refresh_state")
         if isinstance(refresh_state, dict):

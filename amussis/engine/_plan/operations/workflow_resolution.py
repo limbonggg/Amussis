@@ -239,24 +239,20 @@ def lifecycle_scan_count(state: Mapping[str, object]) -> int:
 def scan_gate_status(
     plan: PlanModel,
     current_scan_count: int,
-    *,
-    measure_only_scans: int = 0,
 ) -> tuple[bool, int, int] | None:
     """Return ``(scan_ran, start_count, current_count)`` or None without a cycle.
 
-    ``measure_only_scans`` counts measurement-only scans recorded since
-    the cycle baseline; they advance the raw counter but are not the
-    cycle's post-plan scan, so they fold back out of both sides of the
-    comparison. The returned counts are the folded (lifecycle) counts.
+    One dialect only: callers pass the folded lifecycle count
+    (``lifecycle_scan_count(state)``) — measurement scans are folded out
+    there, never here, so there is no second parameter to double-subtract
+    through. Only the current side folds (see ``lifecycle_scan_count``):
+    a baseline recorded raw already includes any measurements before it.
     """
     scan_count_at_start = plan.get("scan_count_at_plan_start")
     if scan_count_at_start is None:
         return None
     start = int(scan_count_at_start)
-    # Only the current side folds (see ``lifecycle_scan_count``): folding
-    # both sides by the same count cancels and a measures-only cycle
-    # would still read as ``scan_ran``.
-    lifecycle_current = max(0, int(current_scan_count) - max(0, int(measure_only_scans or 0)))
+    lifecycle_current = max(0, int(current_scan_count))
     lifecycle_start = start if start > 0 else 0
     if lifecycle_start > lifecycle_current:
         lifecycle_start = lifecycle_current

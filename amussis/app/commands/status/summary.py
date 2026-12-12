@@ -109,6 +109,14 @@ def _measurement_freshness_line(state: dict) -> str | None:
 
 def print_scan_metrics(state: dict) -> None:
     """Print aggregate codebase metrics from the last scan."""
+    # The measurement-freshness note explains exactly the odd states the
+    # metrics-availability early returns produce (mechanical truth fresh,
+    # lifecycle stale) — it depends only on scan metadata, so it must be
+    # printed before any metrics-dependent branch can swallow it.
+    freshness = _measurement_freshness_line(state)
+    if freshness:
+        print(colorize(freshness, "yellow"))
+
     if not scan_metrics_available(state):
         if scan_source(state) == "plan_reconstruction":
             reconstructed = scan_reconstructed_issue_count(state)
@@ -127,10 +135,6 @@ def print_scan_metrics(state: dict) -> None:
             )
         )
         return
-
-    freshness = _measurement_freshness_line(state)
-    if freshness:
-        print(colorize(freshness, "yellow"))
 
     metrics = coerce_mapping(state.get("codebase_metrics"))
     total_files = _codebase_metric_total(metrics, "total_files")

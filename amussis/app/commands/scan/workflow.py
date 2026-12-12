@@ -183,6 +183,11 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         raise ScanStateContractError(
             f"scan --path must point to an existing directory: {path}"
         )
+    # Belt-and-brace for library callers: the CLI refuses contradictory
+    # measurement combinations in ``cmd_scan``; a runtime built directly
+    # must refuse them too, otherwise ``force_rescan`` would reach the
+    # post-scan cycle reset the measurement lane exists to prevent.
+    refuse_measure_only_conflicts(args)
     refuse_target_outside_state_root(args, path, command="scan")
     runtime = command_runtime(args)
     state_file = runtime.state_path
