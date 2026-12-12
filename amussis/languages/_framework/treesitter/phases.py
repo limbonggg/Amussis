@@ -191,8 +191,7 @@ def make_ast_smells_phase(
 
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         from amussis.languages._framework.treesitter.analysis.smells import (
-            detect_empty_catches,
-            detect_unreachable_code,
+            detect_smells_single_pass,
         )
 
         groups = _group_files_by_spec(_phase_file_list(path, lang), spec, spec_for_file)
@@ -203,9 +202,8 @@ def make_ast_smells_phase(
         scanned = 0
         for file_spec, files in groups:
             try:
-                group_catches, catches_checked = detect_empty_catches(files, file_spec)
-                group_unreachable, unreachable_checked = detect_unreachable_code(
-                    files, file_spec
+                group_catches, group_unreachable, group_checked = (
+                    detect_smells_single_pass(files, file_spec)
                 )
             except GrammarUnavailable as error:
                 _record_grammar_skip(
@@ -218,7 +216,7 @@ def make_ast_smells_phase(
                 continue
             catch_entries.extend(group_catches)
             unreachable_entries.extend(group_unreachable)
-            scanned += min(catches_checked, unreachable_checked)
+            scanned += group_checked
 
         catches = normalize_smell_matches(
             catch_entries,
