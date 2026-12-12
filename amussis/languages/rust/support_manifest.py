@@ -94,6 +94,32 @@ def is_publishable_package(manifest_dir: Path) -> bool:
     return True
 
 
+def package_has_version(manifest_dir: Path) -> bool:
+    """True when the package declares a version (directly or via workspace).
+
+    Used with :func:`is_publishable_package` to gate publishable-API-shape
+    advice to versioned packages: an unversioned publishable crate has no
+    released surface to harden, so flagging it is churn, not signal.
+    """
+    data = _read_manifest_data(manifest_dir)
+    package = data.get("package")
+    if not isinstance(package, dict):
+        return False
+    version = package.get("version")
+    if isinstance(version, str) and version.strip():
+        return True
+    if isinstance(version, dict) and version.get("workspace") is True:
+        workspace_data = _read_manifest_data(find_workspace_root(manifest_dir))
+        workspace = workspace_data.get("workspace")
+        workspace_package = (
+            workspace.get("package") if isinstance(workspace, dict) else None
+        )
+        if isinstance(workspace_package, dict):
+            ws_version = workspace_package.get("version")
+            return isinstance(ws_version, str) and bool(ws_version.strip())
+    return False
+
+
 def _read_manifest_data(manifest_dir: Path) -> dict[str, Any]:
     """Parse a Cargo manifest into a dictionary."""
     data = _load_toml_dict(manifest_dir / "Cargo.toml")

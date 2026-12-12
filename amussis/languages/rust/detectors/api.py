@@ -6,13 +6,14 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
+from amussis.languages.rust._source_cache import masked_views_of, read_rust_stripped_lines, read_rust_text
 from amussis.languages.rust.support import (
     describe_rust_file,
     find_rust_files,
     has_public_api_markers,
     is_publishable_package,
     mask_rust_string_literals_preserve_lines,
-    read_text_or_none,
+    package_has_version,
     strip_rust_comments,
 )
 
@@ -34,7 +35,7 @@ def detect_import_hygiene(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
 
@@ -66,7 +67,7 @@ def detect_public_api_conventions(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
@@ -117,7 +118,7 @@ def detect_error_boundaries(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
@@ -144,7 +145,10 @@ def detect_error_boundaries(path: Path) -> tuple[list[dict], int]:
                         line=block.line,
                         name=f"panic_path::{block.name}",
                         summary=(
-                            f"Public function `{block.name}` contains `unwrap`/`expect`/panic-style control flow on a public path"
+                            f"Public function `{block.name}` contains panic-style control flow "
+                            "(`panic!`/`todo!`/`unimplemented!`, lock-poisoning "
+                            "`lock/read/write().unwrap()`, or plain `.unwrap()`/`.expect()` "
+                            "on a public path)"
                         ),
                         tier=2,
                         confidence="medium",
@@ -154,18 +158,30 @@ def detect_error_boundaries(path: Path) -> tuple[list[dict], int]:
 
 
 def detect_future_proofing(path: Path) -> tuple[list[dict], int]:
-    """Flag brittle public structs/enums that may want `#[non_exhaustive]`."""
+    """Flag brittle public structs/enums that may want `#[non_exhaustive]`.
+
+    Gated to publishable AND versioned packages: only a released public
+    surface has a compatibility promise worth hardening early, and the
+    gate — not an entry tier label — is what suppresses the 100+ finding
+    backlog on unversioned/private workspaces. Entries carry tier 4 as
+    a display/priority label; scoring policy still derives from the
+    catalog (tier 3), so this detector is NOT zero-weight by label
+    alone. True zero-weight needs a scoring-exclusion decision outside
+    this packet's ownership.
+    """
     entries: list[dict] = []
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
         if not _is_library_api_file(context):
             continue
         if not is_publishable_package(context.manifest_dir):
+            continue
+        if not package_has_version(context.manifest_dir):
             continue
 
         for block in _iter_public_types(content):
@@ -184,7 +200,7 @@ def detect_future_proofing(path: Path) -> tuple[list[dict], int]:
                             summary=(
                                 f"Public struct `{block.name}` exposes {public_fields} public fields without `#[non_exhaustive]`; this hardens its API shape early"
                             ),
-                            tier=3,
+                            tier=4,
                             confidence="medium",
                         )
                     )
@@ -199,7 +215,7 @@ def detect_future_proofing(path: Path) -> tuple[list[dict], int]:
                             summary=(
                                 f"Public enum `{block.name}` has {variant_count} variants without `#[non_exhaustive]`; adding variants later may become a breaking change"
                             ),
-                            tier=3,
+                            tier=4,
                             confidence="low",
                         )
                     )
@@ -214,7 +230,7 @@ def detect_thread_safety_contracts(path: Path) -> tuple[list[dict], int]:
         corpus_parts: list[str] = []
         for filepath in files:
             absolute = Path(resolve_path(filepath))
-            content = read_text_or_none(absolute)
+            content = read_rust_text(absolute)
             if content is None:
                 continue
             if _is_test_content(absolute, content):
@@ -222,7 +238,7 @@ def detect_thread_safety_contracts(path: Path) -> tuple[list[dict], int]:
         corpus = "\n".join(corpus_parts)
         for filepath in files:
             absolute = Path(resolve_path(filepath))
-            content = read_text_or_none(absolute)
+            content = read_rust_text(absolute)
             if content is None:
                 continue
             context = describe_rust_file(absolute)
@@ -261,7 +277,7 @@ def replace_same_crate_imports(filepath: str) -> tuple[str, int]:
     string literals, are never touched.
     """
     absolute = Path(resolve_path(filepath))
-    content = read_text_or_none(absolute)
+    content = read_rust_text(absolute)
     if content is None:
         return "", 0
 
@@ -288,8 +304,7 @@ def _confirmed_same_crate_imports(
     one-to-one onto the original content because both masking passes
     preserve length.
     """
-    stripped = strip_rust_comments(content, preserve_lines=True)
-    masked = mask_rust_string_literals_preserve_lines(stripped)
+    stripped, masked = masked_views_of(content)
     confirmed: list[tuple[int, int, str]] = []
     for match in _USE_STATEMENT_RE.finditer(masked):
         stmt_start, stmt_end = match.span(1)
@@ -367,8 +382,16 @@ def _is_library_api_file(context) -> bool:
 
 
 def _is_test_content(filepath: Path, content: str) -> bool:
-    normalized = rel(filepath)
-    return normalized.startswith("tests/") or "#[cfg(test)]" in content or "#[test]" in content
+    normalized = rel(filepath).replace("\\", "/")
+    parts = normalized.split("/")
+    # Workspace-relative-naive check missed member crates (`crates/x/tests/`).
+    # Any `tests/` path segment, or test markers on masked text, qualifies.
+    if "tests" in parts:
+        return True
+    masked = masked_views_of(content)[1]
+    return bool(
+        re.search(r"#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|(?:[\w:]+::)?test\b)", masked)
+    )
 
 
 def _starts_with_same_crate_import(statement: str, crate_name: str) -> bool:
@@ -399,13 +422,46 @@ def _has_public_panic_path(body: str) -> bool:
     stripped = strip_rust_comments(body)
     if re.search(r"\b(?:panic|todo|unimplemented)!\s*\(", stripped):
         return True
-    return bool(re.search(r"\.\s*(?:lock|read|write)\s*\(\)\s*\.\s*(?:unwrap|expect)\s*\(", stripped))
+    # Lock poisoning unwraps are the named shape this rule historically
+    # measured; plain `.unwrap()`/`.expect()` on parse/results is the common
+    # real hazard. Both are panic-style control flow on a public path, and
+    # the summary text now says so (previously it claimed unwrap/expect
+    # coverage the regex did not implement).
+    if re.search(r"\.\s*(?:lock|read|write)\s*\(\)\s*\.\s*(?:unwrap|expect)\s*\(", stripped):
+        return True
+    # Exclude infallible formatting writes (`write!(...).unwrap()` on a
+    # String buffer) which the pinned test requires to stay silent: a
+    # `write!` macro result immediately unwrapped is not a parse hazard.
+    if re.search(r"\bwrite!\s*\([^)]*\)\s*\.\s*(?:unwrap|expect)\s*\(", stripped):
+        stripped = re.sub(
+            r"\bwrite!\s*\([^)]*\)\s*\.\s*(?:unwrap|expect)\s*\([^)]*\)", "write!()", stripped
+        )
+    return bool(re.search(r"\.\s*(?:unwrap|expect)\s*\(", stripped))
+
+
+_REPR_C_RE = re.compile(r"#\s*\[\s*repr\s*\(([^)]*)\)")
+
+
+def _attrs_have_repr_c(attrs: str) -> bool:
+    """True when any #[repr(...)] attribute lists the C token.
+
+    Handles `#[repr(C, packed)]` and spaced `#[repr( C )]` — substring
+    `repr(c)` missed both, minting FFI false positives.
+    """
+    lowered = attrs.lower()
+    for match in _REPR_C_RE.finditer(lowered):
+        tokens = [t.strip() for t in match.group(1).split(",")]
+        if "c" in tokens:
+            return True
+    return False
 
 
 def _should_skip_future_proofing(content: str, block: PublicTypeBlock) -> bool:
     preamble = block.preamble.lower()
     attrs = block.attrs.lower()
-    if any(token in attrs for token in ("repr(c)", "non_exhaustive", "pyclass", "doc(hidden)")):
+    if _attrs_have_repr_c(attrs) or any(
+        token in attrs for token in ("non_exhaustive", "pyclass", "doc(hidden)")
+    ):
         return True
     if any(token in preamble for token in ("unstable", "internal", "not part of the stable api")):
         return True
@@ -420,7 +476,7 @@ def _should_skip_future_proofing(content: str, block: PublicTypeBlock) -> bool:
 
 def _looks_like_ffi_surface(block: PublicTypeBlock) -> bool:
     attrs = block.attrs.lower()
-    return "repr(c)" in attrs or "no_mangle" in attrs
+    return _attrs_have_repr_c(attrs) or "no_mangle" in attrs
 
 
 def _has_manual_thread_contract(content: str, type_name: str) -> bool:

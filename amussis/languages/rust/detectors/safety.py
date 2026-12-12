@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
-from amussis.languages.rust.support import describe_rust_file, find_rust_files, read_text_or_none, strip_rust_comments
+from amussis.languages.rust._source_cache import read_rust_stripped_lines, read_rust_text
+from amussis.languages.rust.support import describe_rust_file, find_rust_files, strip_rust_comments
 
 from ._shared import (
     _entry,
@@ -22,12 +23,22 @@ from ._shared import (
 
 
 def detect_async_locking(path: Path) -> tuple[list[dict], int]:
-    """Flag high-signal async locking hazards in runtime Rust code."""
+    """Flag high-signal async locking hazards in runtime Rust code.
+
+    Guard-acquisition shapes (§10.5): the std/async guard rules recognize
+    the `let guard = ….lock()…;` / `.await;` shapes only. Guards acquired
+    via `match`/`if let` arms escape detection (known FN, accepted — the
+    alternative is flagging every lock expression). The `blocking_lock`
+    rule fires on any `.lock()` in an async fn in a file that merely
+    imports std sync locks somewhere; a file with a legacy import plus one
+    short-lived lock gets a tier-3 finding (accepted noise, noted in the
+    convoy review).
+    """
     entries: list[dict] = []
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
@@ -93,7 +104,7 @@ def detect_drop_safety(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
@@ -137,14 +148,14 @@ def detect_unsafe_api_usage(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
         if not _is_runtime_source_file(context):
             continue
 
-        stripped = strip_rust_comments(content, preserve_lines=True)
+        stripped = read_rust_stripped_lines(absolute) or content
         for detector_name, pattern, summary, tier, confidence in _UNSAFE_API_PATTERNS:
             for match in pattern.finditer(stripped):
                 if _should_skip_unsafe_api_match(detector_name, content, match.start()):

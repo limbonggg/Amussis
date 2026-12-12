@@ -8,7 +8,11 @@ from typing import Any
 
 from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.languages.rust import tools as rust_tools
-from amussis.languages.rust.support import describe_rust_file, find_rust_files
+from amussis.languages.rust._source_cache import masked_views_of
+from amussis.languages.rust.support import (
+    describe_rust_file,
+    find_rust_files,
+)
 
 _PUB_FN_RE = re.compile(
     r'(?m)^\s*pub\s+(?:(?:async|const|unsafe)\s+)*(?:extern\s+"[^"]+"\s+)?fn\s+([A-Za-z_]\w*)\b'
@@ -83,16 +87,117 @@ def _is_runtime_source_file(context) -> bool:
     return bool(parts) and parts[0] == "src"
 
 
+def _masked_for_block_scan(content: str) -> str:
+    """Comment/string-masked text with identical length and line layout.
+
+    Block readers match declarations on this view so `pub fn` text inside a
+    raw string or comment cannot mint a detector block. Offsets map 1:1 onto
+    the original content, so bodies/signatures are sliced from the original.
+    """
+    return masked_views_of(content)[1]
+
+
+_ATTR_TOKEN_RE = re.compile(r"#\[")
+
+
+def _preceding_attributes_delimiter_aware(masked: str, start: int) -> str:
+    """Collect `#[...]` attributes immediately preceding ``start``.
+
+    Walks backwards over balanced brackets so multi-line attributes
+    (`#[cfg(\\n feature = "x"\\n)]`) are collected whole instead of the
+    line-based walker terminating on a continuation line that does not
+    start with `#[`. Doc comments and blank-line separation follow the
+    same adjacency rule as :func:`_preceding_metadata`.
+    """
+    collected: list[str] = []
+    cursor = start
+    while cursor > 0:
+        # Skip trailing whitespace/newlines back to the previous token end.
+        probe = cursor - 1
+        while probe >= 0 and masked[probe] in " \t\r\n":
+            probe -= 1
+        if probe < 0:
+            break
+        if masked[probe] == "]":
+            depth = 0
+            idx = probe
+            opening = -1
+            while idx >= 0:
+                char = masked[idx]
+                if char == "]":
+                    depth += 1
+                elif char == "[":
+                    depth -= 1
+                    if depth == 0:
+                        opening = idx
+                        break
+                idx -= 1
+            if opening == -1 or opening == 0 or masked[opening - 1] != "#":
+                break
+            collected.append(masked[opening - 1 : probe + 1])
+            cursor = opening - 1
+            continue
+        # Doc-comment line directly above: collect it and keep walking so an
+        # attribute above the doc block is still seen (metadata adjacency).
+        line_start = masked.rfind("\n", 0, probe + 1) + 1
+        line = masked[line_start : probe + 1].strip()
+        if line.startswith("///") or line.startswith("//!"):
+            # masked text blanks doc comments away; real docs live in the
+            # original, handled by _preceding_metadata callers for preamble.
+            break
+        break
+    return "\n".join(reversed(collected))
+
+
+def _attr_text_for(content: str, masked: str, start: int) -> str:
+    """Attribute block preceding ``start`` from the ORIGINAL text.
+
+    Uses the masked view only to locate balanced `#[...]` spans (so braces
+    inside strings/comments cannot unbalance the walk); the returned text is
+    sliced from the original so `#[path = "..."]`-style values survive.
+    """
+    spans: list[tuple[int, int]] = []
+    cursor = start
+    while cursor > 0:
+        probe = cursor - 1
+        while probe >= 0 and masked[probe] in " \t\r\n":
+            probe -= 1
+        if probe < 0 or masked[probe] != "]":
+            break
+        depth = 0
+        idx = probe
+        opening = -1
+        while idx >= 0:
+            char = masked[idx]
+            if char == "]":
+                depth += 1
+            elif char == "[":
+                depth -= 1
+                if depth == 0:
+                    opening = idx
+                    break
+            idx -= 1
+        if opening == -1 or opening == 0 or masked[opening - 1] != "#":
+            break
+        spans.append((opening - 1, probe + 1))
+        cursor = opening - 1
+    return "\n".join(content[s : e] for s, e in reversed(spans))
+
+
 def _iter_public_functions(content: str) -> list[PublicFnBlock]:
+    masked = _masked_for_block_scan(content)
     blocks: list[PublicFnBlock] = []
-    for match in _PUB_FN_RE.finditer(content):
+    for match in _PUB_FN_RE.finditer(masked):
         body_start = _find_block_start(content, match.end())
         if body_start is None:
             continue
         body_end = _find_matching_brace(content, body_start)
         if body_end is None:
             continue
-        attrs = _preceding_metadata(content, match.start())
+        pub_offset = masked.index("pub", match.start(), match.end())
+        attr_text = _attr_text_for(content, masked, pub_offset)
+        metadata_text = _preceding_metadata(content, pub_offset)
+        attrs = f"{metadata_text}\n{attr_text}".strip() if attr_text else metadata_text
         signature = content[match.start() : body_start].strip()
         body = content[body_start : body_end + 1]
         blocks.append(
@@ -109,8 +214,9 @@ def _iter_public_functions(content: str) -> list[PublicFnBlock]:
 
 
 def _iter_async_functions(content: str) -> list[FunctionBlock]:
+    masked = _masked_for_block_scan(content)
     blocks: list[FunctionBlock] = []
-    for match in _ASYNC_FN_RE.finditer(content):
+    for match in _ASYNC_FN_RE.finditer(masked):
         body_start = _find_block_start(content, match.end())
         if body_start is None:
             continue
@@ -121,7 +227,7 @@ def _iter_async_functions(content: str) -> list[FunctionBlock]:
             FunctionBlock(
                 name=match.group(1),
                 line=_line_number(content, match.start()),
-                attrs=_preceding_metadata(content, match.start()),
+                attrs=_preceding_metadata(content, masked.index("pub", match.start(), match.end()) if "pub" in masked[match.start() : match.end()] else match.start()),
                 signature=content[match.start() : body_start].strip(),
                 body=content[body_start : body_end + 1],
             )
@@ -130,21 +236,31 @@ def _iter_async_functions(content: str) -> list[FunctionBlock]:
 
 
 def _iter_public_types(content: str) -> list[PublicTypeBlock]:
+    masked = _masked_for_block_scan(content)
+    # Preamble (doc comments + attrs) lives in the ORIGINAL text, but the
+    # doc-comment lines are blanked in `masked`; _preceding_metadata reads
+    # the original so `///` detection for documented enums still works.
     blocks: list[PublicTypeBlock] = []
-    for match in _PUBLIC_TYPE_RE.finditer(content):
+    for match in _PUBLIC_TYPE_RE.finditer(masked):
         body_start = _find_block_start(content, match.end())
         if body_start is None:
             continue
         body_end = _find_matching_brace(content, body_start)
         if body_end is None:
             continue
-        preamble = _preceding_metadata(content, match.start())
+        # `(?m)^\s*pub` anchors match.start() at the whitespace run start
+        # (which may swallow a preceding doc-comment line's newlines in the
+        # masked view where the comment is blanked to spaces). Anchor the
+        # metadata walk at the `pub` keyword itself.
+        pub_offset = masked.index("pub", match.start(), match.end())
+        preamble = _preceding_metadata(content, pub_offset)
         blocks.append(
             PublicTypeBlock(
                 kind=match.group(1),
                 name=match.group(2),
                 line=_line_number(content, match.start()),
-                attrs=_preceding_attributes(content, match.start()),
+                attrs=_attr_text_for(content, masked, pub_offset)
+                or _preceding_attributes(content, pub_offset),
                 preamble=preamble,
                 body=content[body_start + 1 : body_end],
             )

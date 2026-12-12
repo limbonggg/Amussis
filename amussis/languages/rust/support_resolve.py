@@ -38,7 +38,16 @@ def resolve_mod_declaration(
     )
     candidates: list[Path] = []
     if declared_path:
-        candidates.append(source.parent / declared_path)
+        # An explicit #[path] names the exact file the compiler reads. When
+        # it is absent from the production set (generated/excluded), return
+        # None rather than crediting a conventional sibling — a different
+        # file than the compiler would compile.
+        matched = _candidate_matches(
+            source.parent / declared_path,
+            production_files,
+            production_index=production_index,
+        )
+        return matched
     candidates.extend((base_dir / f"{module_name}.rs", base_dir / module_name / "mod.rs"))
     for candidate in candidates:
         matched = _candidate_matches(
@@ -75,18 +84,28 @@ def resolve_use_spec(
     *,
     allow_crate_root_fallback: bool = True,
     production_index: RustProductionFileIndex | None = None,
+    context=None,
+    dependency_aliases: dict[str, Path] | None = None,
 ) -> str | None:
-    """Resolve a Rust `use` spec to a local module file when possible."""
+    """Resolve a Rust `use` spec to a local module file when possible.
+
+    ``context``/``dependency_aliases`` let dep-graph building compute each
+    file's context + alias index once and pass it in, instead of rebuilding
+    the sorted alias-key tuple (with a `Path.resolve()` per package) on
+    every spec (PERF-P0-1).
+    """
     cleaned = _normalize_use_spec(spec)
     if not cleaned:
         return None
 
     package_index = package_index or build_workspace_package_index()
-    context = describe_rust_file(source_file)
-    dependency_aliases = build_local_dependency_alias_index(
-        context.manifest_dir,
-        package_index,
-    )
+    if context is None:
+        context = describe_rust_file(source_file)
+    if dependency_aliases is None:
+        dependency_aliases = build_local_dependency_alias_index(
+            context.manifest_dir,
+            package_index,
+        )
     segments = [segment for segment in cleaned.split("::") if segment]
     if not segments:
         return None

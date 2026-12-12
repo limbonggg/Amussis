@@ -57,6 +57,7 @@ class RustConfig(LangConfig):
         from amussis.languages.rust.extractors import (
             RUST_FILE_EXCLUSIONS,
             extract_functions,
+            extract_signature_functions,
             find_rust_files,
         )
         from amussis.languages.rust.phases import (
@@ -152,6 +153,7 @@ class RustConfig(LangConfig):
             migration_pattern_pairs=MIGRATION_PATTERN_PAIRS,
             migration_mixed_extensions=MIGRATION_MIXED_EXTENSIONS,
             extract_functions=extract_functions,
+            extract_signature_functions=extract_signature_functions,
             zone_rules=RUST_ZONE_RULES,
         )
 

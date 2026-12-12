@@ -197,6 +197,37 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Rust coverage honesty: owner-promotion no longer credits every plain `mod`
+  sibling a crate root declares because one sibling was tested (`#[path]`
+  siblings keep the motivating bin promotion); `#[tokio::test]` /
+  `#[async_std::test]` / `#[rstest]` / `#[test_case(...)]` now count as test
+  functions; inline-test and entrypoint checks run on comment/string-masked
+  text so commented-out tests, trait `fn main` declarations, and string
+  mentions cannot credit a file; coverage `use` resolution no longer falls
+  back to the crate root for unknown own-crate paths; an explicit `#[path]`
+  that misses the production set no longer credits a conventional sibling.
+- Rust extractor/policy parsing: lifetime apostrophes (`&'static str`) no
+  longer swallow braces into the next function (shared lifetime-aware char
+  helper); parameter splitting is depth-aware (tuple/fn-pointer types);
+  block readers match on masked text so `pub fn` inside strings/comments
+  cannot mint detector blocks; multi-line attributes are collected with a
+  delimiter-aware walker; `#[repr(C, packed)]` / `#[repr( C )]` are
+  recognized as FFI surfaces.
+- Rust policy detectors: `rust_future_proofing` is gated to publishable
+  AND versioned packages (was flagging 100+ findings/workspace on
+  unversioned/private crates); entries carry a tier-4 label only —
+  scoring policy still derives from the catalog, so no zero-weight
+  claim is made; `rust_error_boundary`
+  panic-path covers plain `.unwrap()`/`.expect()` as its summary claimed
+  (infallible `write!().unwrap()` stays silent); `rust_thread_safety`
+  credits member-crate `crates/x/tests/` corpora; `rust_feature_hygiene`
+  ignores feature refs inside strings/raw strings and credits workspace
+  optional deps, dev-dependencies, and target-specific optional deps.
+- Rust performance: detectors route through a scan-scoped (raw, stripped,
+  masked) text cache with stat-fingerprint revalidation; the dependency
+  graph strips/masks once per file and hoists per-file context + alias
+  index out of per-spec resolution.
+
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe
