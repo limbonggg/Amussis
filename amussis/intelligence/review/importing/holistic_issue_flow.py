@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from amussis.engine.contracts.issues import make_issue, utc_now
-import amussis.engine._state.filtering as _state_filtering
 from amussis.engine.state_api import Issue, StateModel
+from amussis.engine.state_api import merge_group_adjacency, merge_group_representative
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (
     ReviewIssuePayload,
@@ -312,7 +312,7 @@ def _restore_reported_merged_duplicates(
     }
     # The snapshot only advances status on reopens, so one adjacency
     # serves the whole pass.
-    adjacency = _state_filtering.merge_group_adjacency(
+    adjacency = merge_group_adjacency(
         representative_state, legacy_primary_by_duplicate.get
     )
 
@@ -325,7 +325,7 @@ def _restore_reported_merged_duplicates(
         attestation = duplicate.get("resolution_attestation")
         if not isinstance(attestation, dict) or attestation.get("kind") != "issue_merge":
             continue
-        if _state_filtering.merge_group_representative(
+        if merge_group_representative(
             duplicate_id,
             representative_state,
             legacy_primary_of=legacy_primary_by_duplicate.get,

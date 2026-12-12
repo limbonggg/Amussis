@@ -25,6 +25,13 @@ from amussis.languages._framework.base.types import (
     ScanCoverageRecord,
 )
 from amussis.languages._framework.base.types_shared import PHASE_FAILURE_REASON
+from amussis.languages._framework.base.signal_patterns import (
+    AUTH_GUARD_TOKEN_RE,
+    AUTH_LOOKUP_TOKEN_RE,
+    DEPRECATION_MARKER_RE,
+    MIGRATION_TODO_RE,
+    SERVICE_ROLE_TOKEN_RE,
+)
 from amussis.languages._framework.runtime_support.runtime import (
     LangRun,
     LangRunOverrides,
@@ -265,7 +272,10 @@ def drop_excluded_entries(
 
 
 __all__ = [
+    "AUTH_GUARD_TOKEN_RE",
+    "AUTH_LOOKUP_TOKEN_RE",
     "BoundaryRule",
+    "DEPRECATION_MARKER_RE",
     "DetectorCoverageRecord",
     "LangConfig",
     "LangRun",
@@ -276,7 +286,9 @@ __all__ = [
     "FixResult",
     "LangRuntimeContract",
     "LangSecurityResult",
+    "MIGRATION_TODO_RE",
     "PHASE_FAILURE_REASON",
+    "SERVICE_ROLE_TOKEN_RE",
     "ScanCoverageRecord",
     "auto_detect_lang",
     "available_langs",

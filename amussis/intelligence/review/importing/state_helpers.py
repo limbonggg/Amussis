@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from amussis.engine._state.schema import StateModel
+from amussis.engine.state_api import StateModel
 
 
 def ensure_review_file_cache(state: StateModel) -> dict[str, Any]:

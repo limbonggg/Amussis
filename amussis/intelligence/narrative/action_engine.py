@@ -7,9 +7,8 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.pluralize import pluralize
-from amussis.engine._scoring.detection import merge_potentials
-from amussis.engine._scoring.results.core import compute_score_impact
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
+from amussis.engine.state_api import compute_score_impact, merge_potentials
 from amussis.intelligence.narrative._constants import DETECTOR_TOOLS
 from amussis.intelligence.narrative.action_engine_routing import (
     _annotate_with_clusters,

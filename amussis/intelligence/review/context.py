@@ -13,7 +13,7 @@ from amussis.base.discovery.source import (
     is_file_cache_enabled,
     read_file_text,
 )
-from amussis.engine._state.schema import StateModel
+from amussis.engine.state_api import StateModel
 from amussis.intelligence.review._context.models import ReviewContext
 from amussis.intelligence.review._context.patterns import (
     CLASS_NAME_RE,

@@ -11,11 +11,11 @@ from amussis.base.coercions import (
     coerce_number,
     coerce_percent,
 )
-from amussis.engine._scoring.results.core import (
+from amussis.state_scoring import (
     channel_scoring_view,
     compute_score_impact,
 )
-from amussis.engine._scoring.results.health import compute_health_score
+from amussis.engine.state_api import compute_health_score
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
 from amussis.intelligence.narrative.types import (
     DebtAnalysis,

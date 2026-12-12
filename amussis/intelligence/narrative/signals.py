@@ -18,15 +18,15 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.pluralize import pluralize
 from amussis.base.rounding import display_score
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
-from amussis.engine._scoring.policy.core import detector_policy
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     SYNTHETIC_TASK_ORIGIN,
     is_assessment_request,
     is_review_defect_work_item,
     is_review_work_item,
     normalized_work_item_origin,
 )
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
+from amussis.engine.state_api import detector_policy
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
 from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
 from amussis.intelligence.narrative.action_models import ActionItem
@@ -40,8 +40,8 @@ from amussis.intelligence.narrative.types import (
     StrictTarget,
     VerificationStep,
 )
-from amussis.engine._state.filtering import path_scoped_issues
 from amussis.state_io import Issue, StateModel
+from amussis.engine.state_api import path_scoped_issues
 from amussis.state_scoring import score_snapshot
 
 _RISK_SEVERITY_ORDER = {

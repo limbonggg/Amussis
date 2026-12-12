@@ -45,7 +45,7 @@ from amussis.intelligence.review.importing.payload import (
     normalize_legacy_findings_alias,
     normalize_scores_alias,
 )
-from amussis.engine._state.resolution import coerce_assessment_score
+from amussis.engine.state_api import coerce_assessment_score
 
 from .policy import (
     ASSESSMENT_POLICY_KEY,

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.state_api import StateModel, work_items_of
 from amussis.intelligence.review._context.models import ReviewContext
 
 if TYPE_CHECKING:
