@@ -131,7 +131,7 @@ def test_flags_validation_and_assessment_state_helpers() -> None:
         assessment_keys={"naming_quality"},
     )
     assert marked == 1
-    assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 5
+    assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 6  # scan_count + 2 (RV-P0-4)
 
     cleared = flags_mod.clear_provisional_override_flags(
         state,

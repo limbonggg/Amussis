@@ -79,6 +79,15 @@ def _read_packet_bytes(path: Path) -> bytes | None:
 
 
 def _resolve_packet_path(raw_path: object) -> Path | None:
+    """Resolve a caller-supplied packet path inside the retained dir.
+
+    RV-P2-2: packet identity is the SHA-256 content address everywhere.
+    A supplied path is accepted only as a *hint* confined to
+    ``review_packet_dir`` (or the legacy unstamped path); the bytes are
+    then matched by content (see ``_assessment_provenance_status``), so
+    two identity systems can no longer disagree about which packet a
+    submission used.
+    """
     if not isinstance(raw_path, str):
         return None
     text = raw_path.strip()
@@ -92,6 +101,21 @@ def _resolve_packet_path(raw_path: object) -> Path | None:
     if resolved.is_relative_to(review_packet_dir().resolve()):
         return resolved
     return None
+
+
+def _read_sha_matched_packet_bytes(supplied_sha: str) -> bytes | None:
+    """Return retained blind-packet bytes whose SHA-256 is *supplied_sha*.
+
+    Content-addressed join (RV-P2-2): the stamped filename is only a
+    hint; identity is the bytes themselves. Delegates to the one shared
+    implementation (``coverage._read_sha256_matched_bytes``) so provenance
+    and coverage can never disagree on which packet a SHA names.
+    """
+    from amussis.intelligence.review.importing.coverage import (
+        _read_sha256_matched_bytes,
+    )
+
+    return _read_sha256_matched_bytes(review_packet_dir(), supplied_sha)
 
 
 def _assessment_provenance_status(
@@ -140,6 +164,7 @@ def _assessment_provenance_status(
         )
 
     raw_packet_path = provenance.get("packet_path")
+    packet_path: Path | None = None
     if isinstance(raw_packet_path, str) and raw_packet_path.strip():
         packet_path = _resolve_packet_path(raw_packet_path)
         if packet_path is None:
@@ -148,14 +173,20 @@ def _assessment_provenance_status(
                 reason="blind packet path outside the review packet directory",
                 import_file=import_file,
             )
-    else:
-        packet_path = legacy_blind_packet_path()
 
-    packet_bytes = _read_packet_bytes(packet_path)
+    # RV-P2-2: identity is the SHA content address. Resolve bytes by
+    # content match against the retained packets (the coverage join's
+    # rule); a path hint, when given, must name those same bytes.
+    packet_bytes = _read_sha_matched_packet_bytes(str(packet_hash))
+    if packet_bytes is None and packet_path is not None:
+        packet_bytes = _read_packet_bytes(packet_path)
     if packet_bytes is None:
         return AssessmentProvenanceModel(
             trusted=False,
-            reason=f"blind packet not found or unreadable: {packet_path}",
+            reason=(
+                "blind packet not found or unreadable: no retained packet "
+                f"matches packet_sha256 {str(packet_hash)[:12]}..."
+            ),
             import_file=import_file,
         )
     observed_hash = hashlib.sha256(packet_bytes).hexdigest()
@@ -168,6 +199,9 @@ def _assessment_provenance_status(
             ),
             import_file=import_file,
         )
+    _matched_path = packet_path
+    if _matched_path is None:
+        _matched_path = legacy_blind_packet_path()
 
     packet_hmac = provenance.get("packet_hmac")
     if not _is_sha256_hex(packet_hmac):
@@ -198,7 +232,7 @@ def _assessment_provenance_status(
         trusted=True,
         reason="trusted blind subagent provenance",
         runner=runner,
-        packet_path=str(packet_path),
+        packet_path=str(_matched_path),
         packet_sha256=packet_hash,
         import_file=import_file,
     )
@@ -231,6 +265,82 @@ def validate_attested_external_attestation(attest: str | None) -> str | None:
     return None
 
 
+def _session_baseline_drift_errors(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    drift_state: object = None,
+    drift_packet: object = None,
+    drift_project_root: Path | None = None,
+) -> list[str]:
+    """Evaluate the payload-carried session baseline against current state.
+
+    RV-P2-2/D-G: ``coordinator.evaluate_session_baseline_drift`` was dead
+    code (zero callers) while attested imports accepted packets prepared
+    against an old HEAD. When the provenance carries a
+    ``session_baseline`` (captured at prepare) and the caller supplies
+    the current state/packet/root, drift in scan_count, state hash,
+    blind-packet content, or git HEAD/worktree refuses the attested
+    import. No baseline, or no drift context, means no check — the
+    pre-existing behaviour for payloads that never carried one.
+    """
+    if drift_state is None or drift_packet is None or drift_project_root is None:
+        return []
+    provenance = issues_data["provenance"]
+    baseline = provenance.get("session_baseline")
+    if not isinstance(baseline, dict) or not baseline:
+        return []
+    from amussis.intelligence.review.coordinator import (
+        evaluate_session_baseline_drift,
+    )
+
+    reasons = evaluate_session_baseline_drift(
+        expected=baseline,
+        state=drift_state,  # type: ignore[arg-type]
+        packet=drift_packet,  # type: ignore[arg-type]
+        project_root=drift_project_root,
+    )
+    if not reasons:
+        return []
+    return [
+        "session baseline drift detected; refusing attested import "
+        f"({'; '.join(reasons)}). Re-prepare the review packet against "
+        "the current codebase and re-run the review."
+    ]
+
+
+def _retrospective_contamination_errors(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    drift_packet: object = None,
+) -> list[str]:
+    """Refuse attested-external when the reviewed packet carried history.
+
+    D-G: retrospective history is prior verdicts. A blind attestation
+    ("without awareness ... unbiased") cannot hold for a packet that
+    carried it. The flag is derived from the retained packet's
+    ``prepared_packet_contract.retrospective`` (stamped by prepare into
+    the full packet the import door resolves server-side) — never from
+    a payload-self-declared boolean, which a contaminated submission
+    would simply omit. Falls back to presence of
+    ``historical_review_issues`` in the resolved packet.
+    """
+    contaminated = False
+    if isinstance(drift_packet, dict):
+        contract = drift_packet.get("prepared_packet_contract")
+        if isinstance(contract, dict) and contract.get("retrospective") is True:
+            contaminated = True
+        if drift_packet.get("historical_review_issues") is not None:
+            contaminated = True
+    if contaminated:
+        return [
+            "--attested-external refused: the reviewed packet carried "
+            "retrospective history, so the review was not blind. Re-prepare "
+            "with --no-retrospective for an attested-external import, or "
+            "use --operator-attested to vouch for it explicitly."
+        ]
+    return []
+
+
 def apply_assessment_import_policy(
     issues_data: NormalizedReviewImportPayload,
     *,
@@ -243,6 +353,9 @@ def apply_assessment_import_policy(
     trusted_assessment_label: str | None,
     operator_attested: bool = False,
     operator_attest: str | None = None,
+    drift_state: object = None,
+    drift_packet: object = None,
+    drift_project_root: Path | None = None,
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
     """Apply trust gating for assessment imports (issues import always allowed)."""
     assessments = issues_data["assessments"]
@@ -290,6 +403,19 @@ def apply_assessment_import_policy(
         return _attach_assessment_policy(issues_data, trusted_policy), []
 
     if attested_external:
+        drift_errors = _session_baseline_drift_errors(
+            issues_data,
+            drift_state=drift_state,
+            drift_packet=drift_packet,
+            drift_project_root=drift_project_root,
+        )
+        if drift_errors:
+            return None, drift_errors
+        contamination_errors = _retrospective_contamination_errors(
+            issues_data, drift_packet=drift_packet
+        )
+        if contamination_errors:
+            return None, contamination_errors
         return _apply_attested_external_policy(
             issues_data,
             policy=policy,

@@ -28,15 +28,18 @@ from amussis.intelligence.review.importing.resolution import (
     auto_resolve_review_issues,
 )
 
-_POSITIVE_PREFIXES = (
-    "good ",
-    "well ",
-    "strong ",
-    "clean ",
-    "excellent ",
-    "nice ",
-    "solid ",
-)
+# Coverage gate for the auto-resolve disposition (RV-P0-3/D-E): a full-sweep
+# import may FIX unreported findings only in dimensions whose self-reported
+# coverage meets this ratio against the packet-joined expected evidence.
+# Below the gate (or with no joined expectation) the finding is quarantined.
+COVERAGE_GATE_RATIO = 0.5
+
+# Explicit payload kind that marks an entry a positive observation rather
+# than a defect (RV-P2-4). The old summary-prefix heuristic ("good ...",
+# "clean ...") silently dropped defect findings whose summary merely
+# started with a praise word, so it is gone: only an explicit ``kind``
+# (or ``observation``) field opts an entry out of defect filing.
+_POSITIVE_KINDS = {"positive", "observation", "praise"}
 
 
 def _build_holistic_detail(
@@ -69,11 +72,15 @@ def validate_and_build_issues(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Validate raw holistic issues and build state-ready issue dicts.
 
-    Returns (review_issues, skipped, dismissed_concerns).
+    Returns (review_issues, skipped, dismissed_concerns). Duplicate-
+    identifier warnings (RV-P2-5) ride in ``skipped`` entries carrying a
+    ``"warning"`` key instead of ``"missing"``; callers split them out —
+    they warn, they never refuse the import.
     """
     review_issues: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     dismissed_concerns: list[dict[str, Any]] = []
+    _identifier_dimensions: dict[str, set[str]] = {}
     allowed_dimensions = {
         dim for dim in holistic_prompts if isinstance(dim, str) and dim.strip()
     }
@@ -86,6 +93,19 @@ def validate_and_build_issues(
             allow_dismissed=True,
             project_root=project_root,
         )
+        # P2-5: the same identifier filed under two dimensions in one
+        # import (a sweep batch plus its per-dimension batch) is almost
+        # always the same defect charged twice (RV-P1-4/D-A). The import
+        # keeps both — cross-dimension dedup in ``review --merge`` is the
+        # deliberate owner — but the double-charge is never silent.
+        if isinstance(raw_issue, dict):
+            identifier_key = str(raw_issue.get("identifier", "")).strip()
+            dimension_key = normalize_dimension_name(
+                str(raw_issue.get("dimension", ""))
+            )
+            if identifier_key and dimension_key:
+                seen = _identifier_dimensions.setdefault(identifier_key, set())
+                seen.add(dimension_key)
         if issue_errors:
             skipped.append(
                 {
@@ -118,7 +138,11 @@ def validate_and_build_issues(
             continue
 
         summary_text = str(issue.get("summary", ""))
-        if summary_text.lower().startswith(_POSITIVE_PREFIXES):
+        # RV-P2-4: only an explicit ``kind`` opts an entry out of defect
+        # filing. A defect summary that merely starts with a praise word
+        # ("Clean code violation ...") is a defect and imports.
+        kind_text = str(issue.get("kind", "")).strip().lower()
+        if kind_text in _POSITIVE_KINDS:
             skipped.append(
                 {
                     "index": idx,
@@ -162,6 +186,25 @@ def validate_and_build_issues(
         )
         imported["lang"] = lang_name
         review_issues.append(imported)
+
+    for identifier_key, dimensions_seen in sorted(_identifier_dimensions.items()):
+        if len(dimensions_seen) > 1:
+            # Warnings ride in ``skipped``'s list only where the caller
+            # already renders them; the import outcome additionally
+            # surfaces them via diff["warnings"] (see holistic.py). They
+            # must NOT count as skipped issues or they would refuse the
+            # import under ``_raise_on_partial_skip``.
+            skipped.append(
+                {
+                    "warning": (
+                        f"duplicate identifier {identifier_key!r} filed under "
+                        f"multiple dimensions ({', '.join(sorted(dimensions_seen))}); "
+                        "the same defect may be charged more than once — confirm "
+                        "one primary dimension (RV-P2-5)"
+                    ),
+                    "identifier": identifier_key,
+                }
+            )
 
     return review_issues, skipped, dismissed_concerns
 
@@ -306,6 +349,60 @@ def _restore_reported_merged_duplicates(
         diff.setdefault("reopened", 0)
         diff["reopened"] += 1
 
+def _dimension_coverage_ratios(
+    coverage: object,
+    expected_evidence: object,
+) -> dict[str, float]:
+    """Per-dimension read/expected ratios from joined coverage, or ``{}``.
+
+    Only dimensions with a *joined* expectation (``files_expected`` is a
+    positive int and the frozen evidence list is present) yield a ratio;
+    an unknown expectation never fabricates one. The ratio reuses the
+    coverage command's denominator rule (never smaller than the listed
+    evidence) so the gate and the display agree.
+    """
+    ratios: dict[str, float] = {}
+    coverage_map = coverage if isinstance(coverage, dict) else {}
+    expected_map = expected_evidence if isinstance(expected_evidence, dict) else {}
+    for dimension, entry in coverage_map.items():
+        if not isinstance(entry, dict):
+            continue
+        total = entry.get("files_expected")
+        if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+            joined = expected_map.get(dimension)
+            if isinstance(joined, tuple) and len(joined) == 2:
+                files, extra = joined
+                total = len(files) + (extra if isinstance(extra, int) else 0)
+                if total <= 0:
+                    continue
+                files_read = entry.get("files_read")
+                read = (
+                    len({p for p in files_read if isinstance(p, str)})
+                    if isinstance(files_read, list)
+                    else 0
+                )
+                ratios[normalize_dimension_name(str(dimension))] = read / total
+                continue
+            continue
+        evidence = entry.get("expected_evidence_files")
+        listed = (
+            {p for p in evidence if isinstance(p, str)}
+            if isinstance(evidence, list)
+            else set()
+        )
+        files_read = entry.get("files_read")
+        read_set = (
+            {p for p in files_read if isinstance(p, str)}
+            if isinstance(files_read, list)
+            else set()
+        )
+        denominator = max(total, len(listed))
+        ratios[normalize_dimension_name(str(dimension))] = (
+            len(read_set & listed) / denominator if denominator else 0.0
+        )
+    return ratios
+
+
 def auto_resolve_stale_holistic(
     state: StateModel,
     new_ids: set[str],
@@ -315,8 +412,21 @@ def auto_resolve_stale_holistic(
     imported_dimensions: set[str] | None = None,
     full_sweep_included: bool | None = None,
     preserve_open_issue_ids: set[str] | None = None,
+    resolve_missing: bool = False,
+    dimension_coverage: object = None,
+    expected_evidence: object = None,
 ) -> None:
-    """Auto-resolve open holistic issues not present in the latest import."""
+    """Dispose of stale holistic issues not present in the latest import.
+
+    RV-P0-3/D-E: an unreported finding is **quarantined** by default. It is
+    only stamped ``fixed`` when the operator opted in with
+    ``--resolve-missing``, or when the payload declares a full sweep *and*
+    the dimension's joined coverage meets :data:`COVERAGE_GATE_RATIO`.
+    ``full_sweep_included`` was previously plumbed but never consulted —
+    that was the defect; it is now a load-bearing gate input. Both outcome
+    lists land in ``diff`` (``resolved_details`` /
+    ``quarantined_details`` + ``quarantine_by_dimension``).
+    """
     preserved_ids = {
         issue_id.strip()
         for issue_id in (preserve_open_issue_ids or set())
@@ -330,7 +440,56 @@ def auto_resolve_stale_holistic(
     if not scope_dimensions:
         return
 
-    def _should_resolve(issue: Issue) -> bool:
+    ratios = _dimension_coverage_ratios(dimension_coverage, expected_evidence)
+
+    # Merge-group exception (pre-existing contract, RV-P0-3 boundary): an
+    # omitted merge primary whose duplicates ARE reported in this import
+    # has an explicit representative, so it fixes (not quarantines) and
+    # the restore pass reopens one duplicate as stand-in. Quarantining
+    # the primary instead would strand the group with no closed member.
+    # Rows may live under the legacy ``issues`` key (migrated to
+    # ``work_items`` by the resolution passes below, after this scan),
+    # so resolve through the same accessor those passes use.
+    from amussis.engine._state.schema import work_items_of
+
+    _work_items_for_groups: dict = work_items_of(state) or {}
+    if not _work_items_for_groups:
+        from amussis.base.coercions import coerce_mapping
+
+        _work_items_for_groups = dict(coerce_mapping(state.get("issues")))
+    _reported_primary_ids: set[str] = set()
+    for _row_id, _row in _work_items_for_groups.items():
+        if not isinstance(_row, dict):
+            continue
+        _detail = _row.get("detail")
+        _merged_from = _detail.get("merged_from") if isinstance(_detail, dict) else None
+        if isinstance(_merged_from, list) and any(
+            isinstance(m, str) and m in new_ids for m in _merged_from
+        ):
+            _reported_primary_ids.add(str(_row_id))
+        # Reverse direction: a former stand-in (reopen severed its own
+        # link) omitted while its primary returns fixes via the
+        # primary's merged_from claim naming it.
+        if str(_row_id) in new_ids and isinstance(_merged_from, list):
+            for m in _merged_from:
+                if isinstance(m, str):
+                    _reported_primary_ids.add(m)
+        _att = _row.get("resolution_attestation")
+        if (
+            isinstance(_att, dict)
+            and _att.get("kind") == "issue_merge"
+            and isinstance(_att.get("merged_into"), str)
+            and str(_row_id) in new_ids
+        ):
+            _reported_primary_ids.add(str(_att["merged_into"]))
+
+    def _dimension_of(issue: Issue) -> str:
+        detail = issue.get("detail")
+        if not isinstance(detail, dict):
+            return ""
+        return normalize_dimension_name(str(detail.get("dimension", "")))
+
+    def _should_dispose(issue: Issue) -> bool:
         if str(issue.get("id", "")) in preserved_ids:
             return False
         if issue.get("detector") not in ("review", "concerns"):
@@ -338,16 +497,42 @@ def auto_resolve_stale_holistic(
         detail = issue.get("detail")
         if not isinstance(detail, dict) or not detail.get("holistic"):
             return False
-        dimension = normalize_dimension_name(str(detail.get("dimension", "")))
-        return dimension in scope_dimensions
+        return _dimension_of(issue) in scope_dimensions
 
+    def _fixable(issue: Issue) -> bool:
+        if str(issue.get("id", "")) in _reported_primary_ids:
+            return True
+        if resolve_missing:
+            return True
+        if full_sweep_included is not True:
+            return False
+        ratio = ratios.get(_dimension_of(issue))
+        return ratio is not None and ratio >= COVERAGE_GATE_RATIO
+
+    # Two passes over distinct predicates: quarantinable-first would
+    # consume the rows the fix pass needs, and vice versa. The sets are
+    # disjoint by construction (fixable implies should-dispose), so run
+    # the fix pass first, then quarantine whatever remains open.
     auto_resolve_review_issues(
         state,
         new_ids=new_ids,
         diff=diff,
         note="not reported in latest holistic re-import",
-        should_resolve=_should_resolve,
+        should_resolve=lambda issue: _should_dispose(issue) and _fixable(issue),
         utc_now_fn=utc_now_fn,
+        disposition="fixed",
+    )
+    auto_resolve_review_issues(
+        state,
+        new_ids=new_ids,
+        diff=diff,
+        note=(
+            "not reported in latest holistic re-import; quarantined "
+            "pending operator confirmation (reopen or --resolve-missing)"
+        ),
+        should_resolve=_should_dispose,
+        utc_now_fn=utc_now_fn,
+        disposition="quarantined",
     )
     _restore_reported_merged_duplicates(state, new_ids, diff)
 

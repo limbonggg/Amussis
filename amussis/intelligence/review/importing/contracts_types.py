@@ -33,6 +33,11 @@ class ReviewIssuePayload(TypedDict, total=False):
     concern_fingerprint: str
     concern_type: str
     concern_file: str
+    # RV-P2-4: explicit entry kind. "defect" (default) files a tracked
+    # finding; "positive"/"observation" marks a praise note that is
+    # skipped at build time. This replaces the old summary-prefix
+    # heuristic, which dropped defects starting with a praise word.
+    kind: str
 
 
 class ReviewScopePayload(TypedDict, total=False):

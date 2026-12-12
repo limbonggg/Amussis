@@ -243,6 +243,7 @@ def test_json_envelope_shape_and_runner_usage_passthrough(capsys) -> None:
             "read": 2,
             "coverage_ratio": 0.5,
             "assessed": True,
+            "packet_binding": "none",
             "imported_at": "2026-12-08T10:00:00Z",
             "self_reported": True,
         }

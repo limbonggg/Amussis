@@ -118,7 +118,7 @@ def do_prepare(
                 "never verify, so they can never be imported as trusted scores "
                 "— the score-import queue item becomes unresolvable (a "
                 "--manual-override import would only apply provisional scores "
-                "that reset on the next scan). Set "
+                "that expire at the second scan after import). Set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
                 "the review, then prepare again.",
                 "yellow",
@@ -129,6 +129,9 @@ def do_prepare(
         safe_write_text(blind_path.with_suffix(".hmac"), digest + "\n")
         data["blind_packet_hmac"] = digest
     data["blind_packet_path"] = str(blind_path)
+    # RV-P2-2: session_baseline was stamped onto the packet by
+    # packet/build.py during build_review_packet_payload; the printed
+    # provenance template below exposes it for the import drift guard.
     write_query(data)
     _print_prepare_summary(
         data,
@@ -319,16 +322,29 @@ def _print_prepare_summary(
             )
         except ValueError:
             display_path = blind_path
-        for prov_line in (
+        _baseline = data.get("session_baseline")
+        _baseline_json = (
+            json.dumps(_baseline, sort_keys=True)
+            if isinstance(_baseline, dict) and _baseline
+            else None
+        )
+        _prov_lines = [
             '    "provenance": {',
             f'      "kind": {json.dumps(BLIND_PROVENANCE_KIND)},',
             '      "blind": true,',
             f'      "runner": {json.dumps(sorted(ATTESTED_EXTERNAL_RUNNERS)[0])},',
             f'      "packet_sha256": {json.dumps(packet_sha)},',
             f'      "packet_hmac": {json.dumps(str(hmac_digest))},',
-            f'      "packet_path": {json.dumps(str(display_path))}',
-            "    }",
-        ):
+            f'      "packet_path": {json.dumps(str(display_path))},',
+            f'      "retrospective": {json.dumps(bool(retrospective))},',
+        ]
+        if _baseline_json is not None:
+            _prov_lines.append(f'      "session_baseline": {_baseline_json}')
+        else:
+            # No baseline captured: drop the trailing comma line-correctly.
+            _prov_lines[-1] = _prov_lines[-1].rstrip(",")
+        _prov_lines.append("    }")
+        for prov_line in _prov_lines:
             print(colorize(prov_line, "dim"))
         print(
             colorize(
@@ -373,7 +389,7 @@ def _print_prepare_summary(
     )
     print(
         colorize(
-            "  4. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires on next scan)",
+            "  4. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires at the second scan after import)",
             "dim",
         )
     )

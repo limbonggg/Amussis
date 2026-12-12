@@ -47,6 +47,7 @@ class ReviewOptions:
     attested_external: bool = False
     operator_attested: bool = False
     attest: str | None = None
+    resolve_missing: bool = False
     prepare: bool = False
     coverage: bool = False
 
@@ -64,6 +65,7 @@ class ReviewOptions:
             attested_external=bool(getattr(args, "attested_external", False)),
             operator_attested=bool(getattr(args, "operator_attested", False)),
             attest=getattr(args, "attest", None),
+            resolve_missing=bool(getattr(args, "resolve_missing", False)),
             prepare=bool(getattr(args, "prepare", False)),
             coverage=bool(getattr(args, "coverage", False)),
         )
@@ -205,6 +207,7 @@ def _run_review_mode(
                 attested_external=opts.attested_external,
                 operator_attested=opts.operator_attested,
                 manual_attest=opts.attest,
+                resolve_missing=opts.resolve_missing,
             ),
             dry_run=opts.dry_run,
         )

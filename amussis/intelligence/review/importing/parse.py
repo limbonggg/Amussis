@@ -18,9 +18,11 @@ from amussis.intelligence.review.dimensions.data import (
 )
 from amussis.intelligence.review.feedback_contract import (
     ASSESSMENT_FEEDBACK_THRESHOLD,
+    DIMENSION_NOTE_ISSUES_KEY,
     LOW_SCORE_ISSUE_THRESHOLD,
     score_requires_dimension_issue,
     score_requires_explicit_feedback,
+    score_requires_higher_score_note,
 )
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
@@ -41,6 +43,7 @@ from amussis.intelligence.review.importing.coverage import (
 )
 from amussis.intelligence.review.importing.payload import (
     normalize_legacy_findings_alias,
+    normalize_scores_alias,
 )
 from amussis.engine._state.resolution import coerce_assessment_score
 
@@ -56,6 +59,9 @@ class ImportRootPayload(TypedDict, total=False):
     issues: list[object]
     findings: list[object]
     assessments: dict[str, Any]
+    # D-reset: legacy spelling normalized to ``assessments`` at the root
+    # boundary (see payload.normalize_scores_alias) with a recorded warning.
+    scores: dict[str, Any]
     reviewed_files: list[object]
     review_scope: dict[str, Any]
     provenance: dict[str, Any]
@@ -86,6 +92,10 @@ class ImportParseOptions:
     and pairs with ``--attest`` and valid blind packet provenance.
     ``operator_attested`` is the retroactive recovery path: it pairs with
     ``--attest`` alone, with no provenance requirement.
+    ``drift_state``/``drift_packet``/``drift_project_root`` carry the
+    session-baseline drift context (RV-P2-2) the app door supplies from
+    the loaded state and the retained blind packet; ``None`` disables
+    the drift check for library callers that hold neither.
     """
 
     lang_name: str | None = None
@@ -97,6 +107,9 @@ class ImportParseOptions:
     manual_override: bool = False
     manual_attest: str | None = None
     project_root: str | Path | None = None
+    drift_state: object = None
+    drift_packet: object = None
+    drift_project_root: str | Path | None = None
 
 
 def _coerce_optional_path(value: object) -> Path | None:
@@ -123,6 +136,11 @@ def _coerce_import_parse_options(
         operator_attested=bool(base.operator_attested),
         manual_attest=coerce_optional_str(base.manual_attest),
         project_root=_coerce_optional_path(base.project_root),
+        # RV-P2-2: drift context must survive coercion (it was dropped
+        # here, making the app-door wiring inert).
+        drift_state=base.drift_state,
+        drift_packet=base.drift_packet,
+        drift_project_root=_coerce_optional_path(base.drift_project_root),
     )
 
 
@@ -631,6 +649,46 @@ def _normalize_import_root_payload(
     )
     if key_error is not None:
         return None, [key_error]
+    scores_error = normalize_scores_alias(payload)
+    if scores_error is not None:
+        return None, [scores_error]
+    # D-reset backstop: an unknown root key that *looks* score-bearing
+    # (``score``, ``subjective``, ``ratings``, ...) must refuse loudly.
+    # Silently ignoring it is exactly how cycle-2's assessments vanished:
+    # findings landed, scores did not, and nothing said so. Non-score
+    # unknown keys stay tolerated for forward compatibility.
+    _known_root_keys = {
+        "issues",
+        "findings",
+        "assessments",
+        "scores",
+        "reviewed_files",
+        "review_scope",
+        "provenance",
+        "reviewed_packet",
+        "dimension_notes",
+        "dimension_judgment",
+        "context_updates",
+        "dimension_coverage",
+        "runner_usage",
+        "_assessment_policy",
+        "_coverage_warnings",
+    }
+    _score_bearing_markers = ("score", "assess", "subjective", "rating", "verdict")
+    _unknown_score_keys = sorted(
+        key
+        for key in payload
+        if key not in _known_root_keys
+        and isinstance(key, str)
+        and any(marker in key.lower() for marker in _score_bearing_markers)
+    )
+    if _unknown_score_keys:
+        return None, [
+            "payload carries unknown score-bearing root key(s) "
+            f"{_unknown_score_keys!r}; the canonical key is 'assessments' "
+            "(an unknown spelling previously dropped scores silently — "
+            "rename it to 'assessments')"
+        ]
     return cast(ImportRootPayload, payload), []
 
 
@@ -669,36 +727,143 @@ def _validate_override_option_conflicts(
     return []
 
 
+def _judgment_dimensions_present(
+    issues_data: NormalizedReviewImportPayload,
+) -> set[str]:
+    """Dimensions carrying a non-empty cleaned judgment in the payload.
+
+    Mirrors ``assessments._clean_judgment``'s emptiness rule (strengths,
+    dimension_character or score_rationale) without importing the store:
+    a bare judgment block of empty strings is not a judgment.
+    """
+    raw_judgment = issues_data["dimension_judgment"]
+    present: set[str] = set()
+    for dim_name, entry in raw_judgment.items():
+        if not isinstance(dim_name, str) or not isinstance(entry, dict):
+            continue
+        strengths = entry.get("strengths")
+        has_strengths = (
+            isinstance(strengths, str) and bool(strengths.strip())
+        ) or (
+            isinstance(strengths, list)
+            and any(isinstance(s, str) and s.strip() for s in strengths)
+        )
+        character = entry.get("dimension_character")
+        rationale = entry.get("score_rationale")
+        if (
+            has_strengths
+            or (isinstance(character, str) and character.strip())
+            or (isinstance(rationale, str) and rationale.strip())
+        ):
+            present.add(normalize_dimension_name(dim_name))
+    present.discard("")
+    return present
+
+
+def _missing_higher_score_notes(
+    issues_data: NormalizedReviewImportPayload,
+) -> list[str]:
+    """Assessed dimensions above 85 lacking the preventing-higher note."""
+    notes = issues_data.get("dimension_notes")
+    noted: set[str] = set()
+    if isinstance(notes, dict):
+        for dim_name, entry in notes.items():
+            if not isinstance(dim_name, str) or not isinstance(entry, dict):
+                continue
+            note_text = entry.get(DIMENSION_NOTE_ISSUES_KEY)
+            validation = entry.get("validation")
+            if (
+                isinstance(note_text, str)
+                and note_text.strip()
+                or isinstance(validation, str)
+                and validation.strip()
+            ):
+                noted.add(normalize_dimension_name(dim_name))
+    noted.discard("")
+    missing: list[str] = []
+    for dim_name, payload in issues_data.get("assessments", {}).items():
+        if not isinstance(dim_name, str) or not dim_name.strip():
+            continue
+        score = coerce_assessment_score(payload)
+        if score is None:
+            continue
+        canonical = normalize_dimension_name(dim_name)
+        if score_requires_higher_score_note(score) and canonical not in noted:
+            missing.append(f"{safe_display(canonical)} ({score:.1f})")
+    return sorted(missing)
+
+
 def _validate_feedback_requirements(
     issues_data: NormalizedReviewImportPayload,
     *,
     override_enabled: bool,
     override_attest: str | None,
+    trusted_mode: bool = False,
 ) -> list[str]:
-    """Validate feedback and low-score issue requirements."""
+    """Validate feedback and low-score issue requirements.
+
+    RV-P2-1: in trusted/attested modes (durable scores), every assessed
+    dimension must carry a judgment and every score above 85 must carry
+    the ``issues_preventing_higher_score`` note — the system prompt
+    requires both, and a bare ``{dim: 100}`` payload previously sailed
+    through. Manual override keeps its attest-waiver (provisional
+    scores, operator vouching by hand).
+    """
     missing_feedback, missing_low_score_issues = _validate_assessment_feedback(issues_data)
+    # Errors accumulate: judgment, low-score, feedback and high-score-note
+    # failures are all reported together instead of the first one masking
+    # the specific pre-existing messages callers/tests pin.
+    errors: list[str] = []
+    if trusted_mode and issues_data.get("assessments"):
+        judged = _judgment_dimensions_present(issues_data)
+        missing_judgment = sorted(
+            {
+                normalize_dimension_name(str(dim))
+                for dim in issues_data["assessments"]
+                if isinstance(dim, str)
+                and dim.strip()
+                and coerce_assessment_score(issues_data["assessments"][dim]) is not None
+                and normalize_dimension_name(dim) not in judged
+            }
+            - {""}
+        )
+        if missing_judgment:
+            errors.append(
+                "trusted/attested assessments require a dimension_judgment "
+                "with non-empty strengths, dimension_character, or "
+                "score_rationale for every assessed dimension. "
+                f"Missing judgment: {format_name_list(missing_judgment, item_limit=0)}"
+            )
     if missing_low_score_issues:
         if override_enabled:
             if not isinstance(override_attest, str) or not override_attest.strip():
                 return ["--manual-override requires --attest"]
-            return []
-        return [
+            return errors
+        errors.append(
             f"assessments below {LOW_SCORE_ISSUE_THRESHOLD:.1f} must include at "
             "least one issue for that same dimension with a concrete suggestion. "
             f"Missing: {format_name_list(missing_low_score_issues, item_limit=0)}"
-        ]
-    if not missing_feedback:
-        return []
-    if override_enabled:
-        if not isinstance(override_attest, str) or not override_attest.strip():
-            return ["--manual-override requires --attest"]
-        return []
-    return [
-        f"assessments below {ASSESSMENT_FEEDBACK_THRESHOLD:.1f} must include explicit feedback "
-        "(issue with same dimension and non-empty suggestion, or "
-        "dimension_notes evidence for that dimension). "
-        f"Missing: {format_name_list(missing_feedback, item_limit=0)}"
-    ]
+        )
+    if missing_feedback:
+        if override_enabled:
+            if not isinstance(override_attest, str) or not override_attest.strip():
+                return ["--manual-override requires --attest"]
+            return errors
+        errors.append(
+            f"assessments below {ASSESSMENT_FEEDBACK_THRESHOLD:.1f} must include explicit feedback "
+            "(issue with same dimension and non-empty suggestion, or "
+            "dimension_notes evidence for that dimension). "
+            f"Missing: {format_name_list(missing_feedback, item_limit=0)}"
+        )
+    if trusted_mode and issues_data.get("assessments"):
+        missing_notes = _missing_higher_score_notes(issues_data)
+        if missing_notes:
+            errors.append(
+                "assessments above 85.0 must include a non-empty "
+                f"{DIMENSION_NOTE_ISSUES_KEY} note in dimension_notes for that "
+                f"dimension. Missing: {format_name_list(missing_notes, item_limit=0)}"
+            )
+    return errors
 
 
 def _validate_schema_requirements(
@@ -766,6 +931,12 @@ def _parse_and_validate_import(
     raw_payload, load_errors = _load_import_json(import_file)
     if load_errors:
         return None, load_errors
+    # Captured before in-place alias normalization pops the key.
+    _scores_spelling_seen = (
+        isinstance(raw_payload, dict)
+        and "scores" in raw_payload
+        and "assessments" not in raw_payload
+    )
     normalized_root, root_errors = _normalize_import_root_payload(raw_payload)
     if root_errors:
         return None, root_errors
@@ -803,9 +974,36 @@ def _parse_and_validate_import(
         return None, evidence_errors
     normalized_issues_data["dimension_coverage"] = coverage
     normalized_issues_data["runner_usage"] = usage
-    normalized_issues_data["_coverage_warnings"] = (
-        evidence_problems if resolved_options.allow_partial else []
+    _initial_warnings: list[str] = (
+        list(evidence_problems) if resolved_options.allow_partial else []
     )
+    # D-reset: the ``scores`` spelling was normalized to ``assessments``
+    # at the root boundary; record it so the normalization is visible in
+    # the import output (the app door prints these unconditionally).
+    if _scores_spelling_seen:
+        _initial_warnings.append(
+            "payload key 'scores' was normalized to canonical 'assessments' "
+            "(write 'assessments' directly)"
+        )
+    normalized_issues_data["_coverage_warnings"] = _initial_warnings
+
+    # RV-P1-1: bare-string evidence/related_files normalize to a
+    # one-element list; record each normalization as a coverage warning
+    # (visible, never silent) without refusing the import.
+    _bare_string_warnings: list[str] = []
+    for _idx, _entry in enumerate(normalized_issues_data["issues"]):
+        for _field in ("evidence", "related_files"):
+            _value = _entry.get(_field)
+            if isinstance(_value, str) and _value.strip():
+                _bare_string_warnings.append(
+                    f"issues[{_idx}].{_field} was a bare string; normalized "
+                    f"to a one-element list (write it as [{_value.strip()!r}])"
+                )
+    if _bare_string_warnings:
+        normalized_issues_data["_coverage_warnings"] = [
+            *normalized_issues_data["_coverage_warnings"],
+            *_bare_string_warnings,
+        ]
 
     sanitized_issues, issue_problems = sanitize_review_issue_payloads(
         normalized_issues_data["issues"], project_root=project_root
@@ -856,6 +1054,7 @@ def _parse_and_validate_import(
     if conflict_errors:
         return None, conflict_errors
 
+    _drift_root = resolved_options.drift_project_root
     issues_data, policy_errors = apply_assessment_import_policy(
         normalized_issues_data,
         import_file=import_file,
@@ -867,6 +1066,11 @@ def _parse_and_validate_import(
         trusted_assessment_label=resolved_options.trusted_assessment_label,
         operator_attested=resolved_options.operator_attested,
         operator_attest=override_attest,
+        drift_state=resolved_options.drift_state,
+        drift_packet=resolved_options.drift_packet,
+        drift_project_root=(
+            Path(_drift_root) if _drift_root is not None else None
+        ),
     )
     if policy_errors:
         return None, policy_errors
@@ -880,10 +1084,24 @@ def _parse_and_validate_import(
     if assessment_key_errors:
         return None, assessment_key_errors
 
+    # RV-P2-1: judgment/high-score-note enforcement binds durable-score
+    # modes only (trusted_internal / attested_external /
+    # operator_attested). Manual override is provisional and keeps its
+    # attest waiver; issues-only imports carry no assessments to judge.
+    # Trusted derivation comes from the operator's resolved flags only —
+    # never from payload-carried ``_assessment_policy.mode``, which a
+    # payload can declare verbatim to spoof its way past enforcement.
+    _trusted_mode = bool(
+        resolved_options.trusted_assessment_source
+        or resolved_options.attested_external
+        or resolved_options.operator_attested
+    )
+
     feedback_errors = _validate_feedback_requirements(
         issues_data,
         override_enabled=override_enabled,
         override_attest=override_attest,
+        trusted_mode=_trusted_mode,
     )
     if feedback_errors:
         return None, feedback_errors

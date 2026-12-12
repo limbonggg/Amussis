@@ -251,9 +251,11 @@ class TestCmdReviewPrepare:
             empty_state["subjective_assessments"]["naming_quality"]["provisional_override"]
             is True
         )
+        # RV-P0-4: provisional scores survive the follow-up scan and
+        # expire at the second scan after import (scan_count + 2).
         assert (
             int(empty_state["subjective_assessments"]["naming_quality"]["provisional_until_scan"])
-            == int(empty_state.get("scan_count", 0)) + 1
+            == int(empty_state.get("scan_count", 0)) + 2
         )
         audit = empty_state.get("assessment_import_audit", [])
         assert audit and audit[-1]["override_used"] is True
@@ -301,6 +303,8 @@ class TestCmdReviewPrepare:
             payload = {
                 "issues": [],
                 "assessments": {"naming_quality": 100},
+                "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
+                "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
                 "provenance": {
                     "kind": "blind_review_batch_import",
                     "blind": True,
@@ -366,6 +370,8 @@ class TestCmdReviewPrepare:
         payload = {
             "assessments": {"naming_quality": 100},
             "issues": [],
+            "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
+            "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
         }
         issues_file = tmp_path / "issues_trusted_internal.json"
         issues_file.write_text(json.dumps(payload))
@@ -432,6 +438,8 @@ class TestCmdReviewPrepare:
         payload = {
             "assessments": {"logic_clarity": 100},
             "issues": [],
+            "dimension_judgment": {"logic_clarity": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
+            "dimension_notes": {"logic_clarity": {"issues_preventing_higher_score": "residual debt"}},
         }
         issues_file = tmp_path / "issues_rebase.json"
         issues_file.write_text(json.dumps(payload))
@@ -472,6 +480,8 @@ class TestCmdReviewPrepare:
         ):
             payload = {
                 "assessments": {"naming_quality": 100},
+                "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
+                "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
                 "issues": [],
                 "provenance": {
                     "kind": "blind_review_batch_import",
@@ -521,6 +531,8 @@ class TestCmdReviewPrepare:
         ):
             payload = {
                 "assessments": {"naming_quality": 100},
+                "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
+                "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
                 "issues": [],
                 "provenance": {
                     "kind": "blind_review_batch_import",
@@ -612,6 +624,7 @@ class TestCmdReviewPrepare:
                 {
                     "dimension": "cross_module_architecture",
                     "identifier": "positive_observation",
+                    "kind": "positive",
                     "summary": "Good module boundaries across the codebase",
                     "related_files": ["src/a.ts"],
                     "evidence": ["Boundary modules align with feature folders"],
@@ -642,6 +655,7 @@ class TestCmdReviewPrepare:
                 {
                     "dimension": "cross_module_architecture",
                     "identifier": "positive_observation",
+                    "kind": "positive",
                     "summary": "Good module boundaries across the codebase",
                     "related_files": ["src/a.ts"],
                     "evidence": ["Boundary modules align with feature folders"],
@@ -936,7 +950,10 @@ class TestAutoResolveOnReImport:
         }
         diff2 = import_holistic_issues(_as_review_payload(data2), state, "typescript")
         assert diff2["new"] == 1
-        assert diff2["auto_resolved"] >= 2
+        # RV-P0-3: full sweep without joined coverage (or --resolve-missing)
+        # quarantines unreported covered findings instead of fixing them.
+        assert diff2.get("quarantined") == 2
+        assert diff2["auto_resolved"] == 0
         still_open = [
             fid for fid, f in state["work_items"].items() if f["status"] == "open"
         ]
@@ -993,8 +1010,11 @@ class TestAutoResolveOnReImport:
         }
         diff2 = import_holistic_issues(_as_review_payload(data2), state, "typescript")
         assert diff2["new"] == 1
-        assert diff2["auto_resolved"] >= 1
-        assert state["work_items"][abstraction_id]["status"] == "fixed"
+        # RV-P0-3: the covered dimension's unreported finding quarantines;
+        # the uncovered dimension stays open (scope protection intact).
+        assert diff2.get("quarantined") == 1
+        assert diff2["auto_resolved"] == 0
+        assert state["work_items"][abstraction_id]["status"] == "quarantined"
         assert state["work_items"][cross_mod_id]["status"] == "open"
 
     def test_per_file_auto_resolve_on_reimport(self):

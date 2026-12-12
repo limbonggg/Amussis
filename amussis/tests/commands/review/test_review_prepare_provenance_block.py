@@ -95,6 +95,9 @@ def _run_prepare(
                     "workflow": [],
                     "narrative": {"headline": "x"},
                     "config": {},
+                    # Production stamps this in packet/build.py; the mock
+                    # bypasses that seam, so carry it explicitly.
+                    "session_baseline": {"scan_count": 0},
                 },
             ),
             patch(_P_WRITE_QUERY, side_effect=_fake_write_query),
@@ -169,6 +172,8 @@ def test_prepare_prints_exact_provenance_block_when_anchor_set(
         "packet_sha256",
         "packet_hmac",
         "packet_path",
+        "retrospective",
+        "session_baseline",
     }
     assert out.count('"provenance": {') == 1
     assert provenance["blind"] is True
@@ -250,6 +255,8 @@ def test_provenance_block_is_parseable_json_when_path_needs_escaping(
         "packet_sha256",
         "packet_hmac",
         "packet_path",
+        "retrospective",
+        "session_baseline",
     }
 
 

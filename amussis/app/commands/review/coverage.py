@@ -164,6 +164,11 @@ def _coverage_rows(
         expected = _expected_count(entry)
         imported_at = entry.get("imported_at") if isinstance(entry, dict) else None
         assessed = _assessed(assessments, dimension)
+        # Binding strength recorded at import (SEC-S5): absent means the
+        # historical unbound default; unknown/corrupt values degrade to
+        # "none" rather than echoing state verbatim into the document.
+        _binding = entry.get("packet_binding") if isinstance(entry, dict) else None
+        packet_binding = _binding if _binding in ("hmac", "sha_only") else "none"
         rows.append(
             {
                 "dimension": dimension,
@@ -172,7 +177,9 @@ def _coverage_rows(
                 "percent": percent,
                 "ratio": ratio,
                 "assessed": assessed,
+                "packet_binding": packet_binding,
                 "imported_at": imported_at if isinstance(imported_at, str) else "",
+
             }
         )
     return rows
@@ -298,6 +305,7 @@ def _json_payload(
                 "read": row["read"],
                 "coverage_ratio": row["ratio"],
                 "assessed": row["assessed"],
+                "packet_binding": row["packet_binding"],
                 "imported_at": row["imported_at"],
                 "self_reported": True,
             }

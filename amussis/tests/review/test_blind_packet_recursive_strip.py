@@ -134,10 +134,14 @@ def test_reviewer_needed_fields_survive() -> None:
     assert blind["language"] == "python"
     assert blind["dimensions"] == ["naming_quality"]
     assert blind["dimension_prompts"] == {"naming_quality": "rubric"}
-    assert blind["holistic_context"]["scan_evidence"]["summary"] == "evidence"
+    # RV-P0-1/D-G allowlist supersedes the old denylist survival pins:
+    # scan_evidence and dimension_contexts carry prior-cycle signal and
+    # are excluded by construction (file-derived context survives).
+    assert "scan_evidence" not in blind["holistic_context"]
+    assert blind["holistic_context"]["codebase_stats"] == {"total_files": 3}
     assert blind["total_files"] == 3
     assert blind["invalid_dimensions"] == {"requested": [], "default": []}
-    assert blind["dimension_contexts"]["naming_quality"]["insights"][0]["header"] == "h"
+    assert "dimension_contexts" not in blind
     batch = blind["investigation_batches"][0]
     assert batch["dimensions"] == ["naming_quality"]
     assert batch["files"] == ["a.py"]
@@ -146,12 +150,16 @@ def test_reviewer_needed_fields_survive() -> None:
     assert blind["workflow"] == ["Read this blind packet for context"]
 
 
-def test_existing_issues_and_generic_score_field_preserved() -> None:
-    """``existing_issues[].score`` is not an anchor; dropping it would lose context."""
+def test_existing_issues_dropped_under_allowlist() -> None:
+    """RV-P0-1/D-G: prior-verdict sections are excluded by construction.
+
+    Supersedes the NW-2(b) survival pin: ``review_context.existing_issues``
+    names prior verdicts, so the blind copy drops the section wholesale
+    (the file-derived convention sections stay).
+    """
     blind = build_blind_packet(_packet())
-    issues = blind["review_context"]["existing_issues"]["a.py"]
-    assert issues[0]["detector"] == "naming"
-    assert issues[0]["score"] == 1
+    assert "existing_issues" not in blind.get("review_context", {})
+    assert blind["review_context"]["codebase_stats"] == {"total_files": 3}
 
 
 def test_blind_packet_serializes() -> None:

@@ -84,6 +84,8 @@ def _unsigned_payload(packet_path: Path, packet_sha256: str) -> dict:
     return {
         "issues": [],
         "assessments": {"naming_quality": 100},
+        "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}},
+        "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}},
         "provenance": {
             "kind": "blind_review_batch_import",
             "blind": True,

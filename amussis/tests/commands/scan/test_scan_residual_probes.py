@@ -144,7 +144,18 @@ def test_do_import_returns_a_deferred_badge_failure(monkeypatch, tmp_path):
             {
                 "issues": [],
                 "assessments": {"naming_quality": 90.0},
-                "dimension_notes": {"naming_quality": {"evidence": ["x"]}},
+                "dimension_notes": {
+                    "naming_quality": {
+                        "evidence": ["x"],
+                        "issues_preventing_higher_score": "residual debt",
+                    }
+                },
+                "dimension_judgment": {
+                    "naming_quality": {
+                        "dimension_character": "mixed",
+                        "score_rationale": "evidence based fixture",
+                    }
+                },
             }
         )
     )

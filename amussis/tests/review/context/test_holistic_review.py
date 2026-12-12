@@ -906,6 +906,7 @@ class TestImportHolisticIssues:
             {
                 "dimension": "cross_module_architecture",
                 "identifier": "good_decomposition",
+                "kind": "positive",
                 "summary": "Good decomposition of domain modules",
                 "confidence": "high",
                 "related_files": ["src/domain/a.py"],
@@ -915,6 +916,7 @@ class TestImportHolisticIssues:
             {
                 "dimension": "error_consistency",
                 "identifier": "well_structured",
+                "kind": "positive",
                 "summary": "Well structured error handling throughout",
                 "confidence": "high",
                 "related_files": ["src/handlers/errors.py"],

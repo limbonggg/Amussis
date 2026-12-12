@@ -62,11 +62,17 @@ class ExpectedEvidenceExtraction(NamedTuple):
     bytes unreadable as packet JSON, HMAC unverifiable or mismatching, an
     unresolvable project root) degrade to unknown with a warning, and a
     genuinely absent identity stays silent unknown.
+
+    ``packet_binding`` (SEC-S5) records how strongly the join was bound:
+    ``"hmac"`` when a supplied HMAC verified over the matched bytes,
+    ``"sha_only"`` when content matched without authentication, ``"none"``
+    when no packet joined (or a preserved legacy expectation was kept).
     """
 
     evidence: dict[str, tuple[list[str], int]]
     warnings: list[str]
     identity_failed: bool = False
+    packet_binding: str = "none"
 
     @classmethod
     def empty(
@@ -74,11 +80,13 @@ class ExpectedEvidenceExtraction(NamedTuple):
         warnings: list[str] | None = None,
         *,
         identity_failed: bool = False,
+        packet_binding: str = "none",
     ) -> "ExpectedEvidenceExtraction":
         return cls(
             evidence={},
             warnings=list(warnings or []),
             identity_failed=identity_failed,
+            packet_binding=packet_binding,
         )
 
 
@@ -601,6 +609,7 @@ def bind_expected_evidence_to_reviewed_packet(
             ]
         )
 
+    binding = "sha_only"
     if supplied_hmac is not None:
         if anchor_key is None:
             return ExpectedEvidenceExtraction.empty(
@@ -618,8 +627,15 @@ def bind_expected_evidence_to_reviewed_packet(
                     "it names; recording coverage expectations as unknown"
                 ]
             )
+        binding = "hmac"
 
-    return expected_evidence_from_packet(packet, project_root=root)
+    joined = expected_evidence_from_packet(packet, project_root=root)
+    return ExpectedEvidenceExtraction(
+        evidence=joined.evidence,
+        warnings=joined.warnings,
+        identity_failed=joined.identity_failed,
+        packet_binding=binding,
+    )
 
 
 def _coerce_expected_evidence(
@@ -664,6 +680,7 @@ def persist_coverage_and_usage(
     expected_evidence: Mapping[str, tuple[list[str], int]],
     *,
     utc_now_fn: Callable[[], str],
+    packet_binding: str = "none",
 ) -> None:
     """Write validated coverage/usage into a state document in place.
 
@@ -713,7 +730,12 @@ def persist_coverage_and_usage(
                 )
                 if preserved is not None:
                     expected_files, files_expected = preserved
-            coverage_store[dimension] = {
+            # SEC-S5: a preserved legacy expectation was not bound by
+            # this import's packet join, so it records "none" honestly.
+            entry_binding = packet_binding
+            if files_expected is not None and expected_evidence.get(dimension) is None:
+                entry_binding = "none"
+            _persisted_entry: dict[str, Any] = {
                 "files_read": list(files_read),
                 "expected_evidence_files": expected_files,
                 "files_expected": files_expected,
@@ -721,6 +743,12 @@ def persist_coverage_and_usage(
                 "imported_at": imported_at,
                 "reviewed_scan_count": scan_count,
             }
+            # SEC-S5: an unbound join ("none") is the historical default
+            # and stays absent so legacy entry shapes are unchanged; a
+            # real binding (hmac/sha_only) is always recorded.
+            if entry_binding != "none":
+                _persisted_entry["packet_binding"] = entry_binding
+            coverage_store[dimension] = _persisted_entry
 
     if usage:
         usage_store = state.get("runner_usage")
