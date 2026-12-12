@@ -512,7 +512,11 @@ def test_non_string_id_entries_are_dropped_instead_of_crashing_the_load(
     assert status.plan["promoted_ids"] == ["promote-me"]
     assert status.plan["uncommitted_issues"] == []
     stderr = capsys.readouterr().err
-    assert "queue_order" in stderr and "deferred" in stderr
+    # Counts-only repair notice: the notice proves the repair ran and
+    # dropped the junk, but never echoes document-controlled key names
+    # into the log channel (anti-leak contract).
+    assert "Plan file repaired" in stderr and "4 dropped" in stderr
+    assert "queue_order" not in stderr and "deferred" not in stderr
 
     state_path = tmp_path / "state-typescript.json"
     _write(state_path, empty_state())
@@ -567,7 +571,8 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
     assert plan["epic_triage_meta"]["undispositioned_issue_ids"] == []
     assert isinstance(compute_new_issue_ids(plan, empty_state()), set)
     stderr = capsys.readouterr().err
-    assert "triaged_ids" in stderr
+    assert "Plan file repaired" in stderr and "3 dropped" in stderr
+    assert "triaged_ids" not in stderr
 
     guarded = tmp_path / "plan.json"
     _write(
@@ -609,7 +614,10 @@ def test_one_junk_skip_value_costs_one_entry_not_the_whole_plan(
     assert status.plan["queue_order"] == ["a"]
     assert status.plan["clusters"]["c"]["issue_ids"] == ["a"]
     assert status.plan["skipped"] == {}
-    assert "skipped" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Plan file repaired" in err and "1 dropped" in err
+    # Anti-leak: document-controlled key names never reach the log channel.
+    assert "skipped" not in err
 
 def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> None:
     """F7: a number in ``action_steps`` crashed every step renderer.
