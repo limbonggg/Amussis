@@ -209,8 +209,10 @@ def scan_queue_preflight(args: argparse.Namespace) -> None:
         print(
             colorize(
                 "  --measure-only: refreshing mechanical findings without "
-                "lifecycle semantics. Queue, plan-start scores and phase "
-                "are untouched; provisional expiries do not run.",
+                "lifecycle semantics. Plan-start scores and phase are "
+                "untouched and provisional expiries do not run; the queue "
+                "is still structurally reconciled — resolved mechanical "
+                "items leave it.",
                 "yellow",
             )
         )

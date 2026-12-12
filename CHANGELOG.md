@@ -10,6 +10,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Follow-up hardening of the measurement lane: the scan runtime now refuses
+  contradictory `--measure-only`/`--force-rescan` combinations for library
+  callers too (not only the CLI), and the post-scan reconciliation treats
+  force-rescan cycle resets as inert under measurement even if a caller
+  bypasses every refusal. Measurement scan history rows now refresh their
+  score snapshots after reconciliation — previously the refresh matcher
+  keyed only on the frozen full-scan timestamp and silently no-opped,
+  including on projects whose first-ever scan was a measurement. The scan
+  gate reads one count dialect everywhere (folded lifecycle counts), and
+  the status measurement-freshness line now prints even when scan metrics
+  are unavailable — exactly the states it exists to explain.
+
+
 - The scorecard's collapsed "Elegance" row now aggregates High/Mid/Low with
   the same weights the scoring pool uses (22/22/12 by default) instead of a
   plain mean, and placeholder rows are excluded exactly like the pool

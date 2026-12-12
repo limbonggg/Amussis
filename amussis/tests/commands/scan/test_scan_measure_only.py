@@ -695,7 +695,11 @@ def test_measurement_scan_does_not_unblock_scan_gate() -> None:
     state["scan_count"] = 1
     state["scan_metadata"] = {"source": "scan"}
 
-    before = scan_gate_status(plan, state["scan_count"], measure_only_scans=0)
+    from amussis.engine._plan.operations.workflow_resolution import (
+        lifecycle_scan_count,
+    )
+
+    before = scan_gate_status(plan, lifecycle_scan_count(state))
     assert before == (False, 1, 1)
 
     _record_scan_metadata(
@@ -708,13 +712,7 @@ def test_measurement_scan_does_not_unblock_scan_gate() -> None:
     )
     assert state["scan_count"] == 2
 
-    after = scan_gate_status(
-        plan,
-        state["scan_count"],
-        measure_only_scans=int(
-            state["scan_metadata"]["measure_only_scans_since_baseline"]
-        ),
-    )
+    after = scan_gate_status(plan, lifecycle_scan_count(state))
     assert after == before
 
 
@@ -722,6 +720,9 @@ def test_full_scan_after_measurements_unblocks_gate_once() -> None:
     """Control: the next full scan is the cycle's post-plan scan, exactly once."""
     from amussis.engine._plan.operations.workflow_resolution import (
         scan_gate_status,
+    )
+    from amussis.engine._plan.operations.workflow_resolution import (
+        lifecycle_scan_count,
     )
     from amussis.engine._state.merge_history import _record_scan_metadata
 
@@ -747,13 +748,7 @@ def test_full_scan_after_measurements_unblocks_gate_once() -> None:
         measure_only=False,
     )
 
-    status = scan_gate_status(
-        plan,
-        state["scan_count"],
-        measure_only_scans=int(
-            state["scan_metadata"].get("measure_only_scans_since_baseline") or 0
-        ),
-    )
+    status = scan_gate_status(plan, lifecycle_scan_count(state))
     # Raw count is 3 (baseline 1 + measurement + full). The full scan
     # cleared the measurement counter, so the folded current is the raw
     # 3 against the raw baseline 1: exactly one full scan past the
@@ -888,3 +883,154 @@ def test_measurement_does_not_resurface_skips() -> None:
     assert resurface_stale_skips(plan, int(state["scan_count"] or 0)) == [
         "orphaned::mod.py::helper"
     ]
+
+
+def test_prepare_scan_runtime_refuses_measure_only_force_rescan_for_library_callers() -> None:
+    """Belt-and-brace pin: the runtime refuses the contradiction, not only the CLI.
+
+    A library caller bypassing cmd_scan must not combine --measure-only with
+    --force-rescan: the measurement lane exists precisely so the cycle reset
+    cannot fire, and an unguarded runtime would reach it.
+    """
+    import argparse
+
+    import pytest
+
+    from amussis.app.commands.scan.workflow import prepare_scan_runtime
+
+    args = argparse.Namespace(
+        path=".",
+        measure_only=True,
+        force_rescan=True,
+        reset_subjective=False,
+    )
+    from amussis.base.exception_sets import UsageError
+
+    with pytest.raises(UsageError):
+        prepare_scan_runtime(args)
+
+
+def test_engine_reconcile_never_resets_cycle_under_measure_only(
+    tmp_path, monkeypatch
+) -> None:
+    """Engine-level guard: both flags in, no synthetic reset out.
+
+    Defense in depth below the runtime refusal — the reconciliation body
+    itself treats force_rescan as inert while measure_only is set. A
+    synthetic queue item must survive the contradictory scan.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = ["workflow::run-scan", "orphaned::mod.py::helper"]
+    _write_plan(tmp_path, plan)
+    runtime = SimpleNamespace(
+        state=_assessed_state(),
+        state_path=tmp_path / "state.json",
+        config={},
+        force_rescan=True,
+        measure_only=True,
+    )
+    monkeypatch.setattr(
+        "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+        lambda *a, **k: None,
+    )
+
+    reconcile_plan_post_scan(runtime)
+
+    saved = _read_plan(tmp_path)
+    assert "workflow::run-scan" in saved["queue_order"], (
+        "synthetic items must survive a contradictory measurement scan — "
+        "the force-rescan cycle reset is inert in the lane"
+    )
+
+
+def test_force_rescan_without_measure_only_resets_synthetic_items(
+    tmp_path, monkeypatch
+) -> None:
+    """Control: the same contradiction absent measure_only resets as designed."""
+    plan = empty_plan()
+    plan["queue_order"] = ["workflow::run-scan", "orphaned::mod.py::helper"]
+    _write_plan(tmp_path, plan)
+    runtime = SimpleNamespace(
+        state=_assessed_state(),
+        state_path=tmp_path / "state.json",
+        config={},
+        force_rescan=True,
+        measure_only=False,
+    )
+    monkeypatch.setattr(
+        "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+        lambda *a, **k: None,
+    )
+
+    reconcile_plan_post_scan(runtime)
+
+    saved = _read_plan(tmp_path)
+    assert "workflow::run-scan" not in saved["queue_order"]
+
+
+def test_measurement_history_row_refreshes_after_reconciliation() -> None:
+    """F2 pin: post-reconciliation refresh must reach measurement rows.
+
+    Measurement rows carry the measurement timestamp while ``last_scan``
+    stays frozen at the previous full scan; a matcher keyed only on
+    ``last_scan`` silently no-ops and the row keeps pre-reconciliation
+    snapshots.
+    """
+    from amussis.engine._state.merge_history import refresh_scan_history_scores
+
+    state: dict = {
+        "last_scan": "2026-01-01T00:00:00Z",
+        "scan_metadata": {
+            "source": "scan",
+            "last_measurement_scan": "2026-02-01T00:00:00Z",
+        },
+        "scan_history": [
+            {
+                "timestamp": "2026-02-01T00:00:00Z",
+                "lang": "python",
+                "overall_score": 50.0,
+                "objective_score": 60.0,
+                "measure_only": True,
+            }
+        ],
+        "overall_score": 75.0,
+        "objective_score": 80.0,
+        "dimension_scores": {},
+        "scan_count": 3,
+    }
+    refresh_scan_history_scores(state)
+    row = state["scan_history"][-1]
+    assert row["objective_score"] == 80.0, (
+        "measurement row must refresh post-reconciliation, "
+        f"got stale {row['objective_score']}"
+    )
+
+
+def test_first_scan_measure_only_still_refreshes_history() -> None:
+    """Edge pin: no full scan has ever run — ``last_scan`` is absent.
+
+    The refresh must still reach the measurement row, or the very first
+    measurement scan of a project can never update its snapshot.
+    """
+    from amussis.engine._state.merge_history import refresh_scan_history_scores
+
+    state: dict = {
+        "scan_metadata": {
+            "source": "scan",
+            "last_measurement_scan": "2026-02-01T00:00:00Z",
+        },
+        "scan_history": [
+            {
+                "timestamp": "2026-02-01T00:00:00Z",
+                "lang": "python",
+                "objective_score": 60.0,
+                "measure_only": True,
+            }
+        ],
+        "objective_score": 81.0,
+        "overall_score": 76.0,
+        "dimension_scores": {},
+        "scan_count": 1,
+    }
+    refresh_scan_history_scores(state)
+    assert state["scan_history"][-1]["objective_score"] == 81.0

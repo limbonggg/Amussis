@@ -37,19 +37,23 @@ def _record_scan_metadata(
     ``last_scan``/``scan_count`` and the tool/scan-path metadata beside them.
 
     A measurement-only scan still counts as a scan: ``scan_count`` advances
-    (progression trim cadence, skip resurfacing age, wontfix decay and the
-    fresh-assessment preservation window all key off it, and the detector
-    cache invalidates on file fingerprints, never on this counter). What
+    (progression trim cadence, wontfix decay and the fresh-assessment
+    preservation window key off it, and the detector cache invalidates on
+    file fingerprints, never on this counter). Lifecycle readers — the
+    scan gate, the postflight marker, skip resurfacing — do not consume
+    the raw counter: they read the folded ``lifecycle_scan_count`` so a
+    measurement never ages a skip nor reads as the cycle's scan. What
     must not advance is the *lifecycle* reading of the counter: the full
     scan's timestamp stays in ``last_scan``, and the measurement's own
     freshness is recorded under ``scan_metadata.last_measurement_scan``
     instead, so consumers can tell mechanical truth was refreshed without
-    a lifecycle scan. The ``scan_gate_status`` predicate additionally
-    folds the count back by the number of measurement scans since the
-    cycle started (``scan_metadata.measure_only_scans_since_baseline``),
-    so a measurement can never read as the cycle's post-plan scan. The
-    next full scan clears the measurement markers: its ``last_scan`` then
-    covers both.
+    a lifecycle scan. The folding itself lives in
+    ``lifecycle_scan_count`` (it subtracts
+    ``scan_metadata.measure_only_scans_since_baseline`` from the raw
+    counter) — lifecycle predicates consume that folded count and never
+    fold again, so a measurement can never read as the cycle's post-plan
+    scan. The next full scan clears the measurement markers: its
+    ``last_scan`` then covers both.
     """
     if not measure_only:
         state["last_scan"] = now
@@ -210,10 +214,23 @@ def refresh_scan_history_scores(state: StateModel) -> None:
     """Update only this scan's history snapshot after disposition reconciliation."""
     current_scan = state.get("last_scan")
     history = state.get("scan_history")
-    if not current_scan or not isinstance(history, list) or not history:
+    if not isinstance(history, list) or not history:
+        return
+    # Measurement scans deliberately leave ``last_scan`` frozen at the
+    # previous full scan; their rows are stamped with the measurement's own
+    # timestamp (mirrored in scan_metadata.last_measurement_scan). Matching
+    # only ``last_scan`` would silently no-op every measurement refresh —
+    # and on a state whose first-ever scan is a measurement there is no
+    # full-scan timestamp at all.
+    metadata = coerce_mapping(state.get("scan_metadata"))
+    measurement_scan = metadata.get("last_measurement_scan")
+    candidates = {
+        ts for ts in (current_scan, measurement_scan) if isinstance(ts, str) and ts
+    }
+    if not candidates:
         return
     latest = history[-1]
-    if isinstance(latest, dict) and latest.get("timestamp") == current_scan:
+    if isinstance(latest, dict) and latest.get("timestamp") in candidates:
         previous_objective = latest.get("objective_score")
         latest.update(cast(ScanHistoryEntry, _scan_score_snapshot(state)))
         if latest.get("objective_score") != previous_objective:
