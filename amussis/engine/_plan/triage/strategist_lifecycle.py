@@ -10,9 +10,10 @@ from typing import Any
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.triage.strategist_trajectories import _dimension_name_for_issue
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 @dataclass(frozen=True)

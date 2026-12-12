@@ -19,8 +19,8 @@ from amussis.engine._plan.refresh_lifecycle import (
     LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT,
     current_lifecycle_phase,
 )
-from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.issues import counts_toward_objective_backlog
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.snapshot_partitions import (
     _build_item_partitions,

@@ -18,16 +18,18 @@ from amussis.base.text_utils import is_numeric
 from amussis.base.rounding import display_score
 from amussis.engine._state import recompute_stats
 from amussis.engine._state.filtering import _matches_pattern
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     is_imported_confirmed_concern,
     is_review_defect_work_item,
 )
-from amussis.engine._state.schema import (
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import preserve_integrity_target
+from amussis.engine.contracts.state_types import (
     StateModel,
     SubjectiveAssessment,
+)
+from amussis.engine._state.schema import (
     ensure_state_defaults,
-    preserve_integrity_target,
-    utc_now,
     validate_state_invariants,
 )
 

@@ -34,7 +34,7 @@ def test_runtime_modules_use_canonical_state_and_plan_surfaces() -> None:
             ],
         ),
         "engine/_work_queue/core.py": (
-            ["from amussis.engine._state.schema import StateModel"],
+            ["from amussis.engine.contracts.state_types import StateModel"],
             ["from amussis.state import"],
         ),
     }

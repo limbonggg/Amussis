@@ -32,10 +32,12 @@ from amussis.base.output.fallbacks import (
 from amussis.base.runtime_state import current_runtime_context
 from amussis.base.repair import RepairReport
 from amussis.engine._plan.refresh_lifecycle import migrate_legacy_phase
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     PLAN_VERSION,
     EpicTriageMeta,
     PlanModel,
+)
+from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,
     validate_plan,
@@ -50,11 +52,9 @@ from amussis.engine._plan.triage.protection import (
     protection_state,
     protection_state_from_meta,
 )
-from amussis.engine._state.schema import (
-    get_state_dir,
-    json_default,
-    utc_now,
-)
+from amussis.engine._state.schema import get_state_dir
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.state_api import json_default
 
 logger = logging.getLogger(__name__)
 

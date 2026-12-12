@@ -53,14 +53,17 @@ from amussis.engine._plan.lifecycle.constants import (
 from amussis.engine._plan.lifecycle.phase import derive_display_phase as _derive_display_phase
 from amussis.engine._plan.lifecycle.phase import user_facing_mode
 from amussis.engine._plan.lifecycle.signals import LifecycleSignals
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     PlanModel,
     RefreshState,
+)
+from amussis.engine._plan.schema import (
     ensure_plan_defaults,
     live_planned_queue_ids,
 )
-from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.issues import counts_toward_objective_backlog
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 _POSTFLIGHT_SCAN_KEY: Literal["postflight_scan_completed_at_scan_count"] = (
     "postflight_scan_completed_at_scan_count"

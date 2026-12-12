@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from amussis.engine._state.schema import StateModel, utc_now
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_types import StateModel
 
 DEFER_ESCALATE_AFTER_SCANS = 3
 DEFER_ESCALATE_AFTER_DAYS = 7

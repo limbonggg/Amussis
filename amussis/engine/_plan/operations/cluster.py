@@ -16,16 +16,16 @@ from amussis.engine._plan.cluster_semantics import (
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.queue import move_items
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     EPIC_PREFIX,
     Cluster,
     PlanModel,
-    ensure_plan_defaults,
 )
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import guarded_protected_ids
 from amussis.state_io import StateModel, work_items_of
-from amussis.engine._state.schema import utc_now
+from amussis.engine.contracts.issues import utc_now
 
 
 def _cluster_or_raise(plan: PlanModel, cluster_name: str) -> Cluster:

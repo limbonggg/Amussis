@@ -33,7 +33,7 @@ from amussis.engine._work_queue.assessment_refresh import (
     same_cycle_assessment_coverage,
 )
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
-from amussis.engine._state.issue_semantics import is_review_work_item
+from amussis.engine.contracts.issues import is_review_work_item
 from amussis.engine._work_queue.synthetic_workflow import (
     build_communicate_score_item,
     build_create_plan_item,

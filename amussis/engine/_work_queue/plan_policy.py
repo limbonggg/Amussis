@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from amussis.base.config import target_strict_for_state
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import (
     QueueBuildOptions,

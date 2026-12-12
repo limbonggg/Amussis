@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 
 from amussis.engine._plan.operations.cluster import merge_clusters
-from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    empty_plan,
+    ensure_plan_defaults,
+)
 
 
 def _plan_with_clusters():

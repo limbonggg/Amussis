@@ -8,7 +8,7 @@ from typing import Any, cast
 from amussis.engine._plan.policy.stale import open_review_ids, triage_open_review_ids
 from amussis.engine._plan.triage.lifecycle import ensure_active_triage_issue_ids
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.plan_state import Cluster, PlanModel
 from amussis.engine.plan_triage import (
     active_triage_issue_ids as _active_triage_issue_ids,

@@ -8,14 +8,16 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine._plan.skip_policy import skip_kind_state_status
-from amussis.engine._state.issue_semantics import ensure_work_item_semantics
-from amussis.engine._state.schema import (
+from amussis.engine.contracts.issues import ensure_work_item_semantics
+from amussis.engine.contracts.issues import (
     WorkItem,
-    ensure_state_defaults,
-    scan_source,
     utc_now,
+)
+from amussis.engine.contracts.state_reads import (
+    scan_source,
     work_items_of,
 )
+from amussis.engine._state.schema import ensure_state_defaults
 
 
 def _readable_token(value: str) -> str:

@@ -25,12 +25,14 @@ __all__ = [
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
-from amussis.engine._state.schema import (
+from amussis.engine.contracts.issues import (
     Issue,
-    StateModel,
-    ensure_state_defaults,
-    preserve_integrity_target,
     utc_now,
+)
+from amussis.engine.contracts.state_reads import preserve_integrity_target
+from amussis.engine.contracts.state_types import StateModel
+from amussis.engine._state.schema import (
+    ensure_state_defaults,
     validate_state_invariants,
 )
 from amussis.engine._state.scope import (

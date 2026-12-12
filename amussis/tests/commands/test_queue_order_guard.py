@@ -6,7 +6,10 @@ import importlib
 from unittest.mock import MagicMock
 
 from amussis.engine._plan.persistence import save_plan
-from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    empty_plan,
+    ensure_plan_defaults,
+)
 
 
 def _import_guard():

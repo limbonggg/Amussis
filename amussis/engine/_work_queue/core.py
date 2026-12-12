@@ -14,7 +14,7 @@ from amussis.engine._work_queue.models import (
 from amussis.engine._work_queue.plan_order import collapse_clusters
 from amussis.engine._work_queue.ranking import group_queue_items
 from amussis.engine._work_queue.selection import select_queue_items
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 def build_work_queue(
     state: StateModel,

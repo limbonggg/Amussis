@@ -7,13 +7,15 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     PlanModel,
     SkipEntry,
+)
+from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,
 )
-from amussis.engine._state.schema import utc_now
+from amussis.engine.contracts.issues import utc_now
 
 
 def set_focus(plan: PlanModel, cluster_name: str) -> None:

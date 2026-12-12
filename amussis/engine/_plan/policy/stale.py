@@ -10,9 +10,10 @@ from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequen
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
 from amussis.base.text_utils import slugify
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scorecard.projection import all_subjective_entries
 
 
@@ -24,7 +25,7 @@ def open_review_ids(state: StateModel | Mapping[str, Any]) -> set[str]:
     issues; mechanical findings never make triage stale — they are carried by
     the objective backlog, not by re-running triage.
     """
-    from amussis.engine._state.issue_semantics import is_review_work_item
+    from amussis.engine.contracts.issues import is_review_work_item
     return {
         fid
         for fid, f in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
@@ -46,7 +47,7 @@ def open_review_dimension_ids(
     work no execution surface can serve, so subjective sync excludes these IDs
     from its keep/inject sets until the findings are resolved.
     """
-    from amussis.engine._state.issue_semantics import is_review_work_item
+    from amussis.engine.contracts.issues import is_review_work_item
 
     covered: set[str] = set()
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))

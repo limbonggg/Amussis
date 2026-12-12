@@ -78,7 +78,10 @@ class TestMergeScan:
     """merge_scan integration with mocked sub-functions."""
 
     def _make_state(self):
-        from amussis.engine._state.schema import empty_state, ensure_state_defaults
+        from amussis.engine._state.schema import (
+            empty_state,
+            ensure_state_defaults,
+        )
 
         state = empty_state()
         ensure_state_defaults(state)

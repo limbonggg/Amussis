@@ -14,7 +14,7 @@ import amussis.app.commands.scan.coverage as scan_coverage_mod
 import amussis.app.commands.scan.workflow as scan_workflow_mod
 import amussis.app.commands.langs.cmd as langs_cmd_mod
 import amussis.engine._scoring.state_coverage as state_coverage_mod
-import amussis.engine._state.schema_types as state_schema_types_mod
+import amussis.engine.contracts.state_types as state_types_mod
 import amussis.engine.scan as planning_scan_mod
 import amussis.languages as languages_mod
 import amussis.languages.framework as public_framework_mod
@@ -122,8 +122,6 @@ def test_app_and_engine_runtime_paths_use_public_framework_facade() -> None:
         scan_coverage_mod,
         scan_workflow_mod,
         planning_scan_mod,
-        state_coverage_mod,
-        state_schema_types_mod,
     ):
         assert imports_under(module, "amussis.languages._framework") == set(), (
             module.__name__
@@ -131,6 +129,25 @@ def test_app_and_engine_runtime_paths_use_public_framework_facade() -> None:
         assert "amussis.languages.framework" in imported_modules(module), (
             module.__name__
         )
+
+
+def test_state_coverage_uses_contracts_coverage_port() -> None:
+    """Scoring coverage reads the record through the contracts port."""
+    assert imports_under(state_coverage_mod, "amussis.languages._framework") == set()
+    assert imports_under(state_coverage_mod, "amussis.languages.framework") == set()
+    assert (
+        "amussis.engine.contracts.coverage_types"
+        in imported_modules(state_coverage_mod)
+    )
+
+
+def test_state_types_port_avoids_framework_facade() -> None:
+    """The state document port is a leaf: no framework imports at all."""
+    assert imports_under(state_types_mod, "amussis.languages._framework") == set()
+    assert imports_under(state_types_mod, "amussis.languages.framework") == set()
+    assert "amussis.engine.contracts.coverage_types" in imported_modules(
+        state_types_mod
+    )
 
 def test_languages_readme_documents_current_runtime_boundary() -> None:
     repo_root = Path(__file__).resolve().parents[3]

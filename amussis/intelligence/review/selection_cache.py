@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel_to_project
-from amussis.engine.state_api import work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
 
 logger = logging.getLogger(__name__)
 

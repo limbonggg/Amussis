@@ -19,14 +19,18 @@ from amussis.engine._plan.constants import (
 )
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
-from amussis.engine._plan.schema import EpicTriageMeta, PlanModel, ensure_plan_defaults
+from amussis.engine.contracts.plan_types import (
+    EpicTriageMeta,
+    PlanModel,
+)
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.triage.lifecycle import (
     ensure_active_triage_issue_ids,
     inject_triage_stages,
 )
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt, frozen_scope_or_raise
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 from .defer_policy import (
     DeferEscalationOptions,

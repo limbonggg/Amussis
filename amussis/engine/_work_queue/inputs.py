@@ -9,7 +9,8 @@ from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.synthetic import build_subjective_items
 from amussis.engine._work_queue.types import WorkQueueItem
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 def resolve_queue_inputs(

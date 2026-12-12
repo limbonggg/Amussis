@@ -17,7 +17,7 @@ from amussis.engine._work_queue.types import (
     PlanClusterRef,
     WorkQueueItem,
 )
-from amussis.engine.plan_ops import (
+from amussis.engine.contracts.plan_annotations import (
     get_issue_description,
     get_issue_note,
     get_issue_override,

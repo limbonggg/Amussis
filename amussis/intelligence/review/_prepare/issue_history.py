@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from amussis.base.enums import issue_status_tokens, resolved_statuses
-from amussis.engine.state_api import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.base.coercions import coerce_mapping
 
 _RESOLVED_STATUSES = resolved_statuses()

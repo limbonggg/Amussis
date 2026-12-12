@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel_to_project, resolve_path
-from amussis.engine.state_api import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.intelligence.review._context.patterns import (
     ERROR_PATTERNS as _ERROR_PATTERNS,
 )

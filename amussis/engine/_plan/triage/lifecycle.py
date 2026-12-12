@@ -20,7 +20,7 @@ from amussis.engine._plan.triage.plan_state_access import (
 )
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import coverage_open_ids
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.plan_state import PlanModel
 
 _ACTIVE_TRIAGE_ISSUE_IDS_KEY = "active_triage_issue_ids"

@@ -16,8 +16,8 @@ from amussis.engine._scoring.policy.core import (
     detector_policy,
     is_failure,
 )
-from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
-from amussis.engine._state.schema import Issue
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
+from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.test_coverage.metrics import _loc_weight
 
 _FILE_CAP_HIGH_THRESHOLD = 6

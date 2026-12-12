@@ -5,7 +5,10 @@ from __future__ import annotations
 from amussis.app.commands.plan.override.resolve_helpers import (
     check_cluster_guard as _check_cluster_guard,
 )
-from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    empty_plan,
+    ensure_plan_defaults,
+)
 
 
 def _plan_with_cluster(name: str, issue_ids: list[str]) -> dict:

@@ -16,14 +16,14 @@ from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.enums import Status
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.policy.subjective import (
     NON_OBJECTIVE_DETECTORS as _NON_OBJECTIVE_DETECTORS,
 )
 from amussis.engine._plan.policy.subjective import (
     SubjectiveVisibility,
 )
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 
 def has_objective_backlog(

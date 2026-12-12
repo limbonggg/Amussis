@@ -22,8 +22,8 @@ from amussis.engine._scoring.state_integration_dimensions import (
 )
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.subjective.core import placeholder_assessment
-from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_lang import resolve_state_lang
 
 # ``verified_strict`` is included so a detector whose only counted findings

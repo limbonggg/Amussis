@@ -100,16 +100,18 @@ def test_runtime_scope_cycle_ratchet(graph) -> None:
     )
 
 
-MAX_STATIC_CROSS_LAYER_MODULES = 33
+MAX_STATIC_CROSS_LAYER_MODULES = 0
 
 
 def test_all_scope_cycle_ratchet(graph) -> None:
-    """``all`` scope: the annotation-only cycle is real coupling, not fatal.
+    """``all`` scope: zero cross-layer cycle modules, annotations included.
 
-    This is where the scopes disagree: cross-layer cycle modules are 0 under
-    ``runtime`` and 36 under ``all``, because ``TYPE_CHECKING`` edges cannot
-    execute.  Ratcheting the ``all`` number separately keeps that difference
-    visible instead of folding it into one "cycles" figure that means neither.
+    The cross-layer annotation cycle that used to separate the scopes is
+    gone (the persisted coverage record now lives in the contracts port,
+    so no ``TYPE_CHECKING`` edge reaches outward for a schema shape).
+    The pin is therefore 0: any future cross-layer cycle — runtime or
+    type-only — fails here. Intra-layer ``all``-scope SCCs (treesitter,
+    review prepare, narrative types) carry no cross-layer budget.
     """
     adjacency, scopes = graph
     data = arch_graph.report(adjacency, scopes, scope_filter="all")
@@ -153,7 +155,7 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
     """
     guarded = [
         "amussis.engine.contracts.review_dimensions.providers",
-        "amussis.engine._state.schema_types",
+        "amussis.engine.contracts.state_types",
         "amussis.engine._scoring.state_coverage",
     ]
     for module in guarded:
@@ -176,14 +178,12 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
         )
 
 
-MAX_RUNTIME_UPWARD_EDGES = 24
+MAX_RUNTIME_UPWARD_EDGES = 5
 
 RUNTIME_UPWARD_BY_TARGET = {
-    "amussis.engine._state.filtering": 17,
     "amussis.engine.hook_registry": 1,
-    "amussis.intelligence.review.dimensions.data": 2,
-    "amussis.engine._state.schema_types_issues": 2,
     "amussis.intelligence.integrity": 1,
+    "amussis.intelligence.review.dimensions.data": 2,
     "amussis.languages.framework": 1,
 }
 
@@ -193,7 +193,7 @@ def test_runtime_upward_edge_ratchet(graph) -> None:
 
     Cycle count cannot catch this: an upward edge is a *direction* defect and
     can exist with zero SCCs, which is exactly the state after the
-    ``engine/contracts`` re-file (0 cross-layer runtime SCCs, 24 upward edges).
+    ``engine/contracts`` re-file (0 cross-layer runtime SCCs, 5 upward edges).
     """
     adjacency, scopes = graph
     data = arch_graph.report(adjacency, scopes, scope_filter="runtime")
@@ -381,7 +381,7 @@ def test_facade_bypass_ratchet() -> None:
 MAX_BASELINE_PAIRS = {
     "work_queue": 0,
     "plan": 64,
-    "state": 178,
+    "state": 14,
     "scoring": 25,
     "concerns": 0,
     "framework": 0,
@@ -510,16 +510,14 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
     editing one silently widens what passes. dev/ARCHITECTURE.md §3 tabulates
     the same numbers; a change here must move the doc table in the same commit.
     """
-    assert MAX_RUNTIME_UPWARD_EDGES == 24, (
+    assert MAX_RUNTIME_UPWARD_EDGES == 5, (
         "upward-edge ceiling changed — update dev/ARCHITECTURE.md §3 "
-        "(the ≤24 cap and the direction-rule prose) in the same change"
+        "(the ≤5 cap and the direction-rule prose) in the same change"
     )
     assert RUNTIME_UPWARD_BY_TARGET == {
-        "amussis.engine._state.filtering": 17,
         "amussis.engine.hook_registry": 1,
-        "amussis.intelligence.review.dimensions.data": 2,
-        "amussis.engine._state.schema_types_issues": 2,
         "amussis.intelligence.integrity": 1,
+        "amussis.intelligence.review.dimensions.data": 2,
         "amussis.languages.framework": 1,
     }, (
         "per-target upward ceilings changed — update dev/ARCHITECTURE.md §3 "
@@ -539,9 +537,9 @@ def test_cycle_budgets_match_the_architecture_record() -> None:
         "('1 runtime SCC holding 3 modules (largest 3)' sentence) in the "
         "same change"
     )
-    assert MAX_STATIC_CROSS_LAYER_MODULES == 33, (
-        "annotation-only cycle budget changed — update dev/ARCHITECTURE.md §3 "
-        "('The budget is 33') in the same change"
+    assert MAX_STATIC_CROSS_LAYER_MODULES == 0, (
+        "cross-layer cycle budget changed — update dev/ARCHITECTURE.md §3 "
+        "('The cross-layer cycle budget is 0') in the same change"
     )
 
 
@@ -575,7 +573,7 @@ def test_facade_budgets_match_the_architecture_record() -> None:
         "work_queue": 0,
         "concerns": 0,
         "plan": 64,
-        "state": 178,
+        "state": 14,
         "scoring": 25,
         "framework": 0,
     }, (

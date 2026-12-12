@@ -7,7 +7,7 @@ from datetime import datetime as _dt
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView
-from amussis.state_io import work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
 from amussis.intelligence.narrative._constants import _REMINDER_DECAY_THRESHOLD
 from amussis.intelligence.narrative.reminders_rules_primary import _feedback_base_url
 from amussis.intelligence.narrative.review_staleness import (

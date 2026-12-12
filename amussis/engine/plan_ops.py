@@ -5,7 +5,7 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from amussis.engine._plan.annotations import (
+from amussis.engine.contracts.plan_annotations import (
     annotation_counts,
     get_issue_description,
     get_issue_note,

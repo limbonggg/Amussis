@@ -1,18 +1,37 @@
 """Engine-internal facade for state/scoring access (L4 public door).
 
 The ROOT-level ``state_io``/``state_ops`` shims are the operator-facing
-compatibility surface and their edges are budgeted per source layer — engine
-modules consuming them inflate the L4 root-edge budget. This module is the
-sanctioned engine-local door for the state and scoring symbols packages
-legitimately share across `_`-private package boundaries inside L4 (and for
-L5 intelligence consumers with no root edge to spend). It is registered as a
-facade for both rules in ``tools/arch/facade_lint.py``; importing
-``amussis.engine._state`` or ``amussis.engine._scoring`` internals directly
-from outside those packages remains a ratcheted bypass.
+compatibility surface and their edges are budgeted per source layer —
+engine modules consuming them inflate the L4 root-edge budget. This
+module is the sanctioned engine-local door for the state and scoring
+symbols packages legitimately share across `_`-private package
+boundaries inside L4 (and for L5 intelligence consumers with no root
+edge to spend). It is registered as a facade for both rules in
+``tools/arch/facade_lint.py``; importing ``amussis.engine._state`` or
+``amussis.engine._scoring`` internals directly from outside those
+packages remains a ratcheted bypass.
 
-Long-term direction (architecture audit): this narrow port is where the
-dict-typed boundary graduates into a typed one — extend it deliberately,
-never by accident.
+Port layout (umbrella over narrow ports, not a god module):
+
+- ``engine.contracts.state_types`` — the persisted document shapes
+  (``StateModel``, ``ScanDiff``, and the nested score/review records).
+  Pure typing leaf at L1; most consumers should import it directly.
+- ``engine.contracts.state_reads`` — the shared read helpers
+  (``work_items_of``, ``scan_source`` and friends). Also L1.
+- ``engine.contracts.issues`` — work-item taxonomy and semantics.
+- ``engine.contracts.state_types_review`` — review/assessment records.
+- ``engine._state.schema_scores`` — score snapshot reads, re-exported
+  here because the snapshot door (`state_score_snapshot`) stays the
+  operator-facing surface for them.
+- Behavior access that must cross `_`-private boundaries without a
+  root edge stays behind this door as imported below: filtering scope
+  helpers, merge/coerce operations, and the scoring policy/results
+  symbols intelligence consumes.
+
+This umbrella intentionally stays small for *types*: the typed
+document and read ports above are the primary doors. Extend this
+module only for symbols that must cross `_`-private boundaries inside
+L4 without a root edge, never as a second god surface.
 """
 
 from __future__ import annotations
@@ -22,28 +41,31 @@ from amussis.engine._state.filtering import (
     merge_group_representative,
     path_scoped_issues,
 )
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
+    Issue,
     is_assessment_request,
     is_review_work_item,
+    utc_now,
+)
+from amussis.engine.contracts.state_reads import (
+    scan_metrics_available,
+    work_items_of,
+)
+from amussis.engine.contracts.state_types import (
+    ScanDiff,
+    StateModel,
 )
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.resolution import coerce_assessment_score
-from amussis.engine._state.schema import (
-    Issue,
-    ScanDiff,
-    StateModel,
-    scan_metrics_available,
-    utc_now,
-    work_items_of,
-)
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,
     get_overall_score,
     get_strict_score,
     get_verified_strict_score,
+    json_default,
 )
-from amussis.engine._state.schema_types_review import AssessmentImportAuditEntry
+from amussis.engine.contracts.state_types_review import AssessmentImportAuditEntry
 from amussis.engine._scoring.policy.core import (
     HOLISTIC_POTENTIAL,
     SUBJECTIVE_TARGET_MATCH_TOLERANCE,
@@ -77,6 +99,7 @@ __all__ = [
     "get_verified_strict_score",
     "is_assessment_request",
     "is_review_work_item",
+    "json_default",
     "matches_target_score",
     "merge_group_adjacency",
     "merge_group_representative",

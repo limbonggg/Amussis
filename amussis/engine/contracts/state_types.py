@@ -1,11 +1,19 @@
-"""TypedDict model definitions for persisted state payloads."""
+"""TypedDict model definitions for persisted state payloads.
+
+State read port (contracts layer): the persisted document shapes every
+consumer reads, defined here so queue, scoring, plan, and review
+consumers depend on the L1 contract leaf instead of the `_state` schema
+internals. The schema implementation (`_state/schema.py`: defaults,
+repair, migrations) stays persistence-internal and consumes these types;
+it re-exports them for its own internal callers.
+"""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NotRequired, Required, TypedDict
+from typing import Any, NotRequired, Required, TypedDict
 
 from amussis.engine.contracts.issues import Issue, WorkItem
-from amussis.engine._state.schema_types_issues import (
+from amussis.engine.contracts.state_types_issues import (
     DimensionScore,
     ScanHistoryEntry,
     ScoreConfidenceDetector,
@@ -13,7 +21,7 @@ from amussis.engine._state.schema_types_issues import (
     StateStats,
     TierStats,
 )
-from amussis.engine._state.schema_types_review import (
+from amussis.engine.contracts.state_types_review import (
     AssessmentImportAuditEntry,
     AttestationLogEntry,
     ConcernDismissal,
@@ -28,8 +36,7 @@ from amussis.engine._state.schema_types_review import (
     SubjectiveAssessmentJudgment,
     SubjectiveIntegrity,
 )
-if TYPE_CHECKING:
-    from amussis.languages.framework import ScanCoverageRecord
+from amussis.engine.contracts.coverage_types import ScanCoverageRecord
 
 
 class ScanMetadataModel(TypedDict, total=False):

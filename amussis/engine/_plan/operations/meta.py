@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_sequence
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     ExecutionLogEntry,
     PlanModel,
-    ensure_plan_defaults,
 )
-from amussis.engine._state.schema import utc_now
+from amussis.engine._plan.schema import ensure_plan_defaults
+from amussis.engine.contracts.issues import utc_now
 
 _DEFAULT_MAX_LOG_ENTRIES = 10000
 

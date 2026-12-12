@@ -13,7 +13,11 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.base.tooling import compute_tool_hash, current_tool_version
-from amussis.engine._state.schema import ScanDiff, ScanHistoryEntry, StateModel
+from amussis.engine.contracts.state_types import (
+    ScanDiff,
+    ScanHistoryEntry,
+    StateModel,
+)
 
 
 def _record_scan_metadata(

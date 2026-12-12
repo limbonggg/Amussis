@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.triage.core import detect_recurring_patterns
 from amussis.engine._plan.triage.strategist_lifecycle import (
     CommitHistoryInsights,
@@ -38,8 +38,9 @@ from amussis.engine._plan.triage.strategist_trajectories import (
     score_trajectory,
     wontfix_debt_trajectory,
 )
-from amussis.engine._state.issue_semantics import is_review_work_item
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.issues import is_review_work_item
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,6 @@ import json
 
 import amussis.engine._state.filtering as filtering_mod
 import amussis.engine.contracts.issues as issues_contract
-import amussis.engine._state.issue_semantics as issue_semantics_mod
 import amussis.engine._state.noise as noise_mod
 import amussis.engine._state.persistence as persistence_mod
 import amussis.engine._state.resolution as resolution_mod
@@ -86,22 +85,22 @@ def test_issue_semantics_normalize_legacy_detector_rows():
     }
     mechanical_issue = {"id": "unused::src/a.py::x", "detector": "unused", "detail": {}}
 
-    issue_semantics_mod.ensure_work_item_semantics(review_issue)
-    issue_semantics_mod.ensure_work_item_semantics(concern_issue)
-    issue_semantics_mod.ensure_work_item_semantics(request_issue)
-    issue_semantics_mod.ensure_work_item_semantics(mechanical_issue)
+    issues_contract.ensure_work_item_semantics(review_issue)
+    issues_contract.ensure_work_item_semantics(concern_issue)
+    issues_contract.ensure_work_item_semantics(request_issue)
+    issues_contract.ensure_work_item_semantics(mechanical_issue)
 
-    assert review_issue["work_item_kind"] == issue_semantics_mod.REVIEW_DEFECT
-    assert review_issue["issue_kind"] == issue_semantics_mod.REVIEW_DEFECT
-    assert review_issue["origin"] == issue_semantics_mod.REVIEW_IMPORT_ORIGIN
-    assert concern_issue["work_item_kind"] == issue_semantics_mod.REVIEW_CONCERN
-    assert concern_issue["issue_kind"] == issue_semantics_mod.REVIEW_CONCERN
-    assert request_issue["work_item_kind"] == issue_semantics_mod.ASSESSMENT_REQUEST
-    assert request_issue["issue_kind"] == issue_semantics_mod.ASSESSMENT_REQUEST
-    assert request_issue["origin"] == issue_semantics_mod.SYNTHETIC_TASK_ORIGIN
-    assert mechanical_issue["work_item_kind"] == issue_semantics_mod.MECHANICAL_DEFECT
-    assert mechanical_issue["issue_kind"] == issue_semantics_mod.MECHANICAL_DEFECT
-    assert mechanical_issue["origin"] == issue_semantics_mod.SCAN_ORIGIN
+    assert review_issue["work_item_kind"] == issues_contract.REVIEW_DEFECT
+    assert review_issue["issue_kind"] == issues_contract.REVIEW_DEFECT
+    assert review_issue["origin"] == issues_contract.REVIEW_IMPORT_ORIGIN
+    assert concern_issue["work_item_kind"] == issues_contract.REVIEW_CONCERN
+    assert concern_issue["issue_kind"] == issues_contract.REVIEW_CONCERN
+    assert request_issue["work_item_kind"] == issues_contract.ASSESSMENT_REQUEST
+    assert request_issue["issue_kind"] == issues_contract.ASSESSMENT_REQUEST
+    assert request_issue["origin"] == issues_contract.SYNTHETIC_TASK_ORIGIN
+    assert mechanical_issue["work_item_kind"] == issues_contract.MECHANICAL_DEFECT
+    assert mechanical_issue["issue_kind"] == issues_contract.MECHANICAL_DEFECT
+    assert mechanical_issue["origin"] == issues_contract.SCAN_ORIGIN
 
 
 def test_is_imported_confirmed_concern_scopes_by_verdict_and_origin():
@@ -121,11 +120,11 @@ def test_is_imported_confirmed_concern_scopes_by_verdict_and_origin():
         "detail": {"concern_verdict": "dismissed"},
     }
     for row in (confirmed, scan_signal, dismissed):
-        issue_semantics_mod.ensure_work_item_semantics(row)
+        issues_contract.ensure_work_item_semantics(row)
 
-    assert issue_semantics_mod.is_imported_confirmed_concern(confirmed) is True
-    assert issue_semantics_mod.is_imported_confirmed_concern(scan_signal) is False
-    assert issue_semantics_mod.is_imported_confirmed_concern(dismissed) is False
+    assert issues_contract.is_imported_confirmed_concern(confirmed) is True
+    assert issues_contract.is_imported_confirmed_concern(scan_signal) is False
+    assert issues_contract.is_imported_confirmed_concern(dismissed) is False
 
 
 def test_validate_state_invariants_rejects_invalid_issue_semantics():
@@ -146,7 +145,7 @@ def test_validate_state_invariants_rejects_invalid_issue_semantics():
             "resolved_at": None,
             "reopen_count": 0,
             "issue_kind": "not_real",
-            "origin": issue_semantics_mod.SCAN_ORIGIN,
+            "origin": issues_contract.SCAN_ORIGIN,
         }
     }
 

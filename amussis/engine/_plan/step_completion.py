@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.enums import Status
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 

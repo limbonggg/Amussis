@@ -10,13 +10,16 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.constants import TRIAGE_IDS, is_synthetic_id
 from amussis.engine._plan.policy.stale import triage_open_review_ids
-from amussis.engine._plan.schema import Cluster, PlanModel
+from amussis.engine.contracts.plan_types import (
+    Cluster,
+    PlanModel,
+)
 from amussis.engine._plan.triage.playbook import (
     TriageProgress,
     compute_triage_progress,
 )
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 _cluster_issue_ids = cluster_issue_ids
 

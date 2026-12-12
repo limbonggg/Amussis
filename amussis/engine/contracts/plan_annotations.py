@@ -1,9 +1,16 @@
-"""Read helpers for per-issue plan override annotations."""
+"""Read helpers for per-issue plan override annotations (contracts layer).
+
+Pure readers over the persisted ``overrides`` mapping: no `_plan`
+imports, so queue code reads annotations through the contracts port
+instead of reaching across the plan facade boundary. The former
+`_plan.annotations` home is gone; this module is the single
+door.
+"""
 
 from __future__ import annotations
 
 from typing import Any
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping
 
 

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
-from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults, triage_clusters
+from amussis.engine._plan.schema import (
+    empty_plan,
+    ensure_plan_defaults,
+    triage_clusters,
+)
 
 
 def _state_with_review_issues(*ids: str) -> dict:

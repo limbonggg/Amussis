@@ -11,11 +11,11 @@ from amussis.base.enums import issue_status_tokens
 from amussis.base.registry import DETECTORS
 from amussis.engine._plan.cluster_semantics import ACTION_TYPE_AUTO_FIX
 from amussis.engine._plan.constants import is_triage_id
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     is_assessment_request,
     is_review_defect_work_item,
 )
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._work_queue.types import WorkQueueItem
 
 ALL_STATUSES = set(issue_status_tokens(include_all=True))

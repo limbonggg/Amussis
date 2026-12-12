@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.promoted_ids import add_promoted_ids, prune_promoted_ids
-from amussis.engine._plan.schema import PlanModel, SkipEntry, ensure_plan_defaults
+from amussis.engine.contracts.plan_types import (
+    PlanModel,
+    SkipEntry,
+)
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import guarded_protected_ids
 

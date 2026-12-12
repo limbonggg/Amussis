@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import TypeVar
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 _Item = TypeVar("_Item", bound=Mapping[str, object])
 

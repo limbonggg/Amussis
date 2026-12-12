@@ -21,7 +21,7 @@ import pytest
 
 from amussis.engine._scoring.state_integration import _update_objective_health
 from amussis.engine._state.schema import empty_state
-from amussis.engine._state.schema_types_issues import DimensionScore
+from amussis.engine.contracts.state_types import DimensionScore
 
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,

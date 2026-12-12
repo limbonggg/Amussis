@@ -29,17 +29,20 @@ from amussis.base.prompt_text import (
     single_line,
 )
 from amussis.engine._plan.cluster_semantics import cluster_autofix_hint
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     EPIC_PREFIX,
     Cluster,
     PlanModel,
+)
+from amussis.engine._plan.schema import (
     ensure_plan_defaults,
     triage_clusters,
 )
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
-from amussis.engine._state.issue_semantics import is_defect_work_item
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.issues import is_defect_work_item
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 @dataclass(init=False)
@@ -142,7 +145,7 @@ def _split_open_issue_buckets(
         elif kind == "mechanical_defect":
             open_mechanical[issue_id] = issue
         elif is_defect_work_item(issue):
-            from amussis.engine._state.issue_semantics import is_review_work_item
+            from amussis.engine.contracts.issues import is_review_work_item
             if is_review_work_item(issue):
                 open_review[issue_id] = issue
             else:

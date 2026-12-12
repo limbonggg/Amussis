@@ -16,14 +16,17 @@ from amussis.engine._plan.auto_cluster_sync import (
 from amussis.engine._plan.cluster_semantics import cluster_is_active
 from amussis.engine._plan.constants import AUTO_PREFIX
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.sync.context import is_mid_cycle
 from amussis.engine._plan.triage.protection import (
     clear_protected_triage_artifacts,
     guarded_protected_ids,
     protection_state,
 )
-from amussis.engine._state.schema import StateModel, utc_now, work_items_of
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 def _clear_missing_cluster_override(

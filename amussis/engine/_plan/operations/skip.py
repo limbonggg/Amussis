@@ -6,7 +6,11 @@ from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_emp
 from amussis.engine._plan.operations.queue import _remove_id_from_lists
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
-from amussis.engine._plan.schema import PlanModel, SkipEntry, ensure_plan_defaults
+from amussis.engine.contracts.plan_types import (
+    PlanModel,
+    SkipEntry,
+)
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.skip_policy import (
     skip_kind_needs_state_reopen,
     skip_kind_state_status,
@@ -15,7 +19,7 @@ from amussis.engine._plan.triage.protection import (
     clear_protected_triage_artifacts,
     guarded_protected_ids,
 )
-from amussis.engine._state.schema import utc_now
+from amussis.engine.contracts.issues import utc_now
 
 
 def skip_items(

@@ -20,7 +20,7 @@ from amussis.engine._scoring.subjective.core import (
     DISPLAY_NAMES,
     placeholder_assessment,
 )
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 def _aggregate_scores(dim_scores: dict) -> dict[str, float]:
     """Derive the four aggregate scores from dimension-level data.

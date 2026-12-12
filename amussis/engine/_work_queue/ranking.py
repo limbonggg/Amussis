@@ -13,7 +13,8 @@ from amussis.engine._plan.constants import TRIAGE_STAGE_ORDER
 from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
 from amussis.engine._state.filtering import path_scoped_issues
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.confidence_order import CONFIDENCE_ORDER
 from amussis.engine._work_queue.helpers import (
     ACTION_TYPE_PRIORITY,

@@ -25,7 +25,7 @@ from amussis.engine._scoring.results.health import (
 from amussis.engine._scoring.state_integration_denominators import (
     _synthesize_denominators,
 )
-from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
 
 _EPSILON = 1e-9
 

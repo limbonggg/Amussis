@@ -8,12 +8,12 @@ A consumer reading the declared flags would see ``None`` for every real scan.
 
 from __future__ import annotations
 
-from amussis.engine._state.schema import (
-    ensure_state_defaults,
+from amussis.engine.contracts.state_reads import (
     scan_inventory_available,
     scan_metrics_available,
 )
-from amussis.engine._state.schema_types import ScanMetadataModel
+from amussis.engine._state.schema import ensure_state_defaults
+from amussis.engine.contracts.state_types import ScanMetadataModel
 
 
 def test_scan_metadata_model_does_not_promise_unwritten_availability_flags() -> None:

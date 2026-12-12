@@ -16,8 +16,9 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.base.enums import Status
-from amussis.engine._state.issue_semantics import is_synthetic_id
-from amussis.engine._state.schema import utc_now, work_items_of
+from amussis.engine.contracts.issues import is_synthetic_id
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import work_items_of
 
 PROGRESSION_VERSION = 1
 

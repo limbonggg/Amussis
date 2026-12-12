@@ -50,13 +50,12 @@ from amussis.engine._plan.policy.project import (
     format_policy_block,
     save_policy,
 )
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     ActionStep,
     EpicTriageMeta,
     EPIC_PREFIX,
     PLAN_VERSION,
     VALID_EPIC_DIRECTIONS,
-    VALID_SKIP_KINDS,
     Cluster,
     CommitRecord,
     ExecutionLogEntry,
@@ -64,12 +63,15 @@ from amussis.engine._plan.schema import (
     PlanModel,
     SkipEntry,
     SupersededEntry,
+)
+from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,
     executable_objective_ids,
     live_planned_queue_ids,
     triage_clusters,
     validate_plan,
+    VALID_SKIP_KINDS,
 )
 
 if TYPE_CHECKING:

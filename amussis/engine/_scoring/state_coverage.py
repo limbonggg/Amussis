@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_confidence, coerce_mapping
-from amussis.engine._state.schema import StateModel
-
-if TYPE_CHECKING:
-    from amussis.languages.framework import ScanCoverageRecord
+from amussis.engine.contracts.coverage_types import ScanCoverageRecord
+from amussis.engine.contracts.state_types import StateModel
 
 
 def _active_scan_coverage(state: StateModel) -> ScanCoverageRecord:
@@ -47,7 +45,7 @@ def _active_scan_coverage(state: StateModel) -> ScanCoverageRecord:
             latest_name, latest_key = str(name), key
     if latest_name is not None:
         payload = scan_coverage[latest_name]
-        return payload if isinstance(payload, dict) else {}
+        return cast(ScanCoverageRecord, payload) if isinstance(payload, dict) else {}
 
     history = state.get("scan_history")
     if isinstance(history, list) and history:
@@ -57,11 +55,11 @@ def _active_scan_coverage(state: StateModel) -> ScanCoverageRecord:
             if isinstance(lang_name, str) and lang_name:
                 payload = scan_coverage.get(lang_name)
                 if isinstance(payload, dict):
-                    return payload
+                    return cast(ScanCoverageRecord, payload)
 
     if len(scan_coverage) == 1:
         only = next(iter(scan_coverage.values()))
-        return only if isinstance(only, dict) else {}
+        return cast(ScanCoverageRecord, only) if isinstance(only, dict) else {}
     return {}
 
 

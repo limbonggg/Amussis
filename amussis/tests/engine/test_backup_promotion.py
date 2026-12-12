@@ -19,7 +19,8 @@ from typing import Any
 import pytest
 
 from amussis.engine._plan import persistence as plan_persistence
-from amussis.engine._plan.schema import PLAN_VERSION, empty_plan
+from amussis.engine.contracts.plan_types import PLAN_VERSION
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import CURRENT_VERSION
 

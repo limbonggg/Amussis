@@ -23,7 +23,7 @@ from amussis.engine._scoring.state_integration import (
     _synthesize_denominators,
     recompute_stats,
 )
-from amussis.engine._state.issue_semantics import SCORING_EXCLUDED_DETECTORS
+from amussis.engine.contracts.issues import SCORING_EXCLUDED_DETECTORS
 from amussis.engine._state.schema import empty_state
 
 _MISSING = object()
