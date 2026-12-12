@@ -16,6 +16,7 @@ from typing import Any
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
+    is_unresolvable_argv,
     resolve_command_argv,
     run_tool_result,
 )
@@ -252,9 +253,24 @@ def _run_cargo_metadata(
 ) -> tuple[ToolRunResult | None, list[str], list[str], dict[str, str]]:
     runner: Callable[..., subprocess.CompletedProcess[str]] = run_subprocess or subprocess.run
     workspace_root = find_workspace_root(scan_path)
+    metadata_argv = resolve_command_argv(
+        _CARGO_METADATA_CMD, scan_root=workspace_root
+    )
+    if is_unresolvable_argv(metadata_argv):
+        return (
+            ToolRunResult(
+                entries=[],
+                status="error",
+                error_kind="tool_not_found",
+                message="cargo not found outside the scanned tree",
+            ),
+            [],
+            [],
+            {},
+        )
     try:
         result = runner(
-            resolve_command_argv(_CARGO_METADATA_CMD),
+            metadata_argv,
             shell=False,
             cwd=str(workspace_root),
             capture_output=True,

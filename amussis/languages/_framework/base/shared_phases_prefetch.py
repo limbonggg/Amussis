@@ -200,7 +200,7 @@ def prewarm_review_phase_detectors(
         fingerprint = _file_fingerprint(
             scan_root=path,
             files=detector_files,
-            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',))}",
+            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',), path)}",
         )
         cached_entries = (
             _load_cached_boilerplate_entries(boilerplate_cache, fingerprint=fingerprint)
@@ -237,7 +237,7 @@ def prewarm_review_phase_detectors(
             files=files,
             zone_map=zone_map,
             include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang)}",
+            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang, path)}",
         )
         cached_result = (
             _load_cached_security_result(security_cache, fingerprint=fingerprint)

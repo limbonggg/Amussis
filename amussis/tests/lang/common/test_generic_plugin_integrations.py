@@ -220,8 +220,8 @@ class TestFixers:
 
     def test_fixer_counts_fixed_issues_per_file(self):
         tool = {
-            "label": "t", "cmd": "lint", "fmt": "gnu",
-            "id": "test_fixer_per_file", "tier": 2, "fix_cmd": "lint --fix",
+            "label": "t", "cmd": "/bin/true", "fmt": "gnu",
+            "id": "test_fixer_per_file", "tier": 2, "fix_cmd": "/bin/true --fix",
         }
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=1, stdout="", stderr=""),
@@ -256,8 +256,8 @@ class TestFixers:
             ]
 
         tool = {
-            "label": "t", "cmd": "lint", "fmt": "ruled",
-            "id": "test_fixer_by_rule", "tier": 2, "fix_cmd": "lint --fix",
+            "label": "t", "cmd": "/bin/true", "fmt": "ruled",
+            "id": "test_fixer_by_rule", "tier": 2, "fix_cmd": "/bin/true --fix",
         }
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=1, stdout="", stderr=""),
@@ -283,8 +283,8 @@ class TestFixers:
 
     def test_fixer_claims_nothing_when_recheck_fails(self):
         tool = {
-            "label": "t", "cmd": "lint", "fmt": "json",
-            "id": "test_fixer_recheck_fail", "tier": 2, "fix_cmd": "lint --fix",
+            "label": "t", "cmd": "/bin/true", "fmt": "json",
+            "id": "test_fixer_recheck_fail", "tier": 2, "fix_cmd": "/bin/true --fix",
         }
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=0, stdout="", stderr=""),

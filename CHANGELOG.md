@@ -197,6 +197,20 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Scan trust hardening (SEC-S2/S3/S4): scanning a Rust workspace now
+  prints a preflight warning listing `build.rs` scripts, proc-macro
+  crates and `.cargo/config.toml` — `cargo clippy`/`check`/`doc` execute
+  that code exactly like `cargo check` (documented in the trust model and
+  README; consent gate deferred to owner decision). Every bare tool
+  lookup (`cargo`, `git`, `gh`, `npx`, `jscpd`, `tsc`,
+  `clang-tidy`, `cppcheck`, generic shell tools) resolves through
+  `resolve_tool_path` outside the scanned tree on all platforms — a
+  repo-planted binary at the scan root can no longer win via Windows
+  cwd-first lookup, including the shell-metachar arm whose leading tool
+  is rewritten before the shell runs; unresolvable bare names fail closed
+  as `tool_not_found` without executing. The `npx jscpd` fallback is
+  pinned to `jscpd@5.4.3`. The progression log door refuses symlinked
+  directory/file/lock, opens with `O_NOFOLLOW`, and fsyncs each append.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

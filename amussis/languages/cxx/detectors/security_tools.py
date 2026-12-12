@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 import re
 import shlex
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.languages._framework.generic_parts.tool_runner import (
     ToolRunResult,
     run_tool_result,
@@ -380,7 +380,7 @@ def _merge_tool_scan_results(tool: str, results: list[CxxToolScanResult]) -> Cxx
 
 
 def _run_clang_tidy(scan_root: Path, files: list[str]) -> CxxToolScanResult:
-    if shutil.which("clang-tidy") is None:
+    if resolve_tool_path("clang-tidy", scan_root) is None:
         return CxxToolScanResult(tool="clang-tidy", state="missing_tool", entries=[])
 
     source_files = [
@@ -427,7 +427,7 @@ def _run_cppcheck_invocation(scan_root: Path, files: list[str]) -> CxxToolScanRe
 
 
 def _run_cppcheck(scan_root: Path, files: list[str]) -> CxxToolScanResult:
-    if shutil.which("cppcheck") is None:
+    if resolve_tool_path("cppcheck", scan_root) is None:
         return CxxToolScanResult(tool="cppcheck", state="missing_tool", entries=[])
 
     if not files:

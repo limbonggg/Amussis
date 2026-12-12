@@ -18,6 +18,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_sequence
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.file_lock import _open_lock_file
 from amussis.engine._state.progression_events import build_command_attempt_event
 from amussis.engine._state.schema import get_state_dir
 
@@ -96,16 +97,21 @@ def append_progression_event(
     target = path or progression_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(event, separators=(",", ":"), default=str) + "\n"
+    _refuse_symlinked_progression_path(target)
 
     lock_fd: int | None = None
     lock_path = target.with_suffix(".jsonl.lock")
     try:
-        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+        lock_fd = _open_lock_file(lock_path)
         _acquire_lock(lock_fd)
     except Exception:
         if lock_fd is not None:
             _safe_close(lock_fd)
             lock_fd = None
+        if lock_path.is_symlink():
+            raise OSError(
+                f"Refusing to follow symlinked progression lock: {lock_path}"
+            ) from None
         log_lock = logger.debug if quiet_lock_warning else logger.warning
         log_lock(
             "Could not acquire progression lock for %s — appending without lock",
@@ -113,13 +119,24 @@ def append_progression_event(
         )
 
     try:
-        with open(target, "a+b") as fh:
-            fh.seek(0, os.SEEK_END)
-            if fh.tell() > 0:
-                fh.seek(-1, os.SEEK_END)
-                if fh.read(1) != b"\n":
-                    fh.write(b"\n")
-            fh.write(line.encode("utf-8"))
+        _refuse_symlinked_progression_path(target)
+        flags = os.O_CREAT | os.O_APPEND | os.O_RDWR
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        if nofollow:
+            flags |= nofollow
+        fd = os.open(str(target), flags)
+        try:
+            size = os.fstat(fd).st_size
+            if size > 0:
+                os.lseek(fd, size - 1, os.SEEK_SET)
+                if os.read(fd, 1) != b"\n":
+                    os.lseek(fd, 0, os.SEEK_END)
+                    os.write(fd, b"\n")
+            os.lseek(fd, 0, os.SEEK_END)
+            os.write(fd, line.encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     finally:
         if lock_fd is not None:
             _release_lock(lock_fd)
@@ -139,6 +156,46 @@ def append_progression_event(
             )
 
 
+def _refuse_symlinked_progression_path(target: Path) -> None:
+    """Refuse a symlinked state dir, log file, or lock sidecar (SEC-S4).
+
+    ``record_command_attempt`` already enforced this for its own appends;
+    hoisting the refusals into :func:`append_progression_event` itself
+    makes every caller inherit them, so a non-CLI/library caller, a
+    parent swap after the containment walk, or a cross-tree ``--state``
+    layout cannot turn the audit log into a write through a repo-shipped
+    link (``progression.jsonl -> ~/.bashrc``). ``is_symlink()`` also
+    catches dangling links, which ``exists()`` misses.
+    """
+    # Refuse any symlinked component at or below the nearest existing
+    # ancestor (an intermediate ``linkdir/sub/`` link must refuse, not
+    # only the immediate parent). Components above that ancestor are the
+    # operator's own layout (``/tmp`` is a symlink on macOS) and are not
+    # judged here.
+    # Judge components lexically: a leading run of symlinked components
+    # is operator layout (``/tmp``/``/var`` on macOS); after the first
+    # real component, any symlinked component refuses — this catches an
+    # intermediate ``linkdir/sub/`` link, not only the immediate parent.
+    parts = target.parent.parts
+    cursor = Path(parts[0]) if parts else target.parent
+    seen_real = False
+    for part in parts[1:]:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            if seen_real:
+                raise OSError(
+                    f"Refusing to follow symlinked progression directory: {cursor}"
+                )
+        elif cursor.exists():
+            seen_real = True
+    if target.is_symlink():
+        raise OSError(f"Refusing to follow symlinked progression log: {target}")
+    if target.with_suffix(".jsonl.lock").is_symlink():
+        raise OSError(
+            f"Refusing to follow symlinked progression lock: {target.with_suffix('.jsonl.lock')}"
+        )
+
+
 _MAX_LINES = 2000
 
 
@@ -151,7 +208,8 @@ def _trim_if_needed(path: Path, max_lines: int = _MAX_LINES) -> None:
     (temp file + ``os.replace``), so an interrupted write cannot truncate the
     log.  ``OSError`` propagates to the caller instead of being swallowed.
     """
-    lock_fd = os.open(str(path.with_suffix(".jsonl.lock")), os.O_CREAT | os.O_RDWR)
+    _refuse_symlinked_progression_path(path)
+    lock_fd = _open_lock_file(path.with_suffix(".jsonl.lock"))
     try:
         _acquire_lock(lock_fd)
         with open(path, encoding="utf-8") as fh:

@@ -381,7 +381,7 @@ class TestMakeToolPhase:
         assert lang.detector_coverage["test_id"]["reason"] == "tool_not_found"
 
     def test_gnu_output_produces_issues(self):
-        phase = make_tool_phase("test", "fake", "gnu", "test_lint", 2)
+        phase = make_tool_phase("test", "/bin/true", "gnu", "test_lint", 2)
         mock_result = subprocess.CompletedProcess(
             args="fake",
             returncode=1,
@@ -396,7 +396,7 @@ class TestMakeToolPhase:
         assert issues[0]["summary"] == "something wrong"
 
     def test_empty_output_returns_empty(self):
-        phase = make_tool_phase("test", "fake", "gnu", "test_id", 2)
+        phase = make_tool_phase("test", "/bin/true", "gnu", "test_id", 2)
         mock_result = subprocess.CompletedProcess(
             args="fake", returncode=0, stdout="", stderr=""
         )
@@ -417,7 +417,7 @@ class TestMakeToolPhase:
             raise ValueError("bad parser row")
 
         result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             _raising_parser,
             run_subprocess=lambda *_a, **_k: mock_result,
@@ -429,7 +429,7 @@ class TestMakeToolPhase:
     def test_run_tool_result_distinguishes_empty_vs_error(self, tmp_path):
         clean = subprocess.CompletedProcess(args="fake", returncode=0, stdout="", stderr="")
         empty_result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             parse_gnu,
             run_subprocess=lambda *_a, **_k: clean,
@@ -439,7 +439,7 @@ class TestMakeToolPhase:
 
         failed = subprocess.CompletedProcess(args="fake", returncode=2, stdout="", stderr="")
         failed_result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             parse_gnu,
             run_subprocess=lambda *_a, **_k: failed,
@@ -455,7 +455,7 @@ class TestMakeToolPhase:
             stderr="",
         )
         failed_result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             parse_json,
             run_subprocess=lambda *_a, **_k: failed,
@@ -471,7 +471,7 @@ class TestMakeToolPhase:
             stderr="",
         )
         failed_result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             parse_json,
             run_subprocess=lambda *_a, **_k: failed,
@@ -489,7 +489,7 @@ class TestMakeToolPhase:
             stderr="Note: Using configuration file /app/phpstan.neon.dist.\n",
         )
         result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             parse_json,
             run_subprocess=lambda *_a, **_k: result_with_stderr_noise,
@@ -506,7 +506,7 @@ class TestMakeToolPhase:
             stderr="Note: some diagnostic from stderr\n",
         )
         result = run_tool_result(
-            "fake",
+            "/bin/true",
             tmp_path,
             parse_json,
             run_subprocess=lambda *_a, **_k: result_bad,
@@ -544,7 +544,7 @@ class TestMakeToolPhase:
         with (
             patch("amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"),
             patch(
-                "amussis.languages._framework.generic_parts.tool_runner.shutil.which",
+                "amussis.languages._framework.generic_parts.tool_runner.resolve_tool_path",
                 return_value=r"C:\Program Files\nodejs\npx.CMD",
             ),
         ):
@@ -556,7 +556,7 @@ class TestMakeToolPhase:
         with (
             patch("amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"),
             patch(
-                "amussis.languages._framework.generic_parts.tool_runner.shutil.which",
+                "amussis.languages._framework.generic_parts.tool_runner.resolve_tool_path",
                 return_value=None,
             ),
         ):
@@ -895,7 +895,7 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(tool_exclusions_mod, "get_exclusions", lambda: ("vendor",))
     monkeypatch.setattr(source_mod, "get_exclusions", lambda **_: ("vendor",))
 
-    phase = tool_factories_mod.make_tool_phase("lint", "lint .", "gnu", "lint_id", 2)
+    phase = tool_factories_mod.make_tool_phase("lint", "/bin/true .", "gnu", "lint_id", 2)
     issues, _potential = phase.run(tmp_path, SimpleNamespace())
 
     files = {issue["file"] for issue in issues}

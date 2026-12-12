@@ -21,7 +21,7 @@ from amussis.languages._framework.generic_parts.tool_runner import run_tool_resu
 
 def _completed(stdout: str, stderr: str = "", returncode: int = 2):
     return subprocess.CompletedProcess(
-        args="fake", returncode=returncode, stdout=stdout, stderr=stderr
+        args="/bin/true", returncode=returncode, stdout=stdout, stderr=stderr
     )
 
 
@@ -51,7 +51,7 @@ def test_parser_error_names_the_tool_output(tmp_path):
 
 def test_parser_exception_names_the_tool_output(tmp_path):
     result = run_tool_result(
-        "fake",
+        "/bin/true",
         tmp_path,
         _raising_parser,
         run_subprocess=lambda *_a, **_k: _completed(
@@ -69,7 +69,7 @@ def test_the_preview_is_bounded(tmp_path):
     noise = "x" * 5000
 
     result = run_tool_result(
-        "fake",
+        "/bin/true",
         tmp_path,
         _decode_error_parser,
         run_subprocess=lambda *_a, **_k: _completed(noise, "", returncode=2),
@@ -82,7 +82,7 @@ def test_the_preview_is_bounded(tmp_path):
 def test_no_output_adds_no_preview(tmp_path):
     """A whitespace-only buffer is already covered by the no-output branch."""
     result = run_tool_result(
-        "fake",
+        "/bin/true",
         tmp_path,
         _decode_error_parser,
         run_subprocess=lambda *_a, **_k: _completed(" \n", "", returncode=2),
@@ -94,7 +94,7 @@ def test_no_output_adds_no_preview(tmp_path):
 @pytest.mark.parametrize("stdout", ["not JSON", ""])
 def test_a_preview_does_not_change_the_status(tmp_path, stdout):
     result = run_tool_result(
-        "fake",
+        "/bin/true",
         tmp_path,
         _decode_error_parser,
         run_subprocess=lambda *_a, **_k: _completed(stdout, "cause", returncode=2),

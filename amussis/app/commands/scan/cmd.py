@@ -394,8 +394,16 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 "--state, or run `scan --lang <name> --state <file>` for a "
                 "single language.",
             )
+        scan_preflight_mod.warn_cargo_build_execution(
+            Path(getattr(args, "path", None) or get_project_root())
+        )
+        args._cargo_build_warned = True
         _cmd_scan_by_language(args)
         return
+    if not getattr(args, "_cargo_build_warned", False):
+        scan_preflight_mod.warn_cargo_build_execution(
+            Path(getattr(args, "path", None) or get_project_root())
+        )
     scan_preflight_mod.scan_queue_preflight(args)
     try:
         runtime = prepare_scan_runtime(args)

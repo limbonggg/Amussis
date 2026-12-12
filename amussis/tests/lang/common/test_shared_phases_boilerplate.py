@@ -143,7 +143,7 @@ def fake_jscpd(monkeypatch):
             (output / "jscpd-report.json").write_text(json.dumps(report))
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        monkeypatch.setattr(jscpd_adapter, "_resolve_jscpd_command", lambda: ["jscpd"])
+        monkeypatch.setattr(jscpd_adapter, "_resolve_jscpd_command", lambda *_a, **_k: ["jscpd"])
         monkeypatch.setattr(jscpd_adapter, "_run_jscpd_command", _run)
         return calls
 

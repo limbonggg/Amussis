@@ -180,7 +180,7 @@ def test_detect_dead_exports_result_clean_run_has_no_reason():
 def test_cmd_exports_refuses_when_knip_is_not_installed(tmp_path, capsys):
     """npx exists but no local knip — printing "No dead exports found." would lie."""
     with patch(
-        "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+        "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
         return_value="/usr/bin/npx",
     ):
         with pytest.raises(CommandError) as excinfo:
@@ -192,7 +192,7 @@ def test_cmd_exports_refuses_when_knip_is_not_installed(tmp_path, capsys):
 
 def test_cmd_exports_refuses_when_npx_is_missing(tmp_path):
     with patch(
-        "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+        "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
         return_value=None,
     ):
         with pytest.raises(CommandError) as excinfo:
@@ -207,7 +207,7 @@ def test_cmd_exports_refuses_on_unparseable_knip_output(tmp_path):
     completed = SimpleNamespace(stdout="not-json", returncode=0)
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -228,7 +228,7 @@ def test_cmd_exports_refuses_on_non_object_knip_report(tmp_path):
     completed = SimpleNamespace(stdout="[]", returncode=0)
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -255,7 +255,7 @@ def test_cmd_exports_finds_knip_installed_at_the_project_root(tmp_path, capsys):
             return_value=tmp_path,
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -293,7 +293,7 @@ def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
             return_value=tmp_path,
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -320,7 +320,7 @@ def test_cmd_exports_refuses_when_the_scan_path_does_not_exist(tmp_path):
             return_value=tmp_path,
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -363,7 +363,7 @@ def test_detect_dead_exports_measures_a_flat_layout_given_the_root(tmp_path):
             return_value=tmp_path,
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -387,7 +387,7 @@ def test_knip_timeout_is_a_refusal_not_a_clean_result(tmp_path):
             return_value=tmp_path,
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -410,7 +410,7 @@ def test_knip_that_cannot_execute_is_a_refusal_not_a_clean_result(tmp_path):
             return_value=tmp_path,
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -430,7 +430,7 @@ def test_cmd_exports_clean_knip_run_exits_zero(tmp_path, capsys):
     completed = SimpleNamespace(stdout='{"issues": []}', returncode=0)
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -459,7 +459,7 @@ def test_cmd_exports_refuses_when_knip_could_not_run_despite_a_report(tmp_path):
     )
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -495,7 +495,7 @@ def test_cmd_exports_accepts_exit_code_one_as_a_completed_run(tmp_path, capsys):
     )
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -528,7 +528,7 @@ def test_flat_symbol_line_is_read_instead_of_the_character_offset(tmp_path):
     )
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(
@@ -549,7 +549,7 @@ def test_flat_symbol_line_is_read_instead_of_the_character_offset(tmp_path):
 def test_tolerant_scan_path_warns_when_exports_were_never_checked(tmp_path, capsys):
     """``scan`` keeps going, but must not log a measured zero."""
     with patch(
-        "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+        "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
         return_value=None,
     ):
         entries, total = exports_mod.detect_dead_exports(tmp_path)
@@ -566,7 +566,7 @@ def test_tolerant_scan_path_is_silent_on_a_clean_run(tmp_path, capsys):
     completed = SimpleNamespace(stdout=json.dumps({"issues": []}), returncode=0)
     with (
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value="/usr/bin/npx",
         ),
         patch(

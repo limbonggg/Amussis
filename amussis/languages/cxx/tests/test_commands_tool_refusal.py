@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import amussis.languages._framework.generic_parts.tool_runner as _tool_runner
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.languages.cxx.commands import cmd_clang_tidy, cmd_cppcheck
 
@@ -36,6 +37,17 @@ NO_DATABASE_STDERR = (
     "Running without flags.\n"
 )
 NO_DATABASE_STDOUT = "main.cpp:1:10: error: 'string' file not found\n"
+
+@pytest.fixture(autouse=True)
+def _tools_resolve_outside_tree(monkeypatch):
+    marker = {"tool_not_found": False}
+
+    def fake_resolve(tool, *_a, **_k):
+        return None if marker["tool_not_found"] else f"/usr/bin/{tool}"
+
+    monkeypatch.setattr(_tool_runner, "resolve_tool_path", fake_resolve)
+    return marker
+
 
 def _fake_run(*, returncode=0, stdout="", stderr=""):
     def run(argv, **_kwargs):
@@ -76,6 +88,9 @@ def test_missing_tool_refuses_and_names_it(tool, project, monkeypatch, capsys, j
         raise FileNotFoundError(2, "No such file or directory", argv[0])
 
     monkeypatch.setattr(subprocess, "run", missing)
+    monkeypatch.setattr(
+        _tool_runner, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/tool"
+    )
 
     with pytest.raises(CommandError) as excinfo:
         command(_args(project, json_flag=json_flag))

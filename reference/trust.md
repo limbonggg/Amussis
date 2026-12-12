@@ -142,6 +142,30 @@ file you never approved. When in doubt the answer is no: an unapproved plugin is
 skipped with a warning naming the exact `plugins trust` command, never loaded
 quietly.
 
+## Repository build code executed by scans
+
+Scanning a Rust workspace compiles and executes repository code, exactly
+like running `cargo check` itself. Amussis runs `cargo clippy`, `cargo check`
+and `cargo doc` at the workspace root; Cargo compiles and runs workspace
+members' `build.rs` build scripts and proc-macro crates with your
+privileges. `--no-deps` only skips *dependency* build scripts — it does not
+make workspace code inert. The same class applies to repo-local tools a
+detector intentionally runs from the project's own install
+(`node_modules/.bin/knip`, `node_modules/.bin/tsc`): those are code the
+project installed, executed as trusted code. Bare tool names (`cargo`,
+`git`, `npx`, `jscpd`, `clang-tidy`, …) are never resolved from the scanned
+tree: every bare lookup goes through
+`amussis.base.exec_resolution.resolve_tool_path`, which searches absolute
+`PATH` entries outside the scan root only, on every platform. The
+`npx jscpd` fallback is pinned to an exact version (`jscpd@5.4.3`), never
+the mutable registry latest.
+
+`amussis scan` prints a preflight warning listing any `build.rs` files,
+proc-macro crates (`[lib] proc-macro = true`), and `.cargo/config.toml`
+under the scan path before tools run. It is a warning, not a consent gate:
+treat a Rust workspace you would not `cargo check` as a workspace you
+should not scan until you trust it. There is no implicit sandbox.
+
 ## Review packets
 
 `.amussis/review_packets/` lives inside the scanned tree, so like everything
