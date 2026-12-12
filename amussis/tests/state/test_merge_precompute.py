@@ -141,8 +141,12 @@ def test_verify_disappeared_fixed_record_in_excluded_file_gains_no_verification(
     assert attestation.get("scan_verified") is not True
 
 
-def test_verify_disappeared_import_only_open_issue_is_excluded_through_second_guard():
-    """Import-origin rows skip the first branch but reach the exclusion guard."""
+def test_verify_disappeared_import_only_open_issue_is_exempt_from_second_guard():
+    """M4 contract (updated pin): import-origin OPEN rows are exempt at
+    BOTH exclusion guards — a scan-time exclusion must not auto-resolve
+    user-held review work. This test previously pinned the defective
+    second-guard stamp; the mechanical control below still stamps.
+    """
     existing = {
         "i1": _mechanical("i1", "vendor/lib.py", origin="review_import"),
     }
@@ -155,8 +159,21 @@ def test_verify_disappeared_import_only_open_issue_is_excluded_through_second_gu
         scan_path=".",
         exclude=("vendor",),
     )
-    assert existing["i1"]["status"] == "auto_resolved"
-    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+    assert existing["i1"]["status"] == "open"
+    assert existing["i1"].get("resolution_kind") is None
+
+    mechanical = {"i2": _mechanical("i2", "vendor/lib.py")}
+    verify_disappeared(
+        mechanical,
+        set(),
+        set(),
+        NOW,
+        lang=None,
+        scan_path=".",
+        exclude=("vendor",),
+    )
+    assert mechanical["i2"]["status"] == "auto_resolved"
+    assert mechanical["i2"]["resolution_kind"] == "scan_excluded"
 
 
 def test_existence_probe_resolves_each_issue_sharing_a_deleted_file(tmp_path):

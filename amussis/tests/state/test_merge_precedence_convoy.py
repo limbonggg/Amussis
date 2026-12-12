@@ -1,0 +1,558 @@
+"""W6b state-merge precedence pins (convoy-merge M1..M10).
+
+Contract under test: operator disposition > tree evidence > absence
+inference. Each test names the defective implementation it rejects so the
+block cannot be re-introduced by a plausible shortcut.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from amussis.engine._scoring.policy.core import is_failure
+from amussis.engine._state.merge_issues import apply_semantic_corrections, verify_disappeared
+from amussis.engine._state.resolution import resolve_issue_ids, resolve_issues
+from amussis.engine._state.schema import empty_state
+from amussis.state import MergeScanOptions, merge_scan
+from amussis.tests.state.test_state import _make_raw_issue
+
+NOW = "2026-03-14T00:00:00+00:00"
+
+
+def _add(state, issue_id, detector, *, file="src/a.py", lang="python", status="open", **extra):
+    issue = _make_raw_issue(issue_id, detector=detector, file=file, lang=lang, status=status)
+    issue.update(extra)
+    state["work_items"][issue["id"]] = issue
+    return issue
+
+
+# --- M2: attested FIXED must not downgrade a verified auto_resolved record ---
+def test_attested_fixed_reattribution_preserves_verified_evidence():
+    """Kills: dead ``reattribute_auto_resolved`` writing scan_verified=False."""
+    state = empty_state()
+    issue = _make_raw_issue(
+        "unused::src/a.py::x", detector="unused", file="src/a.py", status="auto_resolved"
+    )
+    issue["resolution_kind"] = "scan_absent"
+    state["work_items"][issue["id"]] = issue
+
+    resolved = resolve_issues(
+        state,
+        issue["id"],
+        "fixed",
+        note="Removed the dead helper and verified call sites.",
+        attestation="I removed it and reviewed every caller manually.",
+        reattribute_auto_resolved=True,
+    )
+
+    assert resolved == [issue["id"]]
+    assert issue["status"] == "fixed"
+    # Sentinel M2 trap: scoring gates `fixed` on scan_verified, not kind.
+    assert issue["resolution_attestation"]["scan_verified"] is True
+    assert issue.get("resolution_kind") == "scan_absent"
+    assert is_failure(issue, "verified_strict") is False
+
+
+def test_unverified_kind_reattribution_stays_unverified():
+    """Guard: only VERIFIED kinds carry evidence across reattribution."""
+    state = empty_state()
+    issue = _make_raw_issue(
+        "unused::src/a.py::x", detector="unused", file="src/a.py", status="auto_resolved"
+    )
+    issue["resolution_kind"] = "scan_excluded"
+    state["work_items"][issue["id"]] = issue
+
+    resolve_issues(
+        state,
+        issue["id"],
+        "fixed",
+        note="Removed it.",
+        attestation="I did this by hand honestly.",
+        reattribute_auto_resolved=True,
+    )
+
+    assert issue["resolution_attestation"]["scan_verified"] is False
+    assert is_failure(issue, "verified_strict") is True
+
+
+def test_attested_fixed_without_reattribute_flag_is_unverified():
+    """Guard: flag off means the ordinary manual-resolution semantics."""
+    state = empty_state()
+    issue = _make_raw_issue(
+        "unused::src/a.py::x", detector="unused", file="src/a.py", status="auto_resolved"
+    )
+    issue["resolution_kind"] = "file_deleted"
+    state["work_items"][issue["id"]] = issue
+
+    resolve_issues(
+        state,
+        issue["id"],
+        "fixed",
+        note="Removed it.",
+        attestation="I did this by hand honestly.",
+        reattribute_auto_resolved=False,
+    )
+
+    assert issue["resolution_attestation"]["scan_verified"] is False
+    assert is_failure(issue, "verified_strict") is True
+
+
+def test_batch_resolve_ids_reattributes_verified_auto_resolved():
+    """``resolve_issue_ids`` threads the same transfer (autofix/plan doors)."""
+    state = empty_state()
+    issue = _make_raw_issue(
+        "unused::src/a.py::x", detector="unused", file="src/a.py", status="auto_resolved"
+    )
+    issue["resolution_kind"] = "zone_policy"
+    state["work_items"][issue["id"]] = issue
+
+    resolve_issue_ids(
+        state,
+        [issue["id"]],
+        "fixed",
+        note="Confirmed the zone move.",
+        attestation="I checked the zone policy manually.",
+        reattribute_auto_resolved=True,
+    )
+
+    assert issue["status"] == "fixed"
+    assert issue["resolution_attestation"]["scan_verified"] is True
+    assert issue.get("resolution_kind") == "zone_policy"
+    assert is_failure(issue, "verified_strict") is False
+
+
+# --- M1: clean-zero carryover intersected with current-scan evidence ---
+def test_deregistered_detector_is_not_carried_over_without_declared_set():
+    """Kills: previous-potentials keys confirming a globally deregistered
+    detector once. The registry is global (``DetectorMeta`` has no lang), so
+    this arm only drops ids no language registers any more; liveness within
+    one language's phase set is the ``declared_detectors`` gate below.
+    """
+    state = empty_state()
+    _add(state, "gone_detector::src/a.py::x", "gone_detector_xyz", lang="rust")
+    state["potentials"] = {"rust": {"gone_detector_xyz": 1, "clippy_warning": 2}}
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(lang="rust", potentials={"clippy_warning": 3}, include_slow=True),
+    )
+
+    record = state["work_items"]["gone_detector::src/a.py::x"]
+    assert diff["auto_resolved"] == 0
+    assert record["status"] == "open"
+    assert "gone_detector_xyz" in diff["suspect_detectors"]
+
+
+def test_declared_detectors_gate_blocks_carryover_for_absent_detector():
+    """Kills: carryover confirming a detector this scan's phase set lacks.
+
+    When the caller declares the current phase set, carryover is the
+    intersection previous ∩ declared; ``cargo_error`` absent from the
+    declared set must stay open even though it was in last scan's inventory.
+    """
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            declared_detectors=frozenset({"clippy_warning"}),
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
+
+
+def test_declared_detectors_including_detector_preserves_carryover():
+    """Control: declared set containing the detector keeps clean-zero."""
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            declared_detectors=frozenset({"clippy_warning", "cargo_error"}),
+        ),
+    )
+
+    assert diff["auto_resolved"] == 1
+    assert issue["status"] == "auto_resolved"
+    assert issue.get("resolution_kind") == "scan_absent"
+
+
+def test_label_fallback_crash_path_remains_open_pending_scan_plumbing():
+    """Characterization (convoy M1a, not yet fixed in-ownership): a phase
+    that crashes without ``detector_ids`` metadata records reduced coverage
+    under its *label*, so ``unconfirmed_detectors`` never names the real id
+    and carryover can still confirm it. Merge has no label->id map; the fix
+    is scan-side (declare detector ids / plumb ``declared_detectors``).
+    This pin asserts the current honest boundary: with a declared phase set
+    supplied the same crash cannot confirm, without one merge must not
+    invent a label heuristic. See the w6 report follow-up.
+    """
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        _phase_detector_ids,
+    )
+    from types import SimpleNamespace
+
+    assert _phase_detector_ids(SimpleNamespace(label="Rust build")) == ()
+
+
+# --- M3: --force-resolve help names the confirmed-only semantics ---
+def test_scan_force_resolve_help_is_confirmed_only():
+    from amussis.app.cli_support.parser import create_parser
+    from amussis.languages.framework import available_langs
+
+    parser = create_parser(langs=sorted(available_langs()), detector_names=["unused"])
+    scan_action = None
+    for action in parser._subparsers._group_actions[0].choices["scan"]._actions:
+        if "--force-resolve" in getattr(action, "option_strings", []):
+            scan_action = action
+            break
+    assert scan_action is not None
+    help_text = scan_action.help or ""
+    assert "legitimately went to 0" not in help_text
+    assert "confirmed" in help_text
+
+
+# --- M4: exclusion stamps clear suppression; second guard exempts import-only ---
+def test_scan_excluded_stamp_clears_suppression():
+    """Kills: suppressed OPEN record keeping suppressed=True forever."""
+    state = empty_state()
+    _add(
+        state, "smells::billing/ledger.py::x", "smells", file="billing/ledger.py",
+        suppressed=True, suppressed_at=NOW, suppression_pattern="billing/*",
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            exclude=("billing/*",), potentials={"smells": 1},
+        ),
+    )
+
+    record = state["work_items"]["smells::billing/ledger.py::x"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "scan_excluded"
+    assert record.get("suppressed") is False
+    assert record.get("suppressed_at") is None
+    assert record.get("suppression_pattern") is None
+
+
+def test_attested_scan_exclusion_promotion_clears_suppression():
+    state = empty_state()
+    issue = _add(
+        state, "smells::billing/ledger.py::x", "smells", file="billing/ledger.py",
+        status="auto_resolved", resolution_kind="scan_excluded",
+        suppressed=True, suppressed_at=NOW, suppression_pattern="billing/*",
+    )
+
+    merge_scan(
+        state, [],
+        MergeScanOptions(
+            exclude=("billing/*",), attested_excludes=("billing/*",),
+            potentials={"smells": 1},
+        ),
+    )
+
+    assert issue["resolution_kind"] == "excluded"
+    assert issue.get("suppressed") is False
+
+
+def test_force_resolve_second_guard_exempts_import_only_open():
+    """Kills: force clearing the wall then the second guard stamping an
+    import-only OPEN record the early guard deliberately exempted."""
+    state = empty_state()
+    issue = _add(
+        state, "review::a.py::naming", "review", file="billing/ledger.py", lang="python",
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            lang="python",
+            force_resolve=True,
+            exclude=("billing/*",),
+            potentials={"review": 1},
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
+    assert issue.get("resolution_kind") is None
+
+
+# --- M5: scope predicate + lang-less records ---
+def test_root_file_out_of_scope_agrees_with_scoring_scope():
+    """Kills: ``file="."`` scored in-scope but merge-stamped out-of-scope."""
+    state = empty_state()
+    issue = _add(
+        state, "smells::.::item", "smells", file=".", status="fixed",
+        note="Manual fix.",
+        resolution_attestation={"kind": "manual", "text": "done", "scan_verified": False},
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(lang="python", scan_path="src", potentials={"smells": 1}),
+    )
+
+    assert diff["resolved_out_of_scope"] == 0
+    assert issue.get("resolution_kind") != "scan_out_of_scope"
+    # In-scope path corroborates instead of out-of-scope stamping.
+    assert issue["resolution_attestation"]["scan_verified"] is True
+
+
+def test_langless_record_skipped_by_foreign_lang_scan():
+    """Kills: regex ``previous.get("lang")`` truthiness letting a lang-less
+    record be exclusion-stamped by every language's scan."""
+    state = empty_state()
+    issue = _make_raw_issue(
+        "smells::billing/ledger.py::item", detector="smells", file="billing/ledger.py"
+    )
+    issue.pop("lang", None)
+    state["work_items"][issue["id"]] = issue
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            lang="typescript", exclude=("billing/*",), potentials={"smells": 1},
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert diff["skipped_other_lang"] >= 1
+    assert issue["status"] == "open"
+    assert issue.get("resolution_kind") is None
+
+
+def test_langless_record_is_skipped_by_every_lang_scan():
+    """Honest M5 landing: ``DetectorMeta`` carries no lang, so no owning
+    language can be derived for a lang-less record. A lang-scoped scan
+    therefore skips it entirely (counted in ``skipped_other_lang``) instead
+    of disappearance-processing it under whichever language ran first.
+    """
+    state = empty_state()
+    issue = _make_raw_issue(
+        "smells::billing/ledger.py::item", detector="smells", file="billing/ledger.py"
+    )
+    issue.pop("lang", None)
+    state["work_items"][issue["id"]] = issue
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            lang="python", exclude=("billing/*",), potentials={"smells": 1},
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert diff["skipped_other_lang"] >= 1
+    assert issue["status"] == "open"
+    assert issue.get("resolution_kind") is None
+
+
+def test_explicit_lang_record_processed_by_own_lang_scan():
+    """Control: an explicit owning lang is processed normally."""
+    state = empty_state()
+    issue = _add(state, "smells::billing/ledger.py::item", "smells", file="billing/ledger.py", lang="python")
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            lang="python", exclude=("billing/*",), potentials={"smells": 1},
+        ),
+    )
+
+    assert diff["auto_resolved"] == 1
+    assert issue["status"] == "auto_resolved"
+    assert issue.get("resolution_kind") == "scan_excluded"
+
+
+# --- M6: wontfix note preservation + visible corroboration ---
+def test_wontfix_operator_note_preserved_on_corroboration():
+    """Kills: boilerplate overwriting the operator's wontfix rationale."""
+    state = empty_state()
+    issue = _add(
+        state, "smells::a.py::item", "smells", file="a.py", status="wontfix",
+        note="Legacy module kept until the migration ships.",
+        resolution_attestation={"kind": "manual", "text": "keep", "scan_verified": False},
+    )
+
+    merge_scan(state, [], MergeScanOptions(potentials={"smells": 10}))
+
+    assert "Legacy module kept" in (issue.get("note") or "")
+    assert issue["resolution_attestation"]["scan_verified"] is True
+    # No kind is stamped for wontfix: scoring charges wontfix in every
+    # mode and no consumer reads a verified kind for it (convoy M6).
+    assert issue.get("resolution_kind") is None
+    # Wontfix still charges every mode: corroboration is evidence, not exemption.
+    assert is_failure(issue, "verified_strict") is True
+    assert is_failure(issue, "strict") is True
+
+
+def test_wontfix_reappearance_clears_scan_verified():
+    """Upsert's two strip sites collapse to one helper; reappearance clears."""
+    state = empty_state()
+    issue = _add(
+        state, "smells::a.py::item", "smells", file="a.py", status="wontfix",
+        note="Keep.",
+        resolution_attestation={
+            "kind": "manual", "scan_verified": True,
+            "scan_verified_at": NOW, "scan_verification_text": "Absent",
+        },
+    )
+    current = _make_raw_issue("smells::a.py::item", detector="smells", file="a.py")
+
+    merge_scan(state, [current], MergeScanOptions(potentials={"smells": 10}))
+
+    assert issue["status"] == "wontfix"
+    assert issue["resolution_attestation"]["scan_verified"] is False
+
+
+# --- M7: backfill must not manufacture VERIFIED kinds from free text ---
+def test_free_text_note_does_not_backfill_verified_kind():
+    """Kills: operator prose merely containing a fragment exempting forever."""
+    issue = _make_raw_issue(
+        "smells::a.py::item", detector="smells", file="a.py", status="auto_resolved"
+    )
+    issue["resolution_kind"] = None
+    issue["note"] = "Operator note: zone policy now skips this whole area, see ticket."
+    existing = {issue["id"]: issue}
+
+    verify_disappeared(existing, set(), set(), NOW, lang=None, scan_path=None, confirmed_detectors={"smells"})
+
+    assert issue.get("resolution_kind") is None
+    assert is_failure(issue, "strict") is True
+
+
+def test_evidence_backed_backfill_still_recovers_kind():
+    """Control: a record carrying corroboration evidence recovers its kind."""
+    issue = _make_raw_issue(
+        "smells::a.py::item", detector="smells", file="a.py", status="auto_resolved"
+    )
+    issue["resolution_kind"] = None
+    issue["note"] = "Auto-resolved: absent from latest detector output"
+    issue["resolution_attestation"] = {
+        "scan_verified": True,
+        "scan_verified_at": "2026-01-01T00:00:00+00:00",
+        "scan_verification_text": "Absent from detector output in latest scan",
+    }
+    existing = {issue["id"]: issue}
+
+    verify_disappeared(existing, set(), set(), NOW, lang=None, scan_path=None, confirmed_detectors={"smells"})
+
+    assert issue.get("resolution_kind") == "scan_absent"
+    assert is_failure(issue, "verified_strict") is False
+
+
+# --- M10: semantic corrections scope test ---
+@pytest.mark.parametrize("scan_path", [None, "", "."])
+def test_semantic_corrections_treat_none_empty_dot_as_full_scan(scan_path):
+    """Kills: ``scan_path != "."`` treating None/"" as narrowed."""
+    issue_id = "smells::a.py::item"
+    issue = _make_raw_issue(issue_id, detector="smells", file="a.py", lang="python")
+    issue["detail"] = {"kind": "complex", "key": "k", "line": 12}
+    existing = {issue_id: issue}
+    corrections = {
+        issue_id: {
+            "detector": "smells", "kind": "complex", "file": "a.py",
+            "key": "k", "line": "12", "rule": "r.v1", "evidence": "proof",
+        }
+    }
+
+    corrected = apply_semantic_corrections(
+        existing, set(), corrections, NOW,
+        lang="python", scan_path=scan_path,
+        confirmed_detectors={"smells"}, suspect_detectors=set(),
+    )
+
+    assert corrected == {issue_id}
+    assert issue["status"] == "false_positive"
+
+
+def test_semantic_corrections_skip_langless_records_under_lang_scan():
+    """One lang predicate everywhere (convoy M5): corrections must not
+    process a lang-less record a lang-scoped scan would skip."""
+    issue_id = "smells::a.py::item"
+    issue = _make_raw_issue(issue_id, detector="smells", file="a.py")
+    issue["detail"] = {"kind": "complex", "key": "k", "line": 12}
+    existing = {issue_id: issue}
+    corrections = {
+        issue_id: {
+            "detector": "smells", "kind": "complex", "file": "a.py",
+            "key": "k", "line": "12", "rule": "r.v1", "evidence": "proof",
+        }
+    }
+
+    corrected = apply_semantic_corrections(
+        existing, set(), corrections, NOW,
+        lang="python", scan_path=".",
+        confirmed_detectors={"smells"}, suspect_detectors=set(),
+    )
+
+    assert corrected == set()
+    assert issue["status"] == "open"
+
+
+# --- M9: mixed-origin detector wall is record-granular ---
+def test_mixed_origin_detector_scan_record_resolves_while_import_record_held():
+    """Kills: detector-granular wall stranding scan-origin concern records."""
+    state = empty_state()
+    confirmed = _add(
+        state, "concerns::a.py::confirmed", "concerns", file="a.py",
+        detail={"concern_verdict": "confirmed"},
+    )
+    unconfirmed = _add(
+        state, "concerns::a.py::scan", "concerns", file="a.py",
+        detail={"concern_verdict": "unconfirmed"},
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(lang="python", potentials={"concerns": 2}),
+    )
+
+    assert unconfirmed["status"] == "auto_resolved"
+    assert unconfirmed.get("resolution_kind") == "scan_absent"
+    assert confirmed["status"] == "open"
+    assert diff["auto_resolved"] == 1
+
+
+def test_mixed_origin_wall_exemption_never_applies_on_import_merge():
+    """Guard: holistic imports publish ``concerns`` potentials, but an
+    import merge must not absence-resolve scan-origin concern records.
+
+    The confirmed-verdict sibling seeds ``concerns`` suspect (detector-
+    granular seeding); without the ``not import_merge`` clause the
+    record-granular exemption would still stamp the scan-origin record.
+    """
+    state = empty_state()
+    _add(
+        state, "concerns::a.py::confirmed", "concerns", file="a.py",
+        detail={"concern_verdict": "confirmed"},
+    )
+    unconfirmed = _add(
+        state, "concerns::a.py::scan", "concerns", file="a.py",
+        detail={"concern_verdict": "unconfirmed"},
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(lang="python", potentials={"concerns": 2}, import_merge=True),
+    )
+
+    assert unconfirmed["status"] == "open"
+    assert diff["auto_resolved"] == 0

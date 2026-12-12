@@ -71,6 +71,9 @@ def _seed_open_unused_issue() -> tuple[dict, str]:
         summary="Unused imports: os",
         detail={"line": 1, "category": "imports"},
     )
+    # Production scan records are lang-stamped at scan time; name the
+    # owning language or the lang-scoped merge skips this record (M5).
+    issue["lang"] = "python"
     state["work_items"][issue["id"]] = issue
     state["stats"]["open"] = 1
     return state, issue["id"]

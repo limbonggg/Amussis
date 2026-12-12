@@ -19,7 +19,7 @@ from amussis.engine._state.schema import empty_state
 
 
 def orphan(file="src/cli.py"):
-    return make_issue(
+    issue = make_issue(
         "orphaned",
         file,
         "no_importers",
@@ -28,6 +28,11 @@ def orphan(file="src/cli.py"):
         summary="No static importers",
         detail={},
     )
+    # ``make_issue`` does not stamp lang; production scan records do.
+    # The runtime merge below is lang-scoped (``python``), so the fixture
+    # must name its owning language or it is skipped as other-lang work.
+    issue["lang"] = "python"
+    return issue
 
 
 @pytest.fixture

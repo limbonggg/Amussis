@@ -346,7 +346,26 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   `state["work_items"]`, holds disappearances behind the suspect guard, applies
   semantic corrections, and marks subjective assessments stale when mechanical
   findings changed. Scoping is by `lang` + `scan_path`: a Python scan never
-  resolves TS findings.
+  resolves TS findings. Lang scoping is total: a record naming another
+  language — or no language at all — is skipped by a lang-scoped scan
+  (`DetectorMeta` carries no lang, so no owning language can be derived for
+  a lang-less legacy record; production records are lang-stamped at scan
+  time). The suspect guard is detector-granular when seeding, but its
+  exemptions are record-granular: a mixed-origin detector (e.g. `concerns`,
+  whose confirmed verdicts are import-origin and unconfirmed scan-origin)
+  holds only its import-origin records behind the wall, while scan-origin
+  records resolve on confirmed-detector evidence. Partial-scan potentials
+  only grow (`_merge_scan_inputs` keeps the per-detector `max` until a
+  full-scope scan re-measures), so partial-only workflows accumulate stale
+  denominators indefinitely; conversely a full scan wholesale-replaces
+  `potentials[lang]`, dropping clean-zero denominators in the same merge
+  that `scan_absent`-resolves their findings. Clean-zero carryover is
+  evidence-bounded: it confirms only globally registered ids, intersected
+  with `MergeScanOptions.declared_detectors` when the caller supplies this
+  scan's phase set (scan-side plumbing of the declared set, and the
+  label-fallback crash arm where a phase without `detector_ids` records
+  reduced coverage under its label, remain follow-ups — see
+  `local/reports/w6-statemerge.md`).
 * **Score.** `engine/_scoring/state_integration.py::recompute_stats` is called
   by the merge/resolution/persistence paths — *state persistence calls scoring,
   never the reverse*. `engine/_state/__init__.py::_recompute_stats` is a lazy

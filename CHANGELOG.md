@@ -215,6 +215,22 @@ subjective quality, then works through a persistent, prioritized fix queue.
   a clean mechanical 100, not 85.0). `docs/scoring.md` documents the
   coverage scaling, the `test_coverage` confidence exemption, partial-scan
   monotone-max denominators, and partial-pool renormalization.
+- Scan-merge precedence (operator disposition > tree evidence > absence
+  inference) held end to end: attested `fixed` reattribution of a verified
+  `auto_resolved` record now preserves its verification instead of
+  downgrading it to unverified; clean-zero carryover no longer confirms
+  globally deregistered detectors and can be bounded by the scan's declared
+  phase set; the `--force-resolve` help text now states its confirmed-only
+  semantics; exclusion stamps clear contradictory suppression state and the
+  second exclusion guard carries the import-only exemption; merge and
+  scoring agree that `file == "."` is in-scope, and lang-less records are
+  skipped by lang-scoped scans rather than processed by every language;
+  wontfix corroboration no longer clobbers the operator's note; legacy
+  backfill no longer manufactures verified kinds from free-text notes
+  without evidence; semantic corrections treat `None`/`""` scan scopes as
+  full scans. Lang-less legacy records are now skipped (counted as
+  other-language) by lang-scoped scans instead of being
+  disappearance-processed under whichever language ran first.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

@@ -193,6 +193,12 @@ class MergeScanOptions:
     zone_map: Any | None = None
     semantic_corrections: dict[str, dict[str, str]] | None = None
     unconfirmed_detectors: frozenset[str] = frozenset()
+    #: Detector ids this scan's selected phase set declares (convoy M1).
+    #: When supplied, clean-zero carryover is intersected with it, so a
+    #: detector deselected between scans is not confirmed from last scan's
+    #: inventory. ``None`` (direct callers, review doors) keeps the legacy
+    #: carryover; scan-side plumbing is a follow-up in the w6 report.
+    declared_detectors: frozenset[str] | None = None
     record_scan: bool = True
     import_merge: bool = False
 
@@ -290,10 +296,23 @@ def merge_scan(
         # phases included, a detector that ran last scan and has no reduced
         # coverage this scan ran clean. Genuine failures record reduced
         # coverage (``unconfirmed_detectors``) and stay suspect.
+        #
+        # Carryover is evidence-bounded (convoy M1): it only confirms ids
+        # still registered globally (``DetectorMeta`` has no lang, so the
+        # registry cannot prove this language's phase set — ids deregistered
+        # everywhere drop here) and, when the caller declares this scan's
+        # phase set, only ids in that set. Without a declared set the legacy
+        # behaviour stands for direct/review callers; the label-fallback
+        # crash arm stays open pending scan-side plumbing (see w6 report).
+        declared = resolved_options.declared_detectors
         for detector in previous_potentials.get(resolved_options.lang, {}):
             if detector in unconfirmed_detectors:
                 continue
             if is_scoring_excluded_detector(detector):
+                continue
+            if detector not in DETECTORS:
+                continue
+            if declared is not None and detector not in declared:
                 continue
             ran_detectors.add(detector)
         confirmed_detectors.update(ran_detectors)
