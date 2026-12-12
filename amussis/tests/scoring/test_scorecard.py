@@ -1082,6 +1082,53 @@ class TestScorecardDimensionDisplay:
         assert combined["strict"] == 70.0
         assert combined["failing"] == 3
 
+    def test_collapse_elegance_weights_components_like_the_scoring_pool(self):
+        """The aggregate row must match the weighted pool math, not a plain mean.
+
+        High/Mid carry weight 22 each and Low carries 12 in the configured
+        pool, so the collapsed row of 80/60/100 is 76.4 — not the unweighted
+        80.0 that rows without dimension keys (custom dimensions) produce.
+        """
+        def keyed(score, strict, key, failing=0):
+            dim = _mk_dim(score, strict=strict, failing=failing)
+            dim["detectors"]["subjective_assessment"]["dimension_key"] = key
+            return dim
+
+        dims = [
+            ("High elegance", keyed(80, 70, "high_level_elegance", failing=1)),
+            ("Mid elegance", keyed(60, 50, "mid_level_elegance", failing=2)),
+            ("Low elegance", keyed(100, 90, "low_level_elegance", failing=0)),
+        ]
+        collapsed = dict(collapse_elegance_dimensions(dims, lang_key="python"))
+        combined = collapsed["Elegance"]
+        # (80*22 + 60*22 + 100*12) / 56 = 76.43; strict (70*22+50*22+90*12)/56 = 66.43
+        assert combined["score"] == 76.4
+        assert combined["strict"] == 66.4
+
+    def test_collapse_elegance_excludes_placeholders_like_the_pool(self):
+        """Placeholder rows carry configured_weight 0.0 — the pool zeroes them,
+        so the display row must not let an unreviewed 0 drag the aggregate.
+
+        High 80 + Mid 60 assessed (w22 each) with a placeholder Low 0 must
+        display the pool-consistent 70.0, not 55.0.
+        """
+        def keyed(score, strict, key, weight):
+            dim = _mk_dim(score, strict=strict)
+            dim["detectors"]["subjective_assessment"]["dimension_key"] = key
+            dim["detectors"]["subjective_assessment"]["configured_weight"] = weight
+            return dim
+
+        dims = [
+            ("High elegance", keyed(80, 80, "high_level_elegance", 22.0)),
+            ("Mid elegance", keyed(60, 60, "mid_level_elegance", 22.0)),
+            ("Low elegance", keyed(0, 0, "low_level_elegance", 0.0)),
+        ]
+        collapsed = dict(collapse_elegance_dimensions(dims, lang_key="python"))
+        combined = collapsed["Elegance"]
+        # pool math: (80*22 + 60*22 + 0*0) / 44 = 70.0 — placeholder excluded
+        assert combined["score"] == 70.0
+        assert combined["strict"] == 70.0
+
     def test_collapse_elegance_names_components_and_suffix_reports_them(self, capsys):
         """The rendered aggregate row must say it stands for three components.
 

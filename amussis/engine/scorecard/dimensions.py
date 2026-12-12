@@ -6,6 +6,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.base.rounding import display_score
+from amussis.engine.contracts.review_dimensions.metadata import dimension_weight
 from .policy import (
     DEFAULT_ELEGANCE_COMPONENTS,
     ELEGANCE_COMPONENTS_BY_LANG,
@@ -70,8 +71,41 @@ def collapse_elegance_dimensions(
         if score is None or strict is None:
             return active_dims
         components.append((score, strict))
-    score_avg = display_score(sum(score for score, _ in components) / count)
-    strict_avg = display_score(sum(strict for _, strict in components) / count)
+    # Weight the collapse the same way the scoring math weights the pool:
+    # an unweighted mean would display a different aggregate than the
+    # weighted pool computes.  Weights resolve from each row's canonical
+    # ``dimension_key`` through the metadata registry; unknown keys fall
+    # back to the 1.0 default, which degenerates to the plain mean exactly
+    # when every component is equally weighted.
+    # Weight resolution mirrors ``_subjective_dimension_weight`` exactly:
+    # the persisted ``configured_weight`` wins when present — 0.0 for
+    # placeholder rows, which is how the pool excludes unassessed
+    # dimensions — then the canonical key lookup, then the 1.0 default.
+    # Using the metadata weight unconditionally would weight placeholder
+    # rows the pool math deliberately zeroes, and the display would again
+    # diverge from the math precisely in the common unreviewed case.
+    weights: list[float] = []
+    for _, data in elegance_rows:
+        detector_payload = coerce_mapping(
+            coerce_mapping(data.get("detectors")).get("subjective_assessment")
+        )
+        configured = detector_payload.get("configured_weight")
+        if isinstance(configured, (int, float)) and not isinstance(configured, bool):
+            weights.append(max(0.0, float(configured)))
+            continue
+        key = detector_payload.get("dimension_key")
+        weights.append(dimension_weight(key) if isinstance(key, str) and key else 1.0)
+    total_weight = sum(weights)
+    if total_weight > 0:
+        score_avg = display_score(
+            sum(score * w for (score, _), w in zip(components, weights)) / total_weight
+        )
+        strict_avg = display_score(
+            sum(strict * w for (_, strict), w in zip(components, weights)) / total_weight
+        )
+    else:
+        score_avg = display_score(sum(score for score, _ in components) / count)
+        strict_avg = display_score(sum(strict for _, strict in components) / count)
     checks_total = sum(
         int(coerce_number(data.get("checks"), default=0.0)) for _, data in elegance_rows
     )
