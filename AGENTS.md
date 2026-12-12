@@ -85,6 +85,7 @@ mechanism before claiming it is enforced:
 | import-linter (`.github/importlinter.ini`, 3 contracts) | `make arch` | runtime never imports `amussis.tests`; `engine` ↛ `app`; `intelligence` ↛ `app` |
 | arch boundary ratchets (`tools/arch/test_arch_boundaries.py`) | `make tests` | layer model, ≤27 upward edges, cycle/root-edge budgets, L6 entry pinning, anti-deletion of the ratchets themselves |
 | facade ratchet (`tools/arch/facade_lint.py` + `facade_baseline.json`) | `make tests` | private `_`-packages reachable only through facades; baseline may only shrink |
+| state-umbrella ratchet (`tools/arch/state_umbrella_lint.py` + `state_umbrella_baseline.json`) | `make tests` | root `state*` shim export surfaces and frozen-umbrella importers pinned exactly; additions fail, removals re-pin in the same change |
 | zero-tolerance AST tests | `make tests` | `engine/detectors/` never imports `amussis.languages`; `engine/planning/` never imports `engine._plan` |
 
 **Trap:** `make arch` is the weakest gate. Green `arch` + green `typecheck`

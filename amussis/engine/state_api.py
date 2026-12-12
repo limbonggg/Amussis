@@ -21,15 +21,29 @@ from amussis.engine._state.schema import (
     Issue,
     ScanDiff,
     StateModel,
+    scan_metrics_available,
     utc_now,
     work_items_of,
+)
+from amussis.engine._state.schema_scores import (
+    ScoreSnapshot,
+    get_objective_score,
+    get_overall_score,
+    get_strict_score,
+    get_verified_strict_score,
 )
 
 __all__ = [
     "Issue",
     "ScanDiff",
+    "ScoreSnapshot",
     "StateModel",
+    "get_objective_score",
+    "get_overall_score",
+    "get_strict_score",
+    "get_verified_strict_score",
     "is_review_work_item",
+    "scan_metrics_available",
     "utc_now",
     "work_items_of",
 ]

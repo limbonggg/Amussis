@@ -8,6 +8,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Changed
+
+- The legacy `amussis.state` umbrella no longer re-exports 56 names that no
+  module imports through it; every remaining name stays reachable through its
+  canonical door (`state_io`, `state_ops`, `state_scoring`,
+  `state_score_snapshot`). The shim surface is now pinned exactly by an
+  architecture ratchet that fails on any new export or importer and on any
+  removal that is not re-pinned in the same change.
+
 ### Added
 
 - Workflow observability: every command attempt — success, gate refusal,

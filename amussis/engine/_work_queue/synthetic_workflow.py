@@ -26,6 +26,7 @@ from amussis.engine._plan.sync.workflow import (
     pending_import_scores_meta,
 )
 from amussis.engine._work_queue.types import WorkflowActionItem
+from amussis.engine.state_api import get_strict_score, scan_metrics_available
 from amussis.engine.plan_triage import (
     TRIAGE_STAGE_SPECS,
     triage_manual_stage_command,
@@ -154,11 +155,9 @@ def _measured_strict_score(state: StateModel) -> float | None:
     the two surfaces came to disagree. A real scan that measured a genuine zero
     still reads ``0.0`` — that is information, not an absence.
     """
-    from amussis import state as state_mod
-
-    if not state_mod.scan_metrics_available(state):
+    if not scan_metrics_available(state):
         return None
-    return state_mod.score_snapshot(state).strict
+    return get_strict_score(state)
 
 
 def _plan_start_strict(plan: PlanModel, key: str) -> float | None:
