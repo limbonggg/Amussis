@@ -8,6 +8,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Added
+
+- `amussis export --format sarif` writes open findings as a SARIF 2.1.0
+  document for code-scanning integrations. Each result carries the detector
+  as its rule id, the issue tier mapped to a SARIF level, and the recorded
+  line when one exists; suppressed and resolved findings are omitted.
+
 ### Fixed
 
 - The scorecard's collapsed "Elegance" row now aggregates High/Mid/Low with

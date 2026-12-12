@@ -10,6 +10,7 @@ from importlib.metadata import version as get_version
 
 from amussis.app.cli_support.parser_groups import (
     _add_backlog_parser,
+    _add_export_parser,
     _add_config_parser,
     _add_detect_parser,
     _add_dev_parser,
@@ -51,6 +52,9 @@ improve:
   exclude    Exclude path pattern from scanning
   move       Move file/dir and update import references
   review     Holistic subjective review (LLM-based)
+
+integrate:
+  export     Export open findings as SARIF for code-scanning tools
 
 configure:
   zone       Show/set zone classifications
@@ -164,6 +168,7 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
     _add_plugins_parser(sub)
     _add_langs_parser(sub)
     _add_dev_parser(sub)
+    _add_export_parser(sub)
     return parser
 
 
