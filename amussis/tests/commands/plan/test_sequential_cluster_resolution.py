@@ -178,3 +178,32 @@ def test_explicit_membership_takes_precedence_over_other_cluster_history(set_pro
     after = load_plan(plan_file)
     assert after["clusters"]["current-batch"]["execution_status"] == "done"
     assert after["clusters"]["historical-batch"] == unrelated_history
+
+
+def test_focus_returns_to_ctx_cluster_when_sibling_completes(set_project_root, monkeypatch) -> None:
+    """A resolve spanning two clusters keeps focus on the surviving ctx cluster.
+
+    Regression pin: previously, completing *any* cluster in a resolve
+    suppressed the focus re-set entirely, so when the active focus had been
+    the completed sibling the ctx cluster — still open — ended unfocused.
+    """
+    monkeypatch.chdir(set_project_root)
+    state_file, plan_file, (first, second, later) = _seed_project(set_project_root)
+    # Move `later` into its own single-member sibling cluster already done-shape:
+    # resolve first+later in one command: `later` completes later-batch,
+    # current-batch (ctx of the first pattern) survives with `second` open.
+    import argparse as _ap
+    cmd_plan_resolve(_ap.Namespace(
+        patterns=[first, later],
+        note="Implemented both changes and verified the resulting behavior with regression tests.",
+        confirm=True,
+        state=str(state_file),
+        lang=None,
+        path=str(state_file.parent.parent),
+    ))
+    plan = load_plan(plan_file)
+    assert plan["clusters"]["later-batch"]["execution_status"] == "done"
+    assert plan["clusters"]["current-batch"]["execution_status"] == "active"
+    assert plan["active_cluster"] == "current-batch", (
+        "ctx cluster survives open — focus must return to it even though a sibling completed"
+    )

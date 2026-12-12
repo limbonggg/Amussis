@@ -41,7 +41,7 @@ Each `--path` target should be a single coherent project. Scanning a parent that
 export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo
 ```
 
-Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be imported as trusted (--attested-external) scores; the score-import queue item then stays unresolvable except through the provisional `--manual-override` path. Set the key before the first prepare and keep the same value at import time.
+Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "<reason>"` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
 
 ```bash
 amussis scan --path .       # analyse the codebase

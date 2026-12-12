@@ -359,8 +359,15 @@ def update_living_plan_after_resolve(
                     )
                 if plan.get("active_cluster") in set(completed_clusters):
                     plan["active_cluster"] = None
-            if not (state is not None and completed_clusters) and (
+            # Focus returns to the ctx cluster whenever it survives with open
+            # members — including when this resolve completed a *sibling*
+            # cluster. Only the ctx cluster's own completion suppresses the
+            # re-focus; keying the suppression on ``completed_clusters``
+            # being non-empty stranded the surviving ctx cluster unfocused
+            # whenever any other cluster completed in the same resolve.
+            if (
                 ctx.cluster_name
+                and ctx.cluster_name not in set(completed_clusters)
                 and ctx.cluster_remaining > 0
                 and _cluster_has_open_member(plan, state, ctx.cluster_name)
             ):
