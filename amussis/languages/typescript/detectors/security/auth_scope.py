@@ -29,9 +29,14 @@ _AUTH_BINDING_RE = re.compile(
 # Method/getter/setter shorthand: a name (optionally preceded by modifiers)
 # directly followed by a parameter list and a block body. Requiring the
 # preceding `{`/`;`/`}`/newline keeps ordinary calls (`helper() {`) out.
+# Control-flow keywords are excluded: their blocks are the handler's own
+# scope, not nested helpers. Quoted names are matched on the *unmasked*
+# source (masking blanks literals) and the span is applied to the masked copy.
 _METHOD_BODY_RE = re.compile(
     r"(?:^|[;{}\n])\s*(?:(?:public|private|protected|static|async|get|set)\s+)*"
-    r"(?:\"[^\"]+\"|[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^)]*\)\s*\{"
+    r"(?:\"(?:[^\"]|\"\")+\"|'(?:[^']|'')+'|`(?:[^`]|``)+`|"
+    r"(?!if\b|for\b|while\b|switch\b|catch\b|with\b)[A-Za-z_$][\w$]*)"
+    r"\s*(?:<[^>]*>)?\s*\([^)]*\)\s*\{"
 )
 
 
@@ -109,12 +114,15 @@ def _has_auth_enforcement(content: str) -> bool:
     return False
 
 
-def _blank_nested_function_bodies(source: str) -> str:
+def _blank_nested_function_bodies(raw_source: str) -> str:
     """Blank nested function/arrow/method bodies; outer scope survives.
 
     Auth evidence inside a nested helper must not vouch for the outer handler.
-    Offsets are preserved (newlines kept), matching the masking convention.
+    Bodies are sliced from raw source, so quoted method names are visible to
+    the detector; spans are then applied to the masked copy. Offsets are
+    preserved (newlines kept), matching the masking convention.
     """
+    source = _mask_typescript_non_code(raw_source)
     masked = list(source)
     spans: list[tuple[int, int]] = []
     for match in re.finditer(r"\bfunction\b", source):
@@ -150,7 +158,7 @@ def _blank_nested_function_bodies(source: str) -> str:
                 end += 1
             if end > pos:
                 spans.append((pos, end))
-    for match in _METHOD_BODY_RE.finditer(source):
+    for match in _METHOD_BODY_RE.finditer(raw_source):
         body_open = match.end() - 1
         body_close = _matching_brace(source, body_open)
         if body_close is not None:
@@ -162,7 +170,47 @@ def _blank_nested_function_bodies(source: str) -> str:
     return "".join(masked)
 
 
+def _mask_typescript_non_code(source: str) -> str:
+    """Keep source offsets while blanking comments and quoted literals."""
+    masked = list(source)
+    i = 0
+    while i < len(source):
+        if source.startswith("//", i):
+            end = source.find("\n", i)
+            end = len(source) if end == -1 else end
+            for j in range(i, end):
+                masked[j] = " "
+            i = end
+            continue
+        if source.startswith("/*", i):
+            end = source.find("*/", i + 2)
+            end = len(source) if end == -1 else end + 2
+            for j in range(i, end):
+                if source[j] != "\n":
+                    masked[j] = " "
+            i = end
+            continue
+        if source[i] in {"'", '"', "`"}:
+            quote = source[i]
+            j = i + 1
+            while j < len(source):
+                if source[j] == "\\":
+                    j += 2
+                    continue
+                if source[j] == quote:
+                    j += 1
+                    break
+                j += 1
+            for k in range(i, min(j, len(source))):
+                if source[k] != "\n":
+                    masked[k] = " "
+            i = j
+            continue
+        i += 1
+    return "".join(masked)
+
 __all__ = [
+    "_mask_typescript_non_code",
     "_blank_nested_function_bodies",
     "_has_auth_enforcement",
     "_matching_brace",

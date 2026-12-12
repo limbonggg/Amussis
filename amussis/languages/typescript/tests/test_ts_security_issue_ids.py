@@ -537,3 +537,26 @@ def test_class_method_auth_does_not_clear_outer_handler() -> None:
     )
 
     assert _kinds(_edge_entries(content)) == ["edge_function_missing_auth"]
+
+def test_auth_inside_if_block_clears_handler() -> None:
+    """A control-flow block is the handler's own scope, not a nested helper."""
+    content = (
+        "Deno.serve(async (req) => {\n"
+        "  if (req) { requireAuth(req); }\n"
+        "  return new Response('ok');\n"
+        "});\n"
+    )
+
+    assert _edge_entries(content) == []
+
+
+def test_quoted_name_method_auth_does_not_clear_outer_handler() -> None:
+    content = (
+        "Deno.serve(async (req) => {\n"
+        '  const api = { "check it"() { requireAuth(req); } };\n'
+        '  api["check it"]();\n'
+        "  return new Response('ok');\n"
+        "});\n"
+    )
+
+    assert _kinds(_edge_entries(content)) == ["edge_function_missing_auth"]

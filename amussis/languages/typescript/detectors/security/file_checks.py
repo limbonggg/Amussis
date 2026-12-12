@@ -8,6 +8,7 @@ from collections import defaultdict
 from amussis.languages.typescript.detectors.security.auth_scope import (
     _blank_nested_function_bodies,
     _has_auth_enforcement,
+    _mask_typescript_non_code,
     _matching_brace,
 )
 from amussis.languages.typescript.detectors.security.entries import (
@@ -75,7 +76,12 @@ def _looks_like_edge_handler(normalized_path: str, content: str) -> bool:
 
 
 def _extract_handler_bodies(content: str) -> list[tuple[int, str]]:
-    """Return (entrypoint offset, masked body) for every handler."""
+    """Return (entrypoint offset, raw body) for every handler.
+
+    Brace positions come from the masked copy (so braces inside literals do
+    not truncate), but the slice itself is raw so downstream scope blanking
+    can still see quoted method names.
+    """
     masked = _mask_typescript_non_code(content)
     matches = list(_SERVE_ASYNC_RE.finditer(masked))
     matches += _EDGE_ENTRYPOINT_RE.finditer(masked)
@@ -86,7 +92,7 @@ def _extract_handler_bodies(content: str) -> list[tuple[int, str]]:
             continue
         close = _matching_brace(masked, brace_pos)
         if close is not None:
-            bodies.append((match.start(), masked[brace_pos : close + 1]))
+            bodies.append((match.start(), content[brace_pos : close + 1]))
     return bodies
 
 
@@ -106,7 +112,7 @@ def _classify_handler_bodies(content: str) -> tuple[list[int], list[int]]:
     """Split handler entrypoint offsets into checked and unchecked."""
     bodies = _extract_handler_bodies(content)
     if not bodies:
-        masked = _blank_nested_function_bodies(_mask_typescript_non_code(content))
+        masked = _blank_nested_function_bodies(content)
         if _has_auth_enforcement(masked):
             return [0], []
         return [], [0]
@@ -122,44 +128,6 @@ def _classify_handler_bodies(content: str) -> tuple[list[int], list[int]]:
     return checked, unchecked
 
 
-def _mask_typescript_non_code(source: str) -> str:
-    """Keep source offsets while blanking comments and quoted literals."""
-    masked = list(source)
-    i = 0
-    while i < len(source):
-        if source.startswith("//", i):
-            end = source.find("\n", i)
-            end = len(source) if end == -1 else end
-            for j in range(i, end):
-                masked[j] = " "
-            i = end
-            continue
-        if source.startswith("/*", i):
-            end = source.find("*/", i + 2)
-            end = len(source) if end == -1 else end + 2
-            for j in range(i, end):
-                if source[j] != "\n":
-                    masked[j] = " "
-            i = end
-            continue
-        if source[i] in {"'", '"', "`"}:
-            quote = source[i]
-            j = i + 1
-            while j < len(source):
-                if source[j] == "\\":
-                    j += 2
-                    continue
-                if source[j] == quote:
-                    j += 1
-                    break
-                j += 1
-            for k in range(i, min(j, len(source))):
-                if source[k] != "\n":
-                    masked[k] = " "
-            i = j
-            continue
-        i += 1
-    return "".join(masked)
 
 
 
