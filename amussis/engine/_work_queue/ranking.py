@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
-from amussis.base.coercions import coerce_count, coerce_mapping
+from amussis.base.coercions import coerce_count, coerce_mapping, coerce_text
 from amussis.base.enums import Status
+from amussis.base.git_churn import collect_file_churn
+from amussis.base.project_root import get_project_root
 from amussis.base.registry import DETECTORS
 from amussis.base.text_utils import slugify
 from amussis.engine.plan_triage import TRIAGE_STAGE_ORDER
@@ -16,6 +20,7 @@ from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.confidence_order import CONFIDENCE_ORDER
+from amussis.engine._work_queue.behavioral import behavioral_multiplier
 from amussis.engine._work_queue.helpers import (
     ACTION_TYPE_PRIORITY,
     detail_dict,
@@ -49,6 +54,50 @@ _RANK_TRIAGE_STAGE = -1
 _RANK_CLUSTER = 0
 _RANK_ISSUE = 1
 
+def _item_file_path(item: WorkQueueItem) -> str:
+    """Project-relative file for a queue item, detail spelling first."""
+    detail_file = coerce_text(detail_dict(item).get("file"))
+    if detail_file:
+        return detail_file
+    return coerce_text(item.get("file"))
+
+
+def _count_issues_per_file(
+    items: Iterable[WorkQueueItem],
+) -> dict[str, int]:
+    """Open-issue density per file, counting cluster members once each."""
+    counts: dict[str, int] = {}
+    for item in items:
+        files = [_item_file_path(item)]
+        members = item.get("members")
+        if isinstance(members, list):
+            files.extend(_item_file_path(member) for member in members)
+        for file in files:
+            if file:
+                normalized = file.replace("\\", "/")
+                counts[normalized] = counts.get(normalized, 0) + 1
+    return counts
+
+
+def _hotspot_multipliers(
+    items: Iterable[WorkQueueItem],
+    churn: Mapping[str, int],
+) -> dict[str, float]:
+    """Per-file behavioral multipliers, computed once per distinct file."""
+    issue_counts = _count_issues_per_file(items)
+    multipliers: dict[str, float] = {}
+    for item in items:
+        file = _item_file_path(item)
+        if not file:
+            continue
+        normalized = file.replace("\\", "/")
+        if normalized not in multipliers:
+            multipliers[normalized] = behavioral_multiplier(
+                normalized, churn, issue_counts
+            )
+    return multipliers
+
+
 def _workflow_stage_index(item: WorkQueueItem) -> int:
     raw_index = item.get("stage_index")
     if raw_index is not None:
@@ -63,17 +112,26 @@ def _workflow_stage_index(item: WorkQueueItem) -> int:
 
 
 def enrich_with_impact(
-    items: list[WorkQueueItem], dimension_scores: dict[str, Any]
+    items: list[WorkQueueItem],
+    dimension_scores: dict[str, Any],
+    *,
+    project_root: Path | str | None = None,
 ) -> None:
     """Stamp ``estimated_impact`` on each item based on dimension-level headroom.
 
     Impact = ``overall_per_point * headroom`` where headroom = ``100 - score``.
-    Items in dimensions with more score headroom sort first.
+    Items in dimensions with more score headroom sort first. File-scoped
+    items in behavioral hotspots (recent git churn × open-issue density)
+    are boosted by up to 1.5x and carry ``behavioral_hotspot`` metadata;
+    the boost changes queue order only, never scores.
     """
     if not dimension_scores:
         for item in items:
             item["estimated_impact"] = 0.0
         return
+
+    churn = collect_file_churn(get_project_root(project_root=project_root))
+    hotspot_multipliers = _hotspot_multipliers(items, churn) if churn else {}
 
     breakdown = compute_health_breakdown(dimension_scores, score_key="strict")
     entries = breakdown.get("entries", [])
@@ -108,6 +166,13 @@ def enrich_with_impact(
 
     for item in items:
         impact = _compute_item_impact(item, dim_impact, get_dimension_for_detector)
+        multiplier = 1.0
+        file = _item_file_path(item)
+        if file and hotspot_multipliers:
+            multiplier = hotspot_multipliers.get(file.replace("\\", "/"), 1.0)
+        if multiplier > 1.0:
+            impact *= multiplier
+            item["behavioral_hotspot"] = round(multiplier, 3)
         item["estimated_impact"] = impact
 
 

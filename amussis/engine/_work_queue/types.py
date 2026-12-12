@@ -63,6 +63,7 @@ class QueueItemCommon(QueueItemBase, total=False):
     review_weight: float | None
     subjective_score: float | None
     estimated_impact: float
+    behavioral_hotspot: float
     primary_command: str
     action_type: str
     execution_policy: str
