@@ -130,14 +130,20 @@ Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured budgeted sources are at or below the ceilings
 (currently L4 measures 6 against its ceiling of 7; the engine-local
-`engine.state_api` door imports only `engine._state` internals, so engine
-consumers of score getters pay no root edge); L6-to-root
+`engine.state_api` door imports only `engine._state`/`engine._scoring`
+internals, so engine consumers of score getters pay no root edge); L6-to-root
 and root-to-root edges are deliberately unbudgeted. The L5 ceiling moved
 13 → 16 in cycle 8 as a deliberate direction change: intelligence/review
 narrative callers now import the sanctioned root state facades (`state_ops`,
 `state_scoring`) instead of private `engine._scoring`/`engine._state`
 internals — facade bypasses shrank (state 331 → 323, scoring 50 → 46) while
-the sanctioned-facade edge budget grew.
+the sanctioned-facade edge budget grew. A later facade pass moved the
+remaining intelligence consumers off private `engine._state`/`engine._scoring`
+imports entirely (state 259 → 178, scoring 46 → 28) by extending the
+engine-local `engine.state_api` door, which is registered as a facade for
+both rules; files that already import a root door keep using their root
+door, and files with no root edge route through `state_api`, so the L5
+root-edge ceiling did not move.
 
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -184,8 +190,8 @@ not real.
 | `engine._work_queue` | `engine.work_queue` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
-| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 272 bypass pairs |
-| `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
+| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot`, `engine.state_api` | enforced, may only shrink; nothing exempt | 178 bypass pairs |
+| `engine._scoring` | `state_scoring`, `engine.state_api` | enforced, may only shrink; nothing exempt | 28 bypass pairs |
 | `languages._framework` | `languages.framework` | enforced, may only shrink; the 31 L3 plugin packages are **exempt** (they build on the framework by design); app/engine/intelligence route fully through the facade | **0 bypass pairs** |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;

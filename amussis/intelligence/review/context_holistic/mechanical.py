@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.state_api import StateModel, work_items_of
 
 from .clusters.complexity import _build_complexity_hotspots
 from .clusters.consistency import _build_duplicate_clusters, _build_naming_drift

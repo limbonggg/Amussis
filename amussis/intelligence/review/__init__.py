@@ -28,7 +28,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.engine._state.schema import StateModel, utc_now
+from amussis.state_io import StateModel, utc_now
 from amussis.intelligence.review.importing.contracts_types import ReviewImportPayload
 
 if TYPE_CHECKING:

@@ -45,7 +45,10 @@ def test_state_scoring_rule_contract_is_pinned() -> None:
     assert not by_name["state"].get("exempt")
 
     assert by_name["scoring"]["private"] == "amussis.engine._scoring"
-    assert set(by_name["scoring"]["facades"]) == {"amussis.state_scoring"}
+    assert set(by_name["scoring"]["facades"]) == {
+        "amussis.state_scoring",
+        "amussis.engine.state_api",
+    }
     assert not by_name["scoring"].get("exempt")
 
 
