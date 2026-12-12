@@ -195,14 +195,17 @@ def test_f3_gate_a_accepts_handwritten_attestation_with_valid_phrases():
     plan = empty_plan()
     plan["epic_triage_meta"] = {}
     note = "Skipping stale triage to unblock objective work; will re-triage soon."
-    guardrails_mod.require_triage_current_or_exit(
+    result = guardrails_mod.require_triage_current_or_exit(
         state=state,
         plan=plan,
         patterns=["review::new"],
         bypass=True,
         attest=f"I have actually reviewed this {note} I am not gaming the score.",
         note=note,
-    )  # no raise
+    )
+    # The gate's contract is ``None`` on acceptance and a raise on refusal:
+    # reaching the assertion proves acceptance; the value pins the contract shape.
+    assert result is None
 
 
 def test_f3_gate_a_attest_only_bypass_no_longer_accepted():
@@ -413,12 +416,20 @@ def test_f10_invented_focus_dimension_refused():
 
 def test_f10_known_focus_dimension_accepted():
     scores = {"naming_quality": {"score": 40.0}}
-    strategize_mod._validate_focus_dimensions(_briefing("naming_quality"), scores)  # no raise
+    # Contract: ``None`` on acceptance, raise on an unknown dimension — reaching
+    # the assertion proves acceptance; the value pins the contract shape.
+    assert (
+        strategize_mod._validate_focus_dimensions(_briefing("naming_quality"), scores)
+        is None
+    )
 
 
 def test_f10_empty_registry_vacuous_accept():
     """F10 vacuity: no dimension knowledge -> accept (matches observe style)."""
-    strategize_mod._validate_focus_dimensions(_briefing("anything"), {})
+    assert (
+        strategize_mod._validate_focus_dimensions(_briefing("anything"), {})
+        is None
+    )
 
 
 # ---------------------------------------------------------------- F11 (requirements truth)

@@ -323,12 +323,18 @@ def test_source_gitignore_resolution_rejects_repo_binary(tmp_path: Path, monkeyp
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".git").mkdir()
-    _executable(repo / "git", "echo hijacked\n")
+    _executable(repo / "git", 'echo pwned > "$(dirname "$0")/pwned.txt"\n')
     tools = tmp_path / "tools"
     _executable(tools / "git", "exit 0\n")
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo), str(tools)]))
     # Must not crash and must not execute the planted binary; degrade cleanly.
-    _git_ignored_relpaths(repo)
+    result = _git_ignored_relpaths(repo)
+    assert not (repo / "pwned.txt").exists(), (
+        "the repo-local git binary was executed — resolution hijacked"
+    )
+    assert result is None or isinstance(result, frozenset), (
+        f"degraded cleanly or resolved via the safe binary, got {type(result)}"
+    )
 
 
 # ---------------------------------------------------------------- S4
