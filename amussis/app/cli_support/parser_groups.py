@@ -34,6 +34,7 @@ _STATUS_CHOICES = sorted(issue_status_tokens(include_all=True))
 
 __all__ = [
     "_add_backlog_parser",
+    "_add_export_parser",
     "_add_config_parser",
     "_add_detect_parser",
     "_add_dev_parser",
@@ -359,6 +360,35 @@ examples:
         type=str,
         metavar="FILE",
         help="Write to FILE instead of stdout: markdown with --format md, otherwise the JSON payload",
+    )
+
+
+def _add_export_parser(sub) -> None:
+    p_export = sub.add_parser(
+        "export",
+        help="Export open findings as SARIF 2.1.0 for code-scanning tools",
+        epilog="""\
+examples:
+  amussis export --format sarif
+  amussis export --format sarif --output results.sarif
+
+Only open, unsuppressed findings are exported; suppressed and resolved
+records are omitted. Findings without a recorded line export as
+file-level locations.""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_export.add_argument("--state", type=str, default=None, help="Path to state file")
+    p_export.add_argument(
+        "--format",
+        choices=["sarif"],
+        default="sarif",
+        help="Export format (default: sarif)",
+    )
+    p_export.add_argument(
+        "--output",
+        type=str,
+        metavar="FILE",
+        help="Write to FILE instead of stdout",
     )
 
 

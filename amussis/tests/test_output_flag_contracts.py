@@ -24,6 +24,7 @@ OUTPUT_INVOCATIONS: dict[tuple[str, ...], list[str]] = {
     ("backlog",): ["backlog", "--output", ""],
     ("show",): ["show", "*", "--output", ""],
     ("viz",): ["viz", "--output", ""],
+    ("export",): ["export", "--output", ""],
     ("plan",): ["plan", "--output", ""],
     ("plan", "show"): ["plan", "show", "--output", ""],
     ("plan", "queue"): ["plan", "queue", "--output", ""],

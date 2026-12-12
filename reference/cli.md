@@ -27,6 +27,7 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `plugins` | Inspect and manage which plugin files may execute |
 | `langs` | List language plugins with depth and tools |
 | `dev` | Developer utilities for working on Amussis itself |
+| `export` | Export open findings as SARIF 2.1.0 for code-scanning tools |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
 `plugins`, `zone`, and `dev` have subcommands; `review` exposes
@@ -124,6 +125,7 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `plan resolve --json` | The resolved issue ids, gate state, and next command |
 | `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
 | `show --output FILE` | JSON issue detail written to a file |
+| `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |
 | `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
 
 For `show`, `next`, and `backlog`, `--status` accepts `all`, `open`, `fixed`,
