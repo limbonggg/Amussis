@@ -1,4 +1,47 @@
-"""Registry accessors for optional language hook modules consumed by detectors."""
+"""The detector->language seam: resolve one optional language hook per language.
+
+Why this module exists
+---------------------
+Detectors (L1) must not import ``amussis.languages`` (L2/L3): the layer model
+forbids it and an AST test enforces zero language imports under
+``engine/detectors/``. A small number of detector behaviors are genuinely
+language-specific, though, and the test-coverage detector is the live case:
+whether a file has testable logic, how its test imports parse, and how a test
+file maps back to a production file all depend on the language.
+
+This module is the one sanctioned crossing. A detector asks
+:func:`resolve_lang_hook` for the hook it needs (today the only exercised
+hook kind is ``"test_coverage"``) and the resolution -- including a lazy
+bootstrap import of the language module when no hook is registered yet --
+happens here, in L4, where reaching L2/L3 is legal. The upward edge this
+creates is pinned and budgeted in ``tools/arch/test_arch_boundaries.py``
+(``RUNTIME_UPWARD_BY_TARGET``); the budget is deliberately tighter than the
+number of detector modules so the crossing cannot quietly widen into a
+general dependency.
+
+What this module deliberately is not
+-----------------------------------
+* **Not a plugin bus.** This is a lookup, not an event system: no subscriber
+  registration, no hook chaining, no ordering guarantees, no dynamic
+  discovery of new hook kinds. Adding a second hook kind means adding a
+  real, exercised consumer first -- speculative breadth here is unmaintained
+  surface by definition, and the arch budget is what keeps that honest.
+* **Not a write door.** Registration lives with the language framework
+  (``amussis.languages._framework.registry.state.register_lang_hooks``), next
+  to the plugin registry that owns it. This module never writes hooks; it
+  only resolves them. (An earlier public write path in this module was
+  removed after an audit found zero production callers: every language
+  package already registered through the framework state.)
+
+Residual simplification path
+----------------------------
+The seam could shrink further: the two remaining read entrypoints
+(:func:`resolve_lang_hook` and :func:`get_lang_hook`) differ only in whether
+callers can see *why* a hook is missing. Collapsing them means deciding
+whether the test-coverage detector still needs the degraded-read distinction
+(``HookResolution.degraded``) or whether every missing hook can stay silent --
+a behavior question, not a refactor, deferred to a dedicated change.
+"""
 
 from __future__ import annotations
 
@@ -42,18 +85,6 @@ class HookResolution:
     def degraded(self) -> bool:
         """True only for the reportable failure mode, never for a missing hook."""
         return self.status == "unavailable"
-
-
-def register_lang_hooks(
-    lang_name: str,
-    *,
-    test_coverage: object | None = None,
-) -> None:
-    """Register optional detector hook modules for a language."""
-    _framework.register_lang_hooks(
-        lang_name,
-        test_coverage=test_coverage,
-    )
 
 
 _BOOTSTRAP_FAILURES_LOGGED: set[str] = set()
@@ -142,18 +173,9 @@ def get_lang_hook(
     return resolve_lang_hook(lang_name, hook_name).hook
 
 
-def clear_lang_hooks() -> None:
-    """Clear registered language hooks."""
-    _framework.clear_hooks()
-    _BOOTSTRAP_FAILURES_LOGGED.clear()
-
-
-
 __all__ = [
     "HookResolution",
     "HookResolutionStatus",
-    "clear_lang_hooks",
     "get_lang_hook",
-    "register_lang_hooks",
     "resolve_lang_hook",
 ]

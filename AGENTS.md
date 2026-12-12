@@ -73,7 +73,7 @@ imported from many layers, edges into them budgeted per source layer.
 `amussis/data/` and `amussis/tests/` are excluded from the model entirely.
 
 **Direction rule:** a package may import only from layers ≤ its own. Runtime
-upward edges are capped at exactly **27** pinned exceptions
+upward edges are capped at exactly **25** pinned exceptions
 (`MAX_RUNTIME_UPWARD_EDGES` in `tools/arch/test_arch_boundaries.py`) — the
 ratchet may only shrink. Inside a layer there is no direction rule.
 
@@ -83,7 +83,7 @@ mechanism before claiming it is enforced:
 | Mechanism | Runs via | Enforces |
 | --- | --- | --- |
 | import-linter (`.github/importlinter.ini`, 3 contracts) | `make arch` | runtime never imports `amussis.tests`; `engine` ↛ `app`; `intelligence` ↛ `app` |
-| arch boundary ratchets (`tools/arch/test_arch_boundaries.py`) | `make tests` | layer model, ≤27 upward edges, cycle/root-edge budgets, L6 entry pinning, anti-deletion of the ratchets themselves |
+| arch boundary ratchets (`tools/arch/test_arch_boundaries.py`) | `make tests` | layer model, ≤25 upward edges, cycle/root-edge budgets, L6 entry pinning, anti-deletion of the ratchets themselves |
 | facade ratchet (`tools/arch/facade_lint.py` + `facade_baseline.json`) | `make tests` | private `_`-packages reachable only through facades; baseline may only shrink |
 | state-umbrella ratchet (`tools/arch/state_umbrella_lint.py` + `state_umbrella_baseline.json`) | `make tests` | root `state*` shim export surfaces and frozen-umbrella importers pinned exactly; additions fail, removals re-pin in the same change |
 | zero-tolerance AST tests | `make tests` | `engine/detectors/` never imports `amussis.languages`; `engine/planning/` never imports `engine._plan` |

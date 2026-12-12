@@ -24,7 +24,7 @@ because it appears in prose; match it to a row here.
 | Mechanism | Command | What it actually enforces | Where |
 | --- | --- | --- | --- |
 | import-linter | `make arch` | **Three** contracts: runtime may not import `amussis.tests`; `engine` may not import `app`; `intelligence` may not import `app` | `.github/importlinter.ini` |
-| arch boundary ratchets | `make tests` (the file is in `pyproject.toml` `testpaths`) | the 7-layer model: no cross-layer runtime cycles, cycle budgets, ≤27 runtime upward edges, per-layer root-edge budgets, entry points pinned at L6 | `tools/arch/test_arch_boundaries.py` |
+| arch boundary ratchets | `make tests` (the file is in `pyproject.toml` `testpaths`) | the 7-layer model: no cross-layer runtime cycles, cycle budgets, ≤25 runtime upward edges, per-layer root-edge budgets, entry points pinned at L6 | `tools/arch/test_arch_boundaries.py` |
 | facade ratchet | `make tests` (`test_facade_bypass_ratchet`) | private packages are reachable only through their facades, with a baseline that may only shrink | `tools/arch/facade_lint.py`, `facade_baseline.json` |
 | targeted AST boundary tests | `make tests` | **zero tolerance** (no budget) for two specific directions: `engine/detectors/` never imports `amussis.languages`, and `engine/planning/` never imports `amussis.engine._plan` | `amussis/tests/lang/common/test_import_boundaries.py`, `amussis/tests/engine/test_planning_public_contract_direct.py` |
 
@@ -83,20 +83,20 @@ Four notes that are easy to get wrong:
 > A package may import only from layers **below or equal to** its own.
 > An edge where the target layer is strictly higher is an *upward edge*.
 
-Runtime upward edges are capped at **27** (`MAX_RUNTIME_UPWARD_EDGES`), with a
+Runtime upward edges are capped at **25** (`MAX_RUNTIME_UPWARD_EDGES`), with a
 per-target breakdown in `RUNTIME_UPWARD_BY_TARGET`. The ratchet may only shrink.
 
 ### Decision table
 
 Read down the "may import" column; anything else is a violation unless it is one
-of the 27 pinned edges in §3.
+of the 25 pinned edges in §3.
 
 | Source layer | May import | Must not import |
 | --- | --- | --- |
 | L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` |
-| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 3 pinned `hook_registry` edges; `intelligence.*` — except the 1 pinned lazy edge in §3; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
-| L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — except the 9 pinned L4 edges (`_state.filtering`, `_scoring.policy.core`) and 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
-| L3 `languages/<lang>` | L0, L1, L2, L3 | L4 engine — except the 11 pinned edges |
+| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 1 pinned `hook_registry` edge; `intelligence.*` — except the 1 pinned lazy edge in §3; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
+| L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — except the 1 pinned L2→L4 edge (`generic_support.registration` → `_scoring.policy.core`; the `_state.filtering` ceiling is currently all headroom, 0 measured upward) and 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
+| L3 `languages/<lang>` | L0, L1, L2, L3 | L4 engine — except the 0 measured upward edges today (the `filtering` ceiling below is headroom, not measured use) |
 | L4 `engine` | L0–L4 | L5 intelligence — except 2 pinned edges; L6 app |
 | L5 `intelligence` | L0–L5 | L6 app |
 | L6 `app` | everything | `amussis.tests` (import-linter) |
@@ -110,14 +110,16 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 ## 3. Budgeted exceptions and measured graph state
 
 `python tools/arch/arch_graph.py --scope runtime` prints the measurements;
-budgets are ceilings, not required counts. Current measurements: **24**
-runtime upward edges against the **27** ceiling, **0** cross-layer runtime
+budgets are ceilings, not required counts. Current measurements (the exact
+command is `python tools/arch/arch_graph.py --scope runtime`, and the count
+below is that runtime-scope measurement): **6**
+runtime upward edges against the **25** ceiling, **0** cross-layer runtime
 SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 
 | Target | Ceiling | Why the direction is allowed |
 | --- | --- | --- |
 | `engine._state.filtering` | 17 | `make_issue` helpers used by every phase builder; the P1.2 relocation is not done |
-| `engine.hook_registry` | 3 | detectors need language hooks; the registry is the documented seam |
+| `engine.hook_registry` | 1 | the test-coverage detector resolves language hooks through the documented seam; registration lives in the language framework, not here |
 | `engine._scoring.policy.core` | 1 | plugin registration asks the scoring policy for detector metadata |
 | `intelligence.review.dimensions.data` | 2 | dimension payload loading from `engine.contracts` and `_scoring` |
 | `engine._state.schema_types_issues` | 2 | Rust phases build issue TypedDicts |
@@ -417,7 +419,7 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
 | Claim in this file | Fails when stale because |
 | --- | --- |
 | layer membership per package | nothing checks this *document*. A new `engine/*` or `languages/*` package is classified automatically and its edges count against the budgets; a new **top-level** package is ROOT as a *source*, which no ratchet sees — placing it is a review-time obligation, and `test_entry_points_are_l6_and_root_still_means_unplaced` only pins `layer_of` |
-| ≤27 upward edges / 0 cross-layer runtime cycles | `test_runtime_upward_edge_ratchet`, `test_runtime_scope_has_no_cross_layer_import_cycles` |
+| ≤25 upward edges / 0 cross-layer runtime cycles | `test_runtime_upward_edge_ratchet`, `test_runtime_scope_has_no_cross_layer_import_cycles` |
 | facade budgets | `test_facade_bypass_ratchet` (`facade_lint.py --check`) |
 | three import-linter contracts (runtime ↛ tests, engine ↛ app, intelligence ↛ app) | `make arch` |
 | `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
