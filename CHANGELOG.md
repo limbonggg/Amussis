@@ -254,6 +254,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
   transform strips score anchors recursively — nested
   `score_snapshot`/`strict_target`/`strict_score` keys inside batches,
   review context and dimension contexts no longer reach a reviewer.
+- Cluster completion now happens at the disposition write instead of
+  only at the next scan: permanently skipping (or false-positive
+  marking) the last open member of a manual cluster transitions it to
+  `done` immediately, and reopen/unskip/backlog symmetrically
+  reactivate a `done` cluster that gains a genuinely open member.
+  Previously such a cluster stayed `active` with zero open issues and
+  swept into triage enrichment as stale-active history, forcing bulk
+  re-enrichment of completed work. The scan-boundary reconcile, the
+  resolve living-plan, and the skip/unskip/reopen/backlog write doors
+  now share one completion rule (canonical resolved set plus
+  durable-skip inertness; missing members block completion), and the
+  frozen-scope enrichment gate independently excludes zero-open
+  clusters even if their status is stale.
 - Score honesty: degraded tree-sitter coverage is now recorded, and
   narrowed rescans can no longer inflate the headline. When the
   `amussis[treesitter]` extras are absent, the AST-smells,

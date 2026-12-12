@@ -39,11 +39,13 @@ from amussis.engine.plan_ops import (
     SKIP_KIND_LABELS,
     append_log_entry,
     backlog_items,
+    clusters_holding,
     skip_items,
     skip_kind_from_flags,
     skip_kind_requires_attestation,
     skip_kind_requires_note,
     skip_kind_state_status,
+    sync_manual_cluster_statuses,
     unskip_items,
 )
 from amussis.engine.plan_triage import (
@@ -331,6 +333,17 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             note=note,
             detail={"kind": kind, "reason": reason},
         )
+        # Cluster bookkeeping at the write: a durable skip of the last
+        # open member completes its cluster now (temporary skips park
+        # members as deferred and never complete one). Scoped to the
+        # clusters holding the skipped ids — unrelated stale clusters
+        # heal at their own write door or the next scan, not here.
+        sync_manual_cluster_statuses(
+            plan,
+            cast(dict, state),
+            actor="user",
+            only_names=clusters_holding(plan, issue_ids),
+        )
         phase: str | None = None
         if invalidate_postflight_scan(plan, issue_ids=issue_ids, state=cast(dict, state)):
             result = reconcile_plan(
@@ -414,6 +427,15 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
         reopened: list[str] = []
         if need_reopen:
             reopened = state_mod.resolve_issue_ids(state, need_reopen, Status.OPEN)
+        # Unskip reopens durable members in state above; sync reactivates
+        # any done cluster that gains a genuinely open member, at the write.
+        # Scoped to clusters holding the unskipped ids.
+        sync_manual_cluster_statuses(
+            plan,
+            cast(dict, state),
+            actor="user",
+            only_names=clusters_holding(plan, unskipped_ids),
+        )
         phase: str | None = None
         if invalidate_postflight_scan(plan, issue_ids=unskipped_ids, state=cast(dict, state)):
             result = reconcile_plan(
@@ -496,6 +518,16 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
         ]
         if reopen_ids:
             state_mod.resolve_issue_ids(state, reopen_ids, Status.OPEN)
+
+        # Backlog reopens parked members in state above; sync reactivates
+        # any done cluster that gains a genuinely open member, at the write.
+        # Scoped to clusters holding the backlogged ids.
+        sync_manual_cluster_statuses(
+            plan,
+            cast(dict, state),
+            actor="user",
+            only_names=clusters_holding(plan, removed),
+        )
 
         append_log_entry(
             plan,

@@ -43,14 +43,60 @@ def active_triage_issue_scope(
     return live_active_triage_issue_ids(plan, state)
 
 
+def _cluster_has_open_unskipped_member(
+    plan: PlanModel, cluster_name: str, state: dict
+) -> bool:
+    """True when the cluster owns at least one open, unskipped issue in state.
+
+    A cluster whose members are all resolved or durably skipped has zero
+    open work regardless of a stale ``execution_status`` — it must never
+    enter the triage enrichment scope (D-enrich: a completed cluster left
+    ``active`` forced bulk re-enrichment of historic steps). Durable
+    skips (permanent / false_positive kinds) are inert; a temporary skip
+    parks its member as deferred, which is likewise not open.
+    """
+    from amussis.engine._plan.skip_policy import skip_kind_state_status
+
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    skipped = coerce_mapping(plan.get("skipped"))
+    cluster = coerce_mapping(coerce_mapping(plan.get("clusters")).get(cluster_name))
+    for fid in cluster_issue_ids(cluster):
+        issue = issues.get(fid)
+        if fid not in issues or not isinstance(issue, dict):
+            # Absent/synthetic members (strategy/workflow work has no
+            # state row by design) count as live work — never hide them.
+            return True
+        if issue.get("status") != Status.OPEN:
+            continue
+        entry = skipped.get(fid)
+        if isinstance(entry, dict) and skip_kind_state_status(
+            str(entry.get("kind", ""))
+        ) in {Status.FALSE_POSITIVE, Status.WONTFIX}:
+            continue
+        return True
+    return False
+
+
 def scoped_manual_clusters_with_issues(
     plan: PlanModel,
     state: dict | None = None,
 ) -> list[str]:
-    """Return manual clusters relevant to the current triage session."""
+    """Return manual clusters relevant to the current triage session.
+
+    When a frozen triage scope exists, clusters with zero open
+    (unskipped) issues are excluded in every scope branch — a stale
+    ``active`` status on a completed cluster cannot sweep it into
+    enrichment (D-enrich). Without a frozen scope (legacy validation,
+    display paths) the legacy rules apply unchanged: there the caller
+    explicitly asked for whole-plan history validation.
+    """
     scope = active_triage_issue_scope(plan, state)
     clusters = coerce_mapping(plan.get("clusters"))
     names = manual_clusters_with_issues(plan)
+    if state is not None and scope is not None:
+        names = [
+            name for name in names if _cluster_has_open_unskipped_member(plan, name, state)
+        ]
     if scope is None:
         return names
     raw_scope = (coerce_mapping(plan.get("epic_triage_meta")) or {}).get("active_triage_issue_ids")

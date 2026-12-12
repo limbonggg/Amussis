@@ -30,6 +30,7 @@ from amussis.engine.plan_ops import (
     append_log_entry,
     auto_complete_steps,
     purge_ids,
+    sync_manual_cluster_statuses,
 )
 from amussis.engine.plan_state import (
     add_uncommitted_issues,
@@ -323,7 +324,28 @@ def update_living_plan_after_resolve(
                 )
                 for msg in step_messages:
                     print(colorize(msg, "green"))
-            if completed_clusters:
+            if state is not None:
+                # Canonical completion via the shared sync, scoped to the
+                # clusters this resolve actually completed per the
+                # pre-purge snapshot (manual + epic completion; epic
+                # reactivation excluded). Only those transitions happen
+                # here — an unrelated historical cluster sharing a
+                # resolved member, or a stale cluster elsewhere, waits
+                # for its own write door or the scan reconcile. The sync
+                # logs full member lists (scan-consistent); the resolve
+                # entry above already records the resolved ids. Without
+                # state (direct-helper tests) keep the legacy transition.
+                if completed_clusters:
+                    synced_completed, _ = sync_manual_cluster_statuses(
+                        plan,
+                        state,
+                        actor="user",
+                        include_epic=True,
+                        only_names=set(completed_clusters),
+                    )
+                    if plan.get("active_cluster") in set(synced_completed):
+                        plan["active_cluster"] = None
+            elif completed_clusters:
                 for cluster_name in completed_clusters:
                     append_log_entry(
                         plan,
@@ -337,7 +359,7 @@ def update_living_plan_after_resolve(
                     )
                 if plan.get("active_cluster") in set(completed_clusters):
                     plan["active_cluster"] = None
-            elif (
+            if not (state is not None and completed_clusters) and (
                 ctx.cluster_name
                 and ctx.cluster_remaining > 0
                 and _cluster_has_open_member(plan, state, ctx.cluster_name)
