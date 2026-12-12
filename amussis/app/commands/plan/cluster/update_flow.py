@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import copy
 import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeAlias, cast
+from typing import Any, Protocol, TypeAlias, cast
 
 from amussis.base.exception_sets import UsageError
-from amussis.engine.plan_state import (
-    ActionStep,
-    Cluster,
-    PlanModel,
-)
+from amussis.engine.plan_state import ActionStep, Cluster, PlanModel
 
 from .steps import print_step
 from amussis.base.coercions import coerce_mapping
@@ -24,7 +21,8 @@ StepLike: TypeAlias = str | ActionStep
 
 LoadPlanFn = Callable[[], PlanModel]
 SavePlanFn = Callable[[PlanModel], None]
-AppendLogFn = Callable[..., None]
+class AppendLogFn(Protocol):
+    def __call__(self, plan: PlanModel, action: str, *, issue_ids: list[str] | None = ..., cluster_name: str | None = ..., actor: str = ..., note: str | None = ..., detail: dict[str, Any] | None = ...) -> None: ...
 ParseStepsFn = Callable[[str], list[ActionStep]]
 NormalizeStepFn = Callable[[StepLike], ActionStep]
 StepSummaryFn = Callable[[StepLike], str]
@@ -100,7 +98,7 @@ class ClusterUpdateServices:
     colorize_fn: ColorizeFn
 
 
-def build_request(args) -> ClusterUpdateRequest:
+def build_request(args: argparse.Namespace) -> ClusterUpdateRequest:
     """Convert argparse namespace to typed request payload."""
     add_step = getattr(args, "add_step", None)
     update_step = getattr(args, "update_step", None)

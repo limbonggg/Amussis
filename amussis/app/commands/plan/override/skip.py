@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TypeVar
 
 from amussis import state as state_mod
 from amussis.app.commands.helpers.attestation import (
@@ -61,9 +62,8 @@ from .io import (
     _plan_file_for_state,
     plan_state_transaction,
 )
-
 logger = logging.getLogger(__name__)
-
+MutateResult = TypeVar("MutateResult")
 _BULK_SKIP_THRESHOLD = 5
 _TRIAGE_SKIP_ATTESTATION_PHRASES = ("not gaming",)
 _TRIAGE_SKIP_ATTESTATION_ALTERNATIVES = (("reviewed", "i have actually"),)
@@ -236,10 +236,10 @@ def _warn_or_block_bulk_skip(issue_ids: list[str], *, confirm: bool) -> None:
 
 def _save_skip_plan_state(
     *,
-    mutate,
+    mutate: Callable[[StateModel, PlanModel], MutateResult],
     plan_file: Path | None,
     state_file: Path | None,
-):
+) -> MutateResult:
     """Persist a skip-family mutation under the state+plan locks."""
     return plan_state_transaction(
         mutate,
@@ -359,11 +359,11 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
         # heal at their own write door or the next scan, not here.
         sync_manual_cluster_statuses(
             plan,
-            cast(dict, state),
+            state,
             actor="user",
             only_names=clusters_holding(plan, issue_ids),
         )
-        if invalidate_postflight_scan(plan, issue_ids=issue_ids, state=cast(dict, state)):
+        if invalidate_postflight_scan(plan, issue_ids=issue_ids, state=state):
             reconcile_plan(
                 plan,
                 state,
@@ -446,11 +446,11 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
         # Scoped to clusters holding the unskipped ids.
         sync_manual_cluster_statuses(
             plan,
-            cast(dict, state),
+            state,
             actor="user",
             only_names=clusters_holding(plan, unskipped_ids),
         )
-        if invalidate_postflight_scan(plan, issue_ids=unskipped_ids, state=cast(dict, state)):
+        if invalidate_postflight_scan(plan, issue_ids=unskipped_ids, state=state):
             reconcile_plan(
                 plan,
                 state,
@@ -548,7 +548,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
         # Scoped to clusters holding the backlogged ids.
         sync_manual_cluster_statuses(
             plan,
-            cast(dict, state),
+            state,
             actor="user",
             only_names=clusters_holding(plan, removed),
         )
@@ -559,7 +559,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
             issue_ids=removed,
             actor="user",
         )
-        if invalidate_postflight_scan(plan, issue_ids=removed, state=cast(dict, state)):
+        if invalidate_postflight_scan(plan, issue_ids=removed, state=state):
             reconcile_plan(
                 plan,
                 state,

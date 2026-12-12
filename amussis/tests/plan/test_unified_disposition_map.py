@@ -13,7 +13,10 @@ from amussis.engine._plan.triage.stage_queue import cascade_clear_dispositions
 from amussis.engine._plan.triage.stages.evidence_parsing import (
     resolve_short_hash_to_full_id,
 )
+import pytest
+
 from amussis.engine._plan.triage.validation.organize_policy import (
+    UnknownDispositionDecision,
     validate_organize_against_dispositions,
 )
 from amussis.engine.contracts.plan_types import IssueDisposition
@@ -263,6 +266,23 @@ class TestOrganizeDispositionValidation:
             "id1": {"verdict": "genuine"},
         }
         assert validate_organize_against_dispositions(plan=plan) == []
+
+    def test_unknown_decision_refuses_fail_closed(self, caplog):
+        # Packet D item 3: an unknown persisted decision can never match, so
+        # the validator refuses (fail-closed) instead of casting it through.
+        import logging
+
+        plan = empty_plan()
+        meta = plan["epic_triage_meta"]
+        meta["issue_dispositions"] = {
+            "id-bogus": {"decision": "bogus", "target": "nowhere"},
+        }
+        with caplog.at_level(logging.WARNING), pytest.raises(UnknownDispositionDecision) as excinfo:
+            validate_organize_against_dispositions(plan=plan)
+        assert excinfo.value.issue_id == "id-bogus"
+        assert excinfo.value.raw_decision == "bogus"
+        assert "unknown decision" in caplog.text
+        assert "id-bogus" in caplog.text
 
     def test_mismatches_preserve_disposition_insertion_order_without_mutation(self):
         plan = empty_plan()

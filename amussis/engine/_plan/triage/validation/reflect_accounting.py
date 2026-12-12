@@ -34,7 +34,7 @@ class ReflectDisposition:
         payload = cast(dict, data)
         issue_id = payload.get("issue_id", "")
         target = payload.get("target", "")
-        decision = _decision_kind_or_none(payload.get("decision")) or "cluster"
+        decision = decision_kind_or_none(payload.get("decision")) or "cluster"
         return cls(
             issue_id=issue_id if isinstance(issue_id, str) else "",
             decision=decision,
@@ -183,7 +183,14 @@ def _normalize_decision(raw: str) -> str:
     return lower
 
 
-def _decision_kind_or_none(raw: object) -> DecisionKind | None:
+def decision_kind_or_none(raw: object) -> DecisionKind | None:
+    """Map a persisted decision string to a ``DecisionKind``, or ``None``.
+
+    Accepts the canonical values plus the skip aliases reflect accepts
+    (``skip``/``dismiss``/``defer``/``drop``/``remove``). Anything else --
+    including non-strings and hand-edited garbage -- is ``None`` so callers
+    flag it instead of casting the raw string into the ledger.
+    """
     if not isinstance(raw, str):
         return None
     normalized = _normalize_decision(raw)
@@ -244,7 +251,7 @@ def _append_disposition_if_supported(
     decision: str | None,
     target: str | None,
 ) -> None:
-    parsed_decision = _decision_kind_or_none(decision)
+    parsed_decision = decision_kind_or_none(decision)
     if parsed_decision is None or not target:
         return
     dispositions.append(
@@ -395,6 +402,7 @@ def validate_reflect_accounting(
 __all__ = [
     "ReflectDisposition",
     "analyze_reflect_issue_accounting",
+    "decision_kind_or_none",
     "observe_auto_skipped_ids",
     "parse_reflect_dispositions",
     "reflect_accounting_ids",

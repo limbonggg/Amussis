@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -32,15 +32,15 @@ from amussis.engine.work_queue import (
     is_subjective_queue_item,
     queue_context,
 )
-from amussis.state_scoring import measured_score_snapshot
+from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from amussis.engine.work_queue import QueueContext
+    from amussis.engine.work_queue import QueueContext, WorkQueueItem
 
 
-def plan_ordered_in_queue(items, plan: Mapping[str, Any]) -> int:
+def plan_ordered_in_queue(items: Sequence[WorkQueueItem], plan: Mapping[str, Any]) -> int:
     """Count queue entries the plan orders, in **queue** units.
 
     The headline reads ``Queue: N items (M planned)``, so ``M > N`` is a
@@ -170,9 +170,8 @@ class ScoreDisplayMode(enum.Enum):
     - ``PHASE_TRANSITION``: objective work is drained (``objective_backlog``
       is zero) and a post-execution phase still has work → show live scores
       plus the transition banner.
-    - ``LIVE``: no active plan cycle, the queue is fully clear, the scan phase
-      is active, or the initial review has not finished yet → show live scores
-      with no transition claim.
+    - ``LIVE``: no plan cycle, queue clear, or scan phase → live scores.
+      ``review_initial`` is never LIVE (FROZEN, then PHASE_TRANSITION).
     """
     FROZEN = "frozen"
     PHASE_TRANSITION = "phase_transition"
@@ -460,7 +459,7 @@ def print_objective_drained_banner(
 
 def print_execution_or_reveal(
     state: StateModel,
-    prev,
+    prev: ScoreSnapshot,
     plan: PlanModel | None,
 ) -> None:
     """Context-aware score display using :func:`score_display_mode`."""
@@ -493,7 +492,7 @@ def print_execution_or_reveal(
         print_objective_drained_banner(frozen_strict, breakdown.queue_total, breakdown)
 
 
-def show_score_with_plan_context(state: StateModel, prev) -> None:
+def show_score_with_plan_context(state: StateModel, prev: ScoreSnapshot) -> None:
     """Load plan (best-effort) and show frozen or live score context.
 
     Encapsulates the common load_plan + PLAN_LOAD_EXCEPTIONS + reveal

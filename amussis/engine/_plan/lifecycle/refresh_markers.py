@@ -14,7 +14,7 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.schema.constants import SYNTHETIC_PREFIXES
 from amussis.engine.contracts.issues import counts_toward_objective_backlog
 from amussis.engine.contracts.plan_types import PlanModel, RefreshState
-from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_reads import StateModel, work_items_of
 from amussis.engine._plan.schema import ensure_plan_defaults
 
 
@@ -63,7 +63,7 @@ def _is_real_queue_issue(issue_id: str) -> bool:
 def _touches_objective_issue(
     *,
     issue_ids: Iterable[str] | None,
-    state: dict[str, object] | None,
+    state: StateModel | None,
 ) -> bool:
     if issue_ids is None:
         return True
@@ -236,7 +236,7 @@ def invalidate_postflight_scan(
     plan: PlanModel,
     *,
     issue_ids: Iterable[str] | None = None,
-    state: dict[str, object] | None = None,
+    state: StateModel | None = None,
 ) -> bool:
     """Require a fresh scan after queue-changing work on objective issues."""
     if not _touches_objective_issue(issue_ids=issue_ids, state=state):

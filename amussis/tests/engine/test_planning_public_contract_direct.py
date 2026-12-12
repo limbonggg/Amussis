@@ -26,7 +26,7 @@ def test_runtime_modules_use_canonical_state_and_plan_surfaces() -> None:
         "app/commands/helpers/queue_progress.py": (
             [
                 "from amussis.engine.plan_state import load_plan",
-                "from amussis.state_scoring import measured_score_snapshot",
+                "from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot",
             ],
             [
                 "from amussis.engine import plan",
