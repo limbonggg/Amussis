@@ -6,6 +6,8 @@ computed from. Pure functions of the findings and state they are handed."""
 
 from __future__ import annotations
 
+import logging
+
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.detection import (
     _charges_many_files,
@@ -25,6 +27,8 @@ from amussis.engine._scoring.subjective.core import placeholder_assessment
 from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_lang import resolve_state_lang
+
+logger = logging.getLogger(__name__)
 
 # ``verified_strict`` is included so a detector whose only counted findings
 # are unverified ``fixed``/``false_positive`` records still gets a
@@ -50,7 +54,13 @@ def _scorecard_dimensions(state: StateModel) -> set[str] | None:
         )
 
         dims, _, _ = load_dimensions_for_lang(lang_name)
-    except (ImportError, AttributeError):
+    except (ImportError, AttributeError) as exc:
+        logger.warning(
+            "Could not load scorecard dimensions for language %r: %s: %s",
+            lang_name,
+            type(exc).__name__,
+            exc,
+        )
         return None
     return set(dims) if dims else None
 

@@ -36,12 +36,11 @@ from amussis.base.discovery.source import (
 )
 from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.output.fallbacks import warn_best_effort
+from amussis.engine.detectors import jscpd_version
 
-# Pinned fallback (SEC-S3): ``npx --yes jscpd`` would fetch whatever the
-# registry calls latest at scan time — mutable supply-chain code. The
-# npx arm names an exact version instead. Bump deliberately, never to a
-# floating range.
-_JSCPD_NPX_PIN = "jscpd@5.4.3"
+# Pinned fallback (SEC-S3): npx names an exact version instead of a
+# mutable registry latest. Bump deliberately, never to a floating range.
+_JSCPD_NPX_PIN = f"jscpd@{jscpd_version._JSCPD_PINNED_VERSION}"
 
 logger = logging.getLogger(__name__)
 
@@ -264,6 +263,7 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
     jscpd_path = resolve_tool_path("jscpd", root)
     if jscpd_path:
         logger.debug("jscpd: using installed executable at %s", jscpd_path)
+        jscpd_version.warn_if_jscpd_version_mismatch(jscpd_path)
         return [jscpd_path]
     npx_path = resolve_tool_path("npx", root)
     if npx_path:

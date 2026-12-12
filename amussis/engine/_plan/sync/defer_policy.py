@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
 from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_types import StateModel
+
+logger = logging.getLogger(__name__)
 
 DEFER_ESCALATE_AFTER_SCANS = 3
 DEFER_ESCALATE_AFTER_DAYS = 7
@@ -32,11 +35,26 @@ class DeferEscalationOptions:
 
 
 def _coerce_non_negative_int(value: object, *, default: int = 0) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
     try:
         parsed = int(cast(Any, value))
     except (TypeError, ValueError):
+        logger.debug(
+            "Discarding defer value %r: not coercible to int; using default %r",
+            value,
+            default,
+        )
         return default
-    return parsed if parsed >= 0 else default
+    if parsed < 0:
+        logger.debug(
+            "Discarding defer value %r: negative value %r; using default %r",
+            value,
+            parsed,
+            default,
+        )
+        return default
+    return parsed
 
 
 def _scan_count(state: StateModel) -> int:
@@ -53,10 +71,13 @@ def _normalize_timestamp(raw: object) -> str | None:
 def _parse_timestamp(raw: object) -> datetime | None:
     normalized = _normalize_timestamp(raw)
     if not normalized:
+        if raw is not None and not (isinstance(raw, str) and not raw.strip()):
+            logger.debug("Discarding timestamp value %r: not a valid timestamp", raw)
         return None
     try:
         return datetime.fromisoformat(normalized.replace("Z", "+00:00")).astimezone(UTC)
     except ValueError:
+        logger.debug("Discarding timestamp value %r: not a valid timestamp", raw)
         return None
 
 

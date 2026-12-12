@@ -187,7 +187,14 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
                 "Cluster guard refused the request; nothing was resolved."
             )
         refuse_protected_resolution(plan, patterns, state)
+    except PlanGateBlockedError:
+        raise
     except PLAN_LOAD_EXCEPTIONS:
+        logger.warning(
+            "Failed to load plan or state while checking resolve guards; "
+            "continuing without plan guards",
+            exc_info=True,
+        )
         plan = None
 
     resolve_args = argparse.Namespace(

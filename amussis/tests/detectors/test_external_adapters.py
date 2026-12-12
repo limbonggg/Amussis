@@ -585,12 +585,17 @@ class TestBanditExcludeIntegration:
 
 
 from amussis.base.exec_resolution import shim_argv, shim_command_line  # noqa: E402
+from amussis.engine.detectors import jscpd_adapter, jscpd_version  # noqa: E402
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _parse_jscpd_report,
     _reason_text,
     _run_jscpd_command,
     _jscpd_timeout_seconds,
     detect_with_jscpd,
+)
+from amussis.engine.detectors.jscpd_version import (  # noqa: E402
+    _parse_jscpd_version_output,
+    _probe_jscpd_version,
 )
 
 
@@ -609,6 +614,70 @@ class TestJscpdAdapter:
         monkeypatch.setenv("AMUSSIS_JSCPD_TIMEOUT_SECONDS", "forever")
 
         assert _jscpd_timeout_seconds() == 120
+
+    def test_parse_jscpd_version_output_extracts_version(self):
+        assert _parse_jscpd_version_output("5.4.3\n") == "5.4.3"
+        assert _parse_jscpd_version_output("jscpd 3.5") == "3.5"
+        assert _parse_jscpd_version_output("") is None
+        assert _parse_jscpd_version_output("no version here") is None
+
+    def test_probe_version_caches_per_path(self, tmp_path, monkeypatch):
+        script = tmp_path / "jscpd"
+        script.write_text("#!/bin/sh\necho 3.5.0\n", encoding="utf-8")
+        script.chmod(0o755)
+        jscpd_version._jscpd_version_cache.pop(str(script), None)
+        try:
+            assert _probe_jscpd_version(str(script)) == "3.5.0"
+            assert _probe_jscpd_version(str(script)) == "3.5.0"
+            assert jscpd_version._jscpd_version_cache[str(script)] == "3.5.0"
+        finally:
+            jscpd_version._jscpd_version_cache.pop(str(script), None)
+
+    def test_version_mismatch_warns(self, tmp_path, monkeypatch, caplog):
+        script = tmp_path / "jscpd"
+        script.write_text("#!/bin/sh\necho 3.5.0\n", encoding="utf-8")
+        script.chmod(0o755)
+        jscpd_version._jscpd_version_cache.pop(str(script), None)
+        monkeypatch.setattr(
+            jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
+        )
+        caplog.set_level("WARNING")
+        try:
+            assert jscpd_adapter._resolve_jscpd_command(tmp_path) == [str(script)]
+            assert "3.5.0" in caplog.text
+            assert "5.4.3" in caplog.text
+        finally:
+            jscpd_version._jscpd_version_cache.pop(str(script), None)
+
+    def test_version_match_does_not_warn(self, tmp_path, monkeypatch, caplog):
+        script = tmp_path / "jscpd"
+        script.write_text("#!/bin/sh\necho 5.4.9\n", encoding="utf-8")
+        script.chmod(0o755)
+        jscpd_version._jscpd_version_cache.pop(str(script), None)
+        monkeypatch.setattr(
+            jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
+        )
+        caplog.set_level("WARNING")
+        try:
+            assert jscpd_adapter._resolve_jscpd_command(tmp_path) == [str(script)]
+            assert "differs from pinned" not in caplog.text
+        finally:
+            jscpd_version._jscpd_version_cache.pop(str(script), None)
+
+    def test_version_probe_failure_degrades_silently(self, tmp_path, monkeypatch, caplog):
+        script = tmp_path / "jscpd"
+        script.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
+        script.chmod(0o755)
+        jscpd_version._jscpd_version_cache.pop(str(script), None)
+        monkeypatch.setattr(
+            jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
+        )
+        caplog.set_level("WARNING")
+        try:
+            assert jscpd_adapter._resolve_jscpd_command(tmp_path) == [str(script)]
+            assert "differs from pinned" not in caplog.text
+        finally:
+            jscpd_version._jscpd_version_cache.pop(str(script), None)
 
     def test_returns_none_when_jscpd_not_installed(self, tmp_path):
         with patch(

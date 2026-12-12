@@ -3,11 +3,33 @@
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
 from amussis.base.text_utils import is_numeric
+
+logger = logging.getLogger(__name__)
+
+# Typed accessors are read per file during scans; warn once per distinct
+# (key, invalid value) so a single bad config entry cannot flood stderr.
+_TYPED_FALLBACK_WARNED: set[tuple[str, str]] = set()
+
+
+def _warn_typed_fallback(
+    key: str, value: object, fmt: str, *args: object
+) -> None:
+    fingerprint = (key, repr(value))
+    if fingerprint in _TYPED_FALLBACK_WARNED:
+        return
+    _TYPED_FALLBACK_WARNED.add(fingerprint)
+    logger.warning(fmt, key, value, *args)
+
+
+def _reset_typed_fallback_warnings_for_tests() -> None:
+    _TYPED_FALLBACK_WARNED.clear()
+
 
 MIN_TARGET_STRICT_SCORE = 0
 MAX_TARGET_STRICT_SCORE = 100
@@ -205,7 +227,20 @@ class ConfigView(Mapping[str, Any]):
             try:
                 return int(value)
             except ValueError:
-                pass
+                _warn_typed_fallback(
+                    key,
+                    value,
+                    "Config key %r has non-coercible value %r; using schema default %r",
+                    CONFIG_SCHEMA[key].default,
+                )
+                return copy.deepcopy(CONFIG_SCHEMA[key].default)
+        _warn_typed_fallback(
+            key,
+            value,
+            "Config key %r has invalid value %r (expected %s); using schema default %r",
+            CONFIG_SCHEMA[key].type.__name__,
+            CONFIG_SCHEMA[key].default,
+        )
         return copy.deepcopy(CONFIG_SCHEMA[key].default)
 
     @property
@@ -321,8 +356,22 @@ def _coerce_target_strict_score(value: object) -> tuple[int, bool]:
         elif isinstance(value, (str, bytes, int, float)):
             parsed = int(value)
         else:
+            if value is not None:
+                logger.debug(
+                    "Discarding target_strict_score value %r: unsupported type %s; "
+                    "falling back to %r",
+                    value,
+                    type(value).__name__,
+                    MIN_TARGET_STRICT_SCORE,
+                )
             return MIN_TARGET_STRICT_SCORE, False
     except (TypeError, ValueError):
+        logger.debug(
+            "Discarding target_strict_score value %r: not coercible to int; "
+            "falling back to %r",
+            value,
+            MIN_TARGET_STRICT_SCORE,
+        )
         return MIN_TARGET_STRICT_SCORE, False
     valid = MIN_TARGET_STRICT_SCORE <= parsed <= MAX_TARGET_STRICT_SCORE
     return parsed, valid
@@ -342,6 +391,12 @@ def coerce_target_score(
         fallback_value = DEFAULT_TARGET_STRICT_SCORE
 
     if isinstance(value, bool):
+        logger.debug(
+            "Discarding target_strict_score value %r: bool is not a score; "
+            "falling back to %r",
+            value,
+            fallback_value,
+        )
         parsed = fallback_value
     elif isinstance(value, int):
         return float(max(0, min(100, value)))
@@ -355,8 +410,22 @@ def coerce_target_score(
             try:
                 parsed = float(text)
             except ValueError:
+                logger.debug(
+                    "Discarding target_strict_score value %r: not numeric; "
+                    "falling back to %r",
+                    value,
+                    fallback_value,
+                )
                 parsed = fallback_value
     else:
+        if value is not None:
+            logger.debug(
+                "Discarding target_strict_score value %r: unsupported type %s; "
+                "falling back to %r",
+                value,
+                type(value).__name__,
+                fallback_value,
+            )
         parsed = fallback_value
     return max(0.0, min(100.0, parsed))
 
