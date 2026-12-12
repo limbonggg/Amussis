@@ -115,6 +115,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Focused-cluster guard relaxation (skill v38): with `amussis plan focus
+  <cluster>` set, members of the focused cluster may resolve in any order —
+  focus is an explicit operator scoping decision, so intra-cluster ordering
+  rituals (per-member `reorder … top`) are no longer required. Everything
+  outside the focused cluster remains fully guarded; `reorder` remains the
+  tool for reprioritizing the plan itself. SKILL.md now teaches focus vs
+  reorder by intent.
 - Agent-instruction visibility: outside a recognised agent harness `scan`
   prints a one-line stderr reminder to set `AMUSSIS_AGENT=1` instead of
   staying silent, and the README quickstart/prompt now prefix the first
@@ -246,8 +253,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   disappearance-processed under whichever language ran first.
 - Agent-workflow ergonomics (skill v35): the queue-order violation remedy
   and `next` cluster cards now name `amussis plan focus <cluster>` (the
-  view-scoping command; `reorder … top` remains the resolve unblocker —
-  verified live that focus alone does not pass the queue-order guard); the
+  view-scoping command); the
   two contradictory `--force-resolve` bypass spellings are unified to
   `--force-resolve --note "<50+ chars>" --confirm` at both gates; the
   triage stage-prompt CLI reference shows the `--stage` + `--confirm`
