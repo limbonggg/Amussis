@@ -44,7 +44,7 @@ These are single-file plugins (~20-40 lines) that call `generic_tool_lang()` wit
 | Zig | `zig/` | zig build | functions, imports |
 | Nim | `nim/` | nim check | functions |
 | PowerShell | `powershell/` | PSScriptAnalyzer | functions |
-| R | `r/` | — | functions, imports |
+| R | `r/` | air, jarl, lintr | functions, imports |
 | Erlang | `erlang/` | dialyzer | functions, imports |
 | OCaml | `ocaml/` | ocaml compiler | functions, modules, imports |
 | F# | `fsharp/` | dotnet build | functions, imports |
