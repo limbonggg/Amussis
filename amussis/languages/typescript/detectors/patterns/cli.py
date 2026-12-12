@@ -9,7 +9,7 @@ from pathlib import Path
 from amussis.base.output.terminal import colorize, print_table
 from .analysis import (
     _build_census,
-    detect_pattern_anomalies,
+    detect_pattern_anomalies_result,
 )
 from .catalog import PATTERN_FAMILIES
 
@@ -18,7 +18,7 @@ def cmd_patterns(args: argparse.Namespace) -> None:
     """Show full pattern census matrix plus competing-pattern anomalies."""
     path = Path(args.path)
     census, _evidence = _build_census(path)
-    result = detect_pattern_anomalies(path)
+    result = detect_pattern_anomalies_result(path)
     anomalies = result.entries
 
     if args.json:

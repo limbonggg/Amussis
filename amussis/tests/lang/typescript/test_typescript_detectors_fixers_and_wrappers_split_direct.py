@@ -52,7 +52,7 @@ def test_ts_fixer_helpers_and_registry(monkeypatch) -> None:
     monkeypatch.setattr(ts_fixers_mod.unused_detector_mod, "detect_unused", lambda _path, category: ([{"name": category}], 1))
     monkeypatch.setattr(
         ts_fixers_mod.logs_detector_mod,
-        "detect_logs",
+        "detect_logs_result",
         lambda _path: DetectorResult(
             entries=[{"name": "log"}],
             population_kind="files",
@@ -144,7 +144,7 @@ def test_ts_security_detector_reports_line_and_file_level_issues(tmp_path) -> No
     sql.parent.mkdir(parents=True, exist_ok=True)
     sql.write_text("CREATE VIEW public.foo AS SELECT 1;", encoding="utf-8")
 
-    security_result = ts_security_mod.detect_ts_security(
+    security_result = ts_security_mod.detect_ts_security_result(
         [str(page), str(edge), str(sql)],
         zone_map=None,
     )

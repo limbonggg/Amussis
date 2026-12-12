@@ -386,7 +386,7 @@ def test_repeated_import_linter_losses_keep_one_merged_warning(
     )
     monkeypatch.setattr(
         import_linter_adapter,
-        "detect_with_import_linter",
+        "detect_with_import_linter_result",
         lambda _path: next(runs),
     )
     lang = _lang()

@@ -97,7 +97,7 @@ def phase_layer_violation(path: Path, lang: LangRuntimeContract) -> tuple[list[I
     an execution failure or unparseable output is recorded as reduced detector
     coverage, so an empty result is never mistaken for a clean architecture.
     """
-    run = import_linter_adapter_mod.detect_with_import_linter(path)
+    run = import_linter_adapter_mod.detect_with_import_linter_result(path)
     _record_layer_violation_coverage(lang, run.status)
     if not run.status.ran:
         return [], {}

@@ -97,7 +97,7 @@ def test_phases_basic_cover_logs_unused_exports_and_deprecated(monkeypatch) -> N
 
     monkeypatch.setattr(
         phases_basic_mod.logs_detector_mod,
-        "detect_logs",
+        "detect_logs_result",
         lambda _path: SimpleNamespace(
             entries=[
                 {"file": "src/a.ts", "tag": "DEBUG", "line": 1},
@@ -362,7 +362,7 @@ def test_phases_coupling_helpers_and_orchestration(monkeypatch) -> None:
 
     monkeypatch.setattr(
         phases_coupling_mod.patterns_detector_mod,
-        "detect_pattern_anomalies",
+        "detect_pattern_anomalies_result",
         lambda _path: SimpleNamespace(
             entries=[{"area": "shared", "family": "factory", "patterns_used": ["x", "y"], "pattern_count": 2, "review": "mixed patterns", "confidence": "low"}],
             population_size=3,

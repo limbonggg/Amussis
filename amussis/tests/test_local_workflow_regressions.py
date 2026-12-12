@@ -165,7 +165,7 @@ class SecurityTargetTests(SyntheticProject):
             patch.object(_security, "scan_root_from_files", return_value=self.root),
             patch.object(_security, "collect_exclude_dirs", return_value=[str(self.root / "vendor")]),
             patch.object(_security, "_load_bandit_skip_tests", return_value=["B101"]),
-            patch.object(_security, "detect_with_bandit", return_value=result) as detect,
+            patch.object(_security, "detect_with_bandit_result", return_value=result) as detect,
         ):
             security = _security.detect_python_security(selected, None)
         detect.assert_called_once_with(
@@ -185,7 +185,7 @@ class SecurityTargetTests(SyntheticProject):
             return bandit_output(command)
 
         with patch.object(bandit.subprocess, "run", side_effect=run):
-            result = bandit.detect_with_bandit(self.root, None, files=["beta.py", "alpha.py", "alpha.py"])
+            result = bandit.detect_with_bandit_result(self.root, None, files=["beta.py", "alpha.py", "alpha.py"])
         self.assertEqual(len(calls), 1)
         command, _ = calls[0]
         self.assertNotIn("-r", command)
@@ -195,7 +195,7 @@ class SecurityTargetTests(SyntheticProject):
 
     def test_empty_discovery_does_not_start_a_process(self):
         with patch.object(bandit.subprocess, "run") as run:
-            result = bandit.detect_with_bandit(self.root, None, files=[])
+            result = bandit.detect_with_bandit_result(self.root, None, files=[])
         run.assert_not_called()
         self.assertEqual(result.files_scanned, 0)
         self.assertEqual(result.entries, [])
@@ -212,7 +212,7 @@ class SecurityTargetTests(SyntheticProject):
             patch.object(bandit, "_TARGET_BYTES_PER_BATCH", 1),
             patch.object(bandit.subprocess, "run", side_effect=run),
         ):
-            result = bandit.detect_with_bandit(self.root, None, files=["alpha.py", "beta.py"])
+            result = bandit.detect_with_bandit_result(self.root, None, files=["alpha.py", "beta.py"])
         self.assertEqual(len(calls), 2)
         self.assertTrue(all("-r" not in command for command in calls))
         self.assertEqual(result.files_scanned, 2)
@@ -234,7 +234,7 @@ class SecurityTargetTests(SyntheticProject):
             patch.object(bandit.time, "monotonic", side_effect=[100, 101, 102]),
             patch.object(bandit.subprocess, "run", side_effect=run),
         ):
-            result = bandit.detect_with_bandit(
+            result = bandit.detect_with_bandit_result(
                 self.root, None, timeout=10, files=["alpha.py", "beta.py", "gamma.py"],
             )
         self.assertEqual(calls, [9, 8])
@@ -249,14 +249,14 @@ class SecurityTargetTests(SyntheticProject):
             patch.object(bandit.time, "monotonic", side_effect=[100, 101, 115]),
             patch.object(bandit.subprocess, "run", side_effect=lambda command, **options: bandit_output(command)) as run,
         ):
-            result = bandit.detect_with_bandit(self.root, None, timeout=10, files=["alpha.py", "beta.py"])
+            result = bandit.detect_with_bandit_result(self.root, None, timeout=10, files=["alpha.py", "beta.py"])
         self.assertEqual(run.call_count, 1)
         self.assertEqual(result.files_scanned, 1)
         self.assertEqual(result.status.state, "timeout")
 
     def test_legacy_recursive_call_without_discovery_is_preserved(self):
         with patch.object(bandit.subprocess, "run", return_value=bandit_output([str(self.root / "alpha.py")])) as run:
-            result = bandit.detect_with_bandit(self.root, None)
+            result = bandit.detect_with_bandit_result(self.root, None)
         command = run.call_args.args[0]
         self.assertIn("-r", command)
         self.assertEqual(command[-1], str(self.root))

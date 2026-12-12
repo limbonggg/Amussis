@@ -6,7 +6,7 @@ import pytest
 
 from amussis.languages.typescript.detectors.patterns.analysis import (
     _build_census,
-    detect_pattern_anomalies,
+    detect_pattern_anomalies_result,
 )
 from amussis.languages.typescript.detectors.patterns.catalog import PATTERN_FAMILIES
 
@@ -24,7 +24,7 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
 
 
 def _detect(path: Path) -> tuple[list[dict], int]:
-    result = detect_pattern_anomalies(path)
+    result = detect_pattern_anomalies_result(path)
     return result.entries, result.population_size
 
 

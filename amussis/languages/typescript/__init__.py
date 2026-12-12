@@ -37,7 +37,7 @@ from amussis.languages.typescript import test_coverage as ts_test_coverage_hooks
 from amussis.languages.typescript._fixers import get_ts_fixers
 import amussis.languages.typescript.commands as ts_commands_mod
 import amussis.languages.typescript.detectors.deps as deps_detector_mod
-from amussis.languages.typescript.detectors.security.detector import detect_ts_security
+from amussis.languages.typescript.detectors.security.detector import detect_ts_security_result
 from amussis.languages.typescript.extractors_functions import extract_all_ts_functions
 from amussis.languages.typescript.phases_basic import (
     phase_deprecated,
@@ -166,7 +166,7 @@ def phase_sql_security(
         _sql_zone_rules(list(getattr(lang, "zone_rules", None) or [])),
         rel_fn=rel_to_project,
     )
-    result = detect_ts_security(sql_files, sql_zone_map)
+    result = detect_ts_security_result(sql_files, sql_zone_map)
     issues = _entries_to_issues(
         "security",
         result.entries,
@@ -181,7 +181,7 @@ def phase_sql_security(
 
 class TypeScriptConfig(LangConfig):
     def detect_lang_security_detailed(self, files, zone_map):
-        result = detect_ts_security(files, zone_map)
+        result = detect_ts_security_result(files, zone_map)
         return LangSecurityResult(
             entries=result.entries,
             files_scanned=result.population_size,

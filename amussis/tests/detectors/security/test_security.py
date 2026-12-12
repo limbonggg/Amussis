@@ -14,7 +14,7 @@ import pytest
 
 from amussis.engine.detectors.security.detector import detect_security_issues
 from amussis.engine.contracts.zones import FileZoneMap, Zone
-from amussis.languages.typescript.detectors.security.detector import detect_ts_security
+from amussis.languages.typescript.detectors.security.detector import detect_ts_security_result
 
 
 def _write_temp_file(content: str, suffix: str = ".py", dir_prefix: str = "") -> str:
@@ -37,7 +37,7 @@ def _detect_ts_security(
     files: list[str],
     zone_map: FileZoneMap | None,
 ) -> tuple[list[dict], int]:
-    result = detect_ts_security(files, zone_map)
+    result = detect_ts_security_result(files, zone_map)
     return result.entries, result.population_size
 
 

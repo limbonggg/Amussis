@@ -10,11 +10,11 @@ from amussis.languages.typescript.detectors.deprecated import (
     cmd_deprecated,
     detect_deprecated_result,
 )
-from amussis.languages.typescript.detectors.logs import detect_logs
+from amussis.languages.typescript.detectors.logs import detect_logs_result
 from amussis.languages.typescript.detectors.patterns.analysis import (
-    detect_pattern_anomalies,
+    detect_pattern_anomalies_result,
 )
-from amussis.languages.typescript.detectors.security.detector import detect_ts_security
+from amussis.languages.typescript.detectors.security.detector import detect_ts_security_result
 
 
 def _write(tmp_path: Path, rel_path: str, content: str) -> None:
@@ -25,7 +25,7 @@ def _write(tmp_path: Path, rel_path: str, content: str) -> None:
 
 def test_logs_result_contract(tmp_path):
     _write(tmp_path, "a.ts", "console.log('[Tag] hello')\n")
-    result = detect_logs(tmp_path)
+    result = detect_logs_result(tmp_path)
     assert result.population_kind == "files"
     assert result.entries
     assert result.population_size == 1
@@ -34,7 +34,7 @@ def test_logs_result_contract(tmp_path):
 def test_pattern_result_contract(tmp_path):
     _write(tmp_path, "src/a.ts", "const x = 1;\n")
     _write(tmp_path, "src/b.ts", "const y = 2;\n")
-    result = detect_pattern_anomalies(tmp_path)
+    result = detect_pattern_anomalies_result(tmp_path)
     assert result.population_kind == "areas"
     assert result.entries == []
     assert result.population_size == 0
@@ -54,7 +54,7 @@ def test_deprecated_result_contract(tmp_path):
 
 def test_security_result_contract(tmp_path):
     _write(tmp_path, "src/test.ts", "const out = eval(userInput);\n")
-    result = detect_ts_security([str(tmp_path / "src" / "test.ts")], None)
+    result = detect_ts_security_result([str(tmp_path / "src" / "test.ts")], None)
     assert result.population_size == 1
     assert result.entries and result.entries[0]["detail"]["kind"] == "eval_injection"
 
