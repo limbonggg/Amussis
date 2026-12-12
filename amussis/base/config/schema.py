@@ -193,6 +193,10 @@ class ConfigView(Mapping[str, Any]):
     runtime, which accepted it, so silently degrading it to the schema
     default would quietly override the operator's setting. Non-coercible
     strings still fall back to the default.
+
+    The view is read-only by contract, not by deep immutability: container
+    values (lists/dicts) are shared, so callers must not mutate them. They
+    are per-load snapshots, never persisted by the view itself.
     """
 
     _values: Mapping[str, Any]

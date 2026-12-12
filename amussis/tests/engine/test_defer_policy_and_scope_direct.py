@@ -11,7 +11,7 @@ import amussis.engine._state.scope as scope_mod
 def test_defer_policy_updates_counts_and_escalates_by_scan_or_time() -> None:
     state = {"scan_count": 4, "last_scan": "2026-03-10T12:00:00+00:00"}
 
-    created = defer_policy_mod.update_defer_state(
+    created = defer_policy_mod.next_defer_state(
         None,
         state=state,
         deferred_ids={" review::b ", "review::a", ""},
@@ -20,7 +20,7 @@ def test_defer_policy_updates_counts_and_escalates_by_scan_or_time() -> None:
     assert created["defer_count"] == 1
     assert created["first_deferred_scan"] == 4
 
-    repeated = defer_policy_mod.update_defer_state(
+    repeated = defer_policy_mod.next_defer_state(
         created,
         state={"scan_count": 5, "last_scan": "2026-03-11T12:00:00+00:00"},
         deferred_ids={"review::a", "review::b"},

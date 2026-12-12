@@ -36,7 +36,7 @@ from .defer_policy import (
     DeferEscalationOptions,
     DeferUpdateOptions,
     should_escalate_defer_state,
-    update_defer_state,
+    next_defer_state,
 )
 from .triage_start_policy import decide_triage_start
 
@@ -224,7 +224,7 @@ def _defer_or_inject_triage(
         attested_override=False,
     )
     if decision.action == "defer":
-        defer_state = update_defer_state(
+        defer_state = next_defer_state(
             meta.get(_TRIAGE_DEFER_META_KEY),
             state=state,
             deferred_ids=new_since_triage,
@@ -278,7 +278,7 @@ def _sync_hash_change(
         # batches through the defer tracker; escalation (3 scans / 7
         # days) still forces injection if nothing resolves them.
         if meta.get("last_completed_at") and len(new_since_triage) <= 4:
-            defer_state = update_defer_state(
+            defer_state = next_defer_state(
                 meta.get(_TRIAGE_DEFER_META_KEY),
                 state=state,
                 deferred_ids=new_since_triage,
@@ -296,7 +296,7 @@ def _sync_hash_change(
             if not escalated:
                 # Do NOT advance ``issue_snapshot_hash`` while deferred:
                 # the next sync must re-enter here (hash still differs)
-                # so ``update_defer_state`` can count scans and escalate.
+                # so ``next_defer_state`` can count scans and escalate.
                 # Advancing it would freeze a stable deferred set forever.
                 return _mark_triage_deferred(plan, meta, defer_state=defer_state)
             _mark_triage_escalated(plan, meta)

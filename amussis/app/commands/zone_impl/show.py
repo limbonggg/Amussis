@@ -24,7 +24,7 @@ from .common import (
 )
 
 
-def zone_show(args: argparse.Namespace):
+def zone_show(args: argparse.Namespace) -> None:
     """Show zone classifications for all scanned files."""
     state_file = state_path(args)
     if state_file is None or not state_file.exists():
@@ -178,3 +178,6 @@ def zone_show(args: argparse.Namespace):
         ["Fix misclassified files, then re-scan."],
         next_command="amussis scan",
     )
+
+
+__all__ = ["zone_show"]

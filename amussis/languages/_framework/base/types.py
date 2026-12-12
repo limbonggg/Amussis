@@ -9,8 +9,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.languages._framework.base.lang_config_runtime import (
-    clone_default,
-    coerce_value,
     normalize_spec_values,
 )
 from amussis.languages._framework.base.types_shared import (
@@ -188,14 +186,6 @@ class LangConfig:
     integration_depth: str = "full"
 
     extract_signature_functions: FunctionExtractor | None = None
-
-    @staticmethod
-    def _clone_default(default: object) -> object:
-        return clone_default(default)
-
-    @classmethod
-    def _coerce_value(cls, raw: object, expected: type, default: object) -> object:
-        return coerce_value(raw, expected, default)
 
     def normalize_settings(self, values: dict[str, object] | None) -> dict[str, object]:
         return normalize_spec_values(values, self.setting_specs)

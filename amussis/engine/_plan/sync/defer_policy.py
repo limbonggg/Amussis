@@ -114,7 +114,7 @@ def _deferred_ids(
     )
 
 
-def update_defer_state(
+def next_defer_state(
     defer_state: dict[str, object] | None,
     *,
     state: StateModel,
@@ -209,5 +209,5 @@ __all__ = [
     "DeferEscalationOptions",
     "DeferUpdateOptions",
     "should_escalate_defer_state",
-    "update_defer_state",
+    "next_defer_state",
 ]
