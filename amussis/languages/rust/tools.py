@@ -65,7 +65,7 @@ CLIPPY_WARNING_CMD = (
 # first silencing every clippy lint (`-A clippy::all`), then re-warning the
 # groups. The scored run above keeps the project's own `[lints]` config
 # verbatim, so an operator `allow` there is never overridden on the scored
-# path (validated live on bractea: `-W clippy::cargo` reopened a justified
+# path (validated live against a 68k-LOC consumer workspace: `-W clippy::cargo` reopened a justified
 # `multiple_crate_versions = "allow"` — the scored detector must match what
 # the project's own `cargo clippy` emits). The backlog pass still forces,
 # but only into the zero-weight detector, so its inventory is exactly the
@@ -457,7 +457,7 @@ def _rustdoc_phase_budget_seconds(
 ) -> tuple[float | None, ToolRunResult | None]:
     """Resolve the whole-phase rustdoc budget (seconds).
 
-    Default `max(tool_timeout, 600)`: at bractea scale the entire cold scan
+    Default `max(tool_timeout, 600)`: at a 68k-LOC consumer scale the entire cold scan
     (all phases) took 62s, so 600s cannot false-fire on legitimate work at
     known scales, while bounding the old 120s-per-package worst case
     (120*N). (The E2E 805s rescan was clippy burning a user-raised 600s

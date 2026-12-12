@@ -754,7 +754,7 @@ def test_blind_packet_allowlist_drops_nested_anchors() -> None:
 def test_scores_spelling_normalizes_to_assessments(tmp_path: Path) -> None:
     """D-reset: a ``scores`` payload must land assessments, loudly.
 
-    Bractea cycle 2 wrote ``{"scores": {...}, "findings": [...]}``; the
+    A downstream consumer wrote ``{"scores": {...}, "findings": [...]}``; the
     importer aliased ``findings`` but silently ignored ``scores``, so the
     attested import degraded to issues-only and cycle-2 verdicts never
     reached durable state. The alias now normalizes with a recorded
@@ -783,7 +783,7 @@ def test_scores_spelling_normalizes_to_assessments(tmp_path: Path) -> None:
 
 
 def test_scores_payload_lands_assessments_end_to_end(tmp_path: Path) -> None:
-    """The bractea cycle-2 shape applies its scores via the import parse."""
+    """The downstream-consumer ``scores`` shape applies via the import parse."""
     from amussis.intelligence.review.importing.parse import (
         load_import_issues_data,
     )

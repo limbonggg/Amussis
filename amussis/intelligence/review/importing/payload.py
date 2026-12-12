@@ -52,7 +52,7 @@ def normalize_legacy_findings_alias(
 def normalize_scores_alias(payload: dict[str, Any]) -> str | None:
     """Normalize the ``scores`` spelling into canonical ``assessments``.
 
-    D-reset field evidence (bractea cycle 2): a reviewer harness wrote
+    Field evidence from a downstream consumer: a reviewer harness wrote
     ``{"scores": {...}, "findings": [...]}``. ``findings`` aliased to
     ``issues`` and landed, but ``scores`` had no alias and was silently
     ignored by ``_normalize_import_payload_shape`` — the attested import

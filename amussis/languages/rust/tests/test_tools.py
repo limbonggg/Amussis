@@ -915,7 +915,7 @@ def _workspace_fixture(tmp_path: Path) -> tuple[Path, Path]:
     config_dir = tmp_path / "crates" / "config"
     config_dir.mkdir(parents=True)
     (config_dir / "Cargo.toml").write_text(
-        "[package]\nname = 'bractea-config'\nversion = '0.1.0'\nedition = '2021'\n"
+        "[package]\nname = 'sample-config'\nversion = '0.1.0'\nedition = '2021'\n"
     )
     other_dir = tmp_path / "crates" / "other"
     other_dir.mkdir(parents=True)
@@ -928,7 +928,7 @@ def _workspace_fixture(tmp_path: Path) -> tuple[Path, Path]:
 def _cargo_metadata_diag_line(
     *, field: str, span_file: str, manifest_path: str
 ) -> str:
-    text = f"package `bractea-config` is missing `package.{field}` metadata"
+    text = f"package `sample-config` is missing `package.{field}` metadata"
     return json.dumps(
         {
             "reason": "compiler-message",
@@ -999,12 +999,12 @@ def test_parse_clippy_messages_dedups_cargo_metadata_onto_owning_manifest(tmp_pa
     # Distinct facts on the same manifest:line must not collapse onto
     # one work-item id downstream. Slugs carry the package (§8.4).
     assert [entry["id"] for entry in entries] == [
-        "clippy::cargo_common_metadata::bractea_config::categories",
-        "clippy::cargo_common_metadata::bractea_config::description",
+        "clippy::cargo_common_metadata::sample_config::categories",
+        "clippy::cargo_common_metadata::sample_config::description",
     ]
     assert [entry["detail"]["fact"] for entry in entries] == [
-        "bractea_config::categories",
-        "bractea_config::description",
+        "sample_config::categories",
+        "sample_config::description",
     ]
 
 
@@ -1350,13 +1350,14 @@ def test_clippy_collects_diagnostics_from_dependents_after_dependency_warning(tm
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="requires the Rust toolchain")
 def test_backlog_keeps_pedantic_doc_markdown_and_scored_respects_allow(tmp_path):
-    """§3/D-B live pin (Sentinel + bractea field confirmation).
+    """Live pin for the backlog/scored clippy routing split.
 
     Backlog routes by run (`-A clippy::all` + forced groups), so pedantic
     `doc_markdown` survives there with per-lint kind; the scored command
     matches the project's own `cargo clippy` output, so a `[lints]`
     `doc_markdown = "allow"` (or `multiple_crate_versions = "allow"`,
-    the bractea reopen) is never overridden on the scored path.
+    the case that reopened on the downstream consumer) is never
+    overridden on the scored path.
     """
     from amussis.languages.rust.tools import CLIPPY_BACKLOG_CMD
     from amussis.languages.rust.tools_messages import (
