@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from amussis.base.exception_sets import UsageError
+from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 
 import amussis.app.commands.plan.commit_log.dispatch as commit_log_mod
 
@@ -221,16 +221,22 @@ def test_record_with_only_filter(monkeypatch, capsys) -> None:
 
 
 def test_record_no_uncommitted_warns(monkeypatch, capsys) -> None:
-    """Record with empty uncommitted list prints a warning."""
+    """Record with empty uncommitted list is refused exit 3 (F9).
+
+    Pins the defective 0-exit implicitly: updates the old warning pin —
+    nothing-to-record now raises PlanGateBlockedError with a remedy.
+    """
     plan = _base_plan()
 
     monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
 
-    commit_log_mod._cmd_commit_log_record(_record_args(), plan)
+    with pytest.raises(PlanGateBlockedError) as exc_info:
+        commit_log_mod._cmd_commit_log_record(_record_args(), plan)
 
-    out = capsys.readouterr().out
-    assert "No uncommitted issues" in out
+    assert exc_info.value.exit_code == 3
+    assert "Nothing to record" in str(exc_info.value)
+    assert "amussis next" in str(exc_info.value)
     assert plan["commit_log"] == []
 
 

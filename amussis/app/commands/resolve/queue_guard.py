@@ -123,6 +123,7 @@ def _print_queue_order_violation(front_id: str, out_of_order: set[str]) -> None:
         print(f"    {issue_id}")
     print(colorize(f"\n  The current next item is: {front_id}", "dim"))
     print(colorize("  Items must be resolved in plan order. If you need to reprioritize:", "dim"))
+    print(colorize("    amussis plan focus <cluster>                # scope next to this cluster (view only; reorder still unblocks)", "dim"))
     print(colorize("    amussis plan reorder <pattern> top            # move to front", "dim"))
     print(colorize("    amussis plan skip <pattern> --reason '...'    # skip for now", "dim"))
     print(colorize("    amussis next                                  # see what's next\n", "dim"))

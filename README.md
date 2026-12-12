@@ -129,7 +129,8 @@ amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
 
 A scan that runs exits 0 regardless of what it finds — exit codes carry
 workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
-The full taxonomy: [reference/cli.md](reference/cli.md).
+One more scan exit `3` is not the queue gate: no supported code under the
+scan path. The full taxonomy: [reference/cli.md](reference/cli.md).
 
 <details>
 <summary>Work from a checkout</summary>

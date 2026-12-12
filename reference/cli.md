@@ -38,6 +38,13 @@ path exclusion for this run (persisted operator exclusions also apply),
 `--trust-plugins` loads `./.amussis/plugins/*.py` for this run only,
 `--log-level` controls diagnostics, and `--version`/`-V` prints the version.
 
+Project root: by default the current directory; set `AMUSSIS_ROOT=<project>`
+to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
+running from a monorepo root against one sub-project. Without it, a scan
+target outside the active root is refused with `AMUSSIS_ROOT=…` named as
+the remedy. Mid-queue rescans are refused (exit `3`) unless
+`amussis scan --force-rescan --attest "…"` is given.
+
 ## Output and exit codes
 
 ### Diagnostics and stdout
@@ -106,6 +113,7 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `backlog --format json` | The backlog items and their commands |
 | `detect --json` | Findings from one detector |
 | `review --coverage --format json` | Self-reported review coverage per dimension, runner metadata, and scan metadata |
+| `dev workflow --format json` (alias `--json`) | Per-cycle friction metrics: attempts/completions/retry ratios per stage, blocked-by-stage counts with the top blocker message, and the productive/bookkeeping ratio |
 | `show --output FILE` | JSON issue detail written to a file |
 | `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
 

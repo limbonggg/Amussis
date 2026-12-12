@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 33 -->
+<!-- amussis-skill-version: 35 -->
 
 # Amussis
 
@@ -31,7 +31,7 @@ amussis --lang typescript scan --path ./frontend
 amussis --lang python scan --path ./backend
 ```
 
-Each `--path` target should be a single coherent project. Scanning a parent that contains multiple programs mixes state and path context, producing unreliable results.
+Each `--path` target should be a single coherent project. Scanning a parent that contains multiple programs mixes state and path context, producing unreliable results. If you run commands from a monorepo root instead, set `AMUSSIS_ROOT=<project>` so Amussis resolves the project root (and its `.amussis/` state) there — without it, commands refuse with "Scan target is outside the active project root" and offer `AMUSSIS_ROOT=…` as the remedy.
 
 ### Phase 1: Scan and review — understand the codebase
 
@@ -54,7 +54,7 @@ The scan will tell you if subjective dimensions need review. Follow its instruct
 ```bash
 amussis review --prepare                # writes a blind packet (score anchors stripped)
 # review every investigation batch in the blind packet it prints — never query.json,
-# which carries the score anchors the blind packet removes (parallel batches are fine),
+# which carries the score anchors the blind packet removes (run batches in small waves — see the parallelism limit below),
 # copying the printed blind-packet SHA-256 into reviewed_packet.packet_sha256,
 # write ALL findings to issues.json, then:
 amussis review --import issues.json --scan-after-import
@@ -72,7 +72,8 @@ amussis plan triage --show-requirements             # per-stage validation gates
 # on record; the five later stages each need --confirm with an 80+ char attestation.
 # Every stage report is longer than the one-liners it replaces: run
 # `amussis plan triage --stage-prompt <stage>` first and follow its template.
-amussis plan triage --stage-prompt strategize   # JSON briefing contract (executive_summary 100+ chars; each *_guidance 50+ chars; focus_dimensions 1+ entries)
+amussis plan triage --stage-prompt strategize   # JSON briefing contract (executive_summary 100+ chars; each *_guidance 50+ chars; focus_dimensions 1+ entries naming scored dimensions)
+# For a subagent that must NOT record: hand it an analysis-only prompt (output-only mode: the subagent returns a report, you record + confirm it yourself) instead of the default --stage-prompt, which gives the subagent the CLI to record its own stage.
 amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<100+ chars of big-picture analysis>","observe_guidance":"<50+ chars>","reflect_guidance":"<50+ chars>","organize_guidance":"<50+ chars>","sense_check_guidance":"<50+ chars>","focus_dimensions":[{"name":"<dimension>"}]}'
 amussis plan triage --stage-prompt observe      # REQUIRED block per issue: - hash: <full issue ID> / verdict: / verdict_reasoning: / files_read: / recommendation:
 amussis plan triage --stage observe --report-file observe.txt   # 100+ chars (50+ when 3 or fewer issues); cite 10% of issue IDs or 5, whichever is smaller, in that block
@@ -111,7 +112,7 @@ amussis plan skip <pat>              # defer — hide from next
 
 ### Phase 3: Execute — grind the queue to completion
 
-Trust the plan and execute. Don't rescan mid-queue — finish the queue first.
+Trust the plan and execute. Don't rescan mid-queue — finish the queue first. (The escape hatch exists — `amussis scan --force-rescan --attest "I understand this is not the right time to rescan..."` — but reaching for it mid-queue forfeits the verified-fix loop; finish the queue instead.)
 
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
@@ -149,13 +150,19 @@ exit **0** is the only code that means the item was resolved.
 
 **Working a cluster out of queue order:** if the item `next` surfaces is not the
 cluster you are working, the resolve guard refuses with exit 3
-("Queue order violation"). The proven remedy is
+("Queue order violation"). The unblocker is
 `amussis plan reorder <cluster-or-item> top` — it moves that cluster's members
 (or the named item) to the front of the persisted queue order, after which the
 same resolve passes. `amussis plan focus <cluster>` only scopes `next`/`plan queue`
 display to that cluster (clear with `amussis plan focus --clear`); it does not
 bypass the queue-order guard — the guard still checks the global front of the
-queue when a focus is set, so focusing alone will not unblock a resolve.
+queue when a focus is set, so focusing alone will not unblock a resolve. (The
+cluster cards in `next` print the focus command as the view-scoping step.)
+If triage is stale and a gate refuses with exit 3, the one bypass spelling
+everywhere is `amussis plan resolve <pat> --force-resolve --note "<reason (min 50 chars)>" --confirm`
+— `--confirm` synthesizes the required attestation from the note. There is no
+`--attest`-only bypass: it fails the plan-resolve attestation check before the
+gate runs.
 
 **When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
 
@@ -355,7 +362,7 @@ git checkout -b fix/<short-description>
 Make your changes, then run the test suite and verify the fix against the original project:
 
 ```bash
-python -m pytest amussis/tests/ -q
+python -m pytest amussis/tests/ -q   # from the checkout root (/tmp/amussis-fix) — tests ship only in a checkout, not the wheel
 python -m amussis scan --path <project-root>   # the project you were scanning
 ```
 

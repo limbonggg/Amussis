@@ -97,6 +97,7 @@ def _run_guards(
             patterns=args.patterns,
             bypass=bool(getattr(args, "force_resolve", False)),
             attest=getattr(args, "attest", "") or "",
+            note=getattr(args, "note", "") or "",
         )
 
 

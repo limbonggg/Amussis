@@ -231,6 +231,30 @@ subjective quality, then works through a persistent, prioritized fix queue.
   full scans. Lang-less legacy records are now skipped (counted as
   other-language) by lang-scoped scans instead of being
   disappearance-processed under whichever language ran first.
+- Agent-workflow ergonomics (skill v35): the queue-order violation remedy
+  and `next` cluster cards now name `amussis plan focus <cluster>` (the
+  view-scoping command; `reorder … top` remains the resolve unblocker —
+  verified live that focus alone does not pass the queue-order guard); the
+  two contradictory `--force-resolve` bypass spellings are unified to
+  `--force-resolve --note "<50+ chars>" --confirm` at both gates; the
+  triage stage-prompt CLI reference shows the `--stage` + `--confirm`
+  two-step form (a `--stage --attestation` record never confirmed its own
+  stage) and the handler honors an output-only mode for orchestrator-run
+  subagents; `next` narrative now resolves the configured strict target
+  (operator config was ignored, falling back to 85); scan prints
+  `INSTRUCTIONS FOR AGENTS` matching SKILL.md plus a minimal stdout
+  pointer outside agent harnesses; `plan commit-log record` with nothing
+  to record now exits 3 with a remedy (checked before HEAD detection)
+  instead of silent success; strategize refuses invented focus-dimension
+  names and reports replaced trends in its summary; `--show-requirements`
+  no longer claims a coverage-ledger heading check that does not exist
+  and states zero-issue vacuity; `dev workflow` reclassifies `focus` as
+  productive and carries the top blocker message per stage. SKILL.md
+  documents `AMUSSIS_ROOT`, the `--force-rescan` hatch, and the unified
+  bypass; `reference/cli.md` gains the `dev workflow --format json` row.
+  Note: the `--stage-prompt-output-only` parser flag and the funnel-side
+  blocker-message capture are cross-owner follow-ups (see convoy report).
+
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe
