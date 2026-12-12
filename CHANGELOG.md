@@ -64,7 +64,8 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 - `amussis scan --measure-only` refreshes mechanical findings mid-cycle
   without lifecycle semantics: structural plan reconciliation still runs
-  (resolved mechanics leave the queue, staleness markers still stamp),
+  (rekey/resurface: resolved mechanics leave the queue, staleness markers
+  still stamp; the boundary pipeline's subjective pruning waits),
   but plan-start scores are never consumed, no phase transition or
   postflight mark fires, the scan gate stays blocked, and provisional
   expiries wait for the next full scan. The lane is exempt from the

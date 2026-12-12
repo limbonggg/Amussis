@@ -10,6 +10,7 @@ from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.engine.plan_ops import (
     append_log_entry,
+    lifecycle_scan_count,
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
     mark_postflight_scan_completed,
@@ -124,10 +125,7 @@ def _mark_postflight_scan_completed_if_ready(
         return False
     if build_deferred_disposition_item(plan) is not None:
         return False
-    return mark_postflight_scan_completed(
-        plan,
-        scan_count=state["scan_count"],
-    )
+    return mark_postflight_scan_completed(plan, scan_count=lifecycle_scan_count(state))
 
 
 def _sync_plan_start_scores_and_log(

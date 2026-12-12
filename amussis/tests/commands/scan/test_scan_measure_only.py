@@ -796,6 +796,50 @@ def test_postflight_marker_stays_current_across_measurement(
     assert after == before
 
 
+def test_marker_stamped_after_measurement_reads_current() -> None:
+    """Pin (review a): a marker stamped folded after a measurement must
+    read current at every folded reader — writers and readers agree."""
+    from amussis.engine._plan.sync.workflow import (
+        _subjective_review_current_for_cycle,
+    )
+    from amussis.engine._state.merge_history import _record_scan_metadata
+    from amussis.engine.plan_ops import (
+        lifecycle_scan_count,
+        mark_postflight_scan_completed,
+        subjective_review_completed_for_scan,
+    )
+
+    state = _assessed_state()
+    state["scan_count"] = 5
+    state["scan_metadata"] = {"source": "scan"}
+    plan = empty_plan()
+    plan["refresh_state"] = {
+        "postflight_scan_completed_at_scan_count": 5,
+        "subjective_review_completed_at_scan_count": 999,
+    }
+
+    _record_scan_metadata(
+        state,
+        "2026-02-01T00:00:00Z",
+        lang="python",
+        include_slow=True,
+        scan_path=".",
+        measure_only=True,
+    )
+    assert state["scan_count"] == 6
+
+    # Writer stamps the folded count (lifecycle_scan_count), as the
+    # completion/import/scan writers now do. The marker already holds 5
+    # (the folded count), so the stamp is a no-op returning False — the
+    # point is the value it holds, which the folded reader accepts.
+    assert lifecycle_scan_count(state) == 5
+    mark_postflight_scan_completed(plan, scan_count=lifecycle_scan_count(state))
+    assert plan["refresh_state"]["postflight_scan_completed_at_scan_count"] == 5
+    assert subjective_review_completed_for_scan(plan, scan_count=lifecycle_scan_count(state)) is False
+    # The folded reader still sees the postflight marker as current.
+    assert _subjective_review_current_for_cycle(plan, state, policy=None) is True
+
+
 def test_measurement_does_not_resurface_skips() -> None:
     """Pin: a skip one scan short of its threshold stays skipped across a
     measurement scan; the next full scan resurfaces it."""

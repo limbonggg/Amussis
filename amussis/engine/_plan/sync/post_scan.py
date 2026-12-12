@@ -322,7 +322,8 @@ def _reconcile_plan_post_scan_locked(
     # ``reconcile_plan`` is the boundary pipeline: it injects synthetic
     # workflow items and rewrites the persisted lifecycle phase. A
     # measurement scan must not run it — structural reconciliation above
-    # already kept the queue honest about mechanical ids.
+    # (rekey/resurface) keeps mechanical ids honest; subjective pruning
+    # waits for the next full scan.
     boundary_crossed = (live_planned_queue_empty(plan) or force_rescan) and not measure_only
     result: ReconcileResult | None = None
     if boundary_crossed:

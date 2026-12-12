@@ -13,6 +13,7 @@ from amussis.engine.plan_state import (
     WORKFLOW_SCORE_CHECKPOINT_ID,
     is_synthetic_id,
 )
+from amussis.engine.plan_ops import lifecycle_scan_count
 from amussis.engine.plan_ops import remove_queue_entries
 from amussis.engine.plan_state import triage_review_issue_snapshot_hash
 from amussis.engine.plan_ops import (
@@ -190,10 +191,7 @@ def _restore_postflight_scan_completion_for_current_scan(
     """
     if not state.get("last_scan"):
         return
-    mark_postflight_scan_completed(
-        plan,
-        scan_count=int(state.get("scan_count", 0) or 0),
-    )
+    mark_postflight_scan_completed(plan, scan_count=lifecycle_scan_count(state))
 
 
 def apply_completion(

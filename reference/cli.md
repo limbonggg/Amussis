@@ -45,7 +45,7 @@ the remedy. Mid-queue rescans are refused (exit `3`) unless
 `amussis scan --force-rescan --attest "…"` is given. The measurement lane
 `amussis scan --measure-only` is the non-lifecycle alternative: it is
 exempt from the mid-queue gate, refreshes mechanical findings and runs
-structural plan reconciliation, but never consumes plan-start scores,
+structural plan reconciliation (rekey/resurface), but never consumes plan-start scores,
 advances the lifecycle phase, unblocks the scan gate, or expires
 provisional overrides. It conflicts with `--force-rescan` (exit `2`).
 Its completion is recorded as a distinct `measure_only_scan_completed`
