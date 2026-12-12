@@ -38,11 +38,14 @@ Required jobs:
 Additional jobs:
 - `tests-windows`: the full suite on `windows-latest` without `make`, so the
   suite is proven where contributors actually run it.
+- `tests-py313`: the full suite on Ubuntu under Python 3.13 (non-required
+  insurance lane; pyproject claims 3.12/3.13 support, CI otherwise pins 3.11).
 
 Artifacts uploaded:
 - `pytest-core-report` (retention 14 days)
 - `pytest-full-report` (retention 14 days)
 - `pytest-windows-report` (retention 14 days)
+- `pytest-py313-report` (retention 14 days)
 - `dist-packages` (retention 30 days)
 
 Each test job also publishes its test counts (tests/failures/errors/skipped

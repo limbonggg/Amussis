@@ -53,6 +53,7 @@ def test_ci_workflow_jobs_are_bound_to_make_targets() -> None:
         "ci-contracts": "make ci-contracts",
         "tests-core": "make tests PYTEST_XML=pytest-core.xml",
         "tests-full": "make tests-full PYTEST_XML=pytest-full.xml",
+        "tests-py313": "make tests-py313 PYTEST_XML=pytest-py313.xml",
         "package-smoke": "make package-smoke",
     }
 

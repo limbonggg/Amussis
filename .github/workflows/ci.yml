@@ -268,6 +268,102 @@ jobs:
   # Deliberately does NOT use `make`: a Windows runner has no make, and adding
   # one would hide the class of bug this job exists to catch. Also deliberately
   # not `shell: bash` — the default pwsh is the point.
+  tests-py313:
+    name: tests-py313
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/ci.txt
+      - name: Install CI tools (pinned, full extras)
+        run: |
+          python -m pip install -r requirements/ci.txt
+          python -m pip install -e ".[full]" -c requirements/ci.txt
+      - name: Run full tests (with optional deps)
+        run: make tests-py313 PYTEST_XML=pytest-py313.xml
+      - name: Publish test counts to the job summary
+        if: always()
+        env:
+          TEST_REPORT: pytest-py313.xml
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          path = os.environ["TEST_REPORT"]
+          if not Path(path).is_file():
+              print(f"::warning::{path} missing; no counts published")
+              raise SystemExit(0)
+          try:
+              root = ET.parse(path).getroot()
+          except ET.ParseError as exc:
+              print(f"::warning::{path} unreadable ({exc}); no counts published")
+              raise SystemExit(0)
+          suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+          total = sum(int(s.get("tests", "0") or 0) for s in suites)
+          failures = sum(int(s.get("failures", "0") or 0) for s in suites)
+          errors = sum(int(s.get("errors", "0") or 0) for s in suites)
+          skipped = sum(int(s.get("skipped", "0") or 0) for s in suites)
+          line = (
+              f"### {path}\n\n"
+              "| tests | failures | errors | skipped |\n"
+              "| --- | --- | --- | --- |\n"
+              f"| {total} | {failures} | {errors} | {skipped} |\n"
+          )
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write(line)
+          PY
+      - name: Assert the full extras actually resolved
+        # `.[full]` only earns its name if the tree-sitter grammars install.
+        # When they do not, every test that needs them skips and the job stays
+        # green while ~250 tests never run — the same silent degradation this
+        # suite is supposed to catch.
+        #
+        # Two checks, because neither alone is right:
+        #   1. import the package directly — the only ground truth.
+        #   2. check the report against dev/expected_skips.toml. Matching
+        #      ABSENCE phrasings in skip messages was wrong in both directions:
+        #      it flagged ~365 of 384 skips on a healthy run (the negative tests
+        #      in test_treesitter_degradation.py skip on a healthy host with
+        #      "tree-sitter-language-pack is installed, nothing degrades") and
+        #      said nothing useful about the ones it did flag. The manifest is
+        #      bidirectional instead: a skip no currently-holding entry covers is
+        #      UNEXPECTED, and an entry whose condition holds but matches no skip
+        #      is STALE.
+        run: |
+          python - <<'PY'
+          import sys
+
+          try:
+              import tree_sitter_language_pack  # noqa: F401
+          except ImportError as exc:
+              print(f"::error::tree_sitter_language_pack did not import: {exc}")
+              print("::error::.[full] did not deliver its grammars; the suite "
+                      "would silently skip ~250 tests.")
+              sys.exit(1)
+          print("tree-sitter extras resolved: package imports")
+          PY
+          python -m amussis.tests.ci.skip_manifest --check pytest-py313.xml
+      - name: Upload full test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-py313-report
+          path: pytest-py313.xml
+          retention-days: 14
+
+  # The one job that proves the suite runs where contributors actually work.
+  # Deliberately does NOT use `make`: a Windows runner has no make, and adding
+  # one would hide the class of bug this job exists to catch. Also deliberately
+  # not `shell: bash` — the default pwsh is the point.
+
   tests-windows:
     name: tests-windows
     runs-on: windows-latest

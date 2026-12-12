@@ -105,6 +105,15 @@ tests: check-tools
 tests-full: check-tools
 	pytest -q $(PYTEST_XML_FLAG)
 
+# Same invocation as tests-full — the separate target exists so the
+# tests-py313 workflow job binds to it explicitly (contract-pinned).
+tests-py313: check-tools
+	pytest -q $(PYTEST_XML_FLAG)
+
+# Python 3.13 insurance job (non-required): same suite as tests-full.
+tests-py313: check-tools
+	pytest -q $(PYTEST_XML_FLAG)
+
 # Binaries, archives and encoded payloads. Standard library only: the CI job
 # that runs this installs nothing first, so a third-party scanner could not.
 scan-blobs:
