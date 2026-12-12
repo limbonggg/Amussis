@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
 
 from amussis.intelligence.narrative._constants import _DETECTOR_CASCADE
 from amussis.intelligence.narrative.action_models import ActionItem

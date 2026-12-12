@@ -9,13 +9,11 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine.contracts.plan_annotations import get_issue_note
 from amussis.engine._plan.schema.constants import SYNTHETIC_PREFIXES
-from amussis.engine._plan.operations.cluster_ops import add_to_cluster
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.promoted_ids import prune_promoted_ids
 from amussis.engine.contracts.plan_types import PlanModel, SupersededEntry
 from amussis.engine._plan.policy.stale import id_kept_from_other_language, issue_exists_in_state
 from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
-from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 

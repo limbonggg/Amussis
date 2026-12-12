@@ -1,5 +1,7 @@
 """Unused vars fixer: removes unused names from destructuring patterns + standalone vars."""
 
+from __future__ import annotations
+
 import re
 from collections import defaultdict
 from pathlib import Path

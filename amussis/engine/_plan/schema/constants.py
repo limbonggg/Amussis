@@ -50,14 +50,6 @@ WORKFLOW_COMMUNICATE_SCORE_ID = "workflow::communicate-score"
 WORKFLOW_DEFERRED_DISPOSITION_ID = "workflow::deferred-disposition"
 WORKFLOW_RUN_SCAN_ID = "workflow::run-scan"
 WORKFLOW_PREFIX = "workflow::"
-WORKFLOW_IDS = {
-    WORKFLOW_IMPORT_SCORES_ID,
-    WORKFLOW_COMMUNICATE_SCORE_ID,
-    WORKFLOW_SCORE_CHECKPOINT_ID,
-    WORKFLOW_CREATE_PLAN_ID,
-    WORKFLOW_DEFERRED_DISPOSITION_ID,
-    WORKFLOW_RUN_SCAN_ID,
-}
 WORKFLOW_PRIORITY_ORDER = (
     WORKFLOW_DEFERRED_DISPOSITION_ID,
     WORKFLOW_RUN_SCAN_ID,
@@ -74,11 +66,6 @@ PRE_REVIEW_WORKFLOW_IDS = frozenset(
     }
 )
 STRATEGY_PREFIX = "strategy::"
-
-
-def is_workflow_id(issue_id: str) -> bool:
-    """Return True when a raw plan ID is a workflow synthetic."""
-    return issue_id.startswith(WORKFLOW_PREFIX)
 
 
 def is_triage_id(issue_id: str) -> bool:
@@ -185,7 +172,6 @@ __all__ = [
     "confirmed_triage_stage_names",
     "is_synthetic_id",
     "is_triage_id",
-    "is_workflow_id",
     "PRE_REVIEW_WORKFLOW_IDS",
     "recorded_unconfirmed_triage_stage_names",
     "STRATEGY_PREFIX",
@@ -200,7 +186,6 @@ __all__ = [
     "TRIAGE_STAGE_SPECS",
     "WORKFLOW_COMMUNICATE_SCORE_ID",
     "WORKFLOW_DEFERRED_DISPOSITION_ID",
-    "WORKFLOW_IDS",
     "WORKFLOW_CREATE_PLAN_ID",
     "WORKFLOW_PRIORITY_ORDER",
     "WORKFLOW_IMPORT_SCORES_ID",

@@ -28,7 +28,7 @@ def _det_unused(cat):
 
 def _det_logs(path):
     """Detect tagged debug logs."""
-    return logs_detector_mod.detect_logs(path).entries
+    return logs_detector_mod.detect_logs_result(path).entries
 
 
 def _det_smell(smell_id):

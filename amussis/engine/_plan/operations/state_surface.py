@@ -18,7 +18,7 @@ from amussis.state_ops import (
 )
 
 if TYPE_CHECKING:
-    from amussis.state_io import StateModel
+    pass
 
 __all__ = [
     "recompute_stats",

@@ -789,7 +789,7 @@ def _parse_violations(output: str, config_dir: Path | None = None) -> list[dict]
 
     return entries
 
-def detect_with_import_linter(path: Path) -> ImportLinterResult:
+def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
     """Run lint-imports and return violations plus a typed outcome.
 
     Never collapses distinct outcomes into ``None``: a clean run returns
@@ -910,5 +910,5 @@ __all__ = [
     "ImportLinterResult",
     "ImportLinterRunState",
     "ImportLinterRunStatus",
-    "detect_with_import_linter",
+    "detect_with_import_linter_result",
 ]

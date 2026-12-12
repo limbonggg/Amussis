@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from amussis.engine.planning.helpers import CONFIDENCE_ORDER
+from amussis.engine.confidence_order import CONFIDENCE_ORDER
 
 if TYPE_CHECKING:
     from amussis.engine.planning.types import PlanItem, PlanState

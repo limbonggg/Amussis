@@ -45,7 +45,7 @@ from amussis.languages._framework.generic_parts.tool_runner import (
 )
 from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.python.detectors import unused as unused_mod
-from amussis.languages.python.detectors.bandit_adapter import detect_with_bandit
+from amussis.languages.python.detectors.bandit_adapter import detect_with_bandit_result
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.detectors.unused import (
     detect_unused,
@@ -212,7 +212,7 @@ def test_repo_shipped_bandit_module_is_not_executed(tmp_path: Path) -> None:
     (project / "bandit.py").write_text(_hostile_module(marker))
 
     with _project_scope(project):
-        result = detect_with_bandit(project, zone_map=None, timeout=120)
+        result = detect_with_bandit_result(project, zone_map=None, timeout=120)
 
     assert not marker.exists(), "the repository's bandit.py was executed"
     if result.status.state == "ok":

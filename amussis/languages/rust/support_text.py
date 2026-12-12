@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 
-from amussis.languages.rust.support_strip import (
-    _char_literal_end,
-    _raw_string_prefix_length,
-    _strip_rust_comments_impl,
-    mask_rust_string_literals_preserve_lines,
-    strip_rust_comments,
+from amussis.languages.rust.support_strip import (  # noqa: F401
+    _char_literal_end as _char_literal_end,
+    _raw_string_prefix_length as _raw_string_prefix_length,
+    _strip_rust_comments_impl as _strip_rust_comments_impl,
+    mask_rust_string_literals_preserve_lines as mask_rust_string_literals_preserve_lines,
+    strip_rust_comments as strip_rust_comments,
 )
 
 USE_STATEMENT_RE = re.compile(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);")

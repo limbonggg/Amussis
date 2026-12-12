@@ -1,5 +1,7 @@
 """Empty if-chain fixer: deletes if/else chains where all branches are empty."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any
 

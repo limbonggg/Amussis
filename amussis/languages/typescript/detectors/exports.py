@@ -1,5 +1,7 @@
 """Dead exports detection via Knip."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import sys

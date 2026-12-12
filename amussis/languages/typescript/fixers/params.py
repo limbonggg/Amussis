@@ -1,5 +1,7 @@
 """Unused params fixer: prefixes unused function/callback params with _."""
 
+from __future__ import annotations
+
 import re
 from pathlib import Path
 

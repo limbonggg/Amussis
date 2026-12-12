@@ -3,6 +3,8 @@
 Used by ComplexitySignal definitions in __init__.py for the structural phase.
 """
 
+from __future__ import annotations
+
 import io
 import re
 import tokenize

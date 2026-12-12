@@ -229,7 +229,6 @@ WorkQueueItem: TypeAlias = (
     | WorkflowActionItem
     | SubjectiveDimensionItem
 )
-WorkQueueGroups: TypeAlias = dict[str, list[WorkQueueItem]]
 
 
 __all__ = [
@@ -244,7 +243,6 @@ __all__ = [
     "SubjectiveDimensionItem",
     "WorkflowActionItem",
     "WorkflowStageItem",
-    "WorkQueueGroups",
     "WorkQueueItem",
     "WorkItemQueueItem",
 ]

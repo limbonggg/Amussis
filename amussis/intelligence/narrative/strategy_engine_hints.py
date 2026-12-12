@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import FixerLeverage, LaneInfo
 

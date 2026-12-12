@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from amussis.languages.typescript.detectors.logs import TAG_EXTRACT_RE, detect_logs
+from amussis.languages.typescript.detectors.logs import TAG_EXTRACT_RE, detect_logs_result
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +20,7 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
 
 
 def _detect(path: Path) -> tuple[list[dict], int]:
-    result = detect_logs(path)
+    result = detect_logs_result(path)
     return result.entries, result.population_size
 
 
@@ -86,7 +86,7 @@ class TestDetectLogs:
         assert len(entries) == 1
 
     def test_returns_file_count(self, tmp_path):
-        """detect_logs returns total file count."""
+        """detect_logs_result returns total file count."""
 
         _write(tmp_path, "a.ts", "const x = 1;\n")
         _write(tmp_path, "b.tsx", "const y = 2;\n")

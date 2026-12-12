@@ -599,29 +599,6 @@ def _flush_cluster_verdict(current: dict) -> ClusterVerdict | None:
     )
 
 
-_VALUE_LEDGER_RE = re.compile(
-    r"^\s*-\s*(?P<target>.+?)\s*->\s*(?P<decision>keep|tighten|skip)\s*$",
-    re.IGNORECASE,
-)
-
-
-def parse_value_check_decision_ledger(report: str) -> DecisionLedger:
-    """Parse `## Decision Ledger` lines from a value-check report."""
-    entries: dict[str, str] = {}
-    duplicates: list[str] = []
-    for line in report.splitlines():
-        match = _VALUE_LEDGER_RE.match(line)
-        if match is None:
-            continue
-        target = match.group("target").strip()
-        decision = match.group("decision").strip().lower()
-        if target in entries:
-            duplicates.append(target)
-            continue
-        entries[target] = decision
-    return DecisionLedger(entries=entries, duplicates=duplicates)
-
-
 def format_evidence_failures(
     failures: list[EvidenceFailure],
     *,
@@ -713,7 +690,6 @@ __all__ = [
     "VERDICT_KEYWORDS",
     "format_evidence_failures",
     "parse_cluster_verdicts",
-    "parse_value_check_decision_ledger",
     "parse_observe_evidence",
     "resolve_short_hash_to_full_id",
     "validate_observe_evidence",

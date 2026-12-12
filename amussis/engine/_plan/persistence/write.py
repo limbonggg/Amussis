@@ -6,14 +6,13 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import TypeVar, cast
 
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.engine._plan.persistence.backup import _quarantine_copy, _take_backup_once
 from amussis.engine._plan.persistence.document import load_plan, resolve_plan_load_status
 from amussis.engine._plan.persistence.locking import (
     _FORWARD_INCOMPATIBLE_KEY,
-    _PLAN_FILE_SENTINEL,
     _file_lock,
     _default_plan_file,
     logger,

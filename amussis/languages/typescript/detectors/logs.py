@@ -6,6 +6,8 @@ Catches:
 - Template-literal tags: console.log(`${TAG_VAR} ...`) where TAG_VAR = '[Tag]'
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import logging
@@ -31,7 +33,7 @@ _PAT1 = r"console\.(log|warn|info|debug)\s*\(\s*['\"`].{0,4}\["
 _PAT2 = r"console\.(log|warn|info|debug)\s*\(\s*`\$\{\w*(TAG|DEBUG|LOG)\w*\}"
 
 
-def detect_logs(path: Path) -> DetectorResult[dict]:
+def detect_logs_result(path: Path) -> DetectorResult[dict]:
     """Detect tagged logs with explicit population semantics."""
     ts_files = find_ts_and_tsx_files(path)
     total_files = len(ts_files)
@@ -56,7 +58,7 @@ def detect_logs(path: Path) -> DetectorResult[dict]:
 
 
 def cmd_logs(args: argparse.Namespace) -> None:
-    result = detect_logs(Path(args.path))
+    result = detect_logs_result(Path(args.path))
     entries = result.entries
     if args.json:
         print(json.dumps({"count": len(entries), "entries": entries}, indent=2))

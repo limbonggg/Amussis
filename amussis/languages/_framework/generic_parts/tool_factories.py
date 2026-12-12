@@ -19,7 +19,6 @@ from amussis.languages._framework.base.types import (
     DetectorPhase,
     FixerConfig,
     FixResult,
-    LangRuntimeContract,
 )
 from amussis.languages._framework.generic_parts.parsers import PARSERS
 from amussis.languages._framework.generic_parts.tool_runner import (

@@ -22,7 +22,7 @@ from amussis.languages.typescript.detectors.security.line_checks import (
 logger = logging.getLogger(__name__)
 
 
-def detect_ts_security(
+def detect_ts_security_result(
     files: list[str],
     zone_map: FileZoneMap | None,
 ) -> DetectorResult[dict]:
@@ -103,5 +103,5 @@ def detect_ts_security(
 
 
 __all__ = [
-    "detect_ts_security",
+    "detect_ts_security_result",
 ]

@@ -8,9 +8,7 @@ from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.text_utils import is_numeric
 from amussis.engine._scoring.policy.core import (
     MECHANICAL_DIMENSION_WEIGHTS,
-    MECHANICAL_WEIGHT_FRACTION,
     MIN_SAMPLE,
-    SUBJECTIVE_WEIGHT_FRACTION,
     subjective_pool_fraction,
 )
 from amussis.base.rounding import display_score

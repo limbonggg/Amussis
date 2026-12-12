@@ -155,17 +155,6 @@ def normalize_cluster_semantics(
     return changed
 
 
-def cluster_allows_ephemeral_execution(
-    cluster: MutableMapping[str, Any] | dict[str, Any],
-    *,
-    detector: str = "",
-) -> bool:
-    return bool(cluster.get("auto")) and (
-        infer_cluster_execution_policy(cluster, detector=detector)
-        == EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
-    )
-
-
 def cluster_is_active(
     cluster: MutableMapping[str, Any] | dict[str, Any],
 ) -> bool:
@@ -195,7 +184,6 @@ __all__ = [
     "EXECUTION_STATUS_REVIEW",
     "EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE",
     "EXECUTION_POLICY_PLANNED_ONLY",
-    "cluster_allows_ephemeral_execution",
     "cluster_autofix_hint",
     "cluster_is_active",
     "infer_cluster_action_type",

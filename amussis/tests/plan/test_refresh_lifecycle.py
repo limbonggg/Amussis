@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.engine._plan.lifecycle.mode import (
-    _LEGACY_PHASE_TO_MODE,
     carry_forward_subjective_review,
     current_lifecycle_phase,
     derive_display_phase,
@@ -17,6 +16,7 @@ from amussis.engine._plan.lifecycle.mode import (
     migrate_legacy_phase,
     postflight_scan_pending,
 )
+from amussis.engine._plan.lifecycle.refresh_markers import _LEGACY_PHASE_TO_MODE
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.workflow import _subjective_review_current_for_cycle
 

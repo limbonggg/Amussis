@@ -64,7 +64,7 @@ def test_python_security_prerequisites_and_detection_flow(monkeypatch, tmp_path)
 
     monkeypatch.setattr(
         py_security_mod,
-        "detect_with_bandit",
+        "detect_with_bandit_result",
         _fake_bandit,
     )
 

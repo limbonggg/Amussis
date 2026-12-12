@@ -16,7 +16,23 @@ from amussis.base.enums import Confidence, Status
 
 
 class WorkItem(TypedDict):
-    """The central data structure: a normalized tracked work item."""
+    """The central data structure: a normalized tracked work item.
+
+    Required keys are seeded by construction: ``make_issue`` writes all
+    but the ``NotRequired`` keys below, and the state normalizer
+    (``_state/schema.py::_normalize_work_item``) seeds the suppressed trio
+    on load, so a normalized item always carries every required key.
+    The ``NotRequired`` keys are lifecycle stamps written only by their
+    owning doors (``resolution_kind``/``resolution_attestation`` by
+    resolution/merge, ``last_reopened_at`` by reopen, ``lang``/``zone``
+    by scan merge); absence is meaningful and readers use ``.get``.
+    This agrees with ``validate_work_item``: it requires a subset
+    (``id``/kind/``origin``/``status``/``tier``/``detector``/``file``/
+    ``reopen_count``, plus conditionally-typed ``note``/
+    ``last_reopened_at``) and never requires the ``NotRequired`` keys —
+    every required key above is either validated or seeded by the
+    normalizer before validation runs on the load path.
+    """
 
     id: str
     detector: str
@@ -88,7 +104,10 @@ def make_issue(
     rfile = rel_to_project(file)
     issue_id = f"{detector}::{rfile}::{name}" if name else f"{detector}::{rfile}"
     now = utc_now()
-    issue: Issue = {
+    # Built as a plain dict (not an ``Issue`` literal): the three semantic
+    # keys are written by ``ensure_work_item_semantics`` below, which is
+    # also the reason the dict must stay ``dict[str, Any]`` at this point.
+    issue: dict[str, Any] = {
         "id": issue_id,
         "detector": detector,
         "file": rfile,
@@ -104,7 +123,7 @@ def make_issue(
         "reopen_count": 0,
     }
     ensure_work_item_semantics(issue)
-    return issue
+    return cast(Issue, issue)
 
 
 WorkItemKind: TypeAlias = str
@@ -264,10 +283,6 @@ def is_review_defect_work_item(issue: Mapping[str, Any]) -> bool:
     return normalized_work_item_kind(issue) == REVIEW_DEFECT
 
 
-def is_concern_finding(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) == REVIEW_CONCERN
-
-
 def is_imported_confirmed_concern(issue: Mapping[str, Any]) -> bool:
     """True for a concern retained from a review import with a confirmed verdict.
 
@@ -288,16 +303,8 @@ def is_review_work_item(issue: Mapping[str, Any]) -> bool:
     return normalized_work_item_kind(issue) in {REVIEW_DEFECT, REVIEW_CONCERN}
 
 
-def is_triage_finding(issue: Mapping[str, Any]) -> bool:
-    return is_defect_work_item(issue)
-
-
 def is_assessment_request(issue: Mapping[str, Any]) -> bool:
     return normalized_work_item_kind(issue) == ASSESSMENT_REQUEST
-
-
-def is_non_objective_issue(issue: Mapping[str, Any]) -> bool:
-    return not is_objective_work_item(issue)
 
 
 def counts_toward_objective_backlog(issue: Mapping[str, Any]) -> bool:
@@ -334,17 +341,14 @@ __all__ = [
     "infer_work_item_kind",
     "infer_work_item_origin",
     "is_assessment_request",
-    "is_concern_finding",
     "is_defect_work_item",
     "is_imported_confirmed_concern",
     "is_import_only_work_item",
-    "is_non_objective_issue",
     "is_objective_work_item",
     "is_review_defect_work_item",
     "is_review_work_item",
     "is_scoring_excluded_detector",
     "is_synthetic_id",
-    "is_triage_finding",
     "make_issue",
     "normalized_work_item_kind",
     "normalized_work_item_origin",

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
-from amussis.languages.rust._source_cache import masked_views_of, read_rust_stripped_lines, read_rust_text, stripped_of
+from amussis.languages.rust._source_cache import masked_views_of, read_rust_text, stripped_of
 from amussis.languages.rust.support import (
     describe_rust_file,
     find_rust_files,

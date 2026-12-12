@@ -101,7 +101,6 @@ class _PathProxy(os.PathLike[str]):
 
 
 PROJECT_ROOT = _PathProxy(get_project_root)
-DEFAULT_PATH = _PathProxy(get_default_path)
 SRC_PATH = _PathProxy(get_src_path)
 
 
@@ -195,7 +194,6 @@ def get_area(filepath: str, *, min_depth: int = 2) -> str:
 
 __all__ = [
     "PROJECT_ROOT",
-    "DEFAULT_PATH",
     "SRC_PATH",
     "get_area",
     "get_project_root",

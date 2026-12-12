@@ -9,7 +9,7 @@ calls.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from amussis.engine.plan_state import PlanModel
 
@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from amussis.state_io import StateModel
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.text_utils import slugify
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine.contracts.issues import (
     counts_toward_objective_backlog,

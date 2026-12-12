@@ -59,7 +59,6 @@ __all__ = [
     "fence_lines",
     "fence_untrusted",
     "fence_untrusted_stable",
-    "indent_fenced_block",
     "new_fence_nonce",
     "format_untrusted_data_notice",
     "single_line",
@@ -278,26 +277,6 @@ def fence_lines(lines: list[str] | tuple[str, ...], *, origin: str) -> str:
     recognise as a unit of data, and it keeps the prompt short.
     """
     return fence_untrusted("\n".join(str(line) for line in lines), origin=origin)
-
-
-def indent_fenced_block(block: str, *, body_prefix: str = "  ") -> str:
-    """Indent a fenced block's body, keeping both marker lines at column 0.
-
-    :data:`UNTRUSTED_NOTICE` promises that a block ends at a
-    ``<<END UNTRUSTED nonce="...">>`` *line*. Prefixing the marker along with
-    the body breaks that promise: the closer no longer starts a line, so by the
-    notice's own contract the block never terminates and the rest of the prompt
-    reads as data. Callers that want a block nested inside a list indent the
-    body only.
-
-    Use this rather than a comprehension over ``block.splitlines()`` -- that is
-    how the markers got indented in the first place.
-    """
-    lines = block.splitlines()
-    if len(lines) < 2:
-        return block
-    body = [f"{body_prefix}{line}" if line else line for line in lines[1:-1]]
-    return "\n".join([lines[0], *body, lines[-1]])
 
 
 def format_untrusted_data_notice() -> str:

@@ -145,7 +145,7 @@ def detect_facades(graph: dict, lang: LangRuntimeContract) -> list[Issue]:
 
 def detect_pattern_anomalies(path: Path) -> tuple[list[Issue], int]:
     """Detect pattern consistency anomalies across areas."""
-    pattern_result = patterns_detector_mod.detect_pattern_anomalies(path)
+    pattern_result = patterns_detector_mod.detect_pattern_anomalies_result(path)
     pattern_entries = pattern_result.entries
     total_areas = pattern_result.population_size
     results: list[Issue] = []

@@ -16,10 +16,4 @@ def query_file_path() -> Path:
     return get_project_root() / ".amussis" / "query.json"
 
 
-def set_query_file(path: Path | str | None) -> None:
-    """Set runtime query path override (primarily for tests)."""
-    runtime = current_runtime_context()
-    runtime.query_file = Path(path).resolve() if path is not None else None
-
-
-__all__ = ["query_file_path", "set_query_file"]
+__all__ = ["query_file_path"]

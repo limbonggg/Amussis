@@ -517,7 +517,7 @@ def _run_bandit(
         status=status,
     )
 
-def detect_with_bandit(
+def detect_with_bandit_result(
     path: Path,
     zone_map: FileZoneMap | None,
     timeout: int = 120,

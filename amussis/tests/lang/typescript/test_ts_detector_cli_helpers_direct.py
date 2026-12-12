@@ -78,7 +78,7 @@ def test_patterns_cli_json_output(monkeypatch, capsys) -> None:
     )
     monkeypatch.setattr(
         patterns_cli_mod,
-        "detect_pattern_anomalies",
+        "detect_pattern_anomalies_result",
         lambda _path: SimpleNamespace(
             entries=[
                 {

@@ -12,6 +12,8 @@ their last importer migrates to a canonical door.  The pinned surface is
 enforced by ``tools/arch/test_state_umbrella_ratchet.py``.
 """
 
+from __future__ import annotations
+
 from amussis.state_io import (
     StateModel,
     empty_state,

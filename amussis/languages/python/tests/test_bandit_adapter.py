@@ -211,7 +211,7 @@ def test_detect_with_bandit_shares_one_noqa_index_across_findings(monkeypatch, t
 
     monkeypatch.setattr(Path, "open", counting_open)
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[src])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[src])
 
     assert result.status.state == "ok"
     assert result.entries == []
@@ -252,7 +252,7 @@ def test_detect_with_bandit_recursive_shares_one_noqa_index(monkeypatch, tmp_pat
 
     monkeypatch.setattr(Path, "open", counting_open)
 
-    result = adapter_mod.detect_with_bandit(tmp_path, None)
+    result = adapter_mod.detect_with_bandit_result(tmp_path, None)
 
     assert result.status.state == "ok"
     assert result.entries == []
@@ -272,7 +272,7 @@ def test_detect_with_bandit_uses_absolute_scan_path(monkeypatch):
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
 
-    result = adapter_mod.detect_with_bandit(
+    result = adapter_mod.detect_with_bandit_result(
         Path("."),
         zone_map=None,
         exclude_dirs=["/tmp/demo/.venv"],
@@ -330,7 +330,7 @@ def test_detect_with_bandit_discovered_files_batches_without_duplicates(monkeypa
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
 
-    result = adapter_mod.detect_with_bandit(
+    result = adapter_mod.detect_with_bandit_result(
         Path("."),
         None,
         files=[*files, files[0]],
@@ -370,7 +370,7 @@ def test_detect_with_bandit_discovered_files_dedupes_entries_by_name(monkeypatch
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
     assert result.status.state == "ok"
     assert len(result.entries) == 1
@@ -410,7 +410,7 @@ def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeou
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=files)
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=files)
 
     assert result.status.state == "timeout"
     assert result.status.detail.startswith("batch 2/2: timeout=")
@@ -432,7 +432,7 @@ def test_detect_with_bandit_discovered_files_skips_subprocess_for_empty_input(mo
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", _unexpected_run)
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[])
 
     assert result.status.state == "ok"
     assert result.files_scanned == 0
@@ -453,7 +453,7 @@ def test_detect_with_bandit_discovered_files_marks_bandit_errors_as_reduced_cove
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
     assert result.status.state == "error"
     assert result.status.detail == "batch 1/1: bandit reported 1 file error(s)"
@@ -494,7 +494,7 @@ def test_partial_bandit_run_reports_incomplete_coverage_not_skipped(
         adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted()
     )
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[broken, good])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[broken, good])
 
     assert result.status.state == "error"
     assert result.status.partial is True
@@ -522,7 +522,7 @@ def test_detect_with_bandit_discovered_files_rejects_empty_output(monkeypatch, t
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
     assert result.status.state == "error"
     assert result.status.detail == "batch 1/1: bandit produced no output for 1 target(s)"
@@ -544,7 +544,7 @@ def test_detect_with_bandit_discovered_files_rejects_fatal_bandit_exit(monkeypat
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
     assert result.status.state == "error"
     assert result.status.detail == "batch 1/1: bandit exited with status 2"
@@ -560,7 +560,7 @@ def test_recursive_run_with_status_one_and_no_output_is_not_clean(monkeypatch):
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None)
+    result = adapter_mod.detect_with_bandit_result(Path("."), None)
 
     assert result.status.state == "error"
     assert result.status.detail == "bandit exited with status 1"
@@ -576,7 +576,7 @@ def test_recursive_run_with_status_zero_and_no_output_stays_clean(monkeypatch):
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None)
+    result = adapter_mod.detect_with_bandit_result(Path("."), None)
 
     assert result.status.state == "ok"
 
@@ -589,7 +589,7 @@ def test_detect_with_bandit_discovered_files_rejects_missing_target_metrics(monk
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
     assert result.status.state == "error"
     assert result.status.detail == "batch 1/1: bandit omitted metrics for 1 target(s)"
@@ -613,7 +613,7 @@ def test_detect_with_bandit_discovered_files_keeps_the_original_total_timeout(mo
     monkeypatch.setattr(adapter_mod, "_run_bandit", _fake_run)
     monkeypatch.setattr(adapter_mod.time, "monotonic", lambda: next(ticks))
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=files, timeout=120)
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=files, timeout=120)
 
     assert observed_timeouts == [120.0]
     assert result.files_scanned == 1
@@ -643,7 +643,7 @@ def test_detect_with_bandit_discovered_files_flags_silently_skipped_target(monke
 
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
 
-    result = adapter_mod.detect_with_bandit(Path("."), None, files=files)
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=files)
 
     assert result.status.state != "ok"
     coverage = result.status.coverage()
@@ -761,8 +761,8 @@ def test_repo_dot_bandit_skips_cannot_silence_a_finding(tmp_path: Path):
     (project / ".bandit").write_text("[bandit]\nskips = B324\n")
 
     with _under(project):
-        recursive = adapter_mod.detect_with_bandit(project, None, timeout=120)
-        discovered = adapter_mod.detect_with_bandit(
+        recursive = adapter_mod.detect_with_bandit_result(project, None, timeout=120)
+        discovered = adapter_mod.detect_with_bandit_result(
             project, None, timeout=120, files=["app.py"]
         )
 
@@ -780,7 +780,7 @@ def test_two_repo_dot_bandit_files_do_not_break_the_scan(tmp_path: Path):
     (project / "sub" / ".bandit").write_text("[bandit]\ntests = B101\n")
 
     with _under(project):
-        result = adapter_mod.detect_with_bandit(project, None, timeout=120)
+        result = adapter_mod.detect_with_bandit_result(project, None, timeout=120)
 
     assert result.status.state == "ok"
     assert {entry["detail"]["kind"] for entry in result.entries} == {"B324"}
@@ -803,7 +803,7 @@ def test_invocation_uses_an_owned_ini(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
 
     with _under(project):
-        result = adapter_mod.detect_with_bandit(project, None)
+        result = adapter_mod.detect_with_bandit_result(project, None)
 
     assert result.status.state == "ok"
     assert captured["ini_content"] == "[bandit]\n"
@@ -825,7 +825,7 @@ def test_ini_creation_failure_is_a_detector_error(
     monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *args, **kwargs: calls.append(args))
 
     with _under(tmp_path):
-        result = adapter_mod.detect_with_bandit(tmp_path, None)
+        result = adapter_mod.detect_with_bandit_result(tmp_path, None)
 
     assert calls == []
     assert result.status.state == "error"

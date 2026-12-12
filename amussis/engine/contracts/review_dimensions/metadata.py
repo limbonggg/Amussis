@@ -190,16 +190,6 @@ def dimension_weight(dimension_name: str, *, lang_name: str | None = None) -> fl
     return 1.0
 
 
-def default_display_names_map(*, lang_name: str | None = None) -> dict[str, str]:
-    """Display-name map for default subjective dimensions."""
-    out: dict[str, str] = {}
-    for dim, payload in _metadata_registry(lang_name).items():
-        if not bool(payload.get("enabled_by_default", False)):
-            continue
-        out[dim] = str(payload.get("display_name", _title_display_name(dim)))
-    return out
-
-
 def resettable_default_dimensions(*, lang_name: str | None = None) -> tuple[str, ...]:
     """Default subjective dimensions that should be reset by scan reset."""
     out = []
@@ -217,7 +207,6 @@ __all__ = [
     "configure_subjective_dimension_providers",
     "default_dimension_keys",
     "default_dimension_keys_for_lang",
-    "default_display_names_map",
     "dimension_display_name",
     "dimension_weight",
     "get_dimension_metadata",

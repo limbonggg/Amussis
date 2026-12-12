@@ -13,7 +13,7 @@ from amussis.languages._framework.base.types import (
 )
 from amussis.languages.python._helpers import scan_root_from_files
 from amussis.languages.python.detectors.bandit_adapter import (
-    detect_with_bandit,
+    detect_with_bandit_result,
 )
 
 
@@ -83,7 +83,7 @@ def detect_with_bandit_files(
 ):
     """Scan already-discovered files through the bandit adapter."""
     scan_root = scan_root_from_files(files)
-    return detect_with_bandit(
+    return detect_with_bandit_result(
         scan_root or Path.cwd(),
         zone_map,
         exclude_dirs=exclude_dirs,

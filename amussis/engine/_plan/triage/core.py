@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 
-from amussis.engine.assessment_modes import REAL_REVIEW_MODES
-
 from amussis.engine._plan.triage.parsing import (
     ISSUE_ID_RE,
     extract_issue_citations,
@@ -21,21 +19,6 @@ from amussis.engine._plan.triage.prompt import (
     build_triage_prompt,
     collect_triage_input,
 )
-
-def last_real_review_timestamp(state: dict) -> str | None:
-    """ISO timestamp of most recent genuine review import (not manual override/scan reset)."""
-    real_modes = REAL_REVIEW_MODES
-    audit = state.get("assessment_import_audit", [])
-    if isinstance(audit, list):
-        for entry in reversed(audit):
-            if isinstance(entry, dict) and entry.get("mode") in real_modes:
-                ts = entry.get("timestamp")
-                if ts:
-                    return str(ts)
-    holistic = (coerce_mapping(state.get("review_cache"))).get("holistic")
-    if isinstance(holistic, dict):
-        return holistic.get("reviewed_at")
-    return None
 
 def detect_recurring_patterns(
     open_issues: dict[str, dict],
@@ -79,5 +62,4 @@ __all__ = [
     "collect_triage_input",
     "detect_recurring_patterns",
     "extract_issue_citations",
-    "last_real_review_timestamp",
 ]
