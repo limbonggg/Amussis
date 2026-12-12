@@ -702,11 +702,17 @@ class TestBackupRotation:
 
     def test_backup_is_not_churned_when_content_is_unchanged(self, tmp_path):
         path = tmp_path / "state.json"
-        save_state(empty_state(), path)
-        save_state(empty_state(), path)
+        # One shared state object: ``empty_state()`` embeds ``created`` from
+        # the clock, so three fresh calls are byte-identical only when they
+        # land inside the same second — the churn premise this test pins
+        # (identical content must not rotate the backup) needs genuinely
+        # identical input, not timing luck.
+        state = empty_state()
+        save_state(state, path)
+        save_state(state, path)
         first = (tmp_path / "state.json.bak").read_bytes()
 
-        save_state(empty_state(), path)
+        save_state(state, path)
 
         assert (tmp_path / "state.json.bak").read_bytes() == first
 
