@@ -102,7 +102,7 @@ def _seed_project(project_root: Path, *, queue_blocked: bool) -> tuple[Path, dic
 def _write_payload(project_root: Path) -> Path:
     payload = project_root / "review.json"
     payload.write_text(
-        json.dumps({"issues": [], "assessments": {"naming_quality": 100}})
+        json.dumps({"issues": [], "assessments": {"naming_quality": 100}, "dimension_judgment": {"naming_quality": {"dimension_character": "clean", "score_rationale": "evidence based fixture"}}, "dimension_notes": {"naming_quality": {"issues_preventing_higher_score": "residual debt"}}})
     )
     return payload
 

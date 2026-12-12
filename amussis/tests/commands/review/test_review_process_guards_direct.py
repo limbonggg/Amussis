@@ -85,6 +85,12 @@ def test_import_manual_override_requires_attestation(tmp_path, capsys):
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -102,6 +108,12 @@ def test_import_manual_override_allows_untrusted_assessments(tmp_path):
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -122,6 +134,12 @@ def test_import_manual_override_rejects_allow_partial_combo(tmp_path, capsys):
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -207,6 +225,15 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monk
         payload = {
             "issues": [],
             "assessments": {"naming_quality": 100},
+            "dimension_judgment": {
+                "naming_quality": {
+                    "dimension_character": "mixed",
+                    "score_rationale": "evidence based test fixture",
+                }
+            },
+            "dimension_notes": {
+                "naming_quality": {"issues_preventing_higher_score": "residual generic names in two modules"}
+            },
             "provenance": {
                 "kind": "blind_review_batch_import",
                 "blind": True,
@@ -246,6 +273,12 @@ def test_import_attested_external_rejects_negated_attestation(
         payload = {
             "issues": [],
             "assessments": {"naming_quality": 100},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
             "provenance": {
                 "kind": "blind_review_batch_import",
                 "blind": True,
@@ -282,6 +315,12 @@ def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys, mo
         payload = {
             "issues": [],
             "assessments": {"naming_quality": 100},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
             "provenance": {
                 "kind": "blind_review_batch_import",
                 "blind": True,
@@ -420,6 +459,15 @@ def test_import_trusted_internal_source_applies_assessments(tmp_path):
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 100},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
+        "dimension_notes": {
+            "naming_quality": {"issues_preventing_higher_score": "residual generic names in two modules"}
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -481,6 +529,12 @@ def test_import_dimension_feedback_without_trusted_provenance_still_drops_assess
             }
         ],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -502,6 +556,12 @@ def test_import_rejects_issues_missing_schema_fields(tmp_path, capsys):
             }
         ],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -557,6 +617,12 @@ def test_import_allow_partial_bypasses_schema_gate(tmp_path):
             }
         ],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -591,9 +657,16 @@ def test_import_trusted_internal_accepts_dimension_notes_feedback(tmp_path):
                 "impact_scope": "module",
                 "fix_scope": "multi_file_refactor",
                 "confidence": "high",
+                "issues_preventing_higher_score": "residual generic names in two modules",
             }
         },
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -614,6 +687,12 @@ def test_import_trusted_internal_rejects_sub100_without_feedback(tmp_path, capsy
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 95},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -642,6 +721,12 @@ def test_import_trusted_internal_rejects_low_score_without_issue(tmp_path, capsy
             }
         },
         "assessments": {"naming_quality": 80},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
@@ -672,6 +757,12 @@ def test_import_trusted_internal_accepts_low_score_with_issue(tmp_path):
             }
         ],
         "assessments": {"naming_quality": 80},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
     }
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,6 +54,8 @@ from amussis.intelligence.review.importing.contracts_types import (
 )
 from amussis.intelligence.review.importing.coverage import (
     ExpectedEvidenceExtraction,
+    _parse_retained_packet,
+    _read_sha256_matched_bytes,
     bind_expected_evidence_to_reviewed_packet,
     persist_coverage_and_usage,
 )
@@ -99,11 +102,74 @@ _SCORECARD_SUBJECTIVE_AT_TARGET = bind_scorecard_subjective_at_target(
 )
 
 
+def _drift_packet_for_import(import_file) -> dict | None:
+    """Return the retained full packet for the payload's blind SHA, or None.
+
+    RV-P2-2 drift context: read the payload's declared packet SHA
+    (provenance or reviewed_packet), match retained blind bytes by
+    content, then resolve the sibling full packet by shared run stamp
+    (``holistic_packet_<stamp>.json`` beside ``review_packet_blind_
+    <stamp>.json``). The full packet carries
+    ``prepared_packet_contract`` — the retrospective flag the reviewer
+    cannot self-declare honestly — and its blind transform hashes
+    identically for drift evaluation. Falls back to the blind packet
+    itself when no sibling exists (contract then reads as absent).
+    Any miss degrades to None (no drift check).
+    """
+    try:
+        import json as _json
+
+        raw = _json.loads(Path(import_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    supplied_sha = ""
+    for section in ("provenance", "reviewed_packet"):
+        block = raw.get(section)
+        if isinstance(block, dict):
+            candidate = block.get("packet_sha256")
+            if isinstance(candidate, str) and candidate.strip():
+                supplied_sha = candidate.strip()
+                break
+    if not supplied_sha:
+        return None
+    packet_dir = review_packet_dir()
+    packet_bytes = _read_sha256_matched_bytes(packet_dir, supplied_sha)
+    if packet_bytes is None:
+        return None
+    blind_packet = _parse_retained_packet(packet_bytes)
+    if blind_packet is None:
+        return None
+    stamp = ""
+    try:
+        for candidate_file in sorted(packet_dir.glob("review_packet_blind_*.json"), reverse=True):
+            try:
+                if hashlib.sha256(candidate_file.read_bytes()).hexdigest() == supplied_sha:
+                    stamp = candidate_file.stem.removeprefix("review_packet_blind_")
+                    break
+            except OSError:
+                continue
+    except OSError:
+        stamp = ""
+    if stamp:
+        sibling = packet_dir / f"holistic_packet_{stamp}.json"
+        try:
+            if sibling.is_file():
+                full = _parse_retained_packet(sibling.read_bytes())
+                if full is not None:
+                    return full
+        except OSError:
+            pass
+    return blind_packet
+
+
 def _resolve_import_payload(
     import_file,
     *,
     lang_name: str,
     import_config: ReviewImportConfig,
+    drift_state: dict | None = None,
 ) -> tuple[NormalizedReviewImportPayload, bool, str | None]:
     """Validate import flags and load payload with policy checks."""
     override_enabled, override_attest = resolve_override_context(
@@ -118,6 +184,13 @@ def _resolve_import_payload(
                 import_config=import_config,
                 override_enabled=override_enabled,
                 override_attest=override_attest,
+                drift_state=drift_state,
+                drift_packet=_drift_packet_for_import(import_file)
+                if drift_state is not None and import_config.attested_external
+                else None,
+                drift_project_root=get_project_root()
+                if drift_state is not None and import_config.attested_external
+                else None,
             ),
         )
     except ImportPayloadLoadError as exc:
@@ -283,6 +356,9 @@ def _apply_import_mutation(
     allow_partial: bool,
     expected_evidence: Mapping[str, tuple[list[str], int]],
     config: ConfigView | None = None,
+    packet_binding: str = "none",
+    resolve_missing: bool = False,
+    scope_full_sweep: bool = False,
 ) -> _ImportCommit:
     """Apply the review payload to ``state`` in place.
 
@@ -304,6 +380,8 @@ def _apply_import_mutation(
         preserve_open_issue_ids=preserve_open_issue_ids,
         ignore=list(config.ignore) if config is not None else [],
         ignore_metadata=dict(config.ignore_metadata) if config is not None else {},
+        resolve_missing=resolve_missing,
+        expected_evidence=dict(expected_evidence),
     )
     provisional_count = _apply_assessment_policy(
         working_state=state_model,
@@ -317,6 +395,7 @@ def _apply_import_mutation(
         issues_data["runner_usage"],
         expected_evidence,
         utc_now_fn=utc_now,
+        packet_binding=packet_binding,
     )
     _append_assessment_import_audit(
         working_state=state,
@@ -544,6 +623,7 @@ def do_import(
         import_file,
         lang_name=lang.name,
         import_config=resolved_import_config,
+        drift_state=state,
     )
     print_coverage_warnings(
         issues_data["_coverage_warnings"],
@@ -587,6 +667,8 @@ def do_import(
             allow_partial=resolved_import_config.allow_partial,
             expected_evidence=expected_extraction.evidence,
             config=resolved_import_config.config,
+            packet_binding=expected_extraction.packet_binding,
+            resolve_missing=resolved_import_config.resolve_missing,
         )
 
     label = "Holistic review"

@@ -23,8 +23,24 @@ def score_requires_dimension_issue(score: float) -> bool:
 
 
 def score_requires_explicit_feedback(score: float) -> bool:
-    """Return True when score requires a issue or dimension-note evidence."""
+    """Return True when score requires a issue or dimension-note evidence.
+
+    Threshold inclusivity is deliberate (RV-P2-1): ``100.0`` exactly is a
+    perfect score and needs no feedback; anything below ``100`` does.
+    """
     return float(score) < ASSESSMENT_FEEDBACK_THRESHOLD
+
+
+def score_requires_higher_score_note(score: float) -> bool:
+    """Return True when score requires an issues_preventing_higher_score note.
+
+    Rule 16 of the dimension prompts: a score *above* 85 must name what
+    prevents a higher score. Inclusivity is deliberate: ``85.0`` exactly
+    does not trigger the note; ``85.1``..``100.0`` do. Previously the
+    threshold constant existed with no consumer in the import path, so
+    high scores needed no note at all.
+    """
+    return float(score) > HIGH_SCORE_ISSUES_NOTE_THRESHOLD
 
 
 __all__ = [
@@ -38,4 +54,5 @@ __all__ = [
     "max_batch_issues_for_dimension_count",
     "score_requires_dimension_issue",
     "score_requires_explicit_feedback",
+    "score_requires_higher_score_note",
 ]

@@ -385,6 +385,27 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `dev workflow --format json` refusal documents; `--format json` on
   non-coverage `review` modes is refused (exit `2`) instead of silently
   ignored. See `reference/cli.md`.
+- Review-import integrity (skill v34): unreported holistic findings now
+  **quarantine** instead of being silently stamped fixed (new canonical
+  `quarantined` status; `--resolve-missing` or a full-sweep import meeting
+  the coverage gate confirms fixed; re-reporting reopens). Provisional
+  manual-override scores expire at the second scan after import, so
+  `--scan-after-import` no longer self-defeats, and provisional verdicts no
+  longer cover dimensions for auto-resolution. The legacy `scores` payload
+  spelling normalizes to canonical `assessments` with a recorded warning —
+  an unknown score-bearing spelling now refuses loudly instead of silently
+  importing issues only (field evidence: a full re-review cycle whose
+  scores never reached durable state while the import reported success).
+  Bare-string `evidence`/`related_files` normalize to one-element lists
+  with a recorded warning. Trusted/attested imports now require a
+  non-empty `dimension_judgment` per assessed dimension and the
+  above-85 `issues_preventing_higher_score` note (85.0 exactly exempt).
+  The blind packet is now an allowlist transform: retrospective history,
+  prior finding counts, defer metadata, dimension contexts, scan-evidence
+  and existing-issue sections no longer reach the blind reviewer.
+  `reset_on_scan: false` now protects existing keys from scan reset, and
+  import outcomes surface quarantined ids, per-dimension
+  prev_score/delta, and the stale-weighted share.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

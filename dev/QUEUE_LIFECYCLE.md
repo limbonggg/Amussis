@@ -15,6 +15,20 @@ The queue is one explicit cycle:
 - `triage` follows workflow and exposes only triage stages.
 - `execute` exposes only objective fix work and execution clusters.
 
+## Quarantined Disposition (review import)
+
+A holistic review finding that a later re-import of its dimension does not
+re-report is **quarantined**, not silently fixed (W6d, RV-P0-3/D-E). The
+`quarantined` issue status means exactly:
+
+- not `open`: no execution-queue work is generated from it;
+- not resolved: it earns no score credit, `resolved_at` stays `None`, and it
+  does not count in fixed/auto-resolved tallies;
+- recoverable: `amussis plan reopen <id>` returns it to `open`; re-reporting
+  the same identifier in a later import also reopens it. Confirming the
+  disappearance is deliberate: re-import with `--resolve-missing`, or a
+  full-sweep import whose per-dimension coverage meets the gate.
+
 ## Deferred Disposition
 
 Deferred disposition is part of the `scan` boundary, not a separate cycle

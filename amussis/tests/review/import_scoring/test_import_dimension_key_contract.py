@@ -53,6 +53,7 @@ def test_issue_dimension_spelling_matches_assessment_key(tmp_path):
         tmp_path,
         {
             "assessments": {"naming_quality": 65.0},
+            "dimension_judgment": {"naming_quality": {"dimension_character": "mixed", "score_rationale": "evidence"}},
             "issues": [
                 {
                     "dimension": "naming-quality",
@@ -76,9 +77,11 @@ def test_dimension_notes_spelling_matches_assessment_key(tmp_path):
         {
             "issues": [],
             "assessments": {"Naming Quality": 95.0},
+            "dimension_judgment": {"Naming Quality": {"dimension_character": "mixed", "score_rationale": "evidence"}},
             "dimension_notes": {
                 "naming-quality": {
                     "evidence": ["names read as what the function does"],
+                    "issues_preventing_higher_score": "residual generic names",
                 }
             },
         },
@@ -129,7 +132,7 @@ def test_unknown_assessment_dimension_without_language_is_not_refused(tmp_path):
     """Without a language there is no dimension set to validate against."""
     parsed = _load(
         tmp_path,
-        {"issues": [], "assessments": {"naming_qualityy": 100.0}},
+        {"issues": [], "assessments": {"naming_qualityy": 100.0}, "dimension_judgment": {"naming_qualityy": {"dimension_character": "mixed", "score_rationale": "evidence"}}, "dimension_notes": {"naming_qualityy": {"issues_preventing_higher_score": "residual debt"}}},
         lang_name=None,
     )
 

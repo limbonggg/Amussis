@@ -29,12 +29,15 @@ def _packet(*, with_rationale: bool) -> dict:
         "dimension_notes": {
             _DIMENSION: {
                 "evidence": ["Names are mostly precise but drift in places."],
+                "issues_preventing_higher_score": "residual alias drift",
             }
         },
     }
-    if with_rationale:
-        packet["dimension_judgment"] = {
-            _DIMENSION: {
+    # RV-P2-1: trusted imports always carry judgment; the no-rationale
+    # variant differs only by omitting strengths/context_updates.
+    packet["dimension_judgment"] = {
+        _DIMENSION: (
+            {
                 "strengths": ["Names are mostly precise."],
                 "dimension_character": "Naming is dependable with a few rough edges.",
                 "score_rationale": (
@@ -42,7 +45,14 @@ def _packet(*, with_rationale: bool) -> dict:
                     "still drift."
                 ),
             }
-        }
+            if with_rationale
+            else {
+                "dimension_character": "Naming is dependable with rough edges.",
+                "score_rationale": "Most names communicate intent.",
+            }
+        )
+    }
+    if with_rationale:
         packet["context_updates"] = {
             _DIMENSION: {
                 "add": [
@@ -98,11 +108,14 @@ def test_import_door_persists_dimension_judgment_and_context_updates(
 def test_import_door_without_rationale_fields_writes_no_empty_keys(
     tmp_path: Path,
 ) -> None:
+    # RV-P2-1 note: a judgment-less trusted packet is refused at parse,
+    # so the "without rationale" packet carries minimal judgment and
+    # this pin now covers its remaining half — no context_updates means
+    # no dimension_contexts keys are written.
     persisted = _run_import(tmp_path, _packet(with_rationale=False))
 
     assessment = persisted["subjective_assessments"][_DIMENSION]
     assert assessment["score"] == 92
-    assert "judgment" not in assessment
     assert persisted.get("dimension_contexts", {}) == {}
 
 

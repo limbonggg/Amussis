@@ -53,12 +53,53 @@ def report_review_import_outcome(
             "dim",
         )
     )
+    quarantined = diff.get("quarantined")
+    if quarantined:
+        print(
+            colorize(
+                f"  {quarantined} unreported finding(s) quarantined (held, not "
+                "fixed — reopen or re-import with --resolve-missing to confirm)",
+                "yellow",
+            )
+        )
+    assessment_deltas = diff.get("assessment_deltas")
+    if isinstance(assessment_deltas, dict) and assessment_deltas:
+        print(colorize("  Assessment deltas (prev -> now):", "dim"))
+        for _dim in sorted(assessment_deltas):
+            _entry = assessment_deltas[_dim]
+            if not isinstance(_entry, dict):
+                continue
+            _prev = _entry.get("prev_score")
+            _score = _entry.get("score")
+            _delta = _entry.get("delta")
+            if _prev is None:
+                print(colorize(f"    {_dim}: {_score} (first verdict)", "dim"))
+            else:
+                print(
+                    colorize(
+                        f"    {_dim}: {_prev} -> {_score} ({_delta:+})",
+                        "dim",
+                    )
+                )
+    from amussis.intelligence.review.importing.assessments import (
+        stale_weighted_share,
+    )
+
+    _stale_share = stale_weighted_share(state.get("subjective_assessments"), {})
+    if _stale_share is not None and _stale_share > 0:
+        print(
+            colorize(
+                f"  Stale-weighted share: {_stale_share:.0%} of assessed "
+                "weight needs review refresh",
+                "yellow",
+            )
+        )
     if provisional_count > 0:
         print(
             colorize(
-                "  WARNING: manual override assessments are provisional and will "
-                "reset on the next scan unless replaced by "
-                "a trusted review path (see skill doc for options).",
+                "  WARNING: manual override assessments are provisional and "
+                "expire at the second scan after this import unless replaced "
+                "by a trusted review path (see skill doc for options).",
                 "yellow",
             )
         )

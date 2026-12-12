@@ -34,6 +34,9 @@ class ReviewImportConfig:
     operator_attested: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
+    # RV-P0-3/D-E: opt-in fixed disposition for unreported findings in
+    # covered dimensions (default quarantines instead).
+    resolve_missing: bool = False
 
 
 def build_import_load_config(
@@ -42,6 +45,9 @@ def build_import_load_config(
     import_config: ReviewImportConfig,
     override_enabled: bool,
     override_attest: str | None,
+    drift_state: object = None,
+    drift_packet: object = None,
+    drift_project_root: object = None,
 ) -> ImportParseOptions:
     return ImportParseOptions(
         lang_name=lang_name,
@@ -52,6 +58,9 @@ def build_import_load_config(
         operator_attested=import_config.operator_attested,
         manual_override=override_enabled,
         manual_attest=override_attest,
+        drift_state=drift_state,
+        drift_packet=drift_packet,
+        drift_project_root=drift_project_root,  # type: ignore[arg-type]
     )
 
 
@@ -66,12 +75,22 @@ def imported_assessment_keys(issues_data: NormalizedReviewImportPayload) -> set[
     return keys
 
 
+# RV-P0-4: provisional manual-override scores expire at scan_count+2, not
+# +1. The documented happy path is ``--import --scan-after-import``: the
+# follow-up scan spawned by the importing command itself is scan N+1 and
+# must NOT expire the just-stamped scores before the operator reads them;
+# the next independent scan (N+2) does. The scan-side expiry compares
+# ``expires_at <= scan_count+1``, so +2 survives exactly the follow-up
+# scan and dies at the following one.
+PROVISIONAL_EXPIRY_OFFSET = 2
+
+
 def mark_manual_override_assessments_provisional(
     state: StateModel,
     *,
     assessment_keys: set[str],
 ) -> int:
-    """Mark imported manual override assessments as provisional until next scan."""
+    """Mark imported manual override assessments provisional until scan+2."""
     if not assessment_keys:
         return 0
     store: object = state["subjective_assessments"]
@@ -79,7 +98,7 @@ def mark_manual_override_assessments_provisional(
         return 0
 
     now = utc_now()
-    expires_scan = state["scan_count"] + 1
+    expires_scan = state["scan_count"] + PROVISIONAL_EXPIRY_OFFSET
     marked = 0
     for key in sorted(assessment_keys):
         payload = store.get(key)
@@ -120,6 +139,7 @@ def clear_provisional_override_flags(
 
 
 __all__ = [
+    "PROVISIONAL_EXPIRY_OFFSET",
     "ReviewImportConfig",
     "build_import_load_config",
     "clear_provisional_override_flags",

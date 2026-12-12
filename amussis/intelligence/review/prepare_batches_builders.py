@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .personas import assign_personas
+from .personas import persona_for_dimension
 from .prepare_batches_collectors import _DIMENSION_FILE_MAPPING, _FILE_COLLECTORS
 from .prepare_batches_core import (
     _ensure_holistic_context,
@@ -96,8 +96,14 @@ def build_investigation_batches(
 
         batches.append(batch)
 
-    for batch, persona in zip(batches, assign_personas(len(batches))):
-        batch["persona"] = persona.name
+    # RV-P2-5: persona by dimension family, not round-robin order.
+    for batch in batches:
+        raw_dims = batch.get("dimensions")
+        if isinstance(raw_dims, list) and raw_dims:
+            primary = str(raw_dims[0])
+        else:
+            primary = str(batch.get("name", "") or "")
+        batch["persona"] = persona_for_dimension(primary).name
 
     return batches
 

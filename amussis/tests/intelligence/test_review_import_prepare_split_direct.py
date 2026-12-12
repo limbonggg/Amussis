@@ -244,8 +244,11 @@ def test_issue_flow_build_collect_and_auto_resolve_paths(monkeypatch) -> None:
         imported_dimensions={"naming_quality"},
         full_sweep_included=False,
     )
-    assert diff["auto_resolved"] == 1
-    assert state["work_items"]["review::old"]["status"] == "fixed"
+    # Unreported covered findings quarantine by default (held for
+    # operator confirmation) instead of being silently stamped fixed.
+    assert diff.get("quarantined") == 1
+    assert diff["auto_resolved"] == 0
+    assert state["work_items"]["review::old"]["status"] == "quarantined"
 
 
 def test_auto_resolve_stale_holistic_preserves_explicit_review_holds() -> None:
@@ -277,11 +280,13 @@ def test_auto_resolve_stale_holistic_preserves_explicit_review_holds() -> None:
         preserve_open_issue_ids={"review::held"},
     )
 
-    assert diff["auto_resolved"] == 1
+    # The held row stays untouched; the ordinary row quarantines.
+    assert diff.get("quarantined") == 1
+    assert diff["auto_resolved"] == 0
     assert state["work_items"]["review::held"]["status"] == "open"
     assert "resolved_at" not in state["work_items"]["review::held"]
     assert "resolution_attestation" not in state["work_items"]["review::held"]
-    assert state["work_items"]["review::ordinary"]["status"] == "fixed"
+    assert state["work_items"]["review::ordinary"]["status"] == "quarantined"
 
 
 def test_auto_resolve_stale_holistic_restores_reported_merged_duplicate() -> None:

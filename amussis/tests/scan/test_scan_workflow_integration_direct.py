@@ -521,7 +521,9 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
         state, assessment_keys={"naming_quality"}
     )
     assert marked == 1
-    assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 5
+    # RV-P0-4: stamp is scan_count + 2, so the follow-up scan (index 5)
+    # survives and expiry executes at the second scan after import.
+    assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 6
 
     state["dimension_scores"] = {
         "Naming quality": {
@@ -558,6 +560,9 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
     state["overall_score"] = 83.5
     state["strict_score"] = 83.5
     state["verified_strict_score"] = 83.5
+    # Drive expiry at the second scan after import (scan_count 5 -> index
+    # 6 reaches the stamp); the follow-up scan at index 5 would survive.
+    state["scan_count"] = 5
 
     runtime = _expiry_runtime(state_path, tmp_path, state)
     merge_scan_results(
