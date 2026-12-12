@@ -177,6 +177,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "amussis.engine._plan.operations.workflow_resolution",
         "scan_gate_status",
     ),
+    "lifecycle_scan_count": (
+        "amussis.engine._plan.operations.workflow_resolution",
+        "lifecycle_scan_count",
+    ),
     "split_synthetic_patterns": (
         "amussis.engine._plan.operations.workflow_resolution",
         "split_synthetic_patterns",

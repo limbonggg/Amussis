@@ -33,8 +33,7 @@ from amussis.engine.plan_ops import (
     missing_triage_stages,
     reconcile_plan,
     required_triage_stages,
-    resolvable_synthetic_ids,
-    scan_gate_status,
+    resolvable_synthetic_ids, lifecycle_scan_count, scan_gate_status,
     triage_gate_stage_order,
 )
 from amussis.state_ops import (
@@ -257,7 +256,7 @@ def _scan_gate_status(
     if plan.get("scan_count_at_plan_start") is None:
         return None
     state_data = state_mod.load_state(state_path(args))
-    return scan_gate_status(plan, int(state_data.get("scan_count", 0) or 0))
+    return scan_gate_status(plan, lifecycle_scan_count(state_data))
 
 
 def _print_scan_gate_block(

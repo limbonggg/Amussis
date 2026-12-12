@@ -58,6 +58,11 @@ def build_scan_query_payload(
         "prev_strict_score": merge.prev_strict,
         "prev_verified_strict_score": merge.prev_verified,
         "profile": profile,
+        "measure_only": bool(
+            coerce_mapping(state.get("scan_metadata")).get(
+                "measure_only_scans_since_baseline"
+            )
+        ),
         "noise_budget": noise.noise_budget,
         "noise_global_budget": noise.global_noise_budget,
         "hidden_by_detector": noise.hidden_by_detector,

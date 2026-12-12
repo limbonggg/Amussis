@@ -16,6 +16,7 @@ from amussis.base.tooling import compute_tool_hash, current_tool_version
 from amussis.engine.contracts.state_types import (
     ScanDiff,
     ScanHistoryEntry,
+    ScanMetadataModel,
     StateModel,
 )
 
@@ -27,14 +28,31 @@ def _record_scan_metadata(
     lang: str | None,
     include_slow: bool,
     scan_path: str | None,
+    measure_only: bool = False,
 ) -> None:
     """Advance the scan ledger for a completed real scan.
 
     Review imports share the merge machinery but are not scans; they call
     ``merge_scan`` with ``record_scan=False``. Only this function may advance
     ``last_scan``/``scan_count`` and the tool/scan-path metadata beside them.
+
+    A measurement-only scan still counts as a scan: ``scan_count`` advances
+    (progression trim cadence, skip resurfacing age, wontfix decay and the
+    fresh-assessment preservation window all key off it, and the detector
+    cache invalidates on file fingerprints, never on this counter). What
+    must not advance is the *lifecycle* reading of the counter: the full
+    scan's timestamp stays in ``last_scan``, and the measurement's own
+    freshness is recorded under ``scan_metadata.last_measurement_scan``
+    instead, so consumers can tell mechanical truth was refreshed without
+    a lifecycle scan. The ``scan_gate_status`` predicate additionally
+    folds the count back by the number of measurement scans since the
+    cycle started (``scan_metadata.measure_only_scans_since_baseline``),
+    so a measurement can never read as the cycle's post-plan scan. The
+    next full scan clears the measurement markers: its ``last_scan`` then
+    covers both.
     """
-    state["last_scan"] = now
+    if not measure_only:
+        state["last_scan"] = now
     state["scan_count"] = state.get("scan_count", 0) + 1
     state["tool_hash"] = compute_tool_hash()
     state["tool_version"] = current_tool_version()
@@ -43,6 +61,22 @@ def _record_scan_metadata(
         state.setdefault("scan_completeness", {})[lang] = (
             "full" if include_slow else "fast"
         )
+    existing = state.get("scan_metadata")
+    raw_metadata = cast(dict[str, Any], existing) if isinstance(existing, dict) else {}
+    metadata: dict[str, Any] = raw_metadata
+    if metadata is not existing:
+        state["scan_metadata"] = cast(ScanMetadataModel, metadata)
+    if measure_only:
+        metadata["last_measurement_scan"] = now
+        prior = metadata.get("measure_only_scans_since_baseline")
+        metadata["measure_only_scans_since_baseline"] = (
+            int(prior) + 1
+            if isinstance(prior, int) and not isinstance(prior, bool)
+            else 1
+        )
+    else:
+        metadata.pop("last_measurement_scan", None)
+        metadata.pop("measure_only_scans_since_baseline", None)
 
 
 def _merge_scan_inputs(
@@ -198,6 +232,7 @@ def _append_scan_history(
     suppressed_pct: float,
     ignore_pattern_count: int,
     score_attribution: dict[str, Any] | None = None,
+    measure_only: bool = False,
 ) -> None:
     """Append one history row for a completed real scan.
 
@@ -218,6 +253,8 @@ def _append_scan_history(
     })
     if score_attribution is not None:
         entry["score_attribution"] = score_attribution
+    if measure_only:
+        entry["measure_only"] = True
     history.append(entry)
 
     if len(history) > 20:

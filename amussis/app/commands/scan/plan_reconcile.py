@@ -43,6 +43,7 @@ from amussis.engine.plan_ops import (
 from amussis.engine.plan_state import load_plan
 from amussis.state_ops import (
     append_progression_event,
+    build_measure_only_scan_event,
     build_plan_checkpoint_event,
     build_scan_complete_event,
     execution_log_ids_since,
@@ -74,8 +75,15 @@ def reconcile_plan_post_scan(
     scan holds the state lock, preserving the state -> plan order.
     """
     force_rescan = bool(getattr(runtime, "force_rescan", False))
+    measure_only = bool(getattr(runtime, "measure_only", False))
 
     def sync_cycle_meta(plan, state):
+        # The measurement lane skips both lifecycle ticks: seeding/clearing
+        # the plan-start baseline and marking the postflight scan complete
+        # are phase transitions, not measurement. Structural reconciliation
+        # (rekey/resurface/queue structure) still runs in the engine.
+        if measure_only:
+            return False, False
         changed = False
         if force_rescan:
             if _refresh_plan_start_baseline(plan, state):
@@ -95,6 +103,7 @@ def reconcile_plan_post_scan(
             force_rescan=force_rescan,
             persist_state=persist_state,
             sync_cycle_meta=sync_cycle_meta,
+            measure_only=measure_only,
         )
     except TimeoutError as exc:
         raise CommandError(
@@ -161,37 +170,60 @@ def reconcile_plan_post_scan(
             except Exception:
                 logger.warning("Failed to append plan_checkpoint progression event", exc_info=True)
 
-        try:
-            prev_last_scan = getattr(runtime, "prev_last_scan", None)
-            execution_summary = count_log_activity_since(plan, prev_last_scan)
-            resolved_ids, skipped_ids = execution_log_ids_since(plan, prev_last_scan)
-            append_progression_event(
-                build_scan_complete_event(
-                    runtime.state,
-                    getattr(runtime, "scan_diff", None) or {},
-                    lang=runtime.lang.name if getattr(runtime, "lang", None) else None,
-                    phase_before=outcome.phase_before,
-                    phase_after=outcome.phase_after,
-                    execution_summary=execution_summary,
-                    prev_dimension_scores=getattr(runtime, "prev_dim_scores", None),
-                    resolved_ids=resolved_ids or None,
-                    skipped_ids=skipped_ids or None,
+        if measure_only:
+            # A measurement is not a lifecycle scan: record it under its own
+            # event type so nothing downstream reads it as a phase-boundary
+            # full scan, and do not announce a planning entry.
+            try:
+                append_progression_event(
+                    build_measure_only_scan_event(
+                        runtime.state,
+                        getattr(runtime, "scan_diff", None) or {},
+                        lang=runtime.lang.name
+                        if getattr(runtime, "lang", None)
+                        else None,
+                        phase_before=outcome.phase_before,
+                        phase_after=outcome.phase_after,
+                        prev_dimension_scores=getattr(runtime, "prev_dim_scores", None),
+                    )
                 )
-            )
-        except Exception:
-            logger.warning("Failed to append scan_complete progression event", exc_info=True)
+            except Exception:
+                logger.warning(
+                    "Failed to append measure_only_scan_completed progression event",
+                    exc_info=True,
+                )
+        else:
+            try:
+                prev_last_scan = getattr(runtime, "prev_last_scan", None)
+                execution_summary = count_log_activity_since(plan, prev_last_scan)
+                resolved_ids, skipped_ids = execution_log_ids_since(plan, prev_last_scan)
+                append_progression_event(
+                    build_scan_complete_event(
+                        runtime.state,
+                        getattr(runtime, "scan_diff", None) or {},
+                        lang=runtime.lang.name if getattr(runtime, "lang", None) else None,
+                        phase_before=outcome.phase_before,
+                        phase_after=outcome.phase_after,
+                        execution_summary=execution_summary,
+                        prev_dimension_scores=getattr(runtime, "prev_dim_scores", None),
+                        resolved_ids=resolved_ids or None,
+                        skipped_ids=skipped_ids or None,
+                    )
+                )
+            except Exception:
+                logger.warning("Failed to append scan_complete progression event", exc_info=True)
 
-        try:
-            maybe_append_entered_planning(
-                runtime.state,
-                plan,
-                source_command="scan",
-                trigger_action="reconcile_plan",
-                issue_ids=None,
-                phase_before=outcome.phase_before,
-            )
-        except Exception:
-            logger.warning("Failed to append entered_planning_mode progression event", exc_info=True)
+            try:
+                maybe_append_entered_planning(
+                    runtime.state,
+                    plan,
+                    source_command="scan",
+                    trigger_action="reconcile_plan",
+                    issue_ids=None,
+                    phase_before=outcome.phase_before,
+                )
+            except Exception:
+                logger.warning("Failed to append entered_planning_mode progression event", exc_info=True)
 
 
 __all__ = [

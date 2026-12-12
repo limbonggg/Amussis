@@ -105,6 +105,7 @@
       "append_progression_event",
       "apply_issue_noise_budget",
       "build_command_attempt_event",
+      "build_measure_only_scan_event",
       "build_plan_checkpoint_event",
       "build_postflight_scan_event",
       "build_review_complete_event",

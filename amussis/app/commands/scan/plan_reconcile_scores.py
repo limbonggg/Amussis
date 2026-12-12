@@ -10,6 +10,7 @@ from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.engine.plan_ops import (
     append_log_entry,
+    lifecycle_scan_count,
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
     mark_postflight_scan_completed,
@@ -44,6 +45,9 @@ def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel
         clear_score_communicated_sentinel(plan)
     clear_create_plan_sentinel(plan)
     plan.pop("scan_gate_skipped", None)
+    # Seed the raw counter; ``scan_gate_status`` folds measurement scans
+    # back out on both sides, so a baseline recorded mid-measurement-run
+    # still compares correctly against a later full scan.
     plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
     return True
 
@@ -121,10 +125,7 @@ def _mark_postflight_scan_completed_if_ready(
         return False
     if build_deferred_disposition_item(plan) is not None:
         return False
-    return mark_postflight_scan_completed(
-        plan,
-        scan_count=state["scan_count"],
-    )
+    return mark_postflight_scan_completed(plan, scan_count=lifecycle_scan_count(state))
 
 
 def _sync_plan_start_scores_and_log(

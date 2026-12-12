@@ -8,7 +8,7 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 
 | Command | What it does |
 | --- | --- |
-| `scan` | Run all detectors, update state, show the score diff |
+| `scan` | Run all detectors, update state, show the score diff (`--measure-only` refreshes mechanical findings without lifecycle semantics) |
 | `status` | Full project dashboard: score, dimensions, progress, coaching |
 | `next` | Show the next execution item from the living plan |
 | `backlog` | Show broader backlog items not currently driving execution |
@@ -42,7 +42,15 @@ to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
 running from a monorepo root against one sub-project. Without it, a scan
 target outside the active root is refused with `AMUSSIS_ROOT=…` named as
 the remedy. Mid-queue rescans are refused (exit `3`) unless
-`amussis scan --force-rescan --attest "…"` is given.
+`amussis scan --force-rescan --attest "…"` is given. The measurement lane
+`amussis scan --measure-only` is the non-lifecycle alternative: it is
+exempt from the mid-queue gate, refreshes mechanical findings and runs
+structural plan reconciliation (rekey/resurface), but never consumes plan-start scores,
+advances the lifecycle phase, unblocks the scan gate, or expires
+provisional overrides. It conflicts with `--force-rescan` (exit `2`).
+Its completion is recorded as a distinct `measure_only_scan_completed`
+progression event, and `status` notes when the last measurement is
+newer than the last full scan.
 
 ## Output and exit codes
 

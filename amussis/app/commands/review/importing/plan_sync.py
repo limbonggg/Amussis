@@ -16,7 +16,7 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine.plan_ops import append_log_entry
+from amussis.engine.plan_ops import append_log_entry, lifecycle_scan_count
 from amussis.engine.plan_state import (
     has_living_plan,
     load_plan,
@@ -296,10 +296,7 @@ def _apply_import_plan_transitions(
         clear_score_communicated_sentinel(plan)
         clear_create_plan_sentinel(plan)
         if sync_inputs.covered_ids:
-            subjective_review_marked = mark_subjective_review_completed(
-                plan,
-                scan_count=int(state.get("scan_count", 0) or 0),
-            )
+            subjective_review_marked = mark_subjective_review_completed(plan, scan_count=lifecycle_scan_count(state))
 
     reconcile_result = ReconcileResult()
     if was_boundary_ready and (

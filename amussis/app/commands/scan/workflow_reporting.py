@@ -314,6 +314,7 @@ class ScanRuntime:
     expired_provisional_keys: list[str] = field(default_factory=list)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
     force_rescan: bool = False
+    measure_only: bool = False
     scan_diff: dict[str, object] | None = None
     prev_dim_scores: dict[str, object] | None = None
     prev_last_scan: str | None = None
@@ -506,10 +507,8 @@ def merge_scan_results(
 
         runtime.prev_last_scan = runtime.state["last_scan"]
 
-        runtime.expired_provisional_keys = _expire_provisional_overrides(
-            runtime.state,
-            now=utc_now(),
-        )
+        # Expiry is a lifecycle tick, skipped in the lane.
+        runtime.expired_provisional_keys = [] if runtime.measure_only else _expire_provisional_overrides(runtime.state, now=utc_now())
 
         diff = merge_scan(
             runtime.state,
@@ -531,6 +530,7 @@ def merge_scan_results(
                 include_slow=runtime.effective_include_slow,
                 ignore=runtime.settings.ignore,
                 subjective_integrity_target=target_score,
+                measure_only=runtime.measure_only,
                 project_root=str(get_project_root()),
                 zone_map=runtime.lang.zone_map if runtime.lang else None,
                 semantic_corrections=(

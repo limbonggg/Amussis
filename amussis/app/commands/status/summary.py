@@ -88,6 +88,25 @@ def _codebase_metric_total(metrics: dict, field: str) -> int | None:
     return total
 
 
+def _measurement_freshness_line(state: dict) -> str | None:
+    """One-line freshness note when a measurement scan is newer than the
+    last full scan: mechanical truth is fresh, the lifecycle scan is not."""
+    metadata = state.get("scan_metadata")
+    if not isinstance(metadata, dict):
+        return None
+    measured_at = metadata.get("last_measurement_scan")
+    if not isinstance(measured_at, str) or not measured_at:
+        return None
+    last_full = state.get("last_scan")
+    if isinstance(last_full, str) and measured_at <= last_full:
+        return None
+    return (
+        f"  * Mechanical findings measured {measured_at} "
+        f"(last full scan: {last_full or 'never'}); "
+        "lifecycle unchanged."
+    )
+
+
 def print_scan_metrics(state: dict) -> None:
     """Print aggregate codebase metrics from the last scan."""
     if not scan_metrics_available(state):
@@ -108,6 +127,10 @@ def print_scan_metrics(state: dict) -> None:
             )
         )
         return
+
+    freshness = _measurement_freshness_line(state)
+    if freshness:
+        print(colorize(freshness, "yellow"))
 
     metrics = coerce_mapping(state.get("codebase_metrics"))
     total_files = _codebase_metric_total(metrics, "total_files")

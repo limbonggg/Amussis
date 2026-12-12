@@ -208,6 +208,7 @@ class MergeScanOptions:
     unexecuted_detectors: frozenset[str] = frozenset()
     record_scan: bool = True
     import_merge: bool = False
+    measure_only: bool = False
 
 
 def merge_scan(
@@ -251,6 +252,7 @@ def merge_scan(
             lang=resolved_options.lang,
             include_slow=resolved_options.include_slow,
             scan_path=resolved_options.scan_path,
+            measure_only=resolved_options.measure_only,
         )
     _new_scope = resolved_options.scan_path
     _merge_scan_inputs(
@@ -405,6 +407,7 @@ def merge_scan(
             suppressed_pct=suppressed_pct,
             ignore_pattern_count=len(ignore_patterns),
             score_attribution=score_attribution,
+            measure_only=resolved_options.measure_only,
         )
 
     chronic_reopeners = [

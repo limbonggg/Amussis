@@ -64,6 +64,7 @@ from amussis.engine._state.progression import (
     progression_path,
     record_command_attempt,
 )
+from amussis.engine._state.progression_measure import build_measure_only_scan_event
 from amussis.engine._state.recovery import (
     has_saved_plan_without_scan,
     reconcile_saved_plan_skips,
@@ -84,6 +85,7 @@ __all__ = [
     "append_progression_event",
     "apply_issue_noise_budget",
     "build_command_attempt_event",
+    "build_measure_only_scan_event",
     "build_plan_checkpoint_event",
     "build_postflight_scan_event",
     "build_review_complete_event",

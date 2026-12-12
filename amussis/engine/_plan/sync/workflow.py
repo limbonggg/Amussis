@@ -32,6 +32,7 @@ from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.contracts.state_types import StateModel
 
+from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from .context import has_objective_backlog
 
 if TYPE_CHECKING:
@@ -269,10 +270,9 @@ def _subjective_review_current_for_cycle(
         return True
 
     postflight_scan_count = refresh_state.get("postflight_scan_completed_at_scan_count")
-    try:
-        current_scan_count = int(state.get("scan_count", 0) or 0)
-    except (TypeError, ValueError):
-        current_scan_count = 0
+    # Folded lifecycle count: a measurement increment must not make the
+    # postflight marker read as stale (see ``lifecycle_scan_count``).
+    current_scan_count = lifecycle_scan_count(state)
 
     if postflight_scan_count != current_scan_count:
         return True

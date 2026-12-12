@@ -211,6 +211,7 @@ def reconcile_plan_post_scan(
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel], tuple[bool, bool]],
+    measure_only: bool = False,
 ) -> PostScanOutcome | None:
     """Reconcile plan queue metadata and stale subjective review dimensions.
 
@@ -226,6 +227,17 @@ def reconcile_plan_post_scan(
     ``(changed, postflight_changed)``.
     """
     with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
+        if measure_only:
+            return _reconcile_plan_post_scan_locked(
+                plan_path=plan_path,
+                state=state,
+                state_path=state_path,
+                config=config,
+                force_rescan=force_rescan,
+                persist_state=persist_state,
+                sync_cycle_meta=sync_cycle_meta,
+                measure_only=True,
+            )
         return _reconcile_plan_post_scan_locked(
             plan_path=plan_path,
             state=state,
@@ -246,6 +258,7 @@ def _reconcile_plan_post_scan_locked(
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel], tuple[bool, bool]],
+    measure_only: bool = False,
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
@@ -306,7 +319,12 @@ def _reconcile_plan_post_scan_locked(
         if persist_state is not None:
             persist_state()
 
-    boundary_crossed = live_planned_queue_empty(plan) or force_rescan
+    # ``reconcile_plan`` is the boundary pipeline: it injects synthetic
+    # workflow items and rewrites the persisted lifecycle phase. A
+    # measurement scan must not run it — structural reconciliation above
+    # (rekey/resurface) keeps mechanical ids honest; subjective pruning
+    # waits for the next full scan.
+    boundary_crossed = (live_planned_queue_empty(plan) or force_rescan) and not measure_only
     result: ReconcileResult | None = None
     if boundary_crossed:
         result = reconcile_plan(

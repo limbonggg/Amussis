@@ -35,8 +35,7 @@ from amussis.engine._state.schema_scores import (
     json_default,
 )
 from amussis.engine.contracts.state_reads import (
-    _coerce_scan_source,
-    preserve_integrity_target,
+    _coerce_scan_source, carry_measurement_metadata, preserve_integrity_target,
     scan_inventory_available,
     scan_metadata,
     scan_metrics_available,
@@ -304,6 +303,7 @@ def _normalize_scan_metadata(state: StateModel | dict[str, Any]) -> None:
 
     source = _coerce_scan_source(state, metadata)
     normalized: ScanMetadataModel = {"source": source}
+    carry_measurement_metadata(normalized, metadata)  # measurement keys survive
     if source == "plan_reconstruction":
         normalized["plan_queue_available"] = bool(metadata.get("plan_queue_available"))
         work_item_count = metadata.get(

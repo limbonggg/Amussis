@@ -261,7 +261,7 @@ def build_subjective_items(
         current_under_target_ids,
         current_unscored_ids,
     )
-    from amussis.engine.plan_ops import subjective_review_completed_for_scan
+    from amussis.engine.plan_ops import lifecycle_scan_count, subjective_review_completed_for_scan
     from amussis.engine.state_api import is_assessment_request
 
     # A trusted import marks subjective review complete for the current
@@ -269,9 +269,7 @@ def build_subjective_items(
     # synthesized requests so a completed review is not reopened by
     # synthesis alone; persisted open requests in state stay
     # authoritative (a fresh scan re-mints them when work is owed again).
-    review_completed = plan is not None and subjective_review_completed_for_scan(
-        plan, scan_count=state.get("scan_count")
-    )
+    review_completed = plan is not None and subjective_review_completed_for_scan(plan, scan_count=lifecycle_scan_count(state))
 
     unscored_ids = current_unscored_ids(state)
     stale_ids = current_stale_ids(state)
