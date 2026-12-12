@@ -21,7 +21,24 @@ subjective quality, then works through a persistent, prioritized fix queue.
   files that churn often in git history and carry several open issues rank
   ahead of equally impactful cold files (bounded 1.5x boost on the internal
   impact estimate; scores are unchanged). The churn read degrades to a
-  neutral multiplier when git is unavailable.
+  neutral multiplier when git is unavailable. `amussis next` explains the
+  boost wherever it reorders output (item cards, compact and grouped
+  views, cluster samples, markdown and JSON).
+- Review evidence protects each dimension's own open findings: a file
+  carrying an open work item whose detector maps to the dimension is
+  promoted ahead of the per-dimension quota cut (rank order preserved,
+  the collector pool boundary untouched, truncation disclosure stays
+  truthful). Previously a dimension's flagged files could fall below the
+  cut when other rubric signals ranked higher.
+- The `contract_coherence` evidence ranker now leads with its own rubric
+  signals (error-contract hotspots, typed-dict promise violations,
+  API-surface ownership) instead of half-blending `abstraction_fitness`,
+  which on large corpora produced identical evidence for both dimensions
+  (measured Jaccard 1.000 before, 0.667 after on a Django-sized pool).
+- Cross-dimension duplicate detection now normalizes summaries (stopword
+  removal, naive stemming) and compares token-set Jaccard against a
+  sequence-similarity arm, improving paraphrase recall; the warn-only,
+  same-file, cross-dimension contract is unchanged.
 
 ### Fixed
 
