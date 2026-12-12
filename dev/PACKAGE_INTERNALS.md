@@ -82,7 +82,7 @@ layer instead.
 
 **Import direction**: an inner layer imports only from layers below or equal to
 its own; an edge to a strictly higher layer is an *upward* edge. Runtime upward
-edges are capped at 25 with a per-target breakdown that may only shrink. Inside
+edges are capped at 5 with a per-target breakdown that may only shrink. Inside
 a layer there is no direction rule — `_state`, `_plan` and `_scoring` are one
 deliberate cluster. Detectors needing language-specific behavior use
 `engine.hook_registry` (currently the test-coverage detector's
