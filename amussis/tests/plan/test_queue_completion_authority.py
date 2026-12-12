@@ -840,11 +840,8 @@ def test_corrupt_freeze_round_trips_through_disk(tmp_path) -> None:
     loaded = _load(path)
     state = _state_with({"review::a": "open"})
     state["last_scan"] = "2024-01-01"
-    try:
+    with pytest.raises(TriageScopeCorrupt):
         coverage_open_ids(loaded, state)  # type: ignore[arg-type]
-        raise AssertionError("expected TriageScopeCorrupt after load")
-    except TriageScopeCorrupt:
-        pass
 
 
 def test_absent_member_blocks_focus_completion() -> None:

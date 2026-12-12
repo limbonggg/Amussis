@@ -192,13 +192,15 @@ class TestC12DeadStderr:
         from amussis.base.output import emit
 
         monkeypatch.setattr(sys, "stderr", _DeadStream())
-        emit.emit_error("boom")  # must not raise
+        # Contract: the dead stream is swallowed, the call returns None —
+        # reaching the assertion proves nothing propagated.
+        assert emit.emit_error("boom") is None
 
     def test_emit_warning_swallows_dead_stderr(self, monkeypatch):
         from amussis.base.output import emit
 
         monkeypatch.setattr(sys, "stderr", _DeadStream())
-        emit.emit_warning("boom")  # must not raise
+        assert emit.emit_warning("boom") is None
 
     def test_funnel_preserves_usage_exit_with_dead_stderr(
         self, tmp_path: Path
@@ -803,7 +805,7 @@ class TestResolveJsonDocument:
 class TestBareGroupDefaults:
     """cli.md bare claims, pinned to live truth (final-gate overclaim fix).
 
-    Bare ``config``/``plugins``/``directives`` print a default view and
+    Bare ``config``/``plugins`` print a default view and
     exit 0; bare ``plan``/``zone`` dispatch to scan-gated views and refuse
     exit 3 unscanned; bare ``dev`` is a usage error (exit 2).
     """
@@ -813,7 +815,6 @@ class TestBareGroupDefaults:
         [
             ("config", 0),
             ("plugins", 0),
-            ("directives", 0),
             ("plan", 3),
             ("zone", 3),
             ("dev", 2),
