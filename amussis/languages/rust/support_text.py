@@ -91,9 +91,23 @@ def _strip_rust_comments_impl(text: str, *, preserve_lines: bool) -> str:
     return "".join(result)
 
 
+def _shared_stripped(content: str) -> str:
+    """Comment-stripped view shared via the content-identity cache."""
+    from amussis.languages.rust._source_cache import stripped_of
+
+    return stripped_of(content)
+
+
+def _shared_masked_views(content: str) -> tuple[str, str]:
+    """(stripped_preserve_lines, masked) shared via the content cache."""
+    from amussis.languages.rust._source_cache import masked_views_of
+
+    return masked_views_of(content)
+
+
 def normalize_rust_body(body: str) -> str:
     """Normalize a Rust function body for duplicate detection."""
-    stripped = strip_rust_comments(body)
+    stripped = _shared_stripped(body)
     lines = []
     for raw_line in stripped.splitlines():
         line = raw_line.strip()
@@ -107,7 +121,7 @@ def normalize_rust_body(body: str) -> str:
 
 def has_public_api_markers(content: str) -> bool:
     """Return True when a file exposes public API surface."""
-    return bool(_PUBLIC_ITEM_RE.search(strip_rust_comments(content)))
+    return bool(_PUBLIC_ITEM_RE.search(_shared_stripped(content)))
 
 
 def iter_mod_declarations(content: str) -> list[str]:
@@ -124,7 +138,7 @@ def iter_mod_targets(
     strip across the mod/use/include iterators in dep-graph building.
     """
     if stripped is None:
-        stripped = strip_rust_comments(content)
+        stripped = _shared_stripped(content)
     declarations: list[tuple[str, str | None]] = []
     attrs: list[str] = []
     for raw_line in stripped.splitlines():
@@ -163,7 +177,7 @@ def iter_use_specs(
 def iter_include_files(content: str, *, stripped: str | None = None) -> list[str]:
     """Return literal Rust source files textually owned through ``include!``."""
     if stripped is None:
-        stripped = strip_rust_comments(content)
+        stripped = _shared_stripped(content)
     return _INCLUDE_FILE_RE.findall(stripped)
 
 
@@ -187,10 +201,12 @@ def _iter_use_specs_with_pattern(
     ``stripped``/``masked`` let dep-graph building share one strip+mask
     across all three iterators instead of recomputing per iterator.
     """
-    if stripped is None:
-        stripped = strip_rust_comments(content, preserve_lines=True)
-    if masked is None:
-        masked = mask_rust_string_literals_preserve_lines(stripped)
+    if stripped is None or masked is None:
+        shared_stripped, shared_masked = _shared_masked_views(content)
+        if stripped is None:
+            stripped = shared_stripped
+        if masked is None:
+            masked = shared_masked
     specs: list[str] = []
     for match in pattern.finditer(masked):
         start, end = match.span(1)

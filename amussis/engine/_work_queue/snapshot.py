@@ -23,7 +23,6 @@ from amussis.engine._state.issue_semantics import counts_toward_objective_backlo
 from amussis.engine._state.schema import StateModel
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.snapshot_partitions import (
-    _assessment_item_queue_id,
     _build_item_partitions,
     _is_fresh_boundary,
     _option_value,
@@ -304,6 +303,7 @@ def build_queue_snapshot(
         fresh_boundary = fresh_boundary or any(
             item.get("id", "") in queued_ids for item in p.initial_review_items
         )
+        fresh_boundary = fresh_boundary or bool(p.initial_review_items)
 
     queued_work_ids = _queued_work_ids(effective_plan)
     queue_backed_items: list[WorkQueueItem] | None = None
@@ -311,24 +311,22 @@ def build_queue_snapshot(
     phase_postflight_assessment_items = p.postflight_assessment_items
     phase_postflight_review_items = p.postflight_review_items
     if queued_work_ids:
-        phase_initial_review_items = [
-            item for item in p.initial_review_items if item.get("id", "") in queued_work_ids
-        ]
-        phase_postflight_assessment_items = [
-            item
-            for item in p.postflight_assessment_items
-            if _assessment_item_queue_id(item) in queued_work_ids
-        ]
+        # Canonical assessment requests are owed work regardless of
+        # queue_order membership (dimensions left the queue); they are
+        # never gated by retired synthetic ids. Queue-backed lanes
+        # serve them alongside explicit queue items.
         phase_postflight_review_items = [
             item
             for item in p.postflight_review_items
             if str(item.get("id", "")) not in queued_work_ids
+            and not (
+                item.get("kind") == "issue"
+                and str(item.get("detector", "")) == "subjective_review"
+            )
         ]
         queue_backed_items = list(p.explicit_queue_items)
-        seen_backed_ids = {
-            str(item.get("id", "")) for item in queue_backed_items
-        }
-        for item in p.queued_synthetic_subjective_items:
+        seen_backed_ids = {str(item.get("id", "")) for item in queue_backed_items}
+        for item in (*p.initial_review_items, *p.postflight_assessment_items):
             item_id = str(item.get("id", ""))
             if item_id and item_id not in seen_backed_ids:
                 seen_backed_ids.add(item_id)

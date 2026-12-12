@@ -250,7 +250,8 @@ def test_phase_resolves_to_assessment_when_stale_injected_mid_cycle() -> None:
 
     result = reconcile_plan(plan, state, target_strict=95.0)
 
-    assert plan["queue_order"] == ["subjective::naming_quality", "unused::a"]
+    assert plan["queue_order"] == ["unused::a"]
+    assert "subjective::naming_quality" not in plan["queue_order"]
     assert result.subjective is not None
     assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert result.lifecycle_phase_changed is True
@@ -283,7 +284,6 @@ def _persisted_execute_board_with_stale_residue() -> tuple[dict, dict]:
         "historic-review": {
             "name": "historic-review",
             "issue_ids": [
-                "subjective::naming_quality",
                 "strategy::legacy-narrative",
                 "review::stale",
             ],
@@ -306,7 +306,6 @@ def test_persisted_execute_board_survives_stale_queue_residue() -> None:
     assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
     assert result.lifecycle_phase_changed is False
     assert result.queue_entries_pruned == [
-        "subjective::naming_quality",
         "strategy::legacy-narrative",
         "review::stale",
     ]
@@ -314,7 +313,6 @@ def test_persisted_execute_board_survives_stale_queue_residue() -> None:
     assert plan["queue_order"] == ["review::a"]
     assert plan["promoted_ids"] == []
     assert plan["clusters"]["historic-review"]["issue_ids"] == [
-        "subjective::naming_quality",
         "strategy::legacy-narrative",
         "review::stale",
     ]
@@ -395,16 +393,12 @@ def test_reconcile_plan_holds_workflow_until_current_scan_subjective_review_comp
 
     result = reconcile_plan(plan, state, target_strict=95.0)
 
-    assert "subjective::naming_quality" in plan["queue_order"]
+    assert "subjective::naming_quality" not in plan["queue_order"]
     assert WORKFLOW_COMMUNICATE_SCORE_ID not in plan["queue_order"]
     assert WORKFLOW_CREATE_PLAN_ID not in plan["queue_order"]
     assert result.workflow_injected_ids == []
 
-    plan["queue_order"] = [
-        issue_id
-        for issue_id in plan["queue_order"]
-        if issue_id != "subjective::naming_quality"
-    ]
+    state["subjective_assessments"]["naming_quality"]["needs_review_refresh"] = False
     plan["refresh_state"]["subjective_review_completed_at_scan_count"] = 19
 
     result = reconcile_plan(plan, state, target_strict=95.0)
@@ -430,7 +424,7 @@ def test_stale_subjective_phase_beats_queued_workflow() -> None:
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert WORKFLOW_COMMUNICATE_SCORE_ID in plan["queue_order"]
     assert [item["id"] for item in snapshot.execution_items] == [
-        "subjective::naming_quality",
+        "subjective_review::.::naming_quality",
     ]
 
 
@@ -446,7 +440,7 @@ def test_stale_subjective_phase_beats_queued_triage() -> None:
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert "triage::observe" in plan["queue_order"]
     assert [item["id"] for item in snapshot.execution_items] == [
-        "subjective::naming_quality",
+        "subjective_review::.::naming_quality",
     ]
 
 
@@ -853,7 +847,7 @@ def test_postflight_phase_stays_exclusive_when_new_execute_items_exist() -> None
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert [item["id"] for item in snapshot.execution_items] == [
         "unused::obj",
-        "subjective::naming_quality",
+        "subjective_review::.::naming_quality",
     ]
 
 
@@ -1138,10 +1132,11 @@ def test_promoted_execution_survives_unscored_review_resurfacing() -> None:
     snapshot = build_queue_snapshot(state, plan=plan)
 
     assert result.subjective is not None
-    assert result.subjective.resurfaced == [subjective_id]
+    assert result.subjective.resurfaced == []
+    assert subjective_id not in plan.get("skipped", {})
     assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
     assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
     assert [item["id"] for item in snapshot.execution_items] == [objective_id]
     backlog_ids = {item["id"] for item in snapshot.backlog_items}
-    assert subjective_id in backlog_ids
+    assert subjective_id not in backlog_ids
     assert assessment_id in backlog_ids

@@ -472,8 +472,8 @@ def sync_communicate_score_needed(
 
     if WORKFLOW_COMMUNICATE_SCORE_ID in order:
         return _EMPTY()
-    if defer_if_subjective_queued and any(
-        item.startswith("subjective::") for item in order
+    if defer_if_subjective_queued and policy is not None and (
+        policy.unscored_ids or policy.stale_ids
     ):
         return _EMPTY()
     if "previous_plan_start_scores" in plan:

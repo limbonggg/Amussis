@@ -30,15 +30,29 @@ def test_resolvable_membership_covers_every_purge_surface() -> None:
 
 
 def test_expand_glob_patterns_and_refuse_unmatched() -> None:
-    resolvable = {"subjective::a", "subjective::b", "workflow::run-scan"}
+    resolvable = {"workflow::run-scan", "triage::observe"}
 
     assert workflow_resolution.expand_synthetic_patterns(
-        ["subjective::*", "workflow::run-scan", "subjective::a"], resolvable
-    ) == ["subjective::a", "subjective::b", "workflow::run-scan"]
+        ["workflow::*", "workflow::run-scan", "triage::observe"], resolvable
+    ) == ["workflow::run-scan", "triage::observe"]
 
-    with pytest.raises(UsageError, match="subjective::missing"):
+    with pytest.raises(UsageError, match="workflow::missing"):
         workflow_resolution.expand_synthetic_patterns(
-            ["subjective::missing"], resolvable
+            ["workflow::missing"], resolvable
+        )
+
+
+def test_expand_refuses_retired_subjective_patterns_with_rereview_door() -> None:
+    resolvable = {"workflow::run-scan"}
+
+    with pytest.raises(UsageError, match="review --prepare"):
+        workflow_resolution.expand_synthetic_patterns(
+            ["subjective::*"], resolvable
+        )
+
+    with pytest.raises(UsageError, match="subjective::naming_quality"):
+        workflow_resolution.expand_synthetic_patterns(
+            ["subjective::naming_quality"], resolvable
         )
 
 

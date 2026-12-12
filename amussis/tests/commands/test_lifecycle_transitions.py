@@ -154,7 +154,7 @@ class TestPhase1OnlyInitialReviews:
 
         ids = _queue_ids(state, plan)
 
-        assert all(fid.startswith("subjective::") for fid in ids)
+        assert all(fid.startswith("subjective_review::") for fid in ids)
         assert len(ids) == len(DIM_KEYS)
         assert "obj-1" not in ids
         assert "obj-2" not in ids
@@ -174,7 +174,7 @@ class TestPhase1OnlyInitialReviews:
         ids = _queue_ids(state, plan)
 
         assert len(ids) == len(DIM_KEYS)
-        assert all(fid.startswith("subjective::") for fid in ids)
+        assert all(fid.startswith("subjective_review::") for fid in ids)
         assert "obj-1" not in ids
         assert "obj-2" not in ids
 
@@ -186,7 +186,7 @@ class TestCompleteReviewsUnlocksObjectives:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = _reconcile(state, empty_plan(), monkeypatch)
 
-        subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective::")]
+        subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective_review::")]
         _spoof_reviews_complete(state)
         purge_ids(plan, subj_ids)
 
@@ -207,7 +207,7 @@ class TestScanAfterReviewsInjectsWorkflow:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = _reconcile(state, empty_plan(), monkeypatch)
 
-        subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective::")]
+        subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective_review::")]
         _spoof_reviews_complete(state)
         purge_ids(plan, subj_ids)
 
@@ -239,12 +239,11 @@ class TestPhaseOrderInvariant:
         plan["queue_order"] = [
             WORKFLOW_COMMUNICATE_SCORE_ID,
             "triage::observe",
-            "subjective::naming_quality",
         ]
         plan["refresh_state"] = {"postflight_scan_completed_at_scan_count": 1}
 
         ids = _queue_ids(state, plan)
-        assert ids == ["subjective::naming_quality"]
+        assert ids == ["subjective_review::.::naming_quality"]
 
         ids = _queue_ids(state, plan)
         state["subjective_assessments"]["naming_quality"]["needs_review_refresh"] = False
@@ -266,7 +265,7 @@ class TestTriageInjectedOnScan:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = _reconcile(state, empty_plan(), monkeypatch)
 
-        subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective::")]
+        subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective_review::")]
         _spoof_reviews_complete(state)
         purge_ids(plan, subj_ids)
 
@@ -308,7 +307,7 @@ class TestFullLifecycleGoldenPath:
 
         plan = _reconcile(state, plan, monkeypatch)
         ids = _queue_ids(state, plan)
-        assert all(fid.startswith("subjective::") for fid in ids), f"Scan 1: {ids}"
+        assert all(fid.startswith("subjective_review::") for fid in ids), f"Scan 1: {ids}"
         assert len(ids) == len(DIM_KEYS)
 
         _spoof_reviews_complete(state)

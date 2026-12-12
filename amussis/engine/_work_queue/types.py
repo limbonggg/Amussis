@@ -59,6 +59,7 @@ class QueueItemCommon(QueueItemBase, total=False):
 
     is_review: bool
     is_subjective: bool
+    initial_review: bool
     review_weight: float | None
     subjective_score: float | None
     estimated_impact: float

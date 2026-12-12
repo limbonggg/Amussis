@@ -6,7 +6,11 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
-from amussis.languages.rust._source_cache import read_rust_stripped_lines, read_rust_text
+from amussis.languages.rust._source_cache import (
+    read_rust_stripped_lines,
+    read_rust_text,
+    stripped_of,
+)
 from amussis.languages.rust.support import describe_rust_file, find_rust_files, strip_rust_comments
 
 from ._shared import (
@@ -46,7 +50,7 @@ def detect_async_locking(path: Path) -> tuple[list[dict], int]:
 
         file_uses_std_sync_locks = _uses_std_sync_locks(content)
         for block in _iter_async_functions(content):
-            body = strip_rust_comments(block.body)
+            body = stripped_of(block.body)
             if _holds_lock_guard_across_await(body, _STD_GUARD_ACQUIRE_RE):
                 entries.append(
                     _entry(
@@ -111,7 +115,7 @@ def detect_drop_safety(path: Path) -> tuple[list[dict], int]:
             continue
 
         for type_name, line, body in _iter_drop_methods(content):
-            stripped = strip_rust_comments(body)
+            stripped = stripped_of(body)
             if _DROP_PANIC_RE.search(stripped):
                 entries.append(
                     _entry(
@@ -288,8 +292,7 @@ _UNSAFE_API_PATTERNS: tuple[tuple[str, re.Pattern[str], str, int, str], ...] = (
 
 
 def _uses_std_sync_locks(content: str) -> bool:
-    stripped = strip_rust_comments(content)
-    return bool(_STD_SYNC_LOCK_IMPORT_RE.search(stripped))
+    return bool(_STD_SYNC_LOCK_IMPORT_RE.search(stripped_of(content)))
 
 
 def _has_fallible_drop_unwrap(body: str) -> bool:

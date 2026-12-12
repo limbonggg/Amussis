@@ -6,15 +6,13 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
-from amussis.languages.rust._source_cache import masked_views_of, read_rust_stripped_lines, read_rust_text
+from amussis.languages.rust._source_cache import masked_views_of, read_rust_stripped_lines, read_rust_text, stripped_of
 from amussis.languages.rust.support import (
     describe_rust_file,
     find_rust_files,
     has_public_api_markers,
     is_publishable_package,
-    mask_rust_string_literals_preserve_lines,
     package_has_version,
-    strip_rust_comments,
 )
 
 from ._shared import (
@@ -419,7 +417,7 @@ def _looks_like_plain_getter(block: PublicFnBlock) -> bool:
 
 
 def _has_public_panic_path(body: str) -> bool:
-    stripped = strip_rust_comments(body)
+    stripped = stripped_of(body)
     if re.search(r"\b(?:panic|todo|unimplemented)!\s*\(", stripped):
         return True
     # Lock poisoning unwraps are the named shape this rule historically

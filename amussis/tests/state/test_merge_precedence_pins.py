@@ -192,22 +192,57 @@ def test_declared_detectors_including_detector_preserves_carryover():
     assert issue.get("resolution_kind") == "scan_absent"
 
 
-def test_label_fallback_crash_path_remains_open_pending_scan_plumbing():
-    """Characterization (not yet fixed in-ownership): a phase
-    that crashes without ``detector_ids`` metadata records reduced coverage
-    under its *label*, so ``unconfirmed_detectors`` never names the real id
-    and carryover can still confirm it. Merge has no label->id map; the fix
-    is scan-side (declare detector ids / plumb ``declared_detectors``).
-    This pin asserts the current honest boundary: with a declared phase set
-    supplied the same crash cannot confirm, without one merge must not
-    invent a label heuristic. See the w6 report follow-up.
+def test_crashed_declared_detector_does_not_carry_over():
+    """A declared-but-crashed detector stays open: declaring a phase's
+    ids does not prove a crashed run executed. The scan workflow
+    supplies crashed ids as ``unexecuted_detectors`` by real id, so
+    carryover excludes them even though the declared set includes them.
     """
-    from amussis.languages._framework.base.shared_phases_helpers import (
-        _phase_detector_ids,
-    )
-    from types import SimpleNamespace
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
 
-    assert _phase_detector_ids(SimpleNamespace(label="Rust build")) == ()
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            declared_detectors=frozenset({"clippy_warning", "cargo_error"}),
+            unexecuted_detectors=frozenset({"cargo_error"}),
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
+
+
+def test_label_keyed_unconfirmed_does_not_confirm_carryover():
+    """The label-fallback arm is closed scan-side: a phase that crashed
+    without declaring ids records reduced coverage under its label, so
+    ``unconfirmed_detectors`` names the label, never the real id. With
+    the declared set supplied (which omits the undeclared detector),
+    carryover intersects out — merge never maps label to id.
+    """
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            unconfirmed_detectors=frozenset({"Rust build"}),
+            declared_detectors=frozenset({"clippy_warning"}),
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
 
 
 # --- M3: --force-resolve help names the confirmed-only semantics ---

@@ -63,6 +63,76 @@ _META_CONTAINER_SHAPES: dict[str, type] = {
 _LEGACY_DICT_CONTAINERS = ("epics", "epic_synthesis_meta")
 
 
+# Retired ``subjective::<dimension>`` queue mirrors: dimensions are
+# status/score health now, so a legacy plan's rows are dropped at load
+# (data-compat at the input boundary). Canonical
+# ``subjective_review::.::<dimension>`` requests are state, not queue
+# rows, and are untouched.
+_RETIRED_SUBJECTIVE_PREFIX = "subjective::"
+
+
+def _drop_retired_subjective_ids(
+    plan: dict[str, Any], report: RepairReport | None
+) -> None:
+    """Remove retired subjective dimension mirrors from queue surfaces.
+
+    ``queue_order``/``promoted_ids`` entries, ``skipped`` keys, and
+    cluster memberships holding ``subjective::*`` ids are dropped and
+    recorded; the dimension itself survives in state as a canonical
+    ``subjective_review::`` assessment request.
+    """
+    order = plan.get("queue_order")
+    if isinstance(order, list):
+        kept = [
+            item
+            for item in order
+            if not (isinstance(item, str) and item.startswith(_RETIRED_SUBJECTIVE_PREFIX))
+        ]
+        dropped = len(order) - len(kept)
+        if dropped:
+            plan["queue_order"] = kept
+            _record_dropped(
+                report,
+                "queue_order",
+                f"{dropped} retired subjective dimension entr{'y' if dropped == 1 else 'ies'}",
+            )
+    promoted = plan.get("promoted_ids")
+    if isinstance(promoted, list):
+        kept = [
+            item
+            for item in promoted
+            if not (isinstance(item, str) and item.startswith(_RETIRED_SUBJECTIVE_PREFIX))
+        ]
+        if len(kept) != len(promoted):
+            plan["promoted_ids"] = kept
+    skipped = plan.get("skipped")
+    if isinstance(skipped, dict):
+        stale_keys = [
+            key
+            for key in skipped
+            if isinstance(key, str) and key.startswith(_RETIRED_SUBJECTIVE_PREFIX)
+        ]
+        for key in stale_keys:
+            skipped.pop(key, None)
+    clusters = plan.get("clusters")
+    if isinstance(clusters, dict):
+        for cluster in clusters.values():
+            if not isinstance(cluster, dict):
+                continue
+            issue_ids = cluster.get("issue_ids")
+            if not isinstance(issue_ids, list):
+                continue
+            cluster["issue_ids"] = [
+                issue_id
+                for issue_id in issue_ids
+                if not (
+                    isinstance(issue_id, str)
+                    and issue_id.startswith(_RETIRED_SUBJECTIVE_PREFIX)
+                )
+            ]
+
+
+
 def _ensure_container(
     plan: dict[str, Any],
     key: str,
@@ -365,6 +435,7 @@ def ensure_container_types(
     _drop_non_string_meta_ids(plan, repairs)
     _drop_non_object_entries(plan, repairs)
     _drop_non_object_overrides(plan, repairs)
+    _drop_retired_subjective_ids(plan, repairs)
     return repairs
 
 

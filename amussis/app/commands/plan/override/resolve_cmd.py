@@ -30,7 +30,10 @@ from amussis.engine.plan_state import STRATEGY_PREFIX
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 
-from amussis.engine.plan_ops import split_synthetic_patterns
+from amussis.engine.plan_ops import (
+    _refuse_retired_subjective_ids,
+    split_synthetic_patterns,
+)
 
 from .resolve_helpers import (
     check_cluster_guard,
@@ -142,6 +145,7 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     if any(pattern.startswith(STRATEGY_PREFIX) for pattern in patterns):
         strategy_state = command_runtime(args).state
     synthetic_ids, real_patterns = split_synthetic_patterns(patterns, state=strategy_state)
+    _refuse_retired_subjective_ids(real_patterns)
 
     if real_patterns or not synthetic_ids:
         if not validate_note_length(note):

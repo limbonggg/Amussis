@@ -208,48 +208,14 @@ def sync_subjective_clusters(
     target_strict: float,
     policy: SubjectiveVisibility | None = None,
 ) -> int:
-    """Sync unscored, stale, and under-target subjective dimension clusters.
+    """Sync no subjective clusters: dimension rows left the queue.
 
-    Creates/updates cluster groupings from IDs currently in the queue.
-    Does NOT inject or evict IDs — that is sync_stale's responsibility.
+    Subjective dimensions are status/score health, not cluster work.
+    Existing auto/initial-review, auto/stale-review, and
+    auto/under-target-review clusters are pruned by the issue-cluster
+    sync when their members no longer resolve.
     """
-    changes = 0
-    skipped_subjective_ids = _skipped_subjective_ids(plan)
-    order = coerce_sequence(plan["queue_order"])
-
-    stale_state_ids, under_target_ids, unscored_state_ids = _subjective_state_sets(
-        state, policy=policy, target_strict=target_strict
-    )
-    unscored_queue_ids, stale_queue_ids, under_target_queue_ids = _queue_subjective_members(
-        order,
-        stale_state_ids=stale_state_ids,
-        under_target_ids=under_target_ids,
-        unscored_state_ids=unscored_state_ids,
-    )
-
-    has_objective_items = _has_objective_backlog(issues, policy)
-    for spec in _subjective_cluster_specs(
-        unscored_queue_ids=unscored_queue_ids,
-        stale_queue_ids=stale_queue_ids,
-        under_target_queue_ids=under_target_queue_ids,
-        skipped_subjective_ids=skipped_subjective_ids,
-        has_objective_items=has_objective_items,
-    ):
-        changes += _sync_subjective_cluster(
-            plan=plan,
-            clusters=clusters,
-            existing_by_key=existing_by_key,
-            active_auto_keys=active_auto_keys,
-            cluster_key=spec.cluster_key,
-            cluster_name=spec.cluster_name,
-            member_ids=spec.member_ids,
-            description=spec.description,
-            action=spec.action,
-            now=now,
-            optional=spec.optional,
-        )
-
-    return changes
+    return 0
 
 
 __all__ = ["prune_stale_clusters", "sync_issue_clusters", "sync_subjective_clusters"]

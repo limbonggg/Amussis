@@ -4,10 +4,67 @@ from __future__ import annotations
 
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
-from amussis.tests.plan.test_stale_dimensions import (
-    _state_with_stale_dimensions,
-    _state_with_unscored_dimensions,
-)
+def _state_with_unscored_dimensions(*dim_keys: str) -> dict:
+    dim_scores: dict = {}
+    assessments: dict = {}
+    for dim_key in dim_keys:
+        dim_scores[dim_key] = {
+            "score": 0,
+            "strict": 0,
+            "checks": 1,
+            "failing": 0,
+            "detectors": {
+                "subjective_assessment": {
+                    "dimension_key": dim_key,
+                    "placeholder": True,
+                }
+            },
+        }
+        assessments[dim_key] = {
+            "score": 0.0,
+            "source": "scan_reset_subjective",
+            "placeholder": True,
+        }
+    work_items: dict[str, dict] = {}
+    return {
+        "work_items": work_items,
+        "issues": work_items,
+        "scan_count": 1,
+        "dimension_scores": dim_scores,
+        "subjective_assessments": assessments,
+    }
+
+
+def _state_with_stale_dimensions(*dim_keys: str, score: float = 50.0) -> dict:
+    dim_scores: dict = {}
+    assessments: dict = {}
+    for dim_key in dim_keys:
+        dim_scores[dim_key] = {
+            "score": score,
+            "strict": score,
+            "checks": 1,
+            "failing": 0,
+            "detectors": {
+                "subjective_assessment": {
+                    "dimension_key": dim_key,
+                    "placeholder": False,
+                }
+            },
+        }
+        assessments[dim_key] = {
+            "score": score,
+            "needs_review_refresh": True,
+            "refresh_reason": "mechanical_issues_changed",
+            "stale_since": "2025-01-01T00:00:00+00:00",
+        }
+    work_items: dict[str, dict] = {}
+    return {
+        "work_items": work_items,
+        "issues": work_items,
+        "scan_count": 5,
+        "dimension_scores": dim_scores,
+        "subjective_assessments": assessments,
+    }
 
 
 def test_backlog_has_unique_ids_across_mixed_work_item_kinds() -> None:

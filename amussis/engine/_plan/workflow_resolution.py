@@ -14,6 +14,7 @@ from amussis.base.exception_sets import UsageError
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.constants import (
     STRATEGY_PREFIX,
+    SUBJECTIVE_PREFIX,
     TRIAGE_IDS,
     TRIAGE_PREFIX,
     TRIAGE_STAGE_IDS,
@@ -38,6 +39,18 @@ from amussis.engine._plan.state_surface import work_items_of
 WORKFLOW_GATE_IDS = frozenset({WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_CREATE_PLAN_ID})
 
 
+def _is_retired_subjective_id(issue_id: str) -> bool:
+    """True for synthetic subjective dimension mirrors retired from the queue.
+
+    ``subjective::<dimension>`` rows mirrored review-import state; they are
+    no longer queue work. Dimension health surfaces through status/score,
+    and completing a dimension happens by re-review import, never by
+    purging a queue row. Canonical ``subjective_review::.::<dimension>``
+    assessment requests in state are unaffected.
+    """
+    return issue_id.startswith(SUBJECTIVE_PREFIX)
+
+
 def resolvable_synthetic_ids(plan: PlanModel) -> set[str]:
     """Return the synthetic ids the plan still treats as live work.
 
@@ -47,6 +60,7 @@ def resolvable_synthetic_ids(plan: PlanModel) -> set[str]:
     ``epic_triage_meta`` (``blocked_triage_stages`` unions the same set). A
     synthetic-prefixed id outside this set is not plan-known, so printing
     ``Resolved:`` for it would report success for work that never existed.
+    Retired ``subjective::*`` dimension mirrors are never resolvable here.
     """
     resolvable = set(coerce_sequence(plan.get("queue_order")))
     resolvable.update(coerce_mapping(plan.get("skipped")))
@@ -59,7 +73,43 @@ def resolvable_synthetic_ids(plan: PlanModel) -> set[str]:
             coerce_mapping(plan.get("epic_triage_meta"))
         )
     )
-    return resolvable
+    return {issue_id for issue_id in resolvable if not _is_retired_subjective_id(issue_id)}
+
+
+def _refuse_retired_subjective_ids(synthetic_ids: list[str]) -> None:
+    """Refuse retired ``subjective::*`` targets with the re-review door.
+
+    A subjective dimension completes by re-review import, not by resolving
+    a queue row. Resolving one must never print success (the row carried no
+    state change), so every literal and glob form refuses here, naming the
+    command that actually completes the dimension.
+    """
+    retired = [
+        synthetic_id
+        for synthetic_id in synthetic_ids
+        if synthetic_id.startswith(SUBJECTIVE_PREFIX)
+    ]
+    if not retired:
+        return
+    names = ", ".join(retired)
+    dimension_hint = ""
+    literal = next(
+        (item for item in retired if not any(meta in item for meta in "*?[")),
+        None,
+    )
+    if literal is not None:
+        dimension = literal.removeprefix(SUBJECTIVE_PREFIX).strip()
+        if dimension:
+            dimension_hint = f"amussis review --prepare --dimensions {dimension}\n"
+    raise UsageError(
+        f"Cannot resolve subjective dimension item(s): {names}. "
+        "Subjective dimensions are not queue work to resolve — complete the "
+        "dimension by re-review import:\n"
+        f"{dimension_hint}"
+        "  amussis review --prepare --dimensions <dimension>\n"
+        "  amussis review --import <packet.json>\n"
+        "Dimension health is visible in `amussis status` / score output."
+    )
 
 
 def expand_synthetic_patterns(
@@ -67,16 +117,16 @@ def expand_synthetic_patterns(
 ) -> list[str]:
     """Expand glob synthetic patterns against the plan's resolvable ids.
 
-    ``plan resolve`` advertises glob matching, and ``plan skip`` resolves the
-    same ``subjective::*`` shape through ``resolve_ids_from_patterns``; the
-    synthetic path must not treat the pattern as a literal id and refuse it
-    as unknown. A pattern carrying glob metacharacters (``*``, ``?``, ``[``)
-    expands via :mod:`fnmatch` against ``resolvable``; a pattern that matches
-    nothing is bad input, named in the refusal. A literal id keeps the exact
+    ``plan resolve`` advertises glob matching; the synthetic path must not
+    treat the pattern as a literal id and refuse it as unknown. A pattern
+    carrying glob metacharacters (``*``, ``?``, ``[``) expands via
+    :mod:`fnmatch` against ``resolvable``; a pattern that matches nothing
+    is bad input, named in the refusal. A literal id keeps the exact
     membership check. Expanded ids replace their pattern, deduplicated with
     first-seen order preserved, and are what downstream gate/purge/log calls
-    consume.
+    consume. Retired ``subjective::*`` targets refuse before expansion.
     """
+    _refuse_retired_subjective_ids(synthetic_ids)
     expanded: list[str] = []
     seen: set[str] = set()
     unmatched: list[str] = []
@@ -213,7 +263,13 @@ def blocked_triage_stages(plan: PlanModel) -> dict[str, list[str]]:
 def split_synthetic_patterns(
     patterns: list[str], *, state: dict | None = None
 ) -> tuple[list[str], list[str]]:
-    """Keep persisted strategy work on the ordinary attested resolution path."""
+    """Keep persisted strategy work on the ordinary attested resolution path.
+
+    Retired ``subjective::*`` dimension mirrors never enter synthetic
+    workflow resolution: they stay on the remaining side so the caller
+    refuses them with the re-review teaching error instead of purging a
+    queue row and printing a success line.
+    """
     work_items = (
         (work_items_of(state) or coerce_mapping(state.get("issues"))) if state else {}
     )
@@ -230,7 +286,9 @@ def split_synthetic_patterns(
     synthetic = [
         pattern
         for pattern in patterns
-        if is_synthetic_id(pattern) and pattern not in persisted_strategy
+        if is_synthetic_id(pattern)
+        and pattern not in persisted_strategy
+        and not _is_retired_subjective_id(pattern)
     ]
     remaining = [pattern for pattern in patterns if pattern not in synthetic]
     return synthetic, remaining
@@ -238,6 +296,7 @@ def split_synthetic_patterns(
 
 __all__ = [
     "WORKFLOW_GATE_IDS",
+    "_refuse_retired_subjective_ids",
     "blocked_triage_stages",
     "ensure_triage_queue",
     "expand_synthetic_patterns",

@@ -284,12 +284,29 @@ class TestPlanItemSections:
         state = {
             "issues": issues,
             "dimension_scores": {
-                "Naming quality": {"score": 84.0, "strict": 84.0, "failing": 2, "stale": True}
+                "Naming quality": {
+                    "score": 84.0,
+                    "strict": 84.0,
+                    "failing": 2,
+                    "detectors": {
+                        "subjective_assessment": {"dimension_key": "naming_quality"}
+                    },
+                }
             },
+            "subjective_assessments": {
+                "naming_quality": {
+                    "score": 84.0,
+                    "needs_review_refresh": True,
+                    "refresh_reason": "mechanical_issues_changed",
+                    "stale_since": "2026-01-02T00:00:00+00:00",
+                }
+            },
+            "scan_count": 3,
+            "scan_history": [{"timestamp": "2026-01-01T00:00:00+00:00"}],
         }
         lines = _plan_item_sections(issues, state=state)
         joined = "\n".join(lines)
-        assert "subjective::naming_quality" in joined
+        assert "subjective_review::.::naming_quality" in joined
 
 
 class TestGeneratePlanMd:
