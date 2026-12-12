@@ -15,19 +15,26 @@ import logging
 def log_best_effort_failure(
     logger: logging.Logger, action: str, exc: Exception
 ) -> None:
-    """Record non-fatal fallback failures in a consistent debug format.
+    """Record a fallback failure at debug level by action and type only.
 
-    ``exc_info=exc`` keeps the exception type and traceback in the debug
-    record; ``str(exc)`` alone loses both. Passing the exception explicitly
-    (rather than ``exc_info=True``) also covers callers that hand over an
-    exception no longer being handled.
+    Neither the exception message nor its traceback is attached: Amussis
+    scans untrusted repositories, and load/parse paths can embed scanned
+    content (file bytes, paths, or credentials from connection strings) in
+    exception text, which ``exc_info`` formatting would reproduce verbatim
+    whenever debug logging is on. The record therefore carries only the
+    failing action and the exception type name -- enough to locate the
+    failure without reproducing scanned content in CI logs. Callers that
+    need the exception object keep it themselves; this helper only reports.
     """
-    logger.debug(
-        "Best-effort fallback failed while trying to %s: %s",
-        action,
-        exc,
-        exc_info=exc,
-    )
+    try:
+        logger.debug(
+            "Best-effort fallback failed while trying to %s (%s)",
+            action,
+            type(exc).__name__,
+        )
+    except Exception:
+        with contextlib.suppress(Exception):
+            logger.debug("Best-effort fallback failed")
 
 
 def log_best_effort(logger: logging.Logger, level: int, message: str) -> None:

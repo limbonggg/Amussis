@@ -219,5 +219,6 @@ def test_load_state_repairs_corrupt_coverage_and_warns(tmp_path, capsys):
 
     assert loaded["dimension_coverage"] == {}
     stderr = capsys.readouterr().err
-    assert "dimension_coverage.naming_quality" in stderr
+    assert "1 replaced" in stderr
+    assert "dimension_coverage.naming_quality" not in stderr
     assert list(tmp_path.glob("state.json.corrupted*"))

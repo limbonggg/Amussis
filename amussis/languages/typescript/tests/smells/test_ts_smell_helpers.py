@@ -45,7 +45,7 @@ class TestStripTsComments:
 
     def test_preserves_string_with_slashes(self):
         result = _strip_ts_comments('const url = "http://example.com";')
-        assert "http://example.com" in result
+        assert result == 'const url = "http://example.com";'
 
     def test_preserves_single_quoted_string(self):
         result = _strip_ts_comments("const s = '// not a comment';")

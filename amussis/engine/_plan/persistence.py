@@ -59,7 +59,7 @@ from amussis.engine._state.schema import (
 logger = logging.getLogger(__name__)
 
 _QUARANTINE_MESSAGES = QuarantineMessages(
-    failure="Could not preserve a copy of corrupt plan {path}: {exc}",
+    failure="Could not preserve a copy of corrupt plan {path}: {error_kind}",
     preserved="Preserved corrupt plan at {target}",
 )
 
@@ -321,12 +321,13 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
                 backup_payload = _read_plan_payload(backup)
                 plan = _load_validated_plan(backup, backup_payload)
                 _stderr_best_effort(
-                    f"  Warning: Plan file load degraded ({exc}); recovered from backup."
+                    f"  Warning: Plan file load degraded ({type(exc).__name__});"
+                    " recovered from backup."
                 )
                 _log_best_effort(
                     logging.WARNING,
-                    f"Plan file load degraded for {plan_path} ({exc});"
-                    f" recovered from backup {backup}.",
+                    f"Plan file load degraded for {plan_path}"
+                    f" ({type(exc).__name__}); recovered from backup {backup}.",
                 )
                 return PlanLoadStatus(
                     plan=plan,
@@ -338,7 +339,7 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
                 _log_best_effort(
                     logging.WARNING,
                     f"Plan file and backup both failed for {plan_path}:"
-                    f" {exc} / {backup_exc}",
+                    f" {type(exc).__name__} / {type(backup_exc).__name__}",
                 )
 
         salvage_payload: dict[str, Any] | None
@@ -368,11 +369,13 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
                 f' "{PROTECTED_REVIEW_ISSUE_IDS_KEY}" in plan.json.'
             )
         _stderr_best_effort(
-            f"  Warning: Plan file load degraded ({exc}); starting fresh.{note}"
+            f"  Warning: Plan file load degraded ({type(exc).__name__});"
+            f" starting fresh.{note}"
         )
         _log_best_effort(
             logging.WARNING,
-            f"Plan file load degraded for {plan_path} ({exc}); starting fresh.{note}",
+            f"Plan file load degraded for {plan_path}"
+            f" ({type(exc).__name__}); starting fresh.{note}",
         )
         if salvaged:
             _log_best_effort(

@@ -53,7 +53,8 @@ def test_a_corrupt_legacy_container_is_replaced_and_reported(corrupt) -> None:
         == discarded_shape(corrupt)
     )
     assert report.changed()
-    assert "epic_synthesis_meta[dismissed_ids]" in report.summary()
+    assert "1 replaced" in report.summary()
+    assert "epic_synthesis_meta" not in report.summary()
 
 
 @pytest.mark.parametrize("key", LEGACY_META_ID_LIST_KEYS)
@@ -102,7 +103,8 @@ def test_a_corrupt_legacy_container_loads_and_the_repair_is_visible(
 
     stderr = capsys.readouterr().err
     assert "repaired" in stderr.lower()
-    assert "dismissed_ids" in stderr
+    assert "1 replaced" in stderr
+    assert "dismissed_ids" not in stderr
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1
     assert plan["epic_triage_meta"]["dismissed_ids"] == []
 
@@ -185,7 +187,8 @@ def test_a_non_dict_top_level_legacy_meta_is_replaced_and_reported(corrupt) -> N
 
     assert plan["epic_synthesis_meta"] == {}
     assert report.replaced["epic_synthesis_meta"] == discarded_shape(corrupt)
-    assert "epic_synthesis_meta" in report.summary()
+    assert "1 replaced" in report.summary()
+    assert "epic_synthesis_meta" not in report.summary()
 
 
 def test_a_non_dict_top_level_legacy_meta_loads_with_a_warning(
@@ -199,7 +202,8 @@ def test_a_non_dict_top_level_legacy_meta_loads_with_a_warning(
 
     stderr = capsys.readouterr().err
     assert "repaired" in stderr.lower()
-    assert "epic_synthesis_meta" in stderr
+    assert "1 replaced" in stderr
+    assert "epic_synthesis_meta" not in stderr
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1
     assert "epic_synthesis_meta" not in plan
     assert "epic_triage_meta_corrupt" not in plan
@@ -335,6 +339,7 @@ def test_a_renamed_legacy_key_repair_is_recorded_not_silent(
 
     stderr = capsys.readouterr().err
     assert "repaired" in stderr.lower()
-    assert "uncommitted_issues" in stderr
+    assert "1 replaced" in stderr
+    assert "uncommitted_issues" not in stderr
     assert plan["uncommitted_issues"] == []
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1

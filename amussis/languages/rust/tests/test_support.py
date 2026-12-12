@@ -39,7 +39,7 @@ fn render() {
 
     assert "crate docs" not in stripped
     assert "real comment" not in stripped
-    assert "https://example.com" in stripped
+    assert '    let url = "https://example.com";' in stripped.splitlines()
     assert '"// not a comment"' in stripped
 
 
