@@ -11,6 +11,7 @@ import subprocess
 import pytest
 
 from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.exec_resolution import shim_command_line
 from amussis.base.runtime_state import runtime_scope
 from amussis.languages import get_lang
 from amussis.languages._framework.generic_parts.parsers import (
@@ -368,6 +369,38 @@ def test_format_source_routes_both_passes_through_the_injected_runner(tmp_path, 
     assert options["input"] == "raw\n"
     assert "--reporter=json" in calls[1][0]
     assert calls[1][1]["input"] == "formatted\n"
+
+
+def test_format_source_wraps_ktlint_bat_at_runner_seam(tmp_path, monkeypatch):
+    """ktlint.bat reaches the injected runner as one raw cmd.exe string.
+
+    Fail-pre: both ktlint passes spawned the resolved shim bare — the
+    Windows distribution ships ktlint.bat, a real WinError 193 arm.
+    The consumer seam is pinned via the base ``shim_command_line``
+    swap (never patch ``os.name`` — see base exec-resolution tests).
+    """
+    from amussis.languages.kotlin import fixers
+
+    filepath = tmp_path / "Sample.kt"
+    calls = []
+
+    def run(argv, **options):
+        calls.append(argv)
+        if isinstance(argv, str) and "--format" in argv:
+            return subprocess.CompletedProcess(argv, 0, "formatted\n", "")
+        return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+    monkeypatch.setattr(
+        fixers, "resolve_tool_path", lambda *_a, **_k: r"C:\Program Files\ktlint\ktlint.bat"
+    )
+    monkeypatch.setattr(fixers, "prepare_spawn_command", shim_command_line)
+    result = fixers._format_source(filepath, "raw\n", tmp_path, run_subprocess=run)
+    assert result == ("formatted\n", True)
+    assert len(calls) == 2
+    for spawn in calls:
+        assert isinstance(spawn, str)
+        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\ktlint\\ktlint.bat"' in spawn
 
 
 def test_format_source_refuses_empty_formatter_output(tmp_path):

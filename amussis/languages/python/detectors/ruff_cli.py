@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.source import collect_gitignore_exclude_paths
+from amussis.base.exec_resolution import prepare_spawn_command
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,7 @@ def run_check(
     )
     try:
         result = subprocess.run(  # nosec B603
-            cmd,
+            prepare_spawn_command(cmd),
             capture_output=True,
             text=True,
             cwd=cwd,

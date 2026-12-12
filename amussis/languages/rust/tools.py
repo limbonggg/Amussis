@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from amussis.base.exec_resolution import prepare_spawn_command
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
@@ -357,7 +358,7 @@ def _run_cargo_metadata(
         )
     try:
         result = runner(
-            metadata_argv,
+            prepare_spawn_command(metadata_argv),
             shell=False,
             cwd=str(workspace_root),
             capture_output=True,

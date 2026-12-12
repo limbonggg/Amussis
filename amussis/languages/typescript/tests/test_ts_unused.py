@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
+from amussis.base.exec_resolution import shim_command_line
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
     TS6192_RE,
@@ -152,6 +153,68 @@ class TestDenoFallback:
         ]
         assert recorded["cwd"] == tmp_path
         assert recorded["timeout"] == 120
+
+    def test_local_tsc_candidate_prefers_cmd_sibling_on_windows(
+        self, tmp_path, monkeypatch
+    ):
+        """Windows local arm picks .bin/tsc.CMD over extensionless tsc.
+
+        npm lays both beside each other; the extensionless file is
+        not runnable by CreateProcess (WinError 193) and the spawn
+        shim cannot wrap it, so the .CMD sibling must win. Off
+        Windows the extensionless script stays first. Patch-context
+        only — a leaked os.name patch flips pathlib's flavour.
+        """
+        from unittest.mock import patch
+
+        bin_dir = tmp_path / "node_modules" / ".bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "tsc").touch()
+        (bin_dir / "tsc.CMD").touch()
+        with patch("amussis.languages.typescript.detectors.unused.os.name", "nt"):
+            picked = ts_unused_mod._local_tsc_candidate(tmp_path)
+        assert picked == bin_dir / "tsc.CMD"
+        with patch("amussis.languages.typescript.detectors.unused.os.name", "posix"):
+            picked = ts_unused_mod._local_tsc_candidate(tmp_path)
+        assert picked == bin_dir / "tsc"
+
+    def test_run_tsc_unused_check_wraps_cmd_shim_on_windows(
+        self, tmp_path, monkeypatch
+    ):
+        """npx.CMD/tsc.CMD reach the tsc spawn as one raw cmd.exe string.
+
+        Fail-pre: both tsc spawns passed the resolved shim bare
+        (WinError 193 on Windows). The consumer seam is pinned by
+        swapping in the base ``shim_command_line`` directly — never
+        patch ``os.name`` here (a leaked value flips pathlib
+        Windows-flavoured for teardown). NT gate pinned in base.
+        """
+
+        class _Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        recorded: dict[str, object] = {}
+
+        def _fake_run(*args, **kwargs):
+            recorded["args"] = args[0]
+            return _Result()
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda *_a, **_k: r"C:\Program Files\nodejs\npx.CMD",
+        )
+        monkeypatch.setattr(ts_unused_mod, "prepare_spawn_command", shim_command_line)
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        ts_unused_mod._run_tsc_unused_check(
+            tmp_path, tmp_path / "tsconfig.amussis.json"
+        )
+        spawn = recorded["args"]
+        assert isinstance(spawn, str)
+        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
 
     def test_run_tsc_unused_check_raises_without_npx(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: None)

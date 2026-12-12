@@ -8,7 +8,7 @@ import subprocess  # nosec B404
 from collections.abc import Callable
 from pathlib import Path
 
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ def resolve_project_name(project_root: Path) -> str:
     else:
         try:
             name = subprocess.check_output(
-                [
+                prepare_spawn_command([
                     gh_path,
                     "repo",
                     "view",
@@ -41,7 +41,7 @@ def resolve_project_name(project_root: Path) -> str:
                     "nameWithOwner",
                     "-q",
                     ".nameWithOwner",
-                ],
+                ]),
                 cwd=str(project_root),
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -62,7 +62,9 @@ def resolve_project_name(project_root: Path) -> str:
         return project_root.name
     try:
         url = subprocess.check_output(
-            [git_path, "config", "--get", "remote.origin.url"],
+            prepare_spawn_command(
+                [git_path, "config", "--get", "remote.origin.url"]
+            ),
             cwd=str(project_root),
             stderr=subprocess.DEVNULL,
             text=True,

@@ -12,6 +12,7 @@ import pytest
 
 import amussis.languages.typescript.detectors.exports as exports_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.exec_resolution import shim_command_line
 from amussis.languages.typescript.detectors.knip_adapter import KnipRunStatus
 
 
@@ -267,6 +268,47 @@ def test_cmd_exports_finds_knip_installed_at_the_project_root(tmp_path, capsys):
 
     assert "No dead exports found" in capsys.readouterr().out
     assert run_mock.call_args.kwargs["cwd"] == str(tmp_path)
+
+def test_knip_spawn_wraps_cmd_shim_on_windows(tmp_path, monkeypatch):
+    """npx.CMD reaches subprocess.run as one raw cmd.exe string.
+
+    Fail-pre: knip spawned the resolved shim bare (WinError 193).
+    The consumer seam is pinned by swapping in the base
+    ``shim_command_line`` directly — never patch ``os.name`` here,
+    a leaked value flips pathlib Windows-flavoured for teardown.
+    The NT gate itself is pinned in base tests.
+    """
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    captured: dict[str, object] = {}
+
+    def _fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return SimpleNamespace(stdout='{"issues": []}', returncode=0)
+
+    import amussis.languages.typescript.detectors.knip_adapter as knip_mod
+
+    monkeypatch.setattr(knip_mod, "prepare_spawn_command", shim_command_line)
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value=r"C:\Program Files\nodejs\npx.CMD",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            side_effect=_fake_run,
+        ),
+    ):
+        from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+        data, status, _root = _run_knip(tmp_path)
+    assert status.state == "ok"
+    assert data == {"issues": []}
+    spawn = captured["cmd"]
+    assert isinstance(spawn, str)
+    assert spawn.startswith('cmd.exe /d /s /c "')
+    assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
+
 
 def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
     """Report paths are relative to the run root, not to the scan path twice."""

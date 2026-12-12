@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from amussis.base.exec_resolution import prepare_spawn_command
 from amussis.base.exception_sets import CommandError
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
@@ -235,7 +236,7 @@ def make_generic_fixer(
             return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
         try:
             runner(
-                fix_argv,
+                prepare_spawn_command(fix_argv),
                 shell=False,
                 cwd=str(path),
                 capture_output=True,

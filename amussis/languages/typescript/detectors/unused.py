@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import subprocess  # nosec B404
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
@@ -43,6 +44,24 @@ _detect_unused_fallback = detect_unused_fallback
 _should_use_deno_fallback = should_use_deno_fallback
 
 
+def _local_tsc_candidate(project_root: Path) -> Path | None:
+    """Nearest ancestor's ``node_modules/.bin/tsc``, Windows shim first.
+
+    On Windows npm installs ``tsc.CMD`` beside the extensionless POSIX
+    launcher ``tsc``; preferring the extensionless file resolves a
+    program ``CreateProcess`` cannot run (WinError 193), while the
+    ``.CMD`` sibling is what the spawn shim wraps. Off Windows the
+    extensionless script is the executable, so it stays first.
+    """
+    spellings = ["tsc.CMD", "tsc"] if os.name == "nt" else ["tsc"]
+    for directory in (project_root, *project_root.parents):
+        for spelling in spellings:
+            candidate = directory / "node_modules" / ".bin" / spelling
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def _tsc_prefix(project_root: Path) -> list[str]:
     """Resolve the compiler invocation: `npx tsc`, a local binary, or `tsc`.
 
@@ -50,18 +69,17 @@ def _tsc_prefix(project_root: Path) -> list[str]:
     ``node_modules/.bin/tsc`` arm is repo-local code the project itself
     installed — intentional trusted-code execution, like Cargo build
     scripts (see ``reference/trust.md``); the bare-PATH arms never are.
+    On Windows the local arm prefers the ``.bin/tsc.CMD`` sibling npm
+    lays beside the extensionless POSIX launcher (the same hazard
+    ``exec_resolution`` documents for PATH): ``CreateProcess`` cannot
+    run the extensionless file (WinError 193), while the ``.CMD``
+    sibling is exactly what the spawn shim wraps. Off Windows the
+    extensionless script stays first.
     """
     npx_path = resolve_tool_path("npx", project_root)
     if npx_path:
         return [npx_path, "tsc"]
-    local_tsc = next(
-        (
-            compiler
-            for directory in (project_root, *project_root.parents)
-            if (compiler := directory / "node_modules" / ".bin" / "tsc").is_file()
-        ),
-        None,
-    )
+    local_tsc = _local_tsc_candidate(project_root)
     if local_tsc is not None:
         return [str(local_tsc)]
     tsc_path = resolve_tool_path("tsc", project_root)
@@ -89,8 +107,16 @@ def _run_tsc_unused_check(
             "--tsBuildInfoFile",
             str(Path(scratch) / "unused.tsbuildinfo"),
         ]
+        full_cmd = [
+            *cmd,
+            "--project",
+            str(tsconfig_path),
+            "--pretty",
+            "false",
+            *options,
+        ]
         return _proc_runtime.run(  # nosec B603
-            [*cmd, "--project", str(tsconfig_path), "--pretty", "false", *options],
+            prepare_spawn_command(full_cmd),
             capture_output=True,
             text=True,
             cwd=project_root,
@@ -102,12 +128,12 @@ def _show_config(project_root: Path, tsconfig_path: Path) -> str | None:
     """Ask tsc to resolve JSONC/extends for one config, best effort."""
     try:
         shown = _proc_runtime.run(  # nosec B603
-            [
+            prepare_spawn_command([
                 *_tsc_prefix(project_root),
                 "--project",
                 str(tsconfig_path),
                 "--showConfig",
-            ],
+            ]),
             capture_output=True,
             text=True,
             cwd=project_root,

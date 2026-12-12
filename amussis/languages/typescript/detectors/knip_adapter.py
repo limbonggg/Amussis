@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 
@@ -244,14 +244,14 @@ def _run_knip(
         )
     try:
         result = subprocess.run(
-            [
+            prepare_spawn_command([
                 npx_path,
                 "--yes",
                 "knip",
                 "--reporter",
                 "json",
                 "--no-gitignore",
-            ],
+            ]),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,

@@ -7,7 +7,7 @@ import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ def _run_git_command(*args: str) -> subprocess.CompletedProcess[str]:
     if not git_path:
         raise FileNotFoundError("git not found")
     return subprocess.run(  # nosec B603
-        [git_path, *args],
+        prepare_spawn_command([git_path, *args]),
         capture_output=True,
         text=True,
         timeout=_GIT_TIMEOUT,
@@ -80,7 +80,9 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
         if not git_path:
             raise FileNotFoundError("git not found")
         result = subprocess.run(  # nosec B603
-            [git_path, "-C", cwd, "check-ignore", "--stdin", "-z"],
+            prepare_spawn_command(
+                [git_path, "-C", cwd, "check-ignore", "--stdin", "-z"]
+            ),
             input="\0".join(paths).encode("utf-8") + b"\0",
             capture_output=True,
             timeout=_GIT_TIMEOUT,
@@ -101,7 +103,9 @@ def update_pr_body(pr_number: int, body: str) -> bool:
         if not gh_path:
             raise FileNotFoundError("gh not found")
         result = subprocess.run(
-            [gh_path, "pr", "edit", str(pr_number), "--body", body],
+            prepare_spawn_command(
+                [gh_path, "pr", "edit", str(pr_number), "--body", body]
+            ),
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT * 3,

@@ -552,6 +552,43 @@ class TestMakeToolPhase:
         assert argv[0] == r"C:\Program Files\nodejs\npx.CMD"
         assert argv[1:] == ["eslint", ".", "--format", "json"]
 
+    def test_run_tool_result_wraps_cmd_shim_on_windows(self, tmp_path):
+        """A resolved .CMD shim reaches the runner as one raw cmd.exe string.
+
+        Fail-pre: run_tool_result executed the resolved shim bare
+        (WinError 193 on Windows) even though resolve_command_argv
+        itself is platform-pure. The runner double captures the exact
+        spawn object; POSIX passthrough is pinned in base tests.
+        """
+        captured: dict[str, object] = {}
+
+        def _fake_runner(argv, **kwargs):
+            captured["argv"] = argv
+            return SimpleNamespace(stdout="ok", stderr="", returncode=0)
+
+        from amussis.languages._framework.generic_parts.tool_runner import (
+            run_tool_result,
+        )
+
+        with (
+            patch("amussis.base.exec_resolution.os.name", "nt"),
+            patch(
+                "amussis.languages._framework.generic_parts.tool_runner.resolve_tool_path",
+                return_value=r"C:\Program Files\nodejs\npx.CMD",
+            ),
+        ):
+            result = run_tool_result(
+                "npx eslint .",
+                tmp_path,
+                lambda _out, _path: [{"file": "a.ts"}],
+                run_subprocess=_fake_runner,
+            )
+        assert result.status == "ok"
+        spawn = captured["argv"]
+        assert isinstance(spawn, str)
+        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
+
     def test_resolve_command_argv_windows_keeps_bare_name_when_unresolvable(self):
         with (
             patch("amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"),

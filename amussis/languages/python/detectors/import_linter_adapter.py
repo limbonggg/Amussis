@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.paths import is_within
+from amussis.base.exec_resolution import prepare_spawn_command
 from amussis.base.output.terminal import (
     safe_block,
     safe_display,
@@ -862,7 +863,9 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
         )
         try:
             result = subprocess.run(
-                [lint_imports_path, str(stage_dir / config_file.name), "--no-cache"],
+                prepare_spawn_command(
+                    [lint_imports_path, str(stage_dir / config_file.name), "--no-cache"]
+                ),
                 capture_output=True,
                 text=True,
                 cwd=stage_dir,

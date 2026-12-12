@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.enums import Status
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
 
@@ -51,7 +51,7 @@ def _warn_uncommitted_changes(path: Path | None = None) -> None:
         if not git_path:
             return
         result = subprocess.run(
-            [git_path, "status", "--porcelain"],
+            prepare_spawn_command([git_path, "status", "--porcelain"]),
             capture_output=True,
             text=True,
             timeout=5,
