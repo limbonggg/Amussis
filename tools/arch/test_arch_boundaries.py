@@ -610,6 +610,7 @@ RATCHET_TESTS = frozenset(
         "test_cycle_budgets_match_the_architecture_record",
         "test_root_edge_budgets_match_the_architecture_record",
         "test_facade_budgets_match_the_architecture_record",
+        "test_state_umbrella_surface_is_pinned",
     }
 )
 
@@ -618,9 +619,19 @@ def test_ratchet_assertions_still_exist() -> None:
     """No guard may be deleted silently.
 
     ``test_arch_timing.py`` is deliberately absent: it is not in ``testpaths``,
-    so a name here could never be observed by the required check.
+    so a name here could never be observed by the required check.  The state
+    umbrella pin lives in ``test_state_umbrella_ratchet.py`` (also in
+    ``testpaths``) and is checked here by name so deleting it fails too.
     """
     defined = {name for name in globals() if name.startswith("test_")}
+    umbrella_tests = Path(
+        TOOLS / "test_state_umbrella_ratchet.py"
+    ).read_text(encoding="utf-8")
+    defined |= {
+        name
+        for name in RATCHET_TESTS
+        if f"def {name}(" in umbrella_tests
+    }
     missing = sorted(RATCHET_TESTS - defined)
     assert not missing, (
         f"{len(missing)} architecture guard(s) disappeared: {missing}.  Deleting a "

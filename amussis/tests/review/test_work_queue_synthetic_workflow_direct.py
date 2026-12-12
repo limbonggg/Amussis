@@ -34,8 +34,8 @@ def test_build_score_checkpoint_item_includes_strict_delta(monkeypatch) -> None:
     from amussis.engine._plan.constants import WORKFLOW_SCORE_CHECKPOINT_ID
 
     monkeypatch.setattr(
-        "amussis.state.score_snapshot",
-        lambda _state: SimpleNamespace(strict=76.4),
+        "amussis.engine._work_queue.synthetic_workflow.get_strict_score",
+        lambda _state: 76.4,
     )
     plan = {
         "queue_order": [WORKFLOW_SCORE_CHECKPOINT_ID],
@@ -184,8 +184,8 @@ def test_build_communicate_score_item_formats_command_and_delta(monkeypatch) -> 
     from amussis.engine._plan.constants import WORKFLOW_COMMUNICATE_SCORE_ID
 
     monkeypatch.setattr(
-        "amussis.state.score_snapshot",
-        lambda _state: SimpleNamespace(strict=80.0),
+        "amussis.engine._work_queue.synthetic_workflow.get_strict_score",
+        lambda _state: 80.0,
     )
     plan = {
         "queue_order": [WORKFLOW_COMMUNICATE_SCORE_ID],

@@ -127,10 +127,12 @@ SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured budgeted sources are at or below the ceilings
-(currently L4 measures 6 against its ceiling of 7); L6-to-root and
-root-to-root edges are deliberately unbudgeted. The L5 ceiling moved 13 → 16
-in cycle 8 as a deliberate direction change: intelligence/review narrative
-callers now import the sanctioned root state facades (`state_ops`,
+(currently L4 measures 6 against its ceiling of 7; the engine-local
+`engine.state_api` door imports only `engine._state` internals, so engine
+consumers of score getters pay no root edge); L6-to-root
+and root-to-root edges are deliberately unbudgeted. The L5 ceiling moved
+13 → 16 in cycle 8 as a deliberate direction change: intelligence/review
+narrative callers now import the sanctioned root state facades (`state_ops`,
 `state_scoring`) instead of private `engine._scoring`/`engine._state`
 internals — facade bypasses shrank (state 331 → 323, scoring 50 → 46) while
 the sanctioned-facade edge budget grew.
@@ -138,7 +140,14 @@ the sanctioned-facade edge budget grew.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 6 | 16 | 151 | 7 |
+| measured now | 1 | 10 | 13 | 6 | 16 | 155 | 7 |
+
+The name-level surface behind those edges is pinned separately:
+`tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
+(the umbrella at 25 names) and the set of runtime importers of the frozen
+umbrella (29 pairs) exactly: adding an export or a new umbrella importer
+fails, and removing a name or migrating a pair fails until the baseline is
+updated in the same change.
 
 L6 and root-to-root edges are measured and printed but deliberately unbudgeted:
 the app layer wiring state is the designed direction, and budgeting it would
@@ -189,6 +198,12 @@ rendering and selection (`generate_plan_md`, `get_next_item`,
 `get_next_items`); scan issue generation lives in `engine/scan.py`, queue
 builders in `engine/_work_queue/plan_policy.py`, and scorecard projection in
 `engine/scorecard/`.
+
+The root `state*` shims themselves are pinned by name, not only by edge
+budget: the umbrella `amussis.state` re-exports only the 25 names with live
+importers (see `state_umbrella_baseline.json`); every other canonical-door
+name is reached through its door (`state_io`, `state_ops`, `state_scoring`,
+`state_score_snapshot`) or, inside the engine, through `engine.state_api`.
 
 ---
 
@@ -320,7 +335,9 @@ The schema owners are `engine/_state/schema.py` and `engine/_plan/schema/`.
 `amussis/state_scoring.py` (score-only) are the public facades;
 `amussis/state.py` is a frozen legacy re-export surface over the canonical
 state doors `state_io.py`, `state_ops.py` and `state_score_snapshot.py`
-(explicit names — it may only shrink, never grow).
+(explicit names — it may only shrink, never grow; the pinned 25-name
+surface and its importer pairs live in
+`tools/arch/state_umbrella_baseline.json`).
 Command modules do not introduce ad-hoc persisted fields.
 
 ---
