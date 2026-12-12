@@ -15,6 +15,8 @@ from amussis.languages._framework.frameworks.registry import (
     FRAMEWORK_SPECS,
     _invalidate_extensions_cache,
     framework_source_extensions,
+    get_framework_spec,
+    list_framework_specs,
     register_framework_spec,
 )
 from amussis.languages._framework.frameworks.types import (
@@ -137,3 +139,15 @@ def test_unfiltered_query_aggregates_across_ecosystems(restore_registry):
     all_exts = framework_source_extensions()
     assert ".astro" in all_exts
     assert ".jinja" in all_exts
+
+
+def test_spec_getters_self_heal_builtin_registration(restore_registry):
+    """Reading specs before any extensions lookup still sees builtins.
+
+    The getters used to expose an empty registry when called first, making
+    results depend on which accessor ran before them; both must initialize
+    the builtin specs like ``framework_source_extensions`` does.
+    """
+    FRAMEWORK_SPECS.clear()
+    assert get_framework_spec("nextjs") is not None
+    assert "nextjs" in list_framework_specs()

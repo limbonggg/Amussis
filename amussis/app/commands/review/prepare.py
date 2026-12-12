@@ -27,7 +27,6 @@ from amussis.intelligence.review.packet.build import (
 from amussis.intelligence.review.blind_packet import blind_workflow
 from amussis.intelligence.review.dimensions.parse import parse_dimension_list
 from amussis.intelligence.review.importing.policy import (
-    ATTESTED_EXTERNAL_RUNNERS,
     BLIND_PROVENANCE_KIND,
     REVIEW_ANCHOR_ENV,
     packet_hmac_hex,
@@ -343,7 +342,7 @@ def _print_prepare_summary(
             '    "provenance": {',
             f'      "kind": {json.dumps(BLIND_PROVENANCE_KIND)},',
             '      "blind": true,',
-            f'      "runner": {json.dumps(sorted(ATTESTED_EXTERNAL_RUNNERS)[0])},',
+            '      "runner": "external",',
             f'      "packet_sha256": {json.dumps(packet_sha)},',
             f'      "packet_hmac": {json.dumps(str(hmac_digest))},',
             f'      "packet_path": {json.dumps(str(display_path))},',

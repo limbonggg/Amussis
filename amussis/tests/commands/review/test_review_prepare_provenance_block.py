@@ -31,7 +31,6 @@ import pytest
 
 from amussis.app.commands.review.prepare import do_prepare
 from amussis.intelligence.review.importing.policy import (
-    ATTESTED_EXTERNAL_RUNNERS,
     BLIND_PROVENANCE_KIND,
     REVIEW_ANCHOR_ENV,
     packet_hmac_hex,
@@ -147,7 +146,8 @@ def _extract_provenance_block(out: str) -> tuple[dict, str]:
 
 
 def _expected_runner() -> str:
-    return sorted(ATTESTED_EXTERNAL_RUNNERS)[0]
+    # Harness-agnostic: the printed block names the generic external runner.
+    return "external"
 
 
 def test_prepare_prints_exact_provenance_block_when_anchor_set(
@@ -308,11 +308,10 @@ def test_kind_and_runner_come_from_policy_constants(tmp_path, capsys, monkeypatc
     _captured, out = _run_prepare(tmp_path, capsys, monkeypatch)
 
     assert BLIND_PROVENANCE_KIND == "blind_review_batch_import"
-    assert _expected_runner() == "claude"
+    assert _expected_runner() == "external"
     assert json.dumps(BLIND_PROVENANCE_KIND) in out
     assert json.dumps(_expected_runner()) in out
 
     provenance, _raw = _extract_provenance_block(out)
     assert provenance["kind"] == BLIND_PROVENANCE_KIND
     assert provenance["runner"] == _expected_runner()
-    assert provenance["runner"] in ATTESTED_EXTERNAL_RUNNERS

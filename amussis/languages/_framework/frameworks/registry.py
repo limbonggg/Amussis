@@ -27,11 +27,15 @@ def get_framework_spec(framework_id: str) -> FrameworkSpec | None:
     key = str(framework_id or "").strip()
     if not key:
         return None
+    # Self-heal like ``framework_source_extensions``: a caller that reads
+    # before any extensions lookup must still see the builtin specs.
+    ensure_builtin_specs_loaded()
     return FRAMEWORK_SPECS.get(key)
 
 
 def list_framework_specs(*, ecosystem: str | None = None) -> dict[str, FrameworkSpec]:
     """Return a copy of the framework registry, optionally filtered by ecosystem."""
+    ensure_builtin_specs_loaded()
     if ecosystem is None:
         return dict(FRAMEWORK_SPECS)
     eco = str(ecosystem or "").strip().lower()

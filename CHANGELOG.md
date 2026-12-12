@@ -42,6 +42,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Review score trust is harness-agnostic again: `--attested-external` no
+  longer requires a `claude` provenance runner (the allowlist made the
+  trust gate harness-specific, against the skill-only integration
+  stance). Trust continues to come from the blind-packet HMAC, its
+  SHA-256, `blind=true`, and the attestation; the runner field is
+  self-reported metadata validated as a plain token, and the prepared
+  provenance block now names the generic `external` runner.
+- Framework spec getters (`get_framework_spec`, `list_framework_specs`)
+  now self-heal the builtin registry like the extensions query already
+  did — reading before any extensions lookup no longer returns an empty
+  registry.
 - Follow-up hardening of the measurement lane: the scan runtime now refuses
   contradictory `--measure-only`/`--force-rescan` combinations for library
   callers too (not only the CLI), and the post-scan reconciliation treats

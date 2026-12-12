@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 from copy import copy
 from dataclasses import replace
 from pathlib import Path
@@ -30,8 +31,10 @@ from amussis.intelligence.review.runtime.paths import (
 ASSESSMENT_POLICY_KEY: Literal["_assessment_policy"] = "_assessment_policy"
 REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
 BLIND_PROVENANCE_KIND = "blind_review_batch_import"
+# Runner names are self-reported metadata; trust comes from the blind-packet
+# HMAC/SHA-256, blind=true, and the attestation, so any harness token passes.
 SUPPORTED_BLIND_REVIEW_RUNNERS = {"codex", "claude", "opencode", "rovodev"}
-ATTESTED_EXTERNAL_RUNNERS = {"claude"}
+_RUNNER_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 ATTESTED_EXTERNAL_REQUIRED_PHRASES = ("without awareness", "unbiased")
 ATTESTED_EXTERNAL_ATTEST_EXAMPLE = (
     "I validated this review was completed without awareness of overall score and is unbiased."
@@ -148,7 +151,7 @@ def _assessment_provenance_status(
         )
 
     runner = str(provenance.get("runner", "")).strip().lower()
-    if runner not in SUPPORTED_BLIND_REVIEW_RUNNERS:
+    if not _RUNNER_TOKEN_RE.fullmatch(runner):
         return AssessmentProvenanceModel(
             trusted=False,
             reason=f"unsupported runner in provenance: {runner or '<missing>'}",
@@ -471,11 +474,6 @@ def _apply_attested_external_policy(
         return None, [
             "--attested-external requires valid blind packet provenance "
             f"(current status: {provenance_status.reason or 'untrusted provenance'})"
-        ]
-    runner = provenance_status.runner.strip().lower()
-    if runner not in ATTESTED_EXTERNAL_RUNNERS:
-        return None, [
-            "--attested-external currently supports runner='claude' provenance only"
         ]
     attested_policy = replace(
         policy,

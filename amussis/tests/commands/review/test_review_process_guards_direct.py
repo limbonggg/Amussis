@@ -306,7 +306,15 @@ def test_import_attested_external_rejects_negated_attestation(
     assert "--attested-external requires --attest containing both" in err
 
 
-def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys, monkeypatch):
+def test_import_attested_external_accepts_any_harness_runner(
+    tmp_path, capsys, monkeypatch
+):
+    """The runner field is self-reported metadata, not a harness allowlist.
+
+    Trust comes from the blind-packet HMAC, its SHA-256, blind=true, and the
+    attestation; a review produced by any harness with valid provenance must
+    import trusted scores.
+    """
     with anchored_blind_packet(tmp_path, monkeypatch) as (
         blind_packet,
         packet_hash,
@@ -321,6 +329,13 @@ def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys, mo
                 "score_rationale": "evidence based test fixture",
             }
         },
+            "dimension_notes": {
+                "naming_quality": {
+                    "issues_preventing_higher_score": (
+                        "No naming findings in the fixture evidence set."
+                    )
+                }
+            },
             "provenance": {
                 "kind": "blind_review_batch_import",
                 "blind": True,
@@ -333,20 +348,20 @@ def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys, mo
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
-        with pytest.raises(ImportPayloadLoadError) as exc:
-            load_import_issues_data(
-                str(issues_path),
-                options=ImportParseOptions(
-                    attested_external=True,
-                    manual_attest=(
-                        "I validated this review was completed without awareness of overall score "
-                        "and is unbiased."
-                    ),
+        parsed = load_import_issues_data(
+            str(issues_path),
+            options=ImportParseOptions(
+                attested_external=True,
+                manual_attest=(
+                    "I validated this review was completed without awareness of overall score "
+                    "and is unbiased."
                 ),
-            )
-    err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
-    assert "supports runner='claude'" in err
-    assert "Hint: if provenance is valid, rerun with" in err
+            ),
+        )
+    policy = parsed.get("_assessment_policy", {})
+    assert policy["mode"] == "attested_external"
+    assert policy["trusted"] is True
+    assert parsed["assessments"] == {"naming_quality": 100}
 
 
 def test_import_external_opencode_provenance_still_defaults_to_issues_only(
