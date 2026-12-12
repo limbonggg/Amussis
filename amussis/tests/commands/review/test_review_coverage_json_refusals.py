@@ -149,7 +149,7 @@ def test_non_coverage_review_refusal_emits_error_document(tmp_path: Path) -> Non
 
     The old pin asserted empty stdout — the C3/C9 empty-stdout class:
     ``--format json`` outside ``--coverage`` now refuses with the standard
-    error document (agentux F6.2) exactly once, so the machine caller
+    error document exactly once, so the machine caller
     branches on ``error.exit_code`` instead of guessing at a crash.
     """
     root = _fixture_project(tmp_path)

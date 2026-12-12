@@ -75,7 +75,7 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
 
     ``--json`` swaps stdout for one result document (``resolved``,
     ``gate``, ``next``) so a polling loop never scrapes colored prose
-    whose ``Resolved:`` line is unreliable (agentux F6.1): the prose flow
+    whose ``Resolved:`` line is unreliable: the prose flow
     runs with stdout captured, and the document is built from the query
     entry the resolve flow already persisted. A refusal in JSON mode
     emits the standard error document before re-raising.

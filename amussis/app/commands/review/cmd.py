@@ -187,8 +187,8 @@ def _refuse_json_outside_coverage(args: argparse.Namespace, opts: ReviewOptions)
             "`review --coverage --format json` for the machine document.",
             document_emitted=True,
         )
-        # The JSON caller is owed the standard error document on stdout
-        # (agentux F6.2), never an empty stream: emit it here and mark the
+        # The JSON caller is owed the standard error document on stdout,
+        # never an empty stream: emit it here and mark the
         # exception so the funnel stays out of stdout.
         emit_document(
             {
