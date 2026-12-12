@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import TYPE_CHECKING
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.enums import Status
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
 
@@ -45,9 +45,9 @@ def _resolve_fixer_results(
     return resolved_ids
 
 
-def _warn_uncommitted_changes() -> None:
+def _warn_uncommitted_changes(path: Path | None = None) -> None:
     try:
-        git_path = shutil.which("git")
+        git_path = resolve_tool_path("git", path if path is not None else Path.cwd())
         if not git_path:
             return
         result = subprocess.run(

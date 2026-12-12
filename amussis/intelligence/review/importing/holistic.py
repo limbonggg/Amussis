@@ -74,8 +74,18 @@ def import_holistic_issues(
     ignore: list[str] | None = None,
     ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
+    resolve_missing: bool = False,
+    expected_evidence: dict[str, tuple[list[str], int]] | None = None,
 ) -> ScanDiff:
-    """Import holistic (codebase-wide) issues into state."""
+    """Import holistic (codebase-wide) issues into state.
+
+    ``resolve_missing`` is the RV-P0-3/D-E opt-in: unreported findings in
+    covered dimensions are stamped fixed instead of quarantined.
+    ``expected_evidence`` is the packet-joined expectation the coverage
+    gate reads (full-sweep + ratio); the app import door binds it before
+    the mutation and threads it here so the gate sees the same join the
+    persisted coverage entries were written from.
+    """
     payload: ReviewImportEnvelope = parse_review_import_payload(
         issues_data,
         mode_name="Holistic",
@@ -100,8 +110,9 @@ def import_holistic_issues(
         if isinstance(dim, str)
     }
 
+    assessment_deltas: dict[str, Any] = {}
     if assessments:
-        store_assessments(
+        assessment_deltas = store_assessments(
             state,
             assessments,
             source="holistic",
@@ -182,6 +193,21 @@ def import_holistic_issues(
     if potentials.get("concerns", 0) > 0:
         merge_potentials_dict["concerns"] = potentials["concerns"]
 
+    # RV-P0-3 lifecycle: a quarantined finding that a later import
+    # reports again reopens. The merge engine reopens fixed/auto-resolved
+    # rows but not quarantined ones (held, never resolved), so flip
+    # re-reported quarantined rows to open here — inside import
+    # ownership — and count them as reopened.
+    _reopen_count = 0
+    _work_items = state.get("work_items") if isinstance(state.get("work_items"), dict) else {}
+    for _issue in review_issues:
+        _row = _work_items.get(str(_issue.get("id", "")))
+        if isinstance(_row, dict) and _row.get("status") == "quarantined":
+            _row["status"] = "open"
+            _row.pop("resolution_attestation", None)
+            _row.pop("resolution_kind", None)
+            _reopen_count += 1
+
     diff = merge_scan(
         state,
         review_issues,
@@ -197,6 +223,8 @@ def import_holistic_issues(
             record_scan=False,
         ),
     )
+    if _reopen_count:
+        diff["reopened"] = int(diff.get("reopened", 0) or 0) + _reopen_count
 
     new_ids = {issue["id"] for issue in review_issues}
     _auto_resolve_stale_holistic(
@@ -207,11 +235,30 @@ def import_holistic_issues(
         imported_dimensions=imported_dimensions,
         full_sweep_included=scope_full_sweep,
         preserve_open_issue_ids=preserve_open_issue_ids,
+        resolve_missing=resolve_missing,
+        dimension_coverage=issues_data.get("dimension_coverage")
+        if isinstance(issues_data.get("dimension_coverage"), dict)
+        else None,
+        expected_evidence=expected_evidence,
     )
 
-    if skipped:
-        diff["skipped"] = len(skipped)
-        diff["skipped_details"] = skipped
+    # RV-P2-5 warnings (duplicate identifier across dimensions) never
+    # count as skipped issues: they warn on stderr and ride in
+    # diff["warnings"] for the outcome/query document.
+    real_skipped = [e for e in skipped if "missing" in e]
+    import_warnings = [
+        str(e["warning"]) for e in skipped if "warning" in e
+    ]
+    for warning in import_warnings:
+        logger.warning(warning)
+    if import_warnings:
+        diff["warnings"] = import_warnings
+    if real_skipped:
+        diff["skipped"] = len(real_skipped)
+        diff["skipped_details"] = real_skipped
+
+    if assessment_deltas:
+        diff["assessment_deltas"] = assessment_deltas
 
     if rejected_dismissals:
         cast(dict[str, Any], diff)["rejected_dismissals"] = rejected_dismissals

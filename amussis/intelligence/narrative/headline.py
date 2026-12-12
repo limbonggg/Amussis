@@ -26,6 +26,7 @@ def compute_headline(
     scan_source: str | None = None,
     *,
     open_dimension_count: int = 0,
+    score_temporality_message: str | None = None,
 ) -> str | None:
     """Compute one computed sentence for terminal display."""
     security_count = (open_by_detector or {}).get("security", 0)
@@ -61,8 +62,12 @@ def compute_headline(
     )
 
     if headline is None and not security_prefix and not review_suffix:
+        if score_temporality_message:
+            return score_temporality_message
         return None
     parts = security_prefix + (headline or "") + review_suffix
+    if score_temporality_message and score_temporality_message not in parts:
+        parts = f"{parts} {score_temporality_message}"
     return parts or None
 
 def _compute_headline_inner(

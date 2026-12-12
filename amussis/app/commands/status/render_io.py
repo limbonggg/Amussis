@@ -187,6 +187,7 @@ def write_status_query(request: StatusQueryRequest) -> None:
             "open_scope": open_scope,
             "score_breakdown": compute_health_breakdown(dim_scores) if dim_scores else None,
             "next_command": status_next_command(narrative),
+            "score_temporality": narrative.get("score_temporality"),
             "narrative": narrative,
             **_status_plan_payload(plan),
         }

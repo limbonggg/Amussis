@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_scan_file, safe_write_text
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.languages._framework.base.types import FixerConfig, FixResult
@@ -39,8 +40,11 @@ def _format_source(
     :func:`run_tool_result`; tests can exercise the two-pass flow without a
     ktlint install.
     """
+    ktlint_path = resolve_tool_path("ktlint", root)
+    if not ktlint_path:
+        return None
     runner = run_subprocess or subprocess.run
-    common = ["ktlint", "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
+    common = [ktlint_path, "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
     options = {"cwd": str(root), "capture_output": True, "text": True, "timeout": 120}
     formatted = runner([*common, "--format"], input=source, **options)
     if formatted.returncode not in (0, 1) or not formatted.stdout:

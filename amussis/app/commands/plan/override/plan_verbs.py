@@ -8,7 +8,6 @@ from typing import Any
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory, state_path
-from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.enums import Status
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
@@ -166,7 +165,7 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
     def _apply_reopen(
         state: StateModel,
         plan: PlanModel,
-    ) -> tuple[list[str], int, str | None]:
+    ) -> tuple[list[str], int]:
         state_map: Any = state
         plan_map: Any = plan
         reopened: list[str] = []
@@ -211,23 +210,20 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
             actor="user",
             only_names=clusters_holding(plan_map, reopened),
         )
-        phase: str | None = None
         executable_reopened = [fid for fid in reopened if fid not in protected_ids]
         if executable_reopened and invalidate_postflight_scan(
             plan_map,
             issue_ids=executable_reopened,
             state=state_map,
         ):
-            result = reconcile_plan(
+            reconcile_plan(
                 plan_map,
                 state_map,
                 target_strict=target_strict_for_state(state_map),
             )
-            if result.lifecycle_phase_changed:
-                phase = result.lifecycle_phase
-        return reopened, count, phase
+        return reopened, count
 
-    reopened, count, transition_phase = plan_state_transaction(
+    reopened, count = plan_state_transaction(
         _apply_reopen,
         state_path=state_file,
         plan_path=plan_file,
@@ -236,8 +232,6 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
     print(colorize(f"  Reopened {len(reopened)} issue(s).", "green"))
     if count:
         print(colorize("  Plan updated: items moved back to queue.", "dim"))
-    if transition_phase:
-        emit_transition_message(transition_phase)
 
 
 def cmd_plan_focus(args: argparse.Namespace) -> None:

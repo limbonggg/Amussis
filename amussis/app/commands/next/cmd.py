@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
 from amussis.app.commands.helpers.lang import resolve_lang
@@ -62,7 +63,14 @@ def _render_next(args: argparse.Namespace) -> None:
     )
 
     if getattr(args, "format", "terminal") == "terminal":
-        print_triage_guardrail_info(plan=plan, state=state)
+        # Payload-to-file mode contracts stdout empty, so the advisory
+        # belongs on stderr there; in terminal flow it stays on stdout
+        # where the queue renders .
+        print_triage_guardrail_info(
+            plan=plan,
+            state=state,
+            stream=sys.stderr if getattr(args, "output", None) else sys.stdout,
+        )
     build_and_render_queue(
         args,
         state,

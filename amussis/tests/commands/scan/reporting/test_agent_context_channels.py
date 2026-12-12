@@ -1,21 +1,18 @@
 """Terminal-channel sanitisation for repo-controlled strings + score-guide pin.
 
 Contract: every repo-controlled string (``dimension_scores`` keys in
-state.json, ``active_cluster`` in plan.json, ``transition_messages`` in
-.amussis/config.json, persisted issue fields) is sanitised with
-``safe_display`` before it reaches a text channel — the scan LLM block above
-all, where a forged newline becomes an *instruction*. And every advisory
-goes to stderr so stdout stays a clean machine channel under ``--output``.
+state.json, ``active_cluster`` in plan.json, persisted issue fields) is
+sanitised with ``safe_display`` before it reaches a text channel — the scan
+LLM block above all, where a forged newline becomes an *instruction*. And
+every advisory goes to stderr so stdout stays a clean machine channel under
+``--output``.
 """
 
 from __future__ import annotations
 
-import argparse
 from types import SimpleNamespace
 
 import amussis.engine._scoring.results.core as scoring_mod
-from amussis.app.commands import directives as directives_mod
-from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.review.preflight import review_rerun_preflight
 from amussis.app.commands.scan.reporting import agent_context
 from amussis.app.output import presentation as presentation_mod
@@ -117,7 +114,7 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
     monkeypatch, capsys
 ):
     """End to end: hostile names from state.json + plan.json inside the
-    ``INSTRUCTIONS FOR LLM`` block all reach the channel neutralised."""
+    ``INSTRUCTIONS FOR AGENTS`` block all reach the channel neutralised."""
     monkeypatch.setenv("AMUSSIS_AGENT", "1")
     monkeypatch.setattr(
         agent_context,
@@ -136,9 +133,9 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
 
 
 def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch, capsys):
-    """Outside a recognised agent harness the instructions gate off, but the
-    scan must not stay silent about it: a one-line stderr pointer tells the
-    operator how to enable them, and stdout carries nothing."""
+    """Outside a recognised agent harness the full manual gates off, but a
+    minimal stdout pointer still prints (F7: stdout-only harnesses never
+    see stderr), alongside the stderr reminder."""
     for var in (
         "AGENT",
         "CLAUDECODE",
@@ -153,7 +150,8 @@ def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
     assert "AMUSSIS_AGENT=1" in captured.err
-    assert captured.out == ""
+    assert "AMUSSIS_AGENT=1" in captured.out
+    assert "amussis next" in captured.out
 
 
 def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, capsys):
@@ -162,41 +160,8 @@ def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, c
     state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
-    assert "INSTRUCTIONS FOR LLM" in captured.out
+    assert "INSTRUCTIONS FOR AGENTS" in captured.out
     assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
-
-
-def _directive_args(action: str, config: dict, **kwargs) -> argparse.Namespace:
-    return argparse.Namespace(
-        directives_action=action,
-        runtime=CommandRuntime(config=config, state={}, state_path=None),
-        **kwargs,
-    )
-
-
-def test_directives_show_sanitizes_config_directive_and_stale_key(capsys):
-    config = {
-        "transition_messages": {
-            "execute": _HOSTILE,
-            f"rogue\x1bphase\n2": "text",
-        }
-    }
-    directives_mod.cmd_directives(_directive_args("show", config))
-    out = capsys.readouterr().out
-    _assert_neutralised(out)
-    assert "Directive:" in out
-    assert "never fire" in out
-
-
-def test_directives_set_sanitizes_message_echo(monkeypatch, capsys):
-    monkeypatch.setattr(directives_mod, "mutate_operator_config", lambda mutator: mutator({}))
-    config: dict = {}
-    directives_mod.cmd_directives(
-        _directive_args("set", config, phase="execute", message=_HOSTILE)
-    )
-    out = capsys.readouterr().out
-    _assert_neutralised(out)
-    assert config["transition_messages"]["execute"] == _HOSTILE
 
 
 def test_render_issues_sanitizes_zone_tier_confidence_detector(capsys):
@@ -285,12 +250,18 @@ def _zero_subjective_state() -> dict:
 
 
 def test_score_split_zero_subjective_is_blended_not_objective_only():
+    """An assessed-zero dimension is blended, at its D-C coverage share.
+
+    The fixture's naming row carries configured_weight 1.0 of the 123 total,
+    so the measured split is 99% mechanical + 1% subjective — not the old
+    fixed 25/75, and not objective-only (the dimension *was* assessed).
+    """
     split, mode = presentation_mod.score_split_for_state(
         _zero_subjective_state(),
         scoring_mod=scoring_mod,
     )
     assert mode == "blended"
-    assert split == "25% mechanical + 75% subjective"
+    assert split == "99% mechanical + 1% subjective"
 
 
 def test_score_guide_zero_subjective_prints_measured_split_not_fallback():
@@ -298,7 +269,7 @@ def test_score_guide_zero_subjective_prints_measured_split_not_fallback():
         _zero_subjective_state(),
         scoring_mod=scoring_mod,
     )
-    assert "25% mechanical + 75% subjective" in guide[0]
+    assert "99% mechanical + 1% subjective" in guide[0]
     assert not any("no subjective dimension assessed" in line for line in guide)
     assert not any("no dimension scores measured" in line for line in guide)
 

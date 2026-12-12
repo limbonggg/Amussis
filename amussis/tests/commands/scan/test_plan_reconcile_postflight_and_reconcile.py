@@ -9,6 +9,7 @@ import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
 from amussis.engine._state.progression import load_progression
 
 from amussis.tests.commands.scan.test_plan_reconcile import (
@@ -257,7 +258,7 @@ class TestReconcilePlanPostScan:
             post_scan_mod, "load_plan",
             lambda _path=None: (_ for _ in ()).throw(OSError("boom")),
         )
-        reconcile_mod.reconcile_plan_post_scan(_runtime())
+        assert reconcile_mod.reconcile_plan_post_scan(_runtime()) is None
 
     def test_swallows_save_plan_exception(self, monkeypatch):
         plan = empty_plan()
@@ -271,7 +272,7 @@ class TestReconcilePlanPostScan:
         monkeypatch.setattr(post_scan_mod, "save_plan",
                             lambda p, _path=None: (_ for _ in ()).throw(OSError("disk full")))
 
-        reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
+        assert reconcile_mod.reconcile_plan_post_scan(_runtime(state=state)) is None
 
     def test_resurface_claim_is_gated_on_the_save(self, monkeypatch, capsys):
         """A failed plan save must not announce a resurface it did not persist."""
@@ -494,8 +495,18 @@ class TestReconcilePlanPostScan:
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
 
         assert len(saved) == 1
-        assert "subjective::design_coherence" in saved[0]["queue_order"]
+        assert "subjective::design_coherence" not in saved[0]["queue_order"]
         assert "subjective_defer_meta" not in saved[0]
+        served_ids = {
+            item["id"]
+            for item in build_work_queue(
+                state,
+                options=QueueBuildOptions(
+                    count=None, include_subjective=True, plan=saved[0]
+                ),
+            )["items"]
+        }
+        assert "subjective_review::.::design_coherence" in served_ids
 
     def test_superseded_issue_removed_from_clusters(self, monkeypatch):
         plan = empty_plan()

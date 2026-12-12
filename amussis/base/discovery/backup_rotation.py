@@ -36,9 +36,11 @@ DocumentPredicate = Callable[[bytes], bool]
 class QuarantineMessages:
     """A layer's own words for the two preservation outcomes.
 
-    ``failure`` is formatted with ``path`` and ``exc``; ``preserved`` is
-    formatted with ``target``.  Keeping these as data lets each layer retain
-    its exact diagnostic wording while the mechanics stay shared.
+    ``failure`` is formatted with ``path`` and ``error_kind`` (the exception
+    type name, never its message -- see ``quarantine_copy_best_effort``);
+    ``preserved`` is formatted with ``target``.  Keeping these as data lets
+    each layer retain its exact diagnostic wording while the mechanics stay
+    shared.
     """
 
     failure: str
@@ -134,7 +136,7 @@ def quarantine_copy_best_effort(
         log_best_effort(
             logger,
             logging.ERROR,
-            messages.failure.format(path=path, exc=exc),
+            messages.failure.format(path=path, error_kind=type(exc).__name__),
         )
         return None
     log_best_effort(logger, logging.WARNING, messages.preserved.format(target=target))

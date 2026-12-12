@@ -35,6 +35,7 @@ class WorkItem(TypedDict):
     resolved_at: str | None
     resolution_kind: NotRequired[str | None]
     reopen_count: int
+    last_reopened_at: NotRequired[str | None]
     suppressed: NotRequired[bool]
     suppressed_at: NotRequired[str | None]
     suppression_pattern: NotRequired[str | None]
@@ -153,6 +154,9 @@ SCORING_EXCLUDED_DETECTORS: frozenset[str] = frozenset(
         "unused_enums",
         "signature",
         "stale_wontfix",
+        # Zero-weight backlog (D-B): forced clippy groups stay visible in
+        # show/backlog with per-lint clustering but never enter a score pool.
+        "clippy_pedantic",
     }
 )
 

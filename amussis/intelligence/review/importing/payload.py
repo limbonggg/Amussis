@@ -49,6 +49,30 @@ def normalize_legacy_findings_alias(
     return None
 
 
+def normalize_scores_alias(payload: dict[str, Any]) -> str | None:
+    """Normalize the ``scores`` spelling into canonical ``assessments``.
+
+    Field evidence from a downstream consumer: a reviewer harness wrote
+    ``{"scores": {...}, "findings": [...]}``. ``findings`` aliased to
+    ``issues`` and landed, but ``scores`` had no alias and was silently
+    ignored by ``_normalize_import_payload_shape`` — the attested import
+    degraded to issues-only, 86 findings landed, zero assessments did,
+    and no audit entry recorded the loss. The operator saw "scores
+    updated" and never reconciled. Every alias gets a warning recorded
+    by the caller (parse boundary) so normalization is visible, and a
+    payload carrying *both* spellings is refused rather than merged.
+    """
+    if "scores" not in payload:
+        return None
+    if "assessments" in payload:
+        return (
+            "payload carries both 'assessments' and 'scores'; refusing "
+            "to guess which one is canonical — keep 'assessments' only"
+        )
+    payload["assessments"] = payload.pop("scores")
+    return None
+
+
 def extract_reviewed_files(data: object) -> list[str]:
     """Parse optional reviewed-file list from import payload."""
     if not isinstance(data, dict):

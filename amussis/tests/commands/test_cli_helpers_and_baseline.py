@@ -68,14 +68,29 @@ class TestWriteQuery:
         assert query_file.exists()
 
     def test_handles_write_error_gracefully(self, tmp_path, monkeypatch):
-        """If the file cannot be written, no exception should escape."""
-        query_file = Path("/nonexistent/readonly/path/query.json")
+        """If the file cannot be written, no exception should escape.
+
+        The failure is injected at the atomic-write seam the core query
+        writer looks up, so the outcome is deterministic on every
+        platform (a leading-backslash path resolves to the current
+        drive's root on Windows and is writable there).
+        """
+        query_file = tmp_path / ".amussis" / "query.json"
         monkeypatch.setattr(
             "amussis.app.commands.helpers.query.query_file_path",
             lambda: query_file,
         )
 
-        write_query({"data": 1})
+        def _denied(_filepath, _content):
+            raise PermissionError("injected write failure")
+
+        monkeypatch.setattr(
+            "amussis.base.search.query.safe_write_text", _denied
+        )
+
+        outcome = write_query({"data": 1})
+        assert outcome is not None
+        assert outcome.ok is False
 
     def test_load_query_result_returns_parse_error_contract(self, tmp_path, monkeypatch):
         query_file = tmp_path / ".amussis" / "query.json"

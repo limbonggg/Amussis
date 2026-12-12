@@ -619,13 +619,14 @@ def test_print_llm_summary_respects_env_and_includes_dimension_table(
         diff={"ignored": 4, "ignore_patterns": 2},
     )
     out = capsys.readouterr().out
-    assert "INSTRUCTIONS FOR LLM" in out
+    assert "INSTRUCTIONS FOR AGENTS" in out
     assert "Lifecycle: scan → review → workflow → triage (`amussis plan triage`) → execute via `amussis next`" in out
     assert "Overall score:   91.0/100" in out
     assert "| Dimension | Health | Strict | Issues | Tier | Action |" in out
     assert "| **Subjective Dimensions** |" in out
     assert "Ignored: 4 (by 2 patterns)" in out
-    assert "Top action: `amussis next` — Resolve top issue" in out
+    # The served canonical re-review head outranks the narrative action.
+    assert "Top action: `amussis next` — Naming quality — re-review recommended" in out
     assert "A scorecard image was saved to" in out
     assert "Score guide:" in out
     assert "your north star" in out

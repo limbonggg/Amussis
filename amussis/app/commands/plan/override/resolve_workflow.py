@@ -10,7 +10,6 @@ from typing import Literal
 from amussis.engine.plan_state import PlanModel
 from amussis import state as state_mod
 from amussis.app.commands.helpers.state import state_path
-from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.engine.plan_triage import (
     has_open_review_issues,
 )
@@ -359,7 +358,7 @@ def _reconcile_if_queue_drained(
         state=state_data, plan=plan
     ):
         plan.setdefault("refresh_state", {})[_WORKFLOW_PLAN_JUST_RESOLVED_KEY] = True
-    result = reconcile_plan(
+    reconcile_plan(
         plan,
         state_data,
         target_strict=target_strict_for_state(state_data),
@@ -386,8 +385,6 @@ def _reconcile_if_queue_drained(
         _logger.warning(
             "Failed to append progression event after workflow resolve", exc_info=True
         )
-    if result.lifecycle_phase_changed:
-        emit_transition_message(result.lifecycle_phase)
 
 
 def resolve_workflow_patterns(

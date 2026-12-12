@@ -114,6 +114,12 @@ def create_cluster(
     return cluster
 
 
+def _reactivate_done_cluster(cluster: Cluster) -> None:
+    """A done cluster receiving new members stops being done (Q9)."""
+    if infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DONE:  # type: ignore[arg-type]
+        cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
+
+
 def add_to_cluster(
     plan: PlanModel,
     cluster_name: str,
@@ -122,7 +128,12 @@ def add_to_cluster(
     """Add issue IDs to a cluster. Returns count added.
 
     For non-auto clusters, also ensures the issue IDs appear in
-    ``queue_order`` so they're visible in ``amussis next``.
+    ``queue_order`` so they're visible in ``amussis next`` — unless the
+    issue is skipped (Q3): membership is retained for skipped issues
+    (skip deliberately keeps ownership), but queue placement would
+    violate the queue∩skipped invariant and ``save_plan`` refuses it.
+    Adding genuinely new members to a ``done`` cluster reactivates it
+    (Q9) instead of burying queued work under a completed cluster.
     """
     ensure_plan_defaults(plan)
     cluster = _cluster_or_raise(plan, cluster_name)
@@ -130,13 +141,19 @@ def add_to_cluster(
     queue_order: list[str] = coerce_sequence(plan["queue_order"])
     is_manual = not cluster.get("auto")
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
+    skipped_ids = set(coerce_mapping(plan["skipped"]))
     count = 0
     now = utc_now()
     for fid in issue_ids:
         if fid not in member_ids:
             member_ids.append(fid)
             count += 1
-        if is_manual and fid not in protected_ids and fid not in queue_order:
+        if (
+            is_manual
+            and fid not in protected_ids
+            and fid not in skipped_ids
+            and fid not in queue_order
+        ):
             queue_order.append(fid)
         _upsert_cluster_override(
             plan,
@@ -145,6 +162,10 @@ def add_to_cluster(
             timestamp=now,
         )
 
+    if count > 0:
+        _reactivate_done_cluster(cluster)
+        if cluster.get("auto"):
+            cluster["user_modified"] = True
     cluster["updated_at"] = now
     return count
 
@@ -247,6 +268,11 @@ def merge_clusters(
             timestamp=now,
         )
 
+    if added > 0:
+        _reactivate_done_cluster(target)
+        if target.get("auto") or source.get("auto"):
+            target["user_modified"] = True
+
     _copy_missing_cluster_metadata(target, source)
 
     target["updated_at"] = now
@@ -265,14 +291,22 @@ def move_cluster(
     target: str | None = None,
     offset: int | None = None,
 ) -> int:
-    """Move all cluster members as a contiguous block. Returns count moved."""
+    """Move all cluster members as a contiguous block. Returns count moved.
+
+    Reordering an auto cluster by hand is a user edit (Q11): it marks
+    the cluster ``user_modified`` so auto sync preserves the placement
+    judgment instead of treating the cluster as machine-owned.
+    """
     ensure_plan_defaults(plan)
     cluster = _cluster_or_raise(plan, cluster_name)
     member_ids = list(coerce_sequence(cluster.get("issue_ids")))
     if not member_ids:
         return 0
 
-    return move_items(plan, member_ids, position, target, offset)
+    moved = move_items(plan, member_ids, position, target, offset)
+    if moved > 0 and cluster.get("auto"):
+        cluster["user_modified"] = True
+    return moved
 
 
 def clusters_holding(plan: PlanModel, issue_ids: list[str]) -> set[str]:

@@ -21,6 +21,33 @@ from amussis.engine._scoring.policy.core import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _registry_restored_on_failure():
+    """C4: reset+load_all in teardown, even when the test body fails.
+
+    The reset tests end with a manual ``reset_runtime_state(); load_all()``
+    pair; an assertion failure between the two left the process registry
+    empty for every later test, presenting as unrelated failures elsewhere.
+    This autouse fixture snapshots the registry and restores it in a
+    ``finally``, so a failing reset test fails *itself*, loudly, and nothing
+    downstream inherits the empty registry.  Tests that already restore
+    explicitly are unaffected (restore is idempotent via load_all).
+    """
+    yield
+    try:
+        # Only restore when the registry was actually emptied mid-test (the
+        # failure-unsafe shape).  A healthy test -- including the fake-
+        # importer tests, whose monkeypatched import still owns loading --
+        # already ends with a populated registry or restores explicitly;
+        # an unconditional reset+load here would re-fire plugin bodies
+        # under a still-patched importer and corrupt the next test.
+        if not registry_state.all_keys():
+            discovery_mod.reset_runtime_state()
+            discovery_mod.load_all()
+    except Exception:  # teardown must never mask the test's own failure
+        pass
+
+
 def test_raise_load_errors_includes_module_name_and_exception_type(monkeypatch):
     monkeypatch.setattr(registry_state._STATE, "load_errors", {".dummy": ImportError("boom")})
 
@@ -469,8 +496,8 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
     plugin_entries = ("ktlint_violation", "air_format", "credo_issue")
 
     load_all()
-    assert len(DETECTORS) == 73
-    assert len(DETECTOR_SCORING_POLICIES) == 73
+    assert len(DETECTORS) == 74
+    assert len(DETECTOR_SCORING_POLICIES) == 74
     for name in plugin_entries:
         assert name in DETECTORS
         assert name in DETECTOR_SCORING_POLICIES
@@ -493,15 +520,15 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
             file_based=False,
         )
     )
-    assert len(DETECTORS) == 74
-    assert len(DETECTOR_SCORING_POLICIES) == 74
+    assert len(DETECTORS) == 75
+    assert len(DETECTOR_SCORING_POLICIES) == 75
     assert probe in DETECTORS
     assert probe in DETECTOR_SCORING_POLICIES
 
     discovery_mod.reset_runtime_state()
 
-    assert len(DETECTORS) == 48
-    assert len(DETECTOR_SCORING_POLICIES) == 48
+    assert len(DETECTORS) == 49
+    assert len(DETECTOR_SCORING_POLICIES) == 49
     assert probe not in DETECTORS
     assert probe not in DETECTOR_SCORING_POLICIES
     for name in plugin_entries:
@@ -510,8 +537,8 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
 
     discovery_mod.load_all()
 
-    assert len(DETECTORS) == 73
-    assert len(DETECTOR_SCORING_POLICIES) == 73
+    assert len(DETECTORS) == 74
+    assert len(DETECTOR_SCORING_POLICIES) == 74
     for name in plugin_entries:
         assert name in DETECTORS
         assert name in DETECTOR_SCORING_POLICIES

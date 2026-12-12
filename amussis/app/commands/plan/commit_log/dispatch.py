@@ -18,7 +18,7 @@ from amussis.engine.plan_state import (
 )
 from amussis.engine.plan_ops import append_log_entry
 from amussis.base.config import load_config
-from amussis.base.exception_sets import UsageError
+from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.base.git_context import detect_git_context, update_pr_body
 from amussis.base.output.terminal import colorize
 from amussis.state_io import load_state
@@ -87,16 +87,49 @@ def _resolve_commit_identity(
     return resolved_sha, branch or (git.branch if git.available else None)
 
 
+def _open_queue_count(plan: PlanModel) -> int:
+    """Count ids still queued (the work an agent can still take)."""
+    return len(coerce_sequence(plan.get("queue_order")))
+
+
+def _empty_record_refusal(plan: PlanModel) -> PlanGateBlockedError:
+    """F9: nothing to record while queue work remains is a gate refusal.
+
+    Exit 3 (not 0): exit 0 read as "commits recorded" and the agent
+    pushed believing work was done. Always names the remedy order:
+    resolve items first, then commit, then record.
+    """
+    open_count = _open_queue_count(plan)
+    if open_count:
+        detail = (
+            f"  {open_count} queue item(s) are still open. "
+            "Resolve items first (amussis next), then commit, then record."
+        )
+    else:
+        detail = (
+            "  The queue is clear and nothing is uncommitted. "
+            "Run `amussis next` to confirm there is no remaining work."
+        )
+    return PlanGateBlockedError(
+        "Nothing to record: no resolved issues are waiting to be committed.\n"
+        + detail
+    )
+
+
 def _select_commit_issue_ids(
     plan: PlanModel,
     *,
     only_patterns: list[str] | None,
 ) -> list[str] | None:
-    """Select which uncommitted issues to record, or None for all."""
+    """Select which uncommitted issues to record, or None for all.
+
+    An empty selection raises :class:`PlanGateBlockedError` (exit 3)
+    before HEAD detection ever runs — "nothing to record" is knowable
+    without git, and reporting it as exit 0 was the F9 trap.
+    """
     uncommitted = get_uncommitted_issues(plan)
     if not uncommitted:
-        print(colorize("  No uncommitted issues to record.", "yellow"))
-        return []
+        raise _empty_record_refusal(plan)
 
     if not only_patterns:
         return None
@@ -148,10 +181,10 @@ def _cmd_commit_log_record(args: argparse.Namespace, plan: PlanModel) -> bool:
     note = getattr(args, "note", None)
     only_patterns: list[str] | None = getattr(args, "only", None)
 
-    sha, branch = _resolve_commit_identity(sha=sha, branch=branch)
+    # F9: emptiness is checked (and refused) before HEAD detection, so a
+    # non-git directory reports "nothing to record", never a HEAD error.
     issue_ids = _select_commit_issue_ids(plan, only_patterns=only_patterns)
-    if issue_ids == []:
-        return False
+    sha, branch = _resolve_commit_identity(sha=sha, branch=branch)
 
     record = record_commit(
         plan,

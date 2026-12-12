@@ -123,6 +123,7 @@ def _print_queue_order_violation(front_id: str, out_of_order: set[str]) -> None:
         print(f"    {issue_id}")
     print(colorize(f"\n  The current next item is: {front_id}", "dim"))
     print(colorize("  Items must be resolved in plan order. If you need to reprioritize:", "dim"))
+    print(colorize("    amussis plan focus <cluster>                # scope next to this cluster; its members then resolve in any order", "dim"))
     print(colorize("    amussis plan reorder <pattern> top            # move to front", "dim"))
     print(colorize("    amussis plan skip <pattern> --reason '...'    # skip for now", "dim"))
     print(colorize("    amussis next                                  # see what's next\n", "dim"))
@@ -204,6 +205,14 @@ def _check_queue_order_guard(
         issues=issues,
         front_ids=front_ids,
     )
+    # Focus is an explicit operator scoping decision: with an active cluster,
+    # its members may resolve in any order. The guard's discipline — plan
+    # order across the queue — is unchanged for everything unfocused.
+    active = plan.get("active_cluster")
+    if active and active in clusters:
+        focused_ids = set(coerce_sequence(clusters[active].get("issue_ids")))
+        focused_ids.add(active)
+        out_of_order -= focused_ids
     if not out_of_order:
         return False
 

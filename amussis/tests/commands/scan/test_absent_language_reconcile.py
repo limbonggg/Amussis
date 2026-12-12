@@ -292,7 +292,7 @@ def test_reconcile_helper_swallows_sweep_failures(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "amussis.app.commands.scan.cmd.reconcile_absent_language_states", _boom
     )
-    _reconcile_absent_languages(_sweep_args(), tmp_path, ".")  # must not raise
+    assert _reconcile_absent_languages(_sweep_args(), tmp_path, ".") is None  # must not raise
 
 def test_state_is_persisted_before_plan_references_are_superseded(
     monkeypatch, tmp_path, set_project_root

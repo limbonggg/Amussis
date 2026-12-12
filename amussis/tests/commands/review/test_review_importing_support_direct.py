@@ -96,7 +96,7 @@ def test_plan_sync_uses_narrow_plan_facades() -> None:
         "import_payload",
     ]
 
-    # The wave-4B facade boundary: ``_plan`` internals are reachable only
+    # The facade boundary: ``_plan`` internals are reachable only
     # through the narrow public facades, so plan_sync must not import any
     # ``_plan`` module directly; its plan-state reads come from plan_state.
     assert not imports_under(plan_sync_mod, "amussis.engine._plan")
@@ -131,7 +131,7 @@ def test_flags_validation_and_assessment_state_helpers() -> None:
         assessment_keys={"naming_quality"},
     )
     assert marked == 1
-    assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 5
+    assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 6  # scan_count + 2 (RV-P0-4)
 
     cleared = flags_mod.clear_provisional_override_flags(
         state,
@@ -143,11 +143,12 @@ def test_flags_validation_and_assessment_state_helpers() -> None:
 
 def test_sync_plan_after_import_no_living_plan(monkeypatch) -> None:
     monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: False)
-    plan_sync_mod.sync_plan_after_import(
+    outcome = plan_sync_mod.sync_plan_after_import(
         state={},
         diff={"new": 1, "reopened": 0},
         assessment_mode="issues_only",
     )
+    assert outcome.status == "skipped"
 
 
 def test_protected_review_issue_ids_for_import_reads_living_plan(monkeypatch, tmp_path) -> None:
@@ -860,11 +861,12 @@ def test_sync_plan_after_import_prunes_covered_subjective_ids(monkeypatch) -> No
 
     assert "subjective::naming_quality" not in plan["queue_order"]
     cluster = plan["clusters"]["auto/initial-review"]
-    assert cluster["issue_ids"] == [
-        "subjective::design_coherence",
-        "subjective::api_contrast",
-    ]
-    assert cluster["description"] == "Initial review of 2 unscored subjective dimensions"
+    # Retired mirror rows are stripped at load; the covered dimension
+    # leaves the cluster and no mirror members remain to describe.
+    assert "subjective::naming_quality" not in cluster["issue_ids"]
+    assert all(
+        not issue_id.startswith("subjective::") for issue_id in cluster["issue_ids"]
+    )
 
 
 def test_prune_covered_subjective_ids_never_rewrites_user_description() -> None:

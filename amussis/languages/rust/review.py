@@ -5,12 +5,11 @@ from __future__ import annotations
 import re
 
 from amussis.base.discovery.file_paths import rel_to_project
+from amussis.languages.rust._source_cache import masked_views_of
 from amussis.languages.rust.support import (
     USE_STATEMENT_RE,
     iter_pub_use_specs,
     iter_use_specs,
-    mask_rust_string_literals_preserve_lines,
-    strip_rust_comments,
 )
 
 HOLISTIC_REVIEW_DIMENSIONS: list[str] = [
@@ -90,8 +89,7 @@ _CONSTRUCTOR_TARGETS = frozenset({"Ok", "Err", "Some"})
 
 def _prepared(content: str) -> str:
     """Comment-stripped, string-masked source for structural regex scans."""
-    stripped = strip_rust_comments(content, preserve_lines=True)
-    return mask_rust_string_literals_preserve_lines(stripped)
+    return masked_views_of(content)[1]
 
 
 def _matching_brace(text: str, open_pos: int) -> int | None:

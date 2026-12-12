@@ -471,6 +471,7 @@ def test_refused_import_does_not_persist_coverage(set_project_root, tmp_path):
             {
                 "dimension": "cross_module_architecture",
                 "identifier": "positive_observation",
+                "kind": "positive",
                 "summary": "Good module boundaries across the codebase",
                 "related_files": ["src/a.py"],
                 "evidence": ["Boundary modules align with feature folders"],
@@ -544,7 +545,13 @@ def test_runner_usage_never_enters_scoring_state(set_project_root, tmp_path):
         "issues": [],
         "assessments": {"naming_quality": 90.0},
         "dimension_notes": {
-            "naming_quality": {"evidence": ["names read as what they do"]}
+            "naming_quality": {
+                "evidence": ["names read as what they do"],
+                "issues_preventing_higher_score": "residual generic names",
+            }
+        },
+        "dimension_judgment": {
+            "naming_quality": {"dimension_character": "mixed", "score_rationale": "evidence based fixture"}
         },
     }
     without_usage = _write_payload(tmp_path, name="without.json", **common)
@@ -613,7 +620,7 @@ def test_validate_import_without_packet_identity_still_passes(set_project_root, 
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
     )
 
-    do_validate_import(str(payload), _LANG)
+    assert do_validate_import(str(payload), _LANG) is None
 
 
 def test_bogus_sha_import_preserves_known_coverage_expectations(

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import CommandError, LockTimeoutError
 from amussis.engine.plan_state import PlanModel
 from amussis.state_io import mutate_state_and_plan
 from amussis.engine.plan_state import plan_path_for_state
@@ -50,6 +50,10 @@ def plan_state_transaction(
             effective_state_path,
             plan_path=effective_plan_path,
         )
+    except LockTimeoutError:
+        # Exit 3 (blocked), not this wrapper's generic failure: the lock
+        # error is an ``OSError`` subclass, so name it first (C2).
+        raise
     except OSError as exc:
         raise CommandError(f"could not save plan/state transaction: {exc}") from exc
 

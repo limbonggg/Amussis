@@ -4,10 +4,67 @@ from __future__ import annotations
 
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
-from amussis.tests.plan.test_stale_dimensions import (
-    _state_with_stale_dimensions,
-    _state_with_unscored_dimensions,
-)
+def _state_with_unscored_dimensions(*dim_keys: str) -> dict:
+    dim_scores: dict = {}
+    assessments: dict = {}
+    for dim_key in dim_keys:
+        dim_scores[dim_key] = {
+            "score": 0,
+            "strict": 0,
+            "checks": 1,
+            "failing": 0,
+            "detectors": {
+                "subjective_assessment": {
+                    "dimension_key": dim_key,
+                    "placeholder": True,
+                }
+            },
+        }
+        assessments[dim_key] = {
+            "score": 0.0,
+            "source": "scan_reset_subjective",
+            "placeholder": True,
+        }
+    work_items: dict[str, dict] = {}
+    return {
+        "work_items": work_items,
+        "issues": work_items,
+        "scan_count": 1,
+        "dimension_scores": dim_scores,
+        "subjective_assessments": assessments,
+    }
+
+
+def _state_with_stale_dimensions(*dim_keys: str, score: float = 50.0) -> dict:
+    dim_scores: dict = {}
+    assessments: dict = {}
+    for dim_key in dim_keys:
+        dim_scores[dim_key] = {
+            "score": score,
+            "strict": score,
+            "checks": 1,
+            "failing": 0,
+            "detectors": {
+                "subjective_assessment": {
+                    "dimension_key": dim_key,
+                    "placeholder": False,
+                }
+            },
+        }
+        assessments[dim_key] = {
+            "score": score,
+            "needs_review_refresh": True,
+            "refresh_reason": "mechanical_issues_changed",
+            "stale_since": "2025-01-01T00:00:00+00:00",
+        }
+    work_items: dict[str, dict] = {}
+    return {
+        "work_items": work_items,
+        "issues": work_items,
+        "scan_count": 5,
+        "dimension_scores": dim_scores,
+        "subjective_assessments": assessments,
+    }
 
 
 def test_backlog_has_unique_ids_across_mixed_work_item_kinds() -> None:
@@ -68,20 +125,20 @@ def _add_review_issue(state: dict, issue_id: str, dimension: str) -> None:
 def test_mixed_queue_execution_is_queue_backed() -> None:
     """Served IDs equal queued IDs, even before triage has ever run.
 
-    Reproduces the post-import state: initial subjective reviews were queued
-    by the boundary scan, the import appended review findings, and triage has
-    not run for the live set. The default surface must serve the queued
+    Reproduces the post-import state: initial subjective reviews were owed
+    by the boundary scan, the import appended review findings, and triage
+    has not run for the live set. The default surface must serve the queued
     reviews and findings — no more, no less.
     """
     queued_review = "review::.::holistic::cross_module_architecture::cycle"
     unqueued_review = "review::.::holistic::cross_module_architecture::extra"
-    queued_dimension = "subjective::design_coherence"
+    queued_dimension = "subjective_review::.::design_coherence"
     state = _state_with_unscored_dimensions("design_coherence")
     _add_review_issue(state, queued_review, "cross_module_architecture")
     _add_review_issue(state, unqueued_review, "cross_module_architecture")
 
     plan = empty_plan()
-    plan["queue_order"] = [queued_dimension, queued_review]
+    plan["queue_order"] = [queued_review]
     plan["plan_start_scores"] = {"strict": 75.0}
     plan["refresh_state"] = {"lifecycle_phase": "plan"}
 
@@ -98,10 +155,10 @@ def test_mixed_queue_execution_is_queue_backed() -> None:
     assert unqueued_review in {item["id"] for item in snapshot.backlog_items}
 
 
-def test_assessment_phase_serves_only_queued_dimension_items() -> None:
-    """Unqueued stale dimensions stay backlog; execution is the live queue."""
-    queued_dimension = "subjective::design_coherence"
-    unqueued_dimension = "subjective::error_consistency"
+def test_assessment_phase_serves_only_owed_dimension_items() -> None:
+    """Owed dimensions serve regardless of queue_order; completed ones do not."""
+    queued_dimension = "subjective_review::.::design_coherence"
+    other_dimension = "subjective_review::.::error_consistency"
     state = _state_with_stale_dimensions("design_coherence", "error_consistency")
 
     plan = empty_plan()
@@ -112,5 +169,9 @@ def test_assessment_phase_serves_only_queued_dimension_items() -> None:
     snapshot = build_queue_snapshot(state, plan=plan)
 
     assert snapshot.phase == "assessment"
-    assert [item["id"] for item in snapshot.execution_items] == [queued_dimension]
-    assert unqueued_dimension in {item["id"] for item in snapshot.backlog_items}
+    assert {item["id"] for item in snapshot.execution_items} == {
+        queued_dimension,
+        other_dimension,
+    }
+
+

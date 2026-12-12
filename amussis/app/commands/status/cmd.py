@@ -27,6 +27,7 @@ from amussis.base.coercions import (
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
+from amussis.intelligence.narrative.signals import compute_score_temporality, compute_strict_target, scoped_issues
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -38,6 +39,7 @@ from amussis.engine.scorecard.projection import (
 )
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
 from amussis.state_io import load_state
+from amussis.engine.plan_state import load_plan
 
 from .flow import render_terminal_status
 
@@ -83,11 +85,25 @@ def _refuse_unknown_explicit_lang(args: argparse.Namespace) -> None:
 
 
 def cmd_status(args: argparse.Namespace) -> None:
-    """Show score dashboard."""
-    if getattr(args, "by_language", False):
-        _refuse_flags_by_language_ignores(args)
-    else:
-        _refuse_unknown_explicit_lang(args)
+    """Show score dashboard.
+
+    In JSON mode every handler-time refusal self-emits its error document
+    before raising (scan-required and the pre-gate flag/language refusals
+    alike), because the CLI funnel deliberately stays out once the handler
+    has started -- a second document would corrupt stdout. The pre-gate
+    refusals used to raise bare, leaving ``status --json`` stdout empty
+    .
+    """
+    json_mode = bool(getattr(args, "json", False))
+    try:
+        if getattr(args, "by_language", False):
+            _refuse_flags_by_language_ignores(args)
+        else:
+            _refuse_unknown_explicit_lang(args)
+    except CommandError as exc:
+        if json_mode:
+            emit_document(_status_error_payload(exc))
+        raise
 
     if getattr(args, "by_language", False):
         _cmd_status_by_language(args)
@@ -96,7 +112,6 @@ def cmd_status(args: argparse.Namespace) -> None:
     state = runtime.state
     settings = runtime.settings
 
-    json_mode = bool(getattr(args, "json", False))
     _require_scan_inventory(state, json_mode=json_mode)
 
     stats = coerce_mapping(state["stats"])
@@ -114,6 +129,11 @@ def cmd_status(args: argparse.Namespace) -> None:
                 scorecard_dims,
                 subjective_measures,
                 suppression,
+                strict_target=compute_strict_target(
+                    measured_score_snapshot(state).strict,
+                    settings,
+                ),
+                plan=load_plan(),
             )
         )
         return
@@ -216,7 +236,16 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
 
     aggregate = aggregate_language_scores(rows)
     if getattr(args, "json", False):
-        emit_document(_by_language_json_payload(rows, aggregate))
+        settings = command_runtime(args).settings
+        emit_document(
+            _by_language_json_payload(
+                rows,
+                aggregate,
+                strict_target=compute_strict_target(
+                    (aggregate or {}).get("strict_score"), settings
+                ),
+            )
+        )
         return
 
     print(colorize("\nAmussis Status by Language\n", "bold"))
@@ -272,6 +301,8 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "score_confidence": {},
         "languages": [],
         "aggregate": None,
+        "strict_target": None,
+        "score_temporality": None,
     }
     payload.update(values)
     return payload
@@ -284,9 +315,13 @@ def _status_json_payload(
     scorecard_dims: list[dict],
     subjective_measures: list[dict],
     suppression: dict,
+    *,
+    strict_target: dict | None = None,
+    plan: dict | None = None,
 ) -> dict:
     scores = measured_score_snapshot(state)
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    score_temporality = compute_score_temporality(state, scoped_issues(state), plan)
     open_scope = (
         open_scope_breakdown(issues, state.get("scan_path"))
         if isinstance(issues, dict)
@@ -313,12 +348,16 @@ def _status_json_payload(
         score_confidence=coerce_optional_mapping(state.get("score_confidence")),
         languages=[],
         aggregate=None,
+        strict_target=strict_target,
+        score_temporality=score_temporality,
     )
 
 
 def _by_language_json_payload(
     rows: list[dict[str, object]],
     aggregate: dict[str, object] | None,
+    *,
+    strict_target: dict | None = None,
 ) -> dict[str, object]:
     """The per-language form of the one envelope.
 
@@ -343,6 +382,7 @@ def _by_language_json_payload(
         stats={"open": scores.get("open")} if aggregate else {},
         languages=rows,
         aggregate=aggregate,
+        strict_target=strict_target,
     )
 
 __all__ = ["cmd_status"]

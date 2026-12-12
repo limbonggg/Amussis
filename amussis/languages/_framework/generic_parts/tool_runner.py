@@ -6,7 +6,6 @@ import logging
 import os
 import re
 import shlex
-import shutil
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
@@ -20,6 +19,7 @@ from amussis.base.discovery.file_paths import (
     resolve_scan_file,
 )
 from amussis.base.discovery.source import get_exclusions
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
@@ -48,10 +48,26 @@ def _shell_argv(cmd: str) -> list[str]:
     return ["/bin/sh", "-c", cmd]
 
 
-def resolve_command_argv(cmd: str) -> list[str]:
-    """Return argv for subprocess.run without relying on shell=True."""
+def resolve_command_argv(
+    cmd: str, *, scan_root: Path | str | None = None
+) -> list[str]:
+    """Return argv for subprocess.run without relying on shell=True.
+
+    SEC-S3: a bare ``argv[0]`` is resolved through
+    :func:`amussis.base.exec_resolution.resolve_tool_path` against
+    *scan_root* on every platform — never ``shutil.which``, which on
+    Windows prepends the cwd (the scanned root) and lets a repo-shipped
+    ``cargo.exe``/``cppcheck.exe`` at the root win. When *scan_root* is
+    omitted the executed path is judged against the process cwd, so the
+    no-root form still refuses cwd-relative hits. When *scan_root* is
+    set and ``argv[0]`` is a bare name that does not resolve outside
+    the tree, the bare name is kept and ``run_tool_result`` refuses it
+    as ``tool_not_found`` without executing: on Windows ``CreateProcess``
+    tries the cwd (the scanned root) before ``PATH``, so executing a
+    bare unresolvable name would run a repo-planted binary.
+    """
     if _SHELL_META_CHARS.search(cmd):
-        return _shell_argv(cmd)
+        return _resolve_shell_command(cmd, scan_root)
     try:
         argv = shlex.split(cmd, posix=os.name != "nt")
     except ValueError:
@@ -61,11 +77,65 @@ def resolve_command_argv(cmd: str) -> list[str]:
             arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "\"'" else arg
             for arg in argv
         ]
-        if argv:
-            resolved = shutil.which(argv[0])
-            if resolved:
-                argv = [resolved, *argv[1:]]
+    if argv:
+        root: Path | str = scan_root if scan_root is not None else os.getcwd()
+        resolved = resolve_tool_path(argv[0], root)
+        if resolved:
+            argv = [resolved, *argv[1:]]
+        elif scan_root is not None and _is_bare_name(argv[0]):
+            return ["__amussis_unresolvable__", *argv]
     return argv if argv else _shell_argv(cmd)
+
+
+def _resolve_shell_command(
+    cmd: str, scan_root: Path | str | None
+) -> list[str]:
+    """Resolve a shell-meta command's leading bare tool outside the tree.
+
+    Generic tools ship commands like ``dialyzer --src -r . 2>&1`` or
+    ``nim check $(find ...) 2>&1``; the ``2>&1``/``$()`` metachars route
+    them through ``/bin/sh -c`` (``cmd.exe /c`` on Windows) with cwd at
+    the scan root, where a planted ``dialyzer.exe``/``zig.exe`` would
+    still win. Rewrite the leading bare token to its resolved absolute
+    path before handing the string to the shell; a bare leading token
+    that does not resolve outside *scan_root* fails closed to the
+    unresolvable marker (``run_tool_result`` reports tool_not_found
+    without executing). Commands whose leading token is a path, or
+    with no scan root, keep the historical shell argv.
+    """
+    if scan_root is None:
+        return _shell_argv(cmd)
+    stripped = cmd.lstrip()
+    if not stripped or stripped.startswith(("/", "\\")):
+        return _shell_argv(cmd)
+    parts = stripped.split(None, 1)
+    first = parts[0]
+    if not _is_bare_name(first):
+        return _shell_argv(cmd)
+    resolved = resolve_tool_path(first, scan_root)
+    if not resolved:
+        return [_UNRESOLVABLE_MARKER, first]
+    quoted = f'"{resolved}"' if os.name == "nt" else shlex.quote(resolved)
+    rewritten = quoted + (" " + parts[1] if len(parts) > 1 else "")
+    return _shell_argv(rewritten)
+
+
+def is_unresolvable_argv(argv: list[str]) -> bool:
+    """True when *argv* is the fail-closed unresolvable marker.
+
+    Direct callers of :func:`resolve_command_argv` (generic fixer,
+    cargo metadata) must check this before invoking a runner: the
+    marker is a bare name that ``CreateProcess`` would resolve
+    cwd-first on Windows, so executing it would run a planted binary.
+    """
+    return bool(argv) and argv[0] == _UNRESOLVABLE_MARKER
+
+
+def _is_bare_name(name: str) -> bool:
+    return bool(name) and not any(c in name for c in ("/", "\\", "\x00", ":"))
+
+
+_UNRESOLVABLE_MARKER = "__amussis_unresolvable__"
 
 
 def python_module_launcher(module: str) -> list[str]:
@@ -105,9 +175,17 @@ def run_tool_result(
 ) -> ToolRunResult:
     """Run an external tool and parse its output with explicit failure status."""
     runner = run_subprocess or subprocess.run
+    argv = resolve_command_argv(cmd, scan_root=path)
+    if argv and argv[0] == _UNRESOLVABLE_MARKER:
+        return ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind="tool_not_found",
+            message=f"tool {argv[1] if len(argv) > 1 else cmd!r} not found outside the scanned tree",
+        )
     try:
         result = runner(
-            resolve_command_argv(cmd),
+            argv,
             shell=False,
             cwd=str(path),
             capture_output=True,

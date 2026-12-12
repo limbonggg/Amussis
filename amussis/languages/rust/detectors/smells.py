@@ -13,10 +13,10 @@ from amussis.languages._framework.base.pattern_smells import (
     line_preview,
     scan_pattern_smells,
 )
+from amussis.languages.rust._source_cache import read_rust_stripped_lines, read_rust_text
 from amussis.languages.rust.support import (
     describe_rust_file,
     find_rust_files,
-    read_text_or_none,
     strip_rust_comments,
 )
 
@@ -52,10 +52,10 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
             continue
         total_files += 1
 
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
-        stripped = strip_rust_comments(content, preserve_lines=True)
+        stripped = read_rust_stripped_lines(absolute) or content
         normalized_file = rel(absolute)
 
         scan_pattern_smells(RUST_SMELL_CHECKS, normalized_file, content, stripped, smell_counts)

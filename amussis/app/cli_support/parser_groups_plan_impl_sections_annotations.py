@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 
+from .output_options import add_json_flag
+
 
 def _add_annotation_subparsers(plan_sub) -> None:
     p_describe = plan_sub.add_parser("describe", help="Set augmented description")
@@ -178,6 +180,7 @@ examples:
         dest="force_resolve",
         help="Bypass triage guardrail when new issues are pending triage",
     )
+    add_json_flag(p_resolve)
 
 
 __all__ = [

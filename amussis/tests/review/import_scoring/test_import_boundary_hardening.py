@@ -232,7 +232,7 @@ def test_p4_overlong_issue_text_truncated_in_partial(tmp_path: Path):
     assert any("summary" in warning and "truncated" in warning for warning in warnings)
 
 
-def test_q4_overlong_context_updates_refused_and_truncated(tmp_path: Path):
+def test_overlong_context_updates_refused_and_truncated(tmp_path: Path):
     payload = {
         "issues": [],
         "context_updates": {
@@ -265,7 +265,7 @@ def test_q4_overlong_context_updates_refused_and_truncated(tmp_path: Path):
     )
 
 
-def test_q4_overlong_runner_model_refused_and_truncated(tmp_path: Path):
+def test_overlong_runner_model_refused_and_truncated(tmp_path: Path):
     payload = {
         "issues": [],
         "runner_usage": {"batch": {"model": "m" * 50000, "tokens_in": 7}},

@@ -484,18 +484,17 @@ class TestComputeHealthScore:
 
 
 class TestVerifiedStrictInvariant:
-    """verified <= strict <= overall for every *readable* payload shape.
+    """verified <= strict <= overall for every payload shape.
 
-    The three channels are nested by construction for a fresh measurement,
-    and the *missing-key* fallbacks preserve the nesting for legacy/sparse
+    The three channels are nested by construction for a fresh measurement;
+    the *missing-key* fallbacks preserve the nesting for legacy/sparse
     persisted rows (missing verified reads strict, missing strict reads
-    lenient). A *present-but-corrupt* field instead keeps the documented
-    per-field absent default 0.0 (``_carried_score`` / ``coerce_percent``),
-    so a corrupt strict next to a readable verified, or a corrupt lenient
-    next to a readable strict, still inverts the aggregate — the recorded
-    values are never rewritten to manufacture an ordering. Those two
-    counterexample directions are pinned explicitly in
-    ``test_corrupt_present_fields_keep_per_field_zero``.
+    lenient); and the aggregate clamps each stricter channel to the
+    channel below it, so a *present-but-corrupt* field — which keeps its
+    per-field absent default 0.0 in its own channel — can no longer invert
+    the tuple either (S2 residual). Recorded dimension values are never
+    rewritten; the clamp is a property of the aggregate only, pinned in
+    ``test_corrupt_present_fields_keep_per_channel_zero``.
     """
 
     @staticmethod
@@ -602,18 +601,21 @@ class TestVerifiedStrictInvariant:
             )
             assert verified <= strict <= overall, dims
 
-    def test_corrupt_present_fields_keep_per_field_zero(self):
-        """A *present-but-corrupt* field reads 0.0 in its own channel only.
+    def test_corrupt_present_fields_keep_per_channel_zero(self):
+        """A corrupt field keeps 0.0 in its own channel; the aggregate clamps.
 
         The missing-key ladder (verified→strict→lenient) preserves the
-        ordering for legacy/sparse rows, but a field that is present and
+        ordering for legacy/sparse rows, and a field that is present and
         unreadable keeps the documented per-field absent default instead of
-        borrowing a neighbour channel's value. Both inversion directions
-        are therefore still reachable from hand-edited/legacy payloads and
-        are pinned here as the known exception, not hidden:
+        borrowing a neighbour channel's value. What changes (S2 residual)
+        is the *aggregate*: each stricter channel is capped at the channel
+        below, so the tuple can never invert even though the corrupt field
+        still reads 0.0 in its own channel:
 
-        * strict corrupt + verified readable → strict 0.0 < verified.
-        * lenient corrupt + strict readable → overall 0.0 < strict.
+        * strict corrupt + verified readable → strict 0.0, verified clamped
+          to strict (0.0), lenient untouched.
+        * lenient corrupt + strict readable → overall 0.0, strict and
+          verified clamped to overall (0.0).
         """
         base = {"checks": 400, "detectors": {"structural": {"potential": 400}}}
 
@@ -631,7 +633,7 @@ class TestVerifiedStrictInvariant:
             compute_health_score(
                 strict_corrupt, score_key="verified_strict_score"
             )
-            == 10.0
+            == 0.0
         )
 
         lenient_corrupt = {
@@ -643,12 +645,12 @@ class TestVerifiedStrictInvariant:
             }
         }
         assert compute_health_score(lenient_corrupt) == 0.0
-        assert compute_health_score(lenient_corrupt, score_key="strict") == 90.0
+        assert compute_health_score(lenient_corrupt, score_key="strict") == 0.0
         assert (
             compute_health_score(
                 lenient_corrupt, score_key="verified_strict_score"
             )
-            == 80.0
+            == 0.0
         )
 
     def test_fresh_bundle_channels_are_ordered(self):
@@ -811,20 +813,34 @@ class TestComputeHealthBreakdown:
                 "tier": 4,
                 "checks": SUBJECTIVE_CHECKS,
                 "failing": 0,
-                "detectors": {"subjective_assessment": {}},
+                "detectors": {"subjective_assessment": {"configured_weight": 22.0}},
             },
         }
         breakdown = compute_health_breakdown(scores)
-        assert breakdown["mechanical_fraction"] == pytest.approx(0.25)
-        assert breakdown["subjective_fraction"] == pytest.approx(0.75)
-        assert breakdown["overall_score"] == pytest.approx(85.0, abs=0.1)
+        # D-C: one dimension of weight 22 out of the configured 123 spends
+        # only its coverage share of the 75% budget; the remainder goes to
+        # mechanical. Full coverage (all 20) restores 0.25/0.75 exactly —
+        # see test_channel_correctness.py.
+        expected_subjective = 0.75 * 22.0 / 123.0
+        assert breakdown["subjective_fraction"] == pytest.approx(
+            expected_subjective
+        )
+        assert breakdown["mechanical_fraction"] == pytest.approx(
+            1.0 - expected_subjective
+        )
+        assert breakdown["overall_score"] == pytest.approx(
+            100.0 * (1.0 - expected_subjective) + 80.0 * expected_subjective,
+            abs=0.1,
+        )
 
         rows = {entry["name"]: entry for entry in breakdown["entries"]}
         assert rows["High elegance"]["pool"] == "subjective"
-        assert rows["High elegance"]["overall_drag"] == pytest.approx(15.0, abs=0.1)
+        assert rows["High elegance"]["overall_drag"] == pytest.approx(
+            expected_subjective * 20.0, abs=0.1
+        )
         assert rows["Code quality"]["pool"] == "mechanical"
         assert rows["Code quality"]["overall_contribution"] == pytest.approx(
-            25.0, abs=0.1
+            100.0 * (1.0 - expected_subjective), abs=0.1
         )
 
     def test_mechanical_only_falls_back_to_full_mechanical_fraction(self):

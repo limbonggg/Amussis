@@ -230,12 +230,13 @@ class TestSubjectiveScoring:
         assert det["assessment_score"] == 0.0
 
     def test_corrupt_assessment_does_not_drag_the_headline_like_a_zero(self):
-        """One corrupt file must not cost the subjective fraction.
+        """One corrupt file must not cost the subjective share.
 
-        With perfect mechanical coverage, a measured-zero verdict costs the
-        full 75-point subjective budget (100 -> 25), while a corrupt
-        assessment — unmeasured — leaves the headline at the mechanical
-        score, exactly as having no assessment does.
+        With perfect mechanical coverage, a measured-zero verdict on the
+        weight-2 naming dimension costs only its D-C coverage-scaled share
+        (2/123 of the 75% budget, 100 -> 98.8), while a corrupt assessment —
+        unmeasured — leaves the headline at the mechanical score, exactly
+        as having no assessment does.
         """
         from amussis.engine._scoring.state_integration import recompute_stats
         from amussis.engine._state.schema import empty_state
@@ -248,10 +249,10 @@ class TestSubjectiveScoring:
             recompute_stats(state)
             return state["overall_score"]
 
-        assert headline({"naming_quality": {"score": 0}}) == 25.0
+        assert headline({"naming_quality": {"score": 0}}) == 98.8
         assert headline({"naming_quality": {"score": "n/a"}}) == 100.0
         assert headline({"naming_quality": {"score": "n/a"}}) == headline(None)
-        assert headline({"naming_quality": {"score": 80}}) == 85.0
+        assert headline({"naming_quality": {"score": 80}}) == 99.8
 
     @pytest.mark.parametrize(
         "payload",
@@ -553,9 +554,8 @@ class TestDisplayNames:
         """DISPLAY_NAMES covers all review dimensions."""
         from amussis.intelligence.review import DIMENSIONS as REVIEW_DIMS
 
-        for dim in REVIEW_DIMS:
-            if dim in DISPLAY_NAMES:
-                continue
+        missing = [dim for dim in REVIEW_DIMS if dim not in DISPLAY_NAMES]
+        assert missing == [], f"review dimensions without a display name: {missing}"
 
     def test_display_names_fit_scorecard(self):
         """All display names are at most 18 chars (fits ~120px monospace column)."""

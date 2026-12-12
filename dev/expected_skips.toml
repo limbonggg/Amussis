@@ -307,8 +307,22 @@ missing = "tree-sitter-language-pack"
 reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
 
 [[skip]]
-module = "amussis.tests.lang.common.test_treesitter_relative_graph"
-# 4 test(s) in this module skip as a unit.
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[False-False]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[False-True]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[True-False]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[True-True]"
 missing = "tree-sitter-language-pack"
 reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
 
@@ -712,6 +726,26 @@ nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_a_dir_fd_relative
 platform = "win32"
 reason = "dir_fd and /proc/self/fd are POSIX-only; Windows cannot express a directory-fd-relative write."
 
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1Enospc.test_status_json_to_dev_full"
+platform = "win32"
+reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_scan_trust_hardening.test_shell_arm_executes_spaced_path_entry"
+platform = "win32"
+reason = "the test skips in-body on os.name == 'nt': it pins the POSIX /bin/sh shell-arm string shape, which does not exist on Windows (cmd.exe spawn)."
+
+[[skip]]
+nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_a_hardlink_out_of_real_state"
+platform = "win32"
+reason = "the test is skipif(os.name != 'posix'): hardlink semantics are POSIX."
+
+[[skip]]
+nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_ftruncate_through_an_int_descriptor"
+platform = "win32"
+reason = "the test is skipif(os.name != 'posix'): /proc/self/fd is POSIX-only."
+
 
 [report]
 # Three numbers, always with the profile that produced them:
@@ -761,8 +795,8 @@ format = "{collected} collected / {executed} executed / {skipped} skipped @ {ins
 # floors to match, and commit them together with the test changes that moved
 # the count. A removal that lowers the count is exactly what the baseline
 # exists to expose: do not regenerate over an unexplained drop.
-min_collected_core = 12052
-min_collected_full = 12061
+min_collected_core = 12006
+min_collected_full = 12015
 [[skip]]
 module = "amussis.tests.base.test_discovery_gitignore"
 # 13 test(s) in this module skip as a unit; every case exercises git-aware

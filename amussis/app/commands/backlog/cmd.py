@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.guardrails import (
@@ -40,8 +41,13 @@ def cmd_backlog(args: argparse.Namespace) -> None:
         # Backlog hands out direct resolve commands outside the queue; while
         # triage is pending that bypasses the review gate ``next`` enforces,
         # so the guardrail banner + terse state line belong on this surface.
-        print_triage_guardrail_info(plan=plan, state=state)
-        print_triage_state_line(plan=plan, state=state)
+        advisory_stream = (
+            sys.stderr if getattr(args, "output", None) else sys.stdout
+        )
+        print_triage_guardrail_info(
+            plan=plan, state=state, stream=advisory_stream
+        )
+        print_triage_state_line(plan=plan, state=state, stream=advisory_stream)
 
     build_and_render_queue(
         args,

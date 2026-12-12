@@ -54,7 +54,7 @@ def cmd_autofix(args: argparse.Namespace) -> None:
     lang, fixer = resolve_fixer_config(args, fixer_name)
 
     if not dry_run:
-        _warn_uncommitted_changes()
+        _warn_uncommitted_changes(path)
     entries = _detect(fixer, path)
     if not entries:
         print(colorize(f"No {fixer.label} found.", "green"))

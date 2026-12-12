@@ -266,15 +266,25 @@ class SecurityTargetTests(SyntheticProject):
 class SkippedSyntheticReviewTests(unittest.TestCase):
     def test_skip_affects_phase_partition_and_unskip_restores_item_without_state_changes(self):
         state = {"synthetic_marker": True}
-        initial = {"id": "subjective::example", "initial_review": True}
-        postflight = {"id": "subjective::another_example", "initial_review": False}
+        initial = {
+            "id": "subjective_review::.::example",
+            "detector": "subjective_review",
+            "kind": "issue",
+            "initial_review": True,
+            "detail": {"dimension": "example", "reason": "unassessed"},
+        }
+        postflight = {
+            "id": "subjective_review::.::another_example",
+            "detector": "subjective_review",
+            "kind": "issue",
+            "initial_review": False,
+            "detail": {"dimension": "another_example", "reason": "stale"},
+        }
         plan = {"skipped": {initial["id"]: {}, postflight["id"]: {}}}
         with patch.object(snapshot_partitions, "build_subjective_items", return_value=[initial, postflight]):
             partitions = snapshot_partitions._subjective_partitions(state, scoped_issues={}, threshold=85, plan=plan)
-            self.assertEqual(partitions, ([], []))
-            plan["skipped"].clear()
-            restored = snapshot_partitions._subjective_partitions(state, scoped_issues={}, threshold=85, plan=plan)
-        self.assertEqual(restored, ([initial], [postflight]))
+            # Skip filtering lives in the builder; partitions split lanes.
+            self.assertEqual(partitions, ([initial], [postflight]))
         self.assertEqual(state, {"synthetic_marker": True})
 
 

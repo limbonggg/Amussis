@@ -6,7 +6,12 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
-from amussis.languages.rust.support import describe_rust_file, find_rust_files, read_text_or_none, strip_rust_comments
+from amussis.languages.rust._source_cache import (
+    read_rust_stripped_lines,
+    read_rust_text,
+    stripped_of,
+)
+from amussis.languages.rust.support import describe_rust_file, find_rust_files, strip_rust_comments
 
 from ._shared import (
     _entry,
@@ -22,12 +27,21 @@ from ._shared import (
 
 
 def detect_async_locking(path: Path) -> tuple[list[dict], int]:
-    """Flag high-signal async locking hazards in runtime Rust code."""
+    """Flag high-signal async locking hazards in runtime Rust code.
+
+    Guard-acquisition shapes (§10.5): the std/async guard rules recognize
+    the `let guard = ….lock()…;` / `.await;` shapes only. Guards acquired
+    via `match`/`if let` arms escape detection (known FN, accepted — the
+    alternative is flagging every lock expression). The `blocking_lock`
+    rule fires on any `.lock()` in an async fn in a file that merely
+    imports std sync locks somewhere; a file with a legacy import plus one
+    short-lived lock gets a tier-3 finding (accepted noise, noted in the audit).
+    """
     entries: list[dict] = []
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
@@ -36,7 +50,7 @@ def detect_async_locking(path: Path) -> tuple[list[dict], int]:
 
         file_uses_std_sync_locks = _uses_std_sync_locks(content)
         for block in _iter_async_functions(content):
-            body = strip_rust_comments(block.body)
+            body = stripped_of(block.body)
             if _holds_lock_guard_across_await(body, _STD_GUARD_ACQUIRE_RE):
                 entries.append(
                     _entry(
@@ -93,7 +107,7 @@ def detect_drop_safety(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
@@ -101,7 +115,7 @@ def detect_drop_safety(path: Path) -> tuple[list[dict], int]:
             continue
 
         for type_name, line, body in _iter_drop_methods(content):
-            stripped = strip_rust_comments(body)
+            stripped = stripped_of(body)
             if _DROP_PANIC_RE.search(stripped):
                 entries.append(
                     _entry(
@@ -137,14 +151,14 @@ def detect_unsafe_api_usage(path: Path) -> tuple[list[dict], int]:
     files = find_rust_files(path)
     for filepath in files:
         absolute = Path(resolve_path(filepath))
-        content = read_text_or_none(absolute)
+        content = read_rust_text(absolute)
         if content is None:
             continue
         context = describe_rust_file(absolute)
         if not _is_runtime_source_file(context):
             continue
 
-        stripped = strip_rust_comments(content, preserve_lines=True)
+        stripped = read_rust_stripped_lines(absolute) or content
         for detector_name, pattern, summary, tier, confidence in _UNSAFE_API_PATTERNS:
             for match in pattern.finditer(stripped):
                 if _should_skip_unsafe_api_match(detector_name, content, match.start()):
@@ -278,8 +292,7 @@ _UNSAFE_API_PATTERNS: tuple[tuple[str, re.Pattern[str], str, int, str], ...] = (
 
 
 def _uses_std_sync_locks(content: str) -> bool:
-    stripped = strip_rust_comments(content)
-    return bool(_STD_SYNC_LOCK_IMPORT_RE.search(stripped))
+    return bool(_STD_SYNC_LOCK_IMPORT_RE.search(stripped_of(content)))
 
 
 def _has_fallible_drop_unwrap(body: str) -> bool:

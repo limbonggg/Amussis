@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from amussis.base import config as config_mod
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import CommandError, LockTimeoutError
 from amussis.state_io import mutate_state
 from amussis.state_io import StateModel
 
@@ -20,6 +20,12 @@ def mutate_state_or_exit(
     """Run a locked read-modify-write on state with a consistent CLI boundary."""
     try:
         return mutate_state(fn, state_file)
+    except LockTimeoutError:
+        # Contention is exit 3 (blocked), never the generic failure this
+        # wrapper otherwise reports: ``LockTimeoutError`` is an ``OSError``
+        # by design, so it must be named before the broad catch below
+        # .
+        raise
     except OSError as exc:
         raise CommandError(f"could not save state: {exc}") from exc
 
@@ -27,6 +33,8 @@ def save_config_or_exit(config: dict) -> None:
     """Persist config with a consistent CLI error boundary."""
     try:
         config_mod.save_config(config)
+    except LockTimeoutError:
+        raise
     except OSError as exc:
         raise CommandError(f"could not save config: {exc}") from exc
 

@@ -34,11 +34,33 @@ def _issue(
 
 def _state(issues: list[dict], *, dimension_scores: dict | None = None) -> dict:
     work_items = {f["id"]: f for f in issues}
-    return {
+    scores = dict(dimension_scores or {})
+    assessments: dict = {}
+    from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
+
+    key_by_display = {v.lower(): k for k, v in DISPLAY_NAMES.items()}
+    for display, entry in scores.items():
+        entry.setdefault(
+            "detectors",
+            {"subjective_assessment": {"dimension_key": key_by_display.get(display.lower(), display)}},
+        )
+        dim_key = entry["detectors"]["subjective_assessment"].get("dimension_key", display)
+        if entry.get("stale"):
+            assessments[dim_key] = {
+                "score": entry.get("score", 0),
+                "needs_review_refresh": True,
+                "refresh_reason": "mechanical_issues_changed",
+                "stale_since": "2025-01-01T00:00:00+00:00",
+            }
+    state = {
         "work_items": work_items,
         "issues": work_items,
-        "dimension_scores": dimension_scores or {},
+        "dimension_scores": scores,
+        "scan_history": [{"timestamp": "2025-01-01T00:00:00+00:00"}],
     }
+    if assessments:
+        state["subjective_assessments"] = assessments
+    return state
 
 
 def test_review_issue_uses_natural_tier():
@@ -51,11 +73,13 @@ def test_review_issue_uses_natural_tier():
     state = _state(
         [review],
         dimension_scores={
-            "Naming quality": {"score": 94.0, "strict": 94.0, "failing": 1}
+            "Naming quality": {"score": 99.0, "strict": 99.0, "failing": 1}
         },
     )
 
-    queue = build_work_queue(state, count=None, include_subjective=False)
+    queue = build_work_queue(
+        state, count=None, include_subjective=True, subjective_threshold=95
+    )
     by_id = {item["id"]: item for item in queue["items"] if item["kind"] == "issue"}
     assert "review::src/a.py::naming" in by_id
     assert by_id["review::src/a.py::naming"]["tier"] == 2
@@ -103,16 +127,21 @@ def test_review_items_sort_by_issue_weight_within_tier():
     state = _state(
         [standard, holistic],
         dimension_scores={
-            "Naming quality": {"score": 92.0, "strict": 92.0, "failing": 2},
-            "Logic clarity": {"score": 88.0, "strict": 88.0, "failing": 3},
+            "Naming quality": {"score": 99.0, "strict": 99.0, "failing": 2},
+            "Logic clarity": {"score": 98.0, "strict": 98.0, "failing": 3},
         },
     )
 
-    queue = build_work_queue(state, count=None, include_subjective=False)
+    queue = build_work_queue(
+        state, count=None, include_subjective=False, subjective_threshold=95
+    )
     assert [item["id"] for item in queue["items"][:2]] == [
         "review::src/a.py::logic",
         "review::src/a.py::naming",
     ]
+    assert all(
+        item.get("detector") != "subjective_review" for item in queue["items"]
+    )
 
 
 def test_queue_contains_mechanical_and_synthetic_subjective_items():
@@ -126,7 +155,7 @@ def test_queue_contains_mechanical_and_synthetic_subjective_items():
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = {item["id"] for item in queue["items"]}
-    assert "subjective::naming_quality" in ids
+    assert "subjective_review::.::naming_quality" in ids
 
 
 def test_subjective_items_do_not_starve_objective_queue_head():
@@ -192,11 +221,12 @@ def test_explain_payload_added_when_requested():
 
 
 def test_subjective_items_respect_target_threshold():
+    """Threshold gates under-target requests; stale dims always owe one."""
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {"score": 94.0, "strict": 94.0, "failing": 2, "stale": True},
-            "AI generated debt": {"score": 96.0, "strict": 96.0, "failing": 1, "stale": True},
+            "Naming quality": {"score": 94.0, "strict": 94.0, "failing": 2},
+            "AI generated debt": {"score": 96.0, "strict": 96.0, "failing": 1},
         },
     )
 
@@ -204,8 +234,8 @@ def test_subjective_items_respect_target_threshold():
         state, count=None, include_subjective=True, subjective_threshold=95
     )
     ids = {item["id"] for item in queue["items"]}
-    assert "subjective::naming_quality" in ids
-    assert "subjective::ai_generated_debt" not in ids
+    assert "subjective_review::.::naming_quality" in ids
+    assert "subjective_review::.::ai_generated_debt" not in ids
 
 
 def test_subjective_item_uses_show_review_when_matching_review_issues_exist():
@@ -225,10 +255,9 @@ def test_subjective_item_uses_show_review_when_matching_review_issues_exist():
     queue = build_work_queue(
         state, count=None, include_subjective=True, subjective_threshold=95
     )
-    item = queue["items"][0]
-    assert item["id"] == "review::.::holistic::mid_level_elegance::split"
-    assert item["kind"] == "issue"
-    assert all(entry["kind"] != "subjective_dimension" for entry in queue["items"])
+    ids = [item["id"] for item in queue["items"]]
+    assert "subjective_review::.::mid_level_elegance" in ids
+    assert all(entry["kind"] == "issue" for entry in queue["items"])
 
 
 def test_stale_subjective_item_uses_show_review_when_matching_review_issues_exist():
@@ -265,10 +294,9 @@ def test_stale_subjective_item_uses_show_review_when_matching_review_issues_exis
     queue = build_work_queue(
         state, count=None, include_subjective=True, subjective_threshold=95
     )
-    item = queue["items"][0]
-    assert item["id"] == "review::.::holistic::initialization_coupling::abc12345"
-    assert item["kind"] == "issue"
-    assert all(entry["kind"] != "subjective_dimension" for entry in queue["items"])
+    ids = [item["id"] for item in queue["items"]]
+    assert "subjective_review::.::initialization_coupling" in ids
+    assert all(entry["kind"] == "issue" for entry in queue["items"])
 
 
 def test_unassessed_subjective_item_points_to_holistic_refresh():
@@ -283,10 +311,10 @@ def test_unassessed_subjective_item_points_to_holistic_refresh():
         state, count=None, include_subjective=True, subjective_threshold=95
     )
     subj = next(
-        item for item in queue["items"] if item["kind"] == "subjective_dimension"
+        item for item in queue["items"] if item["detector"] == "subjective_review"
     )
-    assert subj["id"] == "subjective::high_level_elegance"
-    assert subj["primary_command"] == "amussis review --prepare --dimensions high_level_elegance"
+    assert subj["id"] == "subjective_review::.::high_level_elegance"
+    assert "amussis review --prepare" in subj["summary"]
 
 
 def test_subjective_review_issue_points_to_review_triage():
@@ -299,7 +327,10 @@ def test_subjective_review_issue_points_to_review_triage():
     )
     state = _state([coverage])
 
-    queue = build_work_queue(state, count=None, include_subjective=False)
+    excluded = build_work_queue(state, count=None, include_subjective=False)
+    assert excluded["items"] == []
+
+    queue = build_work_queue(state, count=None, include_subjective=True)
     item = queue["items"][0]
     assert item["primary_command"] == "amussis review --prepare --dimensions naming_quality"
 
@@ -310,7 +341,10 @@ def test_subjective_review_issue_is_marked_subjective():
         detector="subjective_review",
         detail={"dimension": "naming_quality"},
     )
-    queue = build_work_queue(_state([issue]), count=None, include_subjective=False)
+    excluded = build_work_queue(_state([issue]), count=None, include_subjective=False)
+    assert excluded["items"] == []
+
+    queue = build_work_queue(_state([issue]), count=None, include_subjective=True)
     by_id = {item["id"]: item for item in queue["items"]}
     assert by_id[issue["id"]]["is_subjective"] is True
 
@@ -325,7 +359,10 @@ def test_holistic_subjective_review_issue_points_to_holistic_refresh():
     )
     state = _state([holistic])
 
-    queue = build_work_queue(state, count=None, include_subjective=False)
+    excluded = build_work_queue(state, count=None, include_subjective=False)
+    assert excluded["items"] == []
+
+    queue = build_work_queue(state, count=None, include_subjective=True)
     item = queue["items"][0]
     assert item["primary_command"] == "amussis review --prepare"
 
@@ -372,19 +409,19 @@ def test_subjective_threshold_clamped_to_valid_range():
     state = _state(
         [],
         dimension_scores={
-            "Naming quality": {"score": 50.0, "strict": 50.0, "failing": 1, "stale": True},
+            "Naming quality": {"score": 50.0, "strict": 50.0, "failing": 1},
         },
     )
     queue = build_work_queue(
         state, count=None, include_subjective=True, subjective_threshold=-10
     )
-    subj_items = [item for item in queue["items"] if item["kind"] == "subjective_dimension"]
+    subj_items = [item for item in queue["items"] if item.get("detector") == "subjective_review"]
     assert subj_items == []
 
     queue2 = build_work_queue(
         state, count=None, include_subjective=True, subjective_threshold=200
     )
-    subj_items2 = [item for item in queue2["items"] if item["kind"] == "subjective_dimension"]
+    subj_items2 = [item for item in queue2["items"] if item.get("detector") == "subjective_review"]
     assert len(subj_items2) >= 1
 
 
@@ -491,7 +528,7 @@ def test_chronic_mode_excludes_subjective_items():
     queue = build_work_queue(
         state, chronic=True, count=None, include_subjective=True
     )
-    subj_items = [item for item in queue["items"] if item["kind"] == "subjective_dimension"]
+    subj_items = [item for item in queue["items"] if item.get("detector") == "subjective_review"]
     assert subj_items == []
 
 
@@ -524,7 +561,7 @@ def test_stale_subjective_gated_when_objective_backlog_exists():
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = [item["id"] for item in queue["items"]]
-    subj_ids = [i for i in ids if i.startswith("subjective::")]
+    subj_ids = [i for i in ids if i.startswith("subjective_review::")]
 
     assert len(subj_ids) == 0
     assert len(ids) == 4
@@ -555,10 +592,10 @@ def test_stale_subjective_appear_when_no_objective_backlog():
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = [item["id"] for item in queue["items"]]
-    subj_ids = [i for i in ids if i.startswith("subjective::")]
+    subj_ids = [i for i in ids if i.startswith("subjective_review::")]
 
     assert len(subj_ids) == 1
-    assert "subjective::naming_quality" in ids
+    assert "subjective_review::.::naming_quality" in ids
 
 
 def test_under_target_subjective_appear_when_no_objective_backlog():
@@ -600,7 +637,7 @@ def test_under_target_subjective_appear_when_no_objective_backlog():
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = {item["id"] for item in queue["items"]}
 
-    assert all(fid.startswith("subjective::") for fid in ids)
+    assert all(fid.startswith("subjective_review::") for fid in ids)
 
 
 def test_unassessed_subjective_visible_with_objective_backlog():
@@ -638,22 +675,29 @@ def test_unassessed_subjective_visible_with_objective_backlog():
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = [item["id"] for item in queue["items"]]
-    subj_ids = [i for i in ids if i.startswith("subjective::")]
+    subj_ids = [i for i in ids if i.startswith("subjective_review::")]
 
     assert len(subj_ids) == 1
-    assert "subjective::naming_quality" in ids
+    assert "subjective_review::.::naming_quality" in ids
     assert len(ids) == 1
 
 
 def test_high_impact_subjective_before_low_impact_mechanical():
     """A subjective dimension with high headroom sorts before a mechanical
-    issue in a near-perfect dimension."""
+    issue in a near-perfect dimension.
+
+    Under D-C a dimension's per-point value is its coverage-scaled share,
+    so the fixture uses High elegance (weight 22/123) rather than the
+    weight-2 naming nudge, whose ~1.2% share no longer outranks even a
+    small mechanical issue — that is the intended D-C behavior.
+    """
     from amussis.engine._work_queue.ranking import enrich_with_impact, item_sort_key
 
     subj_item = {
-        "id": "subjective::naming",
-        "kind": "subjective_dimension",
-        "detail": {"dimension_name": "Naming quality", "strict_score": 43.0},
+        "id": "subjective_review::.::high_level_elegance",
+        "kind": "issue",
+        "detector": "subjective_review",
+        "detail": {"dimension": "high_level_elegance", "strict_score": 43.0},
         "confidence": "medium",
     }
     mech_item = {
@@ -665,12 +709,15 @@ def test_high_impact_subjective_before_low_impact_mechanical():
     }
 
     dimension_scores = {
-        "Naming quality": {
+        "High elegance": {
             "score": 43.0,
             "strict": 43.0,
             "failing": 3,
             "detectors": {
-                "subjective_assessment": {"dimension_key": "naming_quality"},
+                "subjective_assessment": {
+                    "dimension_key": "high_level_elegance",
+                    "configured_weight": 22.0,
+                },
             },
         },
         "Code quality": {
@@ -787,7 +834,7 @@ def test_evidence_only_items_dont_block_subjective():
     queue = build_work_queue(state, count=None, include_subjective=True)
     subj_ids = [
         item["id"] for item in queue["items"]
-        if item["kind"] == "subjective_dimension"
+        if item.get("detector") == "subjective_review"
     ]
     assert len(subj_ids) == 1
 

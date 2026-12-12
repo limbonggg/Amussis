@@ -1662,34 +1662,39 @@ def test_unreadable_subjective_count_routes_to_the_review_queue() -> None:
         assert subjective_rerun_command(entries) == expected
 
 
-def test_unreadable_subjective_count_is_unknown_in_the_queue_and_helper() -> None:
-    """The same fabricated zero reached the work queue and the `next` helper."""
+def test_unreadable_subjective_count_is_unknown_in_the_projection_and_helper() -> None:
+    """The same fabricated zero reached the projection and the `next` helper."""
+    from amussis.engine.scorecard.projection import all_subjective_entries
+
     state = _subjective_state(None)
 
     low = _low_subjective_dimensions(state, state["dimension_scores"], threshold=85.0)
     assert low and low[0][2] is None
 
+    entries = all_subjective_entries(state, dim_scores=state["dimension_scores"])
+    assert entries and entries[0]["failing"] is None
+
     state["dimension_scores"][_SUBJECTIVE]["stale"] = True
     items = build_subjective_items(state, {}, threshold=85.0)
     assert items
-    assert items[0]["detail"]["failing"] is None
+    assert items[0]["id"] == "subjective_review::.::naming_quality"
+    assert "failing" not in items[0]["detail"]
 
     state = _subjective_state(0)
-    state["dimension_scores"][_SUBJECTIVE]["stale"] = True
-    items = build_subjective_items(state, {}, threshold=85.0)
-    assert items
-    assert items[0]["detail"]["failing"] == 0
+    entries = all_subjective_entries(state, dim_scores=state["dimension_scores"])
+    assert entries and entries[0]["failing"] == 0
 
 
 def test_corrupt_subjective_strict_is_skipped_or_na_never_a_number() -> None:
-    """A present-but-corrupt ``strict`` must not reach the queue as a number.
+    """A present-but-corrupt ``strict`` must not reach consumers as a number.
 
     ``all_subjective_entries`` projects such a field as ``None``. The `next`
-    helper skips it (it cannot be ranked), and the work-queue item builder keeps
-    a stale/unassessed dimension but prints ``n/a`` instead of borrowing the
-    lenient score or formatting ``None``. Pre-fix, ``float(None)`` raised
-    ``TypeError`` out of ``build_subjective_items`` and out of `next`'s render.
+    helper skips it (it cannot be ranked), and the canonical queue request
+    carries no score at all, so nothing downstream formats ``None`` or
+    borrows the lenient score.
     """
+    from amussis.engine.scorecard.projection import all_subjective_entries
+
     for corrupt in ("x", 500, float("nan"), -5):
         state = _subjective_state(2)
         state["dimension_scores"][_SUBJECTIVE]["strict"] = corrupt
@@ -1697,11 +1702,15 @@ def test_corrupt_subjective_strict_is_skipped_or_na_never_a_number() -> None:
         low = _low_subjective_dimensions(state, state["dimension_scores"], threshold=85.0)
         assert low == [], corrupt
 
+        entries = all_subjective_entries(state, dim_scores=state["dimension_scores"])
+        assert entries and entries[0]["strict"] is None, corrupt
+
         state["dimension_scores"][_SUBJECTIVE]["stale"] = True
         items = build_subjective_items(state, {}, threshold=85.0)
         assert items, corrupt
-        assert items[0]["detail"]["strict_score"] is None, corrupt
-        assert "(n/a%)" in items[0]["summary"], corrupt
+        assert items[0]["id"] == "subjective_review::.::naming_quality"
+        assert "strict_score" not in items[0]["detail"], corrupt
+        assert "n/a" not in items[0]["summary"], corrupt
         assert "below target" not in items[0]["summary"], corrupt
 
 

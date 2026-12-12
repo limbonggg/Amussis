@@ -16,7 +16,9 @@ from amussis.app.commands.scan.coverage import (
     persist_scan_coverage as _persist_scan_coverage,
 )
 from amussis.app.commands.scan.coverage import (
+    declared_detector_ids as _declared_detector_ids,
     reduced_detector_ids as _reduced_detector_ids,
+    unexecuted_detector_ids as _unexecuted_detector_ids,
 )
 from amussis.app.commands.scan.plan_reconcile import (
     load_scan_false_positive_skip_ids,
@@ -416,15 +418,34 @@ def _reset_subjective_assessments_for_scan_reset(
     *,
     lang_name: str | None = None,
 ) -> int:
-    """Reset known subjective dimensions to 0 so the next scan starts fresh."""
+    """Reset known subjective dimensions to 0 so the next scan starts fresh.
+
+    RV-P1-5: the catalog ``reset_on_scan: false`` flag now governs
+    *existing* keys as documented. Previously every present key reset
+    regardless of its flag (the flag only controlled which absent keys
+    got placeholder entries), so an operator running
+    ``--reset-subjective`` expecting a protected dimension's score to
+    survive lost it anyway. Protected existing keys are skipped;
+    absent resettable dimensions still get placeholder entries.
+    """
     assessments = _state_subjective_assessments(state)
+
+    from amussis.engine.contracts.review_dimensions.metadata import (
+        get_dimension_metadata,
+    )
+
+    def _is_protected(key: str) -> bool:
+        meta = get_dimension_metadata(key, lang_name=lang_name)
+        return meta.get("reset_on_scan") is False
 
     reset_keys = {
         key.strip()
         for key in assessments
-        if isinstance(key, str) and key.strip()
+        if isinstance(key, str) and key.strip() and not _is_protected(key.strip())
     }
     reset_keys.update(_subjective_reset_dimensions(lang_name=lang_name))
+    # A protected key must never enter via the defaults union either.
+    reset_keys = {key for key in reset_keys if not _is_protected(key)}
 
     now = utc_now()
     source = "scan_reset_subjective"
@@ -477,6 +498,11 @@ def merge_scan_results(
             runtime.state["zone_distribution"] = runtime.lang.zone_map.counts()
         _persist_scan_coverage(runtime.state, runtime.lang)
         unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
+        declared_detectors = _declared_detector_ids(
+            runtime.lang,
+            include_slow=runtime.effective_include_slow,
+            profile=runtime.profile,
+        )
 
         runtime.prev_last_scan = runtime.state["last_scan"]
 
@@ -493,6 +519,8 @@ def merge_scan_results(
                 scan_path=scan_path_rel,
                 force_resolve=getattr(runtime.args, "force_resolve", False),
                 unconfirmed_detectors=unconfirmed_detectors,
+                declared_detectors=declared_detectors,
+                unexecuted_detectors=_unexecuted_detector_ids(runtime.lang),
                 canonical_false_positive_ids=load_scan_false_positive_skip_ids(
                     runtime.state_path
                 ),

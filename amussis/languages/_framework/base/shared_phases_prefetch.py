@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextvars
+import copy as copy_module
 import logging
+from dataclasses import dataclass
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,6 +37,117 @@ _PREFETCH_ATTR = "_shared_review_prefetch_futures"
 
 _PREFETCH_BOILERPLATE_KEY = "boilerplate"
 _PREFETCH_SECURITY_KEY = "security_lang"
+_PREFETCH_CARGO_KEY = "cargo_trio"
+
+# Cargo phase labels in scan order. The serialized task runs each
+# selected cargo phase's own ``run`` back-to-back in ONE background
+# thread: cargo's target-dir lock serializes concurrent builds anyway,
+# so parallel launches would only queue on the lock — sequential
+# execution in a single future keeps the phase slots' consumption order
+# identical to the pre-prefetch scan. No language imports: the phases
+# themselves carry their tool knowledge.
+_CARGO_LABELS = ("cargo clippy", "cargo check", "cargo rustdoc")
+
+
+@dataclass(frozen=True)
+class CargoPrefetchOutcome:
+    """One cargo phase's prefetched output, consumed at its slot.
+
+    ``issues``/``potentials`` are exactly what the phase's ``run``
+    returned against the proxy lang; ``coverage_records`` are the
+    records that run recorded into the proxy's fresh coverage map,
+    replayed onto the real lang main-thread at consumption.
+    """
+
+    label: str
+    issues: Any
+    potentials: Any
+    coverage_records: tuple[dict[str, Any], ...]
+    error: BaseException | None = None
+
+
+def _make_cargo_proxy_lang(lang: object) -> object:
+    """Copy ``lang`` with fresh coverage channels, isolated from the real run.
+
+    The background task must never write the real lang's coverage maps
+    from a worker thread. A shallow copy is not enough on ``LangRun``:
+    its coverage attributes are properties delegating to ``.state``, and
+    ``copy.copy`` shares that state object, so a setter on the copy would
+    rewrite the real run's state (verified by probe). Copy the state
+    object too, then install empty channels on the copy only; the
+    phase's recorder writes there and consumption replays the records
+    onto the real lang main-thread.
+    """
+    proxy = copy_module.copy(lang)
+    state = getattr(proxy, "state", None)
+    if state is not None and getattr(lang, "state", None) is state:
+        try:
+            copied_state = copy_module.copy(state)
+        except Exception:  # noqa: BLE001 - partial runtimes tolerated
+            copied_state = None
+        if copied_state is not None:
+            try:
+                object.__setattr__(proxy, "state", copied_state)
+            except Exception:  # noqa: BLE001 - frozen runtimes tolerated
+                pass
+    if isinstance(getattr(lang, "detector_coverage", None), dict):
+        try:
+            setattr(proxy, "detector_coverage", {})
+        except Exception:  # noqa: BLE001 - SimpleNamespace-shaped runtimes
+            pass
+    if isinstance(getattr(lang, "coverage_warnings", None), list):
+        try:
+            setattr(proxy, "coverage_warnings", [])
+        except Exception:  # noqa: BLE001 - partial runtimes tolerated
+            pass
+    return proxy
+
+
+def _run_cargo_phases_serialized(
+    path: Path,
+    lang: object,
+    phases: list[object],
+) -> list[CargoPrefetchOutcome]:
+    """Run each selected cargo phase sequentially; never concurrently.
+
+    A phase that raises is captured into its outcome (and the remaining
+    phases still run): one crashing tool must neither abort the trio
+    nor poison the shared future into a silent all-slots sync re-run.
+    """
+    proxy = _make_cargo_proxy_lang(lang)
+    outcomes: list[CargoPrefetchOutcome] = []
+    for phase in phases:
+        run = getattr(phase, "run", None)
+        if not callable(run):
+            continue
+        label = str(getattr(phase, "label", "")).strip().lower()
+        issues: Any = []
+        potentials: Any = {}
+        error: BaseException | None = None
+        try:
+            issues, potentials = run(path, proxy)
+        except Exception as exc:  # noqa: BLE001 - captured per slot below
+            error = exc
+        coverage_map = getattr(proxy, "detector_coverage", None)
+        records: tuple[dict[str, Any], ...] = ()
+        if isinstance(coverage_map, dict):
+            records = tuple(
+                dict(record) for record in coverage_map.values()
+                if isinstance(record, dict)
+            )
+            coverage_map.clear()
+        outcomes.append(
+            CargoPrefetchOutcome(
+                label=label,
+                issues=issues,
+                potentials=potentials,
+                coverage_records=records,
+                error=error,
+            )
+        )
+    return outcomes
+
+
 _NO_PREFETCH = object()
 _PREFETCH_INPUTS_ATTR = "_shared_review_detector_inputs"
 _PREFETCH_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
@@ -180,6 +293,15 @@ def _has_phase(
     return False
 
 
+def _cargo_phases_in(phases: list[object]) -> list[object]:
+    """Selected phases whose label is a cargo tool phase, in scan order."""
+    return [
+        phase
+        for phase in phases
+        if str(getattr(phase, "label", "")).strip().lower() in _CARGO_LABELS
+    ]
+
+
 def prewarm_review_phase_detectors(
     path: Path,
     lang: LangRuntimeContract,
@@ -187,6 +309,19 @@ def prewarm_review_phase_detectors(
 ) -> None:
     """Start expensive shared review detectors in background for overlap."""
     futures = _get_prefetch_futures(lang, create=True)
+
+    # Cargo trio: one serialized background task running each selected
+    # cargo phase's own ``run`` against a proxy lang, consumed at the
+    # cargo phase slots in scan order. Launched only when a cargo phase
+    # is in the selected phase list, so non-rust scans never pay for it.
+    cargo_phases = _cargo_phases_in(phases)
+    if cargo_phases and _PREFETCH_CARGO_KEY not in futures:
+        futures[_PREFETCH_CARGO_KEY] = _submit_with_context(
+            _run_cargo_phases_serialized,
+            path,
+            lang,
+            cargo_phases,
+        )
 
     if _has_phase(
         phases,
@@ -200,7 +335,7 @@ def prewarm_review_phase_detectors(
         fingerprint = _file_fingerprint(
             scan_root=path,
             files=detector_files,
-            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',))}",
+            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',), path)}",
         )
         cached_entries = (
             _load_cached_boilerplate_entries(boilerplate_cache, fingerprint=fingerprint)
@@ -237,7 +372,7 @@ def prewarm_review_phase_detectors(
             files=files,
             zone_map=zone_map,
             include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang)}",
+            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang, path)}",
         )
         cached_result = (
             _load_cached_security_result(security_cache, fingerprint=fingerprint)
@@ -260,6 +395,68 @@ def prewarm_review_phase_detectors(
         )
 
 
+_CARGO_OUTCOME_STASH_ATTR = "_shared_cargo_prefetch_outcomes"
+
+
+def _consume_cargo_prefetch_outcome(
+    lang: LangRuntimeContract,
+    phase_label: str,
+) -> CargoPrefetchOutcome | None:
+    """Return the prefetched outcome for one cargo phase slot, or None.
+
+    Keyed by the phase's normalized label — the same key the background
+    task recorded. Blocks on the serialized trio future at the first
+    cargo slot (later slots read the stash), replays the phase's
+    coverage records onto the real lang main-thread, and returns the
+    stored ``(issues, potentials)`` payload for the slot to use instead
+    of running its tool again. ``None`` (no future, failed future, or
+    no outcome for this label) means the slot runs its phase normally —
+    exactly the pre-prefetch behavior, never a double-run.
+
+    Non-cargo labels return ``None`` immediately, before any stash or
+    future access: the first scan slot must never stall on the trio.
+    A phase whose background run raised carries its exception in the
+    outcome; the slot re-raises it here so ``_run_phases`` records the
+    phase failure exactly as a synchronous crash would.
+    """
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        _record_detector_coverage,
+    )
+
+    normalized = phase_label.strip().lower()
+    if normalized not in _CARGO_LABELS:
+        return None
+    stash = getattr(lang, _CARGO_OUTCOME_STASH_ATTR, None)
+    if not isinstance(stash, dict):
+        stash = {}
+        setattr(lang, _CARGO_OUTCOME_STASH_ATTR, stash)
+    def _deliver(outcome: CargoPrefetchOutcome) -> CargoPrefetchOutcome:
+        for record in outcome.coverage_records:
+            _record_detector_coverage(lang, record)
+        if outcome.error is not None:
+            raise outcome.error
+        return outcome
+
+    if normalized in stash:
+        outcome = stash.pop(normalized)
+        if not isinstance(outcome, CargoPrefetchOutcome):
+            return None
+        return _deliver(outcome)
+
+    prefetched = _consume_prefetch_result(lang, _PREFETCH_CARGO_KEY)
+    if prefetched is _NO_PREFETCH:
+        return None
+
+    outcomes = prefetched if isinstance(prefetched, list) else []
+    for outcome in outcomes:
+        if isinstance(outcome, CargoPrefetchOutcome):
+            stash[outcome.label] = outcome
+    outcome = stash.pop(normalized, None)
+    if not isinstance(outcome, CargoPrefetchOutcome):
+        return None
+    return _deliver(outcome)
+
+
 def clear_review_phase_prefetch(lang: object) -> None:
     """Drop in-memory prefetch futures and function caches after scan run."""
     futures = _get_prefetch_futures(lang, create=False)
@@ -278,5 +475,9 @@ def clear_review_phase_prefetch(lang: object) -> None:
             pass
     try:
         delattr(lang, _PREFETCH_INPUTS_ATTR)
+    except AttributeError:
+        pass
+    try:
+        delattr(lang, _CARGO_OUTCOME_STASH_ATTR)
     except AttributeError:
         pass

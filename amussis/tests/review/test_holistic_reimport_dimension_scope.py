@@ -25,6 +25,19 @@ _SWEEP_FLAGS = pytest.mark.parametrize(
 )
 
 
+def _judgment(*dimensions: str) -> dict:
+    """RV-P2-1 trusted-mode judgment + high-score notes for *dimensions*."""
+    return {
+        "dimension_judgment": {
+            d: {"dimension_character": "mixed", "score_rationale": "evidence fixture"}
+            for d in dimensions
+        },
+        "dimension_notes": {
+            d: {"issues_preventing_higher_score": "residual debt"} for d in dimensions
+        },
+    }
+
+
 def _finding(dimension: str, identifier: str) -> dict:
     return {
         "dimension": dimension,
@@ -75,6 +88,7 @@ def _seed_state(project_root: Path, *, retained: bool = False) -> dict:
         {
             "issues": findings,
             "assessments": {"naming_quality": 88.0, "error_consistency": 88.0},
+            **_judgment("naming_quality", "error_consistency"),
         },
         state,
         project_root,
@@ -112,14 +126,20 @@ def test_partial_trusted_import_preserves_unrelated_findings_and_assessments(
                 _finding("naming_quality", "new_naming"),
             ],
             "assessments": {"naming_quality": 88.0},
+            **_judgment("naming_quality"),
             "review_scope": _scope(full_sweep, ["naming_quality"]),
         },
         state,
         tmp_path,
     )
 
-    assert diff["auto_resolved"] == 1
-    assert _record(state, "old_naming")["status"] == "fixed"
+    # RV-P0-3: without --resolve-missing and without joined coverage
+    # evidence, an unreported covered finding quarantines (held), never
+    # silently fixes — for every sweep flag. Dimension scope still
+    # protects unrelated dimensions entirely.
+    assert diff.get("quarantined") == 1
+    assert diff["auto_resolved"] == 0
+    assert _record(state, "old_naming")["status"] == "quarantined"
     assert _record(state, "retained_naming")["status"] == "open"
     assert _record(state, "new_naming")["status"] == "open"
     assert _record(state, "old_errors") == unrelated
@@ -138,8 +158,14 @@ def test_zero_finding_assessment_only_supersedes_its_dimension(
         {
             "issues": [],
             "assessments": {"naming_quality": 88.0},
+            "dimension_judgment": {
+                "naming_quality": {"dimension_character": "mixed", "score_rationale": "evidence fixture"}
+            },
             "dimension_notes": {
-                "naming_quality": {"evidence": ["Synthetic review found no new defect."]},
+                "naming_quality": {
+                    "evidence": ["Synthetic review found no new defect."],
+                    "issues_preventing_higher_score": "residual debt",
+                }
             },
             "review_scope": _scope(full_sweep, []),
         },
@@ -147,8 +173,9 @@ def test_zero_finding_assessment_only_supersedes_its_dimension(
         tmp_path,
     )
 
-    assert diff["auto_resolved"] == 1
-    assert _record(state, "old_naming")["status"] == "fixed"
+    assert diff.get("quarantined") == 1
+    assert diff["auto_resolved"] == 0
+    assert _record(state, "old_naming")["status"] == "quarantined"
     assert _record(state, "old_errors") == unrelated
     assert state["subjective_assessments"] == assessments
 
@@ -187,9 +214,12 @@ def test_comprehensive_explicit_dimension_scope_resolves_all_superseded_findings
         tmp_path,
     )
 
-    assert diff["auto_resolved"] == 2
-    assert _record(state, "old_naming")["status"] == "fixed"
-    assert _record(state, "old_errors")["status"] == "fixed"
+    # RV-P0-3: an explicit full sweep still needs joined coverage (or
+    # --resolve-missing) to fix; without either, both quarantine.
+    assert diff.get("quarantined") == 2
+    assert diff["auto_resolved"] == 0
+    assert _record(state, "old_naming")["status"] == "quarantined"
+    assert _record(state, "old_errors")["status"] == "quarantined"
     assert state["subjective_assessments"] == assessments
 
 
@@ -219,6 +249,9 @@ def test_reconciliation_normalizes_covered_and_existing_dimensions(detector: str
         full_sweep_included=True,
     )
 
-    assert diff["auto_resolved"] == 1
-    assert state["work_items"]["covered"]["status"] == "fixed"
+    # RV-P0-3: full sweep alone no longer fixes — joined coverage must
+    # also meet the gate (no coverage input here, so quarantine).
+    assert diff.get("quarantined") == 1
+    assert diff["auto_resolved"] == 0
+    assert state["work_items"]["covered"]["status"] == "quarantined"
     assert state["work_items"]["unrelated"] == unrelated

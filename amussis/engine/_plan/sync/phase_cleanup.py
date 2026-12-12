@@ -48,6 +48,20 @@ def prune_synthetic_for_phase(plan: PlanModel, phase: str) -> list[str]:
             seen.add(raw_id)
     plan["queue_order"] = kept_order
 
+    # Promoted ids and focus must not outlive the pruned work (Q12): a
+    # stale promoted id keeps matching future queue candidates, and a
+    # focus pointing at an emptied cluster hijacks the next command.
+    promoted = plan.get("promoted_ids")
+    if isinstance(promoted, list):
+        plan["promoted_ids"] = [
+            issue_id
+            for issue_id in promoted
+            if not (
+                isinstance(issue_id, str)
+                and _matches_any_prefix(issue_id, prefixes)
+            )
+        ]
+
     overrides = plan["overrides"]
     if isinstance(overrides, dict):
         for issue_id in list(overrides):
@@ -70,6 +84,12 @@ def prune_synthetic_for_phase(plan: PlanModel, phase: str) -> list[str]:
                     and _matches_any_prefix(issue_id, prefixes)
                 )
             ]
+
+    if plan.get("active_cluster") is not None:
+        active = plan["active_cluster"]
+        active_cluster = clusters.get(active) if isinstance(clusters, dict) else None
+        if isinstance(active_cluster, dict) and not active_cluster.get("issue_ids"):
+            plan["active_cluster"] = None
 
     return pruned
 

@@ -14,6 +14,7 @@ from amussis.base.output.terminal import colorize
 from amussis.engine.plan_triage import has_objective_backlog, is_mid_cycle
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
+from amussis.engine.plan_triage import TriageScopeCorrupt
 from amussis.engine.plan_triage import (
     TriageSnapshot,
     build_triage_snapshot,
@@ -49,7 +50,13 @@ def triage_guardrail_status(
 
     resolved_state = state or {}
 
-    snapshot = build_triage_snapshot(resolved_plan, resolved_state)
+    try:
+        snapshot = build_triage_snapshot(resolved_plan, resolved_state)
+    except TriageScopeCorrupt as exc:
+        # Display guardrail, not a gate: a corrupt frozen scope must not
+        # break unrelated commands. Triage itself refuses fail-closed.
+        logger.debug("Triage guardrail status skipped: %s", exc)
+        return TriageGuardrailResult()
     if not snapshot.is_triage_stale:
         return TriageGuardrailResult(_plan=resolved_plan, _snapshot=snapshot)
 
@@ -184,6 +191,47 @@ def print_triage_state_line(
     return True
 
 
+# One force-resolve bypass contract everywhere (F3): `--force-resolve
+# --note "<50+ chars>" --confirm`. cmd_plan_resolve pre-validates every real
+# resolve with validate_attestation (phrases "i have actually" + "not
+# gaming") BEFORE this gate runs; its --confirm path synthesizes that
+# attestation from the note ("I have actually <note> and I am not gaming
+# the score."). So the honest spelling an agent can copy verbatim is the
+# note + --confirm form — the same one Gate B (workflow/triage-stage)
+# prints. Acceptance: bypass + note>=50 + phrase-valid attestation (the
+# same predicate the pre-validator enforces; byte-equality to the
+# synthesized string would reject hand-written attestations with the
+# same phrases but a different joiner — the exact failure F3 exists to
+# kill). An --attest-only bypass (no note) cannot survive the
+# pre-validator, so it is refused here too.
+_BYPASS_SPELLING = (
+    '--force-resolve --note "<reason (min 50 chars)>" --confirm'
+)
+
+
+def _bypass_attestation_ok(note: str, attest: str) -> bool:
+    """Unified-bypass predicate: 50+ note + phrase-valid attestation.
+
+    Mirrors ``validate_attestation``'s required phrases without importing
+    the app-layer helper (guardrails is shared plumbing): both phrases
+    must appear as whole words, negation-aware matching is the
+    pre-validator's job upstream.
+    """
+    if len((note or "").strip()) < 50:
+        return False
+    text = " ".join((attest or "").strip().lower().split())
+    if not text:
+        return False
+    words = text.split()
+    def _has(phrase: str) -> bool:
+        seq = phrase.split()
+        return any(
+            words[i : i + len(seq)] == seq
+            for i in range(len(words) - len(seq) + 1)
+        )
+    return _has("i have actually") and _has("not gaming")
+
+
 def require_triage_current_or_exit(
     *,
     state: dict,
@@ -191,13 +239,19 @@ def require_triage_current_or_exit(
     patterns: list[str] | None = None,
     bypass: bool = False,
     attest: str = "",
+    note: str = "",
 ) -> None:
-    """Gate: raise PlanGateBlockedError (exit 3) when triage is stale and not bypassed."""
+    """Gate: raise PlanGateBlockedError (exit 3) when triage is stale and not bypassed.
+
+    The bypass is the unified F3 contract: ``bypass`` (--force-resolve)
+    plus a ``note`` of 50+ chars and a phrase-valid attestation (see
+    :func:`_bypass_attestation_ok`).
+    """
     result = triage_guardrail_status(plan=plan, state=state)
     if not result.is_stale:
         return
 
-    if bypass and attest and len(attest.strip()) >= 30:
+    if bypass and _bypass_attestation_ok(note, attest):
         print(colorize(
             "  Triage guardrail bypassed with attestation.",
             "yellow",
@@ -223,7 +277,7 @@ def require_triage_current_or_exit(
             " behind the current objective backlog.",
             "",
             "  Finish current objective work first; triage will activate after the backlog clears.",
-            '  To bypass: --force-resolve --attest "I understand the plan may be stale..."',
+            f"  To bypass: {_BYPASS_SPELLING}",
         ]
         raise PlanGateBlockedError("\n".join(lines))
 
@@ -244,7 +298,7 @@ def require_triage_current_or_exit(
     lines.append("")
     lines.append("  View new execution items:  amussis plan queue --sort recent")
     lines.append("  View broader backlog:      amussis backlog")
-    lines.append('  To bypass: --force-resolve --attest "I understand the plan may be stale..."')
+    lines.append(f"  To bypass: {_BYPASS_SPELLING}")
     raise PlanGateBlockedError("\n".join(lines))
 
 

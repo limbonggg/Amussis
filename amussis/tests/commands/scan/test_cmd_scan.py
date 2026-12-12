@@ -295,7 +295,9 @@ class TestScorecardBadgeContract:
             error_kind="badge_generation_error",
         )
         with pytest.raises(CommandError) as excinfo:
-            scan_artifacts_mod.enforce_explicit_badge_request(args, ConfigView.from_mapping(), result)
+            scan_artifacts_mod.enforce_explicit_badge_request(
+                args, ConfigView.from_mapping(), result
+            )
         assert excinfo.value.exit_code == 1
         assert "badge_generation_error" in excinfo.value.message
 
@@ -405,7 +407,12 @@ class TestScorecardBadgeContract:
             message="boom",
             error_kind="badge_generation_error",
         )
-        scan_artifacts_mod.enforce_explicit_badge_request(args, ConfigView.from_mapping(), result)
+        assert (
+            scan_artifacts_mod.enforce_explicit_badge_request(
+                args, ConfigView.from_mapping(), result
+            )
+            is None
+        )
 
     def test_default_configured_badge_path_is_not_an_explicit_request(self):
         """``load_config`` fills the schema default, which is not a request.
@@ -423,12 +430,15 @@ class TestScorecardBadgeContract:
             message="boom",
             error_kind="badge_generation_error",
         )
-        scan_artifacts_mod.enforce_explicit_badge_request(
-            args,
-            ConfigView.from_mapping(
-                {"badge_path": CONFIG_SCHEMA["badge_path"].default}
-            ),
-            result,
+        assert (
+            scan_artifacts_mod.enforce_explicit_badge_request(
+                args,
+                ConfigView.from_mapping(
+                    {"badge_path": CONFIG_SCHEMA["badge_path"].default}
+                ),
+                result,
+            )
+            is None
         )
 
     def test_non_default_configured_badge_path_is_an_explicit_request(self):

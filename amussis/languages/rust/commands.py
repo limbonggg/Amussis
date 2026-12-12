@@ -40,6 +40,7 @@ from amussis.languages.rust.detectors.deps import build_dep_graph
 from amussis.languages.rust.extractors import extract_functions, find_rust_files
 from amussis.languages.rust.phases import (
     RUST_CHECK_LABEL,
+    RUST_CLIPPY_BACKLOG_LABEL,
     RUST_CLIPPY_LABEL,
     RUST_COMPLEXITY_SIGNALS,
     RUST_RUSTDOC_LABEL,
@@ -48,10 +49,14 @@ from amussis.languages.rust.tools import (
     CARGO_ERROR_CMD as RUST_CHECK_CMD,
 )
 from amussis.languages.rust.tools import (
+    CLIPPY_BACKLOG_CMD as RUST_CLIPPY_BACKLOG_CMD,
+)
+from amussis.languages.rust.tools import (
     CLIPPY_WARNING_CMD as RUST_CLIPPY_CMD,
 )
 from amussis.languages.rust.tools import (
     parse_cargo_errors,
+    parse_clippy_backlog_messages,
     parse_clippy_messages,
     run_cargo_result,
     run_rustdoc_result,
@@ -247,6 +252,12 @@ cmd_clippy_warning = _make_tool_detect_command(
         RUST_CLIPPY_CMD, path, parse_clippy_messages
     ),
 )
+cmd_clippy_pedantic = _make_tool_detect_command(
+    RUST_CLIPPY_BACKLOG_LABEL,
+    lambda path: run_cargo_result(
+        RUST_CLIPPY_BACKLOG_CMD, path, parse_clippy_backlog_messages
+    ),
+)
 cmd_cargo_error = _make_tool_detect_command(
     RUST_CHECK_LABEL,
     lambda path: run_cargo_result(
@@ -312,6 +323,7 @@ def get_detect_commands() -> dict[str, DetectCommand]:
         extra_registry={
             "smells": cmd_smells,
             "clippy_warning": cmd_clippy_warning,
+            "clippy_pedantic": cmd_clippy_pedantic,
             "cargo_error": cmd_cargo_error,
             "rustdoc_warning": cmd_rustdoc_warning,
             "rust_import_hygiene": cmd_rust_import_hygiene,
@@ -330,6 +342,7 @@ def get_detect_commands() -> dict[str, DetectCommand]:
 
 __all__ = [
     "cmd_cargo_error",
+    "cmd_clippy_pedantic",
     "cmd_clippy_warning",
     "cmd_complexity",
     "cmd_cycles",

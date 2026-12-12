@@ -107,7 +107,7 @@ def _verify_scope_change(existing, *, current_ids=(), suspects=(), confirmed=("s
 
 
 def test_open_record_on_scan_time_excluded_file_resolves_but_keeps_failing_strict():
-    existing = {"i1": _make_raw_issue("i1", detector="smells", file="billing/ledger.py")}
+    existing = {"i1": _make_raw_issue("i1", detector="smells", file="billing/ledger.py", lang="python")}
 
     resolved, _, _, changed = _verify_scope_change(existing)
 
@@ -171,7 +171,7 @@ def test_suspect_record_on_excluded_file_is_never_touched():
 
 
 def test_in_scope_absence_from_confirmed_detector_is_scan_absent_evidence():
-    existing = {"i1": _make_raw_issue("i1", detector="smells", file="src/app.py")}
+    existing = {"i1": _make_raw_issue("i1", detector="smells", file="src/app.py", lang="python")}
 
     resolved, _, _, _ = _verify_scope_change(existing)
 
@@ -260,7 +260,7 @@ def test_non_open_excluded_record_outside_scope_keeps_the_scope_attestation():
     exclusion branch only owns open records.
     """
     issue = _make_raw_issue(
-        "i1", detector="smells", file="billing/ledger.py", status="fixed"
+        "i1", detector="smells", file="billing/ledger.py", status="fixed", lang="python"
     )
     existing = {"i1": issue}
 

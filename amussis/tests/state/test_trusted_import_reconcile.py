@@ -60,7 +60,15 @@ def do_trusted_import(monkeypatch, tmp_path):
                         d: {
                             "evidence": [
                                 "synthetic fixture intentionally scores the reviewed dimension"
-                            ]
+                            ],
+                            "issues_preventing_higher_score": "residual debt",
+                        }
+                        for d in assessments
+                    },
+                    "dimension_judgment": {
+                        d: {
+                            "dimension_character": "mixed",
+                            "score_rationale": "evidence based fixture",
                         }
                         for d in assessments
                     },

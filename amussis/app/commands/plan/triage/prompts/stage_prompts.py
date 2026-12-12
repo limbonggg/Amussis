@@ -607,11 +607,19 @@ def cmd_stage_prompt(
         if report:
             prior_reports[prior_stage] = report
 
+    # F4 owned half: `--stage-prompt-output-only` (parser registration is a
+    # cross-owner dependency on cli_support/cli.py) switches the printed
+    # prompt from self_record to output_only so an orchestrator can hand a
+    # subagent an analysis-only prompt and record/confirm itself. Without
+    # the flag the historical self_record default is preserved. Strategize
+    # already hard-codes output_only inside build_stage_prompt.
+    output_only = bool(getattr(args, "stage_prompt_output_only", False))
     prompt = build_stage_prompt(
         stage,
         si,
         prior_reports,
         repo_root=repo_root,
+        mode="output_only" if output_only else "self_record",
         stages_data=stages,
         plan=plan,
         state=state,

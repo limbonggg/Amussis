@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Protocol
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
-from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.review.importing.flags import imported_assessment_keys
 from amussis.base.coercions import coerce_mapping
@@ -100,7 +99,6 @@ class _ImportPlanTransition:
     covered_pruned: list[str]
     import_scores_result: _ImportScoresResult
     reconcile_result: ReconcileResult
-    transition_phase: str | None = None
     subjective_review_marked: bool = False
 
 
@@ -247,7 +245,7 @@ def _build_import_sync_inputs(
         has_review_issue_delta=_review_delta_present(diff),
         assessment_keys=frozenset(assessment_keys),
         covered_ids=tuple(
-            f"subjective::{dim_key}"
+            f"subjective_review::.::{dim_key}"
             for dim_key in sorted(assessment_keys)
         ),
     )
@@ -335,17 +333,11 @@ def _apply_import_plan_transitions(
             triage_deferred=import_result.triage_deferred,
         )
 
-    transition_phase = (
-        reconcile_result.lifecycle_phase
-        if reconcile_result.lifecycle_phase_changed
-        else None
-    )
     return _ImportPlanTransition(
         import_result=import_result,
         covered_pruned=covered_pruned,
         import_scores_result=import_scores_result,
         reconcile_result=reconcile_result,
-        transition_phase=transition_phase,
         subjective_review_marked=subjective_review_marked,
     )
 
@@ -359,7 +351,18 @@ def _prune_covered_subjective_ids_from_plan(
     covered = {
         issue_id
         for issue_id in covered_ids
-        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
+        if isinstance(issue_id, str)
+        and (
+            issue_id.startswith("subjective::")
+            or issue_id.startswith("subjective_review::.::")
+        )
+    }
+    # Legacy plans may still carry retired mirror rows (pre-load plans
+    # in tests/tools); prune those spellings for covered dimensions.
+    covered |= {
+        "subjective::" + issue_id.removeprefix("subjective_review::.::")
+        for issue_id in list(covered)
+        if issue_id.startswith("subjective_review::.::")
     }
     if not covered:
         return []
@@ -591,8 +594,6 @@ def sync_plan_after_import(
             )
         _print_auto_resolved_workflow_message(plan, result)
         _print_workflow_injected_message(result.workflow_injected_ids)
-        if transition.transition_phase:
-            emit_transition_message(transition.transition_phase)
         return outcome
     except PLAN_LOAD_EXCEPTIONS as exc:
         message = f"skipped plan sync after review import ({exc})"

@@ -181,11 +181,41 @@ def build_review_packet_payload(
     )
     packet["next_command"] = next_command
     require_non_empty_packet(packet, path=context.path)
+    attach_session_baseline(packet, state=state, project_root=context.path)
     return packet
+
+
+def attach_session_baseline(
+    packet: dict[str, Any],
+    *,
+    state: StateModel,
+    project_root: Any,
+) -> None:
+    """Stamp ``session_baseline`` onto *packet* in place (RV-P2-2).
+
+    Best-effort: baseline failure sets ``None`` and never raises —
+    prepare must not fail because drift fingerprints could not be
+    captured. The import door reads this stamp from the printed
+    provenance template to refuse attested imports after drift.
+    """
+    try:
+        from amussis.intelligence.review.coordinator import (
+            build_review_session_baseline,
+        )
+        from pathlib import Path as _Path
+
+        packet["session_baseline"] = build_review_session_baseline(
+            state=state,
+            packet=packet,
+            project_root=_Path(project_root),
+        )
+    except Exception:  # noqa: BLE001 - best-effort stamp
+        packet["session_baseline"] = None
 
 
 __all__ = [
     "ReviewPacketContext",
+    "attach_session_baseline",
     "build_holistic_packet",
     "prepared_packet_contract",
     "build_review_packet_payload",

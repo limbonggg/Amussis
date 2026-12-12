@@ -66,7 +66,7 @@ def test_subdirectory_of_the_root_is_allowed(tmp_path):
     nested.mkdir(parents=True)
 
     with runtime_scope(RuntimeContext(project_root=root)):
-        refuse_target_outside_state_root(_args(), nested, command="scan")
+        assert refuse_target_outside_state_root(_args(), nested, command="scan") is None
 
 
 def test_root_itself_is_allowed(tmp_path):
@@ -74,7 +74,7 @@ def test_root_itself_is_allowed(tmp_path):
     root.mkdir()
 
     with runtime_scope(RuntimeContext(project_root=root)):
-        refuse_target_outside_state_root(_args(), root, command="scan")
+        assert refuse_target_outside_state_root(_args(), root, command="scan") is None
 
 
 def test_an_external_state_file_is_the_escape_hatch(tmp_path):
@@ -90,9 +90,9 @@ def test_an_external_state_file_is_the_escape_hatch(tmp_path):
     sibling.mkdir()
 
     with runtime_scope(RuntimeContext(project_root=root)):
-        refuse_target_outside_state_root(
+        assert refuse_target_outside_state_root(
             _args(state=str(tmp_path / "elsewhere.json")), sibling, command="scan"
-        )
+        ) is None
 
 
 def test_a_local_state_file_does_not_disable_the_target_check(tmp_path):
@@ -141,9 +141,9 @@ def test_a_local_state_file_still_allows_a_subdirectory_target(tmp_path):
     local_state.parent.mkdir()
 
     with runtime_scope(RuntimeContext(project_root=root)):
-        refuse_target_outside_state_root(
+        assert refuse_target_outside_state_root(
             _args(state=str(local_state)), nested, command="scan"
-        )
+        ) is None
 
 
 def test_the_target_tree_s_own_state_file_is_accepted(tmp_path):
@@ -162,9 +162,9 @@ def test_the_target_tree_s_own_state_file_is_accepted(tmp_path):
     other_state = other / ".amussis" / "state.json"
 
     with runtime_scope(RuntimeContext(project_root=root)):
-        refuse_target_outside_state_root(
+        assert refuse_target_outside_state_root(
             _args(state=str(other_state)), other, command="scan"
-        )
+        ) is None
 
 
 def test_the_two_gates_compose_into_one_door(tmp_path, monkeypatch):
@@ -284,7 +284,7 @@ def test_symlink_inside_the_root_pointing_inside_is_allowed(tmp_path):
     link.symlink_to(target, target_is_directory=True)
 
     with runtime_scope(RuntimeContext(project_root=root)):
-        refuse_target_outside_state_root(_args(), link, command="scan")
+        assert refuse_target_outside_state_root(_args(), link, command="scan") is None
 
 
 def test_autofix_refuses_before_detecting_or_editing(tmp_path):

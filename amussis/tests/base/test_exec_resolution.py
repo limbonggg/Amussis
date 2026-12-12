@@ -67,9 +67,7 @@ class TestResolveToolPath:
         repo = tmp_path / "repo"
         repo.mkdir()
 
-        assert resolve_tool_path("mytool", repo, path=str(tools)) == os.path.realpath(
-            binary
-        )
+        assert resolve_tool_path("mytool", repo, path=str(tools)) == os.path.abspath(binary)
 
     def test_repo_dir_first_on_path_is_skipped(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -83,7 +81,7 @@ class TestResolveToolPath:
             "ruff", repo, path=os.pathsep.join([str(repo), str(tools)])
         )
 
-        assert resolved == os.path.realpath(safe)
+        assert resolved == os.path.abspath(safe)
 
     def test_repo_only_path_resolves_to_none(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -194,9 +192,7 @@ class TestResolveToolPath:
         monkeypatch.setenv("PATHEXT", ".EXE")
         monkeypatch.delenv("PATH", raising=False)
 
-        assert resolve_tool_path("ruff", repo, path=str(tools)) == os.path.realpath(
-            binary
-        )
+        assert resolve_tool_path("ruff", repo, path=str(tools)) == os.path.abspath(binary)
 
     def test_pathext_spelling_inside_tree_is_still_refused(
         self, tmp_path: Path, monkeypatch
@@ -219,9 +215,7 @@ class TestResolveToolPath:
         safe = _executable(tools / "ruff")
         monkeypatch.setenv("PATH", str(repo))
 
-        assert resolve_tool_path("ruff", repo, path=str(tools)) == os.path.realpath(
-            safe
-        )
+        assert resolve_tool_path("ruff", repo, path=str(tools)) == os.path.abspath(safe)
         assert resolve_tool_path("ruff", repo) is None
 
     def test_scan_root_accepts_str_and_path(self, tmp_path: Path) -> None:
@@ -232,11 +226,9 @@ class TestResolveToolPath:
         safe = _executable(tools / "ruff")
 
         assert resolve_tool_path("ruff", str(repo), path=str(tools)) == (
-            os.path.realpath(safe)
+            os.path.abspath(safe)
         )
-        assert resolve_tool_path("ruff", repo, path=str(tools)) == os.path.realpath(
-            safe
-        )
+        assert resolve_tool_path("ruff", repo, path=str(tools)) == os.path.abspath(safe)
 
     def test_unresolvable_scan_root_fails_closed(self, tmp_path: Path) -> None:
         tools = tmp_path / "tools"
@@ -328,4 +320,44 @@ class TestUnusedDetectorNeverExecutesPlantedBinary:
         with _project_scope(repo):
             assert unused_mod._try_ruff(repo, "imports") == []
 
-        assert captured["prefix"] == [os.path.realpath(safe)]
+        assert captured["prefix"] == [os.path.abspath(safe)]
+
+
+class TestWindowsSpellingOrder:
+    def test_pathext_spelling_wins_over_extensionless_on_windows(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Bare+CMD both present: on Windows the executable form must win.
+
+        The Node.js distribution ships the POSIX launcher as extensionless
+        ``npx`` beside ``npx.CMD``; a bare-first order resolves the file
+        ``CreateProcess`` cannot run (WinError 193) and the tool never
+        executes at all. Simulated off Windows by patching the platform
+        probe — the resolution path is os.path-pure, so no pathlib flavor
+        interaction applies.
+        """
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        _executable(tools / "npx")
+        shim = _executable(tools / "npx.CMD")
+        monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
+        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "nt")
+
+        assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(shim)
+
+    def test_extensionless_still_wins_off_windows(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """POSIX keeps the extensionless script as the primary executable."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        bare = _executable(tools / "npx")
+        _executable(tools / "npx.CMD")
+        monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
+        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "posix")
+
+        assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(bare)

@@ -57,6 +57,7 @@ class RustConfig(LangConfig):
         from amussis.languages.rust.extractors import (
             RUST_FILE_EXCLUSIONS,
             extract_functions,
+            extract_signature_functions,
             find_rust_files,
         )
         from amussis.languages.rust.phases import (
@@ -68,6 +69,7 @@ class RustConfig(LangConfig):
             phase_structural,
             tool_phase_check,
             tool_phase_clippy,
+            tool_phase_clippy_pedantic,
             tool_phase_rustdoc,
         )
         from amussis.languages.rust.phases_smells import phase_smells
@@ -113,6 +115,7 @@ class RustConfig(LangConfig):
                     detector_ids=RUST_POLICY_DETECTOR_IDS,
                 ),
                 tool_phase_clippy(),
+                tool_phase_clippy_pedantic(),
                 tool_phase_check(),
                 tool_phase_rustdoc(),
                 *tree_sitter_phases,
@@ -152,6 +155,7 @@ class RustConfig(LangConfig):
             migration_pattern_pairs=MIGRATION_PATTERN_PAIRS,
             migration_mixed_extensions=MIGRATION_MIXED_EXTENSIONS,
             extract_functions=extract_functions,
+            extract_signature_functions=extract_signature_functions,
             zone_rules=RUST_ZONE_RULES,
         )
 

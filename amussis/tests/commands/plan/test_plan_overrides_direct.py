@@ -75,14 +75,14 @@ def test_override_resolve_helpers_cover_synthetic_split_and_blocked_stages(
     synthetic, remaining = split_synthetic_patterns(
         [
             "triage::reflect",
-            "workflow::create-plan",
+            "workflow::communicate-score",
             "strategy::owner-boundary-type-safety",
             "unused::src/a.py::X",
         ]
     )
     assert synthetic == [
         "triage::reflect",
-        "workflow::create-plan",
+        "workflow::communicate-score",
         "strategy::owner-boundary-type-safety",
     ]
     assert remaining == ["unused::src/a.py::X"]
@@ -722,12 +722,6 @@ def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
         "maybe_append_entered_planning",
         lambda *_a, **_k: calls.append("planning"),
     )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "emit_transition_message",
-        lambda *_a, **_k: calls.append("transition"),
-    )
-
     args = argparse.Namespace(
         force_resolve=False, state=None, lang=None, path=".", exclude=None
     )
@@ -747,14 +741,16 @@ def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
 def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
     monkeypatch, capsys
 ) -> None:
-    """``subjective::*`` expands against the resolvable set — ``plan resolve``
+    """``workflow::*`` expands against the resolvable set — ``plan resolve``
     advertises glob matching, and ``plan skip`` already resolves the same
     shape via ``resolve_ids_from_patterns``."""
+    from amussis.base.exception_sets import UsageError as _UsageError
+
     plan = {
         "queue_order": [
-            "subjective::design_coherence",
-            "subjective::error_consistency",
-            "workflow::create-plan",
+            "workflow::communicate-score",
+            "workflow::import-scores",
+            "unused::src/a.py::x",
         ],
         "clusters": {},
     }
@@ -783,19 +779,22 @@ def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
     args = argparse.Namespace(
         force_resolve=False, state=None, lang=None, path=".", exclude=None
     )
-    outcome = resolve_workflow_mod.resolve_workflow_patterns(
+    resolve_workflow_mod.resolve_workflow_patterns(
         args,
-        synthetic_ids=["subjective::*"],
+        synthetic_ids=["workflow::*"],
         real_patterns=[],
         note=None,
     )
 
-    assert outcome.status == "handled"
-    assert ("purge", ["subjective::design_coherence", "subjective::error_consistency"]) in calls
-    out = capsys.readouterr().out
-    assert "Resolved: subjective::design_coherence" in out
-    assert "Resolved: subjective::error_consistency" in out
-    assert "workflow::create-plan" not in out
+    assert ("purge", ["workflow::communicate-score", "workflow::import-scores"]) in calls
+
+    with pytest.raises(_UsageError, match="review --prepare"):
+        resolve_workflow_mod.resolve_workflow_patterns(
+            args,
+            synthetic_ids=["subjective::*"],
+            real_patterns=[],
+            note=None,
+        )
 
 
 def test_cmd_plan_resolve_expands_synthetic_glob(
@@ -803,7 +802,7 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
 ) -> None:
     """End to end through the command: the glob resolves every live id."""
     plan = {
-        "queue_order": ["subjective::a", "subjective::b"],
+        "queue_order": ["workflow::communicate-score", "workflow::import-scores"],
         "clusters": {},
     }
     calls: list[tuple[str, list[str]]] = []
@@ -829,7 +828,7 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
     )
 
     args = argparse.Namespace(
-        patterns=["subjective::*"],
+        patterns=["workflow::*"],
         attest=None,
         note=None,
         confirm=False,
@@ -841,10 +840,9 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
     )
     override_resolve_cmd_mod.cmd_plan_resolve(args)
 
-    assert ("purge", ["subjective::a", "subjective::b"]) in calls
+    assert ("purge", ["workflow::communicate-score", "workflow::import-scores"]) in calls
     out = capsys.readouterr().out
-    assert "Resolved: subjective::a" in out
-    assert "Resolved: subjective::b" in out
+    assert "Resolved: workflow::communicate-score" in out
 
 
 def test_resolve_workflow_patterns_refuses_glob_matching_nothing(
@@ -852,7 +850,7 @@ def test_resolve_workflow_patterns_refuses_glob_matching_nothing(
 ) -> None:
     """A glob that matches no resolvable id is bad input, and the refusal
     names the pattern the caller typed."""
-    plan = {"queue_order": ["workflow::create-plan"], "clusters": {}}
+    plan = {"queue_order": ["workflow::communicate-score"], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
@@ -883,14 +881,14 @@ def test_resolve_workflow_patterns_refuses_glob_matching_nothing(
     assert excinfo.value.exit_code == EXIT_USAGE
     assert calls == []
     assert capsys.readouterr().out == ""
-    assert plan == {"queue_order": ["workflow::create-plan"], "clusters": {}}
+    assert plan == {"queue_order": ["workflow::communicate-score"], "clusters": {}}
 
 
 def test_cmd_plan_resolve_glob_matching_nothing_refuses_on_stderr_only(
     monkeypatch, capsys
 ) -> None:
     """Command-level: a glob matching nothing is rc 2, stdout empty."""
-    plan = {"queue_order": ["workflow::create-plan"], "clusters": {}}
+    plan = {"queue_order": ["workflow::communicate-score"], "clusters": {}}
     calls: list[tuple[str, list[str]]] = []
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
@@ -930,7 +928,7 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
 ) -> None:
     """A literal repeated by a glob is purged once, in first-seen order."""
     plan = {
-        "queue_order": ["subjective::a", "subjective::b"],
+        "queue_order": ["workflow::communicate-score", "workflow::import-scores"],
         "clusters": {},
     }
     calls: list[tuple[str, list[str]]] = []
@@ -960,12 +958,12 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
     )
     resolve_workflow_mod.resolve_workflow_patterns(
         args,
-        synthetic_ids=["subjective::b", "subjective::*"],
+        synthetic_ids=["workflow::communicate-score", "workflow::*"],
         real_patterns=[],
         note=None,
     )
 
-    assert ("purge", ["subjective::b", "subjective::a"]) in calls
+    assert ("purge", ["workflow::communicate-score", "workflow::import-scores"]) in calls
 
 
 def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
@@ -2088,11 +2086,6 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(fresh_state, plan),
     )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
     monkeypatch.setattr(override_skip_mod, "print_user_message", lambda _msg: None)
 
     override_skip_mod.cmd_plan_skip(
@@ -2110,7 +2103,6 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
 
     assert ("target", fresh_state) in seen
     assert ("reconcile", fresh_state, 91.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
@@ -2165,17 +2157,11 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(fresh_state, plan),
     )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
 
     override_skip_mod.cmd_plan_unskip(argparse.Namespace(patterns=["i1"], force=False))
 
     assert ("target", fresh_state) in seen
     assert ("reconcile", fresh_state, 92.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
@@ -2228,17 +2214,11 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(state_data, plan),
     )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
 
     override_skip_mod.cmd_plan_backlog(argparse.Namespace(patterns=["i1"]))
 
     assert ("target", state_data) in seen
     assert ("reconcile", state_data, 93.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
@@ -2286,17 +2266,11 @@ def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(state_data, plan),
     )
-    monkeypatch.setattr(
-        override_misc_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
 
     override_misc_mod.cmd_plan_reopen(argparse.Namespace(patterns=["i1"]))
 
     assert ("target", state_data) in seen
     assert ("reconcile", state_data, 94.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_reopen_keeps_protected_review_hold_out_of_queue(monkeypatch) -> None:

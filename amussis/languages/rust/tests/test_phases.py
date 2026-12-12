@@ -131,6 +131,82 @@ def test_clippy_phase_preserves_entry_detail(tmp_path, monkeypatch):
     assert counts == {"clippy_warning": 1}
     assert issues[0]["detail"] == detail
 
+def test_clippy_phase_same_line_entries_get_distinct_ids(tmp_path, monkeypatch):
+    """§1: two same-line diagnostics must not collapse (factory name)."""
+    from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+    from amussis.languages.rust import phases as rust_phases
+
+    entries = [
+        {"file": "src/lib.rs", "line": 10, "message": "a",
+         "detail": {"line": 10, "column": 3, "code": "clippy::x", "kind": "x"}},
+        {"file": "src/lib.rs", "line": 10, "message": "b",
+         "detail": {"line": 10, "column": 20, "code": "clippy::y", "kind": "y"}},
+    ]
+
+    def fake_run(command, path, parser):
+        return ToolRunResult(entries=entries, status="ok", returncode=0)
+
+    monkeypatch.setattr(rust_phases, "run_cargo_result", fake_run)
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        issues, counts = rust_phases.tool_phase_clippy().run(tmp_path, SimpleNamespace())
+    assert counts == {"clippy_warning": 2}
+    assert len({i["id"] for i in issues}) == 2
+
+
+def test_cargo_error_tier_matches_registry_meta(tmp_path, monkeypatch):
+    """§2: phase tier and catalog tier agree (2, not 3-vs-2)."""
+    from amussis.base.registry import DETECTORS
+    from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+    from amussis.languages.rust import phases as rust_phases
+
+    monkeypatch.setattr(
+        rust_phases, "_run_cargo_check_classified",
+        lambda path: ToolRunResult(
+            entries=[{"file": "src/lib.rs", "line": 1, "message": "err",
+                      "detail": {"line": 1}, "id": "E0@1:1"}],
+            status="ok", returncode=0),
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        issues, _ = rust_phases.tool_phase_check().run(tmp_path, SimpleNamespace())
+    assert issues[0]["tier"] == DETECTORS["cargo_error"].tier == 2
+
+
+def test_feature_union_only_entries_file_at_lower_tier(tmp_path, monkeypatch):
+    """§6: entries vanishing without --all-features flag + tier 4."""
+    from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+    from amussis.languages.rust import phases as rust_phases
+
+    primary = ToolRunResult(
+        entries=[{"file": "src/lib.rs", "line": 5, "message": "err",
+                  "detail": {"line": 5}, "id": "E0@5:1"}],
+        status="ok", returncode=0)
+    second = ToolRunResult(entries=[], status="empty", returncode=0)
+    calls = iter([primary, second])
+    monkeypatch.setattr(rust_phases, "run_cargo_result", lambda *a, **k: next(calls))
+    result = rust_phases._run_cargo_check_classified(tmp_path)
+    assert result.entries[0]["detail"]["feature_union_only"] is True
+
+
+def test_pedantic_backlog_phase_publishes_no_potential(tmp_path, monkeypatch):
+    """D-B: backlog detector is zero-weight (no potential, tier 4)."""
+    from amussis.base.registry import DETECTORS
+    from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+    from amussis.languages.rust import phases as rust_phases
+
+    def fake_run(command, path, parser):
+        return ToolRunResult(
+            entries=[{"file": "src/lib.rs", "line": 1, "message": "pedantic hit",
+                      "detail": {"line": 1, "kind": "doc_markdown"}}],
+            status="ok", returncode=0)
+
+    monkeypatch.setattr(rust_phases, "run_cargo_result", fake_run)
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        issues, counts = rust_phases.tool_phase_clippy_pedantic().run(
+            tmp_path, SimpleNamespace())
+    assert counts == {}
+    assert issues[0]["tier"] == 4 == DETECTORS["clippy_pedantic"].tier
+
+
 def test_clippy_phase_keeps_workspace_facts_as_distinct_items(tmp_path, monkeypatch):
     """Reattributed workspace lints share file:line; the parser's per-fact
     entry id must keep them as separate work items (not one collapsed id)."""

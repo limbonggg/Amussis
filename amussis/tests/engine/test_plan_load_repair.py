@@ -52,6 +52,22 @@ def test_corrupt_container_is_repaired_reported_and_preserved(tmp_path, capsys) 
     assert "repaired" in capsys.readouterr().err.lower()
 
 
+def _repair_notice_lines(err: str, tmp_path) -> str:
+    """Only the repair-notice lines, with the preservation path stripped.
+
+    pytest's capture can interleave ``--- Logging error ---`` tracebacks
+    (handler emitting on a closed capture stream in CI); those frames carry
+    the test function's own name, which embeds the field names under test.
+    Scoping to the notice line keeps the anti-leak assertion honest: it
+    judges exactly what the product emitted, never capture noise.
+    """
+    return "\n".join(
+        line.replace(str(tmp_path), "")
+        for line in err.splitlines()
+        if "Plan file repaired" in line
+    )
+
+
 def test_corrupt_epic_triage_meta_leaves_a_durable_marker(tmp_path, capsys) -> None:
     path = tmp_path / "plan.json"
     _write(path, {"version": 8, "epic_triage_meta": [1, 2]})
@@ -60,7 +76,13 @@ def test_corrupt_epic_triage_meta_leaves_a_durable_marker(tmp_path, capsys) -> N
 
     assert plan["epic_triage_meta"] == {}
     assert plan["epic_triage_meta_corrupt"] == "list"
-    assert "epic_triage_meta" in capsys.readouterr().err
+    # The preservation path embeds this test's own name (and with it the
+    # field name), so a bare ``in err`` assertion is vacuous. Strip the
+    # path first: the counts-only notice must remain, the document-
+    # controlled key name must not.
+    err = capsys.readouterr().err
+    assert "Plan file repaired" in err and "1 replaced" in err
+    assert "epic_triage_meta" not in _repair_notice_lines(err, tmp_path)
 
 
 def test_non_object_log_entries_are_filtered_and_reported(tmp_path, capsys) -> None:
@@ -512,7 +534,12 @@ def test_non_string_id_entries_are_dropped_instead_of_crashing_the_load(
     assert status.plan["promoted_ids"] == ["promote-me"]
     assert status.plan["uncommitted_issues"] == []
     stderr = capsys.readouterr().err
-    assert "queue_order" in stderr and "deferred" in stderr
+    # Counts-only repair notice: the notice proves the repair ran and
+    # dropped the junk, but never echoes document-controlled key names
+    # into the log channel (anti-leak contract).
+    assert "Plan file repaired" in stderr and "4 dropped" in stderr
+    notice = _repair_notice_lines(stderr, tmp_path)
+    assert "queue_order" not in notice and "deferred" not in notice
 
     state_path = tmp_path / "state-typescript.json"
     _write(state_path, empty_state())
@@ -552,12 +579,23 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
     plan = load_plan(path)
 
     assert plan["epic_triage_meta"]["triaged_ids"] == ["review::a.py::1"]
-    assert plan["epic_triage_meta"]["active_triage_issue_ids"] == []
+    # Q7: the frozen scope is NOT repaired at load — corruption survives
+    # so the validated readers fail closed (TriageScopeCorrupt) instead
+    # of silently widening triage over the whole live set.
+    assert plan["epic_triage_meta"]["active_triage_issue_ids"] == [5]
+    from amussis.engine._plan.triage.snapshot import (
+        TriageScopeCorrupt,
+        coverage_open_ids,
+    )
+
+    with pytest.raises(TriageScopeCorrupt):
+        coverage_open_ids(plan, empty_state())
     assert plan["epic_triage_meta"]["dismissed_ids"] == []
     assert plan["epic_triage_meta"]["undispositioned_issue_ids"] == []
     assert isinstance(compute_new_issue_ids(plan, empty_state()), set)
     stderr = capsys.readouterr().err
-    assert "triaged_ids" in stderr
+    assert "Plan file repaired" in stderr and "3 dropped" in stderr
+    assert "triaged_ids" not in _repair_notice_lines(stderr, tmp_path)
 
     guarded = tmp_path / "plan.json"
     _write(
@@ -599,7 +637,10 @@ def test_one_junk_skip_value_costs_one_entry_not_the_whole_plan(
     assert status.plan["queue_order"] == ["a"]
     assert status.plan["clusters"]["c"]["issue_ids"] == ["a"]
     assert status.plan["skipped"] == {}
-    assert "skipped" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Plan file repaired" in err and "1 dropped" in err
+    # Anti-leak: document-controlled key names never reach the log channel.
+    assert "skipped" not in _repair_notice_lines(err, tmp_path)
 
 def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> None:
     """F7: a number in ``action_steps`` crashed every step renderer.
@@ -629,7 +670,12 @@ def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> N
     steps = plan["clusters"]["c"]["action_steps"]
     assert steps == [{"title": "kept"}, {"title": "legacy text"}]
     assert all(step.get("title") for step in steps)
-    assert "action_steps" in capsys.readouterr().err
+    # Same vacuity guard as the triage-meta pin: the preservation path
+    # (which embeds this test's name) is stripped inside the notice lines
+    # before asserting on them.
+    err = capsys.readouterr().err
+    assert "Plan file repaired" in err and "1 dropped" in err
+    assert "action_steps" not in _repair_notice_lines(err, tmp_path)
 
 def test_unreadable_version_field_does_not_kill_the_load(tmp_path, capsys) -> None:
     """F8: the version is compared *before* normalisation.

@@ -55,11 +55,17 @@ def test_explicit_empty_scope_is_distinct_from_missing_scope():
 
 
 @pytest.mark.parametrize("value", [None, "bad", {"bad": "scope"}, [None], [""]])
-def test_malformed_scope_keeps_legacy_validation(value):
+def test_malformed_scope_fails_closed(value):
+    # Q7: present-but-corrupt scope raises TriageScopeCorrupt instead of
+    # silently falling back to unscoped (whole-live-set) validation.
+    from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
+
     plan, state, old = fixture()
     plan["epic_triage_meta"]["active_triage_issue_ids"] = value
-    assert active_triage_issue_scope(plan, state) is None
-    assert [name for name, _ in unenriched_clusters(plan, state)] == ["past"]
+    with pytest.raises(TriageScopeCorrupt):
+        active_triage_issue_scope(plan, state)
+    with pytest.raises(TriageScopeCorrupt):
+        unenriched_clusters(plan, state)
 
 
 def test_explicit_empty_scope_does_not_reenrich_completed_history():
@@ -221,5 +227,42 @@ def test_zero_open_cluster_excluded_without_state_or_scope():
     plan["clusters"]["past"]["execution_status"] = "active"
     assert [name for name, _ in unenriched_clusters(plan)] == ["past"]
     assert unenriched_clusters(plan, state) == [("past", ["action_steps"])]
+    plan["epic_triage_meta"]["active_triage_issue_ids"] = []
+    assert unenriched_clusters(plan, state) == []
+
+
+def test_stale_active_fixed_member_cluster_scoping_boundary():
+    """C1-residual pin: fixed-member + still-active shape, both scoping modes.
+
+    The D-enrich shape that shipped: every member resolved (``fixed``) but
+    ``execution_status`` never transitioned off ``active``.  Two scoping
+    modes, pinned separately because they differ by design:
+
+    * **No frozen scope** (legacy whole-plan validation): the zero-open
+      stale-active cluster is *included* alongside the ``done`` cluster --
+      the legacy path names history clusters by shape and does not
+      content-filter.  That inclusion is pinned here deliberately, not
+      asserted away: ``test_missing_scope_keeps_legacy_history_validation``
+      already pins the same boundary for the ``done`` shape.
+    * **Frozen scope** (even an empty one): the zero-open filter excludes
+      both clusters by content, whatever their stale ``execution_status``
+      says -- this is the line that stops the shipped shape from being
+      swept into bulk re-enrichment once a scope exists.
+
+    The resolve-time transition fix stops *new* stale-actives from
+    being minted; this pin holds the scoping boundary for shapes already
+    on disk in both modes.
+    """
+    plan, state, old = fixture(None)
+    plan["clusters"]["stale"] = {
+        "name": "stale",
+        "auto": False,
+        "issue_ids": [old["id"]],
+        "execution_status": "active",
+        "description": "Completed but never transitioned",
+        "action_steps": [],
+    }
+    # No-scope legacy mode: both zero-open clusters are named (see docstring).
+    assert [name for name, _ in unenriched_clusters(plan, state)] == ["past", "stale"]
     plan["epic_triage_meta"]["active_triage_issue_ids"] = []
     assert unenriched_clusters(plan, state) == []

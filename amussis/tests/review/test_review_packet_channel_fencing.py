@@ -119,5 +119,9 @@ class TestHolisticContextEvidenceChannel:
             assert not stripped.startswith("[system]"), (
                 f"hostile line survived as a raw packet line: {line!r}"
             )
-        assert "\\n" in blind_text, "the embedded newline was not escaped"
-        assert json.loads(blind_text)["holistic_context"]["scan_evidence"]["summary"] == HOSTILE
+        # RV-P0-1/D-G: scan_evidence/dimension_contexts are excluded from
+        # the blind copy by construction, so the hostile payload cannot
+        # appear at all — stronger than the old escape-and-survive pin.
+        assert HOSTILE not in blind_text
+        assert "dimension_contexts" not in json.loads(blind_text)
+        assert "scan_evidence" not in json.loads(blind_text).get("holistic_context", {})

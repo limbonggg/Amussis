@@ -87,6 +87,7 @@ RULES: list[dict[str, object]] = [
             "amussis.state_io",
             "amussis.state_scoring",
             "amussis.state_score_snapshot",
+            "amussis.engine.state_api",
         ],
     },
     {
@@ -160,6 +161,40 @@ def _matches(target: str, prefix: str, exempt: tuple[str, ...]) -> bool:
     return not any(target == e or target.startswith(e + ".") for e in exempt)
 
 
+def _dynamic_import_targets(tree: ast.Module) -> list[str]:
+    """String-literal module names passed to dynamic import calls.
+
+    R2: ``importlib.import_module("amussis.engine._state...")`` and
+    ``__import__("...")`` were invisible to the AST-import walk -- a bypass
+    that never appears in the baseline while the ceiling still passes.
+    Only literal first arguments are judged (a computed name is not a
+    ratchetable site; it is also not this rule's problem to solve).
+    """
+    targets: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        is_dynamic = (
+            (isinstance(func, ast.Name) and func.id == "__import__")
+            or (isinstance(func, ast.Attribute) and func.attr == "import_module")
+        )
+        if not is_dynamic:
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            targets.append(first.value)
+    return targets
+
+
+def _parse_file(path: Path) -> ast.Module | None:
+    src = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        return ast.parse(src, filename=str(path))
+    except SyntaxError:
+        return None
+
+
 class RuleMetrics(TypedDict):
     """Bypass detail for one rule.
 
@@ -186,7 +221,9 @@ def collect_metrics() -> dict[str, RuleMetrics]:
     for path in iter_source_files():
         me = module_name(path)
         statements = import_statements(path)
-        if not statements:
+        tree = _parse_file(path)
+        dynamic_targets = _dynamic_import_targets(tree) if tree is not None else []
+        if not statements and not dynamic_targets:
             continue
         is_package = path.name == "__init__.py"
         for rule in RULES:
@@ -208,6 +245,11 @@ def collect_metrics() -> dict[str, RuleMetrics]:
                         bucket["pairs"].add(f"{me} -> {target}")
                         hit = True
                 if hit:
+                    bucket["stmts"] += 1
+                    bucket["files"].add(str(path))
+            for target in dynamic_targets:
+                if _matches(target, private, exempt):
+                    bucket["pairs"].add(f"{me} -> {target}")
                     bucket["stmts"] += 1
                     bucket["files"].add(str(path))
     return out

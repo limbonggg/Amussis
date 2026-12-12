@@ -33,7 +33,7 @@ from amussis.base.config.zone_scope import (
     remove_zone_override,
 )
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.zones import FINDING_REMOVING_ZONE_VALUES
 from amussis.engine.work_queue import ATTEST_EXAMPLE
@@ -244,6 +244,8 @@ def _mutate_zone_overrides(transform: Callable[[Any], dict]) -> None:
             f"'zone_overrides' envelope ({exc}). Repair the file by hand, "
             "then rerun; rewriting it would discard operator data."
         ) from exc
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

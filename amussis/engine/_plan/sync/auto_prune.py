@@ -52,7 +52,13 @@ def prune_stale_clusters(
                 for issue_id in issue_ids
                 if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
             ]
-            if alive:
+            # Q11: a user-modified cluster whose members departed is
+            # never deleted wholesale — user edits to
+            # description/action/steps survive; prune membership to the
+            # alive set and keep the (possibly empty) cluster. A cluster
+            # born empty (no members ever recorded) has nothing to
+            # preserve and falls through to deletion below.
+            if issue_ids:
                 if len(alive) != len(issue_ids):
                     cluster["issue_ids"] = alive
                     cluster["updated_at"] = now

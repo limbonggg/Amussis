@@ -39,10 +39,15 @@ _OBJECT_VALUE_MAPS = ("clusters", "superseded", "skipped")
 
 _ID_LISTS = ("queue_order", "deferred", "promoted_ids", "uncommitted_issues")
 
+# ``active_triage_issue_ids`` is deliberately NOT in this repair list
+# (Q7): it is the frozen triage scope, and repairing corruption to ``[]``
+# would silently widen a later triage to the whole live set. Like the
+# protected record, a corrupt value survives load untouched so the
+# validated readers raise ``TriageScopeCorrupt`` and the triage command
+# refuses fail-closed.
 _META_ID_LISTS = (
     "triaged_ids",
     "synthesized_ids",
-    "active_triage_issue_ids",
     "dismissed_ids",
     "undispositioned_issue_ids",
 )
@@ -56,6 +61,76 @@ _META_CONTAINER_SHAPES: dict[str, type] = {
 }
 
 _LEGACY_DICT_CONTAINERS = ("epics", "epic_synthesis_meta")
+
+
+# Retired ``subjective::<dimension>`` queue mirrors: dimensions are
+# status/score health now, so a legacy plan's rows are dropped at load
+# (data-compat at the input boundary). Canonical
+# ``subjective_review::.::<dimension>`` requests are state, not queue
+# rows, and are untouched.
+_RETIRED_SUBJECTIVE_PREFIX = "subjective::"
+
+
+def _drop_retired_subjective_ids(
+    plan: dict[str, Any], report: RepairReport | None
+) -> None:
+    """Remove retired subjective dimension mirrors from queue surfaces.
+
+    ``queue_order``/``promoted_ids`` entries, ``skipped`` keys, and
+    cluster memberships holding ``subjective::*`` ids are dropped and
+    recorded; the dimension itself survives in state as a canonical
+    ``subjective_review::`` assessment request.
+    """
+    order = plan.get("queue_order")
+    if isinstance(order, list):
+        kept = [
+            item
+            for item in order
+            if not (isinstance(item, str) and item.startswith(_RETIRED_SUBJECTIVE_PREFIX))
+        ]
+        dropped = len(order) - len(kept)
+        if dropped:
+            plan["queue_order"] = kept
+            _record_dropped(
+                report,
+                "queue_order",
+                f"{dropped} retired subjective dimension entr{'y' if dropped == 1 else 'ies'}",
+            )
+    promoted = plan.get("promoted_ids")
+    if isinstance(promoted, list):
+        kept = [
+            item
+            for item in promoted
+            if not (isinstance(item, str) and item.startswith(_RETIRED_SUBJECTIVE_PREFIX))
+        ]
+        if len(kept) != len(promoted):
+            plan["promoted_ids"] = kept
+    skipped = plan.get("skipped")
+    if isinstance(skipped, dict):
+        stale_keys = [
+            key
+            for key in skipped
+            if isinstance(key, str) and key.startswith(_RETIRED_SUBJECTIVE_PREFIX)
+        ]
+        for key in stale_keys:
+            skipped.pop(key, None)
+    clusters = plan.get("clusters")
+    if isinstance(clusters, dict):
+        for cluster in clusters.values():
+            if not isinstance(cluster, dict):
+                continue
+            issue_ids = cluster.get("issue_ids")
+            if not isinstance(issue_ids, list):
+                continue
+            cluster["issue_ids"] = [
+                issue_id
+                for issue_id in issue_ids
+                if not (
+                    isinstance(issue_id, str)
+                    and issue_id.startswith(_RETIRED_SUBJECTIVE_PREFIX)
+                )
+            ]
+
 
 
 def _ensure_container(
@@ -298,12 +373,14 @@ def _drop_non_string_meta_ids(
     ``set(meta.get("triaged_ids", []))`` raw (``policy/stale.py``,
     ``sync/triage.py``, ``sync/triage_start_policy.py``, ``triage/prompt.py``),
     so one object in the list crashes ``status``/``next`` *after* the plan
-    loaded clean. ``protected_review_issue_ids`` is deliberately NOT filtered:
-    ``protection_state_from_meta`` rejects a mixed protection list whole so the
-    gate fails closed, and filtering would turn "unreadable" into a healthy
-    empty set that protects nothing. The five lists here are bookkeeping whose
-    readers already treat an unusable entry as "not an id"; their CONTAINERS
-    are repaired by ``_ensure_meta_container_shapes``, which runs first.
+    loaded clean. ``protected_review_issue_ids`` and
+    ``active_triage_issue_ids`` are deliberately NOT filtered:
+    ``protection_state_from_meta`` / the frozen-scope validator reject a
+    corrupt value whole so the gate fails closed, and filtering would turn
+    "unreadable" into a healthy empty set that protects/scopes nothing.
+    The lists here are bookkeeping whose readers already treat an
+    unusable entry as "not an id"; their CONTAINERS are repaired by
+    ``_ensure_meta_container_shapes``, which runs first.
     """
     for container in _META_CONTAINERS:
         meta = plan.get(container)
@@ -358,6 +435,7 @@ def ensure_container_types(
     _drop_non_string_meta_ids(plan, repairs)
     _drop_non_object_entries(plan, repairs)
     _drop_non_object_overrides(plan, repairs)
+    _drop_retired_subjective_ids(plan, repairs)
     return repairs
 
 
@@ -532,11 +610,22 @@ def _drop_non_object_action_steps(
 def normalize_cluster_defaults(
     plan: dict[str, Any], *, report: RepairReport | None = None
 ) -> None:
-    """Recover cluster memberships and normalize runtime defaults."""
+    """Recover cluster memberships and normalize runtime defaults.
+
+    Superseded ids are excluded from every membership source (current
+    issue_ids, execution-log recovery, and override pointers): a scan that
+    superseded an id already recorded the disposition, and log replay must
+    never resurrect it (Q1). Skipped ids keep membership — skipping retains
+    cluster ownership deliberately; only supersession strips it.
+    """
     recovered_members, hash_lookup, removed_members = _execution_log_cluster_members(
         plan
     )
     override_members = _override_cluster_members(plan)
+    superseded_ids = {
+        fid for fid in coerce_mapping(plan.get("superseded"))
+        if isinstance(fid, str) and fid
+    }
 
     for name, cluster in plan["clusters"].items():
         if not isinstance(cluster, dict):
@@ -565,6 +654,7 @@ def normalize_cluster_defaults(
             override_members=override_members,
             hash_lookup=hash_lookup,
             removed_issue_ids=removed_issue_ids,
+            excluded_issue_ids=superseded_ids,
         )
         cluster.setdefault("auto", False)
         cluster.setdefault("cluster_key", "")
@@ -580,6 +670,7 @@ def _append_normalized_issue_id(
     seen: set[str],
     hash_lookup: dict[str, str],
     removed_issue_ids: set[str],
+    excluded_issue_ids: set[str] | None = None,
 ) -> None:
     issue_id = _normalize_cluster_issue_id(raw_id)
     if (
@@ -588,7 +679,12 @@ def _append_normalized_issue_id(
         and _HEX_SUFFIX_RE.fullmatch(raw_id)
     ):
         issue_id = hash_lookup.get(raw_id)
-    if issue_id is None or issue_id in removed_issue_ids or issue_id in seen:
+    if (
+        issue_id is None
+        or issue_id in removed_issue_ids
+        or (excluded_issue_ids is not None and issue_id in excluded_issue_ids)
+        or issue_id in seen
+    ):
         return
     seen.add(issue_id)
     normalized_issue_ids.append(issue_id)
@@ -616,6 +712,7 @@ def _normalized_cluster_issue_ids(
     override_members: dict[str, list[str]],
     hash_lookup: dict[str, str],
     removed_issue_ids: set[str],
+    excluded_issue_ids: set[str] | None = None,
 ) -> list[str]:
     normalized_issue_ids: list[str] = []
     seen: set[str] = set()
@@ -630,6 +727,7 @@ def _normalized_cluster_issue_ids(
             seen=seen,
             hash_lookup=hash_lookup,
             removed_issue_ids=removed_issue_ids,
+            excluded_issue_ids=excluded_issue_ids,
         )
     return normalized_issue_ids
 

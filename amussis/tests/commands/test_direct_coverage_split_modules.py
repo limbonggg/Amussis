@@ -52,12 +52,21 @@ def test_detector_pass_rate_counts_failures_against_potential():
     assert scoring_detection.detector_pass_rate("smells", {}, 0) == (1.0, 0, 0.0)
 
 
-def test_compute_score_bundle_reports_zero_when_nothing_was_assessed():
+def test_compute_score_bundle_reports_perfect_when_nothing_was_assessed():
+    """An empty inventory is the documented empty-pool rule: 100, not 0 (S3).
+
+    The bundle used to back-fill the subjective pool with twenty 0.0
+    placeholders at full weight, capping any unreviewed project at the
+    mechanical fraction and reading 0.0 for a wholly empty inventory.
+    Placeholders now carry zero weight at the source, so the bundle agrees
+    with the persisted path and with ``compute_health_score({})``.
+    """
     bundle = scoring_results.compute_score_bundle({}, {})
 
-    assert bundle.overall_score == 0.0
-    assert bundle.strict_score == 0.0
+    assert bundle.overall_score == 100.0
+    assert bundle.strict_score == 100.0
     assert bundle.objective_score == 100.0
+    assert bundle.verified_strict_score == 100.0
 
 
 def test_append_subjective_dimensions_marks_every_dimension_as_placeholder():
@@ -110,6 +119,9 @@ def test_verify_disappeared_leaves_unsuspected_detectors_alone():
             "tier": 1,
             "confidence": "high",
             "summary": "s",
+            # Owning lang named explicitly: lang-scoped merges skip
+            # lang-less records as other-language work.
+            "lang": "python",
         }
     }
 

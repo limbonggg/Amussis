@@ -32,6 +32,12 @@ TOOL_COMMANDS = {
     "rustdoc_warning": ("cargo rustdoc", "error"),
 }
 
+_TOOL_CODES = {
+    "clippy_warning": "clippy::unwrap_used",
+    "cargo_error": "E0425",
+    "rustdoc_warning": "rustdoc::broken_intra_doc_links",
+}
+
 
 @pytest.fixture
 def workspace(tmp_path):
@@ -58,13 +64,14 @@ def metadata_json(workspace: Path) -> str:
     )
 
 
-def diagnostic(workspace: Path, level: str) -> str:
+def diagnostic(workspace: Path, level: str, command_key: str = "clippy_warning") -> str:
     return json.dumps(
         {
             "reason": "compiler-message",
             "message": {
                 "level": level,
                 "message": "example diagnostic",
+                "code": {"code": _TOOL_CODES[command_key]},
                 "spans": [
                     {
                         "file_name": str(workspace / "src/lib.rs"),
@@ -106,7 +113,7 @@ def tool_command(request, workspace, monkeypatch):
     def arm(result):
         return install_tool(monkeypatch, workspace, tool=result)
 
-    return rust_commands.get_detect_commands()[key], tool_name, level, arm
+    return rust_commands.get_detect_commands()[key], tool_name, level, arm, key
 
 
 def args_for(path, *, json_flag=False, top=20):
@@ -115,7 +122,7 @@ def args_for(path, *, json_flag=False, top=20):
 
 @pytest.mark.parametrize("json_flag", [False, True])
 def test_missing_tool_refuses_and_names_it(tool_command, workspace, json_flag, capsys):
-    command, tool_name, _, arm = tool_command
+    command, tool_name, _, arm, _key = tool_command
     arm(FileNotFoundError(2, "No such file or directory", "cargo"))
 
     with pytest.raises(CommandError) as excinfo:
@@ -133,10 +140,10 @@ def test_incomplete_run_with_findings_shows_them_then_refuses(
     tool_command, workspace, capsys
 ):
     """`cargo check` exits 101 *because* it found errors: keep the findings."""
-    command, tool_name, level, arm = tool_command
+    command, tool_name, level, arm, key = tool_command
     arm(
         subprocess.CompletedProcess(
-            [], 101, diagnostic(workspace, level), "build failed"
+            [], 101, diagnostic(workspace, level, key), "build failed"
         )
     )
 
@@ -156,10 +163,10 @@ def test_incomplete_run_with_findings_shows_them_then_refuses(
 def test_incomplete_run_with_findings_prints_rows_in_text_mode(
     tool_command, workspace, capsys
 ):
-    command, tool_name, level, arm = tool_command
+    command, tool_name, level, arm, key = tool_command
     arm(
         subprocess.CompletedProcess(
-            [], 101, diagnostic(workspace, level), "build failed"
+            [], 101, diagnostic(workspace, level, key), "build failed"
         )
     )
 
@@ -172,7 +179,7 @@ def test_incomplete_run_with_findings_prints_rows_in_text_mode(
 
 
 def test_tool_that_ran_and_found_nothing_is_clean(tool_command, workspace, capsys):
-    command, tool_name, _, arm = tool_command
+    command, tool_name, _, arm, _key = tool_command
     arm(subprocess.CompletedProcess([], 0, "", ""))
 
     command(args_for(workspace))
@@ -181,8 +188,8 @@ def test_tool_that_ran_and_found_nothing_is_clean(tool_command, workspace, capsy
 
 
 def test_tool_that_ran_and_found_findings_is_clean(tool_command, workspace, capsys):
-    command, tool_name, level, arm = tool_command
-    arm(subprocess.CompletedProcess([], 0, diagnostic(workspace, level), ""))
+    command, tool_name, level, arm, key = tool_command
+    arm(subprocess.CompletedProcess([], 0, diagnostic(workspace, level, key), ""))
 
     command(args_for(workspace, json_flag=True))
 

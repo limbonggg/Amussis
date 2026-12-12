@@ -8,8 +8,21 @@ _INLINE_MOD_RE = re.compile(
     r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?(?:[^\W\d]|_)\w*\s*\{"
 )
 
+_INLINE_FN_RE = re.compile(
+    r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?"
+    r"(?:extern\s+\"[^\"]*\"\s+)?fn\s+(?:r#)?(?:[^\W\d]|_)\w*"
+)
+
 
 def _inline_cfg_test_module_line_ranges(content: str) -> list[tuple[int, int]]:
+    """Line ranges of inline `#[cfg(test)]` modules and functions.
+
+    Modules keep the historical name (`mod`-only callers) but function
+    items are included: a `#[cfg(test)] fn helper()` in a production
+    file is test-only surface, so restriction lints inside it must not
+    report as production findings (§4). `#[cfg(any(test, …))]` does
+    not require test and stays production-reachable.
+    """
     stripped = _strip_comments_preserve_lines(content)
     ranges: list[tuple[int, int]] = []
     cursor = 0
@@ -22,22 +35,94 @@ def _inline_cfg_test_module_line_ranges(content: str) -> list[tuple[int, int]]:
         if not _cfg_expression_requires_test(expression):
             continue
 
-        module = _find_following_inline_module(stripped, attr_end)
-        if module is None:
+        item = _find_following_cfg_test_item(stripped, attr_end)
+        if item is None:
             continue
-        module_start, open_brace = module
+        item_start, open_brace = item
         close_brace = _find_matching_delimiter(stripped, open_brace, "{", "}")
         if close_brace is None:
             continue
         ranges.append(
             (
-                _line_number(stripped, module_start),
+                _line_number(stripped, item_start),
                 _line_number(stripped, close_brace),
             )
         )
         cursor = close_brace + 1
 
     return _merge_line_ranges(ranges)
+
+
+def _find_following_cfg_test_item(content: str, start: int) -> tuple[int, int] | None:
+    """Next inline module or function body after a cfg attribute."""
+    cursor = start
+    while cursor < len(content):
+        cursor = _skip_whitespace(content, cursor)
+        if cursor >= len(content):
+            return None
+        if content.startswith("///", cursor) or content.startswith("//!", cursor):
+            cursor = _line_end(content, cursor)
+            continue
+        if content.startswith("#[", cursor):
+            attr_end = _find_attribute_end(content, cursor)
+            if attr_end is None:
+                return None
+            cursor = attr_end
+            continue
+
+        module_match = _INLINE_MOD_RE.match(content, cursor)
+        if module_match is not None:
+            open_brace = content.find("{", module_match.start(), module_match.end())
+            if open_brace == -1:
+                return None
+            return module_match.start(), open_brace
+
+        fn_match = _INLINE_FN_RE.match(content, cursor)
+        if fn_match is not None:
+            open_brace = _find_function_body_brace(content, fn_match.end())
+            if open_brace is None:
+                return None
+            return fn_match.start(), open_brace
+        return None
+    return None
+
+
+def _find_function_body_brace(content: str, start: int) -> int | None:
+    """First `{` at paren depth zero after a fn signature (body opener).
+
+    Signature generics/tuples contain parens and brackets but no brace
+    at depth zero before the body; `where` clauses likewise. A `;`
+    before any brace means a declaration without a body (trait fn).
+    """
+    depth = 0
+    cursor = start
+    while cursor < len(content):
+        char = content[cursor]
+        if content.startswith("//", cursor):
+            cursor = _line_end(content, cursor)
+            continue
+        if content.startswith("/*", cursor):
+            cursor = _block_comment_end(content, cursor)
+            continue
+        if char == '"':
+            cursor = _quoted_string_end(content, cursor, '"')
+            continue
+        if char == "'" and _looks_like_char_literal_start(content, cursor):
+            cursor = _quoted_string_end(content, cursor, "'")
+            continue
+        if char == "r" and _looks_like_raw_string_start(content, cursor):
+            cursor = _raw_string_end(content, cursor)
+            continue
+        if char in "([<":
+            depth += 1
+        elif char in ")]>":
+            depth = max(0, depth - 1)
+        elif char == "{" and depth == 0:
+            return cursor
+        elif char == ";" and depth == 0:
+            return None
+        cursor += 1
+    return None
 
 
 def _find_next_cfg_attribute(content: str, start: int) -> tuple[int, int, str] | None:

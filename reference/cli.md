@@ -25,18 +25,24 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `zone` | Show, set, clear, or adopt per-file zone classifications |
 | `config` | Show, set, or unset project configuration |
 | `plugins` | Inspect and manage which plugin files may execute |
-| `directives` | View or set agent directives for phase transitions |
 | `langs` | List language plugins with depth and tools |
 | `dev` | Developer utilities for working on Amussis itself |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
-`plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
+`plugins`, `zone`, and `dev` have subcommands; `review` exposes
 its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`, `--coverage`).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
 path exclusion for this run (persisted operator exclusions also apply),
 `--trust-plugins` loads `./.amussis/plugins/*.py` for this run only,
 `--log-level` controls diagnostics, and `--version`/`-V` prints the version.
+
+Project root: by default the current directory; set `AMUSSIS_ROOT=<project>`
+to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
+running from a monorepo root against one sub-project. Without it, a scan
+target outside the active root is refused with `AMUSSIS_ROOT=…` named as
+the remedy. Mid-queue rescans are refused (exit `3`) unless
+`amussis scan --force-rescan --attest "…"` is given.
 
 ## Output and exit codes
 
@@ -106,6 +112,9 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `backlog --format json` | The backlog items and their commands |
 | `detect --json` | Findings from one detector |
 | `review --coverage --format json` | Self-reported review coverage per dimension, runner metadata, and scan metadata |
+| `dev workflow --format json` (alias `--json`) | Per-cycle friction metrics: attempts/completions/retry ratios per stage, blocked-by-stage counts with the top blocker message, and the productive/bookkeeping ratio |
+| `plan resolve --json` | The resolved issue ids, gate state, and next command |
+| `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
 | `show --output FILE` | JSON issue detail written to a file |
 | `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
 
@@ -118,7 +127,39 @@ remain auditable rather than silently disappearing.
 in JSON mode is answered with one error document on stdout — `error.code`,
 `error.exit_code`, `error.message`, `error.details` — and the human-readable
 remedy on stderr, so a consumer never has to scrape prose. This single-document
-discipline also applies to `review --coverage --format json` refusals.
+discipline also applies to `review --coverage --format json` refusals,
+`plan resolve --json` refusals, and `dev workflow --format json` refusals.
+`status --json` answers refusals the same way, including its flag-combination
+refusals (`--lang` with `--by-language`, an unknown `--lang`).
+
+**Argparse exception:** a *syntax* error that argparse rejects before any
+command runs (an unknown flag, a missing required argument) never emits the
+JSON envelope — exit `2` with usage text on stderr and empty stdout, on every
+surface including the `--json` ones. No invocation was ever accepted, so there
+is no document to refuse; branch on the exit code. The envelope covers every
+refusal raised *after* argument parsing succeeds.
+
+**Broken pipe / full disk:** when the payload channel itself fails (stdout
+closed early, `ENOSPC`), the command exits `1` with at most one stderr line
+naming the dead destination — never a traceback, and never a half-written
+document presented as success. A dead *stderr* never changes any exit code:
+diagnostics are best-effort, the taxonomy code and any stdout document carry
+the contract.
+
+**Bare invocation:** `amussis` with no command prints help to **stderr** and
+exits `2` (a missing required command is a usage error, like `amussis dev`
+with no action). `amussis --help` still exits `0` on stdout. A few groups
+have a documented default action instead — bare `config`, `plugins`, and
+`directives` print their default view and exit `0`. Bare `plan` and bare
+`zone` dispatch to their default views too, but those views require a
+completed scan, so on an unscanned project they refuse with exit `3`
+(no scan yet) rather than exiting `0` — the default action exists, the
+scan gate fires first.
+
+**Colour:** colour is gated on the stream the line is written to (stderr
+lines look at stderr's TTY state, not stdout's). `NO_COLOR` (any value,
+including empty) disables colour everywhere. `FORCE_COLOR`/`CLICOLOR_FORCE`
+are not honoured.
 
 ### Review coverage
 
@@ -144,7 +185,8 @@ a positive expected count and the packet's evidence list; otherwise the
 column shows `—`.
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as
 one count line; `--format json` carries the full per-batch document plus
-`scan_metadata`. The other review modes ignore `--format` and stay prose-only.
+`scan_metadata`. Passing `--format json` to any other review mode is refused
+with exit `2` (it publishes no document; `--coverage` is the only JSON mode).
 
 The command is read-only: it never scans and never writes state, plan, or
 `query.json`. Once project/language resolution succeeds, it exits `3` when

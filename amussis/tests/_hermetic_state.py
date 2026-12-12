@@ -23,6 +23,31 @@ Two layers, deliberately
    path seam only covers the sites someone registered; the guard also covers
    sites built inline from a caller-supplied root, and any new one added later.
 
+Accepted residuals (deliberate, not oversights)
+----------------------------------------------
+The audit-hook layer cannot see writes that never emit an audit event:
+``os.write``/``os.pwrite`` on an already-open descriptor, ``mmap`` mutation
+of a writable mapping, and C-level ``open``/``write`` calls (``ctypes``
+``libc.open``, native detector libraries such as tree-sitter).  A descriptor
+opened for the real state directory *while the guard was inactive* (before
+``pytest_configure``, in a thread that outlived its test, or from a module
+imported before the guard installed) likewise stays writable through those
+channels.  ``os.ftruncate`` on such a descriptor *is* caught: its audit event
+carries only the integer fd, which :func:`_guard_target` resolves through
+``/proc/self/fd`` (or ``/dev/fd``) instead of waving integer paths through.
+Subprocess children are guarded at spawn time (see :func:`_audit_hook` and
+``_spawned_child_is_unsafe``): a Python child launching amussis code (or an
+arbitrary ``-c`` probe) whose effective working directory or
+``AMUSSIS_ROOT`` resolves inside this checkout must carry an *explicit*
+``AMUSSIS_TEST_SANDBOX_DIR`` marker (``env=...`` via
+:func:`child_sandbox_env`), or the spawn itself fails the test.  ``env=None``
+inheritance never attests safety.
+Non-Python tools (``git``, ``cargo``) and children rooted in a test's own
+``tmp_path`` are unaffected.  A child that deliberately re-roots itself into
+the checkout after a clean spawn, or a native binary, remains outside the
+guard -- the spawn check closes the inherited-cwd class, not a determined
+escape.
+
 Why not re-root ``get_project_root()``
 --------------------------------------
 Re-rooting it re-roots *reads* as well: ``rel()``, ``resolve_scan_file()`` and
@@ -35,6 +60,7 @@ resolvers leaves ``get_project_root()`` honest.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import os
 import sys
@@ -69,9 +95,33 @@ STATE_ROOT_MODULES: tuple[str, ...] = (
 
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
+#: Effective sandbox for the *current context*.  A plain module global made
+#: worker threads read whichever test happened to run last: a lazy thread
+#: submitted by test A but executed during test B silently wrote into B's
+#: sandbox (and any violation named B).  A ``ContextVar`` lets a thread that
+#: inherits its submitter's context (``copy_context``, ``ThreadPoolExecutor``
+#: via ``ctx.run``) keep A's sandbox, while a thread spawned without a copied
+#: context sees the session sandbox instead of a sibling test's.  The
+#: module-global fallback below stays the single-writer record for contexts
+#: that never set the var (collection, between tests).
+_SANDBOX_STATE_DIR_VAR: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "amussis_sandbox_state_dir", default=None
+)
+
+#: Last value written through the public activate/deactivate API.  Kept in
+#: sync with the ContextVar by those functions so code that reads the sandbox
+#: outside any ``set`` (and the conftest session bookkeeping) still works.
 _SANDBOX_STATE_DIR: Path | None = None
 
 _SESSION_STATE_DIR: Path | None = None
+
+#: Environment marker propagated to subprocess children.  ``pytest_configure``
+#: exports it (via :func:`child_sandbox_env`) so every child interpreter
+#: inherits the sandbox; the spawn-time audit check refuses an in-tree Python
+#: child whose effective environment lacks it.  The leading ``AMUSSIS_TEST_``
+#: prefix keeps it out of production's ``AMUSSIS_*`` control surface (and thus
+#: out of ``conftest._HOSTILE_ENV``): it is consumed only by this test helper.
+SANDBOX_ENV_MARKER = "AMUSSIS_TEST_SANDBOX_DIR"
 
 _GUARD_INSTALLED = False
 _GUARD_ACTIVE = False
@@ -79,6 +129,21 @@ _CURRENT_TEST = "<collection>"
 
 _SANDBOXED_RESOLVERS: set[tuple[str, str]] = set()
 _SANDBOXED_ROOT_MODULES: set[str] = set()
+
+def _current_sandbox() -> Path | None:
+    """Sandbox for the current context, falling back to the module record."""
+    value = _SANDBOX_STATE_DIR_VAR.get()
+    if value is not None:
+        return value
+    return _SANDBOX_STATE_DIR
+
+
+def _set_sandbox(value: Path | None) -> None:
+    """Record *value* in both the ContextVar and the module fallback."""
+    global _SANDBOX_STATE_DIR
+    _SANDBOX_STATE_DIR = value
+    _SANDBOX_STATE_DIR_VAR.set(value)
+
 
 def _relocating(original: Any) -> Any:
     """Wrap a state-path resolver so this checkout's result moves to the sandbox.
@@ -91,7 +156,7 @@ def _relocating(original: Any) -> Any:
 
     def relocated(*args: Any, **kwargs: Any) -> Any:
         resolved = original(*args, **kwargs)
-        sandbox = _SANDBOX_STATE_DIR
+        sandbox = _current_sandbox()
         if sandbox is None or not isinstance(resolved, Path):
             return resolved
         try:
@@ -179,7 +244,7 @@ def _relocating_root(original_root: Any) -> Any:
     repo_root = REPO_ROOT
 
     def sandboxed_root() -> Path:
-        sandbox = _SANDBOX_STATE_DIR
+        sandbox = _current_sandbox()
         resolved = original_root()
         if sandbox is None:
             return resolved
@@ -195,10 +260,11 @@ def _relocating_root(original_root: Any) -> Any:
 
 def activate_state_sandbox(sandbox: Path) -> Path:
     """Point the wrappers at ``sandbox`` for the running test."""
-    global _SANDBOX_STATE_DIR
     install_state_sandbox()
-    _SANDBOX_STATE_DIR = sandbox / ".amussis"
-    return _SANDBOX_STATE_DIR
+    _set_sandbox(sandbox / ".amussis")
+    sandbox_dir = _SANDBOX_STATE_DIR
+    assert sandbox_dir is not None
+    return sandbox_dir
 
 def deactivate_state_sandbox() -> None:
     """Return to the session sandbox after a test.
@@ -208,8 +274,7 @@ def deactivate_state_sandbox() -> None:
     ``None`` fallback would leave every write between tests unrelocated and
     unguarded again.
     """
-    global _SANDBOX_STATE_DIR
-    _SANDBOX_STATE_DIR = _SESSION_STATE_DIR
+    _set_sandbox(_SESSION_STATE_DIR)
 
 def activate_session_sandbox(root: Path) -> Path:
     """Arm a process-wide sandbox for collection and anything between tests.
@@ -221,17 +286,17 @@ def activate_session_sandbox(root: Path) -> Path:
     out of the developer's real plugin directory under ``--collect-only``.
     Arming here, from ``pytest_configure``, closes that window.
     """
-    global _SESSION_STATE_DIR, _SANDBOX_STATE_DIR
+    global _SESSION_STATE_DIR
     install_state_sandbox()
     _SESSION_STATE_DIR = root / ".amussis"
-    _SANDBOX_STATE_DIR = _SESSION_STATE_DIR
+    _set_sandbox(_SESSION_STATE_DIR)
     return _SESSION_STATE_DIR
 
 def deactivate_session_sandbox() -> None:
     """Disarm the session sandbox at the end of the pytest run."""
-    global _SESSION_STATE_DIR, _SANDBOX_STATE_DIR
+    global _SESSION_STATE_DIR
     _SESSION_STATE_DIR = None
-    _SANDBOX_STATE_DIR = None
+    _set_sandbox(None)
 
 def _describe_caller() -> str:
     """Name the production (or test) frames that issued the write.
@@ -346,7 +411,21 @@ def _guard_target(path: Any, dir_fd: Any = None) -> str | None:
     ``resolve()``.
     """
     if isinstance(path, int):
-        return None
+        # ``os.ftruncate(fd)`` emits ``os.truncate`` with an int first arg and
+        # no path at all.  Waving ints through left any descriptor opened
+        # before the guard armed truncatable for the whole session.  Resolve
+        # the descriptor to its target instead: ``/proc/self/fd/<n>`` on Linux,
+        # ``/dev/fd/<n>`` on the BSDs (the same machinery ``_dir_fd_base``
+        # uses).  An unresolvable fd is *not* flagged here -- a closed or
+        # foreign fd cannot be proven to name real state, and ``os.truncate``
+        # on it fails on its own.  What this closes is the proven-target case:
+        # an fd that demonstrably *is* a real state file.
+        if path < 0:
+            return None
+        resolved_fd = _dir_fd_base(path)
+        if resolved_fd is None:
+            return None
+        return _guard_target(resolved_fd)
     try:
         text = os.fsdecode(path)
     except (TypeError, ValueError):
@@ -429,6 +508,11 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
         _check(event, args[1], args[3] if len(args) > 3 else None)
         return
     if event == "os.link":
+        # Both ends, mirroring ``os.rename``: checking only the destination
+        # let ``os.link(real/plan.json, tmp/outside.json)`` exfiltrate a
+        # hardlink whose later writes mutate the real inode through a path
+        # outside every state dir -- unaudited by construction.
+        _check(event, args[0], args[2] if len(args) > 2 else None)
         _check(event, args[1], args[3] if len(args) > 3 else None)
         return
     if event == "os.symlink":
@@ -442,6 +526,213 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
         return
     if event == "os.truncate":
         _check(event, args[0])
+        return
+    if event == "subprocess.Popen":
+        _check_spawned_child(args, via="subprocess.Popen")
+        return
+    if event == "os.posix_spawn":
+        _check_spawned_child(args, via="os.posix_spawn")
+        return
+
+
+def _child_working_dir(cwd: Any) -> Path | None:
+    """Resolve a spawn ``cwd`` to an absolute path, or ``None`` if unknown."""
+    if cwd is None:
+        try:
+            return Path.cwd().resolve()
+        except (OSError, RuntimeError):
+            return None
+    try:
+        text = os.fsdecode(cwd)
+    except (TypeError, ValueError):
+        return None
+    if not text:
+        try:
+            return Path.cwd().resolve()
+        except (OSError, RuntimeError):
+            return None
+    try:
+        return Path(os.path.abspath(text))
+    except (OSError, ValueError):
+        return None
+
+
+def _spawned_child_is_unsafe(
+    executable: Any, argv: Any, cwd: Any, env: Any
+) -> str | None:
+    """Return why a spawned child would escape the sandbox, or ``None``.
+
+    Only Python interpreters are in scope: a fresh interpreter is the one
+    child that re-derives real state paths from its working directory /
+    ``AMUSSIS_ROOT`` with no audit hook of its own.  ``git``/``cargo``/shells
+    cannot resolve ``.amussis`` state by themselves, so flagging them would
+    criminalise every legitimate tool probe in the suite.
+
+    A child is in scope when it is a Python interpreter launching amussis
+    code (``-m amussis``) or an arbitrary ``-c`` probe, and its effective
+    root -- ``cwd``, or ``AMUSSIS_ROOT`` when the child environment sets it --
+    resolves inside this checkout.  An in-scope child is safe only when it
+    carries an *explicit* sandbox marker: the caller passed ``env=...``
+    containing ``AMUSSIS_TEST_SANDBOX_DIR``.  ``env=None`` inherits
+    ``os.environ`` implicitly; inheritance is never treated as attestation,
+    because the marker exported by ``pytest_configure`` would make every
+    inherited child look marked while proving nothing about the child --
+    this check would be structurally dead.  A ``tmp_path``-rooted child (the
+    ``followup_scan`` shape) passes on the root test alone, marker or not.
+    Non-amussis interpreter launches (``python -m mypy``/``pyflakes``/
+    ``bandit`` and friends) are tool probes, not state writers: they are out
+    of scope even in-tree, exactly like ``git``/``cargo``.
+    """
+    exe_text = ""
+    try:
+        exe_text = os.fsdecode(executable) if executable is not None else ""
+    except (TypeError, ValueError):
+        exe_text = ""
+    argv_text = ""
+    if argv is not None:
+        try:
+            if isinstance(argv, (str, bytes, bytearray, os.PathLike)):
+                # Windows ``subprocess.Popen`` audits the ``list2cmdline``
+                # *string* (CPython converts list args before the audit
+                # call), while POSIX audits the list. Iterating a string
+                # would join its characters and hide ``-c``/``-m amussis``
+                # from the scope test below, leaving the guard inert.
+                argv_text = os.fsdecode(argv)
+            else:
+                argv_text = " ".join(
+                    os.fsdecode(a) if not isinstance(a, str) else a for a in argv
+                )
+        except (TypeError, ValueError):
+            argv_text = ""
+    if not exe_text and argv_text:
+        # Windows passes ``executable=None`` for list-form spawns (only
+        # POSIX fills it from ``args[0]``); the program name then lives
+        # only in the command-line string. Derive it from the first
+        # token, which ``list2cmdline`` quotes when it carries spaces.
+        first_token = argv_text.lstrip()
+        if first_token.startswith('"'):
+            closing = first_token.find('"', 1)
+            exe_text = first_token[1:closing] if closing > 0 else first_token[1:]
+        else:
+            exe_text = first_token.split(None, 1)[0] if first_token else ""
+    exe_base = Path(exe_text.replace("\\", "/")).name.lower() if exe_text else ""
+    is_python = exe_base.startswith("python") or "python" in exe_base
+    argv_parts = argv_text.split()
+    launches_amussis = "-m amussis" in argv_text or "amussis" in argv_parts[:3]
+    runs_probe_code = "-c" in argv_parts
+    if not is_python:
+        # ``python -m amussis`` via a shell still ends in a Python child
+        # whose own spawn event will be checked.
+        return None
+    if not launches_amussis and not runs_probe_code:
+        # ``python -m mypy`` / ``pyflakes`` / ``bandit`` and friends: tool
+        # probes that never resolve amussis state.  In scope only when they
+        # launch amussis itself or run arbitrary probe code.
+        return None
+
+    env_map: dict[str, str] = {}
+    explicit_env = env is not None
+    if env is None:
+        # Implicit inheritance: read the effective values (for root
+        # detection) but never let the inherited marker attest safety.
+        env_map = dict(os.environ)
+    else:
+        try:
+            if isinstance(env, dict):
+                env_map = {
+                    str(k): str(v) for k, v in env.items() if v is not None
+                }
+            else:
+                for entry in env:
+                    text = (
+                        entry.decode("utf-8", "surrogateescape")
+                        if isinstance(entry, (bytes, bytearray))
+                        else str(entry)
+                    )
+                    if "=" in text:
+                        key, _, value = text.partition("=")
+                        env_map[key] = value
+        except (TypeError, ValueError):
+            env_map = {}
+
+    if explicit_env and SANDBOX_ENV_MARKER in env_map:
+        return None
+
+    # Effective root: production derives state from ``AMUSSIS_ROOT`` when it
+    # is set, else from the working directory.  Judge that one root, not
+    # both -- a child explicitly rooted at a tmp project from an in-tree cwd
+    # (the hash-seed determinism probes) is the canonical safe shape, while
+    # an in-tree ``AMUSSIS_ROOT`` under a tmp cwd is the escape.  Checking
+    # ``cwd`` unconditionally would flag the first and miss nothing the
+    # second needs.
+    roots: list[Path] = []
+    amussis_root = env_map.get("AMUSSIS_ROOT", "")
+    if amussis_root:
+        try:
+            roots.append(Path(os.path.abspath(amussis_root)))
+        except (OSError, ValueError):
+            pass
+    else:
+        child_cwd = _child_working_dir(cwd)
+        if child_cwd is not None:
+            roots.append(child_cwd)
+    for root in roots:
+        try:
+            resolved = root.resolve()
+        except (OSError, RuntimeError):
+            resolved = root
+        if resolved == REPO_ROOT or resolved.is_relative_to(REPO_ROOT):
+            how = (
+                "inherited env=None (implicit inheritance is not attestation)"
+                if not explicit_env
+                else f"without {SANDBOX_ENV_MARKER} in its explicit environment"
+            )
+            return (
+                f"spawned Python child rooted in the checkout ({resolved}) "
+                f"{how}; the child has no write guard of its own and would "
+                "resolve state against the developer's real .amussis/. "
+                "Pass env={**os.environ, **child_sandbox_env()} or root "
+                "the child in a tmp_path."
+            )
+    return None
+
+
+def _check_spawned_child(args: tuple[Any, ...], *, via: str) -> None:
+    """Fail the test when a spawned interpreter would escape the sandbox."""
+    if via == "subprocess.Popen":
+        # (executable, argv, cwd, env, ...)
+        executable = args[0] if len(args) > 0 else None
+        argv = args[1] if len(args) > 1 else None
+        cwd = args[2] if len(args) > 2 else None
+        env = args[3] if len(args) > 3 else None
+    else:
+        # os.posix_spawn(path, argv, env): no cwd is carried -- the child
+        # inherits this process's working directory.  ``env`` here is the
+        # *file-actions/env* position as emitted by CPython; be liberal:
+        # treat an unrecognisable shape as "inherits our env/cwd" and let
+        # the marker check decide.
+        executable = args[0] if len(args) > 0 else None
+        argv = args[1] if len(args) > 1 else None
+        cwd = None
+        env = args[2] if len(args) > 2 else None
+    reason = _spawned_child_is_unsafe(executable, argv, cwd, env)
+    if reason is not None:
+        _raise_guard_violation(via, reason)
+
+
+def child_sandbox_env() -> dict[str, str]:
+    """Environment fragment marking subprocess children as sandboxed.
+
+    ``pytest_configure`` exports this into ``os.environ`` so every child this
+    process spawns *by inheritance* carries the marker; tests that build an
+    explicit child ``env`` from ``os.environ`` keep it for free.  The value is
+    the session sandbox (or the active per-test sandbox) so a child that does
+    install the guard cooperates with the same tree.
+    """
+    sandbox = _current_sandbox()
+    if sandbox is None and _SESSION_STATE_DIR is not None:
+        sandbox = _SESSION_STATE_DIR
+    return {SANDBOX_ENV_MARKER: str(sandbox) if sandbox is not None else "1"}
 
 _ORIGINAL_OS_OPEN: Any = None
 
@@ -496,9 +787,11 @@ def set_guard_active(active: bool, *, test_id: str | None = None) -> None:
 __all__ = [
     "REPO_ROOT",
     "REPO_STATE_DIR",
+    "SANDBOX_ENV_MARKER",
     "STATE_PATH_RESOLVERS",
     "STATE_ROOT_MODULES",
     "StateWriteViolation",
+    "child_sandbox_env",
     "activate_session_sandbox",
     "activate_state_sandbox",
     "deactivate_session_sandbox",

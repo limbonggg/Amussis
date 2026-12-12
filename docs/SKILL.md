@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 33 -->
+<!-- amussis-skill-version: 38 -->
 
 # Amussis
 
@@ -31,7 +31,7 @@ amussis --lang typescript scan --path ./frontend
 amussis --lang python scan --path ./backend
 ```
 
-Each `--path` target should be a single coherent project. Scanning a parent that contains multiple programs mixes state and path context, producing unreliable results.
+Each `--path` target should be a single coherent project. Scanning a parent that contains multiple programs mixes state and path context, producing unreliable results. If you run commands from a monorepo root instead, set `AMUSSIS_ROOT=<project>` so Amussis resolves the project root (and its `.amussis/` state) there — without it, commands refuse with "Scan target is outside the active project root" and offer `AMUSSIS_ROOT=…` as the remedy.
 
 ### Phase 1: Scan and review — understand the codebase
 
@@ -54,7 +54,7 @@ The scan will tell you if subjective dimensions need review. Follow its instruct
 ```bash
 amussis review --prepare                # writes a blind packet (score anchors stripped)
 # review every investigation batch in the blind packet it prints — never query.json,
-# which carries the score anchors the blind packet removes (parallel batches are fine),
+# which carries the score anchors the blind packet removes (run batches in small waves — see the parallelism limit below),
 # copying the printed blind-packet SHA-256 into reviewed_packet.packet_sha256,
 # write ALL findings to issues.json, then:
 amussis review --import issues.json --scan-after-import
@@ -72,7 +72,8 @@ amussis plan triage --show-requirements             # per-stage validation gates
 # on record; the five later stages each need --confirm with an 80+ char attestation.
 # Every stage report is longer than the one-liners it replaces: run
 # `amussis plan triage --stage-prompt <stage>` first and follow its template.
-amussis plan triage --stage-prompt strategize   # JSON briefing contract (executive_summary 100+ chars; each *_guidance 50+ chars; focus_dimensions 1+ entries)
+amussis plan triage --stage-prompt strategize   # JSON briefing contract (executive_summary 100+ chars; each *_guidance 50+ chars; focus_dimensions 1+ entries naming scored dimensions)
+# For a subagent that must NOT record: hand it an analysis-only prompt (output-only mode: the subagent returns a report, you record + confirm it yourself) instead of the default --stage-prompt, which gives the subagent the CLI to record its own stage.
 amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<100+ chars of big-picture analysis>","observe_guidance":"<50+ chars>","reflect_guidance":"<50+ chars>","organize_guidance":"<50+ chars>","sense_check_guidance":"<50+ chars>","focus_dimensions":[{"name":"<dimension>"}]}'
 amussis plan triage --stage-prompt observe      # REQUIRED block per issue: - hash: <full issue ID> / verdict: / verdict_reasoning: / files_read: / recommendation:
 amussis plan triage --stage observe --report-file observe.txt   # 100+ chars (50+ when 3 or fewer issues); cite 10% of issue IDs or 5, whichever is smaller, in that block
@@ -105,13 +106,13 @@ amussis plan                          # see the living plan details
 amussis plan queue                    # compact execution queue view
 amussis plan reorder <pat> top        # reorder — what unblocks the most?
 amussis plan cluster create <name>    # group related issues to batch-fix
-amussis plan focus <cluster>          # scope next to one cluster
+amussis plan focus <cluster>          # scope to one cluster; its members resolve in any order
 amussis plan skip <pat>              # defer — hide from next
 ```
 
 ### Phase 3: Execute — grind the queue to completion
 
-Trust the plan and execute. Don't rescan mid-queue — finish the queue first.
+Trust the plan and execute. Don't rescan mid-queue — finish the queue first. (The escape hatch exists — `amussis scan --force-rescan --attest "I understand this is not the right time to rescan..."` — but reaching for it mid-queue forfeits the verified-fix loop; finish the queue instead.)
 
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
@@ -149,13 +150,19 @@ exit **0** is the only code that means the item was resolved.
 
 **Working a cluster out of queue order:** if the item `next` surfaces is not the
 cluster you are working, the resolve guard refuses with exit 3
-("Queue order violation"). The proven remedy is
-`amussis plan reorder <cluster-or-item> top` — it moves that cluster's members
-(or the named item) to the front of the persisted queue order, after which the
-same resolve passes. `amussis plan focus <cluster>` only scopes `next`/`plan queue`
-display to that cluster (clear with `amussis plan focus --clear`); it does not
-bypass the queue-order guard — the guard still checks the global front of the
-queue when a focus is set, so focusing alone will not unblock a resolve.
+("Queue order violation"). Two unblockers, by scope:
+`amussis plan focus <cluster>` scopes the work to one cluster — its members may
+then resolve in **any order** while the focus is set (clear with
+`amussis plan focus --clear`); everything outside the focused cluster stays
+fully guarded. Use focus when you intend to work that cluster to completion.
+`amussis plan reorder <cluster-or-item> top` instead moves the cluster's members
+(or the named item) to the front of the persisted queue order — use reorder when
+the plan's priority itself was wrong, since it rewrites the queue for everyone.
+If triage is stale and a gate refuses with exit 3, the one bypass spelling
+everywhere is `amussis plan resolve <pat> --force-resolve --note "<reason (min 50 chars)>" --confirm`
+— `--confirm` synthesizes the required attestation from the note. There is no
+`--attest`-only bypass: it fails the plan-resolve attestation check before the
+gate runs.
 
 **When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
 
@@ -186,7 +193,7 @@ The review flow is deterministic; the reviewing agent is yours to choose:
 
 - **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped) plus its SHA-256. Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Each batch for a mapped scored dimension carries an `evidence_files` list: use it as that dimension's reading list and report what you actually read under `dimension_coverage`. Copy the printed blind-packet SHA-256 into `reviewed_packet.packet_sha256` so the import can bind coverage to the exact packet you reviewed. Write ALL findings to one `issues.json` in the documented format.
 - **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
-- **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that reset on the next scan. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
+- **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that expire at the second scan after import. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
 - **Coverage**: `amussis review --coverage` inspects what reviewers self-reported: per dimension the packet's expected files, files read, their overlap percentage, whether a real assessment exists, and the last import. Add `--format json` for the machine document. Coverage is self-reported, display-only metadata — not evidence of reading, understanding, or assessment trust.
 
@@ -250,9 +257,17 @@ Return machine-readable JSON for review imports:
 
 `findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
 
-**List-type rule (fail-closed):** `evidence` and `related_files` must each be a non-empty JSON **list** of strings — a bare string (`"evidence": "saw X"`) is rejected, it is not coerced. Caps: at most 100 entries in each list, and each `evidence` entry at most 4000 characters (summaries cap at 2000, suggestions at 4000, identifiers at 256). Write `evidence` as `["specific code observation, file:line"]`, never as a prose string.
+**List-type rule:** `evidence` and `related_files` must each be a non-empty JSON **list** of strings. A bare string (`"evidence": "saw X"`) is normalized to a one-element list at the parse boundary with a recorded coverage warning — it no longer refuses the import, but write lists anyway: the warning names the entry. Caps: at most 100 entries in each list, and each `evidence` entry at most 4000 characters (summaries cap at 2000, suggestions at 4000, identifiers at 256). Write `evidence` as `["specific code observation, file:line"]`, never as a prose string.
 
-**Packet extras the packet prompt asks for:** the packet's system prompt additionally asks for `dimension_judgment` (per assessed dimension: `dimension_character` + `score_rationale`, both required by the prompt for every assessed dimension, plus optional `strengths`), `context_updates` (per dimension, the Phase-1 characteristics: `{header, description, positive?, settled?}`), and — for any assessment score above 85 — a non-empty `issues_preventing_higher_score` note in `dimension_notes`. All three are **optional at import**: the importer coerces each to `{}` when absent, so omitting them never rejects the import — it only means the stored assessment carries no judgment prose and no codebase-context notes. Emit them whenever the packet prompt asks for them; do not treat their absence as an error and do not invent diagnoses to fill them.
+**Score keys are canonical:** the score block key is `assessments`. The legacy spelling `scores` is normalized to `assessments` with a recorded warning (a payload spelling it something else entirely — `subjective_scores`, `ratings` — now refuses loudly instead of silently importing issues only; that silent drop once lost a full re-review cycle while the import reported success). A payload carrying both spellings refuses.
+
+**Identifier is identity:** a finding's `identifier` is its durable identity within its dimension — the same identifier re-imported is the same issue (updated/reopened), a different identifier is a new issue even when the summary matches. Keep identifiers stable across cycles for the same defect, and do not reuse one identifier for two different defects: the import warns when the same identifier is filed under multiple dimensions in one payload (the defect may be charged more than once — confirm one primary dimension).
+
+**Entry kind:** to record a praise note instead of a defect, set `"kind": "positive"` (or `"observation"`) on the entry — it is skipped at build time. A defect whose summary merely starts with a praise word ("Clean code violation …") imports as a defect; there is no summary-prefix heuristic anymore.
+
+**Packet extras the packet prompt asks for:** the packet's system prompt additionally asks for `dimension_judgment` (per assessed dimension: `dimension_character` + `score_rationale`, both required by the prompt for every assessed dimension, plus optional `strengths`), `context_updates` (per dimension, the Phase-1 characteristics: `{header, description, positive?, settled?}`), and — for any assessment score above 85 — a non-empty `issues_preventing_higher_score` note in `dimension_notes`. In the trusted/attested import modes (`--attested-external`, `--operator-attested`, trusted-internal), `dimension_judgment` (non-empty `strengths`, `dimension_character`, or `score_rationale`) and the above-85 note are now **required at import** — a bare score with no judgment refuses. `--manual-override` keeps its attest waiver (provisional scores). Inclusivity: exactly 85.0 does not trigger the note; 85.1+ does. `context_updates` stays optional everywhere. Emit them whenever the packet prompt asks for them; do not invent diagnoses to fill them.
+
+**Unreported findings quarantine:** when a re-import of a covered dimension no longer reports a finding, the finding is **quarantined** (held, not fixed, no score credit) instead of silently stamped fixed. Confirm disappearance deliberately with `--resolve-missing`, or via a full-sweep import whose per-dimension coverage meets the gate. Re-reporting a quarantined finding reopens it. The import outcome lists quarantined ids per dimension.
 
 `reviewed_packet`, `dimension_coverage`, `runner_usage`, `dimension_judgment` and `context_updates` are optional top-level keys. Since batch bytes changed, a packet prepared before this addition must be re-prepared; its blind packet does not carry the evidence lists.
 
@@ -265,7 +280,7 @@ Return machine-readable JSON for review imports:
 #### Import paths
 
 - Issues only (default): `amussis review --import issues.json` — findings enter state; no subjective scores move.
-- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the next scan. Code requires only a non-empty attest string here (no phrase check, unlike the attested modes below), so write a real reason anyway: any string passes, including junk, and junk is what lands in the audit.
+- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the **second** scan after import (the importing command's own `--scan-after-import` follow-up scan does not expire them; the next independent scan does). Code requires only a non-empty attest string here (no phrase check, unlike the attested modes below), so write a real reason anyway: any string passes, including junk, and junk is what lands in the audit.
 - Attested external (legacy): `amussis review --import issues.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."` — requires valid blind-packet provenance.
 - Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "I validated this review was completed without awareness of overall score and is unbiased."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`, `--attested-external` **and `--allow-partial`** (operator-attested score imports require fully valid payloads — a partial import is a usage error). Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
 
@@ -309,20 +324,6 @@ amussis config set commit_tracking_enabled false  # disable guidance
 
 After resolving findings as `fixed`, the tool shows uncommitted work, committed history, and a suggested commit message. After committing externally, run `record` to move findings from uncommitted to committed and auto-update the linked PR description.
 
-### Agent directives
-
-Directives are messages shown to agents at lifecycle phase transitions — use them to switch models, set constraints, or give context-specific instructions.
-
-```bash
-amussis directives                     # show all configured directives
-amussis directives set execute "Switch to claude-sonnet-4-6. Focus on speed."
-amussis directives set triage "Switch to claude-opus-4-6. Read carefully."
-amussis directives set review "Use blind packet. Do not anchor on previous scores."
-amussis directives unset execute       # remove a directive
-```
-
-Available phases: `assessment`, `execute`, `postflight`, `review`, `review_initial`, `scan`, `triage`, `workflow`. `postflight` is the catch-all for planning-phase transitions that have no directive of their own.
-
 ### Quick reference
 
 ```bash
@@ -355,7 +356,7 @@ git checkout -b fix/<short-description>
 Make your changes, then run the test suite and verify the fix against the original project:
 
 ```bash
-python -m pytest amussis/tests/ -q
+python -m pytest amussis/tests/ -q   # from the checkout root (/tmp/amussis-fix) — tests ship only in a checkout, not the wheel
 python -m amussis scan --path <project-root>   # the project you were scanning
 ```
 

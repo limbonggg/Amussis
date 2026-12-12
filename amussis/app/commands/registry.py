@@ -15,7 +15,6 @@ def _build_handlers() -> dict[str, CommandHandler]:
     from amussis.app.commands.backlog import cmd_backlog
     from amussis.app.commands.config import cmd_config
     from amussis.app.commands.detect import cmd_detect
-    from amussis.app.commands.directives import cmd_directives
     from amussis.app.commands.dev import cmd_dev
     from amussis.app.commands.exclude import cmd_exclude
     from amussis.app.commands.langs import cmd_langs
@@ -49,7 +48,6 @@ def _build_handlers() -> dict[str, CommandHandler]:
         "review": cmd_review,
         "config": cmd_config,
         "plugins": cmd_plugins,
-        "directives": cmd_directives,
         "dev": cmd_dev,
         "langs": cmd_langs,
     }

@@ -7,7 +7,6 @@ import argparse
 from amussis.app.cli_support.parser_groups_admin import (  # noqa: F401 (re-exports)
     _add_config_parser,
     _add_detect_parser,
-    _add_directives_parser,
     _add_dev_parser,
     _add_autofix_parser,
     _add_langs_parser,
@@ -37,7 +36,6 @@ __all__ = [
     "_add_backlog_parser",
     "_add_config_parser",
     "_add_detect_parser",
-    "_add_directives_parser",
     "_add_dev_parser",
     "_add_exclude_parser",
     "_add_autofix_parser",
@@ -121,7 +119,7 @@ examples:
     p_scan.add_argument(
         "--force-resolve",
         action="store_true",
-        help="Bypass suspect-detector protection (use when a detector legitimately went to 0)",
+        help="Bypass suspect-detector protection for confirmed detectors only (detectors with reduced coverage or no run evidence stay protected)",
     )
     p_scan.add_argument(
         "--no-badge",

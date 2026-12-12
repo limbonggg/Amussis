@@ -34,13 +34,13 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess  # nosec B404
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.discovery.file_paths import (
     _normalize_exclusion,
@@ -394,7 +394,7 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
     """
     if not root.is_dir() or not _has_git_ancestor(root):
         return None
-    git_path = shutil.which("git")
+    git_path = resolve_tool_path("git", root)
     if not git_path:
         _warn_gitignore_unavailable(root, "git executable not found")
         return None

@@ -217,6 +217,12 @@ def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
         if not cluster.get("auto"):
             active_ids |= ids
             continue
+        # Q11: a user-modified auto cluster keeps its members queued
+        # even when detector policy would demote it to review — the
+        # user promoted this work, eviction must not strand it.
+        if cluster.get("user_modified"):
+            active_ids |= ids
+            continue
         if cluster_is_active(cluster):
             active_ids |= ids
         else:

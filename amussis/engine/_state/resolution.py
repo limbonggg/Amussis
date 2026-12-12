@@ -31,6 +31,14 @@ from amussis.engine._state.schema import (
     validate_state_invariants,
 )
 
+# Verified ``auto_resolved`` kinds whose evidence an attested reattribution to
+# ``fixed`` may carry over (see ``reattribute_auto_resolved``). Mirrors
+# ``VERIFIED_RESOLUTION_KINDS`` in ``engine/_scoring/policy/core.py``; a pin in
+# ``test_merge_precedence_precedence_pins.py`` fails if the two drift apart.
+_VERIFIED_AUTO_RESOLVED_KINDS = frozenset(
+    {"file_deleted", "zone_policy", "excluded", "scan_absent"}
+)
+
 
 def coerce_assessment_score(value: object) -> float | None:
     """Normalize a subjective assessment score payload to a 0-100 float.
@@ -128,7 +136,13 @@ def resolve_issues(
     *,
     reattribute_auto_resolved: bool = False,
 ) -> list[str]:
-    """Set issue status for matches and return affected issue IDs."""
+    """Set issue status for matches and return affected issue IDs.
+
+    ``reattribute_auto_resolved`` (attested ``fixed`` only) preserves a
+    verified ``auto_resolved`` record's evidence across the reattribution:
+    operator disposition outranks tree evidence, but it must not *downgrade*
+    it — see :func:`_resolve_matches`.
+    """
     status_filter = (
         "all"
         if status == Status.OPEN
@@ -139,7 +153,14 @@ def resolve_issues(
         else Status.OPEN
     )
     matches = match_issues(state, pattern, status_filter=status_filter)
-    return _resolve_matches(state, matches, status, note, attestation)
+    return _resolve_matches(
+        state,
+        matches,
+        status,
+        note,
+        attestation,
+        reattribute_auto_resolved=reattribute_auto_resolved,
+    )
 
 
 def resolve_issue_ids(
@@ -148,6 +169,8 @@ def resolve_issue_ids(
     status: str,
     note: str | None = None,
     attestation: str | None = None,
+    *,
+    reattribute_auto_resolved: bool = False,
 ) -> list[str]:
     """Resolve exact IDs as one batch, recomputing statistics and validating once.
 
@@ -157,14 +180,35 @@ def resolve_issue_ids(
     """
     ensure_state_defaults(state)
     issues = state["work_items"]
+
+    def _eligible(issue: dict) -> bool:
+        if status == Status.OPEN or issue.get("status") == Status.OPEN:
+            return True
+        # Attested reattribution reaches ``auto_resolved`` records, mirroring
+        # ``resolve_issues``; without flag+attestation they stay ineligible
+        # (the skip/autofix doors never pass the flag).
+        return bool(
+            reattribute_auto_resolved
+            and status == Status.FIXED
+            and bool(attestation)
+            and issue.get("status") == Status.AUTO_RESOLVED
+        )
+
     matches = [
         issue
         for issue_id in dict.fromkeys(issue_ids)
         if (issue := issues.get(issue_id)) is not None
         and not issue.get("suppressed")
-        and (status == Status.OPEN or issue["status"] == Status.OPEN)
+        and _eligible(issue)
     ]
-    return _resolve_matches(state, matches, status, note, attestation)
+    return _resolve_matches(
+        state,
+        matches,
+        status,
+        note,
+        attestation,
+        reattribute_auto_resolved=reattribute_auto_resolved,
+    )
 
 
 def _resolve_matches(
@@ -173,6 +217,8 @@ def _resolve_matches(
     status: str,
     note: str | None,
     attestation: str | None,
+    *,
+    reattribute_auto_resolved: bool = False,
 ) -> list[str]:
     """Apply the shared resolution semantics and finalize a complete batch."""
     now = utc_now()
@@ -219,6 +265,7 @@ def _resolve_matches(
             }
         if status == Status.OPEN:
             issue["reopen_count"] = int(issue.get("reopen_count", 0) or 0) + 1
+            issue["last_reopened_at"] = now
             issue.pop("wontfix_scan_count", None)
             issue.pop("wontfix_snapshot", None)
             previous_note = issue.get("note")
@@ -242,6 +289,28 @@ def _resolve_matches(
         }
         if previous_status == Status.AUTO_RESOLVED:
             resolution_attestation["previous_status"] = previous_status
+        # Attested reattribution preserves verified evidence: a record the
+        # merge already verified (``scan_absent``/``file_deleted``/…) stays
+        # verified when the operator claims it as ``fixed``. Scoring gates
+        # ``fixed`` on ``scan_verified``, not on the kind, so the transfer
+        # must carry the verification flag (and its timestamps/text when the
+        # prior attestation recorded them) — preserving the kind alone would
+        # leave the record charged by verified_strict, strictly worse than
+        # the ``auto_resolved`` state it came from.
+        previous_kind = issue.get("resolution_kind")
+        preserve_verified = (
+            reattribute_auto_resolved
+            and status == Status.FIXED
+            and previous_status == Status.AUTO_RESOLVED
+            and previous_kind in _VERIFIED_AUTO_RESOLVED_KINDS
+        )
+        if preserve_verified:
+            resolution_attestation["scan_verified"] = True
+            previous_attestation = issue.get("resolution_attestation")
+            if isinstance(previous_attestation, dict):
+                for field in ("scan_verified_at", "scan_verification_text"):
+                    if field in previous_attestation:
+                        resolution_attestation[field] = previous_attestation[field]
         updates: dict[str, object] = {
             "status": status,
             "note": note,
@@ -250,7 +319,7 @@ def _resolve_matches(
             "suppressed_at": None,
             "suppression_pattern": None,
             "resolution_attestation": resolution_attestation,
-            "resolution_kind": None,
+            "resolution_kind": previous_kind if preserve_verified else None,
         }
         updates.update(extra_updates)
         issue.update(updates)

@@ -36,7 +36,15 @@ def compute_score_impact(
     the guard on the average weight below). Callers must treat it as "no
     estimate", never as "fixing this changes nothing" — a caller that wants to
     distinguish the two should read the payload itself.
+
+    The verified channel has no persisted detector payload (there is no
+    ``verified_detectors`` anywhere), so a ``verified_strict_score`` estimate
+    would apply lenient weights to the verified base and overstate the gain
+    (S8). It refuses with the same 0.0 no-estimate answer until verified
+    detector payloads exist.
     """
+    if score_key == "verified_strict_score":
+        return 0.0
     target_dim = None
     for dim in DIMENSIONS:
         if detector in dim.detectors:
@@ -57,7 +65,15 @@ def compute_score_impact(
         coerce_mapping(dim_data).get("strict_detectors"), dict
     ):
         return 0.0
-    old_score = compute_health_score(dimension_scores, score_key=score_key)
+    # Opt out of the aggregate channel clamp (S2 residual): this simulation
+    # deliberately mixes the current channel's score with a hypothetical
+    # per-detector improvement, and clamping the simulated aggregate to the
+    # channel below would erase the delta when the caller hands lenient
+    # weights under a strict key (the mixed-payload case the strict guard
+    # exists to refuse upstream, not to hide here).
+    old_score = compute_health_score(
+        dimension_scores, score_key=score_key, _enforce_channel_ordering=False
+    )
 
     det_data = detectors.get(detector)
     old_weighted = coerce_number(coerce_mapping(det_data).get("weighted_failures"))
@@ -101,7 +117,9 @@ def compute_score_impact(
 
     simulated = {name: dict(data) for name, data in dimension_scores.items()}
     simulated[target_dim.name] = {**dim_data, score_key: display_score(new_dim_score)}
-    new_score = compute_health_score(simulated, score_key=score_key)
+    new_score = compute_health_score(
+        simulated, score_key=score_key, _enforce_channel_ordering=False
+    )
     return round(new_score - old_score, 1)
 
 
@@ -132,8 +150,13 @@ def channel_scoring_view(dimension_scores: dict, *, score_key: str) -> dict:
     keeps its lenient ``detectors`` here; :func:`compute_score_impact` refuses
     the strict estimate for such a dimension, so no caller reports a number
     labelled as a strict delta while built from lenient weights. The lenient
-    channels keep the same fallback, which cannot mix channels because
+    channel keeps the same fallback, which cannot mix channels because
     ``score`` *is* the lenient score.
+
+    ``verified_strict_score`` has no persisted detector payload, so this view
+    keeps the lenient detectors (there is nothing truer to show) and
+    :func:`compute_score_impact` refuses the verified estimate outright
+    (S8) rather than letting a caller mix lenient weights into it.
     """
     want_strict = score_key == "strict"
     detectors_key = "strict_detectors" if want_strict else "detectors"

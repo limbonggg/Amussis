@@ -15,6 +15,23 @@ The queue is one explicit cycle:
 - `triage` follows workflow and exposes only triage stages.
 - `execute` exposes only objective fix work and execution clusters.
 
+## Quarantined Disposition (review import)
+
+A holistic review finding that a later re-import of its dimension does not
+re-report is **quarantined**, not silently fixed. The
+`quarantined` issue status means exactly:
+
+- not `open`: no execution-queue work is generated from it;
+- not resolved: it earns no score credit, `resolved_at` stays `None`, and it
+  does not count in fixed/auto-resolved tallies. Because nothing was fixed,
+  verified, or attested, it still counts *against* the score in every mode,
+  exactly like `open` — score-free quarantine would let reviewer omission
+  launder open debt out of the strict score;
+- recoverable: `amussis plan reopen <id>` returns it to `open`; re-reporting
+  the same identifier in a later import also reopens it. Confirming the
+  disappearance is deliberate: re-import with `--resolve-missing`, or a
+  full-sweep import whose per-dimension coverage meets the gate.
+
 ## Deferred Disposition
 
 Deferred disposition is part of the `scan` boundary, not a separate cycle
@@ -40,3 +57,14 @@ Scans and review imports may:
 
 They do not silently complete open queue-tracked issues just because a detector
 stopped reporting them in the latest scan.
+
+## Provisional-Expiry Scan Path
+
+Manual-override provisional scores expire inside a scan at
+`scan_count + 2`. A queue reduced to stale canonical re-review
+requests (`subjective_review::.::<dimension>`, reason `stale`) does
+not block that scan when a provisional expiry is pending — the
+operator sees a line explaining why the scan proceeded. Unassessed
+(initial) reviews, mixed queues, and stale queues without a pending
+expiry still block a plain rescan; `--force-rescan` remains the
+attested door for everything else.

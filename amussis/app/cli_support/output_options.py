@@ -4,7 +4,21 @@ from __future__ import annotations
 
 import argparse
 
-__all__ = ["add_output_options", "normalize_output_options"]
+__all__ = ["add_json_flag", "add_output_options", "normalize_output_options"]
+
+
+def add_json_flag(parser: argparse.ArgumentParser) -> None:
+    """Register a bare ``--json`` document flag (no ``--format`` pair).
+
+    For commands that publish exactly one shape (``plan resolve``): the
+    ordinary prose flow stays the default, and ``--json`` swaps stdout for
+    the single result document.
+    """
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit the result as one JSON document on stdout",
+    )
 
 
 def add_output_options(

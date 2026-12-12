@@ -72,7 +72,13 @@ def _run_prepare(
     anchor_key: str | None = _ANCHOR_KEY,
     packet_dir: Path | None = None,
 ) -> tuple[dict, str]:
-    """Run ``do_prepare`` hermetically; return (write_query payload, stdout)."""
+    """Run ``do_prepare`` hermetically; return (write_query payload, stdout+stderr).
+
+    The anchor-key warning is a diagnostic, so it belongs on stderr
+    . The harness
+    returns both channels so provenance-block assertions on stdout keep
+    their meaning while the warning pin reads stderr.
+    """
     if anchor_key is None:
         monkeypatch.delenv(REVIEW_ANCHOR_ENV, raising=False)
     else:
@@ -95,6 +101,9 @@ def _run_prepare(
                     "workflow": [],
                     "narrative": {"headline": "x"},
                     "config": {},
+                    # Production stamps this in packet/build.py; the mock
+                    # bypasses that seam, so carry it explicitly.
+                    "session_baseline": {"scan_count": 0},
                 },
             ),
             patch(_P_WRITE_QUERY, side_effect=_fake_write_query),
@@ -106,7 +115,8 @@ def _run_prepare(
                 _state_path=None,
                 config={},
             )
-    return captured, capsys.readouterr().out
+    _cap = capsys.readouterr()
+    return captured, _cap.out + _cap.err
 
 
 def _extract_provenance_block(out: str) -> tuple[dict, str]:
@@ -169,6 +179,8 @@ def test_prepare_prints_exact_provenance_block_when_anchor_set(
         "packet_sha256",
         "packet_hmac",
         "packet_path",
+        "retrospective",
+        "session_baseline",
     }
     assert out.count('"provenance": {') == 1
     assert provenance["blind"] is True
@@ -250,6 +262,8 @@ def test_provenance_block_is_parseable_json_when_path_needs_escaping(
         "packet_sha256",
         "packet_hmac",
         "packet_path",
+        "retrospective",
+        "session_baseline",
     }
 
 

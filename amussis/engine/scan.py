@@ -26,6 +26,7 @@ from amussis.languages.framework import (
     capability_report,
     clear_review_phase_prefetch,
     get_lang,
+    consume_cargo_prefetch_outcome,
     make_lang_run,
     prewarm_review_phase_detectors,
     record_phase_failure,
@@ -151,7 +152,15 @@ def _run_phases(
     for idx, phase in enumerate(phases, start=1):
         _stderr(f"  [{idx}/{total}] {phase.label}...")
         try:
-            phase_issues, phase_potentials = phase.run(path, lang)
+            # Prefetched cargo slots consume the background outcome
+            # instead of re-running their tool; every other phase (and
+            # any slot without a prefetched outcome) runs normally.
+            prefetched = consume_cargo_prefetch_outcome(lang, phase.label)
+            if prefetched is not None:
+                phase_issues = prefetched.issues
+                phase_potentials = prefetched.potentials
+            else:
+                phase_issues, phase_potentials = phase.run(path, lang)
             all_potentials.update(phase_potentials)
             issues.extend(phase_issues)
         except Exception as exc:  # noqa: BLE001 - isolation boundary, see below

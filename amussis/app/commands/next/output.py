@@ -11,10 +11,12 @@ from typing import Any
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
 from amussis.engine.work_queue import (
+    ItemTemporal,
     SerializedClusterMember,
     SerializedQueueItem,
     WorkQueueItem,
     cluster_dependency_warnings,
+    item_temporal,
 )
 
 _CLUSTER_MEMBER_SAMPLE_LIMIT = 25
@@ -42,6 +44,20 @@ def _valid_dependency_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
     return metadata
 
 
+def _temporal_of(item: WorkQueueItem) -> ItemTemporal | None:
+    """Temporal provenance for work-item kinds; ``None`` for synthetic items.
+
+    Synthetic queue items (workflow stages, subjective dimensions,
+    clusters) carry no persisted work-item history, so stamping them
+    with a fabricated "never resolved" would claim a history they do
+    not have. Only concrete issue items — and cluster members, which are
+    issues — get the block.
+    """
+    if item.get("kind") not in (None, "issue"):
+        return None
+    return ItemTemporal(**item_temporal(item))
+
+
 def _serialize_cluster_member(member: WorkQueueItem) -> SerializedClusterMember:
     """Serialize a cluster member without nested plan metadata."""
     serialized: SerializedClusterMember = {
@@ -54,6 +70,9 @@ def _serialize_cluster_member(member: WorkQueueItem) -> SerializedClusterMember:
     }
     serialized["kind"] = member.get("kind", "issue")
     serialized["primary_command"] = member.get("primary_command")
+    member_temporal = _temporal_of(member)
+    if member_temporal is not None:
+        serialized["temporal"] = member_temporal
     return serialized
 
 
@@ -114,6 +133,9 @@ def _serialize_issue_item_base(item: WorkQueueItem) -> SerializedQueueItem:
     }
     serialized["kind"] = item.get("kind", "issue")
     serialized["primary_command"] = item.get("primary_command")
+    temporal = _temporal_of(item)
+    if temporal is not None:
+        serialized["temporal"] = temporal
     return serialized
 
 

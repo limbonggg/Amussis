@@ -40,7 +40,7 @@ from amussis.base.config.operator import (
 from amussis.base.config.trust import TRUST_ALL_ENV
 from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.enums import Status
-from amussis.base.exception_sets import EXIT_USAGE, CommandError, UsageError
+from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.tooling import check_config_staleness
 from amussis.state_io import work_items_of
@@ -185,30 +185,6 @@ _SET_REFUSALS: dict[str, str] = {
         "it read -- a raw CLI value cannot express one. Use: amussis plugins "
         "trust <path>"
     ),
-    "hermes_enabled": (
-        "cannot set 'hermes_enabled' via config set: the switch lets the tool "
-        "send loopback control-API commands (model switches, autoreply) to the "
-        "running agent, so it is an operator-scope decision, not a project "
-        "preference an attestation can buy. Edit the operator config directly "
-        "(a file outside the project, e.g. ~/.config/amussis/config.json) and "
-        "set \"hermes_enabled\": true there. Operator config: "
-        f"{operator_config_path()}"
-    ),
-    "hermes_models": (
-        "cannot set 'hermes_models' via config set: it is a dict of phase -> "
-        "provider:model routes the tool sends to the running agent's control "
-        "API, so it is operator-scope and a raw CLI value cannot express it. "
-        "Edit the operator config directly (a file outside the project, e.g. "
-        "~/.config/amussis/config.json) and set the \"hermes_models\" map "
-        f"there. Operator config: {operator_config_path()}"
-    ),
-    "transition_messages": (
-        "cannot set 'transition_messages' via config set: the messages are "
-        "printed as a guidance block and re-injected as a user message to the "
-        "running agent at lifecycle transitions, so they are operator-scope "
-        "decisions. Use: amussis directives set <phase> \"<message>\" "
-        "(records in operator scope)"
-    ),
 }
 
 _UNSET_REFUSALS: dict[str, str] = {
@@ -253,7 +229,7 @@ def _usage_error(exc: Exception) -> CommandError:
     to be read verbatim.
     """
     message = exc.args[0] if exc.args else str(exc)
-    return CommandError(str(message), exit_code=EXIT_USAGE)
+    return UsageError(str(message))
 
 
 def _config_show(args: argparse.Namespace):
@@ -329,6 +305,8 @@ def _config_set(args: argparse.Namespace):
 
     try:
         save_config(config)
+    except LockTimeoutError:
+        raise
     except OSError as e:
         raise CommandError(f"could not save config: {e}") from e
     display = config[key]
@@ -457,6 +435,8 @@ def _config_set_lever(
     try:
         with translate_operator_config_error():
             mutate_operator_config(_apply_lever)
+    except LockTimeoutError:
+        raise
     except OSError as e:
         raise CommandError(f"could not save operator config: {e}") from e
 
@@ -504,6 +484,8 @@ def _config_unset(args: argparse.Namespace):
         try:
             with translate_operator_config_error():
                 mutate_operator_config(_pop)
+        except LockTimeoutError:
+            raise
         except OSError as e:
             raise CommandError(f"could not save operator config: {e}") from e
         print(
@@ -523,6 +505,8 @@ def _config_unset(args: argparse.Namespace):
 
     try:
         save_config(config)
+    except LockTimeoutError:
+        raise
     except OSError as e:
         raise CommandError(f"could not save config: {e}") from e
     default = CONFIG_SCHEMA[key].default
@@ -549,6 +533,8 @@ def _config_migrate(args: argparse.Namespace) -> None:
     apply_changes = bool(getattr(args, "yes", False))
     try:
         report = migrate_operator_scope(prune=apply_changes)
+    except LockTimeoutError:
+        raise
     except OSError as e:
         raise CommandError(f"could not write operator config: {e}") from e
     if error := report.get("error"):

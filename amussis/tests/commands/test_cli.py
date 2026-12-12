@@ -1380,7 +1380,7 @@ class TestCuratedHelpBlocksCoverRegisteredCommands:
     """The hand-curated help blocks drifted from the parser.
 
     ``plan --help`` omitted ``commit-log`` and ``policy``; the top-level epilog
-    omitted ``plugins`` and ``directives``. argparse's generated subcommand list
+    omitted ``plugins``. argparse's generated subcommand list
     does name them, so the gap is in the curated text an operator actually reads
     for grouping and examples. Each block is checked against the parser's own
     registry, so a new subcommand cannot be added without updating its block.

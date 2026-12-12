@@ -27,6 +27,14 @@ def _normalized_non_empty_text(value: object) -> str | None:
 
 
 def _normalized_non_empty_text_list(value: object) -> list[str] | None:
+    # RV-P1-1: a bare string is a common single-entry shape (mirrors the
+    # judgment strengths leniency in assessments._clean_judgment). It is
+    # normalized to a one-element list at this parse boundary instead of
+    # refusing the whole payload; the sanitize step records the warning
+    # so the normalization is visible, never silent.
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else None
     if not isinstance(value, list):
         return None
     cleaned = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
@@ -216,10 +224,13 @@ def validate_review_issue_payload(
         errors.append(f"{label}.confidence must be one of: high, medium, low")
 
     related_files: list[str] | None
-    if root is not None and isinstance(issue.get("related_files"), list):
+    raw_related = issue.get("related_files")
+    if isinstance(raw_related, str) and raw_related.strip():
+        raw_related = [raw_related.strip()]
+    if root is not None and isinstance(raw_related, list):
         contained_files: list[str] = []
         seen_files: set[str] = set()
-        for index, raw_file in enumerate(issue["related_files"]):
+        for index, raw_file in enumerate(raw_related):
             normalized_file, reason = _normalize_file_entry(raw_file, project_root=root)
             if normalized_file is None:
                 errors.append(f"{label}.related_files[{index}]: {reason}: {raw_file!r}")
@@ -311,6 +322,12 @@ def validate_review_issue_payload(
                 f"(got {len(normalized_lines)})"
             )
 
+    kind_text = _normalized_non_empty_text(issue.get("kind"))
+    if kind_text is not None and (
+        problem := _length_problem(label, "kind", kind_text, _MAX_CONCERN_TYPE_CHARS)
+    ):
+        errors.append(problem)
+
     if errors:
         return None, errors
 
@@ -335,6 +352,8 @@ def validate_review_issue_payload(
         normalized_payload["file"] = contained_file_field
     if normalized_lines:
         normalized_payload["evidence_lines"] = normalized_lines
+    if kind_text is not None:
+        normalized_payload["kind"] = kind_text.lower()
     return normalized_payload, []
 
 
@@ -387,6 +406,14 @@ def sanitize_review_issue_payloads(
             if field in item and not isinstance(item[field], str):
                 problems.append(f"{label}.{field} must be a string; dropped")
                 del item[field]
+        # RV-P1-1: normalize a bare-string evidence/related_files to a
+        # one-element list. The parse boundary records the normalization
+        # in _coverage_warnings (see parse.py) so it warns without
+        # refusing the import; the validator normalizes identically.
+        for _list_field in ("evidence", "related_files"):
+            _raw_list = item.get(_list_field)
+            if isinstance(_raw_list, str) and _raw_list.strip():
+                item[_list_field] = [_raw_list.strip()]
         evidence = item.get("evidence")
         if isinstance(evidence, list):
             cleaned_evidence: list[Any] = []

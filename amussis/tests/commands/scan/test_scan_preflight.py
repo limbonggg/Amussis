@@ -23,7 +23,7 @@ def _plan_status(plan=None, *, degraded=False, error_kind=None):
 def test_ci_profile_always_passes():
     """CI profile bypasses the gate entirely."""
     args = SimpleNamespace(profile="ci", force_rescan=False)
-    scan_queue_preflight(args)
+    assert scan_queue_preflight(args) is None
 
 
 def test_ci_profile_still_requires_force_rescan_attestation():
@@ -49,7 +49,7 @@ def test_ci_profile_force_rescan_with_attest_passes():
     with patch(
         "amussis.app.commands.scan.preflight._log_preflight"
     ) as mock_log:
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
     mock_log.assert_called_once_with(
         None, "bypassed", "force-rescan with attestation", 0
     )
@@ -62,7 +62,7 @@ def test_no_plan_file_passes():
         "amussis.app.commands.scan.preflight.resolve_plan_load_status",
         return_value=_plan_status(),
     ):
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_plan_without_start_scores_passes():
@@ -72,7 +72,7 @@ def test_plan_without_start_scores_passes():
         "amussis.app.commands.scan.preflight.resolve_plan_load_status",
         return_value=_plan_status({}),
     ):
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_queue_clear_allows_scan():
@@ -97,7 +97,7 @@ def test_queue_clear_allows_scan():
         ),
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_queue_drained_with_non_scan_lifecycle_allows_scan():
@@ -124,7 +124,7 @@ def test_queue_drained_with_non_scan_lifecycle_allows_scan():
         ),
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_queue_remaining_blocks_scan():
@@ -155,15 +155,16 @@ def test_queue_remaining_blocks_scan():
 
 
 def test_queue_with_only_subjective_items_blocks_scan():
-    """Subjective review items are remaining work, not an empty queue.
+    """Subjective review work is remaining work, not an empty queue.
 
-    ``live_planned_queue_empty`` treats ``subjective::`` ids as synthetic, so
-    it used to let the scan through here — which is precisely how a second
-    scan ran mid-review, regenerated issue IDs, cleared ``plan_start_scores``
-    and printed "Queue cycle complete!" while twenty dimensions were still
-    unassessed.  The gate's own comment says PHASE_TRANSITION blocks; the
-    hatches now honour that instead of answering "is the planned queue
-    empty" when the real question is "is there anything to act on".
+    The scan-side defects this pin originally guarded (ID regeneration,
+    ``plan_start_scores`` loss) were fixed independently by merge
+    precedence; what remains protected is cycle churn: a plain rescan
+    mid-review restarts the review cycle instead of letting the
+    operator finish it. The single exception is the provisional-expiry
+    scan — stale-only queues with a pending expiry (see
+    ``test_stale_canonical_requests_clear_when_provisional_expiry_pending``).
+    Unassessed/initial reviews never clear.
     """
     from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 
@@ -190,6 +191,84 @@ def test_queue_with_only_subjective_items_blocks_scan():
         with pytest.raises(ScanQueueBlockedError) as exc_info:
             scan_queue_preflight(args)
     assert exc_info.value.exit_code == 3
+
+
+def _preflight_with_canonical_queue(items, assessments, scan_count=5):
+    """Run preflight against a canonical-only queue shape."""
+    from amussis.app.commands.helpers.queue_progress import QueueBreakdown
+
+    args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")
+    plan = {"plan_start_scores": {"strict": 80.0}, "queue_order": []}
+    breakdown = QueueBreakdown(queue_total=len(items), subjective=len(items), workflow=0)
+    state = {
+        "issues": {},
+        "scan_count": scan_count,
+        "subjective_assessments": assessments,
+    }
+    with (
+        patch(
+            "amussis.app.commands.scan.preflight.resolve_plan_load_status",
+            return_value=_plan_status(plan),
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.state_path",
+            return_value="/tmp/test-state.json",
+        ),
+        patch("amussis.app.commands.scan.preflight.state_mod") as mock_state_mod,
+        patch(
+            "amussis.app.commands.scan.preflight.plan_aware_queue_breakdown",
+            return_value=breakdown,
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.build_execution_queue",
+            return_value={"items": items},
+        ),
+        patch("amussis.app.commands.scan.preflight._log_preflight"),
+    ):
+        mock_state_mod.load_state.return_value = state
+        return scan_queue_preflight(args)
+
+
+def test_stale_canonical_requests_clear_when_provisional_expiry_pending() -> None:
+    """The expiry scan must pass: stale-only queue + pending provisional."""
+    stale_item = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "kind": "issue",
+        "detail": {"dimension": "naming_quality", "reason": "stale"},
+    }
+    pending = {
+        "naming_quality": {"provisional_override": True, "provisional_until_scan": 6}
+    }
+    assert _preflight_with_canonical_queue([stale_item], pending) is None
+
+
+def test_unassessed_canonical_requests_block_even_with_expiry_pending() -> None:
+    """Initial reviews never clear the gate, expiry pending or not."""
+    initial_item = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "kind": "issue",
+        "initial_review": True,
+        "detail": {"dimension": "naming_quality", "reason": "unassessed"},
+    }
+    pending = {
+        "naming_quality": {"provisional_override": True, "provisional_until_scan": 6}
+    }
+    with pytest.raises(ScanQueueBlockedError):
+        _preflight_with_canonical_queue([initial_item], pending)
+
+    stale_item = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "kind": "issue",
+        "detail": {"dimension": "naming_quality", "reason": "stale"},
+    }
+    future = {
+        "naming_quality": {"provisional_override": True, "provisional_until_scan": 9}
+    }
+    with pytest.raises(ScanQueueBlockedError):
+        _preflight_with_canonical_queue([stale_item], future)
 
 
 def test_queue_with_only_workflow_items_blocks_scan():
@@ -258,7 +337,7 @@ def test_queue_with_only_run_scan_workflow_allows_scan():
         ),
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_scan_preflight_uses_configured_target_for_queue_context():
@@ -320,7 +399,7 @@ def test_scan_preflight_uses_configured_target_for_queue_context():
     ):
         state = {"issues": {}}
         mock_state_mod.load_state.return_value = state
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
     mock_context.assert_called_once_with(
         state, config=ConfigView.from_mapping(config), plan=plan
     )
@@ -349,7 +428,7 @@ def test_force_rescan_with_valid_attest_passes(capsys):
         force_rescan=True,
         attest="I understand this is not the intended workflow",
     )
-    scan_queue_preflight(args)
+    assert scan_queue_preflight(args) is None
     out = capsys.readouterr().out
     assert "Queue reconciliation still runs." in out
     assert "will be skipped" not in out
@@ -366,7 +445,7 @@ def test_force_rescan_tolerates_missing_plan():
         "amussis.app.commands.scan.preflight.resolve_plan_load_status",
         return_value=_plan_status(),
     ):
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 _PREFLIGHT_MATRIX = [
@@ -426,7 +505,7 @@ def test_scan_gate_verdict_per_plan_shape(shape, queue_order, blocked):
                 scan_queue_preflight(args)
             assert "remaining in your queue" in str(exc_info.value)
         else:
-            scan_queue_preflight(args)
+            assert scan_queue_preflight(args) is None
 
 
 def test_initial_review_with_open_work_blocks_scan():

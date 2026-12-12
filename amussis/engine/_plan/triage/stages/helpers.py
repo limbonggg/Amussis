@@ -32,11 +32,9 @@ def active_triage_issue_scope(
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     if "active_triage_issue_ids" not in meta:
         return None
-    raw = meta.get("active_triage_issue_ids")
-    if not isinstance(raw, list) or any(
-        not isinstance(item, str) or not item.strip() for item in raw
-    ):
-        return None
+    # Q7: a present-but-corrupt freeze fails closed (TriageScopeCorrupt
+    # from the snapshot reader) instead of silently unscoped. Callers at
+    # command boundaries convert it into a refusal.
     frozen = active_triage_issue_ids(plan, state)
     if state is None:
         return frozen

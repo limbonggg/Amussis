@@ -154,6 +154,33 @@ HOLISTIC_POTENTIAL = 10
 SUBJECTIVE_WEIGHT_FRACTION = 0.75
 MECHANICAL_WEIGHT_FRACTION = 1.0 - SUBJECTIVE_WEIGHT_FRACTION
 
+# D-C: the subjective pool only ever spends ``SUBJECTIVE_WEIGHT_FRACTION``
+# scaled by the share of the configured subjective weight that was actually
+# assessed. The remainder renormalizes to the mechanical pool, so reviewing
+# one low-weight dimension nudges the headline instead of claiming the full
+# 75% budget, and assessing every dimension restores the full fraction.
+# The configured total is the sum over the built-in scorecard (DISPLAY_NAMES
+# keys); a language overlay that adds dimensions raises the assessed share
+# above this base only when its extra dimensions are themselves assessed,
+# which keeps an unreviewed custom dimension from diluting a full review.
+# Ratcheted against the registry by
+# ``test_channel_correctness.test_dc_configured_total_matches_the_registry``:
+# if scorecard weights change, this constant must move with them.
+SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL = 123.0
+
+
+def subjective_pool_fraction(assessed_weight: float) -> float:
+    """The subjective fraction of the headline (D-C coverage scaling).
+
+    ``0.75 * assessed_weight / total_configured_weight``, clamped to
+    ``[0, 0.75]`` so corrupt or overlay-inflated weights can never push the
+    subjective pool past its configured budget.
+    """
+    if assessed_weight <= 0:
+        return 0.0
+    share = min(1.0, assessed_weight / SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL)
+    return SUBJECTIVE_WEIGHT_FRACTION * share
+
 MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
     "file health": 2.0,
     "code quality": 1.0,
@@ -165,11 +192,12 @@ MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
 SUBJECTIVE_CHECKS = 10
 
 FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
-    "lenient": frozenset({Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT}),
-    "strict": frozenset({Status.OPEN, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "lenient": frozenset({Status.OPEN, Status.QUARANTINED, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "strict": frozenset({Status.OPEN, Status.QUARANTINED, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
     "verified_strict": frozenset(
         {
             Status.OPEN,
+            Status.QUARANTINED,
             Status.WONTFIX,
             Status.AUTO_RESOLVED,
             Status.FIXED,
@@ -328,8 +356,10 @@ __all__ = [
     "SCORING_MODES",
     "SECURITY_EXCLUDED_ZONES",
     "SUBJECTIVE_CHECKS",
+    "SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL",
     "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "SUBJECTIVE_WEIGHT_FRACTION",
+    "subjective_pool_fraction",
     "TIER_WEIGHTS",
     "DetectorScoringPolicy",
     "Dimension",

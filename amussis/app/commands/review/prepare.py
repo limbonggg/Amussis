@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.query import write_query
 from amussis.base.coercions import coerce_positive_int
 from amussis.base.discovery.file_paths import safe_write_text
-from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, CommandError
+from amussis.base.exception_sets import (
+    EXIT_FAILURE,
+    JSON_PARSE_EXCEPTIONS,
+    CommandError,
+    UsageError,
+)
 from amussis.base.output.terminal import colorize, format_name_list
 
 from amussis.intelligence.review.packet.build import (
@@ -90,7 +96,7 @@ def do_prepare(
         if msg and not msg.startswith("no files found at path"):
             # A malformed packet or context is a tool/config failure, not a
             # wrong scan path; the --path remedy below would misdirect the fix.
-            raise CommandError(msg, exit_code=1) from exc
+            raise CommandError(msg, exit_code=EXIT_FAILURE) from exc
         if not msg:
             msg = f"no files found at path '{context.path}'. Nothing to review."
         scan_path = state.get("scan_path") if isinstance(state, dict) else None
@@ -101,7 +107,10 @@ def do_prepare(
             )
         else:
             msg += "\nHint: pass --path <dir> matching the path used during scan."
-        raise CommandError(msg, exit_code=1) from exc
+        # No files at the named path is pure user input (the wrong --path
+        # was scanned last): exit 2 like every other missing-path refusal,
+        # not the malformed-packet failure above .
+        raise UsageError(msg) from exc
 
     stamp = run_identity()
     blind_path = blind_packet_path(stamp=stamp)
@@ -118,17 +127,22 @@ def do_prepare(
                 "never verify, so they can never be imported as trusted scores "
                 "— the score-import queue item becomes unresolvable (a "
                 "--manual-override import would only apply provisional scores "
-                "that reset on the next scan). Set "
+                "that expire at the second scan after import). Set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
                 "the review, then prepare again.",
                 "yellow",
-            )
+                stream=sys.stderr,
+            ),
+            file=sys.stderr,
         )
     else:
         digest = packet_hmac_hex(blind_bytes, key)
         safe_write_text(blind_path.with_suffix(".hmac"), digest + "\n")
         data["blind_packet_hmac"] = digest
     data["blind_packet_path"] = str(blind_path)
+    # RV-P2-2: session_baseline was stamped onto the packet by
+    # packet/build.py during build_review_packet_payload; the printed
+    # provenance template below exposes it for the import drift guard.
     write_query(data)
     _print_prepare_summary(
         data,
@@ -319,16 +333,29 @@ def _print_prepare_summary(
             )
         except ValueError:
             display_path = blind_path
-        for prov_line in (
+        _baseline = data.get("session_baseline")
+        _baseline_json = (
+            json.dumps(_baseline, sort_keys=True)
+            if isinstance(_baseline, dict) and _baseline
+            else None
+        )
+        _prov_lines = [
             '    "provenance": {',
             f'      "kind": {json.dumps(BLIND_PROVENANCE_KIND)},',
             '      "blind": true,',
             f'      "runner": {json.dumps(sorted(ATTESTED_EXTERNAL_RUNNERS)[0])},',
             f'      "packet_sha256": {json.dumps(packet_sha)},',
             f'      "packet_hmac": {json.dumps(str(hmac_digest))},',
-            f'      "packet_path": {json.dumps(str(display_path))}',
-            "    }",
-        ):
+            f'      "packet_path": {json.dumps(str(display_path))},',
+            f'      "retrospective": {json.dumps(bool(retrospective))},',
+        ]
+        if _baseline_json is not None:
+            _prov_lines.append(f'      "session_baseline": {_baseline_json}')
+        else:
+            # No baseline captured: drop the trailing comma line-correctly.
+            _prov_lines[-1] = _prov_lines[-1].rstrip(",")
+        _prov_lines.append("    }")
+        for prov_line in _prov_lines:
             print(colorize(prov_line, "dim"))
         print(
             colorize(
@@ -373,7 +400,7 @@ def _print_prepare_summary(
     )
     print(
         colorize(
-            "  4. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires on next scan)",
+            "  4. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires at the second scan after import)",
             "dim",
         )
     )

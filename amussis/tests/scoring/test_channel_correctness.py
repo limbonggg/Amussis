@@ -1,0 +1,542 @@
+"""W6a regression pins: S1, S2-residual clamp, S3, S5, S6, S8, D-C.
+
+Each pin failed on the pre-fix base and passes after its fix (see the
+worker report for the captured fail-pre evidence). S6 is documentation-only
+in ``docs/scoring.md``; its pin below passes before and after by design —
+it pins the current loc-unit charge so a future confidence-folding change
+must update the pin and the docs deliberately together.
+"""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from amussis.app.commands.helpers.by_language import aggregate_language_scores
+from amussis.engine._scoring.detection import detector_stats_by_mode
+from amussis.engine._scoring.results.core import compute_score_bundle
+from amussis.engine._scoring.results.health import (
+    compute_health_breakdown,
+    compute_health_score,
+)
+from amussis.engine._scoring.results.impact import (
+    channel_scoring_view,
+    compute_score_impact,
+)
+from amussis.engine._scoring.state_integration import recompute_stats
+from amussis.engine._state.schema import empty_state
+
+_BASE = {"checks": 400, "detectors": {"structural": {"potential": 400}}}
+
+
+def _item(item_id, *, detector="unused", status="open", confidence="high", **extra):
+    item = {
+        "id": item_id,
+        "detector": detector,
+        "tier": 2,
+        "status": status,
+        "file": "a.py",
+        "confidence": confidence,
+        "summary": "s",
+        "zone": "production",
+    }
+    item.update(extra)
+    return item
+
+
+def _scored(potentials, items=(), assessments=None):
+    state = empty_state()
+    state["potentials"] = potentials
+    state["work_items"] = {i["id"]: i for i in items}
+    if assessments is not None:
+        state["subjective_assessments"] = assessments
+    recompute_stats(state)
+    return state
+
+
+# ---------------------------------------------------------------- S1
+
+@pytest.mark.parametrize("status", ["fixed", "false_positive"])
+def test_unverified_resolution_only_detector_gets_a_denominator(status):
+    """An unverified fixed/false_positive is verified debt and needs a denominator.
+
+    The detector published no potential, so without synthesis it was skipped
+    in every channel: verified read a perfect 100 with no integrity warning
+    even though the verified channel exists to charge exactly these records.
+    """
+    state = _scored(
+        {"python": {"logs": 100}},
+        (_item("a", status=status),),
+    )
+    assert state["scoring_integrity"]["unscored_detectors"] == {"unused": 1}
+    assert state["scoring_integrity"]["degraded"] is True
+    assert state["verified_strict_score"] < 100.0
+    assert state["overall_score"] == 100.0
+    assert state["strict_score"] == 100.0
+
+
+def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
+    """The loc-weighted detector synthesizes in its own unit too (S1).
+
+    ``_loc_weight_denominator`` gates on its modes' failure sums and counts
+    findings per mode; with ``verified_strict`` in the synthesis modes a
+    verified-only ``fixed`` test_coverage finding synthesizes the file's loc
+    weight as the denominator and charges the verified channel.
+    """
+    issue = _item(
+        "a",
+        detector="test_coverage",
+        status="fixed",
+        file="src/a.py",
+        detail={"loc_weight": 10},
+    )
+    state = _scored({"python": {"logs": 100}}, (issue,))
+    assert state["scoring_integrity"]["unscored_detectors"] == {
+        "test_coverage": 10
+    }
+    assert state["scoring_integrity"]["degraded"] is True
+    assert state["verified_strict_score"] < 100.0
+
+
+def test_scan_corroborated_resolution_does_not_synthesize():
+    """A scan-corroborated fixed passes verified, so it is not counted debt."""
+    issue = _item(
+        "a",
+        status="fixed",
+        resolution_kind="scan_corroborated",
+        resolution_attestation={"scan_verified": True},
+    )
+    state = _scored({"python": {"logs": 100}}, (issue,))
+    assert state["scoring_integrity"]["degraded"] is False
+    assert state["verified_strict_score"] == 100.0
+
+
+def test_verified_only_charge_matches_open_sibling_denominator():
+    """The verified charge is per-record: a fixed-only detector charges its
+    one unverified resolution against its synthesized denominator, and an
+    added open sibling charges both records (denominator 2, verified debt 2).
+    The point of the fix is that the fixed-only case is charged at all:
+    before it read a perfect 100 because no denominator existed."""
+    fixed_only = _scored(
+        {"python": {"logs": 100}}, (_item("a", status="fixed"),)
+    )
+    with_open = _scored(
+        {"python": {"logs": 100}},
+        (_item("a", status="fixed"), _item("b", status="open", file="b.py")),
+    )
+    assert fixed_only["verified_strict_score"] == 99.0
+    assert with_open["verified_strict_score"] == 98.0
+    assert fixed_only["verified_strict_score"] < 100.0
+    assert with_open["scoring_integrity"]["unscored_detectors"] == {"unused": 2}
+
+
+# ---------------------------------------------------------------- S2 residual
+
+@pytest.mark.parametrize(
+    "dim",
+    [
+        {"score": 40.0, "strict": "x", "verified_strict_score": 10.0},
+        {"score": "x", "strict": 90.0, "verified_strict_score": 80.0},
+        {"score": 90.0, "strict": "x", "verified_strict_score": 95.0},
+        {"score": 90.0, "strict": 50.0, "verified_strict_score": "x"},
+        {"score": 90.0, "verified_strict_score": 10.0},
+        {"score": 90.0, "strict": 50.0},
+        {"score": 90.0},
+    ],
+)
+def test_aggregate_ordering_holds_for_corrupt_and_missing_fields(dim):
+    """verified <= strict <= overall at the aggregate, whatever the payload.
+
+    The missing-key ladder is fixed. The remaining gap was a
+    present-but-corrupt field resolving to 0.0 in its own channel while a
+    neighbouring channel kept a readable value, inverting the tuple. The
+    aggregate now clamps each channel to the channel below it.
+    """
+    dims = {"Dim": {**dim, **_BASE}}
+    overall = compute_health_score(dims)
+    strict = compute_health_score(dims, score_key="strict")
+    verified = compute_health_score(dims, score_key="verified_strict_score")
+    assert verified <= strict <= overall
+
+
+def test_corrupt_strict_clamps_verified_but_keeps_lenient():
+    dims = {
+        "Dim": {
+            "score": 40.0,
+            "strict": "x",
+            "verified_strict_score": 10.0,
+            **_BASE,
+        }
+    }
+    assert compute_health_score(dims) == 40.0
+    assert compute_health_score(dims, score_key="strict") == 0.0
+    assert (
+        compute_health_score(dims, score_key="verified_strict_score") == 0.0
+    )
+
+
+@pytest.mark.parametrize(
+    "dim",
+    [
+        {"score": 100.0, "strict": "x", "verified_strict_score": 10.0},
+        {"score": "x", "strict": 90.0, "verified_strict_score": 80.0},
+        {"score": "x", "strict": "y", "verified_strict_score": 80.0},
+    ],
+)
+def test_breakdown_entries_reconcile_with_clamped_headline(dim):
+    """Entries carry the clamped row score, so they sum to the headline.
+
+    The aggregate-only clamp left the verified breakdown printing a 0.0
+    headline above entries contributing 10.0 — a headline its own rows
+    contradicted. Row-level clamping (verified → strict → lenient,
+    transitively) makes entries and headline tell one story.
+    """
+    dims = {"Dim": {**dim, **_BASE}}
+    for key in ("score", "strict", "verified_strict_score"):
+        bd = compute_health_breakdown(dims, score_key=key)
+        entries_sum = sum(e["overall_contribution"] for e in bd["entries"])
+        assert entries_sum == pytest.approx(bd["overall_score"], abs=0.15), key
+
+
+def test_every_corrupt_spelling_clamps_not_just_strings():
+    for corrupt in ("x", None, True, float("nan"), float("inf"), 150, -5):
+        dims = {
+            "Dim": {
+                "score": 100.0,
+                "strict": corrupt,
+                "verified_strict_score": 10.0,
+                **_BASE,
+            }
+        }
+        assert (
+            compute_health_score(dims, score_key="verified_strict_score") == 0.0
+        ), corrupt
+
+
+# ---------------------------------------------------------------- S3
+
+def test_bundle_matches_persisted_path_for_unassessed_pool():
+    bundle = compute_score_bundle(
+        {"a": _item("a", status="open")}, {"unused": 100}
+    )
+    state = _scored({"python": {"unused": 100}}, (_item("a", status="open"),))
+    assert bundle.overall_score == state["overall_score"] == 99.0
+    assert bundle.objective_score == state["objective_score"] == 99.0
+    assert bundle.strict_score == 99.0
+    assert bundle.verified_strict_score == 99.0
+
+
+def test_empty_inventory_bundle_reads_perfect_not_zero():
+    bundle = compute_score_bundle({}, {})
+    assert bundle.overall_score == 100.0
+    assert bundle.objective_score == 100.0
+    assert bundle.strict_score == 100.0
+    assert bundle.verified_strict_score == 100.0
+    assert compute_health_score({}) == 100.0
+
+
+def test_bundle_placeholder_rows_carry_zero_weight():
+    bundle = compute_score_bundle(
+        {"a": _item("a", status="open")},
+        {"unused": 10},
+        subjective_assessments={"naming_quality": {"score": 80}},
+    )
+    meta = bundle.dimension_scores["High elegance"]["detectors"][
+        "subjective_assessment"
+    ]
+    assert meta["placeholder"] is True
+    assert meta["configured_weight"] == 0.0
+    naming = bundle.dimension_scores["Naming quality"]["detectors"][
+        "subjective_assessment"
+    ]
+    assert naming["placeholder"] is False
+    assert naming["configured_weight"] == 2.0
+
+
+def test_materialize_does_not_mutate_the_bundle():
+    from amussis.engine._scoring.state_integration_dimensions import (
+        _materialize_dimension_scores,
+    )
+
+    state = _scored({"python": {"unused": 100}}, (_item("a", status="open"),))
+    bundle = compute_score_bundle(
+        {"a": _item("a", status="open")}, {"unused": 100}
+    )
+    before = copy.deepcopy(bundle.dimension_scores)
+    _materialize_dimension_scores(state, bundle)
+    assert bundle.dimension_scores == before
+    assert bundle.overall_score == 99.0
+
+
+# ---------------------------------------------------------------- S5
+
+def test_by_language_channels_share_one_subset():
+    rows = [
+        {
+            "language": "python",
+            "overall_score": 75.0,
+            "objective_score": 75.0,
+            "strict_score": 50.0,
+            "verified_strict_score": None,
+            "open": 1,
+            "scan_count": 1,
+        },
+        {
+            "language": "rust",
+            "overall_score": 100.0,
+            "objective_score": 100.0,
+            "strict_score": 100.0,
+            "verified_strict_score": 100.0,
+            "open": 0,
+            "scan_count": 1,
+        },
+    ]
+    agg = aggregate_language_scores(rows)
+    assert agg is not None
+    assert agg["verified_strict_score"] <= agg["strict_score"]
+    assert agg["strict_score"] <= agg["overall_score"]
+
+
+def test_language_without_verified_channel_keeps_its_other_channels():
+    rows = [
+        {
+            "language": "python",
+            "overall_score": 80.0,
+            "objective_score": 80.0,
+            "strict_score": 70.0,
+            "verified_strict_score": None,
+            "open": 1,
+            "scan_count": 1,
+        },
+        {
+            "language": "rust",
+            "overall_score": 60.0,
+            "objective_score": 60.0,
+            "strict_score": 50.0,
+            "verified_strict_score": 40.0,
+            "open": 2,
+            "scan_count": 1,
+        },
+    ]
+    agg = aggregate_language_scores(rows)
+    assert agg is not None
+    # Ordered channels average over the common subset (rust only); the
+    # unordered objective channel still averages both languages.
+    assert agg["overall_score"] == 60.0
+    assert agg["strict_score"] == 50.0
+    assert agg["verified_strict_score"] == 40.0
+    assert agg["objective_score"] == 70.0
+
+
+# ---------------------------------------------------------------- S8
+
+def _impact_dims():
+    return {
+        "Code quality": {
+            "score": 90.0,
+            "strict": 40.0,
+            "verified_strict_score": 10.0,
+            "checks": 1000,
+            "detectors": {
+                "unused": {
+                    "potential": 1000,
+                    "weighted_failures": 100.0,
+                    "failing": 100,
+                    "count": 100,
+                }
+            },
+            "strict_detectors": {
+                "unused": {
+                    "potential": 1000,
+                    "weighted_failures": 600.0,
+                    "failing": 600,
+                    "count": 600,
+                }
+            },
+        }
+    }
+
+
+def test_verified_impact_refuses_until_verified_payloads_exist():
+    dims = _impact_dims()
+    assert (
+        compute_score_impact(
+            dims, {"unused": 1000}, "unused", 100,
+            score_key="verified_strict_score",
+        )
+        == 0.0
+    )
+    assert (
+        compute_score_impact(
+            dims, {"unused": 1000}, "unused", 100, score_key="strict"
+        )
+        > 0.0
+    )
+    assert (
+        compute_score_impact(
+            dims, {"unused": 1000}, "unused", 100, score_key="score"
+        )
+        > 0.0
+    )
+    view = channel_scoring_view(dims, score_key="verified_strict_score")
+    assert view["Code quality"]["detectors"]["unused"]["weighted_failures"] == 100.0
+
+
+# ---------------------------------------------------------------- D-C
+
+def _blend(subj_rows, mech_score=80.0):
+    dims = {
+        "Code quality": {
+            "score": mech_score,
+            "strict": mech_score,
+            "verified_strict_score": mech_score,
+            "checks": 400,
+            "detectors": {"unused": {"potential": 400}},
+        }
+    }
+    for name, weight, score in subj_rows:
+        dims[name] = {
+            "score": score,
+            "strict": score,
+            "verified_strict_score": score,
+            "checks": 10,
+            "detectors": {
+                "subjective_assessment": {
+                    "configured_weight": weight,
+                    "placeholder": False,
+                    "dimension_key": name,
+                }
+            },
+        }
+    return compute_health_breakdown(dims)
+
+
+def test_dc_single_low_weight_dimension_stays_near_mechanical():
+    """1/20 dims assessed at 100, mech 80 -> strict <= mech + small epsilon."""
+    bd = _blend([("Naming quality", 2.0, 100.0)])
+    assert bd["subjective_fraction"] == pytest.approx(0.75 * 2.0 / 123.0)
+    assert bd["overall_score"] <= 80.0 + 1.0
+    assert bd["overall_score"] > 80.0
+
+
+def test_dc_fraction_is_monotone_in_assessed_coverage():
+    fractions = [
+        _blend([("Naming quality", 2.0, 50.0)])["subjective_fraction"],
+        _blend([("Naming quality", 2.0, 50.0), ("Logic clarity", 6.0, 50.0)])[
+            "subjective_fraction"
+        ],
+        _blend(
+            [
+                ("High elegance", 22.0, 50.0),
+                ("Mid elegance", 22.0, 50.0),
+                ("Low elegance", 12.0, 50.0),
+                ("Contracts", 12.0, 50.0),
+            ]
+        )["subjective_fraction"],
+    ]
+    assert fractions[0] < fractions[1] < fractions[2]
+
+
+def test_dc_configured_total_matches_the_registry():
+    """Ratchet: the hardcoded D-C denominator must track the scorecard.
+
+    ``SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL`` is a constant because the
+    aggregate has no language to resolve per-lang weights against; if the
+    registry weights change, this pin fails and the constant must move with
+    them — otherwise the D-C share silently rots.
+    """
+    from amussis.engine._scoring.policy.core import (
+        SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL,
+    )
+    from amussis.engine.contracts.review_dimensions.metadata import (
+        DISPLAY_NAMES,
+        dimension_weight,
+    )
+
+    registry_total = sum(
+        dimension_weight(key) for key in DISPLAY_NAMES
+    )
+    assert registry_total == pytest.approx(
+        SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL
+    )
+
+
+def test_dc_all_dimensions_assessed_keeps_full_fraction():
+    from amussis.engine.contracts.review_dimensions.metadata import (
+        DISPLAY_NAMES,
+        dimension_weight,
+    )
+
+    # Built from the registry (display name -> configured weight) so a
+    # weight change flows into both the fixture and the ratchet above.
+    weights = [
+        (display, dimension_weight(key))
+        for key, display in DISPLAY_NAMES.items()
+    ]
+    assert len(weights) == 20
+    bd = _blend([(name, w, 100.0) for name, w in weights], mech_score=100.0)
+    assert bd["subjective_fraction"] == pytest.approx(0.75)
+    assert bd["mechanical_fraction"] == pytest.approx(0.25)
+    assert bd["overall_score"] == 100.0
+
+
+def test_dc_zero_assessed_weight_means_no_subjective_pool():
+    bd = _blend([])
+    assert bd["subjective_fraction"] == 0.0
+    assert bd["overall_score"] == 80.0
+
+
+def test_dc_partial_zero_no_longer_caps_headline_at_mechanical_fraction():
+    """Naming @ 0 with mech 100: overall stays near 100, not 25 (S9/D-C)."""
+    bd = _blend([("Naming quality", 2.0, 0.0)], mech_score=100.0)
+    assert bd["overall_score"] > 98.0
+
+
+def test_dc_end_to_end_single_assessment_moves_headline_only_slightly():
+    state = _scored(
+        {"python": {"dupes": 50}},
+        assessments={"naming_quality": {"score": 0}},
+    )
+    assert state["overall_score"] > 98.0
+    assert state["overall_score"] < 100.0
+
+
+# ---------------------------------------------------------------- S6 (doc pin)
+
+def test_loc_weighted_charge_ignores_confidence_by_design():
+    """test_coverage charges the file's loc weight; confidence does not fold in.
+
+    Pinned so the documented exemption in docs/scoring.md stays true: if a
+    future change folds confidence into the loc charge, this pin and the
+    docs must change together.
+    """
+    high = {
+        "id": "a", "detector": "test_coverage", "status": "open",
+        "file": "a.py", "confidence": "high", "detail": {"loc_weight": 10},
+    }
+    low = {**high, "confidence": "low"}
+    assert detector_stats_by_mode(
+        "test_coverage", {"a": high}, 100
+    )["lenient"] == detector_stats_by_mode(
+        "test_coverage", {"a": low}, 100
+    )["lenient"] == (0.9, 1, 10.0)
+
+
+def test_quarantined_counts_against_score_in_every_mode():
+    """A quarantined finding is unresolved work, not a resolution.
+
+    Review-import quarantine means "the reviewer went silent, deletion is
+    suspected but unconfirmed" — nothing was fixed, verified, or attested.
+    Score-free quarantine would let reviewer omission launder open debt out
+    of the strict score, so it is charged in every mode exactly like open.
+    """
+    from amussis.base.enums import Status
+    from amussis.engine._scoring.policy.core import (
+        FAILURE_STATUSES_BY_MODE,
+        is_failure,
+    )
+
+    issue = {"status": Status.QUARANTINED}
+    for mode in ("lenient", "strict", "verified_strict"):
+        assert Status.QUARANTINED in FAILURE_STATUSES_BY_MODE[mode]
+        assert is_failure(issue, mode) is True

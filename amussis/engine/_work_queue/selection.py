@@ -5,7 +5,10 @@ from __future__ import annotations
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
-from amussis.engine._state.issue_semantics import is_review_work_item
+from amussis.engine.state_api import (
+    is_assessment_request,
+    is_review_work_item,
+)
 from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.helpers import scope_matches
 from amussis.engine._work_queue.inputs import gather_subjective_items
@@ -160,11 +163,13 @@ def filter_snapshot_items(
         has_objective_issue = any(
             item.get("kind") in {"issue", "cluster"}
             and not is_review_work_item(item)
+            and not is_assessment_request(item)
             for item in filtered
         )
         filtered = [
             item for item in filtered
             if item.get("kind") != "subjective_dimension"
+            and not is_assessment_request(item)
             and not (has_objective_issue and is_review_work_item(item))
         ]
     if opts.scope:

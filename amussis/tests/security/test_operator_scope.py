@@ -1089,3 +1089,78 @@ class TestConcurrentOperatorSaves:
             "exclude": ["src/generated/**"],
             "badge_path": "docs/badge.svg",
         }
+
+
+class TestRemovedAgentSteeringKeysDropped:
+    """The agent-steering keys were removed outright; stale files drop them.
+
+    A project or operator config still carrying ``hermes_enabled``,
+    ``hermes_models`` or ``transition_messages`` must load without the keys
+    and with one stderr note naming them -- not a refusal, not a silent
+    keep. The operator file below is written raw because the save door now
+    filters those keys out, which is exactly the stale-file shape.
+    """
+
+    def test_project_config_drops_removed_keys_with_note(
+        self, operator_file, tmp_path, capsys
+    ):
+        target = tmp_path / "proj" / ".amussis" / "config.json"
+        target.parent.mkdir(parents=True)
+        target.write_text(
+            json.dumps(
+                {
+                    "hermes_enabled": True,
+                    "hermes_models": {"execute": "openrouter:x"},
+                    "transition_messages": {"execute": "cue"},
+                    "review_max_age_days": 7,
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = load_config(target)
+        for key in ("hermes_enabled", "hermes_models", "transition_messages"):
+            assert key not in config
+        assert config["review_max_age_days"] == 7
+        err = capsys.readouterr().err
+        assert err.count("removed agent-steering key(s)") == 1
+        assert "hermes_enabled" in err
+        # A second load in the same process must not repeat the note.
+        load_config(target)
+        assert capsys.readouterr().err == ""
+        # The drop must survive a write-back: save_config persists the
+        # loaded dict minus operator keys, so a leaked removed key would
+        # be resurrected into the project file here.
+        save_config(config, target)
+        written = json.loads(target.read_text(encoding="utf-8"))
+        for key in ("hermes_enabled", "hermes_models", "transition_messages"):
+            assert key not in written
+        assert written["review_max_age_days"] == 7
+
+    def test_operator_config_drops_removed_keys_with_note(
+        self, operator_file, capsys
+    ):
+        operator_file.parent.mkdir(parents=True, exist_ok=True)
+        operator_file.write_text(
+            json.dumps(
+                {
+                    "hermes_enabled": True,
+                    "transition_messages": {"execute": "cue"},
+                    "exclude": ["vendor/**"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        stored = load_operator_config(operator_file)
+        assert "hermes_enabled" not in stored
+        assert "transition_messages" not in stored
+        assert stored["exclude"] == ["vendor/**"]
+        err = capsys.readouterr().err
+        assert err.count("removed agent-steering key(s)") == 1
+        load_operator_config(operator_file)
+        assert capsys.readouterr().err == ""
+        # The operator save door must not resurrect the keys either.
+        save_operator_config(stored, operator_file)
+        written = json.loads(operator_file.read_text(encoding="utf-8"))
+        assert "hermes_enabled" not in written
+        assert "transition_messages" not in written
+        assert written["exclude"] == ["vendor/**"]

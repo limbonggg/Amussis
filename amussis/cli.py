@@ -99,13 +99,14 @@ def _apply_persisted_exclusions(
     set_exclusions(combined)
     if cli_exclusions:
         print(
-            colorize(f"  Excluding: {', '.join(combined)}", "dim"),
+            colorize(f"  Excluding: {', '.join(combined)}", "dim", stream=sys.stderr),
             file=sys.stderr,
         )
         return
     print(
         colorize(
-            f"  Excluding (from config): {', '.join(combined)}", "dim"
+            f"  Excluding (from config): {', '.join(combined)}", "dim",
+            stream=sys.stderr,
         ),
         file=sys.stderr,
     )
@@ -269,6 +270,7 @@ def _warn_if_running_installed_package_from_checkout() -> None:
             "  WARNING: running installed amussis package while current directory "
             "looks like the amussis checkout.",
             "yellow",
+            stream=sys.stderr,
         ),
         file=sys.stderr,
     )
@@ -276,6 +278,7 @@ def _warn_if_running_installed_package_from_checkout() -> None:
         colorize(
             f"  Current checkout: {root}",
             "dim",
+            stream=sys.stderr,
         ),
         file=sys.stderr,
     )
@@ -284,6 +287,7 @@ def _warn_if_running_installed_package_from_checkout() -> None:
             "  Use `python -m amussis ...` or `./.venv/bin/amussis ...` here "
             "to run the local checkout instead of the installed package.",
             "dim",
+            stream=sys.stderr,
         ),
         file=sys.stderr,
     )
@@ -325,14 +329,14 @@ def _wants_error_document(
     ``status --json`` and ``next --format json`` have handler-time refusal
     paths that write their own document and then re-raise (the scan-required
     gate).  The funnel therefore stays out once the handler has run, so those
-    paths keep exactly one document; it assumes the handler-time refusals on
-    these commands are the self-emitting ones, and a handler-time refusal
-    raised before that emission is outside this seam's contract.  A refusal
-    raised *before* dispatch (an empty ``--state``, an untrusted state entry)
-    never reaches the in-command emission, so the funnel fills that gap and
-    the caller still gets exactly one document.  ``handler_started`` is the
-    seam for those two; ``main`` sets it immediately before invoking the
-    resolved handler.
+    paths keep exactly one document.  ``status`` self-emits for *every*
+    handler-time refusal it raises in JSON mode (scan-required and the
+    pre-gate flag/language refusals alike); ``next`` self-emits for all
+    handler-time ``CommandError``s.  A refusal raised *before* dispatch
+    (an empty ``--state``, an untrusted state entry) never reaches the
+    in-command emission, so the funnel fills that gap and the caller still
+    gets exactly one document.  ``handler_started`` is the seam for those
+    two; ``main`` sets it immediately before invoking the resolved handler.
 
     ``review --coverage --format json`` is the one review mode that publishes
     a machine document. Its scan gate writes that document in-command and
@@ -356,6 +360,16 @@ def _wants_error_document(
         return not handler_started and getattr(args, "format", "terminal") == "json"
     if command == "review":
         return _wants_review_coverage_document(args)
+    if command == "dev":
+        # ``dev workflow --json`` publishes a metrics document; its
+        # handler-time failures belong to the funnel (the handler emits no
+        # error document of its own), so a JSON refusal still answers with
+        # exactly one document instead of prose-only stdout . ``dev scaffold-lang`` never publishes JSON, so it stays out.
+        if getattr(args, "dev_action", None) != "workflow":
+            return False
+        return bool(getattr(args, "json", False)) or (
+            getattr(args, "format", "terminal") == "json"
+        )
     return False
 
 
@@ -392,7 +406,6 @@ _ATTEMPT_SUBCOMMAND_DESTS = (
     "zone_action",
     "config_action",
     "plugins_action",
-    "directives_action",
     "dev_action",
 )
 
@@ -495,6 +508,52 @@ def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object
     return None
 
 
+_DEVNULL_SINK = None
+
+
+def _silence_stream_after_broken_pipe(stream) -> None:
+    """Redirect *stream*'s fd to devnull so shutdown flush stays quiet.
+
+    After a broken pipe (or a full device) the buffered remainder would
+    otherwise flush at interpreter shutdown and raise a second, noisy
+    ``BrokenPipeError``/``OSError`` (``Exception ignored`` … exit 120).
+    Pointing the fd at devnull makes that final flush a no-op success.
+
+    A stream object with no real fd (replaced/third-party) cannot be
+    redirected that way, and the interpreter still flushes the object
+    itself at shutdown — so such a stream is swapped for a devnull file
+    object instead. ``stream`` is the caller's ``sys`` attribute, so the
+    swap is by identity. The swap only happens on the dead-channel path
+    where the caller already decided the stream is unusable; the
+    replacement is anchored process-wide so it is never collected or
+    closed under the interpreter during shutdown.
+    """
+    global _DEVNULL_SINK
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull_fd, stream.fileno())
+        return
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        replacement = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    _DEVNULL_SINK = replacement
+    if stream is sys.stdout:
+        sys.stdout = replacement
+    elif stream is sys.stderr:
+        sys.stderr = replacement
+
+
+def _silence_stdout_after_broken_pipe() -> None:
+    _silence_stream_after_broken_pipe(sys.stdout)
+
+
+def _silence_stderr_after_dead_channel() -> None:
+    _silence_stream_after_broken_pipe(sys.stderr)
+
+
 def _record_parse_usage_attempt() -> None:
     """Record an argparse usage error (exit 2) when identifiable.
 
@@ -555,8 +614,12 @@ def main() -> None:
     if bool(getattr(args, "trust_plugins", False)):
         set_runtime_trust_all(True)
     if not args.command:
-        parser.print_help()
-        return
+        # A missing required command is a usage error, not success: help
+        # goes to stderr and the exit code is 2, matching argparse's own
+        # refusal for a missing subcommand . ``--help``
+        # still exits 0 on stdout via argparse before this point.
+        parser.print_help(sys.stderr)
+        sys.exit(EXIT_USAGE)
 
     handler_started = False
     # Captured only after the state-trust gates pass (below); ``None``
@@ -611,11 +674,29 @@ def main() -> None:
             _load_shared_runtime(args)
             handler = _resolve_handler(args.command)
             handler_started = True
-            if args.command == "scan":
-                with tool_hash_memo_scope():
+            try:
+                if args.command == "scan":
+                    with tool_hash_memo_scope():
+                        handler(args)
+                else:
                     handler(args)
-            else:
-                handler(args)
+            except (BrokenPipeError, OSError) as exc:
+                # A dead payload channel (closed pipe, full disk) is the one
+                # failure the handler cannot report on stdout: the write
+                # itself failed there. One guarded stderr line names it and
+                # the process exits 1 -- never a traceback .
+                # ``CommandError`` subclasses that are also ``OSError``
+                # (``LockTimeoutError``) must keep the taxonomy path below,
+                # so they are re-raised untouched.
+                if isinstance(exc, CommandError):
+                    raise
+                _silence_stdout_after_broken_pipe()
+                emit_error(
+                    f"Could not write output: {exc}. "
+                    "The output destination is unavailable; redirect to a "
+                    "writable file or terminal and retry."
+                )
+                sys.exit(1)
             _record_attempt(args, exit_code=0, state_dir=attempt_state_dir)
     except CommandError as exc:
         _record_attempt(
@@ -624,10 +705,19 @@ def main() -> None:
             error_code=exc.code,
             state_dir=attempt_state_dir,
         )
-        if _wants_error_document(
-            args, handler_started=handler_started, document_emitted=exc.document_emitted
-        ):
-            emit_document(_command_error_document(exc))
+        try:
+            if _wants_error_document(
+                args,
+                handler_started=handler_started,
+                document_emitted=exc.document_emitted,
+            ):
+                emit_document(_command_error_document(exc))
+        except (BrokenPipeError, OSError) as write_exc:
+            # The refusal document itself could not reach stdout (pipe
+            # closed / disk full): the stderr line below is the last word,
+            # and the taxonomy exit code still wins .
+            _silence_stdout_after_broken_pipe()
+            emit_error(f"Could not write output: {write_exc}")
         emit_error(exc.message)
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
@@ -645,6 +735,15 @@ def main() -> None:
     except Exception:
         _record_attempt(args, exit_code=1, state_dir=attempt_state_dir)
         raise
+    finally:
+        # A dead stderr (closed pipe / full device) must never convert a
+        # completed command into interpreter-shutdown rc 120: flush
+        # best-effort, and on failure point the fd at devnull so the
+        # shutdown flush is a no-op (mirrors the stdout broken-pipe guard).
+        try:
+            sys.stderr.flush()
+        except (OSError, ValueError):
+            _silence_stderr_after_dead_channel()
 
 
 if __name__ == "__main__":

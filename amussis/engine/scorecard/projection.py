@@ -99,7 +99,7 @@ def _subjective_entry(
             and (coerce_number(data.get("checks"), default=0.0) or 0.0) == 0
         )
     )
-    dim_key = assessment_meta.get("dimension_key", "")
+    dim_key = assessment_meta.get("dimension_key", "") or dimension_cli_key(name)
     stale = bool(data.get("stale")) if include_data_stale else False
     stale = stale or bool(
         dim_key

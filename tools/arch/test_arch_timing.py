@@ -16,12 +16,15 @@ Run: python -m pytest tools/arch/test_arch_timing.py -q
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+
+from amussis.tests._hermetic_state import child_sandbox_env
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -42,6 +45,7 @@ def _time_min(args: tuple[str, ...], runs: int = 5) -> float:
         proc = subprocess.run(
             [sys.executable, *args],
             cwd=REPO,
+            env={**os.environ, **child_sandbox_env()},
             capture_output=True,
             text=True,
             timeout=120,
@@ -66,6 +70,7 @@ def test_import_cli_stays_lean() -> None:
     proc = subprocess.run(
         [sys.executable, "-c", code],
         cwd=REPO,
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         timeout=120,

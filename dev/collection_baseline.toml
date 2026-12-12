@@ -10,5 +10,5 @@
 # dev/expected_skips.toml, next to the floors it produces.
 
 [baseline]
-core = 12052
-full = 12061
+core = 12006
+full = 12015

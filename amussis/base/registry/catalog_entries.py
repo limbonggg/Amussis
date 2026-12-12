@@ -276,6 +276,14 @@ DETECTORS: dict[str, DetectorMeta] = {
         "fix Clippy diagnostics or justify narrow suppressions close to the code",
         tier=2,
     ),
+    "clippy_pedantic": DetectorMeta(
+        "clippy_pedantic",
+        "clippy pedantic backlog",
+        "Code quality",
+        "manual_fix",
+        "review opt-in pedantic/cargo/restriction Clippy backlog; zero score weight (D-B)",
+        tier=4,
+    ),
     "cargo_error": DetectorMeta(
         "cargo_error",
         "cargo error",

@@ -49,7 +49,6 @@ from amussis.engine._state.issue_semantics import is_assessment_request
 from amussis.engine._state.issue_semantics import is_defect_work_item
 from amussis.engine.work_queue import (
     build_issue_items,
-    build_subjective_items,
     review_blockers,
     scored_dimensions,
 )
@@ -155,31 +154,41 @@ def _resolve_reconcile_display_phase(
         isinstance(plan_start_scores, dict) and bool(plan_start_scores.get("reset"))
     )
 
-    subjective_ids = [item for item in order if item.startswith("subjective::")]
+    # Subjective dimensions are not queue rows: initial review is owed
+    # while any dimension is unscored, derived from visibility policy
+    # rather than retired ``subjective::*`` mirrors (which load-time
+    # migration strips and queue gating ignores).
+    if policy is None:
+        policy = compute_subjective_visibility(
+            state, target_strict=95.0, plan=plan
+        )
     unscored_ids = set(getattr(policy, "unscored_ids", ()) or ())
-    has_initial_review = any(item in unscored_ids for item in subjective_ids)
+    has_initial_review = bool(unscored_ids)
+    # Unscored dimensions are fresh-boundary evidence: the snapshot
+    # derivation synthesizes their canonical requests and treats
+    # initial-review presence as a fresh boundary.
+    fresh_boundary = fresh_boundary or has_initial_review
     initial_review_ids: set[str] = set()
     if not has_initial_review or not fresh_boundary:
         issues_for_review = work_items_of(state) or coerce_mapping(state.get("issues"))
-        try:
-            candidates = build_subjective_items(
-                state,
-                issues_for_review,
-                threshold=95.0,
-                plan=plan,
-            )
-        except (KeyError, TypeError, ValueError):
-            candidates = []
         initial_review_ids = {
-            str(item.get("id", ""))
-            for item in candidates
-            if item.get("initial_review")
+            str(issue_id)
+            for issue_id, issue in issues_for_review.items()
+            if isinstance(issue, dict)
+            and is_assessment_request(issue)
+            and str(coerce_mapping(issue.get("detail")).get("reason", "")) == "unassessed"
         }
-        has_initial_review = has_initial_review or any(
-            item in initial_review_ids for item in subjective_ids
-        )
-        fresh_boundary = fresh_boundary or bool(initial_review_ids & set(order))
-    has_postflight_assessment = bool(subjective_ids) and not has_initial_review
+        # Canonical requests are owed initial work in themselves; the
+        # snapshot derivation treats their presence as fresh-boundary
+        # evidence regardless of queue_order membership.
+        has_initial_review = has_initial_review or bool(
+            initial_review_ids & set(order)
+        ) or bool(initial_review_ids)
+        fresh_boundary = fresh_boundary or bool(initial_review_ids)
+    has_postflight_assessment = bool(
+        set(getattr(policy, "stale_ids", ()) or ())
+        | set(getattr(policy, "under_target_ids", ()) or ())
+    ) and not has_initial_review
     prefer_scan = any(item in _SCAN_PHASE_WORKFLOW_IDS for item in order)
     has_workflow = bool(result.workflow_injected_ids) or any(
         item in _POSTFLIGHT_WORKFLOW_IDS for item in order
@@ -310,19 +319,31 @@ def _prune_stale_review_queue_entries(
     keeps single-state callers on the legacy prune-everything-absent rule.
     """
     live_review_ids = open_review_ids(state)
-    stale_ids = [
-        issue_id
-        for issue_id in coerce_sequence(plan["queue_order"])
-        if isinstance(issue_id, str)
-        and issue_id.startswith(("review::", "concerns::"))
-        and issue_id not in live_review_ids
-        and not id_kept_from_other_language(
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    stale_ids = []
+    for issue_id in coerce_sequence(plan["queue_order"]):
+        if not isinstance(issue_id, str):
+            continue
+        if not issue_id.startswith(("review::", "concerns::")):
+            continue
+        if issue_id in live_review_ids:
+            continue
+        # Q12: an id absent from this state may be live work owned by a
+        # sibling language state. ``known_ids=None`` (single-state caller)
+        # cannot distinguish dead from foreign-owned, so fail closed:
+        # keep the queue entry. Dead ids still prune whenever the
+        # cross-language union is supplied or the id is present here
+        # with a non-open status.
+        if known_ids is None and issue_id not in issues:
+            continue
+        if id_kept_from_other_language(
             state,
             issue_id,
             known_ids=known_ids,
             has_unreadable_sibling=has_unreadable_sibling,
-        )
-    ]
+        ):
+            continue
+        stale_ids.append(issue_id)
     return remove_queue_entries(plan, stale_ids)
 
 
@@ -545,6 +566,21 @@ def reconcile_plan(
         if result.triage.injected:
             _log_gate_changes(plan, "sync_triage", {"injected": True})
 
+    # Phase cleanup runs BEFORE display-phase derivation (Q12): pruned
+    # synthetics must not inflate the persisted phase/progress for one
+    # cycle. The cleanup targets the phase the queue is transitioning
+    # into; derive it from the pre-cleanup queue first, prune, then
+    # re-derive so the persisted phase reflects the post-cleanup queue.
+    pre_cleanup_phase = _resolve_reconcile_display_phase(
+        plan,
+        state,
+        result=result,
+        policy=policy,
+        preserve_triaged_execution=preserve_triaged_execution,
+    )
+    result.phase_cleanup_pruned = prune_synthetic_for_phase(
+        plan, pre_cleanup_phase
+    )
     result.lifecycle_phase = _resolve_reconcile_display_phase(
         plan,
         state,
@@ -560,10 +596,6 @@ def reconcile_plan(
             "sync_lifecycle_phase",
             {"phase": result.lifecycle_phase},
         )
-
-    result.phase_cleanup_pruned = prune_synthetic_for_phase(
-        plan, result.lifecycle_phase
-    )
     if result.phase_cleanup_pruned:
         _log_gate_changes(
             plan,

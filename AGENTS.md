@@ -30,6 +30,12 @@ proposing any new abstraction):
 
 - **Agent-first.** The primary user is an AI agent, not a human; when the two
   trade off, the agent wins.
+- **SKILL.md is the only integration paradigm.** Amussis integrates with agent
+  harnesses exclusively through the harness-agnostic skill document plus its
+  CLI surface (`next`, queue, exit codes, machine-readable output). There is
+  no harness-specific control channel and there must never be one: steering
+  belongs in the product's own surfaces, not in control-API calls or injected
+  messages targeting any particular harness.
 - **No compatibility promise.** Data-compat shims are allowed at input
   boundaries only; functionality shims are disallowed except temporary
   passthrough-only facades with an owner + removal date. When behavior
@@ -79,6 +85,7 @@ mechanism before claiming it is enforced:
 | import-linter (`.github/importlinter.ini`, 3 contracts) | `make arch` | runtime never imports `amussis.tests`; `engine` ↛ `app`; `intelligence` ↛ `app` |
 | arch boundary ratchets (`tools/arch/test_arch_boundaries.py`) | `make tests` | layer model, ≤27 upward edges, cycle/root-edge budgets, L6 entry pinning, anti-deletion of the ratchets themselves |
 | facade ratchet (`tools/arch/facade_lint.py` + `facade_baseline.json`) | `make tests` | private `_`-packages reachable only through facades; baseline may only shrink |
+| state-umbrella ratchet (`tools/arch/state_umbrella_lint.py` + `state_umbrella_baseline.json`) | `make tests` | root `state*` shim export surfaces and frozen-umbrella importers pinned exactly; additions fail, removals re-pin in the same change |
 | zero-tolerance AST tests | `make tests` | `engine/detectors/` never imports `amussis.languages`; `engine/planning/` never imports `engine._plan` |
 
 **Trap:** `make arch` is the weakest gate. Green `arch` + green `typecheck`
@@ -354,10 +361,24 @@ Depth routing — read these before non-trivial work in their area:
   env-var removal, and a `sys.addaudithook` **write guard** armed before
   collection: any write resolving into the real `.amussis/` raises
   `StateWriteViolation` — deliberately a `BaseException` so production
-  `except Exception` can't swallow it. Use the fixtures (`set_project_root`,
-  `tmp_path`); never point a test at the checkout. Tests that legitimately
-  read the real tree (arch ratchets, `test_bundled_sync`) are pinned
-  exceptions — `get_project_root()` is deliberately not re-rooted.
+  `except Exception` can't swallow it. A second audit-hook channel intercepts
+  **subprocess spawns**: a Python-interpreter child whose cwd/env would let it
+  escape the per-test sandbox fails the test (non-Python children — git, cargo,
+  shells — cannot resolve `.amussis` state by themselves and are deliberately
+  out of scope). Children inherit the sandbox marker from
+  `child_sandbox_env()` automatically; a test that builds an explicit child
+  `env` must thread it through.
+  Use the fixtures (`set_project_root`, `tmp_path`); never point a test at the
+  checkout. Tests that legitimately read the real tree (arch ratchets,
+  `test_bundled_sync`) are pinned exceptions — `get_project_root()` is
+  deliberately not re-rooted.
+- **Test integrity is machine-checked** (`test_test_integrity.py`): no
+  zero-assertion tests (a does-not-raise contract test must still assert the
+  contract shape, e.g. `assert fn(...) is None`, or use `pytest.raises`), no
+  assertions hidden inside `pytest.raises` bodies or unmarked helper functions,
+  no aliased pytest skip spellings that dodge the skip manifest. Test and
+  helper names are descriptive prose — never cite audit rounds, development
+  phases, or external process names in any committed artifact.
 - **Layout mirrors source**: regression tests go next to existing tests for
   the area. Every **full-depth** plugin must ship a `tests/` package with
   `__init__.py` + at least one `test_*.py`; every colocated language test

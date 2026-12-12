@@ -144,11 +144,23 @@ _CLI_REFERENCE_TEMPLATE = """\
 ```
 {cli_command} plan triage --stage strategize --report "<json briefing>"
 {cli_command} plan triage --stage observe --report "<analysis>"
-{cli_command} plan triage --stage reflect --report "<strategy>" --attestation "<80+ chars>"
-{cli_command} plan triage --stage organize --report "<summary>" --attestation "<80+ chars>"
-{cli_command} plan triage --stage enrich --report "<enrichment summary>" --attestation "<80+ chars>"
-{cli_command} plan triage --stage sense-check --report "<verification summary>" --attestation "<80+ chars>"
+{cli_command} plan triage --stage reflect --report "<strategy>"
+{cli_command} plan triage --stage organize --report "<summary>"
+{cli_command} plan triage --stage enrich --report "<enrichment summary>"
+{cli_command} plan triage --stage sense-check --report "<verification summary>"
 ```
+
+### Stage confirmation (separate step — `--stage --attestation` does NOT confirm this stage)
+```
+{cli_command} plan triage --confirm observe --attestation "<80+ chars naming a dimension>"
+{cli_command} plan triage --confirm reflect --attestation "<80+ chars naming a dimension or cluster>"
+{cli_command} plan triage --confirm organize --attestation "<80+ chars naming a cluster>"
+{cli_command} plan triage --confirm enrich --attestation "<80+ chars naming a cluster>"
+{cli_command} plan triage --confirm sense-check --attestation "<80+ chars naming a cluster or describing the verification>"
+```
+`--attestation` on a `--stage` record validates the recorded report and may
+auto-confirm the *preceding* stage; it never confirms the stage being
+recorded. Strategize auto-confirms on record and needs no `--confirm`.
 
 ### Cluster management
 ```

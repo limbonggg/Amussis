@@ -30,10 +30,16 @@ class TestReviewImports:
             "missing = [n for n in r.__all__ if n not in set(dir(r))]\n"
             "assert not missing, f'Exports hidden from dir(): {missing}'\n"
         )
+        import os as _os
         import subprocess
 
+        from amussis.tests._hermetic_state import child_sandbox_env
+
         result = subprocess.run(
-            [sys.executable, "-c", probe], capture_output=True, text=True
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            env={**_os.environ, **child_sandbox_env()},
         )
         assert result.returncode == 0, result.stderr
 

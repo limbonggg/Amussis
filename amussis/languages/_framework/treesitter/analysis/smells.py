@@ -231,7 +231,53 @@ def _terminator_type(node) -> str | None:
     return None
 
 
+def detect_smells_single_pass(
+    file_list: list[str],
+    spec: TreeSitterLangSpec,
+) -> tuple[list[dict], list[dict], int]:
+    """Run both smell detectors in one tree walk per file.
+
+    Returns ``(catch_entries, unreachable_entries, checked)`` with the
+    same shapes, ordering and population contract as calling
+    :func:`detect_empty_catches` and :func:`detect_unreachable_code`
+    separately: each detector's entries stay in file order and document
+    order, and ``checked`` counts files the parse cache could read.
+    The two old walks traversed identical trees with identical stack
+    discipline; merging them halves the traversal cost on large scans.
+    """
+    parser, language = _require_parser(spec.grammar, _get_parser)
+
+    catch_entries: list[dict] = []
+    unreachable_entries: list[dict] = []
+    checked = 0
+    for filepath in file_list:
+        cached = get_or_parse_tree(filepath, parser, spec.grammar)
+        if cached is None:
+            continue
+        _source, tree = cached
+        checked += 1
+
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type in _CATCH_NODE_TYPES:
+                if _is_empty_handler(node):
+                    catch_entries.append({
+                        "file": filepath,
+                        "line": node.start_point[0] + 1,
+                        "type": node.type,
+                    })
+            if node.type in _SEQUENCE_NODE_TYPES:
+                _check_sequence_for_unreachable(node, filepath, unreachable_entries)
+
+            for i in range(node.child_count - 1, -1, -1):
+                stack.append(node.children[i])
+
+    return catch_entries, unreachable_entries, checked
+
+
 __all__ = [
     "detect_empty_catches",
+    "detect_smells_single_pass",
     "detect_unreachable_code",
 ]

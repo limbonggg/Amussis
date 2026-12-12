@@ -113,8 +113,9 @@ def test_queue_progress_render_helpers() -> None:
 
 def test_cluster_action_commands_are_parseable_semantic_fields() -> None:
     commands = support_mod.cluster_action_commands("manual/refactor-a")
-    assert sorted(commands) == ["drill_in", "resolve_all", "skip"]
+    assert sorted(commands) == ["drill_in", "focus", "resolve_all", "skip"]
     assert commands["drill_in"] == "amussis next --cluster manual/refactor-a --count 10"
+    assert commands["focus"] == "amussis plan focus manual/refactor-a"
     assert commands["skip"] == "amussis plan skip manual/refactor-a"
     assert (
         commands["resolve_all"]

@@ -27,7 +27,7 @@ from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.base import config as config_mod
-from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.work_queue import ATTEST_EXAMPLE
@@ -124,6 +124,8 @@ def cmd_suppress(args: argparse.Namespace) -> None:
     try:
         with translate_operator_config_error():
             config_mod.mutate_operator_config(_apply_ignore)
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

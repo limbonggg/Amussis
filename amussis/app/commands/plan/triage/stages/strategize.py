@@ -40,6 +40,40 @@ def _focus_dimension_names(briefing: dict, *, limit: int = 0) -> list[str]:
     return names[:limit] if limit else names
 
 
+def _known_dimension_names(dimension_scores: dict) -> set[str]:
+    """Dimension spellings the engine actually knows for this project.
+
+    State carries both keyspaces side by side: machine keys
+    (``naming_quality``) and display names (``Code quality``). A focus
+    dimension is valid iff it names a key present in the scored
+    dimensions. The mechanical ``DIMENSIONS`` registry is NOT unioned
+    in: pre-assessment, ``dimension_scores`` is empty and every
+    subjective focus name (the common case) would be refused against a
+    5-name mechanical list — exactly the false refusal F10 must avoid.
+    """
+    return {str(key).strip() for key in (dimension_scores or {}) if str(key).strip()}
+
+
+def _validate_focus_dimensions(briefing: dict, dimension_scores: dict) -> None:
+    """Refuse invented focus-dimension names (F10), listing valid keys.
+
+    Vacuous-accept when no dimensions are scored yet (empty registry)
+    — mirrors the observe/confirm vacuity the lens verified as
+    defensible; the sin was silent acceptance when knowledge existed.
+    """
+    known = _known_dimension_names(dimension_scores)
+    if not known:
+        return
+    unknown = [name for name in _focus_dimension_names(briefing) if name not in known]
+    if unknown:
+        valid = ", ".join(sorted(known)[:20])
+        raise refuse_usage(
+            "Strategize focus_dimensions name(s) not in the dimension registry: "
+            + ", ".join(unknown)
+            + f". Valid dimensions: {valid}."
+        )
+
+
 _REQUIRED_STRING_FIELDS = (
     "score_trend",
     "debt_trend",
@@ -367,7 +401,17 @@ def cmd_stage_strategize(
     progression_events = load_progression()
     strategist_input = collect_strategist_input(state, plan, progression_events=progression_events)
     briefing = _parse_briefing(report)
+    # F10: refuse invented focus-dimension names before they propagate
+    # into every downstream prompt; valid keys are listed in the refusal.
+    _validate_focus_dimensions(
+        briefing,
+        coerce_mapping(getattr(strategist_input, "current_dimension_scores", None))
+        or coerce_mapping(state.get("dimension_scores")),
+    )
 
+    # F10: a replaced trend must be visible in the permanent summary, not
+    # only a yellow warning line an agent parser skips.
+    replaced_trends: list[str] = []
     computed_score_trend = strategist_input.score_trajectory.trend
     briefing_score_trend = briefing.get("score_trend", "stable")
     if briefing_score_trend != computed_score_trend:
@@ -376,6 +420,10 @@ def cmd_stage_strategize(
             f"computed trend '{computed_score_trend}'. Overriding with computed value.",
             "yellow",
         ))
+        replaced_trends.append(
+            f"score_trend '{briefing_score_trend}' replaced with computed "
+            f"'{computed_score_trend}'"
+        )
         briefing["score_trend"] = computed_score_trend
 
     computed_debt_trend = strategist_input.debt_trajectory.trend
@@ -386,6 +434,10 @@ def cmd_stage_strategize(
             f"computed trend '{computed_debt_trend}'. Overriding with computed value.",
             "yellow",
         ))
+        replaced_trends.append(
+            f"debt_trend '{briefing_debt_trend}' replaced with computed "
+            f"'{computed_debt_trend}'"
+        )
         briefing["debt_trend"] = computed_debt_trend
 
     strategic_issues = _parse_strategic_issues(briefing)
@@ -405,6 +457,8 @@ def cmd_stage_strategize(
         briefing=briefing,
     )
     print(colorize("  Strategize stage recorded and auto-confirmed.", "green"))
+    for replaced in replaced_trends:
+        print(colorize(f"  Trend override: your value was replaced — {replaced}.", "yellow"))
     print(colorize(f"  Score trend: {briefing.get('score_trend', 'stable')}", "dim"))
     print(colorize(f"  Debt trend: {briefing.get('debt_trend', 'stable')}", "dim"))
     focus_names = _focus_dimension_names(briefing, limit=5)

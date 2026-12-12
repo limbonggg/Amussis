@@ -81,13 +81,19 @@ class TestObjectiveOnlyTruthfulness:
         assert "the subjective pool is empty" in out
 
     def test_blended_state_prints_the_real_split(self, capsys) -> None:
-        """Once a subjective dimension is assessed, the guide prints 25/75."""
+        """Once a subjective dimension is assessed, the guide prints its share.
+
+        The fixture's subjective row carries no persisted configured weight,
+        so it resolves to the 1.0 default: 1/123 of the 75% budget, i.e.
+        99% mechanical + 1% subjective under D-C — blended, not 25/75 and
+        not objective-only.
+        """
         state = _blended_state()
 
         summary_mod._print_score_guide(state)
 
         out = capsys.readouterr().out
-        assert "25% mechanical + 75% subjective" in out
+        assert "99% mechanical + 1% subjective" in out
         assert "the subjective pool is empty" not in out
 
 

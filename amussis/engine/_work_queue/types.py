@@ -52,12 +52,14 @@ class QueueItemCommon(QueueItemBase, total=False):
     last_seen: str
     resolved_at: str | None
     reopen_count: int
+    last_reopened_at: str | None
     suppressed: bool
     lang: str
     tier: int
 
     is_review: bool
     is_subjective: bool
+    initial_review: bool
     review_weight: float | None
     subjective_score: float | None
     estimated_impact: float
@@ -156,6 +158,16 @@ class SubjectiveDimensionItem(QueueItemCommon, total=False):
     stale: bool
 
 
+class ItemTemporal(TypedDict, total=False):
+    """Derived temporal provenance for one queue item (see ``temporal.py``)."""
+
+    provenance: str
+    first_seen: str | None
+    last_seen: str | None
+    last_reopened_at: str | None
+    reopen_count: int
+
+
 class SerializedClusterMember(TypedDict, total=False):
     """Serialized cluster member payload used by next/backlog JSON output."""
 
@@ -167,6 +179,7 @@ class SerializedClusterMember(TypedDict, total=False):
     summary: str | None
     status: str | None
     primary_command: str | None
+    temporal: ItemTemporal
 
 
 class SerializedQueueItem(TypedDict, total=False):
@@ -194,6 +207,7 @@ class SerializedQueueItem(TypedDict, total=False):
     action_type: str
     member_count: int
     members: list["SerializedClusterMember"]
+    temporal: ItemTemporal
     cluster_name: str
     cluster_auto: bool
     members_truncated: bool
@@ -220,6 +234,7 @@ WorkQueueGroups: TypeAlias = dict[str, list[WorkQueueItem]]
 
 __all__ = [
     "ClusterQueueItem",
+    "ItemTemporal",
     "PlanClusterRef",
     "QueueItemBase",
     "QueueItemCommon",

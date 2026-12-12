@@ -9,7 +9,6 @@ import argparse
 import json
 import logging
 import re
-import shutil
 import subprocess  # nosec B404
 import sys
 from collections import defaultdict
@@ -17,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
@@ -44,8 +44,14 @@ _should_use_deno_fallback = should_use_deno_fallback
 
 
 def _tsc_prefix(project_root: Path) -> list[str]:
-    """Resolve the compiler invocation: `npx tsc`, a local binary, or `tsc`."""
-    npx_path = shutil.which("npx")
+    """Resolve the compiler invocation: `npx tsc`, a local binary, or `tsc`.
+
+    Bare ``npx``/``tsc`` resolve outside *project_root* (SEC-S3). The
+    ``node_modules/.bin/tsc`` arm is repo-local code the project itself
+    installed — intentional trusted-code execution, like Cargo build
+    scripts (see ``reference/trust.md``); the bare-PATH arms never are.
+    """
+    npx_path = resolve_tool_path("npx", project_root)
     if npx_path:
         return [npx_path, "tsc"]
     local_tsc = next(
@@ -58,7 +64,7 @@ def _tsc_prefix(project_root: Path) -> list[str]:
     )
     if local_tsc is not None:
         return [str(local_tsc)]
-    tsc_path = shutil.which("tsc")
+    tsc_path = resolve_tool_path("tsc", project_root)
     if tsc_path:
         return [tsc_path]
     raise OSError("TypeScript compiler not found (npx/tsc)")

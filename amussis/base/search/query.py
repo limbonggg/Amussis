@@ -266,15 +266,28 @@ def write_query(data: Mapping[str, Any], *, query_file: Path) -> OutputResult:
     )
     if not result.ok:
         payload["query_write_error"] = result.message or ""
-        print(f"  ⚠ Could not write query.json: {result.message}", file=sys.stderr)
+        _stderr_best_effort(f"  ⚠ Could not write query.json: {result.message}")
         return result
-    print("  → query.json updated", file=sys.stderr)
+    _stderr_best_effort("  → query.json updated")
     if truncation_notes:
-        print(
-            "  ⚠ query.json payload exceeded budget; wrote truncated artifact.",
-            file=sys.stderr,
+        _stderr_best_effort(
+            "  ⚠ query.json payload exceeded budget; wrote truncated artifact."
         )
     return result
+
+
+def _stderr_best_effort(message: str) -> None:
+    """Write one diagnostic line; a dead stderr must never fail the caller.
+
+    This runs inside best-effort query writes whose whole contract is
+    "failure here does not move the command's exit code" -- an unguarded
+    ``print(file=sys.stderr)`` on a full disk raised ENOSPC straight
+    through that contract (final-gate C12 hole on ``plan resolve --json``).
+    """
+    try:
+        print(message, file=sys.stderr)
+    except (BrokenPipeError, OSError):
+        logger.debug("query diagnostic dropped (dead stderr): %s", message)
 
 
 __all__ = ["write_query"]

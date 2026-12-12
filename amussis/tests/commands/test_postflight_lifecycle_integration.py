@@ -91,11 +91,11 @@ def test_postflight_progresses_review_then_workflow() -> None:
     assert current_lifecycle_phase(plan) == "plan"
     assert initial_snapshot.phase == LIFECYCLE_PHASE_REVIEW_INITIAL
     assert [item["id"] for item in initial_snapshot.execution_items] == [
-        "subjective::naming_quality"
+        "subjective_review::.::naming_quality"
     ]
 
     _mark_review_complete(state)
-    purge_ids(plan, ["subjective::naming_quality"])
+    purge_ids(plan, ["subjective_review::.::naming_quality"])
     mark_postflight_scan_completed(plan, scan_count=1)
     reconcile_plan(plan, state, target_strict=95.0)
     workflow_snapshot = build_queue_snapshot(state, plan=plan)
@@ -125,7 +125,7 @@ def test_first_scan_exposes_initial_review_after_freezing_scores(
     plan_path = set_project_root / ".amussis" / "plan.json"
     plan = empty_plan()
     if frozen_baseline:
-        plan["queue_order"] = ["subjective::naming_quality"]
+        plan["queue_order"] = ["subjective_review::.::naming_quality"]
         plan["plan_start_scores"] = {"strict": 20.0}
         plan["refresh_state"] = {"lifecycle_phase": "plan"}
         assert build_queue_snapshot(state, plan=plan).phase == LIFECYCLE_PHASE_REVIEW_INITIAL
@@ -145,7 +145,7 @@ def test_first_scan_exposes_initial_review_after_freezing_scores(
         assert plan["plan_start_scores"]["strict"] == 20.0
     assert snapshot.phase == LIFECYCLE_PHASE_REVIEW_INITIAL
     assert [item["id"] for item in snapshot.execution_items] == [
-        "subjective::naming_quality"
+        "subjective_review::.::naming_quality"
     ]
 
     result = reconcile_plan(plan, state, target_strict=95.0)

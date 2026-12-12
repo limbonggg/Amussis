@@ -8,7 +8,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Changed
+
+- The legacy `amussis.state` umbrella no longer re-exports 56 names that no
+  module imports through it; every remaining name stays reachable through its
+  canonical door (`state_io`, `state_ops`, `state_scoring`,
+  `state_score_snapshot`). The shim surface is now pinned exactly by an
+  architecture ratchet that fails on any new export or importer and on any
+  removal that is not re-pinned in the same change.
+
 ### Added
+
+- Temporal provenance is now visible where work is picked up: every
+  concrete queue item in `next`/backlog JSON carries a `temporal` block
+  (never-resolved vs reopened, first/last seen, last reopened moment,
+  reopen count), the terminal item card, compact drill-in lines, and
+  `plan queue` rows print the same label in words, and every reopen
+  door (scan merge, manual reopen, holistic import) stamps
+  `last_reopened_at` beside the existing reopen count. The narrative
+  and `status --json` carry `score_temporality`: the live estimate
+  already reflects fixes recorded since the last scan (resolves
+  recompute the aggregates immediately), so the block counts those
+  fixes and recommends a rescan to verify they stay fixed under
+  re-measurement — it never claims the number is frozen at scan time.
 
 - CI supply chain is pinned end to end: every GitHub Actions reference is a
   full-length commit SHA (version tag kept as a trailing comment),
@@ -19,6 +41,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   Test jobs publish counts to the job summary, artifact retention is bounded
   (JUnit 14 days, distributions 30), and a failed scheduled integration run
   opens a deduplicated issue.
+
 
 - Workflow observability: every command attempt — success, gate refusal,
   usage error (including argparse-level bad flags), failure, interrupt —
@@ -125,6 +148,34 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Subjective dimensions are no longer queue work: the synthetic
+  `subjective::<dimension>` queue rows are retired. Dimensions surface
+  as canonical `subjective_review::.::<dimension>` assessment requests
+  in state (complete by re-review import) and dimension health in
+  `status`/score output. `plan resolve`/`skip` on a retired id now
+  refuses with the re-review door instead of printing success for work
+  that never existed; saved plans drop retired rows at load. Scan
+  preflight still blocks plain rescans while review work is owed —
+  with one exception: a queue reduced to stale re-review requests
+  with a pending provisional expiry rescans so provisional scores can
+  expire through the normal door (unassessed initial reviews and
+  mixed queues still block; `--force-rescan` remains the attested
+  door for everything else). Initial reviews lead the queue ahead of
+  objective work on a fresh boundary, and a trusted import's
+  completion marker suppresses synthesized requests for that scan so
+  a finished review is not reopened by synthesis.
+- Clean-scan carryover now keys on the detectors the scan actually
+  declared and executed: a detector deselected between scans no longer
+  keeps confirming last scan's inventory, and a crashed detector phase
+  leaves its real issues open instead of resolving them. Both arms are
+  active in production scans (`declared_detectors` plumbing).
+- Focused-cluster guard relaxation (skill v38): with `amussis plan focus
+  <cluster>` set, members of the focused cluster may resolve in any order —
+  focus is an explicit operator scoping decision, so intra-cluster ordering
+  rituals (per-member `reorder … top`) are no longer required. Everything
+  outside the focused cluster remains fully guarded; `reorder` remains the
+  tool for reprioritizing the plan itself. SKILL.md now teaches focus vs
+  reorder by intent.
 - Agent-instruction visibility: outside a recognised agent harness `scan`
   prints a one-line stderr reminder to set `AMUSSIS_AGENT=1` instead of
   staying silent, and the README quickstart/prompt now prefix the first
@@ -189,6 +240,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Removed
 
+- Synthetic `subjective::<dimension>` queue rows and the subjective
+  deferral pacing built on them (`subjective_defer_meta`, the
+  `auto/initial-review` / `auto/stale-review` mirror clusters):
+  dimensions are assessment requests in state, completed by
+  re-review import, never queue rows.
 - The external LLM-runner adapter layer: `amussis review --run-batches` (and
   its `--runner`, `--parallel`, `--only-batches`, `--import-run`, batch
   timeout/retry/heartbeat flags), the external review session flow
@@ -204,9 +260,227 @@ subjective quality, then works through a persistent, prioritized fix queue.
   had zero production importers after the LLM-runner removal, is
   deleted along with its four test files; `review --prepare` and the
   import door are the sole batch paths.
+- **BREAKING — agent-steering integration removed.** Amussis no longer
+  steers the running agent: the Hermes loopback control-API transport
+  (`amussis dev test-hermes`, model switching, autoreply, task handoff), the
+  lifecycle transition messages (printed guidance blocks re-injected as user
+  messages), and the `amussis directives` command are deleted. The
+  integration paradigm is `docs/SKILL.md` alone, agent-agnostic. The
+  config keys `hermes_enabled`, `hermes_models` and `transition_messages`
+  are removed from the schema and from operator scope; a project or
+  operator config still carrying them loads with the keys silently dropped
+  and one stderr note naming them — delete the keys from your config files
+  (they do nothing now). Product-authored guidance boxes printed by
+  `next`, triage confirmations and `resolve` (`print_user_message`) are
+  unaffected.
 
 ### Fixed
+- Quarantined review findings now count against the score in every mode (they were silently score-free, letting reviewer omission launder open debt out of the strict score).
 
+- Rust scans reuse one stripped/masked text view per file across all
+  detectors in a scan (scan-scoped cache keyed by path + mtime/size,
+  plus an identity cache for in-memory bodies): the 5,001-file bench
+  aggregate on the 5,001-file bench corpus measured ~15s.
+- Queue surfaces agree again after the dimension retirement: the
+  breakdown counts canonical requests as subjective work, scan
+  summaries name the served initial review first, and initial reviews
+  rank ahead of plan-positioned objectives on a fresh boundary.
+
+- Score-channel correctness (S1–S9 audit findings + coverage-scaled pool): verified-only debt now gets
+  a synthesized denominator (an unverified `fixed`/`false_positive` with no
+  published potential previously scored verified 100.0 with no integrity
+  warning); the verified ≤ strict ≤ lenient aggregate ordering now holds even
+  for present-but-corrupt dimension fields (aggregate clamp; recorded values
+  untouched); `compute_score_bundle` aggregates exclude placeholder weights
+  and read the documented 100.0 on an empty inventory instead of 0.0, and
+  materialization no longer mutates the caller's bundle; by-language averages
+  share one common subset so display cannot manufacture verified > strict;
+  `compute_score_impact` refuses the verified channel until verified
+  detector payloads exist. The subjective pool fraction is now scaled by
+  assessed coverage (`0.75 * assessed_weight / 123`, remainder to mechanical;
+  all-20-assessed keeps 0.75 exactly), so a single low-weight review nudges
+  rather than claims the budget — this changes headline scores for partially
+  reviewed projects (e.g. one naming-quality review at 80 now reads 99.8 with
+  a clean mechanical 100, not 85.0). `docs/scoring.md` documents the
+  coverage scaling, the `test_coverage` confidence exemption, partial-scan
+  monotone-max denominators, and partial-pool renormalization.
+- Scan-merge precedence (operator disposition > tree evidence > absence
+  inference) held end to end: attested `fixed` reattribution of a verified
+  `auto_resolved` record now preserves its verification instead of
+  downgrading it to unverified; clean-zero carryover no longer confirms
+  globally deregistered detectors and can be bounded by the scan's declared
+  phase set; the `--force-resolve` help text now states its confirmed-only
+  semantics; exclusion stamps clear contradictory suppression state and the
+  second exclusion guard carries the import-only exemption; merge and
+  scoring agree that `file == "."` is in-scope, and lang-less records are
+  skipped by lang-scoped scans rather than processed by every language;
+  wontfix corroboration no longer clobbers the operator's note; legacy
+  backfill no longer manufactures verified kinds from free-text notes
+  without evidence; semantic corrections treat `None`/`""` scan scopes as
+  full scans. Lang-less legacy records are now skipped (counted as
+  other-language) by lang-scoped scans instead of being
+  disappearance-processed under whichever language ran first.
+- Agent-workflow ergonomics (skill v35): the queue-order violation remedy
+  and `next` cluster cards now name `amussis plan focus <cluster>` (the
+  view-scoping command); the
+  two contradictory `--force-resolve` bypass spellings are unified to
+  `--force-resolve --note "<50+ chars>" --confirm` at both gates; the
+  triage stage-prompt CLI reference shows the `--stage` + `--confirm`
+  two-step form (a `--stage --attestation` record never confirmed its own
+  stage) and the handler honors an output-only mode for orchestrator-run
+  subagents; `next` narrative now resolves the configured strict target
+  (operator config was ignored, falling back to 85); scan prints
+  `INSTRUCTIONS FOR AGENTS` matching SKILL.md plus a minimal stdout
+  pointer outside agent harnesses; `plan commit-log record` with nothing
+  to record now exits 3 with a remedy (checked before HEAD detection)
+  instead of silent success; strategize refuses invented focus-dimension
+  names and reports replaced trends in its summary; `--show-requirements`
+  no longer claims a coverage-ledger heading check that does not exist
+  and states zero-issue vacuity; `dev workflow` reclassifies `focus` as
+  productive and carries the top blocker message per stage. SKILL.md
+  documents `AMUSSIS_ROOT`, the `--force-rescan` hatch, and the unified
+  bypass; `reference/cli.md` gains the `dev workflow --format json` row.
+  Note: the `--stage-prompt-output-only` parser flag and the funnel-side
+  blocker-message capture are cross-owner follow-ups.
+
+- Scan trust hardening (SEC-S2/S3/S4): scanning a Rust workspace now
+  prints a preflight warning listing `build.rs` scripts, proc-macro
+  crates and `.cargo/config.toml` — `cargo clippy`/`check`/`doc` execute
+  that code exactly like `cargo check` (documented in the trust model and
+  README; consent gate deferred to owner decision). Every bare tool
+  lookup (`cargo`, `git`, `gh`, `npx`, `jscpd`, `tsc`,
+  `clang-tidy`, `cppcheck`, generic shell tools) resolves through
+  `resolve_tool_path` outside the scanned tree on all platforms — a
+  repo-planted binary at the scan root can no longer win via Windows
+  cwd-first lookup, including the shell-metachar arm whose leading tool
+  is rewritten before the shell runs; unresolvable bare names fail closed
+  as `tool_not_found` without executing. The `npx jscpd` fallback is
+  pinned to `jscpd@5.4.3`. The progression log door refuses symlinked
+  directory/file/lock, opens with `O_NOFOLLOW`, and fsyncs each append.
+- Scan performance (duplicates): the near-duplicate pass now bucket-prefilters
+  candidates by token-prefix overlap instead of enumerating every pair in the
+  1.5x LOC band, so cold scans on function-dense workspaces no longer scale
+  quadratically (measured cold dupes on a 5,000-function adversarial shape:
+  ~104 s → ~0.2 s, identical clusters). Cache-cap truncation of near pairs is
+  now surfaced as reduced `dupes` coverage instead of silently diverging
+  between cold and warm scans.
+- Scan performance (cargo): the cargo clippy/check/rustdoc phases now launch
+  as one serialized background task at scan start (cargo's target-dir lock
+  serializes concurrent builds anyway) and are consumed at their phase slots,
+  hiding warm-rescan trio latency behind the Python phases. Each cargo
+  subprocess still runs exactly once per scan.
+
+- Test-hermeticity and meta-gate hardening: subprocess children spawned
+  in-tree by the suite are now refused at spawn time unless explicitly
+  marked with the sandbox env (tmp-rooted and marked children unaffected);
+  hardlink creation checks the source end like rename; the sandbox pointer
+  follows the submitting context (ContextVar) instead of a module global,
+  so worker threads read their own test's sandbox; a missing test helper in
+  an installed wheel now fails loudly instead of degrading silently; the
+  integrity meta-gate scans helper functions for vacuous assertions
+  (live violation fixed), resolves aliased pytest skip spellings, refuses
+  zero-assertion tests (56 converted to behavioural asserts), and reverse-
+  checks module skip entries (one blanket entry split into per-nodeids);
+  the skip-manifest command probe allowlist is now full command strings
+  (`cargo clippy --version` only) with a contradictory-condition guard and
+  recorded sibling-param excuses; the mypy ratchet skips redundant
+  per-package re-runs for allowlisted zero-budget packages and censuses
+  top-level packages; the facade lint now judges string-literal
+  ``importlib``/``__import__`` targets; registry reset fixtures restore
+  state in ``finally``. ``os.ftruncate`` on an integer descriptor is
+  resolved through ``/proc/self/fd`` as a cheap partial close (documented
+  residual: ``os.write``/``mmap``/C-level channels on pre-opened
+  descriptors remain outside the audit hook).
+- Rust diagnostic identity and namespaces (wave 7): clippy, cargo-check and
+  rustdoc diagnostics now partition by code namespace (one compiler error
+  mints one item in one detector instead of up to three across two score
+  dimensions), every tool diagnostic carries a stable per-diagnostic entry id
+  (`{code}@{line}:{column}`) so same-line diagnostics no longer collapse onto
+  one work item, scored Clippy runs the project's own lint config (forced
+  pedantic/cargo/restriction groups moved to the zero-weight tier-4
+  `clippy_pedantic` backlog detector, D-B), `cargo_error` tier aligned to the
+  catalog (2), restriction lints exempt in every non-production zone,
+  `--all-features`-only failures classified at lower tier, and scans with no
+  enclosing `Cargo.toml` report reduced coverage instead of a false clean zero.
+- Rust coverage honesty: owner-promotion no longer credits every plain `mod`
+  sibling a crate root declares because one sibling was tested (`#[path]`
+  siblings keep the motivating bin promotion); `#[tokio::test]` /
+  `#[async_std::test]` / `#[rstest]` / `#[test_case(...)]` now count as test
+  functions; inline-test and entrypoint checks run on comment/string-masked
+  text so commented-out tests, trait `fn main` declarations, and string
+  mentions cannot credit a file; coverage `use` resolution no longer falls
+  back to the crate root for unknown own-crate paths; an explicit `#[path]`
+  that misses the production set no longer credits a conventional sibling.
+- Rust extractor/policy parsing: lifetime apostrophes (`&'static str`) no
+  longer swallow braces into the next function (shared lifetime-aware char
+  helper); parameter splitting is depth-aware (tuple/fn-pointer types);
+  block readers match on masked text so `pub fn` inside strings/comments
+  cannot mint detector blocks; multi-line attributes are collected with a
+  delimiter-aware walker; `#[repr(C, packed)]` / `#[repr( C )]` are
+  recognized as FFI surfaces.
+- Rust policy detectors: `rust_future_proofing` is gated to publishable
+  AND versioned packages (was flagging 100+ findings/workspace on
+  unversioned/private crates); entries carry a tier-4 label only —
+  scoring policy still derives from the catalog, so no zero-weight
+  claim is made; `rust_error_boundary`
+  panic-path covers plain `.unwrap()`/`.expect()` as its summary claimed
+  (infallible `write!().unwrap()` stays silent); `rust_thread_safety`
+  credits member-crate `crates/x/tests/` corpora; `rust_feature_hygiene`
+  ignores feature refs inside strings/raw strings and credits workspace
+  optional deps, dev-dependencies, and target-specific optional deps.
+- Rust performance: detectors route through a scan-scoped (raw, stripped,
+  masked) text cache with stat-fingerprint revalidation; the dependency
+  graph strips/masks once per file and hoists per-file context + alias
+  index out of per-spec resolution.
+- Queue completion authority (Q1–Q18): scan/import reconciliation can no
+  longer silently complete or resurrect queue-tracked work. Log-replay
+  normalization now suppresses superseded/skipped ids, autofix resolves
+  through the living-plan path, manual cluster add and reorder refuse
+  skipped/protected ids instead of corrupting save validation, durable
+  skips are never downgraded or superseded implicitly, deferred members
+  block step auto-completion, review-import prunes write superseded
+  records, user-modified clusters survive detector sync, phase cleanup
+  prunes promoted ids and focus, the frozen triage scope fails closed on
+  corruption and is write-once per run, and backlog dispositions no
+  longer reopen already-resolved ids or respawn a full mini-triage per
+  small batch.
+
+- CLI contract hardening (exit codes, streams, machine output): a closed
+  stdout pipe or full disk now exits `1` with one stderr line instead of a
+  traceback; a dead stderr never masks the taxonomy exit code (2/3 stayed
+  2/3 instead of collapsing to 1); `LockTimeoutError` keeps exit `3` at
+  every transaction/config write boundary instead of being rewrapped to
+  `1`; the machine `error.code` now derives from the final exit code
+  (`usage` no longer answers `failure`); `status --json` emits its error
+  document for flag/language refusals too; `review --prepare` with no
+  files at the path exits `2`; bare `amussis` exits `2` with help on
+  stderr (`--help` unchanged); colour gates on the stream each line is
+  written to. New machine surfaces: `plan resolve --json` (resolved ids,
+  gate, next command), `status --json` `strict_target` block, and
+  `dev workflow --format json` refusal documents; `--format json` on
+  non-coverage `review` modes is refused (exit `2`) instead of silently
+  ignored. See `reference/cli.md`.
+- Review-import integrity (skill v34): unreported holistic findings now
+  **quarantine** instead of being silently stamped fixed (new canonical
+  `quarantined` status; `--resolve-missing` or a full-sweep import meeting
+  the coverage gate confirms fixed; re-reporting reopens). Provisional
+  manual-override scores expire at the second scan after import, so
+  `--scan-after-import` no longer self-defeats, and provisional verdicts no
+  longer cover dimensions for auto-resolution. The legacy `scores` payload
+  spelling normalizes to canonical `assessments` with a recorded warning —
+  an unknown score-bearing spelling now refuses loudly instead of silently
+  importing issues only (field evidence: a full re-review cycle whose
+  scores never reached durable state while the import reported success).
+  Bare-string `evidence`/`related_files` normalize to one-element lists
+  with a recorded warning. Trusted/attested imports now require a
+  non-empty `dimension_judgment` per assessed dimension and the
+  above-85 `issues_preventing_higher_score` note (85.0 exactly exempt).
+  The blind packet is now an allowlist transform: retrospective history,
+  prior finding counts, defer metadata, dimension contexts, scan-evidence
+  and existing-issue sections no longer reach the blind reviewer.
+  `reset_on_scan: false` now protects existing keys from scan reset, and
+  import outcomes surface quarantined ids, per-dimension
+  prev_score/delta, and the stale-weighted share.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe
@@ -258,6 +532,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   in operator scope, and `config set` refuses all three with a pointer
   (edit the operator config for the Hermes keys).
 - Blind-review leak the full score-carrying packet is no longer
+- Blind-review leak: the full score-carrying packet is no longer
   written beside the blind packet in `review_packets/` (it has no on-disk
   reader — prepare republishes the in-memory packet as `query.json` — so
   it is not written at all), and the blind

@@ -66,8 +66,17 @@ def store_assessments(
     *,
     utc_now_fn=utc_now,
     dimension_judgment: dict[str, dict[str, Any]] | None = None,
-) -> None:
+) -> dict[str, dict[str, Any]]:
     """Store dimension assessments in state.
+
+    Returns the per-dimension delta map (RV-P2-3): for every dimension
+    that replaced a prior *measured* assessment, ``{prev_score, score,
+    delta, prev_assessed_at}``. The store persists ``prev_score`` /
+    ``delta`` / ``prev_assessed_at`` on the entry itself (before
+    overwrite) so the import outcome can diff without reconstructing
+    history from scan snapshots — imports between scans are invisible
+    to ``scan_history``. A placeholder prior carries no verdict, so its
+    ``prev_score`` reads ``None`` and no delta is fabricated.
 
     *assessments*: ``{dim_name: score}`` or ``{dim_name: {score, ...}}``.
     *source*: ``"per_file"`` or ``"holistic"``.
@@ -145,8 +154,23 @@ def store_assessments(
             entry["component_scores"] = cleaned_scores
         if cleaned_judgment:
             entry["judgment"] = cleaned_judgment
+        # RV-P2-3: carry the replaced verdict forward as prev_* before
+        # overwrite. Read from the pre-write store (``existing`` above);
+        # a placeholder/reset prior carries no verdict, so prev_score
+        # stays absent and no delta is fabricated. A same-score re-store
+        # writes no prev_* keys: nothing changed, and re-stamping a
+        # zero delta on every identical import is pure churn.
+        if isinstance(existing, dict) and existing.get("placeholder") is not True:
+            prior_score = coerce_assessment_score(existing)
+            if prior_score is not None and prior_score != score:
+                entry["prev_score"] = prior_score
+                entry["delta"] = round(score - prior_score, 1)
+                prior_at = existing.get("assessed_at")
+                if isinstance(prior_at, str) and prior_at:
+                    entry["prev_assessed_at"] = prior_at
         pending.append((dimension_key, entry))
 
+    deltas: dict[str, dict[str, Any]] = {}
     if pending:
         target = state.setdefault("subjective_assessments", {})
         if not isinstance(target, dict):
@@ -156,6 +180,72 @@ def store_assessments(
             )
         for dimension_key, entry in pending:
             target[dimension_key] = entry
+            if "prev_score" in entry:
+                deltas[dimension_key] = {
+                    "prev_score": entry["prev_score"],
+                    "score": entry["score"],
+                    "delta": entry.get("delta"),
+                    "prev_assessed_at": entry.get("prev_assessed_at"),
+                }
+    return deltas
+
+
+def stale_weighted_share(
+    assessments: object,
+    weights: object,
+    *,
+    lang_name: str | None = None,
+) -> float | None:
+    """Configured-weight share carried by stale (refresh-due) assessments.
+
+    RV-P1-5: a plain scan resets nothing, so assessments survive across
+    scans; the score output must say how much of the subjective pool is
+    stale instead of presenting cycle-1 verdicts as current. An
+    assessment is stale when it carries ``needs_review_refresh`` (set by
+    the stale-holistic marking) or ``stale_since``. The share is weighted
+    by configured dimension weight over *measured* (non-placeholder)
+    assessments only. ``None`` when nothing is measured — absence is not
+    a fabricated 0%.
+    """
+    if not isinstance(assessments, dict):
+        return None
+    weight_map: dict[str, float] = {}
+    if isinstance(weights, dict):
+        for key, value in weights.items():
+            if isinstance(key, str) and isinstance(value, (int, float)) and not isinstance(value, bool):
+                weight_map[key.strip()] = float(value)
+    if not weight_map:
+        from amussis.engine.contracts.review_dimensions.metadata import (
+            dimension_weight,
+            load_subjective_dimension_metadata_for_lang,
+        )
+
+        weight_map = {
+            dim: dimension_weight(dim, lang_name=lang_name)
+            for dim in load_subjective_dimension_metadata_for_lang(lang_name)
+        }
+    total = 0.0
+    stale = 0.0
+    for dim, payload in assessments.items():
+        if not isinstance(dim, str) or not isinstance(payload, dict):
+            continue
+        if payload.get("placeholder") is True:
+            continue
+        if payload.get("source") == "scan_reset_subjective":
+            continue
+        if payload.get("reset_by") == "scan_reset_subjective":
+            continue
+        if coerce_assessment_score(payload) is None:
+            continue
+        weight = weight_map.get(dim.strip(), 0.0)
+        if weight <= 0:
+            continue
+        total += weight
+        if payload.get("needs_review_refresh") is True or payload.get("stale_since"):
+            stale += weight
+    if total <= 0:
+        return None
+    return stale / total
 
 
 def store_context_updates(

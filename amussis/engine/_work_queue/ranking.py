@@ -87,6 +87,24 @@ def enrich_with_impact(
         headroom = 100.0 - score
         dim_impact[name.lower()] = {"per_point": per_point, "headroom": headroom}
 
+    # Register dimension-key aliases so canonical assessment requests
+    # (which carry detail["dimension"], not the display name) resolve.
+    from amussis.engine.scorecard.projection import all_subjective_entries
+
+    for projected in all_subjective_entries({"dimension_scores": dimension_scores}):
+        entry_name = str(projected.get("name", "")).strip().lower()
+        target = dim_impact.get(entry_name)
+        if target is None:
+            continue
+        raw_cli_keys = projected.get("cli_keys")
+        cli_keys: list[Any] = raw_cli_keys if isinstance(raw_cli_keys, list) else []
+        for alias in (
+            str(projected.get("dimension_key", "")).strip().lower(),
+            *[str(k).strip().lower() for k in cli_keys],
+        ):
+            if alias:
+                dim_impact.setdefault(alias, target)
+
     for item in items:
         impact = _compute_item_impact(item, dim_impact, get_dimension_for_detector)
         item["estimated_impact"] = impact
@@ -100,9 +118,16 @@ def _compute_item_impact(
     """Compute impact value for a single queue item."""
     kind = item.get("kind", "issue")
 
-    if kind == "subjective_dimension" or item.get("is_subjective"):
-        dim_name = detail_dict(item).get("dimension_name", "")
-        entry = dim_impact.get(dim_name.lower())
+    if kind == "subjective_dimension" or item.get("is_subjective") or is_subjective_issue(item):
+        detail = detail_dict(item)
+        dim_name = str(detail.get("dimension_name", "")).strip()
+        entry = dim_impact.get(dim_name.lower()) if dim_name else None
+        if entry is None:
+            # Canonical assessment requests carry the dimension key,
+            # not the display name; enrich_with_impact registers aliases.
+            dim_key = str(detail.get("dimension", "")).strip().lower()
+            if dim_key:
+                entry = dim_impact.get(dim_key)
         if entry:
             return entry["per_point"] * entry["headroom"]
         return 0.0
@@ -192,7 +217,9 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
     """Compute natural (non-plan-aware) ranking for queue items."""
     kind = item.get("kind", "issue")
 
-    if kind == "subjective_dimension" and item.get("initial_review"):
+    if (
+        kind == "subjective_dimension" or is_subjective_issue(item)
+    ) and item.get("initial_review"):
         return (_RANK_INITIAL_REVIEW, 0, subjective_score_value(item), item.get("id", ""))
 
     if kind == "workflow_stage":
@@ -216,7 +243,7 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
 
     impact = item.get("estimated_impact", 0.0)
 
-    if kind == "subjective_dimension" or item.get("is_subjective"):
+    if kind == "subjective_dimension" or item.get("is_subjective") or is_subjective_issue(item):
         return (
             _RANK_ISSUE,
             -impact,
@@ -247,6 +274,17 @@ def item_sort_key(item: WorkQueueItem) -> tuple[Any, ...]:
 
     When no plan fields are stamped, falls back to pure natural ranking.
     """
+    # Initial-review canonical requests lead the queue on a fresh
+    # boundary, ahead of plan-positioned objectives: they are owed
+    # before execution begins, and carry no queue_order position.
+    if is_subjective_issue(item) and item.get("initial_review"):
+        return (
+            _RANK_INITIAL_REVIEW,
+            0,
+            subjective_score_value(item),
+            item.get("id", ""),
+        )
+
     plan_pos = item.get("_plan_position")
 
     if plan_pos is not None:

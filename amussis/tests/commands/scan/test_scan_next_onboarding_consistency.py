@@ -24,7 +24,7 @@ from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.intelligence.narrative.served_queue import served_queue_head
 
 _DIM_KEYS = ("naming_quality", "logic_clarity", "type_safety")
-_EXPECTED_HEAD = "Initial review of 3 unscored subjective dimensions"
+_EXPECTED_HEAD = "Logic clarity — no assessment on record, run `amussis review --prepare`"
 
 _OBJECTIVE_ISSUES = [
     {
@@ -77,16 +77,7 @@ def _fresh_boundary_state_and_plan() -> tuple[dict, dict]:
         subjective_ids.append(f"subjective::{key}")
 
     plan: dict = {
-        "queue_order": [*subjective_ids, "obj-1", "obj-2"],
-        "clusters": {
-            "auto/initial-review": {
-                "name": "auto/initial-review",
-                "description": _EXPECTED_HEAD,
-                "issue_ids": subjective_ids,
-                "auto": True,
-                "cluster_key": "subjective::unscored",
-            },
-        },
+        "queue_order": ["obj-1", "obj-2"],
         "skipped": {},
         "active_cluster": None,
         "plan_start_scores": {"strict": 50.0},

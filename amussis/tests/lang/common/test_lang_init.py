@@ -379,7 +379,7 @@ def test_validate_lang_structure_valid(tmp_path):
     lang_dir.mkdir()
     _write_lang_layout(lang_dir)
 
-    lang_mod.validate_lang_structure(lang_dir, "dummy")
+    assert lang_mod.validate_lang_structure(lang_dir, "dummy") is None
 
 
 def test_get_lang_rejects_invalid_contract():

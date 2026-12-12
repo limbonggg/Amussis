@@ -1,9 +1,19 @@
 """Blind-review packet construction shared by app runners and intelligence.
 
-Pure transform only: deep-copy the packet, drop score-anchoring keys at
-every depth, redirect workflow steps that point at the score-carrying query
-artifact, and sanitize config hints. Lives beside the packet core so the
-coordinator hashes the exact bytes reviewers see without an app-layer import.
+Pure transform only. RV-P0-1/D-G: the blind packet is an **allowlist**
+transform — constructed from explicit safe sections — not a denylist.
+The old denylist dropped score keys at every depth but passed nested
+anchors verbatim: prior-reviewer ``dimension_contexts`` rationale text,
+``historical_review_issues`` + per-batch ``historical_issue_focus``,
+``review_context.existing_issues``, ``scan_evidence``-derived hotspot
+counts, per-batch finding counts, and defer metadata all reached the
+"blind" reviewer. A future score-bearing section now fails closed by
+default: unlisted sections do not ship. The recursive anchor strip
+remains as defence-in-depth inside the allowed sections. Retrospective
+history is excluded here entirely; it lives only in the non-blind
+full packet (``query.json``) — see :func:`split_retrospective_payload`.
+Lives beside the packet core so the coordinator hashes the exact bytes
+reviewers see without an app-layer import.
 """
 
 from __future__ import annotations
@@ -51,16 +61,128 @@ _BLIND_CONFIG_SCORE_HINT_KEYS = {
     "objective_score",
     "overall_score",
     "verified_strict_score",
-    # Operator-scope agent-steering keys (NW-3): the blind config projection
-    # must not carry them either. Defence in depth — ``redacted_review_config``
-    # already drops every operator key, but a packet built elsewhere could
-    # still embed one.
-    "hermes_enabled",
-    "hermes_models",
-    "transition_messages",
 }
 
 _BLIND_PACKET_REFERENCE = "this blind packet"
+
+# RV-P0-1/D-G allowlist: the only top-level sections a blind packet may
+# carry. Anything else — narrative, score_snapshot, dimension_contexts,
+# historical_review_issues, prepared_packet_contract, next_command,
+# blind_packet_* provenance, or any future section — is excluded by
+# construction. ``config`` is included only after sanitization.
+_BLIND_ALLOWED_ROOT_KEYS = frozenset(
+    {
+        "command",
+        "mode",
+        "language",
+        "dimensions",
+        "dimension_prompts",
+        "lang_guidance",
+        "holistic_context",
+        "review_context",
+        "system_prompt",
+        "total_files",
+        "workflow",
+        "invalid_dimensions",
+        "investigation_batches",
+        "config",
+    }
+)
+
+# Sections inside holistic_context that derive from scan evidence
+# (open-issue hotspots, signal density, systemic patterns). Excluded
+# from the blind copy; the file-derived sections (architecture,
+# coupling structure, conventions, ...) stay.
+_BLIND_HOLISTIC_DROP_KEYS = {"scan_evidence"}
+
+# Subsection keys ``_enrich_sections_from_evidence`` copies out of
+# ``scan_evidence`` into the file-derived holistic sections (abstractions,
+# errors, coupling, dependencies, conventions, structure). Dropping only
+# the ``scan_evidence`` root would leave these copies — open-issue
+# hotspots and counts — inside otherwise-allowed sections.
+_BLIND_EVIDENCE_DERIVED_KEYS = {
+    "complexity_hotspots",
+    "exception_hotspots",
+    "mutable_globals",
+    "boundary_violations",
+    "deferred_import_density",
+    "duplicate_clusters",
+    "naming_drift",
+    "flat_dir_issues",
+}
+
+
+def _drop_named_keys(node: Any, keys: set[str]) -> None:
+    """Delete *keys* from every dict under *node*, in place."""
+    if isinstance(node, dict):
+        for key in list(node):
+            if str(key) in keys:
+                del node[key]
+            else:
+                _drop_named_keys(node[key], keys)
+    elif isinstance(node, list):
+        for item in node:
+            _drop_named_keys(item, keys)
+
+# Sections inside review_context that name prior verdicts. The
+# file-derived convention sections stay.
+_BLIND_REVIEW_CONTEXT_DROP_KEYS = {"existing_issues"}
+
+# Per-batch keys that anchor: open-finding counts, deferral cycles,
+# retrospective focus slices, merged dimension-context rationale, and
+# the scored-packet persona prompt block (personas are prepare-time
+# attention shaping for the *scored* packet; the blind reviewer gets
+# the rubric, not a prior-cycle lens). Evidence lists and concern
+# signals (mechanical, current-tree) stay.
+_BLIND_BATCH_DROP_KEYS = {
+    "judgment_finding_counts",
+    "mechanical_finding_counts",
+    "subjective_defer_meta",
+    "historical_issue_focus",
+    "dimension_contexts",
+    "persona",
+    "concern_signal_count",
+    "concern_signals_dropped",
+}
+
+
+def _allowlisted_batch(batch: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in batch.items()
+        if key not in _BLIND_BATCH_DROP_KEYS
+    }
+
+
+def split_retrospective_payload(
+    packet: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split *packet* into (blind-safe, retrospective-only) payloads.
+
+    RV-P0-1/D-G: retrospective history never enters a blind packet. Returns
+    the packet minus ``historical_review_issues`` and per-batch
+    ``historical_issue_focus`` (the blind-safe half), and the extracted
+    retrospective payload under ``"retrospective"``. The second half stays
+    only in the non-blind full packet (``query.json``); the blind builder
+    discards it, and attested-external imports refuse when the reviewed
+    packet carried it (see importing/policy.py).
+    """
+    import copy as _copy
+
+    blind_safe = _copy.deepcopy(packet)
+    retrospective: dict[str, Any] = {}
+    history = blind_safe.pop("historical_review_issues", None)
+    if history is not None:
+        retrospective["historical_review_issues"] = history
+    batches = blind_safe.get("investigation_batches")
+    if isinstance(batches, list):
+        focus_items: list[Any] = []
+        for batch in batches:
+            if isinstance(batch, dict) and "historical_issue_focus" in batch:
+                focus_items.append(batch.pop("historical_issue_focus"))
+        if focus_items:
+            retrospective["historical_issue_focus"] = focus_items
+    return blind_safe, retrospective
 
 
 def blind_workflow(workflow: list[Any]) -> list[Any]:
@@ -90,7 +212,7 @@ def blind_workflow(workflow: list[Any]) -> list[Any]:
 def _strip_score_anchors(node: Any) -> Any:
     """Recursively remove score-anchor keys from *node* (dicts and lists).
 
-    NW-2(b): the old transform dropped only eight top-level keys, so nested
+    The old transform dropped only eight top-level keys, so nested
     anchors inside ``investigation_batches[]``, ``review_context``,
     ``dimension_contexts`` insights and ``prepared_packet_contract`` leaked
     to the reviewer. The walk drops the anchor set plus the score-value set
@@ -113,10 +235,40 @@ def _strip_score_anchors(node: Any) -> Any:
 
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
-    """Return a blind-review packet with score anchoring metadata removed."""
-    blind = _strip_score_anchors(deepcopy(packet))
+    """Return a blind-review packet built from the allowlist (RV-P0-1/D-G).
+
+    Construction is allowlist-first: only ``_BLIND_ALLOWED_ROOT_KEYS``
+    sections ship, prior-verdict subsections are dropped
+    (``scan_evidence``, ``review_context.existing_issues``, per-batch
+    counts/focus/contexts/persona), and the recursive anchor strip then
+    runs defence-in-depth inside what remains. A future score-bearing
+    section fails closed — unlisted means unshipped.
+    """
+    # Retrospective history never enters a blind packet (D-G); the
+    # separate-artifact split is exposed for callers that persist it.
+    blind_safe, _retrospective = split_retrospective_payload(packet)
+    blind = _strip_score_anchors(deepcopy(blind_safe))
     if not isinstance(blind, dict):  # pragma: no cover - packet is a dict
         return {}
+    blind = {
+        key: value for key, value in blind.items() if key in _BLIND_ALLOWED_ROOT_KEYS
+    }
+
+    holistic = blind.get("holistic_context")
+    if isinstance(holistic, dict):
+        for drop_key in _BLIND_HOLISTIC_DROP_KEYS:
+            holistic.pop(drop_key, None)
+        _drop_named_keys(holistic, _BLIND_EVIDENCE_DERIVED_KEYS)
+    review_context = blind.get("review_context")
+    if isinstance(review_context, dict):
+        for drop_key in _BLIND_REVIEW_CONTEXT_DROP_KEYS:
+            review_context.pop(drop_key, None)
+    batches = blind.get("investigation_batches")
+    if isinstance(batches, list):
+        blind["investigation_batches"] = [
+            _allowlisted_batch(batch) if isinstance(batch, dict) else batch
+            for batch in batches
+        ]
 
     workflow = blind.get("workflow")
     if isinstance(workflow, list):
@@ -154,4 +306,8 @@ def _sanitize_blind_config(config: dict[str, Any]) -> dict[str, Any]:
     return sanitized
 
 
-__all__ = ["blind_workflow", "build_blind_packet"]
+__all__ = [
+    "blind_workflow",
+    "build_blind_packet",
+    "split_retrospective_payload",
+]

@@ -24,6 +24,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
@@ -34,7 +35,12 @@ CONDITION_KEYS = frozenset({"missing", "present", "tool", "env", "grammar", "pla
 KEY_FIELDS = frozenset({"nodeid", "module"})
 ENTRY_FIELDS = KEY_FIELDS | CONDITION_KEYS | {"reason"}
 PLATFORM_PREFIXES = frozenset({"win32", "linux", "darwin"})
-COMMAND_PROBE_ALLOWLIST = frozenset({"cargo"})
+# Full command strings the probe may execute (S2): allowlisting only the
+# first token let ``cargo build``/``cargo run ...`` execute build scripts
+# from the checked-out tree on every manifest check, inside a gate whose
+# contract is pure bookkeeping.  The allowlist is therefore whole strings:
+# a new probe needs a new reviewed entry here, not just a new TOML line.
+COMMAND_PROBE_ALLOWLIST = frozenset({"cargo clippy --version"})
 FULL_EXTRA = (
     "defusedxml",
     "tree-sitter",
@@ -132,15 +138,14 @@ def load_manifest(path: Path) -> list[SkipEntry]:
                 raise ValueError(
                     f"skip[{index}] command {command!r} does not parse: {exc}"
                 ) from exc
-            tool_name = (
-                parts[0].replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".exe")
-            )
-            if tool_name not in COMMAND_PROBE_ALLOWLIST:
+            if command not in COMMAND_PROBE_ALLOWLIST:
                 raise ValueError(
-                    f"skip[{index}] command {command!r} starts with {parts[0]!r}, "
-                    f"which is not in COMMAND_PROBE_ALLOWLIST "
-                    f"{sorted(COMMAND_PROBE_ALLOWLIST)}: the probe executes the "
-                    "command on every check run, including PR CI"
+                    f"skip[{index}] command {command!r} is not in "
+                    f"COMMAND_PROBE_ALLOWLIST {sorted(COMMAND_PROBE_ALLOWLIST)}: "
+                    "the probe executes the full command string on every check "
+                    "run, including PR CI, so vocabulary widening (e.g. "
+                    "'cargo build') needs a reviewed allowlist entry, not just "
+                    "a manifest line"
                 )
         keys = KEY_FIELDS & raw.keys()
         if len(keys) != 1:
@@ -154,6 +159,13 @@ def load_manifest(path: Path) -> list[SkipEntry]:
             raise ValueError(
                 f"skip[{index}] ({sorted(keys)[0]}) has no condition: an entry that "
                 "always holds would accept the skip on any host"
+            )
+        if "missing" in conditions and "present" in conditions and conditions["missing"] == conditions["present"]:
+            raise ValueError(
+                f"skip[{index}] carries both missing={conditions['missing']!r} and "
+                f"present={conditions['missing']!r}: the conditions contradict, so "
+                "the entry can never hold and would pass every gate forever as "
+                "dead weight"
             )
         reason = str(raw.get("reason", "")).strip()
         if len(reason) < 20:
@@ -228,11 +240,16 @@ def command_succeeds(command: str) -> bool:
     hang all mean the test would skip, so all three probe False.
     """
     try:
+        # ``cwd`` is a scratch dir, never the caller's tree: a probe must not
+        # be able to write into whatever checkout happens to run the gate,
+        # and the test-suite spawn guard rightly refuses in-tree Python
+        # children.  Exit-code semantics are cwd-independent for probes.
         result = subprocess.run(
             shlex.split(command, posix=os.name != "nt"),
             capture_output=True,
             timeout=15,
             check=False,
+            cwd=tempfile.gettempdir(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

@@ -196,6 +196,8 @@ class TestLineBreakEscaping:
                 raise AssertionError(
                     f"U+{cp:04X} normalises to a line boundary: {normalised!r}"
                 )
+        # Reaching here means all 0x110000 codepoints were checked above.
+        assert "\n" in boundaries
 
     def test_single_line_defangs_fence_shaped_paths(self):
         from amussis.base.prompt_text import single_line

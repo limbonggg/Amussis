@@ -601,7 +601,7 @@ def test_real_plugins_directory_is_allowed(tmp_path: Path) -> None:
     project = tmp_path / "project"
     (project / ".amussis" / "plugins").mkdir(parents=True)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_in_project_plugins_link_is_allowed(tmp_path: Path) -> None:
@@ -612,7 +612,7 @@ def test_in_project_plugins_link_is_allowed(tmp_path: Path) -> None:
     plugin_store.mkdir()
     (state_dir / "plugins").symlink_to(plugin_store, target_is_directory=True)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_individual_plugin_file_link_outside_the_project_is_allowed(
@@ -634,7 +634,7 @@ def test_individual_plugin_file_link_outside_the_project_is_allowed(
     plugins_dir.mkdir(parents=True)
     (plugins_dir / "local_plugin.py").symlink_to(plugin)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_plugin_bytecode_directory_link_outside_is_refused(tmp_path: Path) -> None:
@@ -680,7 +680,7 @@ def test_plugin_file_link_outside_is_allowed_through_an_in_project_plugins_link(
     (project / ".amussis").mkdir()
     (project / ".amussis" / "plugins").symlink_to(store, target_is_directory=True)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_bytecode_link_through_an_in_project_plugins_link_is_refused(
@@ -721,7 +721,7 @@ def test_state_and_plan_lock_links_are_left_to_the_lock_gate(tmp_path: Path) -> 
     (state_dir / "state-python.json.lock").symlink_to(victim / "state-lock")
     (state_dir / "plan.lock").symlink_to(victim / "plan-lock")
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_progression_lock_link_is_refused_by_the_walk(tmp_path: Path) -> None:
@@ -905,7 +905,7 @@ def test_in_project_artifact_root_link_with_a_clean_target_is_allowed(
     (staging / "runs").mkdir()
     (staging / "runs" / "20261126_120000" / "prompts").mkdir(parents=True)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_state_tree_cycle_terminates(tmp_path: Path) -> None:
@@ -915,7 +915,7 @@ def test_state_tree_cycle_terminates(tmp_path: Path) -> None:
     state_dir.mkdir(parents=True)
     (state_dir / "subagents").symlink_to(state_dir, target_is_directory=True)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_nested_state_file_link_is_refused_even_without_a_state_flag(
@@ -1350,7 +1350,7 @@ def test_real_plugin_subdirectories_are_not_walked(
     scanned: list[Path] = []
     _record_scandir(monkeypatch, scanned)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
     resolved_plugin_root = plugins_dir.resolve()
     resolved_vendor = vendor.resolve()
@@ -1519,7 +1519,7 @@ def test_plugin_scope_is_identity_based_for_either_scandir_order(
 
     _ordered_scandir(monkeypatch, state_dir, reverse=reverse)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_refusal_names_the_followed_link_that_reached_the_escaping_entry(
@@ -1581,7 +1581,7 @@ def test_state_tree_self_cycle_terminates_under_the_budgets(
     scanned: list[Path] = []
     _record_scandir(monkeypatch, scanned)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
     assert len(scanned) == 2
     assert {path.resolve() for path in scanned} == {state_dir.resolve()}
@@ -1604,7 +1604,7 @@ def test_state_tree_parent_cycle_terminates_under_the_budgets(
     scanned: list[Path] = []
     _record_scandir(monkeypatch, scanned)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
     assert len(scanned) == 3
     assert {path.resolve() for path in scanned} == {
@@ -1661,7 +1661,7 @@ def test_clean_two_thousand_directory_project_keeps_the_pinned_scan_count(
     scanned: list[Path] = []
     _record_scandir(monkeypatch, scanned)
 
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
     assert len(scanned) == 2004
     expected = {

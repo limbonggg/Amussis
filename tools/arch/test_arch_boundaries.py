@@ -34,11 +34,14 @@ Runs in the required check through ``pyproject.toml`` ``testpaths``.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from amussis.tests._hermetic_state import child_sandbox_env
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -161,6 +164,7 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
         proc = subprocess.run(
             [sys.executable, "-c", code],
             cwd=REPO,
+            env={**os.environ, **child_sandbox_env()},
             capture_output=True,
             text=True,
             timeout=120,
@@ -333,6 +337,7 @@ def test_lang_manifest_matches_registry() -> None:
     proc = subprocess.run(
         [sys.executable, "-c", code],
         cwd=REPO,
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         timeout=120,
@@ -355,6 +360,7 @@ def test_help_text_lists_every_language() -> None:
     proc = subprocess.run(
         [sys.executable, "-m", "amussis", "--help"],
         cwd=REPO,
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         timeout=120,
@@ -604,6 +610,7 @@ RATCHET_TESTS = frozenset(
         "test_cycle_budgets_match_the_architecture_record",
         "test_root_edge_budgets_match_the_architecture_record",
         "test_facade_budgets_match_the_architecture_record",
+        "test_state_umbrella_surface_is_pinned",
     }
 )
 
@@ -612,9 +619,19 @@ def test_ratchet_assertions_still_exist() -> None:
     """No guard may be deleted silently.
 
     ``test_arch_timing.py`` is deliberately absent: it is not in ``testpaths``,
-    so a name here could never be observed by the required check.
+    so a name here could never be observed by the required check.  The state
+    umbrella pin lives in ``test_state_umbrella_ratchet.py`` (also in
+    ``testpaths``) and is checked here by name so deleting it fails too.
     """
     defined = {name for name in globals() if name.startswith("test_")}
+    umbrella_tests = Path(
+        TOOLS / "test_state_umbrella_ratchet.py"
+    ).read_text(encoding="utf-8")
+    defined |= {
+        name
+        for name in RATCHET_TESTS
+        if f"def {name}(" in umbrella_tests
+    }
     missing = sorted(RATCHET_TESTS - defined)
     assert not missing, (
         f"{len(missing)} architecture guard(s) disappeared: {missing}.  Deleting a "

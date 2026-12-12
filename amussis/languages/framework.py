@@ -134,6 +134,20 @@ def prewarm_review_phase_detectors(
     _prewarm_review_phase_detectors(path, lang, phases)
 
 
+def consume_cargo_prefetch_outcome(lang: LangRuntimeContract, phase_label: str):
+    """Return the prefetched cargo outcome for one phase slot, or None.
+
+    Imported lazily so the facade stays importable without loading the
+    shared review phase tree. ``None`` means the slot runs its phase
+    normally (no prefetch, failed prefetch, or no outcome recorded).
+    """
+    from amussis.languages._framework.base.shared_phases_prefetch import (
+        _consume_cargo_prefetch_outcome,
+    )
+
+    return _consume_cargo_prefetch_outcome(lang, phase_label)
+
+
 def clear_review_phase_prefetch(lang: object) -> None:
     """Clear in-memory shared review detector prefetch state."""
     from amussis.languages._framework.base.shared_phases_prefetch import (
@@ -181,6 +195,15 @@ def record_detector_coverage(
     _record_detector_coverage(lang, coverage)
 
 
+def phase_detector_ids(phase: DetectorPhase) -> tuple[str, ...]:
+    """Return the registered detector ids ``phase`` declares (no label fallback)."""
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        phase_detector_ids as _phase_detector_ids,
+    )
+
+    return _phase_detector_ids(phase)
+
+
 def drop_excluded_entries(
     entries: list[dict[str, Any]],
     run_path: Path,
@@ -218,6 +241,7 @@ __all__ = [
     "available_langs",
     "capability_report",
     "clear_review_phase_prefetch",
+    "consume_cargo_prefetch_outcome",
     "disable_parse_cache",
     "drop_excluded_entries",
     "enable_parse_cache",
@@ -227,6 +251,7 @@ __all__ = [
     "make_lang_config",
     "prewarm_review_phase_detectors",
     "record_detector_coverage",
+    "phase_detector_ids",
     "record_phase_failure",
     "reset_script_import_caches",
     "registry_state",

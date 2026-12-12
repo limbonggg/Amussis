@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 
@@ -219,7 +219,7 @@ def _run_knip(
     ``node_modules``, *not* necessarily the scan path. Knip reports paths
     relative to it, so parsing needs it. It is ``None`` when knip never started.
     """
-    npx_path = shutil.which("npx")
+    npx_path = resolve_tool_path("npx", path)
     if not npx_path:
         logger.debug("knip: npx not found")
         return (

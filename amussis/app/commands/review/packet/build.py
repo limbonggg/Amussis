@@ -54,7 +54,7 @@ def write_packet_snapshot(
 ) -> Path:
     """Persist the blind packet snapshot and return its path.
 
-    NW-2(a): the full packet carries ``narrative`` and ``score_snapshot`` —
+    The full packet carries ``narrative`` and ``score_snapshot`` —
     the anchors the blind copy strips. It used to be written into
     ``review_packet_dir`` beside the blind packet under the same stamp, so a
     reviewer subagent could glob ``holistic_packet_*.json`` and read the
@@ -89,7 +89,7 @@ def write_review_packet_snapshot(
     the caller publishes in ``query.json`` so the published path and the
     written file cannot diverge.
 
-    Only the blind packet is written (NW-2a): the full score-carrying
+    Only the blind packet is written: the full score-carrying
     packet has no on-disk reader and must not sit where a reviewer glob
     can find it.
     """
