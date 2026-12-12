@@ -262,7 +262,7 @@ def build_subjective_items(
     case synthesis stays silent. ``initial_review`` marks unscored
     dimensions.
     """
-    from amussis.engine._plan.policy.stale import (
+    from amussis.engine.plan_triage import (
         current_stale_ids,
         current_under_target_ids,
         current_unscored_ids,
@@ -270,7 +270,7 @@ def build_subjective_items(
     from amussis.engine._plan.refresh_lifecycle import (
         subjective_review_completed_for_scan,
     )
-    from amussis.engine._state.issue_semantics import is_assessment_request
+    from amussis.engine.state_api import is_assessment_request
 
     # A trusted import marks subjective review complete for the current
     # scan even when scores stay below target. Honor that marker for

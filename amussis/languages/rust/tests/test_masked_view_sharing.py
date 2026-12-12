@@ -13,7 +13,7 @@ import pytest
 
 from amussis.base.discovery.source import file_cache_scope
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.languages.rust import _source_cache, review, support_text
+from amussis.languages.rust import _source_cache, review, support_strip, support_text
 from amussis.languages.rust._source_cache import clear_rust_text_cache
 from amussis.languages.rust.detectors.deps import build_dep_graph
 from amussis.languages.rust.detectors.safety import _uses_std_sync_locks
@@ -30,8 +30,8 @@ def _clear_cache():
 @pytest.fixture
 def _counting(monkeypatch):
     counts = {"strip": 0, "mask": 0}
-    real_strip = support_text._strip_rust_comments_impl
-    real_mask = support_text.mask_rust_string_literals_preserve_lines
+    real_strip = support_strip._strip_rust_comments_impl
+    real_mask = support_strip.mask_rust_string_literals_preserve_lines
 
     def counting_strip(text, *, preserve_lines=False):
         counts["strip"] += 1
@@ -41,9 +41,9 @@ def _counting(monkeypatch):
         counts["mask"] += 1
         return real_mask(content)
 
-    monkeypatch.setattr(support_text, "_strip_rust_comments_impl", counting_strip)
+    monkeypatch.setattr(support_strip, "_strip_rust_comments_impl", counting_strip)
     monkeypatch.setattr(
-        support_text, "mask_rust_string_literals_preserve_lines", counting_mask
+        support_strip, "mask_rust_string_literals_preserve_lines", counting_mask
     )
     monkeypatch.setattr(_source_cache, "strip_rust_comments", counting_strip)
     monkeypatch.setattr(

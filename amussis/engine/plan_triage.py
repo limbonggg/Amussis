@@ -90,7 +90,11 @@ from amussis.engine._plan.triage.validation.enrich_checks import (
     underspecified_steps,
 )
 from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
-from amussis.engine._plan.sync.dimensions import current_unscored_ids
+from amussis.engine._plan.sync.dimensions import (
+    current_stale_ids,
+    current_under_target_ids,
+    current_unscored_ids,
+)
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults
 
 
@@ -377,6 +381,8 @@ __all__ = [
     "ProtectedIdsCorrupt",
     "REVIEW_PROTECTION_PREFIXES",
     "clear_protected_triage_artifacts",
+    "current_stale_ids",
+    "current_under_target_ids",
     "current_unscored_ids",
     "TriageProgress",
     "TriageScopeCorrupt",

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
-from amussis.engine._state.issue_semantics import is_assessment_request
+from amussis.engine.state_api import is_assessment_request
 from amussis.engine.work_queue import build_execution_queue
 from amussis.engine.work_queue import (
     QueueBuildOptions,

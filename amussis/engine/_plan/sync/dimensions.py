@@ -38,6 +38,18 @@ def current_unscored_ids(state: StateModel) -> set[str]:
     )
 
 
+def current_stale_ids(state: StateModel) -> set[str]:
+    """Return ``subjective::<slug>`` IDs whose assessments are currently stale.
+
+    Staleness is scan-age based: the assessment predates the last reset
+    boundary, so a fresh review is owed before the score can be trusted.
+    """
+    return stale_policy_mod.current_stale_ids(
+        state,
+        subjective_prefix=SUBJECTIVE_PREFIX,
+    )
+
+
 def current_under_target_ids(
     state: StateModel,
     *,

@@ -16,7 +16,10 @@ never by accident.
 
 from __future__ import annotations
 
-from amussis.engine._state.issue_semantics import is_review_work_item
+from amussis.engine._state.issue_semantics import (
+    is_assessment_request,
+    is_review_work_item,
+)
 from amussis.engine._state.schema import (
     Issue,
     ScanDiff,
@@ -42,6 +45,7 @@ __all__ = [
     "get_overall_score",
     "get_strict_score",
     "get_verified_strict_score",
+    "is_assessment_request",
     "is_review_work_item",
     "scan_metrics_available",
     "utc_now",

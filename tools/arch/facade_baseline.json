@@ -277,8 +277,6 @@
     "amussis.engine._work_queue.ranking -> amussis.engine._state.schema.work_items_of",
     "amussis.engine._work_queue.review_scope -> amussis.engine._state.schema",
     "amussis.engine._work_queue.review_scope -> amussis.engine._state.schema.StateModel",
-    "amussis.engine._work_queue.selection -> amussis.engine._state.issue_semantics",
-    "amussis.engine._work_queue.selection -> amussis.engine._state.issue_semantics.is_review_work_item",
     "amussis.engine._work_queue.selection -> amussis.engine._state.schema",
     "amussis.engine._work_queue.selection -> amussis.engine._state.schema.StateModel",
     "amussis.engine._work_queue.snapshot -> amussis.engine._state.issue_semantics",
