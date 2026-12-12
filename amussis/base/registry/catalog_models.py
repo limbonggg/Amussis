@@ -28,6 +28,7 @@ DISPLAY_ORDER = [
     "stale_exclude",
     "dict_keys",
     "flat_dirs",
+    "satd",
     "signature",
     "clippy_warning",
     "clippy_pedantic",

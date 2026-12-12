@@ -272,7 +272,9 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
     issues, potentials = phases_structural_mod.phase_structural(Path("."), lang)
     assert len(issues) >= 4
     assert lang.complexity_map["src/complex.ts"] == 22
-    assert potentials == {"structural": 8, "flat_dirs": 3, "props": 12}
+    # "satd": 1 — file_finder returns one file ("src/a.ts") which does not
+    # exist under Path("."), so SATD examines it and finds no markers.
+    assert potentials == {"structural": 8, "flat_dirs": 3, "satd": 1, "props": 12}
 
 
 def test_phases_coupling_helpers_and_orchestration(monkeypatch) -> None:

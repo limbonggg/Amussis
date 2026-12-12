@@ -22,6 +22,7 @@ SKIP_ALL_DETECTORS = frozenset(
         "patterns",
         "cycles",
         "flat_dirs",
+        "satd",
         "dict_keys",
         "test_coverage",
         "security",

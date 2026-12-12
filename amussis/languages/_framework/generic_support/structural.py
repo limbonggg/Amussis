@@ -131,7 +131,7 @@ def _make_structural_phase(
         )
 
     return DetectorPhase(
-        "Structural analysis", run, detector_ids=("structural", "flat_dirs")
+        "Structural analysis", run, detector_ids=("structural", "flat_dirs", "satd")
     )
 
 

@@ -56,7 +56,7 @@ class GoConfig(LangConfig):
                 DetectorPhase(
                     "Structural analysis",
                     phase_structural,
-                    detector_ids=("structural", "flat_dirs"),
+                    detector_ids=("structural", "flat_dirs", "satd"),
                 ),
                 make_tool_phase(
                     "golangci-lint",

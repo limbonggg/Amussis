@@ -351,7 +351,9 @@ class TestComputeDimensionScores:
         result = compute_dimension_scores({}, potentials)
         assert "Code quality" in result
         assert result["Code quality"]["score"] == 100.0
-        assert result["Code quality"]["tier"] == 3
+        # Tier 4: the dimension reports the max tier among its detectors
+        # (satd is tier 4).
+        assert result["Code quality"]["tier"] == 4
         assert result["Code quality"]["checks"] == 150
         assert result["Code quality"]["failing"] == 0
 
@@ -864,7 +866,9 @@ class TestGetDimensionForDetector:
         dim = get_dimension_for_detector("unused")
         assert dim is not None
         assert dim.name == "Code quality"
-        assert dim.tier == 3
+        # Tier 4 since the SATD detector joined Code quality: a dimension
+        # reports the max tier among its detectors.
+        assert dim.tier == 4
 
     def test_known_detector_smells(self):
         dim = get_dimension_for_detector("smells")
@@ -894,8 +898,8 @@ class TestGetDimensionForDetector:
     def test_mixed_tier_dimension_reports_a_deterministic_max_tier(self):
         """A dimension's tier is the max over its detectors, not first-seen.
 
-        ``Code quality`` mixes tier 2 (next_lint/clippy_warning) and tier 3
-        (unused/smells); ``Test health`` mixes 2, 3 and 4. First-seen made the
+        ``Code quality`` mixes tier 2 (next_lint/clippy_warning), tier 3
+        (unused/smells) and tier 4 (satd); ``Test health`` mixes 2, 3 and 4. First-seen made the
         reported tier depend on registry insertion order and hid the most severe
         component. Max is stable under any registration order and preserves the
         value the status table already shows. Per-issue tiers are set from the
@@ -913,7 +917,7 @@ class TestGetDimensionForDetector:
                 continue
             expected[policy.dimension] = max(expected.get(policy.dimension, policy.tier), policy.tier)
         assert {d.name: d.tier for d in DIMENSIONS} == expected
-        assert next(d for d in DIMENSIONS if d.name == "Code quality").tier == 3
+        assert next(d for d in DIMENSIONS if d.name == "Code quality").tier == 4
         assert next(d for d in DIMENSIONS if d.name == "Test health").tier == 4
 
         items = sorted(DETECTOR_SCORING_POLICIES.items(), key=lambda kv: kv[1].tier or 0)

@@ -320,8 +320,11 @@ def test_structural_phase_with_native_signals_never_touches_the_grammar(
 
     issues, _potentials = _make_structural_phase(None).run(tmp_path, lang)
 
-    assert [issue["detector"] for issue in issues] == ["structural"]
+    # The TODO fixture legitimately trips the SATD detector added to the
+    # shared structural phase, so its finding rides alongside structural.
+    assert [issue["detector"] for issue in issues] == ["structural", "satd"]
     assert issues[0]["detail"]["complexity_signals"] == ["25 TODOs"]
+    assert issues[1]["detail"]["markers"] == {"TODO": 25}
     assert lang.detector_coverage == {}
 
 

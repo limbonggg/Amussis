@@ -10,6 +10,7 @@ from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import graph as graph_detector_mod
 from amussis.engine.detectors import large as large_detector_mod
 from amussis.engine.detectors import orphaned as orphaned_detector_mod
+from amussis.engine.detectors import satd as satd_detector_mod
 from amussis.engine.detectors import single_use as single_use_detector_mod
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.engine.contracts.issues import make_issue
@@ -24,6 +25,7 @@ from amussis.languages._framework.issue_factories import (
     make_flat_dir_issues,
     make_orphaned_issues,
     make_passthrough_issues,
+    make_satd_issues,
     make_single_use_issues,
 )
 from amussis.languages._framework.runtime_support.runtime import LangRun
@@ -103,9 +105,16 @@ def run_phase_structural(
         )
     )
 
+    satd_entries, satd_examined = satd_detector_mod.detect_satd(
+        path, lang.file_finder
+    )
+    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
+    results.extend(make_satd_issues(satd_entries, log_fn))
+
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),
         "flat_dirs": dir_count,
+        "satd": adjust_potential(lang.zone_map, satd_examined),
         "props": len(passthrough_entries) if passthrough_entries else 0,
     }
     return results, potentials

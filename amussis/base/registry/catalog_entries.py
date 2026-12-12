@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .catalog_models import DetectorMeta
+from .catalog_entries_more import MORE_DETECTORS
 
 DETECTORS: dict[str, DetectorMeta] = {
     "unused": DetectorMeta(
@@ -497,22 +498,10 @@ DETECTORS: dict[str, DetectorMeta] = {
         tier=4,
         subjective_dimensions=("error_consistency",),
     ),
-    "review": DetectorMeta(
-        "review",
-        "design review",
-        "Test health",
-        "refactor",
-        "address design quality issues from AI code review",
-    ),
-    "subjective_review": DetectorMeta(
-        "subjective_review",
-        "subjective review",
-        "Test health",
-        "manual_fix",
-        "run `amussis review --prepare` to evaluate files against quality dimensions",
-        tier=4,
-    ),
 }
+
+
+DETECTORS.update(MORE_DETECTORS)
 
 
 __all__ = ["DETECTORS"]

@@ -211,7 +211,7 @@ class TypeScriptConfig(LangConfig):
                 DetectorPhase(
                     "Structural analysis",
                     phase_structural,
-                    detector_ids=("structural", "flat_dirs", "props"),
+                    detector_ids=("structural", "flat_dirs", "satd", "props"),
                 ),
                 DetectorPhase(
                     "Coupling + single-use + patterns + naming",

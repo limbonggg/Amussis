@@ -303,6 +303,34 @@ def make_facade_issues(entries: list[dict], stderr_fn) -> list[Issue]:
     return results
 
 
+def make_satd_issues(entries: list[dict], stderr_fn) -> list[Issue]:
+    """Normalize SATD marker entries into issues (one finding per file)."""
+    results = []
+    for entry in entries:
+        markers = entry.get("markers", {})
+        detail = ", ".join(
+            f"{marker} x{count}" for marker, count in sorted(markers.items())
+        )
+        results.append(
+            make_issue(
+                "satd",
+                entry["file"],
+                "",
+                tier=4,
+                confidence="high",
+                summary=f"Self-admitted technical debt: {detail} ({entry['count']} total)",
+                detail={
+                    "markers": dict(markers),
+                    "count": entry["count"],
+                    "line": entry["line"],
+                },
+            )
+        )
+    if entries:
+        stderr_fn(f"         satd: {len(entries)} files with TODO/FIXME/HACK/XXX markers")
+    return results
+
+
 def make_flat_dir_issues(entries: list[dict], stderr_fn) -> list[Issue]:
     """Normalize flat-directory entries into issues."""
     results = []

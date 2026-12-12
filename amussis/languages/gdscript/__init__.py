@@ -77,7 +77,7 @@ class GdscriptConfig(LangConfig):
                 DetectorPhase(
                     "Structural analysis",
                     phase_structural,
-                    detector_ids=("structural", "flat_dirs"),
+                    detector_ids=("structural", "flat_dirs", "satd"),
                 ),
                 DetectorPhase(
                     "Coupling + cycles + orphaned",
