@@ -282,7 +282,7 @@ def test_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None:
         cluster_name="c", actor="user",
     )
     results = [{"file": str(Path("src/a.py")), "removed": ["foo"]}]
-    ids = _resolve_fixer_results(state, results, "unused", "unused-imports")
+    ids, _unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
     assert ids == ["unused::src/a.py::foo"]
     assert state["work_items"]["unused::src/a.py::foo"]["status"] == "fixed"
 

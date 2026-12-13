@@ -146,20 +146,24 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
 
     The peek only predicts merge-time options. When structural
     reconciliation flips the verdict, the per-language stamps the merge
-    wrote must match truth before the seed/postflight ticks in
-    ``sync_cycle_meta`` read the folded count: a truth-boundary scan
+    wrote must match truth before the boundary pipeline or the
+    seed/postflight ticks in ``sync_cycle_meta`` read the folded count,
+    so this runs immediately after the verdict: a truth-boundary scan
     clears the entry's deferred markers, pops the flat legacy keys and
     advances the entry's ``last_scan``; a truth-deferred scan restores
     the pre-scan fold (from the runtime's ``state_baseline`` snapshot)
     and freezes the entry's ``last_scan``. Both flips also mirror the
     writer's ``unknown``-bucket absorb (boundary zeroes its deferred
     counter; deferred restores the baseline count) — live other-lang
-    counters stay untouched. Readers inside structural
-    reconciliation (skip resurfacing) already consumed the peek-stamped
-    fold before this correction runs, so a drain-flip resurface can lag
-    one scan by fold design. History rows need no correction: merges
-    append them either way. Expiry stays peek-bound (it runs pre-merge;
-    the next boundary scan picks it up).
+    counters stay untouched. Structural reconciliation runs before the
+    verdict by necessity: its readers (skip resurfacing) consume the
+    peek-stamped fold before this correction can run, so a drain-flip
+    resurface can lag one scan by fold design. Every later reader —
+    the boundary pipeline, the seed/postflight ticks, and the
+    force-rescan carry-forward (announced early, since that verdict is
+    known upfront) — reads the corrected count. History rows need no
+    correction: merges append them either way. Expiry stays peek-bound
+    (it runs pre-merge; the next boundary scan picks it up).
     """
     peeked = getattr(runtime, "deferred_scan", None)
     if peeked is None or bool(peeked) != bool(boundary_crossed):
@@ -236,7 +240,6 @@ def reconcile_plan_post_scan(
     force_rescan = bool(getattr(runtime, "force_rescan", False))
 
     def sync_cycle_meta(plan, state, boundary_crossed):
-        _correct_deferred_stamps(runtime, boundary_crossed)
         # Both lifecycle ticks are phase transitions, not measurement:
         # seeding/clearing the plan-start baseline and marking the
         # postflight scan complete fire only at the cycle boundary.
@@ -264,6 +267,9 @@ def reconcile_plan_post_scan(
             force_rescan=force_rescan,
             persist_state=persist_state,
             sync_cycle_meta=sync_cycle_meta,
+            on_boundary_verdict=lambda boundary_crossed: _correct_deferred_stamps(
+                runtime, boundary_crossed
+            ),
         )
     except TimeoutError as exc:
         raise CommandError(

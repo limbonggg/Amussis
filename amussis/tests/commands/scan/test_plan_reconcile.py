@@ -799,6 +799,7 @@ class TestPersistStateOnlyAfterStatusSync:
             force_rescan=runtime.force_rescan,
             persist_state=lambda: calls.append(1),
             sync_cycle_meta=lambda _plan, _state, _boundary=False: (False, False),
+            on_boundary_verdict=lambda _boundary: None,
         )
         return calls
 
