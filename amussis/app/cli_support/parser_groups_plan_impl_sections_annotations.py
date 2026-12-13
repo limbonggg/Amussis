@@ -58,7 +58,13 @@ examples:
     )
     p_skip.add_argument(
         "--review-after", type=int, default=None, metavar="N",
-        help="Re-surface after N scans (temporary only; N must be >= 1)",
+        help=(
+            "Re-surface when the lifecycle scan count reaches the "
+            "threshold set by N (temporary only; N must be >= 1). "
+            "Resurfacing is checked at scan reconciliation, and only "
+            "boundary scans advance that count — deferred mid-queue "
+            "scans do not."
+        ),
     )
     p_skip.add_argument(
         "--permanent", action="store_true",

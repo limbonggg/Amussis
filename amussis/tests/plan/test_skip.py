@@ -15,6 +15,9 @@ from amussis.engine._plan.operations.skip import (
     skip_items,
     unskip_items,
 )
+from amussis.engine._plan.operations.workflow_resolution import (
+    lifecycle_scan_count,
+)
 from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import (
     empty_plan,
@@ -224,6 +227,35 @@ def test_resurface_stale_skips():
     assert "a" in plan["queue_order"]
     assert "b" in plan["queue_order"]
     assert "c" in plan["skipped"]
+
+
+def test_resurface_threshold_uses_raw_stamp_against_folded_count():
+    """The stamp is the raw scan total; the comparison reads the folded count.
+
+    Skip stamping records ``scan_count_total`` (raw), while resurfacing
+    compares against ``lifecycle_scan_count`` (deferred scans folded
+    out). A skip stamped at raw 5 with review_after=2 — at a moment when
+    3 of those 5 scans were deferred, so the lifecycle count read 2 —
+    therefore does not resurface after 2 boundary scans: the lifecycle
+    count must climb all the way to 5 + 2. Deferred scans folded out
+    before the skip delay resurfacing beyond N boundary scans.
+    """
+    plan = _plan_with_queue()
+    skip_items(plan, ["a"], kind="temporary", review_after=2, scan_count=5)
+
+    state = {
+        "scan_count": 5,
+        "scan_metadata": {"deferred_scans_since_boundary": 3},
+    }
+    assert lifecycle_scan_count(state) == 2
+
+    # Two boundary scans later the lifecycle count reads 4, below 5 + 2.
+    assert resurface_stale_skips(plan, lifecycle_scan_count(state) + 2) == []
+    assert "a" in plan["skipped"]
+
+    # It resurfaces only once the lifecycle count reaches stamp + N.
+    assert resurface_stale_skips(plan, 7) == ["a"]
+    assert "a" in plan["queue_order"]
 
 
 def test_resurface_no_review_after_stays():

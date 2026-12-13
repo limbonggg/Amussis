@@ -143,6 +143,24 @@ def test_plan_skip_confirm_help_names_the_coupling() -> None:
     assert "--attest" in confirm_help
 
 
+def test_plan_skip_review_after_help_names_when_resurfacing_is_checked() -> None:
+    """Help must say resurfacing keys off the lifecycle count, not raw scans.
+
+    Deferred mid-queue scans fold out of ``lifecycle_scan_count``, so a
+    reader counting raw scans would expect the skip back sooner than the
+    scan reconcile can actually bring it.
+    """
+    help_text = (
+        _option_action(_subparser(create_parser(), "plan", "skip"), "--review-after").help
+        or ""
+    )
+    collapsed = " ".join(help_text.lower().split())
+    assert "lifecycle scan count" in collapsed
+    assert "threshold set by n" in collapsed
+    assert "only boundary scans advance" in collapsed
+    assert "deferred mid-queue scans do not" in collapsed
+
+
 def test_plan_skip_confirm_without_reason_refuses_once_naming_both() -> None:
     """One refusal, both missing halves -- not two round trips to learn one rule."""
     with pytest.raises(skip_mod.CommandError) as excinfo:
@@ -171,6 +189,8 @@ def test_plan_skip_refuses_a_non_positive_review_after(raw: int) -> None:
     assert excinfo.value.exit_code == EXIT_USAGE
     assert str(raw) in excinfo.value.message
     assert "--review-after must be at least 1" in excinfo.value.message
+    assert "lifecycle scan count" in excinfo.value.message
+    assert "only boundary scans advance" in excinfo.value.message
 
 
 @pytest.mark.parametrize("raw", [None, 1, 5])

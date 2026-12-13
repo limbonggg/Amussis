@@ -207,9 +207,11 @@ def _validate_review_after(review_after: int | None) -> None:
         return
     raise UsageError(
         f"--review-after must be at least 1 (got {review_after}).\n"
-        "  Pass the number of scans to defer by, e.g. --review-after 3. "
+        "  Set the re-surface threshold with e.g. --review-after 3. "
         "A zero or negative bound expires the skip on the next reconciliation, "
-        "so nothing is actually deferred."
+        "so nothing is actually deferred. Resurfacing is checked at scan "
+        "reconciliation against the lifecycle scan count, which only boundary "
+        "scans advance; deferred mid-queue scans do not advance it."
     )
 
 
@@ -377,7 +379,15 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
 
     print(colorize(f"  {SKIP_KIND_LABELS[kind]} {count} item(s).", "green"))
     if review_after:
-        print(colorize(f"  Will re-surface after {review_after} scan(s).", "dim"))
+        print(
+            colorize(
+                f"  Marked to re-surface at scan reconciliation when the "
+                f"lifecycle count reaches its threshold "
+                f"(review after {review_after}; only boundary scans "
+                "advance that count).",
+                "dim",
+            )
+        )
     if kind == "temporary":
         print(
             colorize(

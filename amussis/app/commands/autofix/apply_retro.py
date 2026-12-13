@@ -63,7 +63,14 @@ def _result_item_count(result: dict) -> int:
 
 def _resolve_fixer_results(
     state: dict, results: list[dict], detector: str, fixer_name: str
-) -> list[str]:
+) -> tuple[list[str], int]:
+    """Flip matched open records to fixed in ``state`` (in place, unsaved).
+
+    Returns ``(resolved_ids, unmatched)``. This helper only mutates the
+    in-memory document — callers run it inside a save transaction and
+    must report ``unmatched`` themselves after that transaction saves,
+    via :func:`_print_unmatched_fixed_symbols`.
+    """
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
     state["work_items"] = work_items
     state["issues"] = work_items
@@ -82,6 +89,11 @@ def _resolve_fixer_results(
                     f"auto-fixed by amussis autofix {fixer_name}"
                 )
                 resolved_ids.append(issue_id)
+    return resolved_ids, unmatched
+
+
+def _print_unmatched_fixed_symbols(unmatched: int) -> None:
+    """Report fixer symbols that matched no record. Call after saving."""
     if unmatched:
         print(
             colorize(
@@ -90,7 +102,6 @@ def _resolve_fixer_results(
                 "dim",
             )
         )
-    return resolved_ids
 
 
 def _warn_uncommitted_changes(path: Path | None = None) -> None:
@@ -130,24 +141,26 @@ def _cascade_unused_import_cleanup(
     dry_run: bool,
     *,
     lang: LangRun | None = None,
-) -> None:
+) -> int:
+    """Cascade cleanup; returns the unmatched-symbol count for post-save
+    reporting by the caller (see :func:`_resolve_fixer_results`)."""
     if not lang or "unused-imports" not in getattr(lang, "fixers", {}):
         print(colorize("  Cascade: no unused-imports fixer for this language", "dim"))
-        return
+        return 0
 
     fixer = lang.fixers["unused-imports"]
     print(colorize("\n  Running cascading import cleanup...", "dim"), file=sys.stderr)
     entries = fixer.detect(path)
     if not entries:
         print(colorize("  Cascade: no orphaned imports found", "dim"))
-        return
+        return 0
 
     raw_results = fixer.fix(entries, dry_run=dry_run)
     results = raw_results.entries
 
     if not results:
         print(colorize("  Cascade: no orphaned imports found", "dim"))
-        return
+        return 0
 
     removed_count = sum(_result_item_count(result) for result in results)
     removed_lines = sum(result.get("lines_removed", 0) for result in results)
@@ -158,11 +171,12 @@ def _cascade_unused_import_cleanup(
             "green",
         )
     )
-    resolved = _resolve_fixer_results(
+    resolved, unmatched = _resolve_fixer_results(
         state, results, fixer.detector, "cascade-unused-imports"
     )
     if resolved:
         print(f"  Cascade: auto-resolved {len(resolved)} import issues")
+    return unmatched
 
 
 _SKIP_REASON_LABELS = {
@@ -230,6 +244,7 @@ __all__ = [
     "_cascade_unused_import_cleanup",
     "_result_item_count",
     "_print_fix_retro",
+    "_print_unmatched_fixed_symbols",
     "_resolve_fixer_results",
     "_warn_uncommitted_changes",
 ]
