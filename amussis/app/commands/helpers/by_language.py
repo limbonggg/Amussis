@@ -41,9 +41,19 @@ from amussis.state_scoring import (
 logger = logging.getLogger(__name__)
 
 
-def detect_present_languages(path: Path) -> list[str]:
-    """Return registered languages that have source files under *path*."""
+def detect_present_languages_detailed(path: Path) -> tuple[list[str], dict[str, str]]:
+    """Probe which registered languages have sources under *path*.
+
+    Returns ``(present, finder_errors)``: the languages whose finder
+    reported at least one file, and -- keyed by language -- a human-readable
+    description of every finder failure. A language in ``finder_errors``
+    was *not* proved absent: its finder raised (permission-denied tree,
+    symlink loop, broken plugin), which is a different fact from a finder
+    that ran and found nothing, and callers that treat emptiness as
+    evidence (the absent-language sweep) must not conflate the two.
+    """
     detected: list[tuple[str, int]] = []
+    finder_errors: dict[str, str] = {}
     for lang_name in available_langs():
         try:
             lang = get_lang(lang_name)
@@ -55,10 +65,26 @@ def detect_present_languages(path: Path) -> list[str]:
                 f"probe file finder for language '{lang_name}'",
                 exc,
             )
+            finder_errors[lang_name] = str(exc) or type(exc).__name__
             continue
         if count > 0:
             detected.append((lang_name, count))
-    return [name for name, _count in sorted(detected, key=lambda item: (-item[1], item[0]))]
+    present = [
+        name for name, _count in sorted(detected, key=lambda item: (-item[1], item[0]))
+    ]
+    return present, finder_errors
+
+
+def detect_present_languages(path: Path) -> list[str]:
+    """Return registered languages that have source files under *path*.
+
+    Finder failures read as absent here, matching the historical contract
+    for presence-only callers; evidence-grade callers that must tell
+    "found nothing" from "could not look" use
+    :func:`detect_present_languages_detailed` instead.
+    """
+    present, _finder_errors = detect_present_languages_detailed(path)
+    return present
 
 
 def _state_items(state: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -384,6 +410,7 @@ def _was_scanned(row: dict[str, object]) -> bool:
 
 __all__ = [
     "detect_present_languages",
+    "detect_present_languages_detailed",
     "language_score_row",
     "language_score_rows",
     "languages_in_state",

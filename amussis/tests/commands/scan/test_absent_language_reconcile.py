@@ -21,7 +21,6 @@ import pytest
 from amussis.app.commands.scan import absent_language_reconcile as mod
 from amussis.app.commands.scan.cmd import _reconcile_absent_languages
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._scoring.policy.core import is_failure
 from amussis.engine._state.schema import empty_state
 from amussis.engine.plan_state import load_plan, save_plan
 from amussis.state_io import save_state
@@ -60,6 +59,20 @@ def _write_state(root: Path, lang: str, issues: list[dict]) -> Path:
 def _record(state_path: Path, issue_id: str) -> dict:
     document = json.loads(state_path.read_text(encoding="utf-8"))
     return document["work_items"][issue_id]
+
+def _patch_finder_empty(monkeypatch) -> None:
+    """Force the present-language probe to finder-empty on both spellings.
+
+    The sweep reads the detailed probe after the M2 fix and the plain probe
+    before it; patching both keeps one pin runnable against either tree.
+    """
+    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [], raising=False)
+    monkeypatch.setattr(
+        mod,
+        "detect_present_languages_detailed",
+        lambda path: ([], {}),
+        raising=False,
+    )
 
 def test_absent_language_state_resolves_deleted_file_findings(
     tmp_path, set_project_root
@@ -149,7 +162,7 @@ def test_lang_less_records_are_not_attributed_to_any_sweep(
     """
     root = set_project_root
     (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
-    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [])
+    _patch_finder_empty(monkeypatch)
     unattributed = _open_issue("smells::keep.py::x", "keep.py")
     del unattributed["lang"]
     state_path = _write_state(
@@ -222,7 +235,7 @@ def test_finderless_language_state_is_left_alone(
     monkeypatch.setattr(
         mod, "get_lang", lambda name: SimpleNamespace(name=name, file_finder=None)
     )
-    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [])
+    _patch_finder_empty(monkeypatch)
     state_path = _write_state(
         root,
         "fakelang",
@@ -298,19 +311,19 @@ def test_manual_disposition_in_absent_language_stays_put(tmp_path, set_project_r
     attestation = record.get("resolution_attestation") or {}
     assert attestation.get("scan_verified") is not True
 
-def test_surviving_file_records_resolve_lang_absent(
+def test_surviving_file_records_are_not_lang_absent_resolved(
     tmp_path, set_project_root, monkeypatch
 ):
-    """Finder-empty language: surviving-file OPEN records resolve lang_absent.
+    """Finder-empty language: a record whose own file still exists stays open.
 
-    The python finder finds nothing, so no detector will ever run for the
-    language again: finder-emptiness is direct tree evidence (same class
-    as file_deleted). Manual dispositions and project-level review records
-    stay untouched.
+    M2 pin: finder-emptiness alone is not per-record evidence. ``keep.py``
+    exists on disk (the finder may miss it via gitignore/exclusions or an
+    error), so its record is live-finding evidence, not absence. Manual
+    dispositions and project-level review records stay untouched too.
     """
     root = set_project_root
     (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
-    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [])
+    _patch_finder_empty(monkeypatch)
     wontfix = _open_issue("smells::keep.py::y", "keep.py")
     wontfix["status"] = "wontfix"
     state_path = _write_state(
@@ -327,16 +340,135 @@ def test_surviving_file_records_resolve_lang_absent(
 
     summaries = mod.reconcile_absent_language_states(root, ".")
 
-    assert len(summaries) == 1
-    assert "state.json" in summaries[0]
-    assert "no sources left" in summaries[0]
-    assert "language absent" in summaries[0]
+    assert summaries == []
     record = _record(state_path, "smells::keep.py::x")
-    assert record["status"] == "auto_resolved"
-    assert record["resolution_kind"] == "lang_absent"
-    assert is_failure(record, "strict") is False
+    assert record["status"] == "open"
+    assert record.get("resolution_kind") is None
     assert _record(state_path, "smells::keep.py::y")["status"] == "wontfix"
     assert _record(state_path, "review::.::naming")["status"] == "open"
+
+def test_existing_file_outside_finder_glob_is_not_swept(
+    tmp_path, set_project_root
+):
+    """M2 shape (b): existing file outside the finder glob is not swept.
+
+    The real python finder enumerates ``*.py`` only, so it finds nothing
+    under this root; the python-stamped record anchors on ``keep.txt``,
+    which exists. Finder-emptiness says nothing about that file: the
+    record stays open (pre-fix it resolved ``lang_absent``).
+    """
+    root = set_project_root
+    (root / "keep.txt").write_text("notes\n", encoding="utf-8")
+    state_path = _write_state(
+        root, "python", [_open_issue("smells::keep.txt::x", "keep.txt")]
+    )
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert summaries == []
+    record = _record(state_path, "smells::keep.txt::x")
+    assert record["status"] == "open"
+    assert record.get("resolution_kind") is None
+
+def test_suppressed_record_is_never_lang_absent_swept(
+    tmp_path, set_project_root, monkeypatch
+):
+    """M2 shape (c): suppressed records outrank the lang_absent sweep.
+
+    The record's file exists and the finder is empty, so pre-fix the
+    lang_absent path resolved it -- contradicting the suppressed
+    precedence guards in ``merge_issues`` (zone/scan_absent branches).
+    """
+    root = set_project_root
+    (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    _patch_finder_empty(monkeypatch)
+    suppressed = _open_issue("smells::keep.py::x", "keep.py")
+    suppressed["suppressed"] = True
+    suppressed["suppressed_at"] = _SCANNED_AT
+    state_path = _write_state(root, "python", [suppressed])
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert summaries == []
+    record = _record(state_path, "smells::keep.py::x")
+    assert record["status"] == "open"
+    assert record["suppressed"] is True
+    assert record.get("resolution_kind") is None
+
+def test_finder_failure_leaves_records_open_with_reduced_coverage(
+    tmp_path, set_project_root, monkeypatch
+):
+    """M2 shape (a): a finder that raises is not a finder that found nothing.
+
+    The python finder raises ``PermissionError`` (permission-denied tree);
+    pre-fix the probe swallowed that into "absent" and the sweep resolved
+    the surviving-file record ``lang_absent``. Post-fix the language is
+    not swept at all -- not even the ``file_deleted`` merge for a
+    gone-file record, because a tree the finder could not walk is not a
+    tree whose deletions were proved: both records stay open and a
+    reduced-coverage ``file_finder`` record is persisted for the language
+    (persisted even though this run resolves nothing).
+    """
+    from amussis.app.commands.helpers import by_language as by_language_mod
+    from amussis.app.commands.helpers.by_language import (
+        reduced_coverage_entries,
+    )
+    from amussis.engine._scoring.state_coverage import (
+        apply_scan_coverage_to_dimension_scores,
+    )
+
+    root = set_project_root
+    (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    state_path = _write_state(
+        root,
+        "python",
+        [
+            _open_issue("smells::keep.py::x", "keep.py"),
+            _open_issue("smells::gone.py::dead", "gone.py"),
+        ],
+    )
+
+    def _raising_finder(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    real_get_lang = by_language_mod.get_lang
+
+    def _get_lang(name):
+        if name == "python":
+            return SimpleNamespace(file_finder=_raising_finder)
+        return real_get_lang(name)
+
+    monkeypatch.setattr(by_language_mod, "get_lang", _get_lang)
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    record = _record(state_path, "smells::keep.py::x")
+    assert record["status"] == "open"
+    assert record.get("resolution_kind") is None
+    # Locked choice: the failed language's sweep does not run at all, so
+    # even the gone-file record is not file_deleted through this door.
+    gone = _record(state_path, "smells::gone.py::dead")
+    assert gone["status"] == "open"
+    assert gone.get("resolution_kind") is None
+    document = json.loads(state_path.read_text(encoding="utf-8"))
+    coverage = document.get("scan_coverage") or {}
+    python_coverage = coverage.get("python") or {}
+    assert python_coverage.get("status") == "reduced"
+    detectors = python_coverage.get("detectors") or {}
+    assert detectors.get("file_finder", {}).get("status") == "reduced"
+    assert "python" in reduced_coverage_entries(coverage)
+    assert summaries
+    assert any(
+        "python" in line and "reduced coverage" in line for line in summaries
+    )
+    # The undeclared ``file_finder`` id must surface through scoring's
+    # ``score_confidence`` projection as an ordinary reduction, never as
+    # corrupt input: no declared-detector filtering happens on that path.
+    apply_scan_coverage_to_dimension_scores(document, dimension_scores={})
+    score_confidence = document.get("score_confidence") or {}
+    assert score_confidence.get("status") == "reduced"
+    listed = {entry.get("detector") for entry in score_confidence.get("detectors") or []}
+    assert "file_finder" in listed
 
 def _sweep_args(**overrides) -> SimpleNamespace:
     defaults = {"state": None, "_by_language_child": False, "path": "."}
