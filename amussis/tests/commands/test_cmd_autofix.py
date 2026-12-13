@@ -261,6 +261,70 @@ class TestUnmatchedReportingAfterSave:
         assert events == ["saved", ("reported", 1)]
         assert state["work_items"]["unused::a.ts::foo"]["status"] == "fixed"
 
+    def test_a_boolean_post_fix_result_is_not_an_unmatched_count(
+        self, monkeypatch, tmp_path
+    ):
+        """A legacy ``post_fix`` returning a bool success flag counts as zero.
+
+        ``bool`` is an ``int`` subclass, so ``isinstance(result, int)`` turned
+        ``True`` into a cascade-unmatched count of one and printed "True
+        fixed symbol(s) matched no record". Only a real ``int`` count passes
+        through; every other return (bool included) means "no report".
+        """
+        from types import SimpleNamespace
+
+        import amussis.app.commands.autofix.apply_flow as flow_mod
+        import amussis.engine.plan_state as plan_state_mod
+
+        def _run_with_post_fix(post_fix, events):
+            state = {"issues": {}}
+
+            def fake_mutate(fn, _path):
+                result = fn(state)
+                events.append("saved")
+                return result
+
+            monkeypatch.setattr(flow_mod.state_mod, "mutate_state", fake_mutate)
+            monkeypatch.setattr(plan_state_mod, "has_living_plan", lambda _p: False)
+            monkeypatch.setattr(
+                flow_mod, "state_path", lambda _a: str(tmp_path / "state.json")
+            )
+            monkeypatch.setattr(
+                flow_mod,
+                "_print_unmatched_fixed_symbols",
+                lambda unmatched: events.append(("reported", unmatched)),
+            )
+            monkeypatch.setattr(
+                flow_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+            )
+            monkeypatch.setattr(flow_mod, "write_query", lambda _p: None)
+            monkeypatch.setattr(flow_mod, "resolve_lang", lambda _a: None)
+            monkeypatch.setattr(
+                flow_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {}
+            )
+            fixer = SimpleNamespace(detector="unused", post_fix=post_fix)
+            flow_mod._apply_and_report(
+                SimpleNamespace(),
+                tmp_path,
+                fixer,
+                "unused-imports",
+                entries=[],
+                results=[],
+                total_items=0,
+                lang=None,
+            )
+
+        bool_events: list = []
+        _run_with_post_fix(lambda *_a, **_k: True, bool_events)
+        assert bool_events == ["saved", ("reported", 0), "saved", ("reported", 0)]
+        assert all(
+            not (isinstance(e, tuple) and e[1] is True) for e in bool_events
+        ), bool_events
+
+        int_events: list = []
+        _run_with_post_fix(lambda *_a, **_k: 2, int_events)
+        assert int_events == ["saved", ("reported", 0), "saved", ("reported", 2)]
+
 
 class TestPrintFixSummary:
     """_print_fix_summary prints per-file summary table."""

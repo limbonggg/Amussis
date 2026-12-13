@@ -209,8 +209,14 @@ def _apply_and_report(
                 path, cast(dict, state), prev.overall or 0, False, lang=lang
             )
             # The cascade post-fix returns its unmatched count; other
-            # hooks return None.
-            return state, result if isinstance(result, int) else 0
+            # hooks return None. A bool is an int subclass, so a legacy
+            # hook returning a success flag must not pass as a count.
+            return (
+                state,
+                result
+                if isinstance(result, int) and not isinstance(result, bool)
+                else 0,
+            )
 
         state, cascade_unmatched = state_mod.mutate_state(
             _apply_post_fix, state_file
