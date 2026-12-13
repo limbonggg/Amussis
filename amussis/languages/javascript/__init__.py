@@ -10,11 +10,11 @@ generic_tool_lang(
     tools=[
         {
             "label": "ESLint",
-            "cmd": "npx eslint . --format json --no-error-on-unmatched-pattern",
+            "cmd": "npx --no-install eslint . --format json --no-error-on-unmatched-pattern",
             "fmt": "eslint",
             "id": "eslint_warning",
             "tier": 2,
-            "fix_cmd": "npx eslint . --fix --no-error-on-unmatched-pattern",
+            "fix_cmd": "npx --no-install eslint . --fix --no-error-on-unmatched-pattern",
         },
     ],
     exclude=["node_modules", "dist", "build", ".next", "coverage"],
