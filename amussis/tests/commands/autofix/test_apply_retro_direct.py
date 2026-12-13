@@ -127,10 +127,42 @@ def test_resolve_fixer_results_handles_generic_fixer_shape() -> None:
         {"file": "src/a.ts", "fixed": True},
         {"file": "src/b.ts", "fixed": True},
     ]
-    resolved = retro_mod._resolve_fixer_results(
+    resolved, unmatched = retro_mod._resolve_fixer_results(
         state, generic_results, "eslint-warning", "eslint-warning"
     )
     assert resolved == []
+    assert unmatched == 0
+
+
+def test_cascade_returns_unmatched_count_without_printing_it(
+    monkeypatch, capsys
+) -> None:
+    """Cascade hands its unmatched count back; reporting happens post-save."""
+    monkeypatch.setattr(retro_mod, "rel", lambda value: str(value))
+
+    results = FixResult(
+        entries=[
+            {
+                "file": "src/a.ts",
+                "removed": ["Foo", "Ghost"],
+                "lines_removed": 2,
+            }
+        ]
+    )
+    fixer = _FakeFixer(entries=[{"file": "src/a.ts"}], results=results)
+    lang = SimpleNamespace(fixers={"unused-imports": fixer})
+    state = _state_with_issue("unused::src/a.ts::Foo")
+
+    unmatched = retro_mod._cascade_unused_import_cleanup(
+        Path("."),
+        state=state,
+        _prev_score=0.0,
+        dry_run=False,
+        lang=lang,
+    )
+
+    assert unmatched == 1
+    assert "not matched" not in capsys.readouterr().out
 
 
 def test_generic_fixer_total_items_count() -> None:

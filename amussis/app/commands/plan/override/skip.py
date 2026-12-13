@@ -188,28 +188,22 @@ def _validate_temporary_skip_confirmation(
 def _validate_review_after(review_after: int | None) -> None:
     """Refuse a non-positive re-surface bound as bad input (exit 2).
 
-    ``plan skip --review-after 0`` and ``--review-after -3`` used to be accepted
-    and written into the skip record, where expiry is a single comparison,
+    Expiry is a single comparison,
     ``current_scan_count >= skipped_at_scan + review_after`` (see
-    ``engine/_plan/operations/skip.py::resurface_stale_skips``). Zero and every
-    negative therefore put the threshold *in the past*: the item resurfaces on
-    the very next reconciliation, so the skip defers nothing at all while the
-    command prints "Skipped N item(s)" and exits 0. Worse, the footer is guarded
-    by a truthy check, so ``0`` prints no re-surface line at all and ``-3``
-    prints "Will re-surface after -3 scan(s)". Either way the caller is told the
-    work was deferred for N scans, and it was not.
-
-    Enforced on the handler rather than in the parser so every caller of the
-    skip path is covered, including a future verb that reaches ``skip_items``
-    directly.
+    ``engine/_plan/operations/skip.py::resurface_stale_skips``): zero and every
+    negative put the threshold in the past, so the item resurfaces on the very
+    next reconciliation and the skip defers nothing. Enforced on the handler
+    rather than in the parser so every skip-path caller is covered.
     """
     if review_after is None or review_after >= 1:
         return
     raise UsageError(
         f"--review-after must be at least 1 (got {review_after}).\n"
-        "  Pass the number of scans to defer by, e.g. --review-after 3. "
+        "  Set the re-surface threshold with e.g. --review-after 3. "
         "A zero or negative bound expires the skip on the next reconciliation, "
-        "so nothing is actually deferred."
+        "so nothing is actually deferred. Resurfacing is checked at scan "
+        "reconciliation against the lifecycle scan count, which only "
+        "boundary scans advance."
     )
 
 
@@ -377,7 +371,12 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
 
     print(colorize(f"  {SKIP_KIND_LABELS[kind]} {count} item(s).", "green"))
     if review_after:
-        print(colorize(f"  Will re-surface after {review_after} scan(s).", "dim"))
+        print(colorize(
+            f"  Marked to re-surface at scan reconciliation when the "
+            f"lifecycle count reaches its threshold (review after "
+            f"{review_after}; only boundary scans advance that count).",
+            "dim",
+        ))
     if kind == "temporary":
         print(
             colorize(

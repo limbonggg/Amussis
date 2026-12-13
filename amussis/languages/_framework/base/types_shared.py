@@ -91,7 +91,9 @@ class FixerConfig:
     detector: str
     verb: str = "Fixed"
     dry_verb: str = "Would fix"
-    post_fix: Callable[..., None] | None = None
+    # May return an unmatched-symbol count for post-save reporting;
+    # hooks that only mutate state return None.
+    post_fix: Callable[..., int | None] | None = None
 
 
 @dataclass

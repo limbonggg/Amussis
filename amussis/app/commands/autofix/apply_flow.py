@@ -21,6 +21,7 @@ from .apply_retro import (
     _cascade_unused_import_cleanup,
     _SKIP_REASON_LABELS,
     _print_fix_retro,
+    _print_unmatched_fixed_symbols,
     _resolve_fixer_results,
     _warn_uncommitted_changes,
 )
@@ -159,10 +160,10 @@ def _apply_and_report(
 
     def _resolve(state: state_mod.StateModel):
         prev_snapshot = state_mod.score_snapshot(state)
-        resolved = _resolve_fixer_results(
+        resolved, unmatched = _resolve_fixer_results(
             cast(dict, state), results, fixer.detector, fixer_name
         )
-        return state, prev_snapshot, resolved
+        return state, prev_snapshot, resolved, unmatched
 
     # Q2: when a living plan exists, flip state and plan in one
     # transaction (state -> plan lock order) so the queue never keeps
@@ -176,19 +177,25 @@ def _apply_and_report(
 
         def _both(state: state_mod.StateModel, plan: dict):
             prev_snapshot = state_mod.score_snapshot(state)
-            resolved = _resolve_fixer_results(
+            resolved, unmatched = _resolve_fixer_results(
                 cast(dict, state), results, fixer.detector, fixer_name
             )
             _apply_resolution_to_plan(
                 plan, resolved, actor="autofix", state=cast(dict, state)
             )
-            return state, prev_snapshot, resolved
+            return state, prev_snapshot, resolved, unmatched
 
-        state, prev, resolved_ids = mutate_state_and_plan(
+        state, prev, resolved_ids, unmatched = mutate_state_and_plan(
             _both, Path(state_file), plan_path=plan_file
         )
     else:
-        state, prev, resolved_ids = state_mod.mutate_state(_resolve, state_file)
+        state, prev, resolved_ids, unmatched = state_mod.mutate_state(
+            _resolve, state_file
+        )
+
+    # The save above persisted the resolution; only now report the
+    # symbols that matched no record.
+    _print_unmatched_fixed_symbols(unmatched)
 
     new = state_mod.score_snapshot(state)
     print(f"\n  Auto-resolved {len(resolved_ids)} issues in state")
@@ -198,10 +205,17 @@ def _apply_and_report(
         post_fix = fixer.post_fix
 
         def _apply_post_fix(state: state_mod.StateModel):
-            post_fix(path, cast(dict, state), prev.overall or 0, False, lang=lang)
-            return state
+            result = post_fix(
+                path, cast(dict, state), prev.overall or 0, False, lang=lang
+            )
+            # The cascade post-fix returns its unmatched count; other
+            # hooks return None.
+            return state, result if isinstance(result, int) else 0
 
-        state = state_mod.mutate_state(_apply_post_fix, state_file)
+        state, cascade_unmatched = state_mod.mutate_state(
+            _apply_post_fix, state_file
+        )
+        _print_unmatched_fixed_symbols(cascade_unmatched)
 
     if skip_reasons is None:
         skip_reasons = {}
@@ -291,6 +305,7 @@ __all__ = [
     "_detect",
     "_print_fix_summary",
     "_print_fix_retro",
+    "_print_unmatched_fixed_symbols",
     "_report_dry_run",
     "_resolve_fixer_results",
     "_warn_uncommitted_changes",

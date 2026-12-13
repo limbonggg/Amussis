@@ -19,7 +19,10 @@ from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score
-from amussis.base.output.agent_guidance import print_agent_guidance
+from amussis.base.output.agent_guidance import (
+    SUBJECTIVE_REVIEW_GUIDANCE,
+    print_agent_guidance,
+)
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_ops import is_assessment_request
 from amussis.engine.work_queue import ATTEST_EXAMPLE, is_auto_fix_item
@@ -77,16 +80,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
             )
         print(colorize("\n  Review with:", "dim"))
         print(f"    {primary}")
-        print_agent_guidance(
-            "Hey — this is a subjective review item. Run"
-            " `amussis review --prepare` to generate the"
-            " review packet (one batch per dimension)."
-            " Review each batch with your LLM/agent of"
-            " choice, write ALL issues to issues.json,"
-            " then import with `--import issues.json"
-            " --scan-after-import`. Batches are"
-            " pre-defined — do NOT regroup them yourself."
-        )
+        print_agent_guidance(SUBJECTIVE_REVIEW_GUIDANCE)
         return
 
     primary = item.get("primary_command", "")

@@ -85,6 +85,24 @@ def test_command_has_no_placeholder(cfg):
     )
 
 
+def _closure_text(fn, name):
+    """Registered command string captured by *fn* under closure var *name*."""
+    freevars = fn.__code__.co_freevars
+    return fn.__closure__[freevars.index(name)].cell_contents
+
+
+def test_eslint_command_uses_no_install_npx(cfg):
+    """The eslint detect/fix commands go through ``npx --no-install`` so a
+    scan never downloads an unpinned eslint release; only a locally
+    installed eslint (via npx's local resolution) may run."""
+    detect_fn = cfg.detect_commands["eslint_warning"]
+    cmd = _closure_text(detect_fn, "cmd")
+    assert cmd.split()[:3] == ["npx", "--no-install", "eslint"]
+    fix_fn = cfg.fixers["eslint-warning"].fix
+    fix_cmd = _closure_text(fix_fn, "fix_cmd")
+    assert fix_cmd.split()[:3] == ["npx", "--no-install", "eslint"]
+
+
 def test_fix_cmd_registered(cfg):
     """JavaScript supports autofix — at least one fixer must be registered."""
     assert cfg.fixers, "expected at least one fixer (fix_cmd) to be registered for JavaScript"

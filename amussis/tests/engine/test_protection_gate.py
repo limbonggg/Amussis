@@ -20,6 +20,9 @@ from amussis.engine._plan.triage.protection import (
     protection_refusal_detail,
     protection_state,
 )
+from amussis.base.enums import Status
+from amussis.engine._plan.schema import empty_plan
+from amussis.engine._plan.sync import ReconcileResult, reconcile_plan
 from amussis.engine.plan_state import load_plan
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
@@ -172,3 +175,61 @@ def test_refusal_detail_matches_the_recovery_the_loader_accepts(tmp_path) -> Non
     )
     healed = load_plan(path)
     assert protection_state(healed).corrupt is False
+
+
+def test_clear_returns_empty_when_nothing_is_protected() -> None:
+    assert clear_protected_triage_artifacts({}) == []
+    assert clear_protected_triage_artifacts(_plan_with_meta({})) == []
+
+
+def test_clear_returns_only_protected_ids_it_acted_on() -> None:
+    plan = {
+        "epic_triage_meta": {
+            "protected_review_issue_ids": ["review::a", "review::b"]
+        },
+        "queue_order": ["review::a", "obj::c"],
+    }
+    state = {
+        "issues": {
+            "review::a": {"status": Status.OPEN},
+            "review::b": {"status": Status.OPEN},
+        }
+    }
+    assert clear_protected_triage_artifacts(plan, state) == ["review::a"]
+    assert plan["queue_order"] == ["obj::c"]
+
+
+def test_clear_returns_ids_whose_status_it_flipped_open() -> None:
+    plan = _plan_with_meta({"protected_review_issue_ids": ["review::a"]})
+    state = {"issues": {"review::a": {"status": Status.TRIAGED_OUT}}}
+    assert clear_protected_triage_artifacts(plan, state) == ["review::a"]
+    assert state["issues"]["review::a"]["status"] == Status.OPEN
+
+
+def test_clear_reports_override_cluster_clear_and_keeps_user_prose() -> None:
+    plan = {
+        "epic_triage_meta": {"protected_review_issue_ids": ["review::a"]},
+        "overrides": {
+            "review::a": {"cluster": "auto-x", "description": "keep me"}
+        },
+    }
+    assert clear_protected_triage_artifacts(plan) == ["review::a"]
+    assert plan["overrides"]["review::a"] == {
+        "cluster": None,
+        "description": "keep me",
+    }
+
+
+def test_reconcile_result_carries_protected_flips_and_marks_dirty() -> None:
+    assert ReconcileResult(protected_triage_flipped=["review::a"]).dirty is True
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {"protected_review_issue_ids": ["review::a"]}
+    plan["queue_order"] = ["review::a"]
+    state = {
+        "issues": {"review::a": {"status": Status.OPEN}},
+        "dimension_scores": {},
+        "scan_count": 1,
+    }
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    assert result.protected_triage_flipped == ["review::a"]
+    assert "review::a" not in plan["queue_order"]

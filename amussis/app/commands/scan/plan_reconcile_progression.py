@@ -93,6 +93,27 @@ def _display_reconcile_results(
                 "cyan",
             )
         )
+    effects: list[str] = []
+    if result.auto_cluster_changes:
+        effects.append(f"auto-cluster changes: {result.auto_cluster_changes}")
+    if result.queue_entries_pruned:
+        effects.append(
+            f"pruned: {len(result.queue_entries_pruned)} stale queue entry(ies)"
+        )
+    if result.phase_cleanup_pruned:
+        effects.append(
+            f"phase-cleanup pruned: {len(result.phase_cleanup_pruned)}"
+        )
+    if result.workflow_injected_ids:
+        effects.append(
+            f"workflow items injected: {len(result.workflow_injected_ids)}"
+        )
+    if result.protected_triage_flipped:
+        effects.append(
+            f"protected triage items flipped: {len(result.protected_triage_flipped)}"
+        )
+    if effects:
+        print(colorize(f"  Plan: reconcile — {', '.join(effects)}.", "cyan"))
 
 
 def _append_postflight_scan_progression(

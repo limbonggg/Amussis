@@ -175,6 +175,7 @@ def reconcile_plan_post_scan(
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
+    on_boundary_verdict: Callable[[bool], None],
 ) -> PostScanOutcome | None:
     """Reconcile plan queue metadata and stale subjective review dimensions.
 
@@ -189,6 +190,14 @@ def reconcile_plan_post_scan(
     the caller-owned score-lifecycle mutations under the held lock and returns
     ``(changed, postflight_changed)``; it receives the post-structural
     boundary verdict so cycle ticks fire only at a cycle boundary.
+    ``on_boundary_verdict`` runs exactly once with that verdict: immediately
+    after it is computed and before the boundary pipeline or any cycle
+    tick reads the folded lifecycle count, so caller-owned scan stamps
+    the merge wrote from the pre-merge peek are aligned with the verdict
+    first. On ``force_rescan`` the verdict is known upfront, so it runs
+    before the rescan carry-forward reads the count instead. Structural
+    reconciliation runs before the verdict by necessity and still reads
+    the peek fold; that lag is by design.
     """
     with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
         return _reconcile_plan_post_scan_locked(
@@ -199,6 +208,7 @@ def reconcile_plan_post_scan(
             force_rescan=force_rescan,
             persist_state=persist_state,
             sync_cycle_meta=sync_cycle_meta,
+            on_boundary_verdict=on_boundary_verdict,
         )
 
 
@@ -211,6 +221,7 @@ def _reconcile_plan_post_scan_locked(
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
+    on_boundary_verdict: Callable[[bool], None],
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
@@ -224,7 +235,14 @@ def _reconcile_plan_post_scan_locked(
 
     # ``--force-rescan`` is the attested cycle reset: it always crosses
     # the boundary, fires the disruptive cycle reset, and refreshes the
-    # preserved baseline (see the ``sync_cycle_meta`` callback).
+    # preserved baseline (see the ``sync_cycle_meta`` callback). The
+    # verdict is known upfront here, so announce it before the
+    # carry-forward below reads the folded lifecycle count; the
+    # post-structural announcement further down is skipped on this path.
+    boundary_announced = False
+    if force_rescan:
+        on_boundary_verdict(True)
+        boundary_announced = True
     rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan else 0
     dirty = rescan_reset_count > 0
     if force_rescan and phase_before == "plan":
@@ -258,9 +276,12 @@ def _reconcile_plan_post_scan_locked(
     # Post-structural verdict is truth: a scan whose supersession drains
     # the queue IS the boundary scan (the pre-gate contract). The
     # pre-merge peek only predicted merge-time options; when this verdict
-    # flips that prediction, ``sync_cycle_meta`` corrects the stamps the
-    # merge wrote before any tick reads them.
+    # flips that prediction, ``on_boundary_verdict`` corrects the stamps
+    # the merge wrote here, before the boundary pipeline or any tick
+    # reads the folded lifecycle count.
     boundary_crossed = live_planned_queue_empty(plan) or force_rescan
+    if not boundary_announced:
+        on_boundary_verdict(boundary_crossed)
     statuses_after = {
         fid: issue.get("status")
         for fid, issue in (

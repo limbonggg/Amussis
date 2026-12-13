@@ -151,7 +151,12 @@ tree: every bare lookup goes through
 `amussis.base.exec_resolution.resolve_tool_path`, which searches absolute
 `PATH` entries outside the scan root only, on every platform. The
 `npx jscpd` fallback is pinned to an exact version (`jscpd@5.4.3`), never
-the mutable registry latest.
+the mutable registry latest. The TypeScript unused-declaration check
+prefers the local `node_modules/.bin/tsc` and falls back to
+`npx --no-install tsc`; likewise the JavaScript ESLint commands run as
+`npx --no-install eslint …`. With `--no-install`, npx only ever runs a
+tool that is already installed locally — it never downloads an unpinned
+release during a scan, and a missing tool is reported unavailable instead.
 
 `amussis scan` prints a preflight warning listing any `build.rs` files,
 proc-macro crates (`[lib] proc-macro = true`), and `.cargo/config.toml`
@@ -195,9 +200,24 @@ proceeds on the content address alone, exactly as in the unkeyed mode above —
 setting the key does not enforce it.
 
 While the key is set, amussis itself holds it in the parent process
-environment, and every child it spawns for tooling gets an environment
-scrubbed of the key — the strip applies after any caller-supplied
-overrides and matches the name under any casing. On Linux the parent
+environment, and every child it spawns for tooling through the
+`subprocess` APIs it uses (`run`, `Popen`, `check_output`, `check_call`,
+`call` — direct, aliased, injected-runner, and `getattr(subprocess, …)`
+forms alike) gets an environment scrubbed of the key — the strip applies
+after any caller-supplied overrides and matches the name under any casing.
+A test-suite AST guard enforces this over the production modules: each
+such spawn's `env` must provably come from `build_child_env`, judged on
+the final effective value when a `**kwargs` dict's `env` is overwritten
+in the same frame — a conditional (branch/loop) overwrite or an
+env-removing mutation (`del`, `pop`, `|=`, `clear`) cannot hide behind
+an earlier scrubbed write, and cannot rescue an unscrubbed one. That
+guard is narrower than "every child", stated
+plainly: it does not cover other process-creation APIs such as
+`os.system` or `os.spawn*` — amussis production code uses none today, and
+one would inherit the parent environment (anchor key included), so such
+a call must never be added without its own scrubbing. The guard also
+only inspects files that parse; an unparseable file yields no guard
+findings rather than failing closed. On Linux the parent
 additionally marks itself non-dumpable at startup
 (`prctl(PR_SET_DUMPABLE, 0)`), closing the readback channel a same-user
 child otherwise has via `/proc/<pid>/environ`; the guard is the parent's

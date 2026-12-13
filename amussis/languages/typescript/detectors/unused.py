@@ -67,12 +67,18 @@ def _local_tsc_candidate(project_root: Path) -> Path | None:
 
 
 def _tsc_prefix(project_root: Path) -> list[str]:
-    """Resolve the compiler invocation: `npx tsc`, a local binary, or `tsc`.
+    """Resolve the compiler invocation.
 
-    Bare ``npx``/``tsc`` resolve outside *project_root* (SEC-S3). The
-    ``node_modules/.bin/tsc`` arm is repo-local code the project itself
-    installed — intentional trusted-code execution, like Cargo build
-    scripts (see ``reference/trust.md``); the bare-PATH arms never are.
+    Order: local ``.bin/tsc``, ``npx --no-install tsc``, or bare ``tsc``.
+
+    The project-local ``node_modules/.bin/tsc`` wins first: asking
+    ``npx`` first could fetch and run an unpinned compiler from the
+    registry. The ``npx`` fallback therefore carries ``--no-install``
+    — npx considers only what is already installed locally and never
+    downloads. Bare ``npx``/``tsc`` resolve outside *project_root*.
+    The local arm is repo-local code the project itself installed —
+    intentional trusted-code execution, like Cargo build scripts
+    (see ``reference/trust.md``); the bare-PATH arms never are.
     On Windows the local arm prefers the ``.bin/tsc.CMD`` sibling npm
     lays beside the extensionless POSIX launcher (the same hazard
     ``exec_resolution`` documents for PATH): ``CreateProcess`` cannot
@@ -80,12 +86,12 @@ def _tsc_prefix(project_root: Path) -> list[str]:
     sibling is exactly what the spawn shim wraps. Off Windows the
     extensionless script stays first.
     """
-    npx_path = resolve_tool_path("npx", project_root)
-    if npx_path:
-        return [npx_path, "tsc"]
     local_tsc = _local_tsc_candidate(project_root)
     if local_tsc is not None:
         return [str(local_tsc)]
+    npx_path = resolve_tool_path("npx", project_root)
+    if npx_path:
+        return [npx_path, "--no-install", "tsc"]
     tsc_path = resolve_tool_path("tsc", project_root)
     if tsc_path:
         return [tsc_path]
@@ -98,7 +104,8 @@ def _run_tsc_unused_check(
 ) -> subprocess.CompletedProcess[str]:
     """Run the unused-symbol check for one project root.
 
-    Prefers `npx tsc`, then the nearest ancestor's `node_modules/.bin/tsc`, then `tsc`.
+    Prefers the nearest ancestor's `node_modules/.bin/tsc`, then
+    `npx --no-install tsc`, then bare `tsc`.
     """
     cmd = _tsc_prefix(project_root)
 

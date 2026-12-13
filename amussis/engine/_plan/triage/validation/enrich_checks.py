@@ -11,7 +11,13 @@ from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
 
-_PATH_RE = re.compile(r"(?:[\w./-]+/)[\w.-]+\.[A-Za-z][A-Za-z0-9_]*(?::\d+(?:[-:]\d+)?)?")
+# Path extraction is one left-to-right scan, not a backtracking pattern:
+# _TOKEN_RE matches maximal runs of path characters in a single pass, then
+# each token is validated segment by segment exactly once. No position is
+# retried with a shorter prefix, so each character is visited a bounded
+# number of times and a detail string of length n costs O(n) — including
+# hostile slash-heavy text with no extension to match.
+_TOKEN_RE = re.compile(r"[\w@+.\-/\\]+")
 _URL_RE = re.compile(r"https?://[^\s\"'<>`)\]]+")
 _LINE_SUFFIX_RE = re.compile(r":\d+(?:[-:]\d+)?$")
 _EXT_SWAPS = {".ts": ".tsx", ".tsx": ".ts", ".js": ".jsx", ".jsx": ".js"}
@@ -40,12 +46,122 @@ def _cluster_steps(cluster: dict) -> list[dict]:
     ]
 
 
+def _is_ascii_letter(char: str) -> bool:
+    return "a" <= char <= "z" or "A" <= char <= "Z"
+
+
+def _is_extension_char(char: str) -> bool:
+    return (
+        char in "+_"
+        or _is_ascii_letter(char)
+        or "0" <= char <= "9"
+    )
+
+
+def _segment_extension_end(text: str, seg_start: int, seg_end: int) -> int | None:
+    """Return just past the extension in one segment, or None if it has none.
+
+    The extension follows the last dot that is preceded by a non-empty stem
+    and followed by a letter; it runs over letters, digits, underscores and
+    plus signs (so ``main.c++`` keeps its suffix). Scanning backwards for
+    that dot visits each segment character once.
+    """
+    for dot in range(seg_end - 1, seg_start, -1):
+        if text[dot] == "." and dot + 1 < seg_end and _is_ascii_letter(text[dot + 1]):
+            end = dot + 1
+            while end < seg_end and _is_extension_char(text[end]):
+                end += 1
+            return end
+    return None
+
+
+def _token_match_end(text: str, start: int, end: int) -> int | None:
+    """Return just past the extension of the last filename-like segment in a token.
+
+    A filename segment only counts when a directory part precedes it: at
+    least one character plus a separator (so a lone leading ``/`` does not
+    qualify ``/file.py``, while ``/outside/src/file.py`` does). Earlier
+    segments keep their match when a later segment has no usable
+    extension, mirroring the prefix a greedy pattern would return.
+    """
+    match_end: int | None = None
+    seg_start = start
+    pos = start
+    while pos <= end:
+        if pos == end or text[pos] in "/\\":
+            seg_end = pos
+            if seg_start - start >= 2:
+                ext_end = _segment_extension_end(text, seg_start, seg_end)
+                if ext_end is not None:
+                    match_end = ext_end
+            if pos == end:
+                break
+            seg_start = pos + 1
+        pos += 1
+    return match_end
+
+
+def _is_schemeless_url(token: str) -> bool:
+    """Return whether a token starts with a dotted host segment.
+
+    ``docs.python.org/3/...`` and ``example.com/src/file.py`` are URLs, not
+    in-repository paths: their first segment is a host name made of
+    alphanumeric/hyphen labels ending in an alphabetic TLD of length >= 2.
+    """
+    sep_positions = [pos for pos in (token.find("/"), token.find("\\")) if pos >= 0]
+    if not sep_positions:
+        return False
+    labels = token[: min(sep_positions)].split(".")
+    if len(labels) < 2:
+        return False
+    for label in labels:
+        if not label or any(
+            not (char.isascii() and (char.isalnum() or char == "-")) for char in label
+        ):
+            return False
+    tld = labels[-1]
+    return len(tld) >= 2 and tld.isascii() and tld.isalpha()
+
+
+def _line_suffix_end(text: str, start: int) -> int:
+    """Return just past an optional ``:N``, ``:N-M`` or ``:N:M`` suffix at ``start``."""
+    if start >= len(text) or text[start] != ":":
+        return start
+    end = start + 1
+    while end < len(text) and "0" <= text[end] <= "9":
+        end += 1
+    if end == start + 1:
+        return start
+    if end < len(text) and text[end] in "-:":
+        extra_end = end + 1
+        while extra_end < len(text) and "0" <= text[extra_end] <= "9":
+            extra_end += 1
+        if extra_end > end + 1:
+            return extra_end
+    return end
+
+
 def _detail_paths(detail: str) -> list[str]:
-    """Extract file paths from one step detail string."""
+    """Extract file paths from one step detail string.
+
+    Scheme URLs are blanked first; schemeless URLs are skipped per token.
+    Backslash separators are normalized to ``/`` so existence checks and
+    directory grouping see one spelling on every platform.
+    """
     if not detail:
         return []
     cleaned = _URL_RE.sub(" ", detail)
-    return _PATH_RE.findall(cleaned)
+    paths: list[str] = []
+    for token_match in _TOKEN_RE.finditer(cleaned):
+        start, end = token_match.span()
+        if _is_schemeless_url(token_match.group()):
+            continue
+        match_end = _token_match_end(cleaned, start, end)
+        if match_end is None:
+            continue
+        suffix_end = _line_suffix_end(cleaned, match_end)
+        paths.append(cleaned[start:suffix_end].replace("\\", "/"))
+    return paths
 
 
 def _path_exists_or_alt_exists(repo_root: Path, path_str: str) -> bool:
@@ -55,7 +171,7 @@ def _path_exists_or_alt_exists(repo_root: Path, path_str: str) -> bool:
     except (OSError, RuntimeError, ValueError):
         return False
 
-    candidate = root / strip_line_suffix(path_str)
+    candidate = root / strip_line_suffix(path_str).replace("\\", "/")
     alt_ext = _EXT_SWAPS.get(candidate.suffix)
     candidates = [candidate]
     if alt_ext:

@@ -257,10 +257,9 @@ def _scan_review_cache(
 
 def _persist_detector_cache(runtime: ScanRuntime) -> None:
     """Best-effort write of this scan's detector cache beside the state file.
-
-    The write happens inside the state lock the merge already holds and is
-    atomic, but a failure is only logged: the cache is regenerable, and losing
-    it must not fail a scan that already merged successfully.
+    Atomic under the merge's state lock; failures are only logged (the cache is
+    regenerable). Only the runtime language's subtree is written, so stale slots
+    loaded at scan start cannot revert a fresher concurrent scan's subtree.
     """
     if runtime.state_path is None or runtime.lang is None:
         return
@@ -270,11 +269,13 @@ def _persist_detector_cache(runtime: ScanRuntime) -> None:
     )
     if not isinstance(detectors, dict):
         return
+    lang_name = getattr(runtime.lang, "name", None)
     try:
         runtime.detector_cache_fingerprint = save_detector_cache(
             runtime.state_path,
             detectors,
             previous_fingerprint=runtime.detector_cache_fingerprint,
+            lang=lang_name if isinstance(lang_name, str) and lang_name.strip() else None,
         )
     except OSError as exc:
         logger.warning(

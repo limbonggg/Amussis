@@ -853,7 +853,9 @@ class TestResolveHelperModules:
             captured["state_path"] = path
             return fake_state
 
-        monkeypatch.setattr(command_runtime_mod, "load_config", lambda: {"badge": True})
+        monkeypatch.setattr(
+            command_runtime_mod, "load_config", lambda strip_config_fn=None: {"badge": True}
+        )
         monkeypatch.setattr(command_runtime_mod, "state_path", lambda _args: Path("var/amussis.json"))
         monkeypatch.setattr(command_runtime_mod, "load_state", _fake_load_state)
 

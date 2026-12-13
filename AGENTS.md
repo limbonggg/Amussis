@@ -111,7 +111,9 @@ review: intelligence/review prepare packets → external reviewing agent (no LLM
 triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json;
         `plan apply` (contract: `plan schema`) materializes a bulk cluster/defer/queue payload through the
         same operations in one state+plan transaction (validation-first;
-        exit 2 malformed / 3 gate-refused; completes nothing)
+        exit 2 malformed / 3 gate-refused; completes nothing — its reconcile
+        may regenerate auto-clusters, inject workflow synthetics, prune stale
+        entries, and flip protected triage artifacts)
 next:   plan.json + state.json → build_execution_queue → build_work_queue
         → highest-priority item + coaching
 ```

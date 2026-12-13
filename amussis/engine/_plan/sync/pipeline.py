@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -77,6 +77,7 @@ class ReconcileResult:
     phase_cleanup_pruned: list[str] | None = None
     checkpoint_plan_start: dict | None = None
     checkpoint_prev_start: dict | None = None
+    protected_triage_flipped: list[str] = field(default_factory=list)
 
     @property
     def dirty(self) -> bool:
@@ -84,16 +85,15 @@ class ReconcileResult:
             (
                 self.subjective is not None and bool(self.subjective.changes),
                 self.auto_cluster_changes > 0,
-                self.communicate_score is not None
-                and bool(self.communicate_score.changes),
+                self.communicate_score is not None and bool(self.communicate_score.changes),
                 self.create_plan is not None and bool(self.create_plan.changes),
                 self.triage is not None
                 and bool(
                     self.triage.changes or getattr(self.triage, "deferred", False)
                 ),
                 self.lifecycle_phase_changed,
-                bool(self.queue_entries_pruned),
-                bool(self.phase_cleanup_pruned),
+                bool(self.queue_entries_pruned) or bool(self.phase_cleanup_pruned),
+                bool(self.protected_triage_flipped),
             )
         )
 
@@ -473,7 +473,7 @@ def reconcile_plan(
     """
     result = ReconcileResult()
 
-    clear_protected_triage_artifacts(plan, state)
+    result.protected_triage_flipped = clear_protected_triage_artifacts(plan, state)
 
     result.queue_entries_pruned = [
         *_migrate_prune_stale_subjective(plan),

@@ -142,8 +142,9 @@ class TestDenoFallback:
         result = ts_unused_mod._run_tsc_unused_check(tmp_path, tsconfig)
 
         assert result.stdout == ""
-        assert recorded["args"][:7] == [
+        assert recorded["args"][:8] == [
             npx_path,
+            "--no-install",
             "tsc",
             "--project",
             str(tsconfig),
@@ -153,6 +154,31 @@ class TestDenoFallback:
         ]
         assert recorded["cwd"] == tmp_path
         assert recorded["timeout"] == 120
+
+    def test_tsc_prefix_prefers_local_bin_over_npx(self, tmp_path, monkeypatch):
+        """A project-local ``.bin/tsc`` wins over ``npx`` — npx must never
+        be consulted first, or it can fetch an unpinned compiler."""
+        bin_dir = tmp_path / "node_modules" / ".bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "tsc").touch()
+        monkeypatch.setattr(
+            ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
+        )
+        assert ts_unused_mod._tsc_prefix(tmp_path) == [str(bin_dir / "tsc")]
+
+    def test_tsc_prefix_npx_fallback_uses_no_install(self, tmp_path, monkeypatch):
+        """Without a local ``.bin/tsc``, the npx fallback carries
+        ``--no-install`` so npx never downloads an unpinned compiler."""
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        assert ts_unused_mod._tsc_prefix(tmp_path) == [
+            "/opt/bin/npx",
+            "--no-install",
+            "tsc",
+        ]
 
     def test_local_tsc_candidate_prefers_cmd_sibling_on_windows(
         self, tmp_path, monkeypatch
@@ -319,7 +345,7 @@ class TestDenoFallback:
             stderr = ""
 
         def _fake_run(*args, **kwargs):
-            tsconfig_path = Path(args[0][3])
+            tsconfig_path = Path(args[0][4])
             recorded["path"] = tsconfig_path
             recorded["config"] = json.loads(tsconfig_path.read_text())
             return _Result()

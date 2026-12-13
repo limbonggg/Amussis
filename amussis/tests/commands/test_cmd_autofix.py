@@ -5,6 +5,7 @@ from amussis.app.commands.autofix.apply_flow import (
     _SKIP_REASON_LABELS,
     _print_fix_retro,
     _print_fix_summary,
+    _print_unmatched_fixed_symbols,
     _resolve_fixer_results,
 )
 from amussis.app.commands.autofix.cmd import (
@@ -86,7 +87,7 @@ class TestResolveFixerResults:
             ("unused::a.ts::bar", "open"),
         )
         results = [{"file": "a.ts", "removed": ["foo"]}]
-        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        resolved, unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == ["unused::a.ts::foo"]
         assert state["work_items"]["unused::a.ts::foo"]["status"] == "fixed"
         assert state["work_items"]["unused::a.ts::bar"]["status"] == "open"
@@ -98,7 +99,7 @@ class TestResolveFixerResults:
             ("unused::a.ts::foo", "fixed"),
         )
         results = [{"file": "a.ts", "removed": ["foo"]}]
-        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        resolved, unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == []
 
     def test_skips_nonexistent_issues(self, monkeypatch):
@@ -106,25 +107,35 @@ class TestResolveFixerResults:
 
         state = self._make_state_with_issues()
         results = [{"file": "a.ts", "removed": ["ghost"]}]
-        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        resolved, unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == []
+        assert unmatched == 1
 
-    def test_unmatched_symbol_is_reported(self, monkeypatch, capsys):
-        """A fixer symbol with no record is reported, not silently skipped."""
+    def test_unmatched_symbol_is_counted_not_printed_by_the_resolver(
+        self, monkeypatch, capsys
+    ):
+        """The resolver runs inside the save transaction, so it must not
+        print: it returns the count and the caller reports it after saving."""
         monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
 
         state = self._make_state_with_issues(("unused::a.ts::foo", "open"))
         results = [{"file": "a.ts", "removed": ["foo", "ghost"]}]
-        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        resolved, unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == ["unused::a.ts::foo"]
+        assert unmatched == 1
+        assert "not matched" not in capsys.readouterr().out
+
+        _print_unmatched_fixed_symbols(unmatched)
         out = capsys.readouterr().out
         assert "not matched to any record" in out
         assert "next scan resolves it" in out
 
-        # A matched-but-not-open symbol is not unmatched: no note.
-        _resolve_fixer_results(
+        # A matched-but-not-open symbol is not unmatched: nothing to report.
+        _, unmatched = _resolve_fixer_results(
             state, [{"file": "a.ts", "removed": ["foo"]}], "unused", "unused-imports"
         )
+        assert unmatched == 0
+        _print_unmatched_fixed_symbols(unmatched)
         assert "not matched" not in capsys.readouterr().out
 
     def test_adds_auto_fix_note(self, monkeypatch):
@@ -150,7 +161,7 @@ class TestResolveFixerResults:
             {"file": "a.ts", "removed": ["foo"]},
             {"file": "b.ts", "removed": ["bar"]},
         ]
-        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        resolved, unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert len(resolved) == 2
 
     def test_resolves_names_a_tool_fixer_confirmed(self, monkeypatch):
@@ -165,7 +176,7 @@ class TestResolveFixerResults:
             ("lint::a.ts::max-line::9::1", "open"),
         )
         results = [{"file": "a.ts", "fixed_count": 2, "resolved": ["wrap::3::1"]}]
-        resolved = _resolve_fixer_results(state, results, "lint", "lint")
+        resolved, unmatched = _resolve_fixer_results(state, results, "lint", "lint")
         assert resolved == []
         assert state["work_items"]["lint::a.ts::wrap::a1b2c3d4"]["status"] == "open"
         assert state["work_items"]["lint::a.ts::max-line::9::1"]["status"] == "open"
@@ -178,7 +189,7 @@ class TestResolveFixerResults:
             ("lint::a.ts::max-line::9::1", "open"),
         )
         results = [{"file": "a.ts", "fixed_count": 2, "resolved": ["wrap::3::1"]}]
-        resolved = _resolve_fixer_results(state, results, "lint", "lint")
+        resolved, unmatched = _resolve_fixer_results(state, results, "lint", "lint")
         assert resolved == ["lint::a.ts::wrap::3::1"]
         assert state["work_items"]["lint::a.ts::max-line::9::1"]["status"] == "open"
 
@@ -189,8 +200,66 @@ class TestResolveFixerResults:
             ("unused::a.ts::foo#2", "open"),
         )
         results = [{"file": "a.ts", "removed": ["foo#2"]}]
-        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        resolved, unmatched = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == ["unused::a.ts::foo#2"]
+
+
+class TestUnmatchedReportingAfterSave:
+    """The unmatched report belongs after persistence, not inside it."""
+
+    def test_report_prints_after_the_save(self, monkeypatch, tmp_path):
+        from types import SimpleNamespace
+
+        import amussis.app.commands.autofix.apply_flow as flow_mod
+        import amussis.app.commands.autofix.apply_retro as retro_mod
+        import amussis.engine.plan_state as plan_state_mod
+
+        events: list = []
+        state = {
+            "issues": {
+                "unused::a.ts::foo": {"status": "open", "note": None},
+            }
+        }
+
+        def fake_mutate(fn, _path):
+            result = fn(state)
+            events.append("saved")
+            return result
+
+        monkeypatch.setattr(retro_mod, "rel", lambda p: str(p))
+        monkeypatch.setattr(flow_mod.state_mod, "mutate_state", fake_mutate)
+        monkeypatch.setattr(plan_state_mod, "has_living_plan", lambda _p: False)
+        monkeypatch.setattr(
+            flow_mod, "state_path", lambda _a: str(tmp_path / "state.json")
+        )
+        monkeypatch.setattr(
+            flow_mod,
+            "_print_unmatched_fixed_symbols",
+            lambda unmatched: events.append(("reported", unmatched)),
+        )
+        monkeypatch.setattr(
+            flow_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+        )
+        monkeypatch.setattr(flow_mod, "write_query", lambda _p: None)
+        monkeypatch.setattr(flow_mod, "resolve_lang", lambda _a: None)
+        monkeypatch.setattr(
+            flow_mod.narrative_mod, "compute_narrative", lambda *_a, **_k: {}
+        )
+
+        fixer = SimpleNamespace(detector="unused", post_fix=None)
+        flow_mod._apply_and_report(
+            SimpleNamespace(),
+            tmp_path,
+            fixer,
+            "unused-imports",
+            entries=[{"file": "a.ts"}],
+            results=[{"file": "a.ts", "removed": ["foo", "ghost"]}],
+            total_items=2,
+            lang=None,
+        )
+
+        assert events == ["saved", ("reported", 1)]
+        assert state["work_items"]["unused::a.ts::foo"]["status"] == "fixed"
 
 
 class TestPrintFixSummary:

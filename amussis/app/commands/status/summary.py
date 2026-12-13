@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from amussis.app.commands.helpers.by_language import reduced_coverage_message
-from amussis.app.commands.helpers.score_update import is_score_confidence_reduced
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score

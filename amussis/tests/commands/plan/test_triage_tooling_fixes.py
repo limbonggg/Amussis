@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,82 @@ def test_steps_with_bad_paths_urls_and_bare_symbols_ignored(tmp_path: Path) -> N
         },
     ])
     assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_scoped_package_path_uses_full_spelling(tmp_path: Path) -> None:
+    """Scoped package paths (@scope/...) validate whole and report whole when missing."""
+    existing = tmp_path / "node_modules" / "@scope" / "pkg" / "index.ts"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("export {}")
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update node_modules/@scope/pkg/index.ts to fix it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    missing_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update node_modules/@scope/pkg/missing.ts to fix it"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(missing_plan, tmp_path),
+        "node_modules/@scope/pkg/missing.ts",
+    )
+
+
+def test_steps_with_bad_paths_backslash_path_uses_slash_spelling(tmp_path: Path) -> None:
+    """Windows backslash paths validate against the tree and report slash-normalized."""
+    missing_plan = _plan_with_steps([
+        {"title": "fix", "detail": r"Update src\missing.ts to fix the bug"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(missing_plan, tmp_path), "src/missing.ts"
+    )
+
+    existing = tmp_path / "src" / "foo.ts"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("export {}")
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": r"Update src\foo.ts to fix the bug"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_schemeless_urls_are_not_repo_paths(tmp_path: Path) -> None:
+    """Schemeless URLs with a dotted host are not in-repo paths."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See docs.python.org/3/library/os.html for the docs"},
+        {"title": "fix", "detail": "See example.com/src/missing.ts for the example"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_plus_suffix_extension_keeps_full_spelling(tmp_path: Path) -> None:
+    """Extensions ending in ++ keep the plus suffix for validation and reporting."""
+    existing = tmp_path / "src" / "main.c++"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("int main() {}")
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/main.c++:42 to fix the bug"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    missing_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/missing.c++ to fix the bug"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(missing_plan, tmp_path), "src/missing.c++"
+    )
+
+
+def test_steps_with_bad_paths_long_slash_heavy_detail_completes_quickly(tmp_path: Path) -> None:
+    """A long slash-heavy detail with no paths finishes promptly, without quadratic retry."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update " + "a/" * 8000 + " to fix the bug"},
+    ])
+    start = time.perf_counter()
+    result = steps_with_bad_paths(plan, tmp_path)
+    elapsed = time.perf_counter() - start
+    assert result == []
+    assert elapsed < 1.0
 
 
 def test_steps_with_bad_paths_auto_cluster_skipped(tmp_path: Path) -> None:
@@ -279,6 +356,9 @@ def test_steps_with_bad_paths_symlink_loop_fails_closed(
         ("/outside/src/token.json", "/outside/src/token.json"),
         ("//server/share/src/token.json", "//server/share/src/token.json"),
         ("C:/outside/src/token.json", "/outside/src/token.json"),
+        ("//file.py", "//file.py"),
+        ("///file.py", "///file.py"),
+        ("a//file.py", "a//file.py"),
     ],
 )
 def test_steps_with_bad_paths_rooted_spellings(
@@ -289,6 +369,14 @@ def test_steps_with_bad_paths_rooted_spellings(
     ])
     result = steps_with_bad_paths(plan, tmp_path)
     _assert_single_bad_path(result, matched_path)
+
+
+def test_steps_with_bad_paths_lone_rooted_filename_not_extracted(tmp_path: Path) -> None:
+    """A lone leading slash with no directory segment is not extracted as a path."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update /file.py to fix the bug"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_steps_with_bad_paths_never_probes_outside_root(

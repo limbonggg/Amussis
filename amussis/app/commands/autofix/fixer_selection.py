@@ -9,7 +9,7 @@ from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.base.exception_sets import UsageError
 from amussis.languages.framework import FixerConfig, LangConfig
 
-_COMMAND_POST_FIX: dict[str, Callable[..., None]] = {}
+_COMMAND_POST_FIX: dict[str, Callable[..., int | None]] = {}
 
 
 def resolve_fixer_config(args, fixer_name: str) -> tuple[LangConfig, FixerConfig]:

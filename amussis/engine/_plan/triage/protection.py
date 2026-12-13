@@ -183,7 +183,7 @@ def require_protected_review_issue_ids(
 def clear_protected_triage_artifacts(
     plan: Mapping[str, object],
     state: Mapping[str, object] | None = None,
-) -> None:
+) -> list[str]:
     """Remove automated plan artifacts for protected review IDs.
 
     Protection is an exclusion from triage, not a disposition.  When a user
@@ -203,11 +203,16 @@ def clear_protected_triage_artifacts(
     cleared — only automation's cluster reference is removed.
     Dispositions themselves are always popped (automation bookkeeping
     by construction).
+
+    Returns the sorted protected ids this call actually acted on — an
+    id present in a cleared container or whose state status flipped to
+    open. Protected ids with nothing to clear are not reported.
     """
     plan = cast(MutableMapping[str, object], plan)
     protected_ids = protected_review_issue_ids(plan)
     if not protected_ids:
-        return
+        return []
+    acted: set[str] = set()
 
     # Provenance matters only for the state-reopen half below:
     # automation-marked false_positives (observe_auto dispositions /
@@ -221,10 +226,13 @@ def clear_protected_triage_artifacts(
                 entry = dispositions.get(issue_id)
                 if isinstance(entry, Mapping) and entry.get("decision_source") == "observe_auto":
                     automated_ids.add(issue_id)
+                if issue_id in dispositions:
+                    acted.add(issue_id)
                 dispositions.pop(issue_id, None)
         for key in ("active_triage_issue_ids", "undispositioned_issue_ids", "dismissed_ids"):
             issue_ids = meta.get(key)
             if isinstance(issue_ids, list):
+                acted.update(i for i in issue_ids if i in protected_ids)
                 meta[key] = [
                     issue_id
                     for issue_id in issue_ids
@@ -237,6 +245,8 @@ def clear_protected_triage_artifacts(
             entry = root_dispositions.get(issue_id)
             if isinstance(entry, Mapping) and entry.get("decision_source") == "observe_auto":
                 automated_ids.add(issue_id)
+            if issue_id in root_dispositions:
+                acted.add(issue_id)
             root_dispositions.pop(issue_id, None)
 
     skipped = plan.get("skipped")
@@ -245,16 +255,20 @@ def clear_protected_triage_artifacts(
             entry = skipped.get(issue_id)
             if isinstance(entry, Mapping) and entry.get("kind") in SYSTEM_SKIP_KINDS:
                 automated_ids.add(issue_id)
+            if issue_id in skipped:
+                acted.add(issue_id)
             skipped.pop(issue_id, None)
 
     queue_order = plan.get("queue_order")
     if isinstance(queue_order, list):
+        acted.update(i for i in queue_order if i in protected_ids)
         queue_order[:] = [
             issue_id for issue_id in queue_order if issue_id not in protected_ids
         ]
 
     promoted_ids = plan.get("promoted_ids")
     if isinstance(promoted_ids, list):
+        acted.update(i for i in promoted_ids if i in protected_ids)
         promoted_ids[:] = [
             issue_id for issue_id in promoted_ids if issue_id not in protected_ids
         ]
@@ -267,6 +281,8 @@ def clear_protected_triage_artifacts(
         for issue_id in protected_ids:
             override = overrides.get(issue_id)
             if isinstance(override, MutableMapping):
+                if override.get("cluster") is not None:
+                    acted.add(issue_id)
                 override["cluster"] = None
 
     clusters = plan.get("clusters")
@@ -277,6 +293,7 @@ def clear_protected_triage_artifacts(
             issue_ids = cluster.get("issue_ids")
             if not isinstance(issue_ids, list):
                 continue
+            acted.update(i for i in issue_ids if i in protected_ids)
             cluster["issue_ids"] = [
                 issue_id for issue_id in issue_ids if issue_id not in protected_ids
             ]
@@ -287,7 +304,7 @@ def clear_protected_triage_artifacts(
             plan["active_cluster"] = None
 
     if state is None:
-        return
+        return sorted(acted)
     for issue_map in (state.get("work_items"), state.get("issues")):
         if not isinstance(issue_map, MutableMapping):
             continue
@@ -299,7 +316,10 @@ def clear_protected_triage_artifacts(
             if status == Status.TRIAGED_OUT or (
                 issue_id in automated_ids and status == Status.FALSE_POSITIVE
             ):
+                acted.add(issue_id)
                 issue["status"] = Status.OPEN
+
+    return sorted(acted)
 
 
 __all__ = [

@@ -5,11 +5,11 @@ from __future__ import annotations
 import copy
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from .schema import CONFIG_SCHEMA
 from .operator import OPERATOR_SCOPE_KEYS
-from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
 
@@ -80,20 +80,6 @@ def _merge_legacy_state_config(config: dict, old_config: dict) -> None:
         _merge_config_value(config, key, value)
 
 
-def _strip_config_from_state_file(path: Path, state_data: dict) -> None:
-    if "config" not in state_data:
-        return
-    del state_data["config"]
-    try:
-        safe_write_text(path, json.dumps(state_data, indent=2) + "\n")
-    except OSError as exc:
-        log_best_effort_failure(
-            logger,
-            f"rewrite state file {path} after config migration",
-            exc,
-        )
-
-
 def _migrate_single_state_file(config: dict, path: Path) -> bool:
     state_data = _load_state_file_payload_cached(path)
     if state_data is None:
@@ -106,14 +92,62 @@ def _migrate_single_state_file(config: dict, path: Path) -> bool:
     return True
 
 
-def _migrate_from_state_files(config_path: Path, *, save_config_fn=None) -> dict:
+def _state_files_beside(config_path: Path) -> list[Path]:
+    state_dir = config_path.parent
+    if not state_dir.exists():
+        return []
+    return sorted(state_dir.glob("state-*.json"), key=lambda p: p.name) + sorted(
+        state_dir.glob("state.json"), key=lambda p: p.name
+    )
+
+
+def _strip_embedded_config_from_state_files(
+    config_path: Path, strip_config_fn: Callable[[Path], None]
+) -> None:
+    """Strip leftover embedded ``config`` blocks after a plain migration.
+
+    A plain ``load_config`` (no strip door registered by its layer) can
+    create ``config.json`` while leaving the blocks in the state files,
+    and migration only runs while ``config.json`` is missing — so a
+    later strip-enabled load must clean the leftovers itself instead of
+    assuming the first migration stripped them.  This is a peek only:
+    the rewrite happens in *strip_config_fn* (the locked door).
+    """
+    for sf in _state_files_beside(config_path):
+        state_data = _load_state_file_payload_cached(sf)
+        if state_data is None:
+            continue
+        embedded = state_data.get("config")
+        if isinstance(embedded, dict) and embedded:
+            try:
+                strip_config_fn(sf)
+            except OSError as exc:
+                log_best_effort_failure(
+                    logger, f"strip migrated config from {sf}", exc
+                )
+
+
+def _migrate_from_state_files(
+    config_path: Path,
+    *,
+    save_config_fn=None,
+    strip_config_fn: Callable[[Path], None] | None = None,
+) -> dict:
     """Migrate config keys from the state files into config.json.
 
     Reads state["config"] from the legacy per-language files and then
     ``state.json``, merges them (first writer wins scalars; lists union,
     dicts fill missing keys), writes config.json, and strips "config" from
-    every migrated file.  Stripping is deferred until after a successful
-    save so that a save failure leaves the source state files intact.
+    every migrated file through *strip_config_fn* when the caller supplies
+    one.  Stripping is deferred until after a successful save so that a
+    save failure leaves the source state files intact.  This module never
+    rewrites a state file itself: the strip is a locked read-modify-write,
+    and the lock door lives above this layer, so the app-layer caller
+    supplies it (command setup passes the ``mutate_state`` door).  Without
+    a strip function the embedded block stays in the state file, and a
+    later load that does supply one removes the leftover even though
+    ``config.json`` now exists (see
+    :func:`_strip_embedded_config_from_state_files`).
 
     This runs at config load -- possibly BEFORE the state load door that
     would consolidate the legacy siblings -- so the sibling glob stays:
@@ -125,13 +159,9 @@ def _migrate_from_state_files(config_path: Path, *, save_config_fn=None) -> dict
     that rotation this glob finds only ``state.json`` and both doors agree.
     """
     config: dict = {}
-    state_dir = config_path.parent
-    if not state_dir.exists():
+    state_files = _state_files_beside(config_path)
+    if not state_files:
         return config
-
-    state_files = sorted(state_dir.glob("state-*.json"), key=lambda p: p.name) + sorted(
-        state_dir.glob("state.json"), key=lambda p: p.name
-    )
     migrated_any = False
     migrated_files: list[Path] = []
     for sf in state_files:
@@ -147,11 +177,16 @@ def _migrate_from_state_files(config_path: Path, *, save_config_fn=None) -> dict
                 logger, f"save migrated config to {config_path}", exc
             )
         else:
-            for sf in migrated_files:
-                state_data = _load_state_file_payload(sf)
-                if state_data is None:
-                    continue
-                _strip_config_from_state_file(sf, state_data)
+            if strip_config_fn is not None:
+                for sf in migrated_files:
+                    try:
+                        strip_config_fn(sf)
+                    except OSError as exc:
+                        log_best_effort_failure(
+                            logger,
+                            f"strip migrated config from {sf}",
+                            exc,
+                        )
 
     return config
 
