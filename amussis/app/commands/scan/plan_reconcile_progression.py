@@ -18,6 +18,7 @@ from amussis.state_ops import (
 )
 from amussis.engine.plan_ops import (
     ReconcileResult,
+    lifecycle_scan_count,
     live_planned_queue_empty,
 )
 from amussis.engine.plan_triage import is_mid_cycle
@@ -101,7 +102,8 @@ def _append_postflight_scan_progression(
     phase_after: str,
 ) -> None:
     """Append the ``postflight_scan_completed`` progression event."""
-    scan_count = int(state.get("scan_count", 0) or 0)
+    # Folded dialect: the event marker mirrors the plan marker.
+    scan_count = lifecycle_scan_count(state)
     try:
         append_progression_event(
             build_postflight_scan_event(

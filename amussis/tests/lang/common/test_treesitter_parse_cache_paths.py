@@ -137,7 +137,8 @@ def test_phase_finds_findings_when_cwd_is_not_project_root(tmp_path, monkeypatch
 
     assert len(issues) == 1
     assert issues[0]["detector"] == "smells"
-    assert "empty_catch::2" in issues[0]["id"]
+    assert issues[0]["id"].endswith("::empty_catch")
+    assert issues[0]["detail"]["line"] == 2
 
 
 def test_absolute_and_relative_spellings_share_one_parse(tmp_path, monkeypatch):

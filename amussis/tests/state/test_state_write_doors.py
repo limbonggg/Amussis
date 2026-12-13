@@ -140,9 +140,9 @@ def test_failing_mutator_does_not_strand_the_lock(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="mutator blew up"):
         mutate_state(_boom, state_path)
 
-    assert load_state(state_path)["scan_count"] == 1
+    assert load_state(state_path)["scan_metadata"]["unknown"]["scan_count"] == 1
     mutate_state(lambda state: state.__setitem__("scan_count", 2), state_path)
-    assert load_state(state_path)["scan_count"] == 2
+    assert load_state(state_path)["scan_metadata"]["unknown"]["scan_count"] == 2
 
 
 def test_mutate_plan_quarantines_corrupt_plan_before_overwrite(

@@ -184,7 +184,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
         (root / ".amussis" / "plan.json").read_text(encoding="utf-8")
     )
     state = json.loads(
-        (root / ".amussis" / "state-python.json").read_text(encoding="utf-8")
+        (root / ".amussis" / "state.json").read_text(encoding="utf-8")
     )
     queue_order = list(plan["queue_order"])
 
@@ -350,7 +350,7 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
 
     plan = json.loads((root / ".amussis" / "plan.json").read_text(encoding="utf-8"))
     state = json.loads(
-        (root / ".amussis" / "state-python.json").read_text(encoding="utf-8")
+        (root / ".amussis" / "state.json").read_text(encoding="utf-8")
     )
 
     unused_records = [

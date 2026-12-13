@@ -19,7 +19,11 @@ from amussis.base.discovery.file_paths import (
     resolve_scan_file,
 )
 from amussis.base.discovery.source import get_exclusions
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
@@ -193,6 +197,7 @@ def run_tool_result(
             encoding="utf-8",
             errors="replace",
             timeout=120,
+            env=build_child_env(),
         )
     except FileNotFoundError as exc:
         return ToolRunResult(

@@ -130,8 +130,12 @@ def test_first_scan_outputs_and_baseline_use_existing_skip_disposition(
             "score": scores["score"],
             "strict": scores.get("strict", scores["score"]),
         }
-    assert saved_plan["plan_start_scores"]["strict"] == expected_snapshot.strict
-    assert saved_plan["plan_start_scores"]["overall"] == expected_snapshot.overall
+    if force_rescan:
+        assert saved_plan["plan_start_scores"]["strict"] == expected_snapshot.strict
+        assert saved_plan["plan_start_scores"]["overall"] == expected_snapshot.overall
+    else:
+        # queue non-empty: the boundary defers, plan-start seeding waits
+        assert not saved_plan.get("plan_start_scores")
 
     events = [
         json.loads(line)
@@ -178,10 +182,19 @@ def test_expired_temporary_skip_is_reopened_and_persisted(scan_fixture):
         "review_after": 1,
     }
     _, saved_plan = run_merge(runtime, plan, skipped, active)
+    # mid-queue scan: provisional expiry defers with the boundary
+    assert runtime.state["work_items"][skipped["id"]]["status"] == "deferred"
+    assert skipped["id"] in saved_plan["skipped"]
+    # the boundary scan (attested cycle reset) reopens it: the skip is
+    # consumed and the item is open in state; the boundary re-clusters
+    # open work, so cluster members re-enter queue_order through triage
+    # promotion rather than staying queued here (auto-cluster eviction)
+    runtime.force_rescan = True
+    _, saved_plan = run_merge(runtime, plan, skipped, active)
     expected = expected_scores(runtime.state)
     assert runtime.state["work_items"][skipped["id"]]["status"] == "open"
     assert skipped["id"] not in saved_plan["skipped"]
-    assert skipped["id"] in saved_plan["queue_order"]
+    assert skipped["id"] not in saved_plan["queue_order"]
     persisted = json.loads(runtime.state_path.read_text())
     assert persisted["work_items"][skipped["id"]]["status"] == "open"
     assert persisted["stats"] == expected["stats"]

@@ -955,7 +955,7 @@ console.log("hi");
         entries, _ = detect_unused_imports([str(f)], JS_SPEC)
         assert entries == []
 
-    def test_js_unused_import_issue_id_includes_line_and_symbol(self, tmp_path):
+    def test_js_unused_import_issue_id_is_symbol_keyed(self, tmp_path):
         from unittest.mock import MagicMock
 
         from amussis.languages._framework.treesitter import JS_SPEC
@@ -980,7 +980,7 @@ console.log(used);
 
         assert potentials["unused"] == 1
         assert len(issues) == 1
-        assert issues[0]["id"].endswith("::unused_import::1::unused")
+        assert issues[0]["id"].endswith("::unused_import::unused")
         assert issues[0]["summary"] == "Unused import: unused"
 
     def test_ts_named_imports_all_used_no_issue(self, tmp_path):
@@ -1076,7 +1076,7 @@ export const x = 1;
         entries, _ = detect_unused_imports([str(f)], TYPESCRIPT_SPEC)
         assert entries == []
 
-    def test_ts_unused_import_issue_id_includes_line_and_symbol(self, tmp_path):
+    def test_ts_unused_import_issue_id_is_symbol_keyed(self, tmp_path):
         from unittest.mock import MagicMock
 
         from amussis.languages._framework.treesitter import TYPESCRIPT_SPEC
@@ -1101,7 +1101,7 @@ export const z = used;
 
         assert potentials["unused"] == 1
         assert len(issues) == 1
-        assert issues[0]["id"].endswith("::unused_import::1::unused")
+        assert issues[0]["id"].endswith("::unused_import::unused")
         assert issues[0]["summary"] == "Unused import: unused"
 
     def test_js_destructuring_default_value_counts_as_usage(self, tmp_path):

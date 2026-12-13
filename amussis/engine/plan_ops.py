@@ -83,6 +83,26 @@ from amussis.engine._plan.operations.steps import (
 
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "APPLY_ACTIONS": (
+        "amussis.engine._plan.operations.apply_payload",
+        "APPLY_ACTIONS",
+    ),
+    "APPLY_PAYLOAD_SCHEMA_VERSION": (
+        "amussis.engine._plan.operations.apply_payload",
+        "APPLY_PAYLOAD_SCHEMA_VERSION",
+    ),
+    "apply_plan_payload": (
+        "amussis.engine._plan.operations.apply_payload",
+        "apply_plan_payload",
+    ),
+    "payload_schema_document": (
+        "amussis.engine._plan.operations.apply_payload",
+        "payload_schema_document",
+    ),
+    "validate_apply_payload": (
+        "amussis.engine._plan.operations.apply_payload",
+        "validate_apply_payload",
+    ),
     "active_false_positive_skip_ids": (
         "amussis.engine._plan.sync.reconcile",
         "active_false_positive_skip_ids",

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Any
 
-from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.text_utils import mask_string_literals
 from amussis.engine.detectors.patterns.security import LOG_CALLS as _LOG_CALLS
 from amussis.engine.detectors.patterns.security import RANDOM_CALLS as _RANDOM_CALLS
@@ -52,8 +52,8 @@ def _slug(text: str) -> str:
 def _occurrences(count: int, labels: list[str]) -> list[str | None]:
     """Per-entry name discriminators for one rule family on one line.
 
-    ``name`` is ``security::<check_id>::<path>::<line>`` — constant for a rule
-    family while the caller iterates that family's matches — and ``make_issue``
+    ``name`` is ``security::<check_id>::<content-digest>`` — constant for
+    identical content while the caller iterates that family's matches — and ``make_issue``
     turns it into the issue ID. Two matches of one family on the same line
     therefore shared an ID, and the issue store kept only the second: an AWS
     key was silently dropped when a GitHub token sat on the same line.
@@ -75,8 +75,8 @@ def make_security_entry(
     occurrence: str | None = None,
 ) -> dict[str, Any]:
     """Build a security issue entry dict."""
-    rel_path = rel_to_project(filepath)
-    name = f"security::{rule.check_id}::{rel_path}::{line}"
+    digest = hashlib.sha256(content[:200].encode("utf-8")).hexdigest()[:16]
+    name = f"security::{rule.check_id}::{digest}"
     if occurrence:
         name = f"{name}::{occurrence}"
     return {

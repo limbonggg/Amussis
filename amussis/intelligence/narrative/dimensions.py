@@ -22,6 +22,7 @@ from amussis.intelligence.narrative.types import (
     DimensionAnalysis,
     DimensionEntry,
 )
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import DIMENSIONS, merge_potentials
@@ -95,7 +96,7 @@ def _biggest_gap_dimensions(dim_scores: dict, state: StateModel) -> list[Dimensi
     """Build summary entries for dimensions with the biggest strict gap."""
     biggest_gap: list[DimensionEntry] = []
     scoped = path_scoped_issues(
-        (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
+        (work_items_of(state) or coerce_mapping(state.get("issues"))), scan_path_of(state)
     )
     for name, ds in dim_scores.items():
         lenient = coerce_percent(ds.get("score"))

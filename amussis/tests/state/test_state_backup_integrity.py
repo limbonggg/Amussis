@@ -98,7 +98,7 @@ def test_save_with_a_corrupt_primary_writes_and_keeps_the_backup(
     save_state(state, path)
 
     assert json.loads(backup.read_text()) == good
-    assert json.loads(path.read_text())["scan_count"] == 4
+    assert json.loads(path.read_text())["scan_metadata"]["unknown"]["scan_count"] == 4
     assert _quarantined(tmp_path)
 
 

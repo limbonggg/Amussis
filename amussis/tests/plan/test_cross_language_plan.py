@@ -1,29 +1,31 @@
-"""Cross-language regression: one shared plan.json vs per-language state files.
+"""Cross-language regression: one shared plan.json vs one state document.
 
-State is partitioned per language (``.amussis/state-{lang}.json``) while the
-plan (``.amussis/plan.json``) is language-agnostic.  Post-scan reconciliation
-runs against a single language's state, so a plan id belonging to another
-language used to look dead and got superseded — the plan quietly emptied as the
-user scanned language after language (SEAM C).
+State is a single project-wide document (``.amussis/state.json``, schema
+v5) while the plan (``.amussis/plan.json``) is language-agnostic.  Legacy
+per-language siblings (``.amussis/state-{lang}.json``) consolidate into the
+single document on load (readable ones merge and rotate to ``.bak``;
+unreadable ones are left in place for a later retry).  Post-scan
+reconciliation runs against that consolidated document, so a plan id owned
+by another language must not look dead merely because the scan that just
+ran was Python's (SEAM C).
 
 These tests pin the contract at the scan workflow seam
 (``reconcile_plan_post_scan``, reached from ``scan/workflow.py`` on every
 scan): reconciling after a Python scan must
 
-* supersede a plan id that is absent from **every** language state file,
-* keep a plan id that is alive in another language's state file
-  (``state-typescript.json``), even though the reconciled Python state never
-  heard of it,
+* supersede a plan id that is absent from the consolidated state,
+* keep a plan id that is alive in another language's records inside the
+  consolidated state, even though the Python scan never heard of it,
 * keep such ids everywhere they are referenced (queue, epic cluster
   memberships), and
-* fail closed when a sibling state file is unreadable: ids absent from the
-  scanned state may belong to it, so they are not superseded, while ids the
-  scanned state itself owns are still reconciled normally.
+* leave an unreadable sibling file untouched at load (fail closed there:
+  not merged, not rotated, warned about by name) while ids the scanned
+  document itself owns are still reconciled normally.
 
 Real plan/state documents are used throughout: the plan is persisted with
-``save_plan`` and read back with ``load_plan``; the per-language states are
-real v3 JSON documents loaded through the production ``load_state``.  Nothing
-in the reconcile path is stubbed.
+``save_plan`` and read back with ``load_plan``; the states are real JSON
+documents loaded through the production ``load_state`` (which performs the
+sibling consolidation).  Nothing in the reconcile path is stubbed.
 """
 
 from __future__ import annotations
@@ -47,27 +49,47 @@ REVIEW_DEAD_ID = "review::src/removed_module.py::3"
 
 
 def _scan_work_item(
-    issue_id: str, file: str, *, status: str = "open", detector: str = "complexity"
+    issue_id: str,
+    file: str,
+    *,
+    status: str = "open",
+    detector: str = "complexity",
+    kind: str = "mechanical_defect",
+    origin: str = "scan",
 ) -> dict:
-    """A fully valid scan-origin work item (survives ``load_state`` repair)."""
+    """A fully valid work item (survives ``load_state`` repair)."""
     return {
         "id": issue_id,
         "detector": detector,
         "file": file,
         "status": status,
-        "work_item_kind": "mechanical_defect",
-        "origin": "scan",
+        "work_item_kind": kind,
+        "origin": origin,
         "tier": 2,
         "reopen_count": 0,
     }
 
 
-def _language_state_document(issues: dict[str, dict]) -> dict:
-    """A realistic per-language state document (current v3 shape)."""
+def _language_state_document(
+    issues: dict[str, dict], *, lang: str | None = None
+) -> dict:
+    """A realistic state document (current v5 shape).
+
+    Scan metadata scalars live in per-language ``scan_metadata`` entries;
+    the flat v4 top-level ``scan_count``/``last_scan`` keys are gone.
+    """
+    metadata: dict[str, dict] = {}
+    if lang is not None:
+        metadata[lang] = {
+            "scan_path": ".",
+            "last_scan": "2026-11-25T00:00:00Z",
+            "scan_count": 1,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        }
     return {
-        "version": 3,
-        "scan_count": 1,
-        "last_scan": "2026-11-25T00:00:00Z",
+        "version": 5,
+        "scan_metadata": metadata,
         "dimension_scores": {},
         "subjective_assessments": {},
         "work_items": issues,
@@ -125,11 +147,16 @@ def _reconcile_after_python_scan(
     superseded: dict[str, dict] | None = None,
     force_rescan: bool = False,
 ) -> dict:
-    """Scan Python: reconcile the shared plan against ``state-python.json``.
+    """Scan Python: reconcile the shared plan against ``state.json``.
 
-    Sibling document values are dicts (serialized as JSON) or raw strings
-    (written verbatim, to model malformed sibling files).
+    The Python document is the single ``state.json``; sibling document
+    values are legacy per-language files beside it (dicts serialized as
+    JSON, or raw strings written verbatim to model malformed siblings).
+    ``load_state`` consolidates readable siblings into the single document
+    before reconciliation, exactly as a real scan load does.
     """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
     plan = empty_plan()
     plan["queue_order"] = list(queue_ids)
     if clusters:
@@ -138,18 +165,22 @@ def _reconcile_after_python_scan(
         plan["skipped"] = skipped
     if superseded:
         plan["superseded"] = superseded
-    plan_path = tmp_path / "plan.json"
+    plan_path = state_dir / "plan.json"
     save_plan(plan, plan_path)
 
-    documents: dict[str, dict | str] = {
-        "python": _language_state_document(python_issues),
-    }
-    documents.update(sibling_documents)
-    for lang, document in documents.items():
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            _language_state_document(python_issues, lang="python"), indent=2
+        ),
+        encoding="utf-8",
+    )
+    for lang, document in sibling_documents.items():
         if isinstance(document, str):
-            (tmp_path / f"state-{lang}.json").write_text(document, encoding="utf-8")
+            (state_dir / f"state-{lang}.json").write_text(
+                document, encoding="utf-8"
+            )
         else:
-            (tmp_path / f"state-{lang}.json").write_text(
+            (state_dir / f"state-{lang}.json").write_text(
                 json.dumps(document, indent=2), encoding="utf-8"
             )
 
@@ -157,8 +188,8 @@ def _reconcile_after_python_scan(
 
 
 def _run_python_scan(tmp_path: Path, plan_path: Path, *, force_rescan: bool = False) -> dict:
-    """Load the Python state through production ``load_state`` and reconcile."""
-    python_state_path = tmp_path / "state-python.json"
+    """Load the single state through production ``load_state`` and reconcile."""
+    python_state_path = tmp_path / ".amussis" / "state.json"
     state = load_state(python_state_path)
     runtime = SimpleNamespace(
         state=state,
@@ -245,6 +276,14 @@ class TestCrossLanguagePlanReconcile:
     def test_unreadable_sibling_state_fails_closed(
         self, tmp_path: Path, caplog
     ) -> None:
+        """An unreadable sibling fails closed end to end.
+
+        Consolidation warns about it by name and leaves the file in place
+        for a later retry — never merged, never rotated — and ids absent
+        from the scanned document may belong to it, so they are not
+        superseded, while ids the scanned document itself owns reconcile
+        normally.
+        """
         reconciled = _reconcile_after_python_scan(
             tmp_path,
             python_issues={
@@ -256,6 +295,9 @@ class TestCrossLanguagePlanReconcile:
             sibling_documents={"typescript": "{ this is not json"},
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PY_RESOLVED_ID, PYTHON_ID],
         )
+        sibling = tmp_path / ".amussis" / "state-typescript.json"
+        assert sibling.read_text(encoding="utf-8") == "{ this is not json"
+        assert not sibling.with_name("state-typescript.json.bak").exists()
         assert TYPESCRIPT_ID not in reconciled["superseded"]
         assert TYPESCRIPT_ID in reconciled["queue_order"]
         assert DEAD_ID not in reconciled["superseded"]
@@ -270,25 +312,25 @@ class TestCrossLanguagePlanReconcile:
         ]
         assert any("state-typescript.json" in message for message in warnings)
 
-    def test_sibling_state_without_issue_mapping_fails_closed(
-        self, tmp_path: Path, caplog
+    def test_sibling_state_without_issue_mapping_is_repaired_empty(
+        self, tmp_path: Path
     ) -> None:
+        """A mapping-less sibling repairs to a readable empty state at load.
+
+        Under v5 it consolidates as an empty readable sibling (merged,
+        then rotated to ``.bak``) instead of failing closed; ids the
+        scanned document itself owns reconcile normally.
+        """
         reconciled = _reconcile_after_python_scan(
             tmp_path,
             python_issues={PYTHON_ID: _scan_work_item(PYTHON_ID, "src/app.py")},
             sibling_documents={"typescript": {"version": 3}},
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PYTHON_ID],
         )
-        assert TYPESCRIPT_ID not in reconciled["superseded"]
-        assert TYPESCRIPT_ID in reconciled["queue_order"]
-        assert DEAD_ID not in reconciled["superseded"]
-        assert DEAD_ID in reconciled["queue_order"]
-        warnings = [
-            record.getMessage()
-            for record in caplog.records
-            if record.levelno >= logging.WARNING
-        ]
-        assert any("state-typescript.json" in message for message in warnings)
+        state_dir = tmp_path / ".amussis"
+        assert not (state_dir / "state-typescript.json").exists()
+        assert (state_dir / "state-typescript.json.bak").exists()
+        assert PYTHON_ID in reconciled["queue_order"]
 
     def test_empty_sibling_state_is_readable_and_does_not_fail_closed(
         self, tmp_path: Path
@@ -325,7 +367,11 @@ class TestCrossLanguageForceRescanReviewQueue:
                 "typescript": _language_state_document(
                     {
                         REVIEW_TS_ID: _scan_work_item(
-                            REVIEW_TS_ID, "src/auth/session.ts", detector="review"
+                            REVIEW_TS_ID,
+                            "src/auth/session.ts",
+                            detector="review",
+                            kind="review_defect",
+                            origin="review_import",
                         )
                     }
                 )
@@ -337,9 +383,16 @@ class TestCrossLanguageForceRescanReviewQueue:
         assert REVIEW_DEAD_ID not in reconciled["queue_order"]
         assert REVIEW_DEAD_ID in reconciled["superseded"]
 
-    def test_force_rescan_fail_closed_keeps_absent_review_queue_ids(
+    def test_force_rescan_unreadable_sibling_left_in_place(
         self, tmp_path: Path
     ) -> None:
+        """Force-rescan fails closed on an unreadable sibling end to end.
+
+        The file is preserved byte-identical (never merged or rotated),
+        review ids absent from the scanned document may belong only to
+        the unreadable sibling so they stay queued and untombstoned, and
+        ids the scanned document owns reconcile normally.
+        """
         reconciled = _reconcile_after_python_scan(
             tmp_path,
             force_rescan=True,
@@ -347,10 +400,14 @@ class TestCrossLanguageForceRescanReviewQueue:
             sibling_documents={"typescript": "{ this is not json"},
             queue_ids=[REVIEW_TS_ID, REVIEW_DEAD_ID, PYTHON_ID],
         )
+        sibling = tmp_path / ".amussis" / "state-typescript.json"
+        assert sibling.read_text(encoding="utf-8") == "{ this is not json"
+        assert not sibling.with_name("state-typescript.json.bak").exists()
         assert REVIEW_TS_ID in reconciled["queue_order"]
         assert REVIEW_DEAD_ID in reconciled["queue_order"]
         assert REVIEW_TS_ID not in reconciled["superseded"]
         assert REVIEW_DEAD_ID not in reconciled["superseded"]
+        assert PYTHON_ID in reconciled["queue_order"]
 
 class TestCrossLanguageTombstoneSkips:
     """A tombstone must not eat a durable skip whose issue another language owns.
@@ -385,9 +442,16 @@ class TestCrossLanguageTombstoneSkips:
         assert reconciled["skipped"][TYPESCRIPT_ID]["kind"] == "false_positive"
         assert TYPESCRIPT_ID not in reconciled["superseded"]
 
-    def test_unreadable_sibling_durable_skip_survives_and_tombstone_clears(
+    def test_unreadable_sibling_left_in_place_with_durable_skip_and_tombstone(
         self, tmp_path: Path
     ) -> None:
+        """A durable skip and tombstone for an id only an unreadable sibling
+        could own survive the reconcile untouched.
+
+        The sibling file is preserved byte-identical at load, the durable
+        skip stays inert (the id may be alive elsewhere), and the
+        tombstone clears on that possibly-alive evidence.
+        """
         reconciled = _reconcile_after_python_scan(
             tmp_path,
             python_issues={PYTHON_ID: _scan_work_item(PYTHON_ID, "src/app.py")},
@@ -398,6 +462,9 @@ class TestCrossLanguageTombstoneSkips:
                 TYPESCRIPT_ID: _tombstone(TYPESCRIPT_ID, file="src/auth/session.ts")
             },
         )
+        sibling = tmp_path / ".amussis" / "state-typescript.json"
+        assert sibling.read_text(encoding="utf-8") == "{ this is not json"
+        assert not sibling.with_name("state-typescript.json.bak").exists()
         assert reconciled["skipped"][TYPESCRIPT_ID]["kind"] == "false_positive"
         assert TYPESCRIPT_ID not in reconciled["superseded"]
 

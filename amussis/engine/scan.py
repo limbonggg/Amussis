@@ -9,7 +9,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import colorize
-from amussis.engine.contracts.issues import Issue
+from amussis.engine.contracts.issues import Issue, suffix_occurrences
 from amussis.engine.contracts.zones import (
     ZONE_POLICIES,
     FileZoneMap,
@@ -250,6 +250,7 @@ def _generate_issues_from_lang(
                 f"  Phase cleanup failed: {_phase_failure_detail(exc)}", "yellow"
             )
     issues = _filter_zone_skipped_issues(issues, lang)
+    suffix_occurrences(issues)
     _stamp_issue_context(issues, lang)
     _stderr(f"\n  Total: {len(issues)} issues")
     failures = phase_failures(lang)

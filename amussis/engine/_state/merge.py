@@ -38,6 +38,7 @@ from amussis.engine._state.merge_issues import (
     verify_disappeared,
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
+from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_for_lang
 from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_types import (
     ScanDiff,
@@ -87,7 +88,7 @@ def _preserve_fresh_assessment_on_reconcile(
                 entry.get("mode") in TRUSTED_ASSESSMENT_MODES
                 and isinstance(scan_count, int)
                 and not isinstance(scan_count, bool)
-                and state_map.get("scan_count") == scan_count + 1
+                and scan_count_for_lang(state_map) == scan_count + 1
             )
         return False
     if previous_last_scan == "" or latest_trusted_import_ts == "":
@@ -208,7 +209,7 @@ class MergeScanOptions:
     unexecuted_detectors: frozenset[str] = frozenset()
     record_scan: bool = True
     import_merge: bool = False
-    measure_only: bool = False
+    deferred: bool = False
 
 
 def merge_scan(
@@ -223,7 +224,7 @@ def merge_scan(
             ensure_work_item_semantics(issue)
     resolved_options = options or MergeScanOptions()
 
-    previous_last_scan = str(state.get("last_scan", "") or "")
+    previous_last_scan = last_scan_for_lang(state, resolved_options.lang)
     # Attribution explains the headline delta, and the headline scores the
     # full known-open inventory -- so both snapshots read the full inventory,
     # not each scan's scope. Scoped snapshots would attribute a narrowed
@@ -252,7 +253,7 @@ def merge_scan(
             lang=resolved_options.lang,
             include_slow=resolved_options.include_slow,
             scan_path=resolved_options.scan_path,
-            measure_only=resolved_options.measure_only,
+            deferred=resolved_options.deferred,
         )
     _new_scope = resolved_options.scan_path
     _merge_scan_inputs(
@@ -407,7 +408,6 @@ def merge_scan(
             suppressed_pct=suppressed_pct,
             ignore_pattern_count=len(ignore_patterns),
             score_attribution=score_attribution,
-            measure_only=resolved_options.measure_only,
         )
 
     chronic_reopeners = [

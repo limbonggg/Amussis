@@ -9,6 +9,7 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
 from amussis.engine.contracts.issues import counts_toward_objective_backlog
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.snapshot_partitions import (
@@ -274,10 +275,10 @@ def build_queue_snapshot(
     effective_scan_path = (
         scan_path
         if scan_path is not _UNSET
-        else _option_value(options, "scan_path", state.get("scan_path"))
+        else _option_value(options, "scan_path", scan_path_of(state))
     )
     if isinstance(effective_scan_path, _ScanPathFromState):
-        effective_scan_path = state.get("scan_path")
+        effective_scan_path = scan_path_of(state)
 
     p = _build_item_partitions(
         state,

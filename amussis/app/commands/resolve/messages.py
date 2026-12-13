@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from amussis.base.enums import Status
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 
 from .living_plan import ClusterContext
 
@@ -39,21 +39,21 @@ def print_fixed_next_user_message(
         return
 
     if mid_cluster:
-        print_user_message(
+        print_agent_guidance(
             f"Hey — task done, {cluster_ctx.cluster_remaining} left in"
             f" cluster '{cluster_ctx.cluster_name}'. Run `amussis next`"
             " to pick up the next one. Keep going — don't stop until the"
             " cluster is finished."
         )
     elif cluster_ctx.cluster_completed and cluster_ctx.cluster_name:
-        print_user_message(
+        print_agent_guidance(
             f"Hey — nice, you just finished cluster '{cluster_ctx.cluster_name}'."
             " Check the commit tracking above — this is a good time to"
             " commit and push your work. Then run `amussis next` to"
             " pick up your next task."
         )
     else:
-        print_user_message(
+        print_agent_guidance(
             "Hey — nice, on to the next one. Run `amussis next`"
             " to pick up your next task. Before moving on, glance at the"
             " commit tracking above — if there's a decent chunk of"

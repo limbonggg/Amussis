@@ -5,6 +5,11 @@ from __future__ import annotations
 from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import FixerLeverage, LaneInfo
 
+_QUEUE_FIRST_GUIDANCE = (
+    "Scan anytime mid-queue — findings refresh without breaking "
+    "your queue; the cycle boundary fires when the queue drains."
+)
+
 
 def compute_fixer_leverage(
     by_detector: dict[str, int],
@@ -65,23 +70,23 @@ def compute_strategy_hint(
         return (
             f"Run fixers first — they cover {coverage_pct}% of issues. "
             f"Then {lane_count} independent workstreams, safe to parallelize. "
-            "Rescan after each phase to verify."
+            f"{_QUEUE_FIRST_GUIDANCE}"
         )
     if recommendation == "strong":
         return (
             f"Run fixers first — they cover {coverage_pct}% of issues. "
-            "Then rescan to verify."
+            f"{_QUEUE_FIRST_GUIDANCE}"
         )
     if can_parallelize:
         return (
             f"{lane_count} independent workstreams, safe to parallelize. "
-            "Rescan after each phase to verify."
+            f"{_QUEUE_FIRST_GUIDANCE}"
         )
     if phase == "maintenance":
         return "Maintenance mode — address new issues as they appear."
     if phase == "stagnation":
         return "Try a different dimension to break the plateau."
-    return "Work through actions in priority order. Rescan after each fix to track progress."
+    return f"Work through actions in priority order. {_QUEUE_FIRST_GUIDANCE}"
 
 
 __all__ = [

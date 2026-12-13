@@ -146,7 +146,7 @@ def _phase_dict_keys(
                 entry["file"],
                 f"{entry['kind']}::{entry['variable']}::{entry['key']}"
                 if "variable" in entry
-                else f"{entry['kind']}::{entry['key']}::{entry['line']}",
+                else f"{entry['kind']}::{entry['key']}",
                 tier=entry["tier"],
                 confidence=entry["confidence"],
                 summary=entry["summary"],
@@ -168,7 +168,7 @@ def _phase_dict_keys(
             make_issue(
                 "dict_keys",
                 entry["file"],
-                f"schema_drift::{entry['key']}::{entry['line']}",
+                f"schema_drift::{entry['key']}",
                 tier=entry["tier"],
                 confidence=entry["confidence"],
                 summary=entry["summary"],
@@ -192,10 +192,11 @@ def _phase_dict_keys(
             correction_issue = make_issue(
                 "dict_keys",
                 entry["file"],
-                f"schema_drift::{entry['key']}::{entry['line']}",
+                f"schema_drift::{entry['key']}",
                 tier=entry["tier"],
                 confidence=entry["confidence"],
                 summary=entry["summary"],
+                detail={"line": entry["line"]},
             )
             semantic_corrections[correction_issue["id"]] = {
                 "detector": "dict_keys",

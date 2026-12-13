@@ -80,7 +80,6 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/engine/_state/persistence.py": 928,
     "amussis/engine/_state/schema.py": 917,
     "amussis/engine/detectors/dupes.py": 793,
-    "amussis/engine/detectors/jscpd_adapter.py": 541,
     "amussis/intelligence/review/importing/contracts_validation.py": 513,
     "amussis/intelligence/review/importing/coverage.py": 769,
     "amussis/intelligence/review/importing/holistic_issue_flow.py": 545,

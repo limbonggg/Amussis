@@ -16,6 +16,7 @@ from amussis.engine.plan_state import (
     PlanLoadStatus,
     resolve_plan_load_status as resolve_persisted_plan_load_status,
 )
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import (
     ScanPathOption,
@@ -111,9 +112,9 @@ def queue_context(
         **snapshot_kwargs,
     )
 
-    resolved_scan_path = snapshot_kwargs.get("scan_path", state.get("scan_path"))
+    resolved_scan_path = snapshot_kwargs.get("scan_path", scan_path_of(state))
     if isinstance(resolved_scan_path, _ScanPathFromState):
-        resolved_scan_path = state.get("scan_path")
+        resolved_scan_path = scan_path_of(state)
 
     return QueueContext(
         plan=resolved_plan,

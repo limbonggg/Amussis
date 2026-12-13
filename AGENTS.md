@@ -104,11 +104,14 @@ for languages: import `amussis.languages.framework`, not broad
 
 ```
 scan:   LangRun phases (extractors → detectors → normalize) → generate_issues
-        → engine/_state/merge.py merge_scan → recompute_stats → state-<lang>.json
+        → engine/_state/merge.py merge_scan → recompute_stats → state.json
         → reconcile_plan_post_scan → plan.json
 review: intelligence/review prepare packets → external reviewing agent (no LLM
         call inside the package) → import issues → same merge_scan door
-triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json
+triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json;
+        `plan apply` (contract: `plan schema`) materializes a bulk cluster/defer/queue payload through the
+        same operations in one state+plan transaction (validation-first;
+        exit 2 malformed / 3 gate-refused; completes nothing)
 next:   plan.json + state.json → build_execution_queue → build_work_queue
         → highest-priority item + coaching
 ```
@@ -124,8 +127,8 @@ Invariants you must not break:
   detector is suspect, while import-origin records stay with the import door
   and fall through to the deletion probe. Direct tree evidence outranks the
   guard: a source file that no longer exists resolves as `file_deleted` even
-  when its detector is suspect, and the scan command reconciles
-  `state-<lang>.json` files whose language has no sources left (the merge
+  when its detector is suspect, and the scan command sweeps the one
+  `state.json` for languages with no sources left (a record-level merge
   runs with no `potentials`, so absence alone still cannot resolve anything).
   Scan merges resolve every origin; import merges leave review records to the
   import gate's own disposition.
@@ -283,16 +286,20 @@ Practical notes:
   `LangConfig` is the static per-language contract; `LangRun` is the
   per-invocation mutable runtime (zone_map, dep_graph, complexity_map) —
   mutable state belongs on `LangRun`, never on `LangConfig`. Issue IDs are
-  `detector::relpath::name`, built by `engine/_state/filtering.py::make_issue`.
+  `detector::relpath::name`, built by `engine/contracts/issues.py::make_issue`.
 - **State ownership.** Persisted schema is owned by `engine/_state/`
-  (`CURRENT_VERSION = 3`) and `engine/_plan/schema/` (`PLAN_VERSION = 8`); the
+  (`CURRENT_VERSION = 4`) and `engine/_plan/schema/` (`PLAN_VERSION = 8`); the
   root `state*.py` modules are compatibility facades. **Command modules never
   introduce ad-hoc persisted fields.** Everything the tool remembers lives
   under `.amussis/`; durability guarantees are enumerated in
   `dev/ARCHITECTURE.md` §5. Operator-scoped config lives outside the project
   (`~/.config/amussis/config.json`); `OPERATOR_SCOPE_KEYS` decide what the
   tool *does* — a scanned repo cannot set them, and `config set` is
-  deny-by-default in operator scope.
+  deny-by-default in operator scope. The twelve keys are `trust_plugins`,
+  `trusted_plugins`, `exclude`, `target_strict_score`, `badge_path`, `ignore`,
+  `ignore_metadata`, `zone_overrides`, `bandit_skip_tests`,
+  `large_files_threshold`, `props_threshold` and `allow_jscpd_npx` (the last
+  gates the pinned `npx jscpd` fallback; deny by default).
 - **Optional dependencies degrade gracefully.** No tree-sitter → generic
   plugins fall back to tool-only mode; no bandit → Python security depth is
   skipped with reduced score confidence. Never hard-fail on a missing extra.
@@ -314,7 +321,7 @@ Depth routing — read these before non-trivial work in their area:
 | `dev/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
 | `dev/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
 | `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
-| `amussis/app/commands/registry.py` | the 20-command handler map; new commands register here |
+| `amussis/app/commands/registry.py` | the 21-command handler map; new commands register here |
 | `amussis/app/skill_docs.py` | the `SKILL_VERSION` stamp constant — see docs discipline below |
 | `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
 | `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |

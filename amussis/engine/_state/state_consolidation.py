@@ -1,0 +1,365 @@
+"""Sibling consolidation: fold ``state-*.json`` files into ``state.json``.
+
+On load of the single default document, per-language siblings from the
+old partitioned layout merge into it under the state lock — union by
+record id (first wins in the merged view), per-language maps and scan
+ledgers absorbed, doc-level keys classified by ownership (audit lists
+union, user maps fill-missing, score fields fill-missing), history
+unioned/sorted/capped — then each merged source rotates to ``.bak``.
+A source whose records differ from what is already loaded on any
+colliding id (work item or whole per-language entry) does NOT rotate:
+the sibling stays on disk with the colliding ids named on stderr, so
+no disposition is silently discarded; deep-equal records are not
+collisions and rotate normally. The write goes through ``mutate_state``
+unlocked — or the paired state+plan door when a pre-v4 sibling re-keys
+ids, so live plan refs rewrite in the same transaction. Under a held
+lock the merge lands in that transaction's document and rotations
+drain after its write. Mixed sets were previously read by preference
+(one file loaded, rest orphaned); consolidation strictly reduces that
+silent loss. The merge is pure dict work
+(:mod:`amussis.engine._state.sibling_merge`); persistence injects
+loader/mutator callbacks to avoid an import cycle.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any, cast
+
+from amussis.base.discovery.backup_rotation import backup_path
+from amussis.base.exception_sets import (
+    ForwardIncompatibleWriteRefused,
+    JSON_PARSE_EXCEPTIONS,
+)
+from amussis.base.output.fallbacks import stderr_best_effort
+from amussis.engine._state.id_migration import pre_v4_id_rename_map
+from amussis.engine._state.persistence_paths import is_state_artifact_name
+from amussis.engine._state.schema import CURRENT_VERSION
+from amussis.engine._state.sibling_merge import MergeOutcome, merge_sibling_documents
+from amussis.engine.contracts.state_types import StateModel
+
+logger = logging.getLogger(__name__)
+
+_SUPPRESS: ContextVar[bool] = ContextVar(
+    "state_consolidation_suppress", default=False
+)
+_HELD_LOCKS: ContextVar[frozenset[str]] = ContextVar(
+    "state_consolidation_held_locks", default=frozenset()
+)
+_PENDING_ROTATIONS: ContextVar[tuple[Path, ...]] = ContextVar(
+    "state_consolidation_pending_rotations", default=()
+)
+_BLOCKED_REPORTED: ContextVar[frozenset[Path]] = ContextVar(
+    "state_consolidation_blocked_reported", default=frozenset()
+)
+
+
+
+
+def _lock_key(lock_path: Path) -> str:
+    try:
+        return str(lock_path.resolve())
+    except (OSError, RuntimeError):
+        return str(lock_path)
+
+
+@contextmanager
+def track_state_lock(lock_path: Path) -> Iterator[None]:
+    """Record that this context holds *lock_path*'s state lock.
+
+    ``mutate_state`` stores ``load_state`` under the lock, so consolidation
+    on that path merges in memory instead of deadlocking on a nested
+    ``mutate_state``. Locks are not reentrant; this set is the proof.
+    """
+    token = _HELD_LOCKS.set(_HELD_LOCKS.get() | {_lock_key(lock_path)})
+    try:
+        yield
+    finally:
+        _HELD_LOCKS.reset(token)
+
+
+def _state_lock_held(state_path: Path) -> bool:
+    return _lock_key(state_path.with_suffix(".json.lock")) in _HELD_LOCKS.get()
+
+
+def pending_rotation_mark() -> int:
+    """Snapshot the pending-rotation queue length at a transaction's start."""
+    return len(_PENDING_ROTATIONS.get())
+
+
+def has_pending_rotations_since(mark: int) -> bool:
+    """True when sources were queued for rotation since *mark*."""
+    return len(_PENDING_ROTATIONS.get()) > mark
+
+
+def drain_pending_rotations(mark: int) -> None:
+    """Rotate every source registered since *mark*; drop them from the queue.
+
+    Also the transaction boundary for blocked-source reporting: the next
+    transaction re-flags collisions that are still on disk.
+    """
+    pending = _PENDING_ROTATIONS.get()
+    for path in pending[mark:]:
+        _rotate_source(path)
+    _PENDING_ROTATIONS.set(pending[:mark])
+    _BLOCKED_REPORTED.set(frozenset())
+
+
+def _rotate_source(path: Path) -> bool:
+    """Move one merged sibling aside to ``<name>.json.bak`` (one rotation).
+
+    Only a real file inside a ``.amussis`` directory rotates: a symlink or
+    outside path stays put (next load re-merges idempotently).
+    """
+    try:
+        if path.is_symlink() or not path.exists():
+            return False
+        if path.resolve().parent.name != ".amussis":
+            return False
+        path.replace(backup_path(path))
+        return True
+    except OSError as exc:
+        logger.warning(
+            "Consolidated state %s could not rotate to .bak: %s", path, exc
+        )
+        return False
+
+
+def sibling_state_files(state_path: Path) -> list[Path]:
+    """Per-language siblings beside the single doc, sorted for determinism.
+
+    Consolidation triggers only for the canonical ``state.json`` inside an
+    ``.amussis`` directory: an explicit ``--state .amussis/state-<lang>.json``
+    stays a plain single-file load.
+    """
+    if state_path.name != "state.json" or state_path.parent.name != ".amussis":
+        return []
+    return sorted(
+        path
+        for path in state_path.parent.glob("state-*.json")
+        if path.name != state_path.name and is_state_artifact_name(path.name)
+    )
+
+
+def _read_source(path: Path) -> dict[str, Any] | None:
+    """Parse one sibling raw; skip (never rotate) anything unusable."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except JSON_PARSE_EXCEPTIONS:
+        logger.warning("Sibling state %s is unreadable; leaving it in place", path)
+        return None
+    if not isinstance(document, dict):
+        logger.warning("Sibling state %s is not a document; leaving it", path)
+        return None
+    version = document.get("version")
+    if isinstance(version, int) and not isinstance(version, bool) and version > CURRENT_VERSION:
+        logger.warning(
+            "Sibling state %s declares version %s > supported %s; leaving it",
+            path, version, CURRENT_VERSION,
+        )
+        return None
+    return document
+
+
+def _report(target_name: str, merged: int, skipped: int) -> None:
+    if merged <= 0:
+        return
+    suffix = f"; {skipped} unreadable sibling(s) left in place" if skipped else ""
+    if skipped:
+        stderr_best_effort(
+            f"  ⚠ Consolidated {merged} sibling state file(s) into {target_name}{suffix}."
+        )
+    logger.info(
+        "Consolidated %s sibling state file(s) into %s%s",
+        merged, target_name, suffix,
+    )
+
+
+def _report_blocked(outcome: MergeOutcome) -> None:
+    """Name each blocked source and its colliding ids on stderr (once
+    per transaction; the next load after the transaction re-flags)."""
+    if not outcome.blocked:
+        return
+    reported = _BLOCKED_REPORTED.get()
+    for path, labels in outcome.blocked.items():
+        if path in reported:
+            continue
+        reported = reported | {path}
+        _BLOCKED_REPORTED.set(reported)
+        message = (
+            f"  ⚠ Sibling state {path.name} left in place (not consolidated): "
+            f"{len(labels)} differing record(s) collide with state already "
+            f"loaded ({', '.join(labels)}). Resolve the duplicate(s), then "
+            "remove the sibling file."
+        )
+        stderr_best_effort(message)
+        logger.warning("%s", message)
+
+
+def _plain_load(
+    load_plain: Callable[[Path], StateModel], state_path: Path
+) -> StateModel:
+    token = _SUPPRESS.set(True)
+    try:
+        return load_plain(state_path)
+    finally:
+        _SUPPRESS.reset(token)
+
+
+def _sibling_rename_map(document: dict[str, Any]) -> dict[str, str]:
+    """Changed-id rename map for one raw sibling (pre-v4 only, else empty).
+
+    Computed from the *raw* document: normalization re-keys pre-v4 ids
+    in memory, and the paired-plan rewrite needs the old->new pairs the
+    sibling migration produces. Only entries that actually change
+    count — an absorbed sibling whose ids were already position-free
+    needs no plan rewrite.
+    """
+    rename = pre_v4_id_rename_map(document) or {}
+    return {
+        old_id: new_id
+        for old_id, new_id in rename.items()
+        if old_id != new_id
+    }
+
+
+def _prepared_sources(
+    siblings: list[Path],
+    normalize_source: Callable[[dict[str, Any]], Any] | None,
+) -> tuple[list[tuple[Path, dict[str, Any]]], int, dict[Path, dict[str, str]]]:
+    """Read siblings, optionally normalize each in memory; skip failures.
+
+    ``normalize_source`` drops shape-invalid sources here (left in place
+    for a later retry) instead of merging garbage into the target.
+    Also returns each prepared source's v3 rename map (changed ids only).
+    """
+    prepared: list[tuple[Path, dict[str, Any]]] = []
+    renames: dict[Path, dict[str, str]] = {}
+    skipped = 0
+    for path in siblings:
+        document = _read_source(path)
+        if document is None:
+            skipped += 1
+            continue
+        rename_map = _sibling_rename_map(document)
+        if normalize_source is not None:
+            try:
+                normalized = normalize_source(copy.deepcopy(document))
+            except (ValueError, TypeError, AttributeError, KeyError):
+                logger.warning(
+                    "Sibling state %s failed validation; leaving it in place", path
+                )
+                skipped += 1
+                continue
+            if not isinstance(normalized, dict):
+                skipped += 1
+                continue
+            document = normalized
+        prepared.append((path, document))
+        if rename_map:
+            renames[path] = rename_map
+    return prepared, skipped, renames
+
+
+def consolidate_on_load(
+    state_path: Path,
+    *,
+    load_plain: Callable[[Path], StateModel],
+    mutate: Callable[..., Any],
+    mutate_paired: Callable[..., Any],
+    normalize_source: Callable[[dict[str, Any]], Any] | None = None,
+) -> StateModel | None:
+    """Consolidate siblings into *state_path*, or ``None`` to load plainly.
+
+    ``None`` when consolidation does not apply (suppressed, no siblings,
+    nothing readable, forward-incompatible target). Under a held lock the
+    merge folds into the loaded document and rotations queue for the
+    holding transaction (blocked sources never queue); otherwise it
+    persists through a mutate door. When a pre-v4 sibling actually re-keys
+    ids and a plan sits beside the target, the persisting transaction is
+    the paired state+plan door (state -> plan lock order), so live plan
+    refs rewrite in the same transaction as the absorption; the mutator
+    itself touches only the state document and never calls another
+    write door.
+    """
+    if _SUPPRESS.get():
+        return None
+    siblings = sibling_state_files(state_path)
+    if not siblings:
+        return None
+    sources, skipped, renames = _prepared_sources(siblings, normalize_source)
+    if not sources:
+        return None
+
+    if _state_lock_held(state_path):
+        target = _plain_load(load_plain, state_path)
+        if target.get("_forward_incompatible"):
+            return None
+        outcome = merge_sibling_documents(cast(dict[str, Any], target), sources)
+        # Merge on every load (consistent view); queue + report once per
+        # source. Blocked sources are reported here but never queued:
+        # their losing records survive only in the sibling file.
+        pending = _PENDING_ROTATIONS.get()
+        new_paths = tuple(
+            path
+            for path, _doc in sources
+            if path not in pending and path not in outcome.blocked
+        )
+        if new_paths:
+            _PENDING_ROTATIONS.set(pending + new_paths)
+            _report(state_path.name, len(new_paths), skipped)
+        _report_blocked(outcome)
+        return target
+
+    merged: list[Path] = []
+    result_box: dict[str, Any] = {"outcome": None, "skipped": 0}
+
+    def _merge(state: StateModel, _plan: Any = None) -> StateModel:
+        fresh, fresh_skipped, _fresh_renames = _prepared_sources(
+            siblings, normalize_source
+        )
+        outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
+        result_box["outcome"] = outcome
+        result_box["skipped"] = fresh_skipped
+        merged.extend(
+            path for path, _doc in fresh if path not in outcome.blocked
+        )
+        return state
+
+    # A pre-v4 sibling that re-keys ids rewrites live plan refs; ride the
+    # paired door (state -> plan locks) when a plan exists to rewrite.
+    plan_path = state_path.parent / "plan.json"
+    door = (
+        mutate_paired
+        if renames and plan_path.exists()
+        else mutate
+    )
+    # The mutate's inner load must stay plain: _merge performs the single
+    # merge (and single report) from fresh reads, or the held-lock branch
+    # would merge+report first and _merge would count every record again.
+    token = _SUPPRESS.set(True)
+    try:
+        door(_merge, state_path)
+    except ForwardIncompatibleWriteRefused:
+        return None
+    except Exception as exc:  # best-effort on the load path; retry next load
+        logger.warning("Sibling consolidation for %s deferred: %s", state_path, exc)
+        stderr_best_effort(
+            f"  ⚠ Sibling state consolidation deferred ({type(exc).__name__}); "
+            "per-language state files still on disk will be merged on a later load."
+        )
+        return None
+    finally:
+        _SUPPRESS.reset(token)
+    for path in merged:
+        _rotate_source(path)
+    _report(state_path.name, len(merged), int(result_box["skipped"]))
+    if result_box["outcome"] is not None:
+        _report_blocked(cast(MergeOutcome, result_box["outcome"]))
+    return _plain_load(load_plain, state_path)

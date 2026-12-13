@@ -255,11 +255,10 @@ Everything the tool remembers is under `.amussis/` at the project root
 
 | Path | Owner | Contents |
 | --- | --- | --- |
-| `state-<lang>.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 3`) | work items, scores, scan metadata, one file per language |
-| `state.json` | same | default path when no language-specific file is selected |
-| `state-<lang>.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
-| `state-<lang>.json.lock` | same | advisory lock held across read-modify-write |
-| `cache-<lang>.json` | `engine/_state/persistence.py` | detector caches (per-function metadata, near pairs, boilerplate samples, security entries) beside their state file, written under the same lock; fingerprint-keyed payloads, atomic but not fsynced, safe to delete |
+| `state.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 5`) | work items, scores, per-language scan metadata — one project-wide file for every language; legacy `state-<lang>.json` files consolidate into it on load and stay addressable when named explicitly with `--state` |
+| `state.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
+| `state.json.lock` | same | advisory lock held across read-modify-write; the one lock serializes every language |
+| `cache.json` | `engine/_state/persistence.py` | detector caches with lang-keyed payloads (per-function metadata, near pairs, boilerplate samples, security entries) beside the state file, written under the same lock; per-language fingerprints, atomic but not fsynced, safe to delete |
 | `plan.json` | `engine/_plan/schema/` implementation (`PLAN_VERSION = 8`); document shapes in `engine/contracts/plan_types.py` | ordered queue, overrides, clusters, triage state |
 | `plan.json.bak`, `plan.lock` | `engine/_plan/persistence/` package (`backup.py`, `locking.py`) | same rotation and locking |
 | `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |

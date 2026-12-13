@@ -18,6 +18,7 @@ from amussis.app.commands.helpers.rendering import print_agent_plan
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.helpers.guardrails import print_triage_state_line
+from amussis.app.commands.plan.apply import cmd_plan_apply, cmd_plan_schema
 from amussis.app.commands.plan.cluster import cmd_cluster_dispatch
 from amussis.app.commands.plan.commit_log import cmd_commit_log_dispatch
 from amussis.app.commands.plan.override import (
@@ -277,10 +278,15 @@ _PLAN_ACTION_HANDLERS = {
     "commit-log": cmd_commit_log_dispatch,
     "policy": cmd_policy_dispatch,
     "repair-state": cmd_plan_repair_state,
+    "apply": cmd_plan_apply,
+    "schema": cmd_plan_schema,
 }
 
 
-_PLAN_OUTPUT_ACTIONS = frozenset({"queue", "show"})
+# `schema` produces a machine-readable document, so `--output` can hold it.
+# `apply` is deliberately absent: it mutates the plan, and even `--dry-run`
+# emits its summary to stdout directly rather than through the artifact door.
+_PLAN_OUTPUT_ACTIONS = frozenset({"queue", "show", "schema"})
 
 _PLAN_OUTPUT_CLUSTER_ACTIONS = frozenset({"export"})
 
@@ -288,6 +294,7 @@ _PLAN_OUTPUT_INVOCATIONS = (
     "amussis plan --output FILE",
     "amussis plan --output FILE queue",
     "amussis plan --output FILE show",
+    "amussis plan --output FILE schema",
     "amussis plan --output FILE cluster export NAME",
 )
 

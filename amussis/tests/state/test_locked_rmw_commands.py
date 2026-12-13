@@ -61,6 +61,7 @@ def _concurrent_scan(state_file: Path, ready: Path, done: Path) -> subprocess.Po
         import sys, time
         from pathlib import Path
         from amussis.engine._state.persistence import mutate_state
+        from amussis.engine.contracts.state_reads import scan_count_for_lang
 
         state_file = Path(sys.argv[1])
         ready = Path(sys.argv[2])
@@ -72,7 +73,7 @@ def _concurrent_scan(state_file: Path, ready: Path, done: Path) -> subprocess.Po
             time.sleep(0.01)
 
         def scan_update(state):
-            state["scan_count"] = state.get("scan_count", 0) + 100
+            state["scan_count"] = scan_count_for_lang(state) + 100
             state["work_items"]["scan::concurrent"] = {
                 "id": "scan::concurrent",
                 "detector": "smells",
@@ -162,7 +163,7 @@ def test_resolve_commit_preserves_a_concurrent_scan_write(
         child.wait(timeout=30)
 
     disk = load_state(state_file)
-    assert disk["scan_count"] == 101
+    assert disk["scan_metadata"]["unknown"]["scan_count"] == 101
     assert "scan::concurrent" in disk["work_items"]
     assert disk["work_items"]["smells::a.py::hot"]["status"] == "fixed"
 
@@ -241,7 +242,7 @@ def test_strategize_commit_preserves_a_concurrent_scan_write(
         child.wait(timeout=30)
 
     disk = load_state(state_file)
-    assert disk["scan_count"] == 101
+    assert disk["scan_metadata"]["unknown"]["scan_count"] == 101
     assert "scan::concurrent" in disk["work_items"]
     assert "strategy::dup_check" in disk["work_items"]
     persisted_plan = load_plan(plan_path)

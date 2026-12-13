@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 41 -->
+<!-- amussis-skill-version: 45 -->
 
 # Amussis
 
@@ -62,7 +62,19 @@ amussis review --import issues.json --scan-after-import
 
 ### Phase 2: Plan — triage, then shape the queue
 
-After reviews, triage and plan creation appear in the execution queue surfaced by `next`. The stage chain is **strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` (the commit step). `next` shows the current step; `--show-requirements` prints every stage's gates:
+After reviews, triage and plan creation appear in the execution queue surfaced by `next`.
+
+**Bulk organization — use `plan apply`.** When you are clustering, deferring, and queueing many items at once as an agent, compose ONE payload and apply it; do not walk the single-item commands one by one:
+
+```bash
+amussis plan schema > schema.json            # the payload contract — build from this, don't guess
+amussis plan apply payload.json --dry-run    # preview; persists nothing
+amussis plan apply payload.json              # materialize atomically
+```
+
+Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold — the phrase attestation is not required here), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
+
+**Interactive triage — the staged ceremony.** For human-paced triage, use the stage chain: **strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` (the commit step). `next` shows the current step; `--show-requirements` prints every stage's gates:
 
 ```bash
 amussis next                                        # shows the next execution workflow step
@@ -97,7 +109,7 @@ Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimen
 
 Stage-report minimums differ by stage: observe/reflect/organize need **100+ chars** (50+ when 3 or fewer issues are in scope; sense-check always needs 100+). Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time. Enrich detail is refused when it is **under 80 chars AND names no file path** (`src/...` or `supabase/...`); a short detail with a path passes that vagueness check, but every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
-Triage is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for the next stage, and the stage commands above record and confirm what you produced. There is no automated stage runner.
+Triage is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for the next stage, and the stage commands above record and confirm what you produced. There is no automated stage runner — `plan apply` above is not one: it materializes bulk organization only and completes no triage stage.
 
 Then shape the queue. **The plan shapes everything `next` gives you** — `next` is the execution queue, not the full backlog. Don't skip this step.
 
@@ -108,13 +120,12 @@ amussis plan reorder <pat> top        # reorder — what unblocks the most?
 amussis plan cluster create <name>    # group related issues to batch-fix
 amussis plan focus <cluster>          # scope to one cluster; its members resolve in any order
 amussis plan skip <pat>              # defer — hide from next
+amussis plan apply payload.json      # bulk-organize (cluster/defer/queue) in one transaction — see Phase 2 above
 ```
 
 ### Phase 3: Execute — grind the queue to completion
 
-Trust the plan and execute. Don't rescan mid-queue — finish the queue first. (The escape hatch exists — `amussis scan --force-rescan --attest "I understand this is not the right time to rescan..."` — but reaching for it mid-queue forfeits the verified-fix loop; finish the queue instead.)
-
-Need scan-verified proof of partial progress without ending the cycle? `amussis scan --measure-only` refreshes mechanical findings mid-queue: structural reconciliation still runs (rekey/resurface: resolved mechanics leave the queue; the boundary pipeline's subjective pruning waits for the next full scan), staleness markers still stamp, but no lifecycle semantics fire — plan-start scores stay frozen, the phase does not advance, the scan gate stays blocked, and provisional expiries wait for the next full scan. It is measurement, not a cycle boundary: a full `scan` still owns the transition when the queue drains.
+Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan` refreshes findings (queue and plan survive unchanged; issue IDs are position-free) while all lifecycle effects stay deferred until the cycle boundary fires when the queue drains: no plan-start score is consumed, the phase does not advance, and provisional expiries wait for that boundary. A queue-empty scan owns the transition. (The attested cycle reset still exists — `amussis scan --force-rescan --attest "…"` ends the current cycle early and fires the boundary immediately; it is not a gate bypass.)
 
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
@@ -310,6 +321,8 @@ amussis plan reorder <pat> before -t X  # position relative to another item/clus
 amussis plan cluster reorder a,b top    # reorder multiple clusters as one block
 amussis plan resolve <pat> --attest "..."   # mark complete (attestation required)
 amussis plan reopen <pat>               # reopen
+amussis plan schema [--output FILE]     # print the plan apply payload contract as JSON
+amussis plan apply payload.json [--dry-run]  # bulk-organize from a payload (one transaction)
 amussis backlog                          # broader non-execution backlog
 ```
 

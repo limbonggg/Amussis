@@ -11,6 +11,7 @@ from typing import Any
 from amussis.app.commands.helpers.query import write_query
 from amussis.base.coercions import coerce_positive_int
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.base.exception_sets import (
     EXIT_FAILURE,
     JSON_PARSE_EXCEPTIONS,
@@ -98,7 +99,9 @@ def do_prepare(
             raise CommandError(msg, exit_code=EXIT_FAILURE) from exc
         if not msg:
             msg = f"no files found at path '{context.path}'. Nothing to review."
-        scan_path = state.get("scan_path") if isinstance(state, dict) else None
+        scan_path = (
+            scan_path_of(state) if isinstance(state, dict) else None
+        )
         if scan_path:
             msg += (
                 f"\nHint: your last scan used --path {scan_path}. "

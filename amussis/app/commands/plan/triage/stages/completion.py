@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from typing import cast
 from amussis.base.output.terminal import colorize, safe_block, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 
 from ..completion_flow import apply_completion
 from amussis.engine.plan_triage import (
@@ -453,7 +453,7 @@ def _cmd_triage_complete(
 
     apply_completion(args, plan, strategy, services=resolved_services)
 
-    print_user_message(
+    print_agent_guidance(
         "Hey — triage is done. Run `amussis next` and start"
         " executing the plan. Don't stop until you're done —"
         " unless I've told you otherwise, just go."

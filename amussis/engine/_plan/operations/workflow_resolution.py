@@ -32,6 +32,7 @@ from amussis.engine.contracts.plan_types import (
     EpicTriageMeta,
     PlanModel,
 )
+from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine._plan.operations.steps import auto_complete_steps
 from amussis.engine._plan.triage.lifecycle import (
     has_triage_in_queue,
@@ -220,19 +221,52 @@ def ensure_triage_queue(plan: PlanModel) -> bool:
 
 
 def lifecycle_scan_count(state: Mapping[str, object]) -> int:
-    """Raw ``scan_count`` with measurement-only scans folded back out.
+    """Raw scan count with non-boundary scans folded back out.
 
-    Measurement scans advance the raw counter (cadence consumers key off
-    it) but are not lifecycle scans, so every lifecycle comparison —
-    scan gate, postflight marker, skip resurfacing — must read the
-    folded count. Only the current side folds: a baseline recorded raw
-    already includes any measurements before it.
+    Mid-queue (deferred) scans advance the raw counter (cadence consumers
+    key off it) but are not lifecycle scans, so every lifecycle
+    comparison — scan gate, postflight marker, skip resurfacing — must
+    read the folded count. Since schema v5 the counters live per
+    language in ``scan_metadata[lang]`` (``scan_count`` and
+    ``deferred_scans_since_boundary``): the project reading sums the
+    per-language entries and folds the deferred ones back out. The
+    legacy measurement counter ``measure_only_scans_since_baseline``
+    folds the same way for states written by the retired measurement
+    lane, and both sum. Only the current side folds: a baseline recorded
+    from the folded count already excludes deferred scans before it.
     """
+    entries = scan_metadata_by_lang(state)
+    if entries:
+        raw = 0
+        deferred = 0
+        for entry in entries.values():
+            value = entry.get("scan_count")
+            if isinstance(value, int) and not isinstance(value, bool):
+                raw += max(0, value)
+            deferred_value = entry.get("deferred_scans_since_boundary")
+            if isinstance(deferred_value, int) and not isinstance(
+                deferred_value, bool
+            ):
+                deferred += max(0, deferred_value)
+        legacy_measurement = coerce_mapping(state.get("scan_metadata")).get(
+            "measure_only_scans_since_baseline"
+        )
+        if isinstance(legacy_measurement, int) and not isinstance(
+            legacy_measurement, bool
+        ):
+            deferred += max(0, legacy_measurement)
+        return max(0, raw - deferred)
     raw_value = state.get("scan_count", 0)
     raw = raw_value if isinstance(raw_value, int) and not isinstance(raw_value, bool) else 0
     metadata = coerce_mapping(state.get("scan_metadata"))
-    measured = metadata.get("measure_only_scans_since_baseline")
-    folded = int(measured) if isinstance(measured, int) and not isinstance(measured, bool) else 0
+
+    def _counter(key: str) -> int:
+        value = metadata.get(key)
+        return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    folded = _counter("deferred_scans_since_boundary") + _counter(
+        "measure_only_scans_since_baseline"
+    )
     return max(0, raw - max(0, folded))
 
 
@@ -243,10 +277,11 @@ def scan_gate_status(
     """Return ``(scan_ran, start_count, current_count)`` or None without a cycle.
 
     One dialect only: callers pass the folded lifecycle count
-    (``lifecycle_scan_count(state)``) — measurement scans are folded out
+    (``lifecycle_scan_count(state)``) — deferred scans are folded out
     there, never here, so there is no second parameter to double-subtract
     through. Only the current side folds (see ``lifecycle_scan_count``):
-    a baseline recorded raw already includes any measurements before it.
+    a baseline recorded from the folded count already excludes deferred
+    scans before it.
     """
     scan_count_at_start = plan.get("scan_count_at_plan_start")
     if scan_count_at_start is None:

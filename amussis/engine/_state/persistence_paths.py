@@ -30,16 +30,14 @@ def is_state_artifact_name(name: str) -> bool:
 
 
 def detector_cache_path(state_path: Path) -> Path:
-    """Return the detector-cache artifact that sits beside a state file.
+    """Return the single detector-cache artifact beside a state file.
 
-    ``state-<lang>.json`` pairs with ``cache-<lang>.json`` (``state.json`` with
-    ``cache.json``); a custom state stem keeps its own name after a ``cache-``
-    prefix so one pinned ``--state`` file never shares a cache with another.
-    The artifact is regenerable data — see ``dev/ARCHITECTURE.md`` §5.
+    Every state stem pairs with the one ``cache.json``: payloads are keyed
+    by language inside it (cache format v2), so a pinned ``--state`` file
+    shares the artifact without sharing a language's subtree. The artifact
+    is regenerable data — see ``dev/ARCHITECTURE.md`` §5.
     """
-    stem = state_path.stem
-    suffix = stem[len("state"):] if stem.startswith("state") else f"-{stem}"
-    return state_path.with_name(f"cache{suffix}.json")
+    return state_path.with_name("cache.json")
 
 def resolve_state_path(path: Path | str) -> Path | None:
     """Resolve a possibly missing state path, or ``None`` when it cannot resolve.

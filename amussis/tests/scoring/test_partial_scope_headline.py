@@ -15,6 +15,7 @@ from __future__ import annotations
 from amussis.engine._scoring.state_integration import recompute_stats
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.schema import empty_state
+from amussis.engine.contracts.state_reads import scan_path_of
 
 
 def _issue(issue_id: str, file: str) -> dict:
@@ -76,7 +77,7 @@ def test_partial_rescan_merge_preserves_headline_and_denominators() -> None:
     assert state["strict_score"] == 16.7
     assert state["overall_score"] == 16.7
     assert state["potentials"] == {"python": {"smells": 24}}
-    assert state["scan_path"] == "src/sub"
+    assert scan_path_of(state) == "src/sub"
     still_open = [
         issue for issue in state["work_items"].values() if issue["status"] == "open"
     ]

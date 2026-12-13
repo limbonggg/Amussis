@@ -8,7 +8,11 @@ import subprocess  # nosec B404
 from collections.abc import Callable
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
@@ -46,6 +50,7 @@ def resolve_project_name(project_root: Path) -> str:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=_TIMEOUT,
+                env=build_child_env(),
             ).strip()  # nosec B603
             if "/" in name:
                 return name
@@ -69,6 +74,7 @@ def resolve_project_name(project_root: Path) -> str:
             stderr=subprocess.DEVNULL,
             text=True,
             timeout=_TIMEOUT,
+            env=build_child_env(),
         ).strip()  # nosec B603
         if url.startswith("git@") and ":" in url:
             path = url.split(":")[-1]

@@ -114,7 +114,7 @@ def _query(root: Path) -> dict:
 
 def _state(root: Path) -> dict:
     return json.loads(
-        (root / ".amussis" / "state-python.json").read_text(encoding="utf-8")
+        (root / ".amussis" / "state.json").read_text(encoding="utf-8")
     )
 
 
@@ -171,7 +171,7 @@ def test_prepare_from_project_subdirectory_uses_project_root_evidence(
         "open(__file__).close()\n", encoding="utf-8"
     )
     _scan(tmp_path, root)
-    state_file = root / ".amussis" / "state-python.json"
+    state_file = root / ".amussis" / "state.json"
 
     # Match the supported invocation shape exactly: the operator is standing in
     # src/, while --state identifies the project whose root anchors discovery keys.
@@ -383,8 +383,8 @@ def test_next_and_gated_scan_between_prepare_and_import_preserve_the_join(
 ) -> None:
     """Query-writing commands interposed in the workflow must not erase it.
 
-    ``next`` rewrites ``query.json`` outright; a mid-review rescan is refused
-    by the rescan gate -- and even its refusal must leave the join intact.
+    ``next`` rewrites ``query.json`` outright; a mid-review rescan is
+    queue-safe -- it runs, and the running scan must leave the join intact.
     """
     root = _project(tmp_path)
     (root / "src" / "real.py").write_text(
@@ -398,7 +398,7 @@ def test_next_and_gated_scan_between_prepare_and_import_preserve_the_join(
     assert nxt.returncode == 0, nxt.stdout + nxt.stderr
     assert _query(root)["command"] == "next"
     rescan = _run_cli(tmp_path, root, "scan", "--path", ".", "--no-badge", "--skip-slow")
-    assert rescan.returncode != 0
+    assert rescan.returncode == 0, rescan.stdout + rescan.stderr
 
     payload = _write_payload(
         root,
@@ -467,7 +467,7 @@ def test_typescript_prepare_from_subdirectory_emits_canonical_evidence(
     """
     root = _ts_project(tmp_path)
     _scan(tmp_path, root)
-    state_file = root / ".amussis" / "state-typescript.json"
+    state_file = root / ".amussis" / "state.json"
 
     result = _prepare(
         tmp_path,
@@ -626,7 +626,7 @@ def test_correct_hmac_joins_with_anchor_key_and_degrades_without_it(
 
     # Same correct digest, but the operator key is absent at import: the claim
     # cannot be verified, so the join degrades honestly rather than trusting it.
-    (root / ".amussis" / "state-python.json").unlink()
+    (root / ".amussis" / "state.json").unlink()
     unkeyed = _import(tmp_path, root, payload_path)
     assert unkeyed.returncode == 0, unkeyed.stdout + unkeyed.stderr
     assert "cannot be verified" in unkeyed.stderr

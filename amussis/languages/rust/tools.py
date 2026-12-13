@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import prepare_spawn_command
+from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
@@ -222,8 +222,7 @@ def run_cargo_result(
     def run(args, **kwargs):
         nonlocal partial_output
         kwargs["timeout"] = timeout
-        if env_overlay is not None:
-            kwargs["env"] = {**os.environ, **env_overlay}
+        kwargs["env"] = build_child_env(env_overlay)
         try:
             return runner(args, **kwargs)
         except subprocess.TimeoutExpired as exc:
@@ -364,6 +363,7 @@ def _run_cargo_metadata(
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
+            env=build_child_env(),
         )
     except FileNotFoundError as exc:
         return (

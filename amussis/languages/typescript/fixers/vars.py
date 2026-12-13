@@ -193,6 +193,11 @@ def _remove_names_from_destr(
         return None
 
     inner = brace_match.group(1)
+    # Guard: the member split below is comma-naive — nested calls and
+    # quoted strings inside a default value would shatter into members
+    # and corrupt the line (invalid syntax written back to the repo).
+    if "(" in inner or '"' in inner or "'" in inner:
+        return None
     members = [m.strip() for m in inner.split(",") if m.strip()]
 
     remaining = []

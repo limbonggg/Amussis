@@ -17,7 +17,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
@@ -121,6 +125,7 @@ def _run_tsc_unused_check(
             text=True,
             cwd=project_root,
             timeout=120,
+            env=build_child_env(),
         )
 
 
@@ -138,6 +143,7 @@ def _show_config(project_root: Path, tsconfig_path: Path) -> str | None:
             text=True,
             cwd=project_root,
             timeout=120,
+            env=build_child_env(),
         )
     except (_proc_runtime.SubprocessError, OSError):
         return None

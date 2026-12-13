@@ -19,6 +19,7 @@ from amussis.engine._plan.triage.playbook import (
     compute_triage_progress,
 )
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
+from amussis.engine.contracts.state_reads import last_scan_for_lang
 from amussis.engine.contracts.state_types import StateModel
 
 _cluster_issue_ids = cluster_issue_ids
@@ -121,7 +122,7 @@ def coverage_open_ids(plan: PlanModel, state: StateModel | Mapping[str, Any]) ->
     frozen = _validated_frozen_issue_ids(meta)
     if frozen is not None:
         return set(frozen) - protected_ids
-    has_completed_scan = bool(state.get("last_scan"))
+    has_completed_scan = bool(last_scan_for_lang(state))
     review_ids = triage_open_review_ids(plan, state)
     if not has_completed_scan and not review_ids:
         return set(plan_review_ids(plan)) - protected_ids
@@ -161,7 +162,7 @@ def live_active_triage_issue_ids(
     if state is None:
         return frozen_ids
     if not frozen_ids:
-        if state.get("last_scan"):
+        if last_scan_for_lang(state):
             return set()
         covered: set[str] = {
             issue_id

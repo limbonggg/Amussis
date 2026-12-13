@@ -8,6 +8,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.discovery.paths import get_area
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.state_ops import path_scoped_issues
 from amussis.state_ops import is_assessment_request
 from amussis.state_io import work_items_of
@@ -27,7 +28,7 @@ def collect_structural_areas(
     ``(unknown)`` are skipped for the same reason.
     """
     issues = path_scoped_issues(
-        (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
+        (work_items_of(state) or coerce_mapping(state.get("issues"))), scan_path_of(state)
     )
     structural = [
         issue

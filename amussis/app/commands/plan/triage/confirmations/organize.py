@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from ..display.dashboard import show_plan_summary
@@ -202,7 +202,7 @@ def confirm_organize(
         services=resolved_services,
     ):
         return
-    print_user_message(
+    print_agent_guidance(
         "Hey — organize is confirmed. Next: enrich your steps"
         " with detail and issue_refs so they're executor-ready."
         " Run `amussis plan triage --stage enrich --report \"...\"`."

@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_reads import scan_path_of, work_items_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
 from amussis.engine._plan.schema.constants import (
@@ -249,7 +249,7 @@ def _resolve_reconcile_display_phase(
 
         items = build_issue_items(
             state,
-            scan_path=state.get("scan_path"),
+            scan_path=scan_path_of(state),
             status_filter="open",
             scope=None,
             chronic=False,

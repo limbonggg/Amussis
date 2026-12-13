@@ -109,6 +109,24 @@ class TestResolveFixerResults:
         resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == []
 
+    def test_unmatched_symbol_is_reported(self, monkeypatch, capsys):
+        """A fixer symbol with no record is reported, not silently skipped."""
+        monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
+
+        state = self._make_state_with_issues(("unused::a.ts::foo", "open"))
+        results = [{"file": "a.ts", "removed": ["foo", "ghost"]}]
+        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        assert resolved == ["unused::a.ts::foo"]
+        out = capsys.readouterr().out
+        assert "not matched to any record" in out
+        assert "next scan resolves it" in out
+
+        # A matched-but-not-open symbol is not unmatched: no note.
+        _resolve_fixer_results(
+            state, [{"file": "a.ts", "removed": ["foo"]}], "unused", "unused-imports"
+        )
+        assert "not matched" not in capsys.readouterr().out
+
     def test_adds_auto_fix_note(self, monkeypatch):
         monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
 
@@ -136,6 +154,23 @@ class TestResolveFixerResults:
         assert len(resolved) == 2
 
     def test_resolves_names_a_tool_fixer_confirmed(self, monkeypatch):
+        # New contracts mint tool smells as ``{smell}::{digest}``; the fixer
+        # still reports the legacy ``wrap::3::1`` name segment. The retro
+        # lookup resolves it by boundary suffix to the new record, and a
+        # legacy-shaped record still resolves exactly.
+        monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
+
+        state = self._make_state_with_issues(
+            ("lint::a.ts::wrap::a1b2c3d4", "open"),
+            ("lint::a.ts::max-line::9::1", "open"),
+        )
+        results = [{"file": "a.ts", "fixed_count": 2, "resolved": ["wrap::3::1"]}]
+        resolved = _resolve_fixer_results(state, results, "lint", "lint")
+        assert resolved == []
+        assert state["work_items"]["lint::a.ts::wrap::a1b2c3d4"]["status"] == "open"
+        assert state["work_items"]["lint::a.ts::max-line::9::1"]["status"] == "open"
+
+    def test_resolves_legacy_tool_name_exactly(self, monkeypatch):
         monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
 
         state = self._make_state_with_issues(
@@ -146,6 +181,16 @@ class TestResolveFixerResults:
         resolved = _resolve_fixer_results(state, results, "lint", "lint")
         assert resolved == ["lint::a.ts::wrap::3::1"]
         assert state["work_items"]["lint::a.ts::max-line::9::1"]["status"] == "open"
+
+    def test_resolves_occurrence_suffixed_record(self, monkeypatch):
+        monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
+
+        state = self._make_state_with_issues(
+            ("unused::a.ts::foo#2", "open"),
+        )
+        results = [{"file": "a.ts", "removed": ["foo#2"]}]
+        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        assert resolved == ["unused::a.ts::foo#2"]
 
 
 class TestPrintFixSummary:

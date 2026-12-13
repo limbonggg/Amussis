@@ -112,7 +112,9 @@ def _compute_headline_inner(
             drop = round(prev - curr, 1)
             return (
                 f"Score shifted {drop} pts — this is normal after structural changes. "
-                f"Rescan after your next fix to see the real trend."
+                f"Scan anytime mid-queue — findings refresh without breaking "
+                f"your queue; the cycle boundary fires when the queue drains, "
+                f"so the real trend shows."
             )
 
     if phase == "stagnation":

@@ -1,90 +1,212 @@
-"""Reconcile per-language state files whose language has no source files left.
+"""Reconcile records of absent languages in the one project state file.
 
 A language that vanished from the tree is never detected again, so its
-``state-<lang>.json`` stops being merged: the ordinary scan merges only the
-detected language, and no future scan will ever revisit the absent one. Its
-file-anchored findings persist as unmarked open records forever (the
+records in ``state.json`` stop being merged: the ordinary scan merges only
+the detected language, and no future scan will ever revisit the absent one.
+Its file-anchored findings persist as unmarked open records forever (the
 whole-language variant of triage weakness #5). The scan command calls into
 this module after a successful merge and from the scan refusals.
 
-For each per-language state file whose language has no source files under the
-scan path — and whose recorded scan scope matches this scan's — the recorded
-files are verified against the tree. Open findings on files that no longer
-exist resolve as ``file_deleted``. Nothing else is claimed:
+Languages are derived from the document itself -- record lang stamps, the
+per-language maps, ``scan_metadata``, and scan history -- never from file
+names. For each derived language with no source files under the scan path
+-- and whose recorded scan scope matches this scan's -- the recorded files
+are verified against the tree. Open findings on files that no longer exist
+resolve as ``file_deleted``; a remaining file-anchored open finding
+resolves as ``lang_absent`` only when its OWN anchored file is
+demonstrably absent from the tree -- a file that still exists (whatever
+the finder made of it: outside its glob, gitignored, excluded) is live
+evidence of a finding, not absence, and is never swept on finder-
+emptiness alone. A language whose finder *fails* is not proved absent
+either: its sweep does not run, its records stay open, and a reduced-
+coverage ``file_finder`` record is persisted for it instead. Suppressed
+records are never swept by the ``lang_absent`` path, matching the
+suppressed precedence in ``merge_issues``. Nothing else is claimed:
 
 * ``potentials`` is deliberately ``None``, so absence from a detector output
-  cannot fire — no code was read this run, and "the detector stopped
-  reporting" is exactly the claim the suspect guard exists to block.
+  cannot fire -- no code was read this run, and "the detector stopped
+  reporting" is exactly the claim the suspect guard exists to block. The
+  ``lang_absent`` resolution rests on the finder finding nothing, not on
+  detector silence.
 * ``record_scan=False``: no scan count, history row, or denominator may be
-  fabricated for a language nobody read.
-* review-import records (file ``.``) and manual dispositions are untouched by
-  the deletion probe.
+  fabricated for a language nobody read. (The reduced-coverage record for a
+  failed finder is the one deliberate exception: it fabricates no scan --
+  ``coverage_seq``/``updated_at`` aside it only merges a ``file_finder``
+  reduction into the language's existing coverage entry.)
+* review-import records (file ``.``), manual dispositions, lang-less
+  records, and every other language's records are untouched.
 * a language without a ``file_finder`` is never swept: emptiness cannot be
   proved, and refusing on an unproved fact is its own dishonesty.
+* a corrupt document fails the whole sweep closed: the sweep never
+  quarantines or replaces the store it cannot read, so ``.bak`` recovery
+  stays with the load door alone.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import re
+import os
 from pathlib import Path
+from typing import Any
 
-from amussis.app.commands.helpers.by_language import detect_present_languages
+from amussis.app.commands.helpers.by_language import (
+    detect_present_languages_detailed,
+    languages_in_state,
+)
 from amussis.engine.plan_ops import (
     apply_plan_reconciliation,
     collect_known_issue_ids,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.engine.contracts.state_reads import lang_scan_metadata
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
+from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
+from amussis.engine.contracts.issues import utc_now
 from amussis.state_ops import MergeScanOptions, merge_scan
-from amussis.state_io import StateModel, get_state_dir
+from amussis.state_io import StateModel, get_state_dir, work_items_of
 from amussis.state_ops import scan_path_of
 from amussis.engine.plan_state import load_plan, plan_lock, save_plan
 from amussis.languages.framework import available_langs, get_lang
-from amussis.state_io import mutate_state, save_state
+from amussis.state_io import load_state, mutate_state, save_state
 
 logger = logging.getLogger(__name__)
 
-_LANG_STATE_RE = re.compile(r"^state-([a-z0-9_]+)\.json$")
 _PLAN_LOCK_TIMEOUT = 30.0
 
 __all__ = ["reconcile_absent_language_states"]
 
 def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str]:
-    """Resolve deleted-file findings in state files of absent languages.
+    """Resolve deleted-file findings of absent languages in the one doc.
 
-    A language is absent when its file finder finds nothing under *path*. For
-    every ``state-<lang>.json`` whose language is absent and whose recorded
-    scan scope is covered by *scan_path_rel* — a root scan covers every
-    narrower scope, a narrower scan never covers a broader one — open findings
-    whose source file no longer exists are auto-resolved as ``file_deleted``
-    and the plan queue is reconciled the same way a scan reconciles it.
+    A language is absent when its file finder ran under *path* and found
+    nothing. For every language recorded in ``state.json`` that is absent
+    and whose recorded scan scope is covered by *scan_path_rel* -- a root
+    scan covers every narrower scope, a narrower scan never covers a
+    broader one -- open findings whose source file no longer exists are
+    auto-resolved as ``file_deleted``; a remaining file-anchored open
+    finding resolves as ``lang_absent`` only when its own file is
+    demonstrably absent, and the plan queue is reconciled the same way a
+    scan reconciles it. A language whose finder failed is skipped
+    entirely: its records stay open and a reduced-coverage record is
+    persisted for it, because a finder that could not look proves no
+    absence.
 
-    Returns one human-readable summary line per reconciled state file; an
-    empty list means nothing was stale. Failures are logged, never raised:
-    reconciliation must not turn a successful scan into a failed one.
+    Returns one human-readable summary line per swept (or finder-failed)
+    language; an empty list means nothing was stale. Failures are logged,
+    never raised: reconciliation must not turn a successful scan into a
+    failed one.
     """
     state_dir = get_state_dir()
-    if not state_dir.is_dir():
+    state_path = state_dir / "state.json"
+    if state_path.is_file():
+        # Fail closed before any load door can quarantine the corrupt doc:
+        # recovery belongs to the load flows that already ran this scan.
+        if _read_state_document(state_path) is None:
+            return []
+    elif not _consolidate(state_path):
         return []
-    present = frozenset(detect_present_languages(path))
+    if any(state_dir.glob("state-*.json")):
+        # Mixed legacy sets consolidate through the load door first, so the
+        # sweep's raw read sees every language's records in the one doc.
+        # The all-absent refusal path reaches here with no prior load.
+        if not _consolidate(state_path):
+            return []
+    if not state_path.is_file():
+        return []
+    document = _read_state_document(state_path)
+    if document is None:
+        return []
+    present_list, finder_errors = detect_present_languages_detailed(path)
+    present = frozenset(present_list)
+    state_langs = languages_in_state(document)
+    # A finder that raised proves nothing: that language is neither
+    # present nor absent, so no sweep runs for it (M2). Absence requires
+    # a finder that ran and found nothing.
+    errored_langs = [
+        lang_name
+        for lang_name in state_langs
+        if lang_name in finder_errors and _absence_is_provable(lang_name)
+    ]
+    absent_langs = [
+        lang_name
+        for lang_name in state_langs
+        if lang_name not in present
+        and lang_name not in finder_errors
+        and _absence_is_provable(lang_name)
+    ]
+    if not absent_langs and not errored_langs:
+        return []
+
+    def _sweep(state: StateModel) -> tuple[list[tuple[str, int, int]], dict[str, int]]:
+        swept: list[tuple[str, int, int]] = []
+        for lang_name in absent_langs:
+            deleted, lang_absent = _sweep_lang(state, lang_name, scan_path_rel)
+            if deleted or lang_absent:
+                swept.append((lang_name, deleted, lang_absent))
+        held_open: dict[str, int] = {}
+        for lang_name in errored_langs:
+            _record_finder_failure_coverage(state, lang_name, finder_errors[lang_name])
+            held_open[lang_name] = _open_record_count(state, lang_name)
+        if swept or held_open:
+            save_state(state, state_path, rotate_backup=False)
+        if swept:
+            _supersede_swept_plan(state_path, state)
+        return swept, held_open
+
+    try:
+        swept, held_open = mutate_state(_sweep, state_path)
+    except (OSError, TimeoutError, ValueError) as exc:
+        logger.warning(
+            "Absent-language reconcile could not sweep %s: %s",
+            state_path.name,
+            exc,
+        )
+        return []
+
     summaries: list[str] = []
-    for state_path in sorted(state_dir.glob("state-*.json")):
-        match = _LANG_STATE_RE.match(state_path.name)
-        if not match or match.group(1) in present:
-            continue
-        lang_name = match.group(1)
-        if not _absence_is_provable(lang_name):
-            continue
-        resolved = _reconcile_state_file(state_path, lang_name, scan_path_rel)
-        if resolved:
-            summaries.append(
-                f"reconciled {state_path.name}: {resolved} finding(s) on "
-                f"deleted files marked file_deleted (no {lang_name} sources "
-                f"remain under the scan path)"
+    for lang_name, deleted, lang_absent in swept:
+        detail: list[str] = []
+        if deleted:
+            detail.append(
+                f"{deleted} finding(s) on deleted files marked file_deleted"
             )
+        if lang_absent:
+            detail.append(
+                f"language {lang_name} has no sources left: {lang_absent} "
+                f"findings resolved (language absent)"
+            )
+        if detail:
+            summaries.append(
+                f"reconciled {state_path.name} [{lang_name}]: "
+                + "; ".join(detail)
+            )
+    for lang_name, held in held_open.items():
+        summaries.append(
+            f"reconciled {state_path.name} [{lang_name}]: file finder failed "
+            f"({finder_errors[lang_name]}); {held} finding(s) left open -- "
+            f"reduced coverage recorded (language absence unproven)"
+        )
     return summaries
+
+def _consolidate(state_path: Path) -> bool:
+    """Fold legacy per-language siblings into the one doc via the load door.
+
+    ``load_state`` consolidates on load; a failure is logged and reads as
+    "not swept" here, never as an exception out of the reconcile pass.
+    """
+    try:
+        load_state(state_path)
+    except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+        logger.warning(
+            "Absent-language reconcile could not consolidate %s: %s",
+            state_path.name,
+            exc,
+        )
+        return False
+    return True
+
 
 def _absence_is_provable(lang_name: str) -> bool:
     """Only sweep languages whose file finder can prove emptiness."""
@@ -98,53 +220,168 @@ def _absence_is_provable(lang_name: str) -> bool:
         return False
     return finder is not None
 
-def _reconcile_state_file(state_path: Path, lang_name: str, scan_path_rel: str) -> int:
-    """Sweep one absent language's state file; return the resolved count."""
-    if not _looks_like_state_document(state_path):
-        return 0
+def _lang_scan_scope(state: StateModel, lang_name: str) -> str:
+    """The recorded scan scope for one language in the doc.
 
-    def _sweep(state: StateModel) -> int:
-        state_scope = scan_path_of(state) or "."
-        current_scope = scan_path_rel or "."
-        if current_scope != "." and not (
-            state_scope == current_scope
-            or state_scope.startswith(current_scope.rstrip("/") + "/")
-        ):
-            return 0
-        diff = merge_scan(
-            state,
-            [],
-            MergeScanOptions(
-                lang=lang_name,
-                project_root=str(get_project_root()),
-                record_scan=False,
-                potentials=None,
-                scan_path=state_scope,
-            ),
-        )
-        resolved = int(diff.get("auto_resolved", 0) or 0)
-        if resolved:
-            save_state(state, state_path, rotate_backup=False)
-            _supersede_swept_plan(state_path, state)
-        return resolved
-
-    try:
-        return int(mutate_state(_sweep, state_path))
-    except (OSError, TimeoutError, ValueError) as exc:
-        logger.warning(
-            "Absent-language reconcile could not sweep %s: %s",
-            state_path.name,
-            exc,
-        )
-        return 0
-
-def _looks_like_state_document(state_path: Path) -> bool:
-    """Fail closed on documents that are not states.
-
-    ``load_state`` quarantines and replaces unparsable files, and a reconcile
-    pass must never be the writer that does that. A raw parse that yields no
-    ``work_items``/``issues`` mapping marks the file as malformed: skip it.
+    ``scan_metadata[lang].scan_path`` is the per-language channel; the
+    document scalar is the legacy fallback for single-language docs.
     """
+    entry = lang_scan_metadata(state, lang_name)
+    if entry.get("scan_path"):
+        return str(entry["scan_path"])
+    return scan_path_of(state) or "."
+
+def _sweep_lang(
+    state: StateModel, lang_name: str, scan_path_rel: str
+) -> tuple[int, int]:
+    """Sweep one absent language's records in the doc.
+
+    Returns ``(file_deleted_count, lang_absent_count)``.
+    """
+    state_scope = _lang_scan_scope(state, lang_name)
+    current_scope = scan_path_rel or "."
+    if current_scope != "." and not (
+        state_scope == current_scope
+        or state_scope.startswith(current_scope.rstrip("/") + "/")
+    ):
+        return 0, 0
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang=lang_name,
+            project_root=str(get_project_root()),
+            record_scan=False,
+            potentials=None,
+            scan_path=state_scope,
+        ),
+    )
+    deleted = int(diff.get("auto_resolved", 0) or 0)
+    lang_absent = _resolve_lang_absent_records(state, lang_name)
+    return deleted, lang_absent
+
+def _resolve_lang_absent_records(state: StateModel, lang_name: str) -> int:
+    """Resolve OPEN records of a finder-empty language, per-record proved.
+
+    Finder-emptiness at the language level is NOT evidence about any
+    individual record (M2): the finder may have missed the record's file
+    because it sits outside the finder's glob, is gitignored or excluded,
+    or because the finder could not look at all. A record therefore
+    resolves ``lang_absent`` only when its OWN anchored file is
+    demonstrably absent from the tree -- the same existence probe
+    ``merge_issues`` uses for ``file_deleted``. A file that exists is
+    detectable evidence of presence and the record stays open. (In the
+    normal sweep the preceding ``merge_scan`` has already resolved
+    missing-file records as ``file_deleted``; this branch is the
+    belt-and-braces proof for anything it did not claim.) Suppressed
+    records are never swept here: operator suppression outranks absence
+    inference, as in ``merge_issues``' zone/scan_absent branches. Only
+    OPEN, file-anchored, unsuppressed records stamped with this language
+    resolve: manual dispositions keep their status, project-level review
+    records (file ``.``) are not file-anchored, records explicitly naming
+    another language are not this sweep's to claim, and lang-less records
+    are attributed to no sweep at all.
+    """
+    items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    project_root = str(get_project_root())
+    now = utc_now()
+    resolved = 0
+    for record in items.values():
+        if not isinstance(record, dict) or record.get("status") != Status.OPEN:
+            continue
+        if record.get("lang") != lang_name:
+            continue
+        if record.get("suppressed"):
+            continue
+        record_file = record.get("file")
+        if not record_file or record_file == ".":
+            continue
+        if os.path.exists(os.path.join(project_root, str(record_file))):
+            continue
+        record["status"] = Status.AUTO_RESOLVED
+        record["resolved_at"] = now
+        record["resolution_kind"] = "lang_absent"
+        record["note"] = (
+            f"Auto-resolved: no {lang_name} sources remain under scan path"
+        )
+        resolved += 1
+    return resolved
+
+def _open_record_count(state: StateModel, lang_name: str) -> int:
+    """Count OPEN records stamped with *lang_name* (finder-failure report)."""
+    items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    return sum(
+        1
+        for record in items.values()
+        if isinstance(record, dict)
+        and record.get("status") == Status.OPEN
+        and record.get("lang") == lang_name
+    )
+
+def _record_finder_failure_coverage(
+    state: StateModel, lang_name: str, error_text: str
+) -> None:
+    """Merge a reduced ``file_finder`` coverage record for *lang_name*.
+
+    A failed finder is a coverage loss in the same sense as a crashed
+    detector phase: the language's evidence this run is incomplete, so the
+    persisted ``scan_coverage`` entry reads ``reduced`` at confidence 0.0
+    under a ``file_finder`` detector id, merged into (never replacing) any
+    existing entry for the language. Mirrors the persisted shape
+    ``persist_scan_coverage`` writes so status-side readers
+    (``reduced_coverage_entries``/``reduced_coverage_message``) surface it
+    without a second dialect.
+    """
+    coverage: dict[str, Any] = {}
+    raw_coverage = state.get("scan_coverage")
+    if isinstance(raw_coverage, dict):
+        coverage = {str(name): dict(entry) for name, entry in raw_coverage.items() if isinstance(entry, dict)}
+    entry: dict[str, Any] = dict(coverage.get(lang_name) or {})
+    detectors: dict[str, Any] = {}
+    raw_detectors = entry.get("detectors")
+    if isinstance(raw_detectors, dict):
+        detectors = {str(name): dict(record) for name, record in raw_detectors.items() if isinstance(record, dict)}
+    detectors["file_finder"] = {
+        "detector": "file_finder",
+        "status": "reduced",
+        "confidence": 0.0,
+        "summary": (
+            f"File finder for '{lang_name}' failed ({error_text}); "
+            "the language's absence could not be proved."
+        ),
+        "impact": (
+            "Findings for this language were left open instead of being "
+            "resolved as language-absent, because absence is unproven."
+        ),
+        "remediation": (
+            "Fix the finder failure (permissions, broken links, plugin "
+            "error), then rescan."
+        ),
+        "tool": "",
+        "reason": "file_finder_error",
+    }
+    next_sequence = 1
+    for existing in coverage.values():
+        sequence = existing.get("coverage_seq")
+        if isinstance(sequence, int) and not isinstance(sequence, bool):
+            next_sequence = max(next_sequence, sequence + 1)
+    entry["detectors"] = detectors
+    entry["warnings"] = [
+        dict(record)
+        for record in detectors.values()
+        if str(record.get("status") or "").strip().lower() == "reduced"
+    ]
+    entry["status"] = "reduced"
+    entry["confidence"] = 0.0
+    if not isinstance(entry.get("external_test_file_count"), int):
+        entry["external_test_file_count"] = 0
+    entry["coverage_seq"] = next_sequence
+    entry["updated_at"] = utc_now()
+    coverage[lang_name] = entry
+    state["scan_coverage"] = coverage  # type: ignore[typeddict-item]
+
+def _read_state_document(state_path: Path) -> dict | None:
+    """Parse the raw document, or ``None`` when it cannot be read as one."""
     try:
         document = json.loads(state_path.read_text(encoding="utf-8"))
     except JSON_PARSE_EXCEPTIONS as exc:
@@ -153,8 +390,18 @@ def _looks_like_state_document(state_path: Path) -> bool:
             state_path.name,
             exc,
         )
-        return False
-    if not isinstance(document, dict):
+        return None
+    return document if isinstance(document, dict) else None
+
+def _looks_like_state_document(state_path: Path) -> bool:
+    """Fail closed on documents that are not states.
+
+    ``load_state`` quarantines and replaces unparsable files, and a reconcile
+    pass must never be the writer that does that. A raw parse that yields no
+    ``work_items``/``issues`` mapping marks the file as malformed: skip it.
+    """
+    document = _read_state_document(state_path)
+    if document is None:
         return False
     items = document.get("work_items")
     if not isinstance(items, dict):
@@ -164,10 +411,10 @@ def _looks_like_state_document(state_path: Path) -> bool:
 def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     """Move plan references to swept findings into superseded, like a scan does.
 
-    One plan document is shared by every language, so ids known to any sibling
-    state are kept; only ids this sweep made non-open are superseded. The swept
-    state document is written before this runs, inside the same state lock —
-    the scan's own state -> plan order.
+    Only ids this sweep made non-open are superseded; ids still known to
+    the doc keep their queue places. The swept state document is written
+    before this runs, inside the same state lock -- the scan's own
+    state -> plan order.
     """
     plan_path = state_path.parent / "plan.json"
     try:

@@ -24,8 +24,11 @@ from amussis.app.commands.scan.workflow import (
     _refuse_when_target_has_no_source_files,
     prepare_scan_runtime,
 )
+from amussis.app.commands.helpers.score_update import print_score_update
+from amussis.app.commands.scan.reporting.summary import show_score_delta
 from amussis.base.exception_sets import EXIT_BLOCKED
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.state_scoring import ScoreSnapshot
 
 
 def _scan_args(path: Path, *, lang: str | None = None) -> SimpleNamespace:
@@ -132,6 +135,112 @@ def test_default_path_probes_root_when_no_language_is_detected(tmp_path, monkeyp
     cli_mod._resolve_default_path(args)
 
     assert Path(args.path) == tmp_path
+
+
+def _target_state(
+    *,
+    strict: float = 90.0,
+    score_confidence: dict | None = None,
+) -> dict:
+    """Build a post-scan state whose strict score clears the 85.0 target."""
+    state: dict = {
+        "issues": {},
+        "stats": {},
+        "last_scan": "2026-11-21T12:00:00+00:00",
+        "scan_metadata": {"source": "scan"},
+        "overall_score": strict,
+        "objective_score": strict,
+        "strict_score": strict,
+        "verified_strict_score": strict,
+    }
+    if score_confidence is not None:
+        state["score_confidence"] = score_confidence
+    return state
+
+
+def test_reduced_confidence_suppresses_target_reached_banner(capsys):
+    """Reduced-confidence coverage must not celebrate a target as reached."""
+    state = _target_state(
+        score_confidence={
+            "status": "reduced",
+            "confidence": 0.5,
+            "detectors": [],
+            "dimensions": [],
+        }
+    )
+    prev = ScoreSnapshot(overall=90.0, objective=90.0, strict=90.0, verified=90.0)
+
+    print_score_update(state, prev)
+
+    out = capsys.readouterr().out
+    assert "Strict 90.0 (target: 85.0)" in out
+    assert "target 85.0 reached!" not in out
+    assert "reached!" not in out
+
+
+def test_full_confidence_keeps_target_reached_banner(capsys):
+    """Full-confidence coverage keeps the celebratory target line."""
+    state = _target_state(
+        score_confidence={
+            "status": "full",
+            "confidence": 1.0,
+            "detectors": [],
+            "dimensions": [],
+        }
+    )
+    prev = ScoreSnapshot(overall=90.0, objective=90.0, strict=90.0, verified=90.0)
+
+    print_score_update(state, prev)
+
+    out = capsys.readouterr().out
+    assert "Strict 90.0 — target 85.0 reached!" in out
+
+
+def test_show_score_delta_reveal_suppresses_reached_under_reduced_confidence(
+    capsys,
+):
+    """The reveal banner must not celebrate reached! under reduced confidence."""
+    state = _target_state(
+        score_confidence={
+            "status": "reduced",
+            "confidence": 0.5,
+            "detectors": [],
+            "dimensions": [],
+        }
+    )
+    state["_plan_start_scores_for_reveal"] = {"strict": 80.0}
+
+    show_score_delta(
+        state, 80.0, 80.0, 80.0, 80.0, target_strict=85.0
+    )
+
+    out = capsys.readouterr().out
+    assert "SCORE UPDATE" in out
+    assert "Target:     85.0 — reached!" not in out
+    assert "reached!" not in out
+    # The strict score stays visible in the reveal and the nudge line.
+    assert "Updated:    strict 90.0/100" in out
+    assert "Strict 90.0 (target: 85.0)" in out
+
+
+def test_show_score_delta_reveal_keeps_reached_under_full_confidence(capsys):
+    """Full confidence keeps the reveal's reached! line."""
+    state = _target_state(
+        score_confidence={
+            "status": "full",
+            "confidence": 1.0,
+            "detectors": [],
+            "dimensions": [],
+        }
+    )
+    state["_plan_start_scores_for_reveal"] = {"strict": 80.0}
+
+    show_score_delta(
+        state, 80.0, 80.0, 80.0, 80.0, target_strict=85.0
+    )
+
+    out = capsys.readouterr().out
+    assert "Target:     85.0 — reached!" in out
 
 
 def test_default_path_keeps_the_language_convention_when_it_exists(tmp_path, monkeypatch):

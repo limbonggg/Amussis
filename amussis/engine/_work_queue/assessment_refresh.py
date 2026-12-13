@@ -3,6 +3,7 @@
 from __future__ import annotations
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.base.coercions import coerce_sequence
+from amussis.engine.contracts.state_reads import last_scan_for_lang
 
 
 def same_cycle_assessment_coverage(
@@ -68,7 +69,7 @@ def same_cycle_assessment_coverage(
         if isinstance(timestamp, str) and timestamp not in import_scans:
             boundary = max(boundary, timestamp)
     latest_audit = max(audits, key=lambda entry: entry["timestamp"])
-    last_scan = state.get("last_scan")
+    last_scan = last_scan_for_lang(state) or None
     if (
         isinstance(last_scan, str)
         and last_scan > latest_audit["timestamp"]

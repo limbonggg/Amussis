@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -121,7 +122,7 @@ def parse_ktlint(output: str, scan_path: Path) -> list[dict]:
                 raise ToolParserError("ktlint error is missing location, message or rule")
             entries.append({
                 "file": filename, "line": line, "message": message,
-                "id": f"ktlint_violation::{rule}::{line}:{column}",
+                "id": f"ktlint_violation::{rule}::{hashlib.sha1(message.encode('utf-8')).hexdigest()[:8]}",
                 "detail": {"rule": rule, "column": column},
             })
     return entries

@@ -1,25 +1,22 @@
 """Post-import follow-up scan re-entry for the review import flow.
 
 Salvaged from the removed external-runner layer: the follow-up scan is a
-plain ``amussis scan`` subprocess, not an LLM runner. It honours the queue
-gate (deferring with exit 0 when queued work is unfinished), spawns the child
-scan pinned to the imported state file, and a child failure never becomes the
-review command's own exit code — it surfaces as exit 1 with
-``details.child_exit_code``.
+plain ``amussis scan`` subprocess, not an LLM runner. It just runs — a
+plain scan is never gated on queue contents — pinned to the imported state
+file, and a child failure never becomes the review command's own exit code
+— it surfaces as exit 1 with ``details.child_exit_code``.
 """
 
 from __future__ import annotations
 
 import sys
-from argparse import Namespace
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from amussis.app.commands.scan.preflight import scan_queue_preflight
-from amussis.base.exception_sets import EXIT_FAILURE, CommandError, ScanQueueBlockedError
-from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.base.exec_resolution import build_child_env
+from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 
 FOLLOWUP_SCAN_TIMEOUT_SECONDS = 45 * 60
 
@@ -41,23 +38,7 @@ def run_followup_scan(
     deps: FollowupScanDeps,
     state_file: str | Path | None = None,
 ) -> int:
-    """Run an eligible follow-up scan, deferring unfinished queues normally."""
-    try:
-        with runtime_scope(RuntimeContext(project_root=deps.project_root)):
-            scan_queue_preflight(
-                Namespace(command="scan", lang=lang_name, path=scan_path)
-            )
-    except ScanQueueBlockedError:
-        print(
-            deps.colorize_fn(
-                "  Follow-up scan deferred until queued work is complete. "
-                "Continue with `amussis next`.",
-                "dim",
-            ),
-            file=sys.stderr,
-        )
-        return 0
-
+    """Run an eligible follow-up scan."""
     scan_cmd = [
         deps.python_executable,
         "-m",
@@ -76,6 +57,7 @@ def run_followup_scan(
             scan_cmd,
             cwd=str(deps.project_root),
             timeout=deps.timeout_seconds,
+            env=build_child_env(),
         )
     except deps.timeout_error:
         print(

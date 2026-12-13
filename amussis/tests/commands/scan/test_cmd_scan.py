@@ -40,7 +40,7 @@ class TestCmdScanExecution:
         monkeypatch.chdir(tmp_path)
 
     def test_cmd_scan_runs_pipeline_and_writes_query(self, monkeypatch):
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None, raising=False)
         args = SimpleNamespace(path=".")
         runtime = SimpleNamespace(
             lang_label=" (python)",
@@ -161,7 +161,7 @@ class TestCmdScanExecution:
         assert calls == ["python", "rust"]
 
     def test_cmd_scan_prints_coverage_preflight_warning(self, monkeypatch, capsys):
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None, raising=False)
         args = SimpleNamespace(path=".")
         runtime = SimpleNamespace(
             lang_label=" (python)",
@@ -244,7 +244,7 @@ class TestCmdScanExecution:
         assert "Install Bandit" in out
 
     def test_cmd_scan_exits_on_state_contract_error(self, monkeypatch, capsys):
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", lambda _: None, raising=False)
         args = SimpleNamespace(path=".")
         monkeypatch.setattr(
             scan_cmd_mod,
@@ -460,11 +460,11 @@ class TestScorecardBadgeContract:
 
 
 class TestCmdScanTargetValidation:
-    """Argument validation precedes the queue preflight's artifact write."""
+    """Argument validation precedes any preflight side effect."""
 
     def test_missing_path_is_refused_before_preflight(self, monkeypatch, tmp_path):
         preflight = MagicMock()
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight, raising=False)
         monkeypatch.chdir(tmp_path)
         missing = tmp_path / "nope"
 
@@ -477,7 +477,7 @@ class TestCmdScanTargetValidation:
 
     def test_empty_path_is_refused_before_preflight(self, monkeypatch, tmp_path):
         preflight = MagicMock()
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight, raising=False)
         monkeypatch.chdir(tmp_path)
 
         with pytest.raises(CommandError) as excinfo:
@@ -489,7 +489,7 @@ class TestCmdScanTargetValidation:
 
     def test_empty_state_is_refused_before_preflight(self, monkeypatch, tmp_path):
         preflight = MagicMock()
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight, raising=False)
         monkeypatch.chdir(tmp_path)
 
         with pytest.raises(CommandError) as excinfo:
@@ -502,7 +502,7 @@ class TestCmdScanTargetValidation:
         from amussis.app.commands.helpers.lang import LangResolutionError
 
         preflight = MagicMock()
-        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight)
+        monkeypatch.setattr(scan_preflight_mod, "scan_queue_preflight", preflight, raising=False)
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(
             scan_cmd_mod,

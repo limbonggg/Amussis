@@ -225,9 +225,10 @@ def make_ast_smells_phase(
         )
         for match in catches:
             issues.append(make_issue(
-                "smells", match.file, f"empty_catch::{match.line}",
+                "smells", match.file, "empty_catch",
                 tier=3, confidence="high",
                 summary=f"Empty {match.content} — swallows errors silently",
+                detail={"line": match.line},
             ))
         if catches:
             log(f"         empty catch blocks: {len(catches)}")
@@ -239,9 +240,10 @@ def make_ast_smells_phase(
         )
         for match in unreachable:
             issues.append(make_issue(
-                "smells", match.file, f"unreachable_code::{match.line}",
+                "smells", match.file, "unreachable_code",
                 tier=3, confidence="high",
                 summary=f"Unreachable code after {match.content}",
+                detail={"line": match.line},
             ))
         if unreachable:
             log(f"         unreachable code: {len(unreachable)}")
@@ -286,7 +288,7 @@ def make_cohesion_phase(
             families = ", ".join(e["families"][:4])
             issues.append(make_issue(
                 "responsibility_cohesion", e["file"],
-                f"cohesion::{e['file']}",
+                "cohesion",
                 tier=3, confidence="medium",
                 summary=(
                     f"{e['component_count']} disconnected function clusters "
@@ -334,11 +336,12 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
             entries, scanned = [], 0
         for e in entries:
             symbol = e.get("symbol")
-            issue_name = f"unused_import::{e['line']}" + (f"::{symbol}" if symbol else "")
+            issue_name = f"unused_import::{symbol}" if symbol else "unused_import"
             issues.append(make_issue(
                 "unused", e["file"], issue_name,
                 tier=3, confidence="medium",
                 summary=f"Unused import: {e['name']}",
+                detail={"line": e["line"]},
             ))
         if entries:
             log(f"         unused imports: {len(entries)}")

@@ -658,7 +658,7 @@ class TestSchemaDrift:
         assert entries == []
         assert potentials == {"dict_keys": 1}
         correction_id, correction = next(iter(lang.semantic_corrections.items()))
-        assert correction_id.endswith("::schema_drift::analyzer_id::12")
+        assert correction_id.endswith("::schema_drift::analyzer_id")
         assert correction["kind"] == "schema_drift"
         assert correction["rule"] == correction_entry["rule"]
         assert "schema-constructor:ValidationSchema" in correction["evidence"]

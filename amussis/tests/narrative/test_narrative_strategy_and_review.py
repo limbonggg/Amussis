@@ -109,6 +109,11 @@ class TestComputeHeadline:
         assert result is not None
         assert "5.0 pts" in result
         assert "normal after structural changes" in result
+        assert "scan anytime mid-queue" in result.lower()
+        assert "cycle boundary fires when the queue drains" in result.lower()
+        assert "--measure-only" not in result
+        assert "don't rescan mid-queue" not in result.lower()
+        assert "rescan after your next fix" not in result.lower()
 
     def test_stagnation_with_lowest_dim(self):
         history = [
@@ -692,7 +697,7 @@ class TestComputeStrategyHint:
         hint = _compute_strategy_hint(fixer, lanes, False, "middle_grind")
         assert "priority order" in hint.lower()
 
-    def test_rescan_in_strong_parallel(self):
+    def test_queue_first_in_strong_parallel(self):
         fixer = {"recommendation": "strong", "coverage": 0.5}
         lanes = {
             "cleanup": {"run_first": True, "file_count": 10, "total_impact": 5.0},
@@ -700,28 +705,47 @@ class TestComputeStrategyHint:
             "refactor_1": {"run_first": False, "file_count": 6, "total_impact": 2.0},
         }
         hint = _compute_strategy_hint(fixer, lanes, True, "middle_grind")
-        assert "rescan" in hint.lower()
+        assert "fixers first" in hint.lower()
+        assert "parallelize" in hint.lower()
+        assert "scan anytime mid-queue" in hint.lower()
+        assert "cycle boundary fires when the queue drains" in hint.lower()
+        assert "--measure-only" not in hint
+        assert "rescan after" not in hint.lower()
+        assert "then rescan" not in hint.lower()
 
-    def test_rescan_in_strong_only(self):
+    def test_queue_first_in_strong_only(self):
         fixer = {"recommendation": "strong", "coverage": 0.45}
         lanes = {"cleanup": {"run_first": False, "file_count": 10, "total_impact": 5.0}}
         hint = _compute_strategy_hint(fixer, lanes, False, "middle_grind")
-        assert "rescan" in hint.lower()
+        assert "fixers first" in hint.lower()
+        assert "scan anytime mid-queue" in hint.lower()
+        assert "cycle boundary fires when the queue drains" in hint.lower()
+        assert "--measure-only" not in hint
+        assert "rescan after" not in hint.lower()
+        assert "then rescan" not in hint.lower()
 
-    def test_rescan_in_parallel_only(self):
+    def test_queue_first_in_parallel_only(self):
         fixer = {"recommendation": "none", "coverage": 0.0}
         lanes = {
             "refactor_0": {"run_first": False, "file_count": 8, "total_impact": 3.0},
             "refactor_1": {"run_first": False, "file_count": 6, "total_impact": 2.0},
         }
         hint = _compute_strategy_hint(fixer, lanes, True, "middle_grind")
-        assert "rescan" in hint.lower()
+        assert "parallelize" in hint.lower()
+        assert "scan anytime mid-queue" in hint.lower()
+        assert "cycle boundary fires when the queue drains" in hint.lower()
+        assert "--measure-only" not in hint
+        assert "rescan after" not in hint.lower()
 
-    def test_rescan_in_default_fallback(self):
+    def test_queue_first_in_default_fallback(self):
         fixer = {"recommendation": "none", "coverage": 0.0}
         lanes = {}
         hint = _compute_strategy_hint(fixer, lanes, False, "middle_grind")
-        assert "rescan" in hint.lower()
+        assert "priority order" in hint.lower()
+        assert "scan anytime mid-queue" in hint.lower()
+        assert "cycle boundary fires when the queue drains" in hint.lower()
+        assert "--measure-only" not in hint
+        assert "rescan after each fix" not in hint.lower()
 
 
 class TestComputeStrategy:

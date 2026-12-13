@@ -23,6 +23,7 @@ issues are stable across reruns and can be wontfix-tracked by ID.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -37,11 +38,10 @@ from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.exec_resolution import build_child_env
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
-from amussis.languages._framework.generic_parts.tool_runner import (
-    python_module_launcher,
-)
+from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
 
 logger = logging.getLogger(__name__)
 
@@ -263,14 +263,12 @@ def _to_security_entry(
     if raw_confidence == "LOW" and raw_severity in ("LOW", "MEDIUM"):
         return None
 
-    tier = _SEVERITY_TO_TIER.get(raw_severity, 3)
-    confidence = _SEVERITY_TO_CONFIDENCE.get(raw_severity, "medium")
-
-    summary = result.get("issue_text", "")
-    test_name = result.get("test_name", test_id)
+    tier, confidence = _SEVERITY_TO_TIER.get(raw_severity, 3), _SEVERITY_TO_CONFIDENCE.get(raw_severity, "medium")
+    summary, test_name = result.get("issue_text", ""), result.get("test_name", test_id)
+    digest = hashlib.sha256(str(result.get("code", ""))[:200].encode()).hexdigest()[:16]
     return {
         "file": rel_path,
-        "name": f"security::{test_id}::{rel_path}::{line}",
+        "name": f"security::{test_id}::{digest}",
         "tier": tier,
         "confidence": confidence,
         "summary": f"[{test_id}] {summary}",
@@ -393,6 +391,7 @@ def _run_bandit(
                 text=True,
                 cwd=get_project_root(),
                 timeout=timeout,
+                env=build_child_env(),
             )  # nosec B603
         finally:
             with contextlib.suppress(OSError):
@@ -631,7 +630,8 @@ def _detect_discovered_targets(
         )
         files_scanned += result.files_scanned
         for entry in result.entries:
-            entries_by_name.setdefault(str(entry["name"]), entry)
+            _dl = entry.get("detail") if isinstance(entry.get("detail"), dict) else {}
+            entries_by_name.setdefault(f"{entry.get('file','')}::{entry.get('name','')}::{int(_dl.get('line') or 0)}", entry)
         if result.status.state != "ok":
             detail = result.status.detail or result.status.state
             return BanditScanResult(

@@ -10,12 +10,48 @@ from typing import TYPE_CHECKING
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.enums import Status
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
+
+
+def _fixed_record_for(
+    work_items: dict, detector: str, result_file: str, symbol: str
+) -> str:
+    """Find the open record a fixer result refers to (contract §3, last row).
+
+    Fixer results carry bare symbols (``removed``/``resolved``) or legacy
+    tool-fixer name segments (``wrap::3::1``); the minted id is
+    ``detector::file::<semantic_key>[#N]``. Try the exact reconstruction
+    first, then the boundary-suffix matches ``_ref_matches_fixed`` uses:
+    a ``::``-joined ref matches at a boundary, a bare symbol matches the
+    last name segment with any ``#N`` suffix stripped. Legacy line:col
+    tool names resolve through the same suffix, so old records still fix.
+    """
+    exact = f"{detector}::{result_file}::{symbol}"
+    if exact in work_items:
+        return exact
+    prefix = f"{detector}::{result_file}::"
+    if "::" in symbol:
+        suffix = "::" + symbol
+        for issue_id in work_items:
+            if issue_id.startswith(prefix) and issue_id.endswith(suffix):
+                return issue_id
+        return ""
+    for issue_id in work_items:
+        if not issue_id.startswith(prefix):
+            continue
+        last = issue_id.rsplit("::", 1)[-1].split("#", 1)[0]
+        if last == symbol:
+            return issue_id
+    return ""
 
 
 def _result_item_count(result: dict) -> int:
@@ -32,16 +68,28 @@ def _resolve_fixer_results(
     state["work_items"] = work_items
     state["issues"] = work_items
     resolved_ids = []
+    unmatched = 0
     for result in results:
         result_file = rel(result["file"])
         for symbol in [*result.get("removed", []), *result.get("resolved", [])]:
-            issue_id = f"{detector}::{result_file}::{symbol}"
-            if issue_id in work_items and work_items[issue_id]["status"] == Status.OPEN:
+            issue_id = _fixed_record_for(work_items, detector, result_file, symbol)
+            if not issue_id:
+                unmatched += 1
+                continue
+            if work_items[issue_id]["status"] == Status.OPEN:
                 work_items[issue_id]["status"] = Status.FIXED
                 work_items[issue_id]["note"] = (
                     f"auto-fixed by amussis autofix {fixer_name}"
                 )
                 resolved_ids.append(issue_id)
+    if unmatched:
+        print(
+            colorize(
+                f"  {unmatched} fixed symbol(s) not matched to any record — "
+                "fixed in tree, the next scan resolves it",
+                "dim",
+            )
+        )
     return resolved_ids
 
 
@@ -55,6 +103,7 @@ def _warn_uncommitted_changes(path: Path | None = None) -> None:
             capture_output=True,
             text=True,
             timeout=5,
+            env=build_child_env(),
         )  # nosec B603
         if result.stdout.strip():
             print(colorize("\n  ⚠ You have uncommitted changes. Consider running:", "yellow"))

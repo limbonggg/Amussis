@@ -46,16 +46,24 @@ def _scanned_project(tmp_path: Path) -> Path:
     """A fixture project with a completed scan recorded in its state file.
 
     ``review --prepare`` refuses with exit 3 without a scan, which would
-    mask the dimension refusal under test. The state file is language-scoped:
-    ``state_path`` auto-detects Python and reads ``.amussis/state-python.json``.
+    mask the dimension refusal under test. The scan is recorded in the
+    consolidated v5 state file's ``python`` scan-metadata entry.
     """
     root = _fixture_project(tmp_path)
     state_dir = root / ".amussis"
     state_dir.mkdir()
     state = empty_state()
-    state["last_scan"] = "2026-01-01"
-    state["scan_path"] = "."
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "last_scan": "2026-01-01",
+            "scan_count": 1,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        },
+    }
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     return root
 
 
@@ -245,7 +253,7 @@ def test_import_refuses_unscoreable_assessment_dimension(tmp_path: Path) -> None
         json.dumps({"assessments": {"comment_quality": 100}, "issues": []}),
         encoding="utf-8",
     )
-    state_path = root / ".amussis" / "state-python.json"
+    state_path = root / ".amussis" / "state.json"
     state_before = state_path.read_bytes()
 
     result = _run_cli(

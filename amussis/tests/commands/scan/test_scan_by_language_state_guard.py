@@ -1,9 +1,10 @@
-"""S7 — ``scan --by-language`` refuses a pinned ``--state``.
+"""``scan --by-language`` refuses a pinned ``--state``.
 
-``--by-language`` writes one ``state-<lang>.json`` per detected language.
-``--state <file>`` names ONE file; honoring both would pin every language to
-the same slot (cross-language cache bleed) or silently discard the flag. The
-combination is a usage error, matching the funnel's contract.
+``--by-language`` merges every detected language into the one project state
+file (``.amussis/state.json``). ``--state <file>`` names ONE file; honoring
+both would either discard the flag or silently redirect every language's
+merge away from the project state. The combination is a usage error,
+matching the funnel's contract.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ def test_by_language_with_pinned_state_is_usage_error(monkeypatch) -> None:
     assert excinfo.value.exit_code == EXIT_USAGE
     assert "--state" in excinfo.value.message
     assert "--by-language" in excinfo.value.message
+    assert "state.json" in excinfo.value.message
 
 
 def test_by_language_with_explicit_lang_is_usage_error(monkeypatch, tmp_path) -> None:

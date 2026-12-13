@@ -21,6 +21,8 @@ from amussis.base.output.terminal import (
 from amussis.state_ops import open_scope_breakdown
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_io import work_items_of
+from amussis.app.commands.helpers.by_language import scan_totals
+from amussis.engine.contracts.state_reads import scan_path_of
 
 
 def _status_plan_payload(plan: dict | None) -> dict:
@@ -157,10 +159,11 @@ def write_status_query(request: StatusQueryRequest) -> None:
 
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     open_scope = (
-        open_scope_breakdown(issues, state.get("scan_path"))
+        open_scope_breakdown(issues, scan_path_of(state))
         if isinstance(issues, dict)
         else None
     )
+    scan_total, scan_stamp = scan_totals(state)
     write_query(
         {
             "command": "status",
@@ -172,8 +175,8 @@ def write_status_query(request: StatusQueryRequest) -> None:
             "scorecard_dimensions": scorecard_dims,
             "subjective_measures": subjective_measures,
             "stats": stats,
-            "scan_count": state["scan_count"],
-            "last_scan": state["last_scan"],
+            "scan_count": scan_total,
+            "last_scan": scan_stamp,
             "last_measurement_scan": (
                 (state.get("scan_metadata") or {}).get("last_measurement_scan")
                 if isinstance(state.get("scan_metadata"), dict)

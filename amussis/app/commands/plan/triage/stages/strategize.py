@@ -13,7 +13,8 @@ from amussis.state_io import StateModel
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, safe_display
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
-from amussis.engine.plan_triage import collect_strategist_input
+from amussis.engine.plan_triage import collect_strategist_input, has_triage_in_queue, inject_triage_stages
+from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.state_io import mutate_state_and_plan
 from amussis.state_ops import append_progression_event, load_progression
 from amussis.state_io import utc_now
@@ -22,7 +23,6 @@ from amussis.engine.plan_state import mutate_plan, plan_path_for_state
 from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
 from ..services import TriageServices, default_triage_services, plan_lock_scope
 from ...save_transaction import PlanSaveTransaction
-from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 from ..display.primitives import print_cascade_clear_feedback
 from amussis.engine.plan_triage import record_strategize_stage, resolve_reusable_report
 from amussis.base.coercions import coerce_mapping
@@ -148,7 +148,7 @@ def _append_progression_event(
                 "event_type": "strategist_complete",
                 "timestamp": utc_now(),
                 "source_command": "plan triage",
-                "scan_count": state["scan_count"],
+                "scan_count": scan_count_total(state) or 0,
                 "payload": {
                     "score_trend": briefing.get("score_trend", "stable"),
                     "debt_trend": briefing.get("debt_trend", "stable"),

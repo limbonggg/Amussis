@@ -98,8 +98,14 @@ def _reduced_coverage() -> tuple[dict, dict]:
 def _scanned_state() -> dict:
     """A state a real scan could have written: measured scores, a timestamp."""
     state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
-    state["scan_count"] = 3
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_count": 3,
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_path": ".",
+        },
+    }
     state["overall_score"] = 80.0
     state["objective_score"] = 78.0
     state["strict_score"] = 70.0
@@ -109,43 +115,56 @@ def _scanned_state() -> dict:
     return state
 
 
-def _language_states() -> dict[str, dict]:
-    states = {}
-    for lang, overall, strict in [("python", 80.0, 70.0), ("rust", 60.0, 50.0)]:
-        state = empty_state()
-        state["last_scan"] = "2026-01-01T00:00:00+00:00"
-        state["scan_count"] = 1
-        state["overall_score"] = overall
-        state["objective_score"] = overall
-        state["strict_score"] = strict
-        state["verified_strict_score"] = strict
-        state["stats"] = {"open": 2}
-        states[lang] = state
-    states["python"]["scan_coverage"], states["python"]["score_confidence"] = (
-        _reduced_coverage()
-    )
-    return states
+def _record(fid: str, lang: str, file: str) -> dict:
+    return {
+        "id": fid,
+        "detector": "smells",
+        "file": file,
+        "lang": lang,
+        "status": "open",
+        "tier": 3,
+    }
 
 
-def _install_language_states(monkeypatch, tmp_path: Path, states: dict[str, dict]) -> None:
-    """Make the by-language path read *states* instead of the filesystem."""
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "detect_present_languages",
-        lambda _root: list(states),
-    )
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "language_state_path",
-        lambda lang: tmp_path / f"state-{lang}.json",
-    )
-    for lang in states:
-        (tmp_path / f"state-{lang}.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "load_state",
-        lambda path: states[path.stem.removeprefix("state-")],
-    )
+def _single_doc_state(overall: float = 80.0, strict: float = 70.0) -> dict:
+    """The one project doc: whole-document scores, per-language evidence.
+
+    Two open records per language (four open in the whole-document stats),
+    per-language scan metadata and history rows, python's reduced-coverage
+    evidence, and one whole-document score confidence.
+    """
+    state = empty_state()
+    ts = "2026-01-01T00:00:00+00:00"
+    state["last_scan"] = ts
+    state["scan_count"] = 2
+    state["overall_score"] = overall
+    state["objective_score"] = overall
+    state["strict_score"] = strict
+    state["verified_strict_score"] = strict
+    state["stats"] = {"open": 4, "total": 4}
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
+        "rust": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
+    }
+    state["scan_history"] = [
+        {"timestamp": ts, "lang": "python", "open": 2},
+        {"timestamp": ts, "lang": "rust", "open": 2},
+    ]
+    state["work_items"] = {
+        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py"),
+        "smells::b.py::y": _record("smells::b.py::y", "python", "b.py"),
+        "smells::a.rs::x": _record("smells::a.rs::x", "rust", "a.rs"),
+        "smells::b.rs::y": _record("smells::b.rs::y", "rust", "b.rs"),
+    }
+    state["potentials"] = {"python": {"smells": 20}, "rust": {"smells": 200}}
+    state["scan_coverage"], state["score_confidence"] = _reduced_coverage()
+    return state
+
+
+def _install_single_doc(monkeypatch, state: dict) -> None:
+    """Make the by-language path read the one *state* doc, loaded once."""
+    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: state)
 
 
 def _run_cli(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -210,7 +229,7 @@ def test_by_language_json_form_refuses_with_a_machine_readable_error(
     monkeypatch, capsys
 ) -> None:
     """The per-language JSON form owes its caller a document, not prose."""
-    monkeypatch.setattr(status_cmd_mod, "detect_present_languages", lambda _root: [])
+    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: empty_state())
 
     with pytest.raises(ScanRequiredError) as excinfo:
         status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
@@ -250,7 +269,7 @@ def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)
 
-    _install_language_states(monkeypatch, tmp_path, {"python": state})
+    _install_single_doc(monkeypatch, _single_doc_state())
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     by_language = json.loads(capsys.readouterr().out)
 
@@ -271,7 +290,7 @@ def test_both_json_forms_expose_the_same_overall_score(monkeypatch, capsys, tmp_
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)
 
-    _install_language_states(monkeypatch, tmp_path, {"python": state})
+    _install_single_doc(monkeypatch, _single_doc_state())
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     by_language = json.loads(capsys.readouterr().out)
 
@@ -302,29 +321,40 @@ def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> Non
 
 
 def test_by_language_payload_carries_every_language_row(monkeypatch, capsys, tmp_path) -> None:
-    """Nothing documented is lost: the rows and the aggregate stay reachable."""
-    states = _language_states()
-    _install_language_states(monkeypatch, tmp_path, states)
+    """Nothing documented is lost: the rows and the aggregate stay reachable.
+
+    Rows are derived from the one doc: each language's open count and scan
+    evidence come from its own records and ``scan_metadata[lang]``, its
+    ``scan_coverage`` is its own slice, and the envelope headline is the
+    whole-document score -- the same number the plain form publishes.
+    """
+    doc = _single_doc_state()
+    _install_single_doc(monkeypatch, doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     payload = json.loads(capsys.readouterr().out)
 
     expected_rows = [
-        language_score_row(lang, states[lang]) for lang in ("python", "rust")
+        language_score_row(lang, doc) for lang in ("python", "rust")
     ]
     assert payload["languages"] == expected_rows
     assert [row["language"] for row in payload["languages"]] == ["python", "rust"]
     python_row, rust_row = payload["languages"]
-    assert python_row["scan_coverage"] == states["python"]["scan_coverage"]
-    assert python_row["score_confidence"] == states["python"]["score_confidence"]
+    assert [row["open"] for row in payload["languages"]] == [2, 2]
+    assert python_row["scan_coverage"] == {
+        "python": doc["scan_coverage"]["python"]
+    }
     assert rust_row["scan_coverage"] == {}
-    assert rust_row["score_confidence"] == {}
+    # score_confidence is a whole-document measurement; every row carries
+    # the doc it was derived from, so no row invents its own.
+    assert python_row["score_confidence"] == doc["score_confidence"]
+    assert rust_row["score_confidence"] == doc["score_confidence"]
     assert payload["scan_coverage"] == {}
     assert payload["score_confidence"] == {}
-    assert payload["aggregate"]["method"] == "equal_weight_per_scanned_language"
+    assert payload["aggregate"]["method"] == "whole_document"
     assert payload["aggregate"]["language_count"] == 2
-    assert payload["aggregate"]["overall_score"] == 70.0
-    assert payload["aggregate"]["strict_score"] == 60.0
+    assert payload["aggregate"]["overall_score"] == 80.0
+    assert payload["aggregate"]["strict_score"] == 70.0
     assert payload["aggregate"]["open"] == 4
     assert payload["overall_score"] == payload["aggregate"]["overall_score"]
     assert payload["stats"]["open"] == payload["aggregate"]["open"]
@@ -335,8 +365,8 @@ def test_cli_both_json_forms_expose_overall_score_after_a_scan(tmp_path: Path) -
     (tmp_path / "main.py").write_text("x = 1\n", encoding="utf-8")
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
-    (state_dir / "state-python.json").write_text(
-        json.dumps(_scanned_state()), encoding="utf-8"
+    (state_dir / "state.json").write_text(
+        json.dumps(_single_doc_state()), encoding="utf-8"
     )
 
     plain = _run_cli(tmp_path, "status", "--json")

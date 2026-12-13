@@ -11,7 +11,7 @@ from amussis import state as state_mod
 import amussis.state_scoring as scoring_mod
 from amussis.state_scoring import compute_health_breakdown
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.base import registry as registry_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
@@ -346,7 +346,7 @@ def print_llm_summary(
     print("─" * 60)
 
     if has_plan:
-        print_user_message(
+        print_agent_guidance(
             "Hey — please follow the living plan. Run `amussis"
             " next` for your next execution task. No need to reply, just"
             " continue."

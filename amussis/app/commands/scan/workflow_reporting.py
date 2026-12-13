@@ -22,6 +22,7 @@ from amussis.app.commands.scan.coverage import (
 )
 from amussis.app.commands.scan.plan_reconcile import (
     load_scan_false_positive_skip_ids,
+    peek_scan_deferred,
 )
 from amussis.app.commands.scan.plan_reconcile import (
     reconcile_plan_post_scan as _reconcile_plan_post_scan_impl,
@@ -45,6 +46,7 @@ from amussis.state_ops import (
     resolve_issue_noise_settings,
 )
 from amussis.engine.work_queue import mark_stale_holistic
+from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_total, scan_path_of
 from amussis.languages.framework import (
     DetectorCoverageRecord,
 )
@@ -155,8 +157,7 @@ def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
     """Reconcile plan queue metadata and stale subjective review dimensions."""
     _reconcile_plan_post_scan_impl(
         runtime,
-        # The reconciler recomputes stats before persisting whenever it changed
-        # the issue inventory, and does not persist when it changed nothing.
+        # The reconciler recomputes stats before persisting when the issue inventory changed.
         persist_state=lambda: save_state(
             runtime.state,
             runtime.state_path,
@@ -314,7 +315,7 @@ class ScanRuntime:
     expired_provisional_keys: list[str] = field(default_factory=list)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
     force_rescan: bool = False
-    measure_only: bool = False
+    deferred_scan: bool | None = None  # None until peek decides
     scan_diff: dict[str, object] | None = None
     prev_dim_scores: dict[str, object] | None = None
     prev_last_scan: str | None = None
@@ -384,12 +385,8 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
     """Reset manual-override assessments promised to expire on this scan.
 
     ``mark_manual_override_assessments_provisional`` stamps
-    ``provisional_until_scan = scan_count_at_import + 1`` — the index of the
-    next scan — and the importer tells the operator those scores "will reset
-    on the next scan". Nothing read that field, so a plain ``scan`` kept an
-    untrusted manual score indefinitely. This is that scan
-    (``scan_count + 1``), so anything at or past its expiry becomes a
-    placeholder before scoring sees it.
+    ``provisional_until_scan``; this boundary scan (``scan_count + 1``)
+    resets anything at or past its expiry before scoring sees it.
 
     Returns the expired dimension keys in sorted order so the caller can report
     the reset: the promise was made out loud at import time, and a headline that
@@ -401,7 +398,7 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
     would be half-recognised.
     """
     assessments = _state_subjective_assessments(state)
-    current_scan_index = state["scan_count"] + 1
+    current_scan_index = (scan_count_total(state) or 0) + 1
     expired: list[str] = []
     for key in sorted(assessments):
         payload = assessments.get(key)
@@ -464,6 +461,7 @@ def _reset_subjective_assessments_for_scan_reset(
         }
     return len(reset_keys)
 
+
 def merge_scan_results(
     runtime: ScanRuntime,
     issues: list[dict[str, Any]],
@@ -484,7 +482,8 @@ def merge_scan_results(
         runtime.state = state
 
         scan_path_rel = rel(str(runtime.path))
-        prev_scan_path = runtime.state.get("scan_path")
+        lang_name = runtime.lang.name if runtime.lang else None
+        prev_scan_path = scan_path_of(runtime.state, lang_name)
         path_changed = prev_scan_path is not None and prev_scan_path != scan_path_rel
 
         if not path_changed:
@@ -505,10 +504,11 @@ def merge_scan_results(
             profile=runtime.profile,
         )
 
-        runtime.prev_last_scan = runtime.state["last_scan"]
+        runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
 
-        # Expiry is a lifecycle tick, skipped in the lane.
-        runtime.expired_provisional_keys = [] if runtime.measure_only else _expire_provisional_overrides(runtime.state, now=utc_now())
+        # Boundary peek: mid-queue scans fold out + skip expiry.
+        runtime.deferred_scan = peek_scan_deferred(runtime)
+        runtime.expired_provisional_keys = [] if runtime.deferred_scan else _expire_provisional_overrides(runtime.state, now=utc_now())
 
         diff = merge_scan(
             runtime.state,
@@ -530,7 +530,7 @@ def merge_scan_results(
                 include_slow=runtime.effective_include_slow,
                 ignore=runtime.settings.ignore,
                 subjective_integrity_target=target_score,
-                measure_only=runtime.measure_only,
+                deferred=runtime.deferred_scan,
                 project_root=str(get_project_root()),
                 zone_map=runtime.lang.zone_map if runtime.lang else None,
                 semantic_corrections=(
@@ -579,10 +579,8 @@ def merge_scan_results(
         runtime.state_path,
         subjective_integrity_target=target_score,
         rotate_backup=False,
-        # The mutator recomputes inside ``merge_scan`` and again in the
-        # reconciler only when it changes issue statuses; everything else it
-        # touches after those points (notes, coverage, plan metadata,
-        # progression) does not feed scoring.
+        # The mutator recomputes inside merge_scan and again in the reconciler
+        # only when it changes issue statuses; later writes do not feed scoring.
         stats_fresh=True,
     )
 
@@ -598,7 +596,7 @@ def resolve_noise_snapshot(
     open_issues = [
         issue
         for issue in path_scoped_issues(
-            issues_by_id, state.get("scan_path")
+            issues_by_id, scan_path_of(state)
         ).values()
         if issue.get("status") == Status.OPEN
     ]

@@ -220,10 +220,11 @@ def phase_cppcheck_issue(
         make_issue(
             _CPPCHECK_SMELL_ID,
             entry["file"],
-            f"{_CPPCHECK_SMELL_ID}::{entry['line']}::{hashlib.md5(entry['message'].encode('utf-8'), usedforsecurity=False).hexdigest()[:8]}",
+            f"{_CPPCHECK_SMELL_ID}::{hashlib.md5(entry['message'].encode('utf-8'), usedforsecurity=False).hexdigest()[:8]}",
             tier=2,
             confidence="medium",
             summary=entry["message"],
+            detail={"line": entry["line"]},
         )
         for entry in entries
     ]

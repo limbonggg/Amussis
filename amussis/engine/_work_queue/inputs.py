@@ -9,7 +9,7 @@ from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.synthetic import build_subjective_items
 from amussis.engine._work_queue.types import WorkQueueItem
-from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_reads import scan_path_of, work_items_of
 from amussis.engine.contracts.state_types import StateModel
 
 
@@ -22,7 +22,7 @@ def resolve_queue_inputs(
     plan = ctx.plan if ctx is not None else opts.plan
 
     scan_path: str | None = (
-        state.get("scan_path")
+        scan_path_of(state)
         if isinstance(opts.scan_path, _ScanPathFromState)
         else opts.scan_path
     )

@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
+from amussis.base.exec_resolution import build_child_env
 from amussis.engine.detectors.graph import finalize_graph
 from amussis.languages.csharp.detectors.deps_support_metadata import (
     expand_namespace_matches as _expand_namespace_matches,
@@ -177,6 +178,7 @@ def _build_dep_graph_roslyn(
             capture_output=True,
             text=False,
             timeout=timeout_seconds,
+            env=build_child_env(),
         )  # nosec B603
     except (OSError, subprocess.TimeoutExpired):
         return None

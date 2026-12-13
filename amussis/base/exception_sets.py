@@ -85,7 +85,7 @@ class CommandError(Exception):
         # ``code="failure"`` told them a fixable usage error was an
         # unfixable failure . Classes with a deliberate
         # non-failure default keep their category even under a bespoke
-        # override (``ScanQueueBlockedError`` at exit 9 stays
+        # override (``PlanGateBlockedError`` at exit 9 stays
         # ``blocked``); only failure-default classes -- ``CommandError``
         # itself and ``LangResolutionError``, which picks 2 vs 1 per
         # instance -- re-derive from the final exit code.
@@ -110,27 +110,14 @@ class PacketValidationError(CommandError):
     code: str = "usage"
 
 
-class ScanQueueBlockedError(CommandError):
-    """Raised when an unfinished execution queue defers the next scan.
-
-    Nothing is wrong with the invocation and nothing is broken -- the workflow
-    gate simply has not been cleared. That is a distinct outcome from a failure,
-    so it gets its own code instead of sharing ``1``.
-    """
-
-    default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: str = "blocked"
-
-
 class PlanGateBlockedError(CommandError):
     """Raised when a plan command is refused by a workflow or cluster gate.
 
     The invocation is well-formed and nothing failed: the gate is simply not
     cleared yet (triage incomplete, no scan this cycle, a cluster guard, a
     protected review item). ``EXIT_BLOCKED`` per the exit-code table
-    (reference/cli.md#exit-codes) -- the same class ``ScanQueueBlockedError``
-    already uses. A caller cannot branch on ``3`` if one gate says ``3`` and
-    another says ``2``.
+    (reference/cli.md#exit-codes). A caller cannot branch on ``3`` if one
+    gate says ``3`` and another says ``2``.
 
     Distinct from :class:`PacketValidationError`: a malformed packet is a usage
     error (``2``), a refused-but-well-formed request is a gate (``3``).
@@ -360,7 +347,6 @@ __all__ = [
     "PacketValidationError",
     "PlanGateBlockedError",
     "ReviewDimensionDataError",
-    "ScanQueueBlockedError",
     "ScanRequiredError",
     "TargetOutsideProjectError",
     "TriageValidationError",

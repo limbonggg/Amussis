@@ -61,80 +61,18 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 
 from .zone_scope import ZoneOverrideView, read_zone_overrides
 
+from .operator_policy import (  # noqa: F401  (re-exported: one identity)
+    ATTESTED_OPERATOR_LEVER_KEYS,
+    MIGRATION_REFUSED_KEYS,
+    MIGRATION_REFUSED_REMEDIES,
+    OPERATOR_SCOPE_KEYS,
+)
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
 OPERATOR_CONFIG_ENV = "AMUSSIS_OPERATOR_CONFIG"
-
-OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
-    {
-        "trust_plugins",
-        "trusted_plugins",
-        "exclude",
-        "target_strict_score",
-        "badge_path",
-        "ignore",
-        "ignore_metadata",
-        "zone_overrides",
-        "bandit_skip_tests",
-        "large_files_threshold",
-        "props_threshold",
-    }
-)
-
-MIGRATION_REFUSED_KEYS: frozenset[str] = OPERATOR_SCOPE_KEYS
-
-ATTESTED_OPERATOR_LEVER_KEYS: frozenset[str] = frozenset(
-    {
-        "exclude",
-        "target_strict_score",
-        "badge_path",
-        "bandit_skip_tests",
-        "large_files_threshold",
-        "props_threshold",
-    }
-)
-
-MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
-    "trust_plugins": "`amussis plugins trust <path>`",
-    "trusted_plugins": "`amussis plugins trust <path>`",
-    "exclude": (
-        '`amussis exclude <pattern> --attest '
-        '"<anti-gaming attestation>"`'
-    ),
-    "target_strict_score": (
-        '`amussis config set target_strict_score <0-100> --attest '
-        '"<anti-gaming attestation>"`'
-    ),
-    "badge_path": (
-        '`amussis config set badge_path <path> --attest '
-        '"<anti-gaming attestation>"`'
-    ),
-    "ignore": '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`',
-    "ignore_metadata": (
-        '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`'
-    ),
-    "zone_overrides": (
-        "`amussis zone set <file> <zone>` records this project's override "
-        '(a finding-removing zone requires `--attest "<anti-gaming '
-        'attestation>"`); `amussis zone adopt <file>` moves one legacy/global '
-        "entry into this project; `amussis zone clear --global <file>` removes "
-        "one global entry for every project"
-    ),
-    "bandit_skip_tests": (
-        '`amussis config set bandit_skip_tests B104 --attest '
-        '"<anti-gaming attestation>"`'
-    ),
-    "large_files_threshold": (
-        '`amussis config set large_files_threshold <lines> --attest '
-        '"<anti-gaming attestation>"`'
-    ),
-    "props_threshold": (
-        '`amussis config set props_threshold <count> --attest '
-        '"<anti-gaming attestation>"`'
-    ),
-}
 
 
 class OperatorConfigInTreeError(PermissionError):
@@ -287,7 +225,7 @@ def _find_repository_root(root: str) -> Path | None:
     """
     try:
         import subprocess
-        from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+        from amussis.base.exec_resolution import build_child_env, prepare_spawn_command, resolve_tool_path  # noqa: E501
     except ImportError:  # pragma: no cover - stdlib is always present
         return None
     git = resolve_tool_path("git", root)
@@ -296,7 +234,7 @@ def _find_repository_root(root: str) -> Path | None:
     try:
         proc = subprocess.run(
             prepare_spawn_command([git, "rev-parse", "--show-toplevel"]),
-            cwd=root, capture_output=True, text=True, timeout=5, check=False,
+            cwd=root, capture_output=True, text=True, timeout=5, check=False, env=build_child_env(),
         )
         top = proc.stdout.strip() if proc.returncode == 0 else ""
         return Path(top) if top else None

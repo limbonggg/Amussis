@@ -13,7 +13,7 @@ from amussis.base.output.terminal import (
     safe_block,
     safe_display,
 )
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_scoring import (
     compute_health_breakdown,
     compute_score_impact,
@@ -76,7 +76,7 @@ def _render_subjective_dimension(item: dict, *, explain: bool) -> None:
         "  Note: re-review scores what it finds — scores can go down if issues are discovered.",
         "dim",
     ))
-    print_user_message(
+    print_agent_guidance(
         "Hey — this is a subjective review item. Run"
         " `amussis review --prepare` to generate the"
         " review packet (one batch per dimension)."

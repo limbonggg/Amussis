@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -2171,3 +2172,92 @@ class TestCollectExcludeDirs:
         assert all(p.startswith(expected_prefix) for p in result)
         basenames = {Path(p).name for p in result}
         assert ".venv" in basenames
+
+
+class TestJscpdNpxOperatorGate:
+    """The pinned npx fallback runs only when the operator opted in.
+
+    Deny by default: a scanned repository cannot turn ``npx jscpd`` on
+    for whoever scans it -- ``allow_jscpd_npx`` is an operator-scoped
+    lever, honoured only from the operator config outside the tree.
+    """
+
+    def _npx_stub(self, tmp_path):
+        """An npx lookalike that records every spawn by touching a marker.
+
+        The marker path and ``touch`` are absolute: the test points PATH
+        at the stub directory alone, so nothing may be resolved through
+        it -- a bare ``touch`` would 127 and the marker check would pass
+        vacuously on a spawned stub.
+        """
+        import shutil
+
+        touch = shutil.which("touch") or "/bin/touch"
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        marker = tmp_path / "npx-spawned"
+        stub = bin_dir / "npx"
+        stub.write_text(
+            f"#!/bin/sh\n{shlex.quote(touch)} {shlex.quote(str(marker))}\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        return stub, marker
+
+    def _project(self, tmp_path):
+        proj = tmp_path / "proj"
+        proj.mkdir(parents=True, exist_ok=True)
+        (proj / "a.py").write_text("x = 1\n", encoding="utf-8")
+        return proj
+
+    def test_default_deny_never_spawns_npx(self, tmp_path, monkeypatch, capsys):
+        stub, marker = self._npx_stub(tmp_path)
+        proj = self._project(tmp_path)
+        monkeypatch.setenv(
+            "AMUSSIS_OPERATOR_CONFIG", str(tmp_path / "outside-operator.json")
+        )
+        monkeypatch.setenv("PATH", str(stub.parent))
+
+        assert detect_with_jscpd(proj) is None
+        assert not marker.exists(), "npx stub was spawned despite the default deny"
+        assert "allow_jscpd_npx" in capsys.readouterr().err
+
+    def test_repo_local_config_cannot_enable_npx(
+        self, tmp_path, monkeypatch, set_project_root
+    ):
+        stub, marker = self._npx_stub(tmp_path)
+        proj = self._project(tmp_path)
+        config_dir = set_project_root / ".amussis"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "config.json").write_text(
+            json.dumps({"allow_jscpd_npx": True}), encoding="utf-8"
+        )
+        # The operator file lives outside the scanned tree and says nothing.
+        monkeypatch.setenv(
+            "AMUSSIS_OPERATOR_CONFIG", str(tmp_path / "outside-operator.json")
+        )
+        monkeypatch.setenv("PATH", str(stub.parent))
+
+        assert detect_with_jscpd(proj) is None
+        assert not marker.exists(), "repo-local config opened the npx gate"
+
+    def test_operator_config_enables_pinned_npx(self, tmp_path, monkeypatch):
+        stub, _marker = self._npx_stub(tmp_path)
+        proj = self._project(tmp_path)
+        operator_file = tmp_path / "outside-operator.json"
+        operator_file.write_text(
+            json.dumps({"allow_jscpd_npx": True}), encoding="utf-8"
+        )
+        monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_file))
+        monkeypatch.setenv("PATH", str(stub.parent))
+
+        assert jscpd_adapter._resolve_jscpd_command(proj) == [
+            str(stub),
+            "--yes",
+            jscpd_adapter._JSCPD_NPX_PIN,
+        ]
+
+    def test_config_view_defaults_to_deny(self):
+        from amussis.base.config import ConfigView, default_config
+
+        assert ConfigView(default_config()).allow_jscpd_npx is False

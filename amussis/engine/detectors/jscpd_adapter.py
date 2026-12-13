@@ -34,9 +34,16 @@ from amussis.base.discovery.source import (
     get_gitignore_exclude_relpaths,
 
 )
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.output.fallbacks import warn_best_effort
+from amussis.base.config import operator_scope_overrides
 from amussis.engine.detectors import jscpd_version
+from amussis.engine.detectors.jscpd_process import (  # noqa: F401  (patch seam)
+    _jscpd_env,
+    _reason_text,
+    _run_jscpd_command,
+    _terminate_process_tree,
+)
 
 # Pinned fallback (SEC-S3): npx names an exact version instead of a
 # mutable registry latest. Bump deliberately, never to a floating range.
@@ -258,6 +265,11 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
     ``jscpd``/``npx`` at the scan root must never win on Windows). The
     npx fallback is pinned to an exact version — never ``--yes jscpd``
     (mutable registry latest). Returns ``None`` when neither resolves.
+
+    The npx fallback additionally requires the operator-scoped
+    ``allow_jscpd_npx`` lever (deny by default): without it the fallback
+    behaves as if ``npx`` did not exist, so a scanned repository can
+    never cause a registry fetch on the operator's machine.
     """
     root: Path | str = scan_root if scan_root is not None else Path.cwd()
     jscpd_path = resolve_tool_path("jscpd", root)
@@ -266,126 +278,10 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
         jscpd_version.warn_if_jscpd_version_mismatch(jscpd_path)
         return [jscpd_path]
     npx_path = resolve_tool_path("npx", root)
-    if npx_path:
+    if npx_path and operator_scope_overrides().get("allow_jscpd_npx") is True:
         logger.debug("jscpd: falling back to pinned npx at %s", npx_path)
         return [npx_path, "--yes", _JSCPD_NPX_PIN]
     return None
-
-
-def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
-    """Best-effort termination for jscpd and descendants on timeout."""
-    if os.name == "nt":
-        # No POSIX process groups: taskkill /T walks the tree by pid.
-        # Direct ``Popen`` (not ``subprocess.run``, which wraps ``Popen``
-        # in a ``with`` block): a substituted ``Popen`` must not recurse
-        # into the terminator's own spawn, and termination stays
-        # best-effort either way.
-        try:
-            killer = subprocess.Popen(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            killer.communicate(timeout=10)
-        except (OSError, subprocess.TimeoutExpired, TypeError, AttributeError):
-            pass
-        try:
-            proc.kill()
-        except OSError:
-            pass
-        return
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        return
-    except (AttributeError, ProcessLookupError, PermissionError, OSError):
-        pass
-    try:
-        proc.kill()
-    except OSError:
-        return
-
-
-def _reason_text(exc: BaseException) -> str:
-    """One-line failure reason for user-facing warnings: strerror only.
-
-    Reduced-coverage honesty: a skipped optional tool must name *why* it
-    skipped, or the warning teaches nothing. The text is the exception's
-    ``strerror`` only — never ``str(exc)`` (for ``CalledProcessError``
-    that embeds the full command line: scan paths and ``--ignore``
-    globs), never a traceback, never raw tool output (same discipline
-    as ``log_best_effort_failure``). Exceptions without a ``strerror``
-    contribute their type name only; callers fold in richer facts
-    (exit codes) themselves.
-    """
-    strerror = getattr(exc, "strerror", None)
-    if isinstance(strerror, str) and strerror:
-        return " ".join(strerror.split())[:200]
-    return type(exc).__name__
-
-
-def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
-    """Child env for the npx path: skip npm's per-invocation registry re-check.
-
-    Warm-cache npx overhead measured ~0.27s of a ~0.30s invocation (the
-    direct binary runs in ~0.03s); `prefer-offline` cuts that by a third
-    and still downloads on a cold cache (`prefer`, never `offline`). A
-    user-set value in any spelling wins; the installed-binary path and
-    non-jscpd commands are untouched (inherit parent env exactly).
-    """
-    if not cmd_prefix or "jscpd" not in Path(cmd_prefix[-1]).name:
-        return None
-    if not any(Path(part).name.lower().startswith("npx") for part in cmd_prefix):
-        return None
-    for key in os.environ:
-        if key.upper().replace("-", "_") == "NPM_CONFIG_PREFER_OFFLINE":
-            return None
-    return {
-        **os.environ,
-        "NPM_CONFIG_PREFER_OFFLINE": "true",
-        "npm_config_prefer_offline": "true",
-    }
-
-
-def _run_jscpd_command(
-    cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
-    # ``start_new_session`` is POSIX ``setsid``; on Windows CPython raises
-    # ``ValueError`` for it, which the caller's arms would misread as a
-    # tool failure. The Windows equivalent is a new process group so the
-    # timeout path can still terminate the tree.
-    popen_kwargs: dict = (
-        # The constant exists only on Windows, so it is resolved dynamically:
-        # a static reference fails type-checking on POSIX even though this
-        # branch never executes there.
-        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
-    spawn_cmd = prepare_spawn_command(cmd)
-    proc = subprocess.Popen(  # nosec B603
-        spawn_cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        **popen_kwargs,
-    )
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _terminate_process_tree(proc)
-        stdout, stderr = proc.communicate()
-        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from exc
-    result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
-    if proc.returncode:
-        raise subprocess.CalledProcessError(
-            proc.returncode,
-            cmd,
-            output=stdout,
-            stderr=stderr,
-        )
-    return result
 
 
 def detect_with_jscpd(path: Path) -> list[dict] | None:
@@ -394,7 +290,8 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
     if cmd_prefix is None:
         warn_best_effort(
             "Boilerplate duplication detection skipped: jscpd/npx not found. "
-            "Install with `npm install -g jscpd`."
+            "Install with `npm install -g jscpd`, or enable the pinned npx "
+            "fallback with operator-scoped `allow_jscpd_npx`."
         )
         logger.debug("jscpd: neither jscpd nor npx found — skipping")
         return None

@@ -591,3 +591,62 @@ def test_mixed_origin_wall_exemption_never_applies_on_import_merge():
 
     assert unconfirmed["status"] == "open"
     assert diff["auto_resolved"] == 0
+
+
+# --- P1-c(c): suppressed != scan_absent / zone_policy ---
+def test_suppressed_record_stays_suppressed_on_confirmed_absence():
+    """Kills: scan_absent branch clearing suppression on a suppressed record.
+
+    Operator disposition outranks absence inference: a suppressed OPEN
+    record whose detector confirmedly stops reporting it stays suppressed
+    (open, suppression fields intact); it resolves only after
+    unsuppression, on a later scan.
+    """
+    state = empty_state()
+    _add(
+        state, "smells::src/a.py::x", "smells", file="src/a.py",
+        suppressed=True, suppressed_at=NOW, suppression_pattern="src/*",
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(lang="python", potentials={"smells": 1}),
+    )
+
+    record = state["work_items"]["smells::src/a.py::x"]
+    assert diff["auto_resolved"] == 0
+    assert record["status"] == "open"
+    assert record.get("suppressed") is True
+    assert record.get("suppressed_at") == NOW
+    assert record.get("suppression_pattern") == "src/*"
+    assert record.get("resolution_kind") is None
+
+
+def test_suppressed_record_stays_suppressed_on_zone_policy(tmp_path):
+    """Kills: zone_policy branch clearing suppression on a suppressed record."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
+    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    state = empty_state()
+    _add(
+        state, "smells::live.py::x", "smells", file="live.py",
+        suppressed=True, suppressed_at=NOW, suppression_pattern="live.py",
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 1},
+            project_root=str(tmp_path),
+            zone_map=zone_map,
+        ),
+    )
+
+    record = state["work_items"]["smells::live.py::x"]
+    assert diff["auto_resolved"] == 0
+    assert record["status"] == "open"
+    assert record.get("suppressed") is True
+    assert record.get("suppression_pattern") == "live.py"
+    assert record.get("resolution_kind") is None

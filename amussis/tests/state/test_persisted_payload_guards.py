@@ -86,6 +86,7 @@ from amussis.engine._scoring.state_integration import (
 from amussis.app.commands.review.importing.cmd import (
     _has_refreshable_scorecard_context,
 )
+from amussis.engine.contracts.state_reads import scan_count_for_lang
 from amussis.engine._state.schema import ensure_state_defaults
 from amussis.engine._state.schema_scores import (
     get_objective_score,
@@ -1389,21 +1390,25 @@ def test_state_door_normalizes_a_non_finite_scan_count() -> None:
         state["scan_count"] = malformed
         state["work_items"][next(iter(state["work_items"]))]["reopen_count"] = malformed
         ensure_state_defaults(state)
-        assert state["scan_count"] == 0, malformed
+        assert scan_count_for_lang(state) == 0, malformed
         assert state["work_items"][next(iter(state["work_items"]))]["reopen_count"] == 0
 
     state = _state("wontfix")
     state["scan_count"] = "7"
     ensure_state_defaults(state)
-    assert state["scan_count"] == 7
+    assert scan_count_for_lang(state) == 7
+    assert "scan_count" not in state
+
+    state = _state("wontfix")
     state["scan_count"] = -7
     ensure_state_defaults(state)
-    assert state["scan_count"] == 0
+    assert scan_count_for_lang(state) == 0
 
     exact = 2**60 + 1
+    state = _state("wontfix")
     state["scan_count"] = exact
     ensure_state_defaults(state)
-    assert state["scan_count"] == exact
+    assert scan_count_for_lang(state) == exact
 
 
 def test_status_cli_survives_a_non_finite_scan_count(tmp_path) -> None:

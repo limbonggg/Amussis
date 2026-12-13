@@ -14,11 +14,13 @@ from amussis.base.coercions import (
 )
 from amussis.base.tooling import compute_tool_hash, current_tool_version
 from amussis.engine.contracts.state_types import (
+    SCAN_METADATA_RESERVED_KEYS,
     ScanDiff,
     ScanHistoryEntry,
     ScanMetadataModel,
     StateModel,
 )
+from amussis.engine.state_lang import resolve_state_lang
 
 
 def _record_scan_metadata(
@@ -28,59 +30,88 @@ def _record_scan_metadata(
     lang: str | None,
     include_slow: bool,
     scan_path: str | None,
-    measure_only: bool = False,
+    deferred: bool = False,
 ) -> None:
-    """Advance the scan ledger for a completed real scan.
+    """Advance one language's scan ledger for a completed real scan.
 
     Review imports share the merge machinery but are not scans; they call
     ``merge_scan`` with ``record_scan=False``. Only this function may advance
-    ``last_scan``/``scan_count`` and the tool/scan-path metadata beside them.
+    the per-language entry under ``scan_metadata[lang]`` and the tool
+    metadata beside it.
 
-    A measurement-only scan still counts as a scan: ``scan_count`` advances
-    (progression trim cadence, wontfix decay and the fresh-assessment
-    preservation window key off it, and the detector cache invalidates on
-    file fingerprints, never on this counter). Lifecycle readers — the
-    scan gate, the postflight marker, skip resurfacing — do not consume
-    the raw counter: they read the folded ``lifecycle_scan_count`` so a
-    measurement never ages a skip nor reads as the cycle's scan. What
-    must not advance is the *lifecycle* reading of the counter: the full
-    scan's timestamp stays in ``last_scan``, and the measurement's own
-    freshness is recorded under ``scan_metadata.last_measurement_scan``
-    instead, so consumers can tell mechanical truth was refreshed without
-    a lifecycle scan. The folding itself lives in
-    ``lifecycle_scan_count`` (it subtracts
-    ``scan_metadata.measure_only_scans_since_baseline`` from the raw
-    counter) — lifecycle predicates consume that folded count and never
-    fold again, so a measurement can never read as the cycle's post-plan
-    scan. The next full scan clears the measurement markers: its
-    ``last_scan`` then covers both.
+    A deferred (mid-queue) scan still counts as a scan: its entry's
+    ``scan_count`` advances (progression trim cadence, wontfix decay and the
+    fresh-assessment preservation window key off it, and the detector cache
+    invalidates on file fingerprints, never on this counter). Lifecycle
+    readers — scan gate, postflight marker, skip resurfacing — do not
+    consume the raw counter: they read the folded ``lifecycle_scan_count``
+    so a deferred scan never ages a skip nor reads as the cycle's scan.
+    What must not advance is the *lifecycle* reading of the counter: the
+    boundary scan's timestamp stays in the entry's ``last_scan``, and the
+    deferred scan's own freshness is recorded under the entry's
+    ``last_deferred_scan`` instead, so consumers can tell mechanical truth
+    was refreshed without a lifecycle scan. The folding itself lives in
+    ``lifecycle_scan_count`` — lifecycle predicates consume that folded
+    count and never fold again, so a deferred scan can never read as the
+    cycle's post-plan scan. The next boundary scan clears both deferred
+    markers in the entry: its ``last_scan`` then covers them.
     """
-    if not measure_only:
-        state["last_scan"] = now
-    state["scan_count"] = state.get("scan_count", 0) + 1
+    normalized_lang = lang.strip().lower() if isinstance(lang, str) and lang.strip() else None
+    resolved_lang = normalized_lang or resolve_state_lang(state) or "unknown"
+    if resolved_lang in SCAN_METADATA_RESERVED_KEYS:
+        resolved_lang = "unknown"
     state["tool_hash"] = compute_tool_hash()
     state["tool_version"] = current_tool_version()
-    state["scan_path"] = scan_path
     if lang:
-        state.setdefault("scan_completeness", {})[lang] = (
+        state.setdefault("scan_completeness", {})[resolved_lang] = (
             "full" if include_slow else "fast"
         )
     existing = state.get("scan_metadata")
-    raw_metadata = cast(dict[str, Any], existing) if isinstance(existing, dict) else {}
-    metadata: dict[str, Any] = raw_metadata
-    if metadata is not existing:
-        state["scan_metadata"] = cast(ScanMetadataModel, metadata)
-    if measure_only:
-        metadata["last_measurement_scan"] = now
-        prior = metadata.get("measure_only_scans_since_baseline")
-        metadata["measure_only_scans_since_baseline"] = (
+    metadata: dict[str, Any] = (
+        cast(dict[str, Any], existing) if isinstance(existing, dict) else {}
+    )
+    raw_entry = metadata.get(resolved_lang)
+    entry: dict[str, Any] = (
+        dict(raw_entry)
+        if isinstance(raw_entry, dict)
+        else {
+            "scan_path": None,
+            "last_scan": None,
+            "scan_count": 0,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        }
+    )
+    entry["scan_path"] = scan_path
+    prior_count = entry.get("scan_count")
+    entry["scan_count"] = (
+        prior_count + 1
+        if isinstance(prior_count, int) and not isinstance(prior_count, bool) and prior_count >= 0
+        else 1
+    )
+    if deferred:
+        entry["last_deferred_scan"] = now
+        prior = entry.get("deferred_scans_since_boundary")
+        entry["deferred_scans_since_boundary"] = (
             int(prior) + 1
             if isinstance(prior, int) and not isinstance(prior, bool)
             else 1
         )
     else:
+        entry["last_scan"] = now
+        entry["deferred_scans_since_boundary"] = 0
+        entry["last_deferred_scan"] = None
         metadata.pop("last_measurement_scan", None)
         metadata.pop("measure_only_scans_since_baseline", None)
+        # The "unknown" bucket holds only pre-migration deferred history;
+        # no scan will ever stamp that language again, so this boundary
+        # absorbs it. Other languages' live counters count since their
+        # own last boundary and stay untouched.
+        unknown_entry = metadata.get("unknown")
+        if resolved_lang != "unknown" and isinstance(unknown_entry, dict):
+            unknown_entry["deferred_scans_since_boundary"] = 0
+    metadata[resolved_lang] = entry
+    state["scan_metadata"] = cast(ScanMetadataModel, metadata)
 
 
 def _merge_scan_inputs(
@@ -212,24 +243,39 @@ def _scan_score_snapshot(state: StateModel) -> dict[str, object]:
 
 def refresh_scan_history_scores(state: StateModel) -> None:
     """Update only this scan's history snapshot after disposition reconciliation."""
-    current_scan = state.get("last_scan")
     history = state.get("scan_history")
     if not isinstance(history, list) or not history:
         return
-    # Measurement scans deliberately leave ``last_scan`` frozen at the
-    # previous full scan; their rows are stamped with the measurement's own
-    # timestamp (mirrored in scan_metadata.last_measurement_scan). Matching
-    # only ``last_scan`` would silently no-op every measurement refresh —
-    # and on a state whose first-ever scan is a measurement there is no
-    # full-scan timestamp at all.
+    # Deferred scans deliberately leave the entry's ``last_scan`` frozen at
+    # the previous boundary scan; their rows are stamped with the deferred
+    # scan's own timestamp (mirrored in the entry's ``last_deferred_scan``;
+    # legacy measurement rows carry last_measurement_scan). Matching only
+    # boundary timestamps would silently no-op every deferred refresh — and
+    # on a state whose first-ever scan is deferred there is none at all.
     metadata = coerce_mapping(state.get("scan_metadata"))
-    measurement_scan = metadata.get("last_measurement_scan")
+    # Scope by the latest row's own language: another language's entry may
+    # carry the same timestamp string (second-resolution clocks collide),
+    # and its reconciliation must never rewrite this row's snapshot.
+    latest = history[-1]
+    row_lang = latest.get("lang") if isinstance(latest, dict) else None
+    row_key = row_lang.strip().lower() if isinstance(row_lang, str) else ""
     candidates = {
-        ts for ts in (current_scan, measurement_scan) if isinstance(ts, str) and ts
+        ts
+        for ts in (
+            metadata.get("last_measurement_scan"),
+            metadata.get("last_deferred_scan"),
+        )
+        if isinstance(ts, str) and ts
     }
+    entry = metadata.get(row_key) if row_key else None
+    if isinstance(entry, dict):
+        candidates.update(
+            ts
+            for ts in (entry.get("last_scan"), entry.get("last_deferred_scan"))
+            if isinstance(ts, str) and ts
+        )
     if not candidates:
         return
-    latest = history[-1]
     if isinstance(latest, dict) and latest.get("timestamp") in candidates:
         previous_objective = latest.get("objective_score")
         latest.update(cast(ScanHistoryEntry, _scan_score_snapshot(state)))
@@ -249,7 +295,6 @@ def _append_scan_history(
     suppressed_pct: float,
     ignore_pattern_count: int,
     score_attribution: dict[str, Any] | None = None,
-    measure_only: bool = False,
 ) -> None:
     """Append one history row for a completed real scan.
 
@@ -270,8 +315,6 @@ def _append_scan_history(
     })
     if score_attribution is not None:
         entry["score_attribution"] = score_attribution
-    if measure_only:
-        entry["measure_only"] = True
     history.append(entry)
 
     if len(history) > 20:

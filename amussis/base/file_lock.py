@@ -47,6 +47,8 @@ _LOCK_SYMLINK_ERRNOS: frozenset[int] = frozenset(
 
 _NOFOLLOW_FLAG: int = getattr(os, "O_NOFOLLOW", 0)
 
+_LOCK_FILE_MODE = 0o600
+
 
 def _open_lock_file(lock_path: Path) -> int:
     """Open the lock sidecar for read/write, refusing a symlinked final component.
@@ -67,7 +69,7 @@ def _open_lock_file(lock_path: Path) -> int:
     """
     flags = os.O_CREAT | os.O_RDWR
     if _NOFOLLOW_FLAG:
-        return os.open(str(lock_path), flags | _NOFOLLOW_FLAG)
+        return os.open(str(lock_path), flags | _NOFOLLOW_FLAG, _LOCK_FILE_MODE)
     try:
         existing = os.lstat(str(lock_path))
     except FileNotFoundError:
@@ -79,7 +81,7 @@ def _open_lock_file(lock_path: Path) -> int:
                 "the lock path is a symbolic link",
                 str(lock_path),
             )
-    return os.open(str(lock_path), flags)
+    return os.open(str(lock_path), flags, _LOCK_FILE_MODE)
 
 
 def acquire_exclusive(lock_fd: int) -> None:

@@ -20,6 +20,10 @@ from amussis.state_scoring import placeholder_assessment
 if TYPE_CHECKING:
     from amussis.languages.framework import LangConfig
     from amussis.state_io import StateModel
+from amussis.engine.contracts.state_reads import (
+    last_scan_for_lang,
+    scan_count_total,
+)
 
 _TITLE = "Review coverage (self-reported by reviewers; not proof of reading)"
 _NO_DATA = "No coverage imports recorded yet."
@@ -62,7 +66,7 @@ def _require_scan(state: StateModel, *, json_mode: bool) -> int:
     refusal of this mode) does not append a second envelope. The prose remedy
     still reaches stderr through the command-error funnel.
     """
-    scan_count = state.get("scan_count")
+    scan_count = scan_count_total(state)
     if (
         isinstance(scan_count, int)
         and not isinstance(scan_count, bool)
@@ -296,7 +300,7 @@ def _json_payload(
     scan_count: int,
 ) -> dict[str, Any]:
     usage = _runner_usage_payload(state)
-    last_scan = state.get("last_scan")
+    last_scan = last_scan_for_lang(state) or None
     return {
         "command": "review-coverage",
         "dimensions": {

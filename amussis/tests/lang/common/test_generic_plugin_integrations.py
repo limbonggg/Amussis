@@ -219,6 +219,11 @@ class TestFixers:
             fixer.fix([{"file": "a.x", "line": 1}], dry_run=False)
 
     def test_fixer_counts_fixed_issues_per_file(self):
+        import hashlib
+
+        def _digest(message: str) -> str:
+            return hashlib.sha1(message.encode()).hexdigest()[:8]
+
         tool = {
             "label": "t", "cmd": "/bin/true", "fmt": "gnu",
             "id": "test_fixer_per_file", "tier": 2, "fix_cmd": "/bin/true --fix",
@@ -231,16 +236,20 @@ class TestFixers:
         ]
         fixer = make_generic_fixer(tool, run_subprocess=lambda *a, **k: outputs.pop(0))
         entries = [
-            {"file": "a.x", "line": 1},
-            {"file": "a.x", "line": 2},
-            {"file": "b.x", "line": 3},
+            # Same message as the surviving re-lint output → the rule
+            # still fires in a.x → NO a.x entry resolves (resolution is
+            # rule-level: _rule_of strips the message digest, so the
+            # "other problem" entry cannot be proven gone either).
+            {"file": "a.x", "line": 1, "message": "still wrong"},
+            {"file": "a.x", "line": 2, "message": "other problem"},
+            {"file": "b.x", "line": 3, "message": "b problem"},
         ]
         result = fixer.fix(entries, dry_run=False, path=Path("."))
         assert result.entries == [
             {"file": "a.x", "fixed": True, "fixed_count": 1, "summary": "1 fixed", "resolved": []},
             {
                 "file": "b.x", "fixed": True, "fixed_count": 1, "summary": "1 fixed",
-                "resolved": ["test_fixer_per_file::3"],
+                "resolved": [f"test_fixer_per_file::{_digest('b problem')}"],
             },
         ]
         assert result.skip_reasons == {}

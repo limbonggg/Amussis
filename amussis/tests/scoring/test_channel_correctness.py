@@ -12,7 +12,6 @@ import copy
 
 import pytest
 
-from amussis.app.commands.helpers.by_language import aggregate_language_scores
 from amussis.engine._scoring.detection import detector_stats_by_mode
 from amussis.engine._scoring.results.core import compute_score_bundle
 from amussis.engine._scoring.results.health import (
@@ -269,64 +268,6 @@ def test_materialize_does_not_mutate_the_bundle():
 
 
 # ---------------------------------------------------------------- S5
-
-def test_by_language_channels_share_one_subset():
-    rows = [
-        {
-            "language": "python",
-            "overall_score": 75.0,
-            "objective_score": 75.0,
-            "strict_score": 50.0,
-            "verified_strict_score": None,
-            "open": 1,
-            "scan_count": 1,
-        },
-        {
-            "language": "rust",
-            "overall_score": 100.0,
-            "objective_score": 100.0,
-            "strict_score": 100.0,
-            "verified_strict_score": 100.0,
-            "open": 0,
-            "scan_count": 1,
-        },
-    ]
-    agg = aggregate_language_scores(rows)
-    assert agg is not None
-    assert agg["verified_strict_score"] <= agg["strict_score"]
-    assert agg["strict_score"] <= agg["overall_score"]
-
-
-def test_language_without_verified_channel_keeps_its_other_channels():
-    rows = [
-        {
-            "language": "python",
-            "overall_score": 80.0,
-            "objective_score": 80.0,
-            "strict_score": 70.0,
-            "verified_strict_score": None,
-            "open": 1,
-            "scan_count": 1,
-        },
-        {
-            "language": "rust",
-            "overall_score": 60.0,
-            "objective_score": 60.0,
-            "strict_score": 50.0,
-            "verified_strict_score": 40.0,
-            "open": 2,
-            "scan_count": 1,
-        },
-    ]
-    agg = aggregate_language_scores(rows)
-    assert agg is not None
-    # Ordered channels average over the common subset (rust only); the
-    # unordered objective channel still averages both languages.
-    assert agg["overall_score"] == 60.0
-    assert agg["strict_score"] == 50.0
-    assert agg["verified_strict_score"] == 40.0
-    assert agg["objective_score"] == 70.0
-
 
 # ---------------------------------------------------------------- S8
 

@@ -15,7 +15,7 @@ import logging
 import re
 import subprocess  # nosec B404
 
-from amussis.base.exec_resolution import prepare_spawn_command
+from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
 
 _JSCPD_PINNED_VERSION = "5.4.3"
 _JSCPD_VERSION_TIMEOUT_SECONDS = 5
@@ -68,6 +68,7 @@ def _probe_jscpd_version(path: str) -> str | None:
             text=True,
             timeout=_JSCPD_VERSION_TIMEOUT_SECONDS,
             check=False,
+            env=build_child_env(),
         )
         output = (result.stdout or "") + (result.stderr or "")
         version = _parse_jscpd_version_output(output)

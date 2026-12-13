@@ -10,6 +10,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis plan apply PAYLOAD_FILE` bulk-organizes the plan from one JSON
+  payload (`cluster` / `defer` / `queue` actions, `schema_version` 1):
+  the payload is validated whole before anything is written, then
+  materialized in a single state+plan transaction (state and plan save
+  together or neither does). `amussis plan apply payload.json --dry-run`
+  previews the result without persisting, and
+  `amussis plan schema [--output FILE]` prints the payload contract so
+  producers build from the emitted shape. A malformed payload exits `2`
+  naming every violation; a well-formed payload refused by a gate
+  (synthetic id, protected review item) exits `3`. Applying completes
+  nothing — resolution authority stays with `plan resolve` /
+  `plan skip --permanent` / `plan reopen`.
 - `amussis skill install` copies the bundled skill document into the
   detected harness skills directory (`.agents/skills`, `.claude/skills`,
   `.omp/skills`, or `.codex/skills`, in that order; `--path DIR` overrides),
@@ -47,6 +59,95 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Consolidation no longer discards dispositions on collision.** When
+  consolidating per-language state files into `state.json`, byte-equal
+  duplicate records merge silently (a crash-retry re-merge no longer counts
+  phantom collisions), while a *differing* record under the same id blocks
+  that source file's rotation instead of being silently dropped: the ids
+  are named, the sibling stays on disk, and nothing is consumed. The
+  paired-plan reference rewrite now fires whenever a sibling migration
+  actually re-keyed ids (any pre-v4 sibling), not only when the target file
+  itself declared v3 — the mainstream per-language upgrade path no longer
+  orphans `queue_order` / skip notes / cluster memberships.
+- **A failed language finder no longer reads as absence.** The `lang_absent`
+  sweep is skipped for a language whose presence finder errored (a tree it
+  could not walk is not proof the language is gone); records keep their own
+  file evidence — a record whose anchored file exists is never resolved
+  `lang_absent` — and suppressed records are never swept.
+- **The review anchor key is stripped from child tooling environments
+  after caller overrides, under any casing**, and while the key is set the
+  amussis process marks itself non-dumpable on Linux at startup
+  (`prctl(PR_SET_DUMPABLE, 0)`), closing the same-user
+  `/proc/<pid>/environ` readback channel for spawned children.
+
+- **`plan apply` defer now carries the interactive skip contract.**
+  Deferring more than five ids in one action requires `confirm: true`
+  and a non-empty reason (the interactive bulk-skip threshold; the
+  phrase attestation is not required here), a payload that both defers
+  and clusters the same id is refused instead of silently undoing
+  either disposition, and apply defer flips the state work item to
+  `deferred` exactly like the interactive door — an existing entry's
+  reason and attestation are preserved unless the payload supplies new
+  ones, and `plan unskip` reopens apply-deferred items.
+
+- Advisory lock sidecars (``state-*.json.lock``) are created with
+  owner-only 0600 permissions instead of inheriting the process umask
+  default (0755 on a typical umask); both the ``O_NOFOLLOW`` fast path and
+  the lstat-guarded fallback open with the mode.
+
+- ``amussis --version`` in an uninstalled checkout now reports the package
+  version instead of ``(version unknown)``: the version resolves from
+  installed metadata, then the package's own ``__version__``, and a drift
+  test pins both constants to ``pyproject.toml``.
+
+- The strict-target banner no longer celebrates ``reached!`` while score
+  confidence is reduced: the scan score reveal, the post-scan score update,
+  and the ``status`` summary all print the dim ``Strict X (target: Y)``
+  form instead, so a partial scan cannot advertise a target it has not
+  fully measured.
+
+- Open subjective review placeholders are counted and labelled as
+  ``assessment request(s)`` (with matching singular/plural verb) on every
+  surface — ``next``, ``show``, ``status`` and the scan follow-up — instead
+  of mislabelling the open-issue count as a file count, so a two-file
+  project with open review work no longer reads as ``N files need review``.
+
+- Strategy hints and the score-shift regression headline now coach the
+  queue-first scan policy — finish the queue first, use
+  ``amussis scan --measure-only`` for mid-queue proof, and run a full
+  ``amussis scan`` after the queue drains — instead of instructing a plain
+  rescan after each fix or phase.
+
+- Triage step enrichment now recognizes any in-repo relative path
+  (``amussis/…``, ``tools/…``, ``dev/…``, not just ``src/`` and
+  ``supabase/`` prefixes) when validating a plan's cited files; HTTP(S)
+  URLs are ignored, bare dotted symbols stay invisible, and repo-root
+  containment is unchanged.
+
+- Child processes spawned by scanners and fixers (ruff, bandit, jscpd,
+  cargo, git, ktlint, …) no longer inherit ``AMUSSIS_REVIEW_ANCHOR_KEY``:
+  every production spawn builds its environment through
+  ``build_child_env``, which removes the review-trust anchor key
+  (exact-name scrub — the hermetic sandbox marker and the
+  operator-config override survive into children), enforced by a
+  zero-tolerance AST guard over all production subprocess call sites.
+
+- The line-shift re-key bug is closed: deleting an unrelated line above
+  an open finding no longer auto-resolves it as absent while reopening it
+  as a new record with reset history — the failure mode that silently
+  inflated fix counts, falsely completed clusters, and forced a rescan
+  gate between every fix.
+
+- Four silent merge losses are closed: a suppressed finding whose
+  detector confirmedly stops reporting it stays suppressed instead of
+  auto-resolving as verified absence (operator disposition outranks
+  tree evidence); a language whose finder finds no sources resolves its
+  surviving records with scan-visible evidence (``lang_absent``) instead
+  of leaving them open forever with no detector left to run; a manual
+  cluster no longer completes at a scan boundary when a member's absence
+  lacks scan evidence (repair-dropped or language-zombie records); and
+  unmatched autofix fixer symbols are reported instead of silently
+  skipped.
 
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
@@ -109,6 +210,43 @@ subjective quality, then works through a persistent, prioritized fix queue.
   instead of diverging whenever the three components differ.
 
 ### Changed
+
+- Scan state is a single per-project file: `.amussis/state.json` now holds
+  every language's records, per-language scan metadata
+  (``scan_metadata[lang]`` — path, stamps, counts, deferred counters),
+  history, and the merged detector cache, replacing the per-language
+  `state-<lang>.json` layout. Legacy per-language files are consolidated
+  on load under the state lock (records union by id, per-language maps
+  absorbed, audit logs appended identity-deduped, embedded settings
+  absorbed target-first with operator-scope keys refused, the source
+  rotated to `.json.bak`); unreadable siblings are left byte-identical and
+  fail closed — ids they may own are never treated as absent. Loading a
+  v4 document migrates its scan scalars into per-language entries in one
+  transaction; explicit `--state` paths remain addressable.
+- Issue ids are now position-free: the name segment is a pure content key
+  (symbol, rule id, or message digest) — never a line or column number —
+  so an edit that shifts lines no longer re-keys surviving findings. Two
+  identical findings in one file disambiguate with an occurrence suffix
+  (``#2``, ``#3``, … in line order). Loading a v3 state migrates ids and
+  every live plan reference in one locked state→plan transaction;
+  execution and commit logs, as history, are untouched.
+
+- Scans are queue-safe and run anytime: the mid-queue scan gate (exit 3)
+  and ``--measure-only`` are gone. A mid-queue scan is a full findings
+  refresh with lifecycle effects deferred — plan-start consumption,
+  phase advance, provisional expiry and skip resurfacing wait for the
+  boundary scan that runs when the queue drains; ``--force-rescan
+  --attest …`` remains the attested cycle reset that fires the boundary
+  immediately. Deferred scans are recorded as such in state
+  (``deferred_scans_since_boundary``) and folded out of lifecycle
+  counts; measurement-era fields in existing files are still read.
+
+- The implicit ``npx --yes jscpd@<pin>`` fallback is now deny-by-default and
+  operator-scoped: a scanned repository can never enable it or cause a
+  registry fetch, and only an operator who deliberately sets
+  ``allow_jscpd_npx`` (attestation-gated,
+  ``config set allow_jscpd_npx true --attest "…"``) can turn the fallback
+  on. Installed ``jscpd`` resolution is unchanged.
 
 - Scan output now always prints the full agent workflow instructions
   (`INSTRUCTIONS FOR AGENTS`) after a scan, in every environment. Previously

@@ -24,8 +24,10 @@ from amussis.engine._plan.lifecycle.mode import (
     carry_forward_subjective_review,
     current_lifecycle_phase,
 )
+from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     live_planned_queue_empty,
@@ -71,76 +73,38 @@ def plan_path_for_state_path(state_path: Path | None) -> Path | None:
     return state_path.parent / "plan.json"
 
 
-def _issue_ids_from_state_document(document: object) -> set[str] | None:
-    """Extract issue ids from a raw per-language state document.
-
-    Accepts the canonical ``work_items`` mapping and the legacy on-disk
-    ``issues`` name. Keys are the ids; payloads are not validated — this is
-    a read-only membership probe, not a load.
-
-    Returns ``None`` when the document carries no issue mapping at all: such
-    a document is malformed as a state, not an empty state, and the caller
-    must fail closed. An issue mapping that is empty yields an empty set.
-    """
-    if not isinstance(document, dict):
-        return None
-    items = document.get("work_items")
-    if not isinstance(items, dict):
-        items = document.get("issues")
-    if not isinstance(items, dict):
-        return None
-    return {fid for fid in items if isinstance(fid, str) and fid}
-
-
 def collect_known_issue_ids(
     state_path: Path | None,
     state: StateModel,
 ) -> tuple[set[str] | None, bool]:
-    """Collect the issue-id union across the scanned state and sibling states.
+    """Collect known ids, failing closed on an unreadable sibling.
 
-    State is partitioned per language (``state-{lang}.json``) while the plan
-    is language-agnostic, so reconciliation may declare an id dead only when
-    no language state knows it. Sibling files next to ``state_path`` are
-    parsed as raw JSON — never ``load_state``, which repairs, quarantines,
-    and writes.
+    The scanned document's own ids come from the passed state doc
+    (single-file semantics). Per-language sibling files beside it are
+    globbed solely to detect "possibly alive elsewhere": a sibling that
+    fails to parse sets ``has_unreadable_sibling`` so callers keep ids
+    absent from the scanned doc inert (no supersession, no skip or
+    tombstone drop, no force-rescan review-id prune) — operator
+    disposition outranks absence inference. Sibling payloads are never
+    a known-id source.
 
-    Returns ``(known_ids, has_unreadable_sibling)``. ``known_ids`` is
-    ``None`` when the runtime has no state path, leaving reconciliation
-    single-state. An unreadable or malformed sibling fails closed: every id
-    absent from the scanned state may belong to it.
+    ``known_ids`` is ``None`` when the runtime has no state path,
+    leaving reconciliation single-state.
     """
     if state_path is None:
         return None, False
     items = work_items_of(state) or coerce_mapping(state.get("issues"))
     known_ids = {fid for fid in items if isinstance(fid, str) and fid}
-    has_unreadable_sibling = False
+    has_unreadable = False
     for sibling in sorted(state_path.parent.glob("state-*.json")):
         if sibling.name == state_path.name:
             continue
         try:
-            document = json.loads(sibling.read_text(encoding="utf-8"))
-        except JSON_PARSE_EXCEPTIONS as exc:
-            logger.warning(
-                "Plan reconciliation: sibling state %s is unreadable (%s); "
-                "issue ids absent from the scanned state are treated as "
-                "possibly alive this scan.",
-                sibling.name,
-                exc,
-            )
-            has_unreadable_sibling = True
-            continue
-        sibling_ids = _issue_ids_from_state_document(document)
-        if sibling_ids is None:
-            logger.warning(
-                "Plan reconciliation: sibling state %s is not a usable state "
-                "document; issue ids absent from the scanned state are "
-                "treated as possibly alive this scan.",
-                sibling.name,
-            )
-            has_unreadable_sibling = True
-            continue
-        known_ids |= sibling_ids
-    return known_ids, has_unreadable_sibling
+            json.loads(sibling.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            has_unreadable = True
+            break
+    return known_ids, has_unreadable
 
 
 def reset_cycle_for_force_rescan(plan: PlanModel) -> int:
@@ -210,8 +174,7 @@ def reconcile_plan_post_scan(
     config: Any,
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
-    sync_cycle_meta: Callable[[PlanModel, StateModel], tuple[bool, bool]],
-    measure_only: bool = False,
+    sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
 ) -> PostScanOutcome | None:
     """Reconcile plan queue metadata and stale subjective review dimensions.
 
@@ -224,20 +187,10 @@ def reconcile_plan_post_scan(
 
     Returns ``None`` when the plan cannot be loaded. ``sync_cycle_meta`` runs
     the caller-owned score-lifecycle mutations under the held lock and returns
-    ``(changed, postflight_changed)``.
+    ``(changed, postflight_changed)``; it receives the post-structural
+    boundary verdict so cycle ticks fire only at a cycle boundary.
     """
     with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
-        if measure_only:
-            return _reconcile_plan_post_scan_locked(
-                plan_path=plan_path,
-                state=state,
-                state_path=state_path,
-                config=config,
-                force_rescan=force_rescan,
-                persist_state=persist_state,
-                sync_cycle_meta=sync_cycle_meta,
-                measure_only=True,
-            )
         return _reconcile_plan_post_scan_locked(
             plan_path=plan_path,
             state=state,
@@ -257,8 +210,7 @@ def _reconcile_plan_post_scan_locked(
     config: Any,
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
-    sync_cycle_meta: Callable[[PlanModel, StateModel], tuple[bool, bool]],
-    measure_only: bool = False,
+    sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
@@ -270,14 +222,12 @@ def _reconcile_plan_post_scan_locked(
 
     phase_before = current_lifecycle_phase(plan)
 
-    # The measurement lane never resets the cycle: ``force_rescan`` effects
-    # are lifecycle semantics, and a contradictory caller (both flags) is
-    # refused at the CLI/runtime boundary — guard here as well so no path
-    # into this function can reset a cycle through a measurement.
-    force_rescan_effective = force_rescan and not measure_only
-    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan_effective else 0
+    # ``--force-rescan`` is the attested cycle reset: it always crosses
+    # the boundary, fires the disruptive cycle reset, and refreshes the
+    # preserved baseline (see the ``sync_cycle_meta`` callback).
+    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan else 0
     dirty = rescan_reset_count > 0
-    if force_rescan_effective and phase_before == "plan":
+    if force_rescan and phase_before == "plan":
         old_postflight_scan_count = None
         refresh_state = plan.get("refresh_state")
         if isinstance(refresh_state, dict):
@@ -287,7 +237,8 @@ def _reconcile_plan_post_scan_locked(
         if carry_forward_subjective_review(
             plan,
             old_postflight_scan_count=old_postflight_scan_count,
-            new_scan_count=int(state.get("scan_count", 0) or 0),
+            # Folded dialect: deferred scans never enter lifecycle markers.
+            new_scan_count=lifecycle_scan_count(state),
         ):
             dirty = True
     statuses_before = {
@@ -304,6 +255,12 @@ def _reconcile_plan_post_scan_locked(
         has_unreadable_sibling=has_unreadable_sibling,
     )
     dirty = post_scan_changed or dirty
+    # Post-structural verdict is truth: a scan whose supersession drains
+    # the queue IS the boundary scan (the pre-gate contract). The
+    # pre-merge peek only predicted merge-time options; when this verdict
+    # flips that prediction, ``sync_cycle_meta`` corrects the stamps the
+    # merge wrote before any tick reads them.
+    boundary_crossed = live_planned_queue_empty(plan) or force_rescan
     statuses_after = {
         fid: issue.get("status")
         for fid, issue in (
@@ -313,7 +270,7 @@ def _reconcile_plan_post_scan_locked(
     if statuses_after != statuses_before:
         recompute_stats(
             state,
-            scan_path=state.get("scan_path"),
+            scan_path=scan_path_of(state),
             subjective_integrity_target=target_strict_score_from_config(config),
         )
         refresh_scan_history_scores(state)
@@ -325,11 +282,11 @@ def _reconcile_plan_post_scan_locked(
             persist_state()
 
     # ``reconcile_plan`` is the boundary pipeline: it injects synthetic
-    # workflow items and rewrites the persisted lifecycle phase. A
-    # measurement scan must not run it — structural reconciliation above
-    # (rekey/resurface) keeps mechanical ids honest; subjective pruning
-    # waits for the next full scan.
-    boundary_crossed = (live_planned_queue_empty(plan) or force_rescan) and not measure_only
+    # workflow items and rewrites the persisted lifecycle phase. A plain
+    # mid-queue scan must not run it — structural reconciliation above
+    # keeps mechanical ids honest; subjective pruning waits for the
+    # boundary scan. ``sync_cycle_meta`` receives the same verdict so
+    # every lifecycle tick keys on the boundary, not the scan.
     result: ReconcileResult | None = None
     if boundary_crossed:
         result = reconcile_plan(
@@ -343,7 +300,7 @@ def _reconcile_plan_post_scan_locked(
         )
         dirty = result.dirty or dirty
 
-    meta_changed, postflight_changed = sync_cycle_meta(plan, state)
+    meta_changed, postflight_changed = sync_cycle_meta(plan, state, boundary_crossed)
     dirty = meta_changed or postflight_changed or dirty
 
     save_succeeded = False

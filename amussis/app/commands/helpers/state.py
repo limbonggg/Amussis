@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from amussis.app.commands.helpers.lang import auto_detect_lang_name
 from amussis.base.exception_sets import (
     ScanRequiredError,
     TargetOutsideProjectError,
@@ -18,21 +17,6 @@ from amussis.state_io import (
 )
 
 
-def _sole_existing_lang_state_file() -> Path | None:
-    """Return the only existing language-specific state file, if unambiguous."""
-    state_dir = get_project_root() / ".amussis"
-    if not state_dir.exists():
-        return None
-    candidates = sorted(path for path in state_dir.glob("state-*.json") if path.is_file())
-    if len(candidates) == 1:
-        return candidates[0]
-    return None
-
-
-def _allow_lang_state_fallback(args: argparse.Namespace) -> bool:
-    """Whether command can safely fallback to the sole existing lang state file."""
-    return getattr(args, "command", None) != "scan"
-
 
 def refuse_empty_target_args(args: argparse.Namespace) -> None:
     """Refuse an empty ``--path`` / ``--state`` instead of absorbing it.
@@ -40,7 +24,7 @@ def refuse_empty_target_args(args: argparse.Namespace) -> None:
     ``Path("")`` is ``Path(".")``, so the historical falsy/``is not None``
     guards let an unset shell expansion (``--path "$TARGET"``) silently scan
     the whole project root, and ``--state "$OUT"`` silently fall back to the
-    inferred ``state-<lang>.json``.  The wrapper's intent is unknowable, so
+    project state file.  The wrapper's intent is unknowable, so
     an empty value is bad input (exit 2), matching ``--path " "`` which the
     finder already refuses.
     """
@@ -52,7 +36,8 @@ def refuse_empty_target_args(args: argparse.Namespace) -> None:
     if getattr(args, "state", None) == "":
         raise UsageError(
             "--state must name a file; an empty value is not a path. "
-            "Pass a real file, or omit --state to use the inferred state file."
+            "Pass a real file, or omit --state to use the project state file "
+            "(.amussis/state.json)."
         )
 
 def refuse_empty_output_arg(args: argparse.Namespace) -> None:
@@ -74,13 +59,16 @@ def refuse_empty_output_arg(args: argparse.Namespace) -> None:
         )
 
 
-def state_path(args: argparse.Namespace) -> Path | None:
-    """Get state file path from args, or None for default.
+def state_path(args: argparse.Namespace) -> Path:
+    """Resolve the one project state file, or the explicit ``--state``.
 
     An explicit ``--state`` is containment-checked first: the file it names is
     written by every command that reaches this function, so a path outside the
     project is refused rather than loaded (see
-    :func:`refuse_state_path_outside_project`).
+    :func:`refuse_state_path_outside_project`).  Without one, every language
+    shares the single ``.amussis/state.json``: language detection scopes the
+    merge, never the file, and a legacy ``state-<lang>.json`` is picked up by
+    consolidation at load rather than preferred here.
     """
     path_arg = getattr(args, "state", None)
     if path_arg is not None and path_arg != "":
@@ -88,23 +76,7 @@ def state_path(args: argparse.Namespace) -> Path | None:
             path_arg, command=getattr(args, "command", None) or "amussis"
         )
         return Path(path_arg)
-    lang_name = getattr(args, "lang", None)
-    if not lang_name:
-        lang_name = auto_detect_lang_name(args)
-    if lang_name:
-        resolved = get_project_root() / ".amussis" / f"state-{lang_name}.json"
-        if resolved.exists() or not _allow_lang_state_fallback(args):
-            return resolved
-        fallback = _sole_existing_lang_state_file()
-        if fallback is not None:
-            return fallback
-        return resolved
-
-    if _allow_lang_state_fallback(args):
-        fallback = _sole_existing_lang_state_file()
-        if fallback is not None:
-            return fallback
-    return None
+    return get_project_root() / ".amussis" / "state.json"
 
 
 
@@ -281,12 +253,13 @@ def refuse_target_outside_state_root(
         return
     if getattr(args, "by_language", False):
         state_remedy = (
-            "--by-language writes one state-<lang>.json per language, so --state\n"
+            "--by-language merges every detected language into the one project\n"
+            "state file (.amussis/state.json), so --state\n"
             "does not apply to it; run from the target or set AMUSSIS_ROOT."
         )
     else:
         state_remedy = (
-            "Or pass --state <target>/.amussis/state-<lang>.json: another\n"
+            "Or pass --state <target>/.amussis/state.json: another\n"
             "project's own state file re-anchors the project, so the findings\n"
             "and the state that describes them stay together."
         )

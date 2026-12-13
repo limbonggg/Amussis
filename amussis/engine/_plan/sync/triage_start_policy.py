@@ -17,6 +17,7 @@ from amussis.engine._plan.policy.subjective import (
     compute_subjective_visibility,
 )
 from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._plan.schema import executable_objective_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
 from amussis.engine.contracts.state_reads import work_items_of
@@ -74,7 +75,7 @@ def _has_existing_repairs_before_triage(
             if not issues[issue_id].get("suppressed")
             and not _is_evidence_only(issues[issue_id])
             and issue_in_scan_scope(
-                str(issues[issue_id].get("file", "")), state.get("scan_path")
+                str(issues[issue_id].get("file", "")), scan_path_of(state)
             )
         },
         plan,

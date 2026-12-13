@@ -31,6 +31,12 @@ from amussis.engine.contracts.issues import (
     WORK_ITEM_KINDS,
     WORK_ITEM_ORIGINS,
 )
+from amussis.engine._state.id_migration import (
+    migrate_v3_to_v4,
+    migrate_v4_to_v5,
+    normalize_v5_scan_metadata,
+    validate_lang_scan_entries,
+)
 from amussis.engine._state.schema_scores import (
     json_default,
 )
@@ -53,7 +59,7 @@ from amussis.engine.contracts.state_types import (
     WorkItem,
     LangCapability,
     ReviewCacheModel,
-    ScanMetadataModel,
+    SCAN_METADATA_RESERVED_KEYS, ScanMetadataModel,
     ScanDiff,
     ScanHistoryEntry,
     ScoreConfidenceDetector,
@@ -130,7 +136,7 @@ def get_state_file() -> Path:
     return get_state_dir() / "state.json"
 
 
-CURRENT_VERSION = 3
+CURRENT_VERSION = 5
 
 
 def empty_state() -> StateModel:
@@ -139,8 +145,6 @@ def empty_state() -> StateModel:
     return {
         "version": CURRENT_VERSION,
         "created": utc_now(),
-        "last_scan": None,
-        "scan_count": 0,
         "overall_score": 0,
         "objective_score": 0,
         "strict_score": 0,
@@ -230,13 +234,13 @@ def migrate_state_keys(state: StateModel | dict[str, Any]) -> None:
                     if isinstance(ds, dict):
                         rename_key(ds, "issues", "failing")
 
-
 STATE_MIGRATIONS: tuple[StateMigration, ...] = (
-    StateMigration(0, CURRENT_VERSION, migrate_state_keys),
-    StateMigration(1, CURRENT_VERSION, migrate_state_keys),
-    StateMigration(2, CURRENT_VERSION, migrate_state_keys),
+    StateMigration(0, 3, migrate_state_keys),
+    StateMigration(1, 3, migrate_state_keys),
+    StateMigration(2, 3, migrate_state_keys),
+    StateMigration(3, 4, migrate_v3_to_v4),
+    StateMigration(4, CURRENT_VERSION, migrate_v4_to_v5),
 )
-
 
 def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport:
     """Advance ``state["version"]`` through the ladder, stamping after each step.
@@ -298,12 +302,14 @@ def _normalize_ignore_integrity(
 
 
 def _normalize_scan_metadata(state: StateModel | dict[str, Any]) -> None:
+    normalize_v5_scan_metadata(cast(dict[str, Any], state))
     raw_metadata = state.get("scan_metadata")
     metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
 
     source = _coerce_scan_source(state, metadata)
     normalized: ScanMetadataModel = {"source": source}
     carry_measurement_metadata(normalized, metadata)  # measurement keys survive
+    cast(dict[str, Any], normalized).update({k: v for k, v in metadata.items() if isinstance(v, dict) and k not in SCAN_METADATA_RESERVED_KEYS})
     if source == "plan_reconstruction":
         normalized["plan_queue_available"] = bool(metadata.get("plan_queue_available"))
         work_item_count = metadata.get(
@@ -321,9 +327,8 @@ def _normalize_scan_metadata(state: StateModel | dict[str, Any]) -> None:
 def _seed_state_defaults_and_version(state: StateModel | dict[str, Any]) -> None:
     """Install every absent ``empty_state`` key, then coerce unversioned payloads to v1.
 
-    Unversioned payloads are treated as v1 and handed to the migration ladder;
-    the version field must NOT be stamped ``CURRENT_VERSION`` over an older
-    number — that is what made the version field meaningless.
+    Unversioned payloads are treated as v1 and handed to the migration ladder; the version
+    field must NOT be stamped ``CURRENT_VERSION`` over an older number — that made it meaningless.
     """
     mutable_state = cast(dict[str, Any], state)
     for key, value in empty_state().items():
@@ -749,14 +754,13 @@ def _normalize_scan_history(
 def ensure_state_defaults(state: StatePayload | StateModel | dict[str, Any], *, report: RepairReport | None = None) -> None:
     """Normalize loose/legacy state payloads to a valid base shape in-place.
 
-    ``report``, when supplied, collects every field this function silently
-    coerces or drops so the caller can tell the user what happened. Coercion
-    without a report is how "your history is gone" became invisible.
+    ``report``, when supplied, collects every field this function silently coerces or
+    drops so the caller can tell the user what happened. Coercion without a report is
+    how "your history is gone" became invisible.
 
-    Stage order is load-bearing: key migration first, then ``empty_state``
-    seeding (later stages read the guaranteed ``created``/``last_scan``
-    fields), then the container shape repairs guarantee the ``work_items``/
-    ``scan_history`` collections the per-item and per-entry stages iterate.
+    Stage order is load-bearing: key migration first, then ``empty_state`` seeding (later
+    stages read the guaranteed ``created``/``version`` fields), then the container shape
+    repairs guarantee the ``work_items``/``scan_history`` collections later stages iterate.
     """
     view = cast(dict[str, Any], state)
     migrate_state_keys(view)
@@ -770,7 +774,6 @@ def ensure_state_defaults(state: StatePayload | StateModel | dict[str, Any], *, 
     _normalize_scan_metadata(view)
     _normalize_work_items(view, report)
     _normalize_scan_history(view, report)
-    view["scan_count"] = _as_non_negative_int(view.get("scan_count", 0), default=0)
 
 
 def validate_work_item(issue_id: str, issue: object) -> list[str]:
@@ -893,22 +896,19 @@ def validate_state_invariants(state: StatePayload | StateModel) -> None:
     validate the same runtime object through the second union arm (mypy does
     not treat required-key models as subtypes of optional-key payloads).
     """
-    if not isinstance(state.get("work_items"), dict):
-        raise ValueError("state.work_items must be a dict")
-    if not isinstance(state.get("stats"), dict):
-        raise ValueError("state.stats must be a dict")
+    if not isinstance(state.get("work_items"), dict): raise ValueError("state.work_items must be a dict")
+    if not isinstance(state.get("stats"), dict): raise ValueError("state.stats must be a dict")
     metadata = state.get("scan_metadata")
     if not isinstance(metadata, dict):
         raise ValueError("state.scan_metadata must be a dict")
     source = metadata.get("source")
     if source not in _SCAN_METADATA_SOURCES:
         raise ValueError(f"state.scan_metadata.source has invalid value {source!r}")
+    validate_lang_scan_entries(metadata)
     if source == "plan_reconstruction":
         issue_count = metadata.get("reconstructed_issue_count", 0)
         if not isinstance(issue_count, int) or isinstance(issue_count, bool) or issue_count < 0:
-            raise ValueError(
-                "state.scan_metadata.reconstructed_issue_count must be a non-negative int"
-            )
+            raise ValueError("state.scan_metadata.reconstructed_issue_count must be a non-negative int")
 
     all_issues = state["work_items"]
     for issue_id, issue in all_issues.items():

@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 
 from .basic import MIN_ATTESTATION_LEN
 from .shared import (
@@ -102,7 +102,7 @@ def confirm_strategize(
         ),
         services=resolved_services,
     )
-    print_user_message(
+    print_agent_guidance(
         "Hey -- strategize is confirmed with attestation. Run "
         "`amussis plan triage --stage observe --report \"...\"` next."
     )

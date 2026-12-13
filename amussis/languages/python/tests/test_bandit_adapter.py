@@ -63,7 +63,10 @@ def test_to_security_entry_keeps_production_zone():
         _StubZoneMap(Zone.PRODUCTION),
     )
     assert isinstance(entry, dict)
-    assert entry["name"] == "security::B108::amussis/tests/test_file.py::10"
+    import hashlib
+
+    digest = hashlib.sha256("x = '/tmp/demo'".encode()).hexdigest()[:16]
+    assert entry["name"] == f"security::B108::{digest}"
 
 
 def test_to_security_entry_normalizes_absolute_paths_before_zone_lookup():
@@ -374,6 +377,41 @@ def test_detect_with_bandit_discovered_files_dedupes_entries_by_name(monkeypatch
 
     assert result.status.state == "ok"
     assert len(result.entries) == 1
+
+
+def test_detect_with_bandit_keeps_same_code_at_two_lines(monkeypatch, tmp_path):
+    """Identical code at two lines in one file = two findings (dedupe keys on line)."""
+    file = tmp_path / "module.py"
+    file.write_text("exec(value)\n")
+
+    def _finding(line: int) -> dict:
+        return {
+            "filename": str(file.resolve()),
+            "test_id": "B102",
+            "issue_severity": "HIGH",
+            "issue_confidence": "HIGH",
+            "issue_text": "exec used",
+            "line_number": line,
+            "test_name": "exec_used",
+            "code": "exec(value)",
+            "more_info": "https://example.test/B102",
+        }
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [_finding(1), _finding(20), _finding(1)],
+                "metrics": {str(file.resolve()): {}},
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
+
+    assert result.status.state == "ok"
+    assert len(result.entries) == 2
+    assert {e["detail"]["line"] for e in result.entries} == {1, 20}
 
 
 def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeout(monkeypatch, tmp_path):

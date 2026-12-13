@@ -26,12 +26,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID
-from amussis.engine.plan_state import (
-    has_living_plan,
-    load_plan,
-    plan_path_for_state,
-)
+from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
 from amussis.engine.plan_ops import (
     import_scores_meta_matches,
     pending_import_scores_meta,
@@ -524,7 +519,8 @@ def _has_refreshable_scorecard_context(state: dict) -> bool:
     fixtures or pre-scan workflows). Refreshing the badge from those states can
     overwrite scorecard.png with a misleading partial card.
     """
-    if not state.get("last_scan"):
+    from amussis.engine.contracts.state_reads import last_scan_for_lang
+    if not last_scan_for_lang(state):
         return False
 
     dim_scores = state.get("dimension_scores")

@@ -13,6 +13,7 @@ from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.base.enums import Status
 from amussis.engine._state.filtering import (
     IgnoreSet,
+    _reconcile_occurrences,
     issue_suppression_fingerprint,
     merge_group_representative,
 )
@@ -454,9 +455,9 @@ def verify_disappeared(
     dispositions, and only records whose file still exists fall through to the
     suspect guard. A scan merge probes
     every origin; an import merge (``import_merge``) leaves review records to
-    the import door's own disposition. Manually
-    resolved items can be marked as scan-verified when they remain absent
-    from a detector confirmed to have run in this scan — but only for files the
+    the import door's own disposition. A suppressed open record is never
+    zone/scan_absent-resolved; manually resolved items can be scan-verified
+    when absent from a detector confirmed to have run — only for files the
     scan actually covered. A narrowed ``scan_path`` that excludes the file
     records ``scan_out_of_scope`` instead and never sets ``scan_verified``.
     """
@@ -642,7 +643,7 @@ def verify_disappeared(
         if previous_status == Status.OPEN:
             file_path = previous_file
             detector = detector_text
-            if zone_map and file_path and should_skip_issue(zone_map, file_path, detector):
+            if zone_map and file_path and not previous.get("suppressed") and should_skip_issue(zone_map, file_path, detector):
                 previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "zone_policy"
@@ -653,7 +654,7 @@ def verify_disappeared(
                 resolved_detectors.add(detector or "unknown")
                 resolved += 1
                 continue
-            if detector and confirmed_detectors is not None and detector in confirmed_detectors:
+            if detector and not previous.get("suppressed") and confirmed_detectors is not None and detector in confirmed_detectors:
                 previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = _SCAN_ABSENT_KIND
@@ -725,6 +726,9 @@ def upsert_issues(
     by_detector: dict[str, int] = {}
     changed_detectors: set[str] = set()
     deferred_merges: list[tuple[str, str]] = []
+    # §4 reconcile BEFORE the fingerprint rebuild + legacy snapshot: both
+    # key maps by record id, so a re-keyed survivor must use its new id.
+    _reconcile_occurrences(existing, (str(issue.get("id")) for issue in current_issues))
     effective_ignore_metadata, suppression_fingerprints = (
         _suppression_metadata_from_state(
             existing,
@@ -754,11 +758,7 @@ def upsert_issues(
                 and duplicate_id not in legacy_primary_by_duplicate
             ):
                 legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
-    ignore_set = IgnoreSet(
-        ignore,
-        effective_ignore_metadata,
-        fingerprints=suppression_fingerprints,
-    )
+    ignore_set = IgnoreSet(ignore, effective_ignore_metadata, fingerprints=suppression_fingerprints)
 
     for caller_issue in current_issues:
         # Normalise on a copy: filling in detector/file/note/lang must not

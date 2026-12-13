@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.scan.workflow_reporting as reporting_mod
+import amussis.engine._state.detector_cache as detector_cache_mod
 import amussis.engine._state.persistence as persistence_mod
 from amussis.app.commands.scan.workflow_reporting import (
     _persist_detector_cache,
@@ -67,16 +68,11 @@ def _legacy_state() -> dict:
 
 
 class TestArtifactPath:
-    def test_state_file_pairs_with_its_cache_file(self, tmp_path: Path) -> None:
-        assert detector_cache_path(tmp_path / "state-python.json") == (
-            tmp_path / "cache-python.json"
-        )
-        assert detector_cache_path(tmp_path / "state.json") == tmp_path / "cache.json"
-
-    def test_custom_state_stem_gets_its_own_cache(self, tmp_path: Path) -> None:
-        assert detector_cache_path(tmp_path / "pinned.json") == (
-            tmp_path / "cache-pinned.json"
-        )
+    def test_every_state_stem_pairs_with_the_single_cache_file(
+        self, tmp_path: Path
+    ) -> None:
+        for name in ("state.json", "state-python.json", "pinned.json"):
+            assert detector_cache_path(tmp_path / name) == tmp_path / "cache.json"
 
 
 class TestArtifactRoundTrip:
@@ -86,7 +82,13 @@ class TestArtifactRoundTrip:
         fingerprint = save_detector_cache(state_path, _DETECTORS)
 
         assert fingerprint
-        assert (tmp_path / "cache-python.json").exists()
+        envelope = json.loads((tmp_path / "cache.json").read_text(encoding="utf-8"))
+        assert envelope["version"] == 2
+        # On disk the envelope is language-first {lang: {detector: payload}}.
+        assert envelope["detectors"] == {
+            "python": {det: slots["python"] for det, slots in _DETECTORS.items()}
+        }
+        assert envelope["fingerprints"] == {"python": fingerprint}
         assert load_detector_cache(state_path) == (_DETECTORS, fingerprint)
 
     def test_unchanged_payload_is_not_rewritten(
@@ -94,16 +96,16 @@ class TestArtifactRoundTrip:
     ) -> None:
         state_path = tmp_path / "state-python.json"
         writes: list[Path] = []
-        real = persistence_mod.safe_write_text
+        real = detector_cache_mod.safe_write_text
 
         def counting(path, content, **kwargs):
             writes.append(Path(path))
             return real(path, content, **kwargs)
 
-        monkeypatch.setattr(persistence_mod, "safe_write_text", counting)
+        monkeypatch.setattr(detector_cache_mod, "safe_write_text", counting)
 
         fingerprint = save_detector_cache(state_path, _DETECTORS)
-        assert writes == [tmp_path / "cache-python.json"]
+        assert writes == [tmp_path / "cache.json"]
 
         again = save_detector_cache(
             state_path, _DETECTORS, previous_fingerprint=fingerprint
@@ -126,13 +128,18 @@ class TestArtifactRoundTrip:
 
     @pytest.mark.parametrize(
         "content",
-        ["not json at all", '{"version": 999, "detectors": {}}', "[]"],
+        [
+            "not json at all",
+            '{"version": 999, "detectors": {}}',
+            '{"version": 1, "fingerprint": "old", "detectors": {}}',
+            "[]",
+        ],
     )
     def test_unusable_artifact_reads_as_empty(
         self, tmp_path: Path, content: str
     ) -> None:
         state_path = tmp_path / "state-python.json"
-        (tmp_path / "cache-python.json").write_text(content, encoding="utf-8")
+        (tmp_path / "cache.json").write_text(content, encoding="utf-8")
 
         assert load_detector_cache(state_path) == ({}, "")
 
@@ -244,13 +251,13 @@ class TestArtifactWriteDiscipline:
     ) -> None:
         state_path = tmp_path / "state-python.json"
         captured: dict = {}
-        real = persistence_mod.safe_write_text
+        real = detector_cache_mod.safe_write_text
 
         def capture(path, content, **kwargs):
             captured.update(kwargs)
             return real(path, content, **kwargs)
 
-        monkeypatch.setattr(persistence_mod, "safe_write_text", capture)
+        monkeypatch.setattr(detector_cache_mod, "safe_write_text", capture)
 
         save_detector_cache(state_path, _DETECTORS)
 

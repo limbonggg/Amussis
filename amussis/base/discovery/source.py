@@ -40,17 +40,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.discovery.file_paths import matches_exclusion
-from amussis.base.discovery.file_paths import (
-    _normalize_exclusion,
-)
-from amussis.base.discovery.file_paths import (
-    normalize_path_separators as _normalize_path_separators,
-)
-from amussis.base.discovery.file_paths import (
-    safe_relpath as _safe_relpath,
-)
+from amussis.base.discovery.file_paths import _normalize_exclusion
+from amussis.base.discovery.file_paths import normalize_path_separators as _normalize_path_separators  # noqa: E501
+from amussis.base.discovery.file_paths import safe_relpath as _safe_relpath
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.runtime_state import (
     FileTextReadResult,
@@ -413,6 +411,7 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
             ]),
             capture_output=True,
             timeout=_GITIGNORE_TIMEOUT_SECONDS,
+            env=build_child_env(),
         )
     except subprocess.TimeoutExpired:
         _warn_gitignore_unavailable(

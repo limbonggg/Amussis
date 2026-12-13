@@ -15,10 +15,11 @@ from amussis.app.commands.helpers.subjective import (
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import load_config
 from amussis.base.enums import Status
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_ops import is_assessment_request
 from amussis.engine.work_queue import ATTEST_EXAMPLE, is_auto_fix_item
@@ -76,7 +77,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
             )
         print(colorize("\n  Review with:", "dim"))
         print(f"    {primary}")
-        print_user_message(
+        print_agent_guidance(
             "Hey — this is a subjective review item. Run"
             " `amussis review --prepare` to generate the"
             " review packet (one batch per dimension)."
@@ -224,7 +225,8 @@ def _subjective_summary_parts(
             f"{open_review_count} review work item{'s' if open_review_count != 1 else ''} open"
         )
     if coverage_open > 0:
-        parts.append(f"{coverage_open} file{'s' if coverage_open != 1 else ''} need review")
+        verb = "needs" if coverage_open == 1 else "need"
+        parts.append(f"{pluralize(coverage_open, 'assessment request')} {verb} review")
     return parts
 
 
@@ -279,8 +281,8 @@ def render_followup_nudges(
     if queue_total > 10:
         print(colorize(
             "\n  Tip: after structural fixes (splitting files, moving code), rescan to "
-            "let cascade effects settle: `amussis scan --path .` — gated while your "
-            "queue is non-empty (exit 3), so run it once the queue clears.",
+            "let cascade effects settle: `amussis scan --path .` — run it anytime; "
+            "the cycle boundary fires when the queue drains.",
             "dim",
         ))
 

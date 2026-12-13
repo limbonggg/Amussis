@@ -9,6 +9,7 @@ import pytest
 from amussis.base.runtime_state import runtime_scope
 from amussis.cli import _resolve_default_path
 from amussis.intelligence.review import import_holistic_issues, import_review_issues
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 from amussis.state_ops import issue_suppression_fingerprint
 from amussis.state_io import load_state, save_state
@@ -55,7 +56,7 @@ def test_review_import_preserves_scope_for_later_review(
             import_review(payload, state, "typescript")
             save_state(state, state_file)
             state = load_state(state_file)
-            assert state["scan_path"] == scan_path
+            assert scan_path_of(state, "typescript") == scan_path
 
         args = Namespace(
             command="review", path=None, state=str(state_file), lang="typescript"

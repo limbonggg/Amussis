@@ -50,7 +50,7 @@ class TestSecurityDimensionScoring:
     def test_security_dimension_scoring(self):
         issues = {}
         for i in range(5):
-            fid = f"security::test{i}.py::security::check::{i}"
+            fid = f"security::test{i}.py::security::check::{i:016d}"
             issues[fid] = {
                 "id": fid,
                 "detector": "security",
@@ -68,7 +68,7 @@ class TestSecurityDimensionScoring:
 
     def test_security_zone_test_excluded(self):
         """Security issues in test zone are skipped from scoring."""
-        fid = "security::test_file.py::security::check::1"
+        fid = "security::test_file.py::security::check::0000000000000001"
         issues = {
             fid: {
                 "id": fid,
@@ -88,7 +88,7 @@ class TestSecurityDimensionScoring:
 
     def test_security_zone_config_excluded(self):
         """Security issues in config zone are skipped from scoring."""
-        fid = "security::config.py::security::check::1"
+        fid = "security::config.py::security::check::0000000000000001"
         issues = {
             fid: {
                 "id": fid,
@@ -108,7 +108,7 @@ class TestSecurityDimensionScoring:
 
     def test_security_zone_vendor_excluded(self):
         """Security issues in vendor zone ARE skipped from scoring."""
-        fid = "security::vendor/lib.py::security::check::1"
+        fid = "security::vendor/lib.py::security::check::0000000000000001"
         issues = {
             fid: {
                 "id": fid,
@@ -128,7 +128,7 @@ class TestSecurityDimensionScoring:
 
     def test_security_zone_generated_excluded(self):
         """Security issues in generated zone ARE skipped from scoring."""
-        fid = "security::gen.py::security::check::1"
+        fid = "security::gen.py::security::check::0000000000000001"
         issues = {
             fid: {
                 "id": fid,

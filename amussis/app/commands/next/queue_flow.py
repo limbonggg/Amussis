@@ -17,10 +17,11 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     build_backlog_queue,
@@ -310,7 +311,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     issues_scoped = path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))),
-        state.get("scan_path"),
+        scan_path_of(state),
     )
     plan_start_strict = None
     breakdown = None
@@ -368,7 +369,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
     print()
 
     if items and plan_data and show_execution_prompt:
-        print_user_message(
+        print_agent_guidance(
             "Start working on the task above. When done:"
             " `amussis plan resolve`. Full queue:"
             " `amussis plan show`."
@@ -523,9 +524,7 @@ def _build_and_render_queue_view(
     )
 
     # One context snapshot serves both surfaces: --explain's Mode block and
-    # plain next's Phase line must never disagree under --scope/--status, so
-    # the scoped rebuild the explain path performs is shared here rather
-    # than the plain line reading the unscoped ctx.snapshot.
+    # plain next's Phase line must never disagree, so the scoped rebuild is shared.
     context_snapshot = None
     if opts.explain or view.show_plan_context:
         context_snapshot = (

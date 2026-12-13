@@ -9,6 +9,10 @@ from .parser_groups_plan_impl_sections_annotations import (
     _add_resolve_subparser,
     _add_skip_subparsers,
 )
+from .parser_groups_plan_impl_sections_apply import (
+    _add_apply_subparser,
+    _add_schema_subparser,
+)
 from .parser_groups_plan_impl_sections_cluster import _add_cluster_subparser
 from .parser_groups_plan_impl_sections_queue_reorder import (
     _add_promote_subparser,
@@ -24,7 +28,7 @@ from .parser_groups_plan_impl_sections_triage_commit_scan import (
 )
 
 
-_PLAN_OUTPUT_SUBCOMMANDS = ("queue", "show")
+_PLAN_OUTPUT_SUBCOMMANDS = ("queue", "show", "schema")
 _PLAN_OUTPUT_NESTED_SUBCOMMANDS = (("cluster", "export"),)
 
 _PLAN_TRAILING_OUTPUT_HELP = (
@@ -119,7 +123,9 @@ subcommands:
   scan-gate  Check or skip scan requirement for workflow items
   commit-log Track commits and resolved issues for PR updates
   policy     Manage project policy rules (enforced during triage and review)
-  repair-state Rebuild state.json from surviving plan metadata""",
+  repair-state Rebuild state.json from surviving plan metadata
+  apply      Apply a bulk plan-organization payload (see `plan schema`)
+  schema     Print the `plan apply` payload schema as JSON""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_plan.add_argument("--state", type=str, default=None, help="Path to state file")
@@ -128,7 +134,8 @@ subcommands:
         help=(
             "Write the report to file instead of stdout (refuses to overwrite "
             "existing files). Supported by: plan (no subcommand), plan queue, "
-            "plan show, plan cluster export NAME — for the subcommand forms "
+            "plan show, plan schema, plan cluster export NAME — for the "
+            "subcommand forms "
             "the flag may be written before or after the subcommand. Every "
             "other plan subcommand refuses this flag."
         ),
@@ -153,6 +160,8 @@ subcommands:
     _add_commit_log_subparser(plan_sub)
     _add_policy_subparser(plan_sub)
     _add_repair_state_subparser(plan_sub)
+    _add_apply_subparser(plan_sub)
+    _add_schema_subparser(plan_sub)
 
     _wire_trailing_output_flag(plan_sub)
 

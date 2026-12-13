@@ -285,6 +285,30 @@ class TestScoreSummaryRounding:
         )
         assert "100.0/100" in lines[0][0]
 
+    def test_reduced_confidence_suppresses_reached(self):
+        lines = score_summary_lines(
+            overall_score=90.0,
+            objective_score=90.0,
+            strict_score=90.0,
+            verified_strict_score=90.0,
+            target_strict=85.0,
+            score_confidence_reduced=True,
+        )
+        strict_line = [text for text, _ in lines if "Strict " in text][0]
+        assert strict_line == "  Strict 90.0 (target: 85.0)"
+        assert "reached!" not in strict_line
+
+    def test_full_confidence_keeps_reached(self):
+        lines = score_summary_lines(
+            overall_score=90.0,
+            objective_score=90.0,
+            strict_score=90.0,
+            verified_strict_score=90.0,
+            target_strict=85.0,
+        )
+        strict_line = [text for text, _ in lines if "Strict " in text][0]
+        assert strict_line == "  Strict 90.0 — target 85.0 reached!"
+
     def test_the_strict_line_agrees_with_itself(self):
         """The gap comes from the displayed value, so the three numbers agree.
 

@@ -65,7 +65,7 @@ def test_c_file_explicitly_compiled_as_cpp_keeps_unreachable_throw(
 
     assert len(issues) == 1
     assert issues[0]["summary"] == "Unreachable code after throw_statement"
-    assert issues[0]["id"].endswith("unreachable_code::4")
+    assert issues[0]["id"].endswith("::unreachable_code")
     assert potentials == {"smells": 1}
 
 
@@ -93,7 +93,7 @@ def test_c_callback_named_throw_is_not_an_exception(tmp_path):
 
     assert len(issues) == 1
     assert issues[0]["summary"] == "Unreachable code after return_statement"
-    assert issues[0]["id"].endswith("unreachable_code::9")
+    assert issues[0]["id"].endswith("::unreachable_code")
     assert potentials == {"smells": 1}
 
 
@@ -299,7 +299,7 @@ def test_compilation_aware_mixed_project_preserves_each_context(tmp_path):
     assert len(issues) == len({issue["id"] for issue in issues}) == 4
     assert potentials == {"smells": 4}
     native = next(issue for issue in issues if issue["file"].endswith("native.c"))
-    assert native["id"].endswith("unreachable_code::9")
+    assert native["id"].endswith("::unreachable_code")
     assert native["summary"] == "Unreachable code after return_statement"
     assert all(
         issue["summary"] == "Unreachable code after throw_statement"

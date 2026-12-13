@@ -9,9 +9,9 @@ from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_score_delta, safe_display
 from amussis.base.rounding import display_delta, display_score
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.state_scoring import (
-    MECHANICAL_WEIGHT_FRACTION,
-    SUBJECTIVE_WEIGHT_FRACTION,
+    MECHANICAL_WEIGHT_FRACTION, SUBJECTIVE_WEIGHT_FRACTION,
 )
 from amussis.state_io import StateModel, work_items_of
 
@@ -570,7 +570,7 @@ def show_detector_progress(
 ) -> None:
     """Show per-detector progress bars."""
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    issues = state_mod.path_scoped_issues(work_items, state.get("scan_path"))
+    issues = state_mod.path_scoped_issues(work_items, scan_path_of(state))
     if not issues:
         return
 

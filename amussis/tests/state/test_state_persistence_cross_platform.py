@@ -27,7 +27,7 @@ def test_mutate_state_round_trips_on_current_platform(tmp_path):
     persistence_mod.mutate_state(_bump, state_path)
 
     loaded = persistence_mod.load_state(state_path)
-    assert loaded["scan_count"] == 3
+    assert loaded["scan_metadata"]["unknown"]["scan_count"] == 3
 
 
 def test_mutate_state_times_out_without_bad_file_descriptor(tmp_path):

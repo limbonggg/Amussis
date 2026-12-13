@@ -48,17 +48,19 @@ needs_ruff = pytest.mark.skipif(not _RUFF_AVAILABLE, reason="ruff not installed"
 # the real-run tests exercise; when it fails the adapter returns None
 # and the reduced-coverage contract applies instead.
 try:
+    from amussis.base.config.operator import operator_scope_overrides as _op_overrides
     from amussis.base.exec_resolution import resolve_tool_path as _resolve_tool
 
-    _JSCPD_AVAILABLE = (
-        _resolve_tool("jscpd", ".") is not None
-        or _resolve_tool("npx", ".") is not None
+    _NPX_ALLOWED = _op_overrides().get("allow_jscpd_npx") is True
+    _JSCPD_AVAILABLE = _resolve_tool("jscpd", ".") is not None or (
+        _NPX_ALLOWED and _resolve_tool("npx", ".") is not None
     )
 except Exception:  # pragma: no cover - resolution must never break collection
     _JSCPD_AVAILABLE = False
 needs_jscpd = pytest.mark.skipif(
     not _JSCPD_AVAILABLE,
-    reason="jscpd/npx not resolvable outside the scan root; "
+    reason="jscpd not resolvable outside the scan root, and the pinned npx "
+    "fallback is not operator-enabled (allow_jscpd_npx); "
     "adapter reduced-coverage contract applies",
 )
 

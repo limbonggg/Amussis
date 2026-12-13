@@ -7,7 +7,11 @@ import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +36,7 @@ def _run_git_command(*args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         timeout=_GIT_TIMEOUT,
+        env=build_child_env(),
     )
 
 
@@ -86,6 +91,7 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
             input="\0".join(paths).encode("utf-8") + b"\0",
             capture_output=True,
             timeout=_GIT_TIMEOUT,
+            env=build_child_env(),
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
         logger.debug("git check-ignore unavailable: %s", exc)
@@ -109,6 +115,7 @@ def update_pr_body(pr_number: int, body: str) -> bool:
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT * 3,
+            env=build_child_env(),
         )  # nosec B603
         if result.returncode != 0:
             logger.warning("gh pr edit failed: %s", result.stderr.strip())

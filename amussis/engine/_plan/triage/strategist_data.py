@@ -13,6 +13,7 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.engine._plan.triage.core import detect_recurring_patterns
 from amussis.engine._plan.triage.strategist_lifecycle import (
     CommitHistoryInsights,
@@ -160,7 +161,9 @@ def collect_strategist_input(
             for issue in (work_items or {}).values()
             if isinstance(issue, dict) and str(issue.get("status", "")) == Status.OPEN
         ),
-        scan_count=int(state.get("scan_count", len(scan_history)) or 0),
+        scan_count=(
+            total if (total := scan_count_total(state)) is not None else len(scan_history)
+        ),
         backlog_by_dimension=inventory["backlog_by_dimension"],
         skipped_by_reason=inventory["skipped_by_reason"],
         deferred_count=inventory["deferred_count"],

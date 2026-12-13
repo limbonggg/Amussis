@@ -29,6 +29,7 @@ from amussis.base.config import ConfigView, load_config
 from amussis.base.exception_sets import TargetOutsideProjectError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.policy.stale import current_unscored_ids
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._scoring.policy.core import is_failure
 from amussis.engine.plan_state import empty_plan, load_plan, save_plan
 from amussis.languages._framework.frameworks.detection import (
@@ -275,6 +276,20 @@ def test_outside_refusal_compares_resolved_paths(tmp_path):
             prepare_scan_runtime(_scan_args(project / ".." / "other"))
 
 
+def _seed_scan_entry(state, tmp_path, *, scan_count: int) -> None:
+    """Record prior scans in the v5 per-language scan-metadata entry."""
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": rel(str(tmp_path)),
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_count": scan_count,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        },
+    }
+
+
 def test_merge_scan_results_persists_state_and_reconciles_plan(tmp_path):
     state_path = tmp_path / "state.json"
     plan_path = tmp_path / "plan.json"
@@ -285,7 +300,7 @@ def test_merge_scan_results_persists_state_and_reconciles_plan(tmp_path):
     save_plan(plan, plan_path)
 
     state = state_mod.empty_state()
-    state["scan_path"] = rel(str(tmp_path))
+    _seed_scan_entry(state, tmp_path, scan_count=1)
     state["strict_score"] = 82.5
     state["overall_score"] = 84.0
     state["objective_score"] = 86.0
@@ -338,13 +353,16 @@ def test_merge_scan_results_persists_state_and_reconciles_plan(tmp_path):
     assert merge.diff.get("new", 0) >= 1
 
     persisted = state_mod.load_state(state_path)
-    assert persisted["scan_path"] == rel(str(tmp_path))
+    assert scan_path_of(persisted) == rel(str(tmp_path))
     assert issues[0]["id"] in persisted["issues"]
 
     plan_after = load_plan(plan_path)
     assert stale_id not in plan_after.get("queue_order", [])
     assert stale_id in plan_after.get("superseded", {})
-    plan_start = plan_after.get("plan_start_scores", {})
+    # supersession drains the queue (the stale id was the only entry):
+    # the post-structural verdict crosses the boundary in the same scan,
+    # so plan-start seeding fires here from the reconciled state scores
+    plan_start = plan_after.get("plan_start_scores") or {}
     assert isinstance(plan_start.get("strict"), float)
 
 
@@ -388,8 +406,7 @@ def test_merge_scan_results_expires_provisional_manual_overrides(tmp_path):
     """
     state_path = tmp_path / "state.json"
     state = state_mod.empty_state()
-    state["scan_path"] = rel(str(tmp_path))
-    state["scan_count"] = 4
+    _seed_scan_entry(state, tmp_path, scan_count=4)
     state["subjective_assessments"] = {
         "naming_quality": {
             "score": 97.0,
@@ -488,9 +505,7 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
     """
     state_path = tmp_path / "state.json"
     state = state_mod.empty_state()
-    state["scan_path"] = rel(str(tmp_path))
-    state["scan_count"] = 4
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    _seed_scan_entry(state, tmp_path, scan_count=4)
     state["scan_history"] = [
         {"lang": "python", "new": 0, "auto_resolved": 0, "reopened": 0}
     ]
@@ -562,7 +577,7 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
     state["verified_strict_score"] = 83.5
     # Drive expiry at the second scan after import (scan_count 5 -> index
     # 6 reaches the stamp); the follow-up scan at index 5 would survive.
-    state["scan_count"] = 5
+    state["scan_metadata"]["python"]["scan_count"] = 5
 
     runtime = _expiry_runtime(state_path, tmp_path, state)
     merge_scan_results(
@@ -597,9 +612,7 @@ def test_expired_override_drops_out_of_a_scored_scan_too(tmp_path):
     """The scored path keeps the two assessments distinct as well."""
     state_path = tmp_path / "state.json"
     state = state_mod.empty_state()
-    state["scan_path"] = rel(str(tmp_path))
-    state["scan_count"] = 4
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    _seed_scan_entry(state, tmp_path, scan_count=4)
     state["scan_history"] = [
         {"lang": "python", "new": 0, "auto_resolved": 0, "reopened": 0}
     ]
@@ -677,9 +690,7 @@ def _expiring_state(
     """A scanned state whose next scan reports no detector denominator."""
     state_path = tmp_path / "state.json"
     state = state_mod.empty_state()
-    state["scan_path"] = rel(str(tmp_path))
-    state["scan_count"] = 4
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    _seed_scan_entry(state, tmp_path, scan_count=4)
     state["scan_history"] = [
         {"lang": "python", "new": 0, "auto_resolved": 0, "reopened": 0}
     ]

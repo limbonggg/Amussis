@@ -1,7 +1,7 @@
 # Trust model
 
 Amussis scans code it did not write, including `.amussis/config.json` from the
-repository under scan. That file is **input**, not authority. Eleven settings
+repository under scan. That file is **input**, not authority. Twelve settings
 decide what the tool *does* rather than what it *reports*, so they are read
 from the operator's own configuration and never from the scanned repository:
 
@@ -17,6 +17,7 @@ from the operator's own configuration and never from the scanned repository:
 | `bandit_skip_tests` | Suppresses security findings without ever reporting them |
 | `large_files_threshold` | Decides whether a large-file finding is produced at all |
 | `props_threshold` | Decides whether a bloated-interface finding is produced at all |
+| `allow_jscpd_npx` | Decides whether the pinned `npx jscpd` fallback may run at all (deny by default) |
 
 If a scanned repository sets any of them, they are ignored with a warning
 naming the file and the keys.
@@ -63,6 +64,7 @@ amussis config set badge_path svg/badge.svg --attest "..."
 amussis config set bandit_skip_tests B104 --attest "..."
 amussis config set large_files_threshold 1200 --attest "..."
 amussis config set props_threshold 20 --attest "..."
+amussis config set allow_jscpd_npx true --attest "..."
 ```
 
 Except for `plugins trust` — which records a sha256 pin, not an attested choice
@@ -191,6 +193,19 @@ any HMAC while the key is unset at import time, degrades to the same honest
 unknown with a warning instead of joining. When no HMAC is supplied the join
 proceeds on the content address alone, exactly as in the unkeyed mode above —
 setting the key does not enforce it.
+
+While the key is set, amussis itself holds it in the parent process
+environment, and every child it spawns for tooling gets an environment
+scrubbed of the key — the strip applies after any caller-supplied
+overrides and matches the name under any casing. On Linux the parent
+additionally marks itself non-dumpable at startup
+(`prctl(PR_SET_DUMPABLE, 0)`), closing the readback channel a same-user
+child otherwise has via `/proc/<pid>/environ`; the guard is the parent's
+own flag (the child's dumpable state is irrelevant — `execve` resets it),
+and root bypasses dumpable restrictions, so single-user-root surfaces are
+out of scope. macOS has no `/proc`, and the `ps eww` class of parent
+environment exposure is not covered there: the same-user boundary is
+best-effort, stated plainly rather than implied.
 
 None of this makes the HMAC mandatory. Scoring, the planning queue, and
 assessment trust never consume coverage, and none of that behavior changes:

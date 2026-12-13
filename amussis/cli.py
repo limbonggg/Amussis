@@ -19,9 +19,7 @@ from amussis.app.cli_support.parser import create_parser as _create_parser
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
-    refuse_empty_output_arg,
-    refuse_empty_target_args,
-    state_path,
+    refuse_empty_output_arg, refuse_empty_target_args, state_path,
 )
 from amussis.app.commands.helpers.state_tree_containment import (
     _refuse_state_entry,
@@ -45,6 +43,7 @@ from amussis.base.output.terminal import colorize
 from amussis.base.registry import detector_names, on_detector_registered
 from amussis.base.runtime_state import runtime_scope
 from amussis.base.tooling import tool_hash_memo_scope
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.plan_state import plan_path_for_state
 from amussis import state_scoring as _state_scoring  # noqa: F401  (bootstrap: subscribes policy registration sync)
 from amussis.state_io import get_state_dir, resolve_state_path, state_dir_anchor
@@ -204,7 +203,7 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
             state_file = state_path(args)
             if state_file:
                 saved = load_state(state_file)
-                saved_path = saved.get("scan_path")
+                saved_path = scan_path_of(saved)
                 if saved_path:
                     args.path = str((runtime_root / saved_path).resolve())
                     return

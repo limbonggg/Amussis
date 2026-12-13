@@ -23,6 +23,7 @@ from amussis.state_scoring import compute_health_breakdown
 from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.state_scoring import score_snapshot
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ def build_scan_query_payload(
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     open_scope = (
-        open_scope_breakdown(issues, state.get("scan_path"))
+        open_scope_breakdown(issues, scan_path_of(state))
         if isinstance(issues, dict)
         else None
     )
@@ -58,11 +59,6 @@ def build_scan_query_payload(
         "prev_strict_score": merge.prev_strict,
         "prev_verified_strict_score": merge.prev_verified,
         "profile": profile,
-        "measure_only": bool(
-            coerce_mapping(state.get("scan_metadata")).get(
-                "measure_only_scans_since_baseline"
-            )
-        ),
         "noise_budget": noise.noise_budget,
         "noise_global_budget": noise.global_noise_budget,
         "hidden_by_detector": noise.hidden_by_detector,

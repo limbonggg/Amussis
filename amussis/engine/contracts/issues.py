@@ -320,6 +320,51 @@ def is_scoring_excluded_detector(detector: object) -> bool:
     return detector_name in SCORING_EXCLUDED_DETECTORS
 
 
+def _occurrence_sort_key(issue: dict[str, Any]) -> tuple[int, int]:
+    detail = issue.get("detail")
+    if not isinstance(detail, dict):
+        return (10**9, 10**9)
+    line = detail.get("line")
+    col = detail.get("col", detail.get("column"))
+    if not isinstance(line, int) or isinstance(line, bool):
+        return (10**9, 10**9)
+    col_no = col if isinstance(col, int) and not isinstance(col, bool) else 0
+    return (line, col_no)
+
+
+def suffix_occurrences(issues: list[dict]) -> list[dict]:
+    """Disambiguate repeated ids within one scan with ``#2``/``#3`` suffixes.
+
+    Ids are position-free (contract §2), so the same defect found twice in
+    one file — two identical unused imports, two empty catches — mints the
+    same bare id twice. Group by bare id (any existing ``#N`` suffix is
+    stripped first, which makes the pass idempotent), sort each group by
+    ``(line, col)`` from ``detail``, and suffix every member beyond the
+    first. Issues without a usable detail position sort after positioned
+    peers, keeping input order among themselves.
+    """
+    groups: dict[str, list[tuple[int, dict]]] = {}
+    for index, issue in enumerate(issues):
+        bare = str(issue.get("id", ""))
+        head, sep, tail = bare.rpartition("#")
+        if sep and tail.isdigit():
+            bare = head
+        groups.setdefault(bare, []).append((index, issue))
+    for bare, members in groups.items():
+        if len(members) < 2:
+            # A lone pre-suffixed id (e.g. the survivor of a fixed twin,
+            # re-run through the pass) normalizes back to the bare id.
+            members[0][1]["id"] = bare
+            continue
+        ordered = sorted(
+            members,
+            key=lambda pair: (_occurrence_sort_key(pair[1]), pair[0]),
+        )
+        for position, (_, issue) in enumerate(ordered):
+            issue["id"] = bare if position == 0 else f"{bare}#{position + 1}"
+    return issues
+
+
 __all__ = [
     "ASSESSMENT_REQUEST",
     "Issue",
@@ -350,6 +395,7 @@ __all__ = [
     "is_scoring_excluded_detector",
     "is_synthetic_id",
     "make_issue",
+    "suffix_occurrences",
     "normalized_work_item_kind",
     "normalized_work_item_origin",
     "utc_now",

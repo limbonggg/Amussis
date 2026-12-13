@@ -1,11 +1,19 @@
-"""Helpers for per-language scan and status views."""
+"""Helpers for per-language scan and status views.
+
+Every language lives in the one project state document, so a per-language
+row is derived from that document: the language's own records and its
+``scan_metadata[lang]`` evidence, never from a per-language file.
+"""
 
 from __future__ import annotations
 
+import copy
 import logging
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-from amussis.state_io import StateModel
+from amussis.state_io import StateModel, work_items_of
 from amussis.base.coercions import (
     coerce_confidence,
     coerce_count,
@@ -14,17 +22,38 @@ from amussis.base.coercions import (
     coerce_percent,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.enums import Status
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.rounding import display_score
+from amussis.engine.contracts.state_reads import (
+    last_scan_for_lang,
+    scan_count_total,
+    scan_metadata_by_lang,
+)
 from amussis.languages.framework import available_langs, get_lang
-from amussis.state_scoring import measured_score_snapshot
+from amussis.state_scoring import (
+    ScoreSnapshot,
+    measured_score_snapshot,
+    recompute_stats,
+    score_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def detect_present_languages(path: Path) -> list[str]:
-    """Return registered languages that have source files under *path*."""
+def detect_present_languages_detailed(path: Path) -> tuple[list[str], dict[str, str]]:
+    """Probe which registered languages have sources under *path*.
+
+    Returns ``(present, finder_errors)``: the languages whose finder
+    reported at least one file, and -- keyed by language -- a human-readable
+    description of every finder failure. A language in ``finder_errors``
+    was *not* proved absent: its finder raised (permission-denied tree,
+    symlink loop, broken plugin), which is a different fact from a finder
+    that ran and found nothing, and callers that treat emptiness as
+    evidence (the absent-language sweep) must not conflate the two.
+    """
     detected: list[tuple[str, int]] = []
+    finder_errors: dict[str, str] = {}
     for lang_name in available_langs():
         try:
             lang = get_lang(lang_name)
@@ -36,31 +65,254 @@ def detect_present_languages(path: Path) -> list[str]:
                 f"probe file finder for language '{lang_name}'",
                 exc,
             )
+            finder_errors[lang_name] = str(exc) or type(exc).__name__
             continue
         if count > 0:
             detected.append((lang_name, count))
-    return [name for name, _count in sorted(detected, key=lambda item: (-item[1], item[0]))]
+    present = [
+        name for name, _count in sorted(detected, key=lambda item: (-item[1], item[0]))
+    ]
+    return present, finder_errors
 
 
-def language_state_path(lang_name: str) -> Path:
-    return get_project_root() / ".amussis" / f"state-{lang_name}.json"
+def detect_present_languages(path: Path) -> list[str]:
+    """Return registered languages that have source files under *path*.
+
+    Finder failures read as absent here, matching the historical contract
+    for presence-only callers; evidence-grade callers that must tell
+    "found nothing" from "could not look" use
+    :func:`detect_present_languages_detailed` instead.
+    """
+    present, _finder_errors = detect_present_languages_detailed(path)
+    return present
 
 
-def language_score_row(lang_name: str, state: StateModel) -> dict[str, object]:
-    scores = measured_score_snapshot(state)
-    stats = coerce_mapping(state["stats"])
+def _state_items(state: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The doc's record inventory: canonical work items, legacy issues aside."""
+    return work_items_of(state) or coerce_mapping(state.get("issues"))
+
+
+def languages_in_state(state: Mapping[str, Any]) -> list[str]:
+    """Every language the doc carries evidence for, sorted.
+
+    The union comes from the records' lang stamps, the per-language maps
+    (``potentials``/``codebase_metrics``/``scan_completeness``), per-language
+    ``scan_metadata`` entries, and scan-history rows. A language with no
+    trace in the doc has no row: rows describe what was scanned and
+    recorded, not what the tree currently contains.
+    """
+    langs: set[str] = set()
+    for record in _state_items(state).values():
+        if isinstance(record, Mapping) and record.get("lang"):
+            langs.add(str(record["lang"]))
+    for key in ("potentials", "codebase_metrics", "scan_completeness"):
+        langs.update(str(name) for name in coerce_mapping(state.get(key)))
+    for name, entry in coerce_mapping(state.get("scan_metadata")).items():
+        if isinstance(entry, Mapping):
+            langs.add(str(name))
+    history = state.get("scan_history")
+    if isinstance(history, list):
+        for row in history:
+            if isinstance(row, Mapping) and row.get("lang"):
+                langs.add(str(row["lang"]))
+    return sorted(langs)
+
+
+def _lang_scan_evidence(
+    state: Mapping[str, Any], lang_name: str, all_langs: list[str]
+) -> tuple[dict[str, Any], bool]:
+    """``(metadata, was_scanned)`` for one language in the doc.
+
+    ``scan_metadata[lang]`` (read through the contracts reader, which knows
+    the reserved project-level keys) is the primary channel. History rows
+    still prove a language was scanned when no entry survives. The scalar
+    fallback covers only pre-v5 documents: v5 folded the top-level
+    ``scan_count``/``last_scan`` scalars into the per-language entries, so
+    on a v5 doc those keys are absent and must never be resurrected.
+    """
+    entry = scan_metadata_by_lang(state).get(lang_name)
+    if entry is not None:
+        return dict(entry), True
+    history = [
+        row
+        for row in (state.get("scan_history") or [])
+        if isinstance(row, Mapping) and row.get("lang") == lang_name
+    ]
+    if history:
+        # History is capped and scan evidence only: its row count is a lower
+        # bound, never the language's scan count, so the count stays unknown.
+        stamps = [str(row.get("timestamp")) for row in history if row.get("timestamp")]
+        return {"last_scan": max(stamps) if stamps else None}, True
+    version = state.get("version")
+    if len(all_langs) == 1 and (not isinstance(version, int) or version < 5):
+        scanned = bool(state.get("last_scan")) or bool(
+            coerce_count(state.get("scan_count"))
+        )
+        return {
+            "scan_count": state.get("scan_count"),
+            "last_scan": state.get("last_scan"),
+        }, scanned
+    return {}, False
+
+
+def scan_totals(state: Mapping[str, Any]) -> tuple[int | None, str | None]:
+    """Whole-document scan count and last-scan stamp from per-language entries.
+
+    Schema v5 has no top-level scalars: the project total is the sum of the
+    per-language counts and the headline stamp is their maximum. No entry
+    (or any unreadable entry count) makes the total unknown -- ``None``,
+    never a fabricated ``0``; a pre-v5 document's scalars remain its total.
+    The derivation lives in contracts.state_reads (``scan_count_total`` /
+    ``last_scan_for_lang``) — this is the app-facing pair.
+    """
+    count = scan_count_total(state)
+    if count is None:
+        return None, None
+    return count, (last_scan_for_lang(state) or None)
+
+
+def _lang_records(
+    state: Mapping[str, Any], lang_name: str
+) -> dict[str, Any]:
+    """Deep-copied records stamped with *lang_name* (lang-less stay out)."""
+    return {
+        issue_id: copy.deepcopy(record)
+        for issue_id, record in _state_items(state).items()
+        if isinstance(record, Mapping) and record.get("lang") == lang_name
+    }
+
+
+def _lang_score_snapshot(
+    state: StateModel, lang_name: str, records: dict[str, Any]
+) -> ScoreSnapshot | None:
+    """Score one language's slice of the doc through the scoring door.
+
+    The subset copy carries only this language's records, potentials, and
+    history rows, with prior whole-document dimension scores cleared so no
+    other language's carried dimension leaks into the row. A slice with no
+    denominator publishes nothing measured, which reads back as ``None``
+    scores here rather than the whole-document headline -- gated up front,
+    because an empty subset can otherwise publish a fabricated perfect
+    score for a language nobody measured.
+    """
+    potentials = coerce_mapping(state.get("potentials"))
+    if lang_name not in potentials and not records:
+        return None
+    # Deep copy: recompute normalizes nested maps (scan_metadata above all)
+    # in place, and a row derivation must never rewrite the loaded doc --
+    # the same dict feeds every later row and both output forms.
+    subset: dict[str, Any] = copy.deepcopy(state)
+    subset["work_items"] = records
+    if "issues" in subset:
+        subset["issues"] = records
+    subset["scan_history"] = [
+        row
+        for row in (subset.get("scan_history") or [])
+        if isinstance(row, Mapping) and row.get("lang") == lang_name
+    ]
+    subset["potentials"] = (
+        {lang_name: copy.deepcopy(potentials[lang_name])}
+        if lang_name in potentials
+        else {}
+    )
+    subset["dimension_scores"] = {}
+    # Assessments carry no language stamp, so no subset can own them:
+    # copying the whole-document pool into every language would charge the
+    # same subjective shortfall against each row.
+    subset["subjective_assessments"] = {}
+    try:
+        recompute_stats(subset)  # type: ignore[arg-type]
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        log_best_effort_failure(
+            logger, f"derive per-language score for '{lang_name}'", exc
+        )
+        return None
+    return score_snapshot(subset)
+
+
+def language_score_row(
+    lang_name: str,
+    state: StateModel,
+    *,
+    state_file: Path | None = None,
+    all_langs: list[str] | None = None,
+) -> dict[str, object]:
+    """One per-language row derived from the single project doc.
+
+    Scores come from recomputing this language's record slice; without
+    scan evidence for the language they stay ``None`` (``n/a``), never a
+    fabricated zero. ``open`` tallies this language's open records.
+    ``scan_coverage`` is the language's own slice of the doc's map;
+    ``score_confidence`` is a whole-document measurement, so every row
+    carries the doc's copy unchanged.
+    """
+    langs = all_langs if all_langs is not None else languages_in_state(state)
+    metadata, was_scanned = _lang_scan_evidence(state, lang_name, langs)
+    records = _lang_records(state, lang_name)
+    scores = (
+        _lang_score_snapshot(state, lang_name, records) if was_scanned else None
+    )
+    coverage = coerce_optional_mapping(state.get("scan_coverage")) or {}
+    lang_coverage = coverage.get(lang_name)
     return {
         "language": lang_name,
+        "overall_score": scores.overall if scores else None,
+        "objective_score": scores.objective if scores else None,
+        "strict_score": scores.strict if scores else None,
+        "verified_strict_score": scores.verified if scores else None,
+        "open": sum(
+            1 for record in records.values() if record.get("status") == Status.OPEN
+        ),
+        "scan_count": coerce_count(metadata.get("scan_count")),
+        "last_scan": metadata.get("last_scan"),
+        "scan_coverage": {lang_name: lang_coverage} if lang_coverage else {},
+        "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
+        "state_file": str(
+            state_file or get_project_root() / ".amussis" / "state.json"
+        ),
+    }
+
+
+def language_score_rows(
+    state: StateModel, *, state_file: Path | None = None
+) -> list[dict[str, object]]:
+    """Every per-language row the doc supports, in language order."""
+    langs = languages_in_state(state)
+    return [
+        language_score_row(lang, state, state_file=state_file, all_langs=langs)
+        for lang in langs
+    ]
+
+
+def whole_document_aggregate(
+    state: Mapping[str, Any], rows: list[dict[str, object]]
+) -> dict[str, object] | None:
+    """The project headline over the one doc, beside its language rows.
+
+    The envelope score is the whole-document measurement -- the same
+    number the single-state form publishes -- never an average of the
+    per-language rows. ``language_count`` counts only languages with scan
+    evidence, and ``open`` is the doc's own stats total: unknown when that
+    total is unreadable, even though each row's record tally stays exact.
+    """
+    langs = languages_in_state(state)
+    scanned = sum(
+        1
+        for lang in langs
+        if _lang_scan_evidence(state, lang, langs)[1]
+    )
+    if not scanned:
+        return None
+    scores = measured_score_snapshot(state)  # type: ignore[arg-type]
+    stats = coerce_mapping(state.get("stats"))
+    return {
+        "method": "whole_document",
+        "language_count": scanned,
         "overall_score": scores.overall,
         "objective_score": scores.objective,
         "strict_score": scores.strict,
         "verified_strict_score": scores.verified,
         "open": coerce_count(stats.get("open")),
-        "scan_count": coerce_count(state["scan_count"]),
-        "last_scan": state["last_scan"],
-        "scan_coverage": coerce_optional_mapping(state.get("scan_coverage")),
-        "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
-        "state_file": str(language_state_path(lang_name)),
     }
 
 
@@ -156,95 +408,14 @@ def _was_scanned(row: dict[str, object]) -> bool:
         return count > 0
     return any(coerce_percent(row.get(key)) is not None for key in _SCORE_KEYS)
 
-def aggregate_language_scores(rows: list[dict[str, object]]) -> dict[str, object] | None:
-    """Return an equal-weight average over scanned language states.
-
-    The lenient/strict/verified channels are nested
-    (``verified <= strict <= overall`` per language), so they must average
-    over one common subset: averaging each channel over only the languages
-    where that channel is readable manufactures ``verified > strict`` at
-    display time when a legacy language state lacks the verified channel
-    (S5). A language missing any of the three ordered channels therefore
-    contributes to none of them, while ``objective_score`` — which has no
-    ordering against the others — still averages over every language that
-    measured it. When no language carries the full ordered triple, the
-    ordered channels fall back to each channel's own readable subset with
-    the aggregate clamped to the channel below (``verified <= strict <=
-    overall``), so a display can never invert even on mixed-era states.
-
-    A language whose state has never produced a score contributes nothing
-    rather than a fabricated ``0.0``: averaging a missing score as zero
-    reports "the codebase is broken" when the truth is "nothing measured
-    it", and one unscored language dragged every aggregate down with it.
-    A key no language measured is ``None``, which the renderers show as
-    ``n/a``.
-
-    Counts follow the same rule: a total is only reported when every scanned
-    language's count is readable, because a sum with an unknown addend is
-    unknown rather than smaller.
-    """
-    scanned = [row for row in rows if _was_scanned(row)]
-    if not scanned:
-        return None
-
-    ordered_keys = ("overall_score", "strict_score", "verified_strict_score")
-    common = [
-        row
-        for row in scanned
-        if all(coerce_percent(row.get(key)) is not None for key in ordered_keys)
-    ]
-
-    def avg(key: str, population: list[dict[str, object]]) -> float | None:
-        values = [
-            value
-            for row in population
-            if (value := coerce_percent(row.get(key))) is not None
-        ]
-        if not values:
-            return None
-        return display_score(sum(values) / len(values))
-
-    if common:
-        ordered = {key: avg(key, common) for key in ordered_keys}
-    else:
-        ordered = {key: avg(key, scanned) for key in ordered_keys}
-        # No common subset: clamp down the ladder so the display ordering
-        # holds even though each channel averaged a different subset.
-        if ordered["strict_score"] is not None and ordered["overall_score"] is not None:
-            ordered["strict_score"] = min(
-                ordered["strict_score"], ordered["overall_score"]
-            )
-        if (
-            ordered["verified_strict_score"] is not None
-            and ordered["strict_score"] is not None
-        ):
-            ordered["verified_strict_score"] = min(
-                ordered["verified_strict_score"], ordered["strict_score"]
-            )
-
-    open_counts = [coerce_count(row.get("open")) for row in scanned]
-    open_total: int | None
-    if any(count is None for count in open_counts):
-        open_total = None
-    else:
-        open_total = sum(count for count in open_counts if count is not None)
-
-    return {
-        "method": "equal_weight_per_scanned_language",
-        "language_count": len(scanned),
-        "overall_score": ordered["overall_score"],
-        "objective_score": avg("objective_score", scanned),
-        "strict_score": ordered["strict_score"],
-        "verified_strict_score": ordered["verified_strict_score"],
-        "open": open_total,
-    }
-
-
 __all__ = [
-    "aggregate_language_scores",
     "detect_present_languages",
+    "detect_present_languages_detailed",
     "language_score_row",
-    "language_state_path",
+    "language_score_rows",
+    "languages_in_state",
     "reduced_coverage_entries",
     "reduced_coverage_message",
+    "scan_totals",
+    "whole_document_aggregate",
 ]
