@@ -209,6 +209,48 @@ subjective quality, then works through a persistent, prioritized fix queue.
   excludes them — the displayed aggregate now matches the score math
   instead of diverging whenever the three components differ.
 
+- **Deferred-scan stamp correction runs before any pipeline reader.** The
+  deferred/lifecycle stamp flip previously ran after the boundary pipeline
+  had already consumed the pre-flip scan count, so exactly the scans where
+  the queue drains made subjective-review and synthesis decisions from the
+  stale count. The engine now applies the verdict correction the moment the
+  boundary verdict is known — including on `--force-rescan`, whose verdict
+  is known before the carry-forward reads the count.
+- **Detector-cache saves are scoped to the runtime language.** A concurrent
+  scan no longer reverts another language's freshly written detector-cache
+  subtree: a targeted save writes only that language's subtree and ignores
+  other-language slots in the payload.
+- **Consolidated-sibling rotation rechecks the source bytes.** A writer that
+  ignores the state lock in the window between the merge read and the
+  rotation no longer has its update silently rotated into `.bak` — the
+  bytes must still be the merged bytes, or the rotation is refused.
+- **The embedded-config strip converges under any boot order.** A plain
+  first config load (e.g. plugin discovery) no longer strands a legacy
+  embedded `config` block: the strip now runs through `mutate_state` under
+  the state lock, and any boot ordering converges on the next
+  strip-enabled load.
+- **Plan-detail path extraction is linear.** The enrichment regex
+  backtracked quadratically on adversarial detail strings and mis-matched
+  realistic paths (scoped packages, Windows backslashes, schemeless URLs,
+  `++` suffixes). Extraction is now a single left-to-right scan with
+  per-segment validation; those classes are pinned.
+- **The local toolchain wins and npx fallbacks never install.** The
+  TypeScript unused-import check resolves `node_modules/.bin/tsc` first,
+  and every npx fallback (`tsc`, `eslint`) carries `--no-install`: the
+  checks consider only what is already installed locally. The child-env
+  spawn guard additionally treats conditional writes and env-removing
+  mutations conservatively.
+- **Scan summaries surface reconcile effects.** The queue-boundary
+  reconcile now reports what it did in the scan summary — auto-clustered
+  items, injected workflow entries, pruned stale entries, and flipped
+  protected triage ids, one line listing each effect that occurred. The
+  docs state the boundary split exactly instead of overpromising a
+  completes-nothing contract.
+- **`--review-after` wording states the exact semantics.** The threshold
+  applies to the lifecycle scan count, resurfacing is evaluated at scan
+  reconciliation, and only boundary scans advance that count. Autofix
+  reports unmatched symbols after the save instead of before it.
+
 ### Changed
 
 - Scan state is a single per-project file: `.amussis/state.json` now holds
