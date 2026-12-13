@@ -13,20 +13,16 @@ from amussis.base.coercions import coerce_mapping
 
 # Path extraction is one left-to-right scan, not a backtracking pattern:
 # _TOKEN_RE matches maximal runs of path characters in a single pass, then
-# each token is validated segment by segment exactly once. No position is
-# retried with a shorter prefix, so each character is visited a bounded
-# number of times and a detail string of length n costs O(n) — including
-# hostile slash-heavy text with no extension to match. Schemeless URLs get
-# one bounded pre-pass over extended tokens (which also span ":") so an
-# authority's port or userinfo is judged whole instead of leaking a tail
-# token such as "8080/src/file.py".
+# each token is validated segment by segment exactly once, so a detail
+# string of length n costs O(n) even for hostile slash-heavy text.
+# Schemeless URLs get one bounded pre-pass over extended tokens (which
+# also span ":") so an authority's port or userinfo is judged whole.
 _TOKEN_RE = re.compile(r"[\w@+.\-/\\]+")
 _EXTENDED_TOKEN_RE = re.compile(r"[\w@+.\-/:\\]+")
-# Only well-known TLDs make a dotted first segment a host name. An unknown
-# TLD (``foo.bar``, ``My-App.xcodeproj``) is a dotted directory name, and
-# extracting it beats suppressing a real path behind a host guess; scheme
-# URLs are blanked regardless of TLD, so exotic-TLD hosts still lose their
-# tails whenever they carry one.
+# Only well-known TLDs make a dotted first segment a host name; an unknown
+# TLD (``foo.bar``, ``My-App.xcodeproj``) is a dotted directory name.
+# Scheme URLs are blanked regardless of TLD, so exotic-TLD hosts still
+# lose their tails whenever they carry a scheme.
 _COMMON_TLDS = frozenset({
     "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name",
     "pro", "io", "co", "me", "ai", "dev", "xyz", "tech", "online",
@@ -73,55 +69,59 @@ def _is_ascii_letter(char: str) -> bool:
 
 
 def _is_extension_char(char: str) -> bool:
-    return (
-        char in "+_"
-        or _is_ascii_letter(char)
-        or "0" <= char <= "9"
-    )
+    return char in "+_" or _is_ascii_letter(char) or "0" <= char <= "9"
 
 
-def _segment_extension_end(text: str, seg_start: int, seg_end: int) -> int | None:
-    """Return just past the extension in one segment, or None if it has none.
+def _segment_extension_end(
+    text: str, seg_start: int, seg_end: int
+) -> tuple[int, bool] | None:
+    """Return ``(extension_end, plus_split)`` for one segment piece, or None.
 
-    The extension follows the last dot that is preceded by a non-empty stem
-    and followed by a letter; it runs over letters, digits and underscores.
-    Plus signs belong to the extension only as a trailing run at the very
-    end of the segment (so ``main.c++`` keeps its suffix): an interior plus
-    run ends the extension before it, and the caller treats that run as the
-    separator before a following candidate. Scanning backwards for that dot
-    visits each segment character once, and the plus-run lookahead visits
-    each plus once more.
+    Dots scan left to right once. A non-trailing plus run after an
+    extension is a split; a trailing plus run belongs to it
+    (``main.c++``). A later dot supersedes an earlier delimiter end.
     """
-    for dot in range(seg_end - 1, seg_start, -1):
-        if text[dot] == "." and dot + 1 < seg_end and _is_ascii_letter(text[dot + 1]):
-            end = dot + 1
-            while end < seg_end and _is_extension_char(text[end]):
-                if text[end] == "+":
-                    run_end = end
-                    while run_end < seg_end and text[run_end] == "+":
-                        run_end += 1
-                    if run_end == seg_end:
-                        return seg_end
-                    break
-                end += 1
-            return end
-    return None
+    fallback: int | None = None
+    pos = seg_start
+    while pos < seg_end:
+        dot = text.find(".", pos, seg_end)
+        if dot < 0:
+            break
+        if dot <= seg_start or dot + 1 >= seg_end or not _is_ascii_letter(text[dot + 1]):
+            pos = dot + 1
+            continue
+        end = dot + 1
+        while end < seg_end and text[end] != "+" and _is_extension_char(text[end]):
+            end += 1
+        if end == seg_end:
+            return end, False
+        if text[end] == "+":
+            run_end = end + 1
+            while run_end < seg_end and text[run_end] == "+":
+                run_end += 1
+            if run_end == seg_end:
+                return seg_end, False
+            return end, True
+        fallback = end
+        pos = end
+    return (fallback, False) if fallback is not None else None
 
 
-def _token_match_ends(text: str, start: int, end: int) -> list[tuple[int, int]]:
+def _token_match_ends(
+    text: str, start: int, end: int, *, resumed: bool = False
+) -> list[tuple[int, int]]:
     """Return ``(candidate_start, match_end)`` pairs for one maximal token.
 
-    A filename segment only counts when a directory part precedes it within
-    its candidate: at least one character plus a separator (so a lone
-    leading ``/`` does not qualify ``/file.py``, while
-    ``/outside/src/file.py`` does). Earlier segments keep their match when
-    a later segment has no usable extension, mirroring the prefix a greedy
-    pattern would return. An interior plus run ends the current candidate
-    at the extension before it (``src/file.ts+src/other.ts`` yields both
-    paths), and the text after the run starts a fresh candidate scanned
-    the same way.
+    A filename counts with a preceding directory part (``/file.py``
+    alone does not qualify), ending a plus-resumed candidate, or
+    ending at a non-trailing plus run, which terminates it wherever
+    valid; scanning resumes after the run, bare filename allowed.
     """
     matches: list[tuple[int, int]] = []
+    after_suffix = _line_suffix_end(text, end)
+    glued_bare = (
+        after_suffix > end and after_suffix < len(text) and text[after_suffix] == "+"
+    )
     cand_start = start
     match_end: int | None = None
     seg_start = start
@@ -129,18 +129,28 @@ def _token_match_ends(text: str, start: int, end: int) -> list[tuple[int, int]]:
     while pos <= end:
         if pos == end or text[pos] in "/\\":
             seg_end = pos
-            if seg_start - cand_start >= 2:
-                ext_end = _segment_extension_end(text, seg_start, seg_end)
-                if ext_end is not None:
+            piece_start = seg_start
+            while piece_start < seg_end:
+                found = _segment_extension_end(text, piece_start, seg_end)
+                if found is None:
+                    break
+                ext_end, plus_split = found
+                if plus_split:
+                    matches.append((cand_start, ext_end))
+                    piece_start = ext_end
+                    while piece_start < seg_end and text[piece_start] == "+":
+                        piece_start += 1
+                    cand_start = piece_start
+                    resumed = True
+                    match_end = None
+                    continue
+                if (
+                    piece_start - cand_start >= 2
+                    or resumed
+                    or (glued_bare and seg_end == end == ext_end)
+                ):
                     match_end = ext_end
-                    if ext_end < seg_end and text[ext_end] == "+":
-                        matches.append((cand_start, match_end))
-                        nxt = ext_end
-                        while nxt < seg_end and text[nxt] == "+":
-                            nxt += 1
-                        cand_start = nxt
-                        seg_start = nxt
-                        match_end = None
+                break
             if pos == end:
                 break
             seg_start = pos + 1
@@ -160,25 +170,23 @@ def _is_ipv4_host(labels: list[str]) -> bool:
 def _head_is_url_authority(head: str) -> bool:
     """Return whether an authority head (the text before the first ``/``) is a URL host.
 
-    Userinfo before the last ``@`` and a numeric port after the host are
-    stripped; the remaining host qualifies when it is an IPv4 quad, ends
-    in a well-known TLD, or carries userinfo/port authority at all. An
-    empty userinfo (``@scope``) is a scoped package, not an authority.
+    Userinfo and a numeric port are evidence, not requirements: an empty
+    userinfo or a non-numeric port adds no evidence but never disqualifies
+    a host qualifying on IPv4, a well-known TLD (one trailing root dot
+    stripped), or the other piece of evidence. ``@scope`` adds none.
     """
     has_authority = False
     hostport = head
     if "@" in head:
         userinfo, hostport = head.rsplit("@", 1)
-        if not userinfo:
-            return False
-        has_authority = True
+        has_authority = bool(userinfo)
     if ":" in hostport:
         host, _, port = hostport.partition(":")
-        if not port.isdigit():
-            return False
-        has_authority = True
+        has_authority = has_authority or port.isdigit()
     else:
         host = hostport
+    if host.endswith("."):
+        host = host[:-1]
     labels = host.split(".")
     for label in labels:
         if not label or any(
@@ -195,16 +203,11 @@ def _head_is_url_authority(head: str) -> bool:
 def _is_schemeless_url(token: str) -> bool:
     """Return whether a token starts with a schemeless URL authority.
 
-    ``docs.python.org/3/...``, ``example.com:8080/src/file.py``,
-    ``user@example.com/src/file.py`` and ``127.0.0.1:8000/src/file.py``
-    are URLs, not in-repository paths. Only the head before the first
-    ``/`` is judged; a backslash before any slash makes the token a
-    Windows path, never a URL. A colon-glued prefix
-    (``see:example.com:8080/...``) hides the real authority behind the
-    first colon, so the suffix after that colon is retried as a head in
-    its own right — it must qualify on its own (IPv4, well-known TLD, or
-    its own userinfo/port), which keeps ``C:/...`` suffixes empty and
-    ``src/file.ts:42`` heads (``src``) untouched.
+    Only the head before the first ``/`` is judged; a backslash before
+    any slash makes it a Windows path. A colon-glued prefix hides the
+    real authority behind the first colon, so the suffix after it is
+    retried as a head — it must qualify on its own, which keeps
+    ``C:/...`` suffixes empty and ``src/file.ts:42`` heads untouched.
     """
     slash = token.find("/")
     if slash <= 0:
@@ -223,11 +226,8 @@ def _is_schemeless_url(token: str) -> bool:
 def _blank_schemeless_urls(text: str) -> str:
     """Blank schemeless URL spans so their tails never tokenize as paths.
 
-    Extended tokens also span ``:`` so ``example.com:8080/...`` is judged
-    whole; without this pass the port would split off as a bogus
-    ``8080/...`` path. One maximal-run pass plus per-head validation
-    keeps the scan linear.
-    """
+    Extended tokens span ``:`` so ``example.com:8080/...`` is judged
+    whole instead of leaking a bogus ``8080/...`` tail path."""
     if "/" not in text:
         return text
     spans = [
@@ -280,7 +280,9 @@ def _detail_paths(detail: str) -> list[str]:
         start, end = token_match.span()
         if _is_schemeless_url(token_match.group()):
             continue
-        for cand_start, match_end in _token_match_ends(cleaned, start, end):
+        for cand_start, match_end in _token_match_ends(
+            cleaned, start, end, resumed=start < claimed_until
+        ):
             suffix_end = _line_suffix_end(cleaned, match_end)
             emit_start = cand_start
             if emit_start < claimed_until:
