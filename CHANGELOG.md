@@ -250,6 +250,31 @@ subjective quality, then works through a persistent, prioritized fix queue.
   applies to the lifecycle scan count, resurfacing is evaluated at scan
   reconciliation, and only boundary scans advance that count. Autofix
   reports unmatched symbols after the save instead of before it.
+- **Consolidated-sibling rotations drain inside the state lock.** Rotation
+  queuing happens in the merge itself and the holding door drains while
+  still holding the lock, so a lock-respecting writer cannot interpose
+  between merge and rotation at all; the digest recheck now covers only
+  lock-ignoring writers. A mutator that raises after queuing drops its
+  rotations instead of stranding them.
+- **`--review-after` on durable kinds is refused.** `--permanent` and
+  `--false-positive` never resurface, so carrying a re-surface bound was
+  accepted, stored, and announced while meaning nothing — the combination
+  now exits 2 as bad input.
+- **A failed tsc invocation records reduced coverage.** When
+  `npx --no-install tsc` cannot run the compiler, the scan no longer
+  silently reports zero unused findings — the failure raises into the
+  same reduced-coverage record the missing-tool path produces, as
+  documented.
+- **Detail-path extraction handles authorities and glued paths.**
+  Schemeless URLs with ports, userinfo, IPv4 hosts, or colon-glued
+  authorities no longer surface as bogus in-repo paths; dotted directories
+  like `My-App.app/...` extract again; `src/file.ts+src/other.ts` emits
+  both paths; the scan stays linear.
+- **The spawn-environment guard closes conditional and mutation holes.**
+  Short-circuit/ternary conditional overwrites, `**` unpack sources,
+  loop-carried post-spawn writes, unprovable-key env removal
+  (`pop`/`popitem`/non-literal `del`), and annotated-assignment module
+  aliases no longer bypass the child-env requirement.
 
 ### Changed
 
