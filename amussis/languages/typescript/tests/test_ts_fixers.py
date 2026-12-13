@@ -432,6 +432,24 @@ class TestFixUnusedVars:
         assert "a" in content
         assert "b" in content
 
+    def test_refuses_inline_removal_when_default_has_commas(self, tmp_path):
+        """A default value containing commas is refused, not mangled.
+
+        The inline member split is comma-naive: a call default like
+        ``fallback(x, y)`` would shatter into members and the line
+        would be rewritten as invalid syntax.
+        """
+        ts_file = tmp_path / "default.ts"
+        ts_file.write_text(
+            "const { a, unused = fallback(x, y), b } = obj;\n"
+        )
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert content.splitlines()[0] == (
+            "const { a, unused = fallback(x, y), b } = obj;"
+        )
+
     def test_skip_rest_element(self, tmp_path):
         """Destructuring with ...rest is skipped (removing a member changes rest)."""
         ts_file = tmp_path / "comp.ts"
@@ -495,6 +513,61 @@ class TestFixDebugLogs:
         content = ts_file.read_text()
         assert "console.log" not in content
         assert "return 1;" in content
+
+    def test_refuses_log_whose_arguments_carry_side_effects(self, tmp_path):
+        """A nested call in the removed statement is refused, not deleted.
+
+        Deleting the whole ``console.log(...)`` statement would delete
+        the ``track()`` call's side effect with it — data damage.
+        """
+        ts_file = tmp_path / "side_effect.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const total = compute();
+            console.log('[DEBUG]', track(total));
+            export function run() { return total; }
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', track(total));",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "track(total)" in content
+        assert "console.log" in content
+
+    def test_refuses_log_that_is_a_braceless_control_body(self, tmp_path):
+        """A log that is the body of a braceless ``if`` is refused.
+
+        Deleting it would re-bind the next statement under the header,
+        silently changing control flow.
+        """
+        ts_file = tmp_path / "braceless.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const ready = true;
+            if (ready)
+              console.log('[DEBUG]', total);
+            bar();
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', total);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "console.log" in content
+        assert content.splitlines().count("bar();") == 1
 
     def test_remove_multiline_log(self, tmp_path):
         """A multi-line console.log call is fully removed."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +24,9 @@ from amussis.languages.typescript.fixers.syntax_scan import (
 )
 
 
+_ASSIGN_IN_ARGS_RE = re.compile(r"(?<![=!<>])=(?![=>])")
+
+
 def fix_debug_logs(
     entries: list[dict], *, dry_run: bool = False, path: Path | None = None
 ) -> FixResult:
@@ -39,6 +43,35 @@ def fix_debug_logs(
                 continue
             if is_logger_wrapper_context(lines, start):
                 continue
+            # Guard: a log that is the whole body of a braceless
+            # control header must not be deleted — the next statement
+            # would silently fall under the header.
+            prev = next(
+                (
+                    lines[idx].rstrip()
+                    for idx in range(start - 1, -1, -1)
+                    if lines[idx].strip()
+                ),
+                None,
+            )
+            if prev is not None and (
+                (
+                    prev.endswith(")")
+                    and not prev.endswith((";", "{", "}"))
+                )
+                or re.fullmatch(r"(?:else|do)\s*", prev)
+            ):
+                print(
+                    colorize(
+                        (
+                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
+                            "— it is the body of a braceless control header"
+                        ),
+                        "yellow",
+                    ),
+                    file=sys.stderr,
+                )
+                continue
             end = find_balanced_end(lines, start, track="parens")
             if end is None:
                 print(
@@ -46,6 +79,21 @@ def fix_debug_logs(
                         (
                             f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
                             "— could not find statement end"
+                        ),
+                        "yellow",
+                    ),
+                    file=sys.stderr,
+                )
+                continue
+            # Guard: nested calls or assignments inside the removed
+            # statement carry side effects that must not be deleted.
+            region = "".join(lines[start : end + 1])
+            if region.count("(") > 1 or _ASSIGN_IN_ARGS_RE.search(region):
+                print(
+                    colorize(
+                        (
+                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
+                            "— arguments carry side effects"
                         ),
                         "yellow",
                     ),
