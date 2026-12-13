@@ -126,7 +126,7 @@ def test_every_plan_action_honours_or_refuses_the_output_flag(
         output=str(target),
     )
 
-    writes_a_document = action in {"queue", "show"} or (
+    writes_a_document = action in {"queue", "show", "schema"} or (
         action == "cluster" and cluster_action == "export"
     )
 

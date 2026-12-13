@@ -108,7 +108,10 @@ scan:   LangRun phases (extractors → detectors → normalize) → generate_iss
         → reconcile_plan_post_scan → plan.json
 review: intelligence/review prepare packets → external reviewing agent (no LLM
         call inside the package) → import issues → same merge_scan door
-triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json
+triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json;
+        `plan apply` (contract: `plan schema`) materializes a bulk cluster/defer/queue payload through the
+        same operations in one state+plan transaction (validation-first;
+        exit 2 malformed / 3 gate-refused; completes nothing)
 next:   plan.json + state.json → build_execution_queue → build_work_queue
         → highest-priority item + coaching
 ```
@@ -318,7 +321,7 @@ Depth routing — read these before non-trivial work in their area:
 | `dev/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
 | `dev/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
 | `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
-| `amussis/app/commands/registry.py` | the 20-command handler map; new commands register here |
+| `amussis/app/commands/registry.py` | the 21-command handler map; new commands register here |
 | `amussis/app/skill_docs.py` | the `SKILL_VERSION` stamp constant — see docs discipline below |
 | `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
 | `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |

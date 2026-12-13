@@ -10,6 +10,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis plan apply PAYLOAD_FILE` bulk-organizes the plan from one JSON
+  payload (`cluster` / `defer` / `queue` actions, `schema_version` 1):
+  the payload is validated whole before anything is written, then
+  materialized in a single state+plan transaction (state and plan save
+  together or neither does). `amussis plan apply payload.json --dry-run`
+  previews the result without persisting, and
+  `amussis plan schema [--output FILE]` prints the payload contract so
+  producers build from the emitted shape. A malformed payload exits `2`
+  naming every violation; a well-formed payload refused by a gate
+  (synthetic id, protected review item) exits `3`. Applying completes
+  nothing — resolution authority stays with `plan resolve` /
+  `plan skip --permanent` / `plan reopen`.
 - `amussis skill install` copies the bundled skill document into the
   detected harness skills directory (`.agents/skills`, `.claude/skills`,
   `.omp/skills`, or `.codex/skills`, in that order; `--path DIR` overrides),
