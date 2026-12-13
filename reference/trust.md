@@ -208,9 +208,16 @@ after any caller-supplied overrides and matches the name under any casing.
 A test-suite AST guard enforces this over the production modules: each
 such spawn's `env` must provably come from `build_child_env`, judged on
 the final effective value when a `**kwargs` dict's `env` is overwritten
-in the same frame — a conditional (branch/loop) overwrite or an
-env-removing mutation (`del`, `pop`, `|=`, `clear`) cannot hide behind
-an earlier scrubbed write, and cannot rescue an unscrubbed one. That
+in the same frame — a conditional (branch, loop, short-circuit, or
+ternary) overwrite, a loop-carried overwrite placed after the spawn
+inside the same loop (it runs before the next iteration), an unpack
+placed after a literal `env` entry, an overwrite arriving through any
+positional, `env=`, or `**` source of an `update` (or of the spawn call
+itself; a positional env argument is never credited), or an
+env-removing mutation (`del`, `pop` with any key the
+guard cannot prove harmless, `popitem`, `|=`, `clear`, or a mutation
+of the env dict itself) cannot hide behind an earlier scrubbed write,
+and cannot rescue an unscrubbed one. That
 guard is narrower than "every child", stated
 plainly: it does not cover other process-creation APIs such as
 `os.system` or `os.spawn*` — amussis production code uses none today, and
