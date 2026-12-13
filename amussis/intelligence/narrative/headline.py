@@ -112,7 +112,9 @@ def _compute_headline_inner(
             drop = round(prev - curr, 1)
             return (
                 f"Score shifted {drop} pts — this is normal after structural changes. "
-                f"Rescan after your next fix to see the real trend."
+                f"Finish the queue first — don't rescan mid-queue; use "
+                f"`amussis scan --measure-only` for mid-queue proof and run a "
+                f"full `amussis scan` after the queue drains to see the real trend."
             )
 
     if phase == "stagnation":

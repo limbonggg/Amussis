@@ -70,6 +70,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   of mislabelling the open-issue count as a file count, so a two-file
   project with open review work no longer reads as ``N files need review``.
 
+- Strategy hints and the score-shift regression headline now coach the
+  queue-first scan policy — finish the queue first, use
+  ``amussis scan --measure-only`` for mid-queue proof, and run a full
+  ``amussis scan`` after the queue drains — instead of instructing a plain
+  rescan after each fix or phase.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font
