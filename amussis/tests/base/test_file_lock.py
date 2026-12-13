@@ -206,3 +206,13 @@ def test_scan_refuses_a_symlinked_derived_state_lock(
     assert "state-python.json.lock" in output, output
     assert "symbolic link" in output, output
     assert "Traceback" not in output, output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits only")
+def test_a_new_lock_sidecar_is_created_owner_only(tmp_path: Path) -> None:
+    """A freshly created lock sidecar must not be world-readable/executable."""
+    lock_path = tmp_path / "state.json.lock"
+
+    with exclusive_file_lock(lock_path, timeout=1.0, label="state"):
+        assert (lock_path.stat().st_mode & 0o777) == 0o600
+    assert (lock_path.stat().st_mode & 0o777) == 0o600

@@ -48,6 +48,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Advisory lock sidecars (``state-*.json.lock``) are created with
+  owner-only 0600 permissions instead of inheriting the process umask
+  default (0755 on a typical umask); both the ``O_NOFOLLOW`` fast path and
+  the lstat-guarded fallback open with the mode.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font
