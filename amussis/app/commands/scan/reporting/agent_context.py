@@ -14,7 +14,6 @@ from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequenc
 from amussis.base.output.user_message import print_user_message
 from amussis.base import registry as registry_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
-from amussis.base.output.emit import emit_warning
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import (
@@ -37,7 +36,20 @@ from .text import build_workflow_guide
 logger = logging.getLogger(__name__)
 
 
+# AMUSSIS_AGENT values that explicitly suppress the agent instruction
+# block (case-insensitive). Anything else — including unset or an empty
+# value — leaves the block enabled.
+_SUPPRESSING_AGENT_VALUES = frozenset({"0", "false", "no", "off"})
+
+
 def is_agent_environment() -> bool:
+    """True when a recognised agent harness wraps this process.
+
+    Retained for the score-guide gap logic in ``summary.py``, which shows
+    the score legend in agent environments. The instruction block itself
+    no longer consults this: it prints by default and is suppressed only
+    by a false-y ``AMUSSIS_AGENT`` (see ``_agent_instructions_suppressed``).
+    """
     return bool(
         os.environ.get("AGENT")
         or os.environ.get("CLAUDECODE")
@@ -47,6 +59,11 @@ def is_agent_environment() -> bool:
         or os.environ.get("CODEX_SANDBOX")
         or os.environ.get("CURSOR_TRACE_ID")
     )
+
+
+def _agent_instructions_suppressed() -> bool:
+    """True only when AMUSSIS_AGENT is set to a false-y token."""
+    return os.environ.get("AMUSSIS_AGENT", "").casefold() in _SUPPRESSING_AGENT_VALUES
 
 
 def _load_scores(state: StateModel) -> state_mod.ScoreSnapshot:
@@ -282,22 +299,11 @@ def print_llm_summary(
 
     The LLM reads terminal output after running scans. This gives it
     clear instructions on how to present the results to the end user.
-    Only shown when running inside an agent (CLAUDE_CODE or AMUSSIS_AGENT env).
+    Prints by default; suppressed only when AMUSSIS_AGENT is set to a
+    false-y token (0, false, no, off — case-insensitive), in which case
+    nothing extra prints.
     """
-    if not is_agent_environment():
-        emit_warning(
-            "set AMUSSIS_AGENT=1 and rescan to print the full agent "
-            "workflow instructions."
-        )
-        # F7: harnesses that capture stdout only never see the stderr
-        # pointer above. Print a minimal unconditional pointer on stdout
-        # so the next step is discoverable either way; the full manual
-        # still prints only inside a recognized agent environment.
-        print(
-            "Agent workflow: run `amussis next` for your next task. "
-            "Set AMUSSIS_AGENT=1 and rescan to print the full agent "
-            "workflow instructions."
-        )
+    if _agent_instructions_suppressed():
         return
 
 

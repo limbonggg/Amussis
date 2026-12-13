@@ -104,6 +104,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Scan output now always prints the full agent workflow instructions
+  (`INSTRUCTIONS FOR AGENTS`) after a scan, in every environment. Previously
+  the block printed only inside a recognised agent harness; elsewhere the
+  scan printed a one-line reminder to set `AMUSSIS_AGENT=1` and rescan.
+  That reminder is gone. To suppress the block, set `AMUSSIS_AGENT` to a
+  false-y token (`0`, `false`, `no`, or `off`, case-insensitive); when
+  suppressed, the scan prints nothing extra.
 - Review evidence is now dimension-curated instead of family-identical.
   Dimensions sharing a collector family previously received the exact same
   ordered `evidence_files` list (on the measured pytest fixture, six

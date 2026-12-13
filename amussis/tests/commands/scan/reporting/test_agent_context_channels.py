@@ -132,10 +132,10 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
     _assert_neutralised(captured.out)
 
 
-def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch, capsys):
-    """Outside a recognised agent harness the full manual gates off, but a
-    minimal stdout pointer still prints (F7: stdout-only harnesses never
-    see stderr), alongside the stderr reminder."""
+def test_print_llm_summary_prints_instructions_without_any_env_var(monkeypatch, capsys):
+    """Default-on: with no agent-harness env var set at all, the full
+    instruction block prints and the obsolete rescan reminder never
+    appears on either channel."""
     for var in (
         "AGENT",
         "CLAUDECODE",
@@ -149,13 +149,27 @@ def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch
     state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
-    assert "AMUSSIS_AGENT=1" in captured.err
-    assert "AMUSSIS_AGENT=1" in captured.out
-    assert "amussis next" in captured.out
+    assert "INSTRUCTIONS FOR AGENTS" in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
+    assert "AMUSSIS_AGENT=1" not in captured.err
+
+
+def test_print_llm_summary_suppressed_by_falsey_amussis_agent(monkeypatch, capsys):
+    """Explicit suppression: AMUSSIS_AGENT set to a false-y token prints
+    nothing from the instruction block and no reminder on either channel."""
+    state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
+    for token in ("0", "false", "no", "off", "FALSE", "No", "OFF"):
+        monkeypatch.setenv("AMUSSIS_AGENT", token)
+        agent_context.print_llm_summary(state, badge_path=None, narrative=None)
+        captured = capsys.readouterr()
+        assert "INSTRUCTIONS FOR AGENTS" not in captured.out
+        assert "set AMUSSIS_AGENT=1 and rescan" not in captured.out
+        assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
 
 
 def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, capsys):
-    """Inside an agent harness the full block prints instead of the pointer."""
+    """Inside an agent harness the full block prints, as it always has."""
     monkeypatch.setenv("AMUSSIS_AGENT", "1")
     state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)

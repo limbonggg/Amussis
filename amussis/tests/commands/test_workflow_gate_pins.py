@@ -314,8 +314,9 @@ def test_3b_narrative_contexts_carry_config(monkeypatch):
 
 # ---------------------------------------------------------------- F7
 
-def test_non_agent_stdout_carries_minimal_pointer(monkeypatch, capsys):
-    """F7: non-agent scan must print a stdout pointer (pre-fix: stderr only)."""
+def test_scan_instructions_print_without_any_env_var(monkeypatch, capsys):
+    """Default-on: no agent-harness env var set still prints the full
+    instruction block, and the obsolete rescan reminder never appears."""
     for var in (
         "AGENT", "CLAUDECODE", "AMUSSIS_AGENT", "GEMINI_CLI",
         "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_SANDBOX", "CURSOR_TRACE_ID",
@@ -327,8 +328,23 @@ def test_non_agent_stdout_carries_minimal_pointer(monkeypatch, capsys):
     }}}
     agent_context_mod.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
-    assert "AMUSSIS_AGENT=1" in captured.out  # stdout pointer (was stderr-only)
-    assert "amussis next" in captured.out
+    assert "INSTRUCTIONS FOR AGENTS" in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
+
+
+def test_scan_instructions_suppressed_by_falsey_amussis_agent(monkeypatch, capsys):
+    """AMUSSIS_AGENT=0 suppresses the instruction block entirely."""
+    monkeypatch.setenv("AMUSSIS_AGENT", "0")
+    state = {"dimension_scores": {"naming_quality": {
+        "score": 50.0, "strict": 40.0, "checks": 5, "failing": 3,
+        "tier": 2, "detectors": {"dupes": {}},
+    }}}
+    agent_context_mod.print_llm_summary(state, badge_path=None, narrative=None)
+    captured = capsys.readouterr()
+    assert "INSTRUCTIONS FOR AGENTS" not in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
 
 
 def test_header_matches_skill_name(monkeypatch, capsys):

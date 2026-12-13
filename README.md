@@ -107,10 +107,10 @@ pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 From the project you want to scan:
 
 ```bash
-AMUSSIS_AGENT=1 amussis scan --path .
+amussis scan --path .
 ```
 
-`scan` prints the score, the dimension table, and the instructions your agent should follow. The instructions only print inside a recognised agent harness; `AMUSSIS_AGENT=1` guarantees them everywhere — without it the scan prints a one-line reminder instead. Then:
+`scan` prints the score, the dimension table, and the instructions your agent should follow. The full instructions print by default after every scan; suppress them with `AMUSSIS_AGENT=0` (or any of `false`, `no`, `off`). Then:
 
 ```bash
 amussis status   # dashboard: scores, dimensions, queue
@@ -165,7 +165,7 @@ pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 printf '\n.amussis/\n' >> .gitignore
 git checkout -b amussis/code-health   # health work never lands directly on main
 export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo; set BEFORE the first scan/review
-AMUSSIS_AGENT=1 amussis scan --path .
+amussis scan --path .
 
 Goal: the highest honest strict score (`amussis status` shows it; the default
 target is 85). Follow the scan's instructions for agents — they are the
