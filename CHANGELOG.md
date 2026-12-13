@@ -792,7 +792,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   masked) text cache with stat-fingerprint revalidation; the dependency
   graph strips/masks once per file and hoists per-file context + alias
   index out of per-spec resolution.
-- Queue completion authority (Q1–Q18): scan/import reconciliation can no
+- Queue completion authority: scan/import reconciliation can no
   longer silently complete or resurrect queue-tracked work. Log-replay
   normalization now suppresses superseded/skipped ids, autofix resolves
   through the living-plan path, manual cluster add and reorder refuse
