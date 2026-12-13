@@ -260,6 +260,23 @@ def test_steps_with_bad_paths_schemeless_authority_evidence_falls_through(tmp_pa
     ])
     _assert_single_bad_path(steps_with_bad_paths(mixed_plan, tmp_path), "src/missing.ts")
 
+
+def test_steps_with_bad_paths_underscore_hosts_keep_authority_evidence(tmp_path: Path) -> None:
+    """An underscore label invalidates DNS shape but not earned authority evidence.
+
+    Intranet hostnames carry underscores in practice; without the fall-through
+    the port tail leaked back in as a bogus in-repo path.
+    """
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See user@foo_bar.com:8080/src/file.py for it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    path_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update foo_bar/baz.ts in the tree"},
+    ])
+    _assert_single_bad_path(steps_with_bad_paths(path_plan, tmp_path), "foo_bar/baz.ts")
+
     scoped_plan = _plan_with_steps([
         {"title": "fix", "detail": "Update @scope/pkg/missing.ts to fix it"},
     ])

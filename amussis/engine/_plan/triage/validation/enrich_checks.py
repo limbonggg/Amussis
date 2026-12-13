@@ -12,11 +12,10 @@ from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
 
 # Path extraction is one left-to-right scan, not a backtracking pattern:
-# _TOKEN_RE matches maximal runs of path characters in a single pass, then
-# each token is validated segment by segment exactly once, so a detail
-# string of length n costs O(n) even for hostile slash-heavy text.
-# Schemeless URLs get one bounded pre-pass over extended tokens (which
-# also span ":") so an authority's port or userinfo is judged whole.
+# maximal path-character runs in a single pass, each token validated
+# segment by segment exactly once — O(n) even for hostile slash-heavy
+# text. Schemeless URLs get one bounded pre-pass over extended tokens
+# (which also span ":") so an authority's port or userinfo is judged whole.
 _TOKEN_RE = re.compile(r"[\w@+.\-/\\]+")
 _EXTENDED_TOKEN_RE = re.compile(r"[\w@+.\-/:\\]+")
 # Only well-known TLDs make a dotted first segment a host name; an unknown
@@ -192,7 +191,10 @@ def _head_is_url_authority(head: str) -> bool:
         if not label or any(
             not (char.isascii() and (char.isalnum() or char == "-")) for char in label
         ):
-            return False
+            # Invalid label or not, earned authority evidence (userinfo,
+            # numeric port) still classifies the span — otherwise the port
+            # tail leaks back in as a bogus in-repo path.
+            return has_authority
     if _is_ipv4_host(labels):
         return True
     if len(labels) >= 2 and labels[-1].lower() in _COMMON_TLDS:
