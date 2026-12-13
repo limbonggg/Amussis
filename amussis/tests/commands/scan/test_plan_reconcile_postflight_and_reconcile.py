@@ -1225,6 +1225,146 @@ class TestBoundaryDeferral:
         assert meta["measure_only_scans_since_baseline"] == 1
         assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
 
+    def test_drain_flip_corrected_stamps_reach_disk(self, tmp_path, monkeypatch):
+        """Unstubbed merge path: corrected stamps persist in state.json."""
+        from amussis.engine._state.persistence import load_state, save_state as _save_state
+
+        monkeypatch.chdir(tmp_path)
+        plan = _plan_with_work()
+        self._write_plan(tmp_path, plan)
+        state = self._state_with_scores()
+        state["scan_metadata"] = {"source": "scan"}
+        _save_state(state, tmp_path / "state.json")
+        runtime = _boundary_runtime(tmp_path, state)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        disk = load_state(tmp_path / "state.json")
+        meta = disk["scan_metadata"]
+        assert "deferred_scans_since_boundary" not in meta
+        assert "last_deferred_scan" not in meta
+        assert disk["last_scan"] != "2026-01-01T00:00:00Z"
+        assert disk["last_scan"] == disk["scan_history"][-1]["timestamp"]
+        assert lifecycle_scan_count(disk) == disk["scan_count"]
+        assert self._read_plan(tmp_path)["plan_start_scores"] == {}
+
+    def test_resurface_flip_corrected_stamps_reach_disk(
+        self, tmp_path, monkeypatch
+    ):
+        """Unstubbed merge path: restored fold persists in state.json."""
+        from amussis.engine._state.persistence import load_state, save_state as _save_state
+        from amussis.engine.contracts.issues import make_issue
+
+        monkeypatch.chdir(tmp_path)
+        issue = make_issue(
+            "test_coverage",
+            "src/issue1.py",
+            "untested_module",
+            tier=3,
+            confidence="high",
+            summary="Synthetic owner",
+            detail={"kind": "untested_module", "loc": 40, "loc_weight": 1.0},
+        )
+        plan = empty_plan()
+        plan["queue_order"] = []
+        plan["plan_start_scores"] = {
+            "strict": 70.0,
+            "overall": 75.0,
+            "objective": 72.0,
+            "verified": 68.0,
+        }
+        plan["skipped"] = {
+            issue["id"]: {
+                "issue_id": issue["id"],
+                "kind": "temporary",
+                "reason": None,
+                "note": None,
+                "attestation": None,
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 2,
+                "skipped_at_scan": 0,
+            }
+        }
+        self._write_plan(tmp_path, plan)
+        state = _make_state(scan_count=1)
+        state["work_items"] = {issue["id"]: issue}
+        state["last_scan"] = "2026-01-01T00:00:00Z"
+        prev_meta = {
+            "source": "scan",
+            "deferred_scans_since_boundary": 1,
+            "last_measurement_scan": "2025-12-01T00:00:00Z",
+            "measure_only_scans_since_baseline": 1,
+        }
+        state["scan_metadata"] = dict(prev_meta)
+        _save_state(state, tmp_path / "state.json")
+        runtime = _boundary_runtime(tmp_path, state)
+        runtime.state_baseline = {"scan_metadata": dict(prev_meta)}
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        disk = load_state(tmp_path / "state.json")
+        meta = disk["scan_metadata"]
+        assert disk["last_scan"] == "2026-01-01T00:00:00Z"
+        assert meta["deferred_scans_since_boundary"] == 2
+        assert meta["last_deferred_scan"] == disk["scan_history"][-1]["timestamp"]
+        assert meta["measure_only_scans_since_baseline"] == 1
+        assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
+        assert issue["id"] in self._read_plan(tmp_path)["queue_order"]
+
+    def test_drain_flip_resurface_lags_one_scan_by_fold_design(
+        self, tmp_path, monkeypatch
+    ):
+        """Resurfacing reads the peek fold inside structural reconcile.
+
+        On a drain flip the corrected fold would meet the threshold, but
+        resurfacing already ran with the peek-stamped fold: the skip
+        resurfaces on the next boundary scan instead.
+        """
+        plan = _plan_with_work()
+        plan["skipped"] = {
+            "issue-2": {
+                "issue_id": "issue-2",
+                "kind": "temporary",
+                "reason": None,
+                "note": None,
+                "attestation": None,
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 2,
+                "skipped_at_scan": 0,
+            }
+        }
+        self._write_plan(tmp_path, plan)
+        state = self._state_with_scores(scan_count=2)
+        state["scan_metadata"] = {
+            "source": "scan",
+            "deferred_scans_since_boundary": 1,
+        }
+        # Alive in state so only the resurface threshold decides its fate.
+        state["work_items"] = {"issue-2": _make_issue(status="open")}
+        runtime = _boundary_runtime(tmp_path, state)
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        saved = self._read_plan(tmp_path)
+        # Boundary fired (drain): baseline cleared, fold corrected...
+        assert saved["plan_start_scores"] == {}
+        assert "deferred_scans_since_boundary" not in runtime.state["scan_metadata"]
+        # ...but the threshold-exact skip did not resurface this scan.
+        assert "issue-2" in saved.get("skipped", {})
+
     def test_deferred_scans_do_not_reattribute_cycle_activity(
         self, tmp_path, monkeypatch
     ):

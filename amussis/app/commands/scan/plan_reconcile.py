@@ -146,12 +146,16 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
 
     The peek only predicts merge-time options. When structural
     reconciliation flips the verdict, the stamps the merge wrote must
-    match truth before any tick reads the folded count: a truth-boundary
-    scan clears both counter families and advances ``last_scan``; a
-    truth-deferred scan restores the pre-scan fold (from the runtime's
-    ``state_baseline`` snapshot) and freezes ``last_scan``. History rows
-    need no correction: merges append them either way. Expiry stays
-    peek-bound (it runs pre-merge; the next boundary scan picks it up).
+    match truth before the seed/postflight ticks in ``sync_cycle_meta``
+    read the folded count: a truth-boundary scan clears both counter
+    families and advances ``last_scan``; a truth-deferred scan restores
+    the pre-scan fold (from the runtime's ``state_baseline`` snapshot)
+    and freezes ``last_scan``. Readers inside structural reconciliation
+    (skip resurfacing) already consumed the peek-stamped fold before
+    this correction runs, so a drain-flip resurface can lag one scan by
+    fold design. History rows need no correction: merges append them
+    either way. Expiry stays peek-bound (it runs pre-merge; the next
+    boundary scan picks it up).
     """
     peeked = getattr(runtime, "deferred_scan", None)
     if peeked is None or bool(peeked) != bool(boundary_crossed):
