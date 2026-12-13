@@ -295,7 +295,7 @@ def test_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
 
 # ---------------------------------------------------------------- Narrative context config
 
-def test_3b_narrative_contexts_carry_config(monkeypatch):
+def test_narrative_contexts_carry_config(monkeypatch):
     """Both NarrativeContext sites pass config (85-vs-95 divergence).
 
     Source-level pin: build_stage_prompt-style runtime construction is

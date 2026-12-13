@@ -234,7 +234,7 @@ def test_zero_open_cluster_excluded_without_state_or_scope():
 def test_stale_active_fixed_member_cluster_scoping_boundary():
     """Residual pin: fixed-member + still-active shape, both scoping modes.
 
-    The D-enrich shape that shipped: every member resolved (``fixed``) but
+    The enrich-stage shape that shipped: every member resolved (``fixed``) but
     ``execution_status`` never transitioned off ``active``.  Two scoping
     modes, pinned separately because they differ by design:
 
