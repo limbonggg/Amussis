@@ -623,21 +623,35 @@ class TestJscpdAdapter:
 
     def test_probe_version_caches_per_path(self, tmp_path, monkeypatch):
         script = tmp_path / "jscpd"
-        script.write_text("#!/bin/sh\necho 3.5.0\n", encoding="utf-8")
-        script.chmod(0o755)
+        script.write_text("fake", encoding="utf-8")
         jscpd_version._jscpd_version_cache.pop(str(script), None)
+        calls = {"n": 0}
+
+        def _fake_run(cmd, **kwargs):
+            calls["n"] += 1
+            assert cmd[1] == "--version"
+            return subprocess.CompletedProcess(cmd, 0, stdout="3.5.0\n", stderr="")
+
+        monkeypatch.setattr(jscpd_version.subprocess, "run", _fake_run)
         try:
             assert _probe_jscpd_version(str(script)) == "3.5.0"
             assert _probe_jscpd_version(str(script)) == "3.5.0"
             assert jscpd_version._jscpd_version_cache[str(script)] == "3.5.0"
+            assert calls["n"] == 1
         finally:
             jscpd_version._jscpd_version_cache.pop(str(script), None)
 
     def test_version_mismatch_warns(self, tmp_path, monkeypatch, caplog):
         script = tmp_path / "jscpd"
-        script.write_text("#!/bin/sh\necho 3.5.0\n", encoding="utf-8")
-        script.chmod(0o755)
+        script.write_text("fake", encoding="utf-8")
         jscpd_version._jscpd_version_cache.pop(str(script), None)
+        monkeypatch.setattr(
+            jscpd_version.subprocess,
+            "run",
+            lambda cmd, **kwargs: subprocess.CompletedProcess(
+                cmd, 0, stdout="3.5.0\n", stderr=""
+            ),
+        )
         monkeypatch.setattr(
             jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
         )
@@ -651,9 +665,15 @@ class TestJscpdAdapter:
 
     def test_version_match_does_not_warn(self, tmp_path, monkeypatch, caplog):
         script = tmp_path / "jscpd"
-        script.write_text("#!/bin/sh\necho 5.4.9\n", encoding="utf-8")
-        script.chmod(0o755)
+        script.write_text("fake", encoding="utf-8")
         jscpd_version._jscpd_version_cache.pop(str(script), None)
+        monkeypatch.setattr(
+            jscpd_version.subprocess,
+            "run",
+            lambda cmd, **kwargs: subprocess.CompletedProcess(
+                cmd, 0, stdout="5.4.9\n", stderr=""
+            ),
+        )
         monkeypatch.setattr(
             jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
         )
@@ -666,9 +686,13 @@ class TestJscpdAdapter:
 
     def test_version_probe_failure_degrades_silently(self, tmp_path, monkeypatch, caplog):
         script = tmp_path / "jscpd"
-        script.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
-        script.chmod(0o755)
+        script.write_text("fake", encoding="utf-8")
         jscpd_version._jscpd_version_cache.pop(str(script), None)
+
+        def _boom(cmd, **kwargs):
+            raise OSError("cannot execute")
+
+        monkeypatch.setattr(jscpd_version.subprocess, "run", _boom)
         monkeypatch.setattr(
             jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
         )
