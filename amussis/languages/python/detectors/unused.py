@@ -10,7 +10,7 @@ from pathlib import Path
 from amussis.base.discovery.source import collect_exclude_dirs as _collect_exclude_dirs
 from amussis.base.discovery.source import find_py_files
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import build_child_env, resolve_tool_path
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
@@ -228,6 +228,7 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
             text=True,
             cwd=get_project_root(),
             timeout=60,
+            env=build_child_env(),
         )  # nosec B603
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None

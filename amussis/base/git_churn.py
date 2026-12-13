@@ -6,7 +6,11 @@ import logging
 import subprocess  # nosec B404
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +29,7 @@ def _run_git_at(
             capture_output=True,
             text=True,
             timeout=timeout_s,
+            env=build_child_env(),
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
         logger.debug("git churn unavailable: %s", exc)

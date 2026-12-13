@@ -60,7 +60,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.source import collect_gitignore_exclude_paths
-from amussis.base.exec_resolution import prepare_spawn_command
+from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +175,7 @@ def run_check(
             text=True,
             cwd=cwd,
             timeout=timeout,
+            env=build_child_env(),
         )
     except FileNotFoundError:
         report = RuffReport("missing_tool", detail=str(cmd[0]))

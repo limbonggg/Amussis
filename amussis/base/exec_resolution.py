@@ -35,11 +35,42 @@ import os
 import subprocess
 
 __all__ = [
+    "CHILD_ENV_SCRUB_KEYS",
+    "build_child_env",
     "prepare_spawn_command",
     "resolve_tool_path",
     "shim_argv",
     "shim_command_line",
 ]
+
+#: Env keys never handed to a spawned child tool. ``AMUSSIS_REVIEW_ANCHOR_KEY``
+#: is the operator-held HMAC anchor for review artifacts: a child tool runs
+#: with the scanned repository as its working directory, so a hostile
+#: repository's tool config could read the child env and exfiltrate the
+#: anchor, enabling forged review artifacts. Exact-name scrub, NOT prefix:
+#: the hermetic sandbox marker and the operator-config override MUST
+#: survive into children (only the anchor key above is removed).
+CHILD_ENV_SCRUB_KEYS: frozenset[str] = frozenset({"AMUSSIS_REVIEW_ANCHOR_KEY"})
+
+
+def build_child_env(
+    overrides: dict[str, str] | None = None,
+    *,
+    base: dict[str, str] | os._Environ[str] | None = None,
+) -> dict[str, str]:
+    """Child process env: *base* (or ``os.environ``) minus scrub keys, plus *overrides*.
+
+    Every production spawn builds its child env here so the review anchor
+    key never reaches an external tool. The scrub is exact-name (see
+    :data:`CHILD_ENV_SCRUB_KEYS`): *overrides* are applied on top, so an
+    explicit override may deliberately re-add a scrubbed key.
+    """
+    source: dict[str, str] = dict(os.environ if base is None else base)
+    for key in CHILD_ENV_SCRUB_KEYS:
+        source.pop(key, None)
+    if overrides:
+        source.update(overrides)
+    return source
 
 
 def resolve_tool_path(

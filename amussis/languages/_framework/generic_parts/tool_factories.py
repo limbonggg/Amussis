@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import prepare_spawn_command
+from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
 from amussis.base.exception_sets import CommandError
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
@@ -241,6 +241,7 @@ def make_generic_fixer(
                 capture_output=True,
                 text=True,
                 timeout=120,
+                env=build_child_env(),
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})

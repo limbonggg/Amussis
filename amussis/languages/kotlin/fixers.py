@@ -8,7 +8,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_scan_file, safe_write_text
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.languages._framework.base.types import FixerConfig, FixResult
@@ -45,7 +49,13 @@ def _format_source(
         return None
     runner = run_subprocess or subprocess.run
     common = [ktlint_path, "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
-    options = {"cwd": str(root), "capture_output": True, "text": True, "timeout": 120}
+    options = {
+        "cwd": str(root),
+        "capture_output": True,
+        "text": True,
+        "timeout": 120,
+        "env": build_child_env(),
+    }
     formatted = runner(
         prepare_spawn_command([*common, "--format"]),
         input=source,

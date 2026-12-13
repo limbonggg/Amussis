@@ -22,7 +22,11 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.discovery.paths import get_project_root
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 
@@ -257,6 +261,7 @@ def _run_knip(
             stdin=subprocess.DEVNULL,
             cwd=str(run_root),
             timeout=timeout,
+            env=build_child_env(),
         )  # nosec B603
     except FileNotFoundError:
         logger.debug("knip: npx not found")

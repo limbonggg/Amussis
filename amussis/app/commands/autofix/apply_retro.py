@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.enums import Status
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
 
@@ -55,6 +59,7 @@ def _warn_uncommitted_changes(path: Path | None = None) -> None:
             capture_output=True,
             text=True,
             timeout=5,
+            env=build_child_env(),
         )  # nosec B603
         if result.stdout.strip():
             print(colorize("\n  ⚠ You have uncommitted changes. Consider running:", "yellow"))

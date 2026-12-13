@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.scan.preflight import scan_queue_preflight
+from amussis.base.exec_resolution import build_child_env
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError, ScanQueueBlockedError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
@@ -76,6 +77,7 @@ def run_followup_scan(
             scan_cmd,
             cwd=str(deps.project_root),
             timeout=deps.timeout_seconds,
+            env=build_child_env(),
         )
     except deps.timeout_error:
         print(

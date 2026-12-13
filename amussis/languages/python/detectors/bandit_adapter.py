@@ -37,11 +37,10 @@ from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.exec_resolution import build_child_env
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
-from amussis.languages._framework.generic_parts.tool_runner import (
-    python_module_launcher,
-)
+from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
 
 logger = logging.getLogger(__name__)
 
@@ -393,6 +392,7 @@ def _run_bandit(
                 text=True,
                 cwd=get_project_root(),
                 timeout=timeout,
+                env=build_child_env(),
             )  # nosec B603
         finally:
             with contextlib.suppress(OSError):

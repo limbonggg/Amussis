@@ -54,12 +54,8 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.paths import is_within
-from amussis.base.exec_resolution import prepare_spawn_command
-from amussis.base.output.terminal import (
-    safe_block,
-    safe_display,
-    strip_terminal_controls,
-)
+from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.output.terminal import safe_block, safe_display, strip_terminal_controls
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 
 logger = logging.getLogger(__name__)
@@ -856,11 +852,12 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
                 "error", safe_display(str(exc), limit=_DETAIL_LIMIT)
             )
 
-        env = {**os.environ, "COLUMNS": _IMPORT_LINTER_COLUMNS}
+        env = build_child_env({"COLUMNS": _IMPORT_LINTER_COLUMNS})
         existing_pythonpath = os.environ.get("PYTHONPATH", "")
         env["PYTHONPATH"] = str(stage_dir) + (
             os.pathsep + existing_pythonpath if existing_pythonpath else ""
         )
+        child_env = build_child_env(base=env)
         try:
             result = subprocess.run(
                 prepare_spawn_command(
@@ -870,7 +867,7 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
                 text=True,
                 cwd=stage_dir,
                 timeout=_IMPORT_LINTER_TIMEOUT_SECONDS,
-                env=env,
+                env=child_env,
             )  # nosec B603
         except FileNotFoundError as exc:
             logger.debug("import-linter: lint-imports could not be executed — %s", exc)

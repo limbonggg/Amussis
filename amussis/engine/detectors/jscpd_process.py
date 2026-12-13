@@ -13,7 +13,7 @@ import signal as signal  # noqa: F401  (patch seam: jscpd_adapter.signal)
 import subprocess  # nosec B404
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command
+from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
 
 def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
     """Best-effort termination for jscpd and descendants on timeout."""
@@ -29,6 +29,7 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                env=build_child_env(),
             )
             killer.communicate(timeout=10)
         except (OSError, subprocess.TimeoutExpired, TypeError, AttributeError):
@@ -83,11 +84,9 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
     for key in os.environ:
         if key.upper().replace("-", "_") == "NPM_CONFIG_PREFER_OFFLINE":
             return None
-    return {
-        **os.environ,
-        "NPM_CONFIG_PREFER_OFFLINE": "true",
-        "npm_config_prefer_offline": "true",
-    }
+    return build_child_env(
+        {"NPM_CONFIG_PREFER_OFFLINE": "true", "npm_config_prefer_offline": "true"}
+    )
 
 
 def _run_jscpd_command(
@@ -106,12 +105,17 @@ def _run_jscpd_command(
         else {"start_new_session": True}
     )
     spawn_cmd = prepare_spawn_command(cmd)
+    # ``env`` is a caller-built overlay (``_jscpd_env``: scrubbed env or
+    # None). Scrubbing is unconditional: a fresh build_child_env() with
+    # the overlay applied on top -- never inherited verbatim, even when
+    # the caller hands back os.environ-derived content.
+    child_env = build_child_env(env)
     proc = subprocess.Popen(  # nosec B603
         spawn_cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=env,
+        env=child_env,
         **popen_kwargs,
     )
     try:

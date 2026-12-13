@@ -225,7 +225,7 @@ def _find_repository_root(root: str) -> Path | None:
     """
     try:
         import subprocess
-        from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+        from amussis.base.exec_resolution import build_child_env, prepare_spawn_command, resolve_tool_path  # noqa: E501
     except ImportError:  # pragma: no cover - stdlib is always present
         return None
     git = resolve_tool_path("git", root)
@@ -234,7 +234,7 @@ def _find_repository_root(root: str) -> Path | None:
     try:
         proc = subprocess.run(
             prepare_spawn_command([git, "rev-parse", "--show-toplevel"]),
-            cwd=root, capture_output=True, text=True, timeout=5, check=False,
+            cwd=root, capture_output=True, text=True, timeout=5, check=False, env=build_child_env(),
         )
         top = proc.stdout.strip() if proc.returncode == 0 else ""
         return Path(top) if top else None

@@ -82,6 +82,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
   URLs are ignored, bare dotted symbols stay invisible, and repo-root
   containment is unchanged.
 
+- Child processes spawned by scanners and fixers (ruff, bandit, jscpd,
+  cargo, git, ktlint, …) no longer inherit ``AMUSSIS_REVIEW_ANCHOR_KEY``:
+  every production spawn builds its environment through
+  ``build_child_env``, which removes the review-trust anchor key
+  (exact-name scrub — the hermetic sandbox marker and the
+  operator-config override survive into children), enforced by a
+  zero-tolerance AST guard over all production subprocess call sites.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font

@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from amussis.base.exec_resolution import build_child_env
 from amussis.intelligence.review.blind_packet import build_blind_packet
 
 
@@ -60,6 +61,7 @@ def git_baseline(
             capture_output=True,
             text=True,
             check=False,
+            env=build_child_env(),
         )
     except OSError:
         return None, None
@@ -79,6 +81,7 @@ def git_baseline(
             capture_output=True,
             text=True,
             check=False,
+            env=build_child_env(),
         )
     except OSError:
         return None, None
