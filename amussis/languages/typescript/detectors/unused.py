@@ -234,8 +234,35 @@ def _project_diagnostics(config: Path) -> tuple[list[str], list[Path]]:
         or (config.parent / match[1]).resolve() == config
         for match in located
     )
+    # A compiler invocation that never ran the compiler — ``npx
+    # --no-install tsc`` reporting it could not determine the executable,
+    # a crashed shim, a nonzero exit with no output — produces no located
+    # TS diagnostics at all. Filtering those lines to zero findings would
+    # present an unread tree as a measured clean result, so fail through
+    # the same CommandError channel as the missing-compiler (OSError) and
+    # config-error branches above: the scan's phase isolation turns the
+    # raise into the reduced-coverage record. A run that did produce
+    # located diagnostics ran, whatever its exit code (tsc exits 1 when
+    # it reports errors), so it keeps the extraction path below. The npm
+    # marker arm is output-defined as well: an ``npx`` wrapper failure is
+    # recognisable from its own error lines even on a result carrying no
+    # usable returncode. A clean run (exit 0, no output, no diagnostics)
+    # trips neither arm and stays a clean zero.
+    returncode = getattr(result, "returncode", None)
+    npm_invocation_failed = not located and any(
+        line.startswith(("npm error", "npm ERR!"))
+        or "could not determine executable" in line
+        for line in lines
+    )
+    invocation_failed = npm_invocation_failed or (
+        isinstance(returncode, int)
+        and not isinstance(returncode, bool)
+        and returncode != 0
+        and not located
+    )
     if (
         config_error
+        or invocation_failed
         or any(line.startswith("error TS") for line in lines)
     ):
         raise CommandError(

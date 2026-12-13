@@ -205,6 +205,231 @@ def test_steps_with_bad_paths_plus_suffix_extension_keeps_full_spelling(tmp_path
     )
 
 
+def test_steps_with_bad_paths_schemeless_authority_urls_are_not_repo_paths(tmp_path: Path) -> None:
+    """Schemeless URLs carrying a port or userinfo are not in-repo paths."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See example.com:8080/src/file.py for the example"},
+        {"title": "fix", "detail": "See user@example.com/src/file.py for the example"},
+        {"title": "fix", "detail": "See user:secret@example.com/src/file.py for it"},
+        {"title": "fix", "detail": "See localhost:8000/src/file.py for the local app"},
+        {"title": "fix", "detail": "See see:example.com:8080/src/file.py for it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    mixed_plan = _plan_with_steps([
+        {
+            "title": "fix",
+            "detail": "See example.com:8080/src/file.py, then update src/missing.ts",
+        },
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(mixed_plan, tmp_path), "src/missing.ts"
+    )
+
+
+def test_steps_with_bad_paths_ipv4_schemeless_urls_are_not_repo_paths(tmp_path: Path) -> None:
+    """Schemeless URLs on an IPv4 host, with or without a port, are skipped."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See 127.0.0.1/src/file.py for the local copy"},
+        {"title": "fix", "detail": "See 127.0.0.1:8000/src/file.py for the local app"},
+        {"title": "fix", "detail": "See see:127.0.0.1:8000/src/file.py for it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_schemeless_authority_evidence_falls_through(tmp_path: Path) -> None:
+    """Empty userinfo or a non-numeric port add no evidence but disqualify nothing."""
+    details = [
+        "user@example.com:abc/src/file.py",
+        "@example.com:8080/src/file.py",
+        "@example.com:abc/src/file.py",
+        "user@foo.bar:abc/src/file.py",
+        "@foo.bar:8080/src/file.py",
+        "example.com:abc/src/file.py",
+        "127.0.0.1:abc/src/file.py",
+    ]
+    for detail in details:
+        plan = _plan_with_steps([{"title": "fix", "detail": f"See {detail} for it"}])
+        assert steps_with_bad_paths(plan, tmp_path) == [], detail
+
+    mixed_plan = _plan_with_steps([
+        {
+            "title": "fix",
+            "detail": "See user@example.com:abc/src/file.py, then update src/missing.ts",
+        },
+    ])
+    _assert_single_bad_path(steps_with_bad_paths(mixed_plan, tmp_path), "src/missing.ts")
+
+
+def test_steps_with_bad_paths_underscore_hosts_keep_authority_evidence(tmp_path: Path) -> None:
+    """An underscore label invalidates DNS shape but not earned authority evidence.
+
+    Intranet hostnames carry underscores in practice; without the fall-through
+    the port tail leaked back in as a bogus in-repo path.
+    """
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See user@foo_bar.com:8080/src/file.py for it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    path_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update foo_bar/baz.ts in the tree"},
+    ])
+    _assert_single_bad_path(steps_with_bad_paths(path_plan, tmp_path), "foo_bar/baz.ts")
+
+    scoped_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update @scope/pkg/missing.ts to fix it"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(scoped_plan, tmp_path), "@scope/pkg/missing.ts"
+    )
+
+
+def test_steps_with_bad_paths_trailing_root_dot_hosts_are_schemeless_urls(tmp_path: Path) -> None:
+    """One trailing root dot on the host does not hide URL authority evidence."""
+    details = [
+        "example.com./src/file.py",
+        "example.com.:8080/src/file.py",
+        "user@example.com./src/file.py",
+        "127.0.0.1./src/file.py",
+    ]
+    for detail in details:
+        plan = _plan_with_steps([{"title": "fix", "detail": f"See {detail} for it"}])
+        assert steps_with_bad_paths(plan, tmp_path) == [], detail
+
+    mixed_plan = _plan_with_steps([
+        {
+            "title": "fix",
+            "detail": "See example.com./src/file.py, then update src/missing.ts",
+        },
+    ])
+    _assert_single_bad_path(steps_with_bad_paths(mixed_plan, tmp_path), "src/missing.ts")
+
+    double_dot_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update example.com../src/file.py to fix it"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(double_dot_plan, tmp_path), "example.com../src/file.py"
+    )
+
+
+def test_steps_with_bad_paths_dotted_directory_is_extracted_despite_host_shape(tmp_path: Path) -> None:
+    """Dotted directories that are not well-known hosts keep whole-path validation."""
+    cases = [
+        ("foo.bar/src/file.py", "foo.bar/src/file.py"),
+        ("My-App.xcodeproj/src/main.swift", "My-App.xcodeproj/src/main.swift"),
+        ("My-App.app/src/file.ts", "My-App.app/src/file.ts"),
+        (r"my.project\src\file.ts", "my.project/src/file.ts"),
+    ]
+    for detail_path, reported_path in cases:
+        missing_plan = _plan_with_steps([
+            {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
+        ])
+        _assert_single_bad_path(
+            steps_with_bad_paths(missing_plan, tmp_path), reported_path
+        )
+
+        existing = tmp_path.joinpath(*reported_path.split("/"))
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_text("content")
+        plan = _plan_with_steps([
+            {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
+        ])
+        assert steps_with_bad_paths(plan, tmp_path) == []
+        existing.unlink()
+
+
+def test_steps_with_bad_paths_plus_separator_splits_glued_paths(tmp_path: Path) -> None:
+    """A plus ending an extension splits glued paths instead of joining them."""
+    existing = tmp_path / "src" / "foo.ts"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("export {}")
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/foo.ts+extra to fix the bug"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    missing_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/bar.ts+extra to fix the bug"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(missing_plan, tmp_path), "src/bar.ts"
+    )
+
+    glued_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/file.ts+src/other.ts to fix them"},
+    ])
+    result = steps_with_bad_paths(glued_plan, tmp_path)
+    assert result == [("test-cluster", 1, ["src/file.ts", "src/other.ts"])]
+
+    suffixed_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/file.ts:42+src/other.ts to fix them"},
+    ])
+    assert steps_with_bad_paths(suffixed_plan, tmp_path) == [
+        ("test-cluster", 1, ["src/file.ts:42", "src/other.ts"])
+    ]
+
+    for glued_path in ("src/file.ts", "src/other.ts"):
+        glued_existing = tmp_path.joinpath(*glued_path.split("/"))
+        glued_existing.parent.mkdir(parents=True, exist_ok=True)
+        glued_existing.write_text("export {}")
+    assert steps_with_bad_paths(glued_plan, tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("detail_path", "reported_paths"),
+    [
+        ("src/file.ts+other.ts", ["src/file.ts", "other.ts"]),
+        ("file.ts+src/other.ts", ["file.ts", "src/other.ts"]),
+        ("file.ts+other.ts", ["file.ts", "other.ts"]),
+        ("src/a.ts+b.ts+c/d.ts", ["src/a.ts", "b.ts", "c/d.ts"]),
+        ("src/a.ts+b/c.ts", ["src/a.ts", "b/c.ts"]),
+        ("x/y.ts+z/a.py+w.ts", ["x/y.ts", "z/a.py", "w.ts"]),
+        ("src/file.ts:42+other.ts", ["src/file.ts:42", "other.ts"]),
+        ("file.ts:42+src/other.ts", ["file.ts:42", "src/other.ts"]),
+    ],
+)
+def test_steps_with_bad_paths_plus_glued_paths_split_in_every_segment_position(
+    tmp_path: Path, detail_path: str, reported_paths: list[str]
+) -> None:
+    """A non-trailing plus ends each completed glued path, directory prefix or not."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": f"Update {detail_path} to fix them"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == [
+        ("test-cluster", 1, reported_paths)
+    ]
+
+    for reported_path in reported_paths:
+        existing = tmp_path.joinpath(*reported_path.split(":")[0].split("/"))
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_text("content")
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_plus_in_stem_and_lone_bare_names_do_not_split(tmp_path: Path) -> None:
+    """A plus before any extension dot is part of the name; a lone bare filename is not a path."""
+    for detail_path in ("src/a+b.ts", "src/file+docs/report.ts"):
+        missing_plan = _plan_with_steps([
+            {"title": "fix", "detail": f"Update {detail_path} to fix it"},
+        ])
+        _assert_single_bad_path(steps_with_bad_paths(missing_plan, tmp_path), detail_path)
+
+        existing = tmp_path.joinpath(*detail_path.split("/"))
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_text("content")
+        plan = _plan_with_steps([
+            {"title": "fix", "detail": f"Update {detail_path} to fix it"},
+        ])
+        assert steps_with_bad_paths(plan, tmp_path) == []
+        existing.unlink()
+
+    bare_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update file.ts via os.path.join now"},
+    ])
+    assert steps_with_bad_paths(bare_plan, tmp_path) == []
+
+
 def test_steps_with_bad_paths_long_slash_heavy_detail_completes_quickly(tmp_path: Path) -> None:
     """A long slash-heavy detail with no paths finishes promptly, without quadratic retry."""
     plan = _plan_with_steps([

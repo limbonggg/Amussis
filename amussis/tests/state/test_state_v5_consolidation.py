@@ -492,6 +492,117 @@ class TestChangedSiblingIsLeftForNextLoad:
         assert sibling.read_bytes() == concurrent_raw
         assert not (target.parent / "state-python.json.bak").exists()
 
+    def test_plain_load_rotates_sibling_before_state_lock_release(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A plain (unlocked) load consolidates through a mutate door;
+        # the sibling rotation must happen inside that door's state
+        # lock, after the merged write — not after the lock comes off,
+        # where a lock-respecting writer could still replace the
+        # sibling between merge and rotation.
+        from amussis.engine._state import state_consolidation as cons_mod
+
+        target, sibling, _concurrent_raw = self._seed_clean_sibling(tmp_path)
+        real_rotate = cons_mod._rotate_source
+        lock_held_at_rotation: list[bool] = []
+
+        def recording_rotate(*args: Any, **kwargs: Any) -> bool:
+            lock_held_at_rotation.append(cons_mod._state_lock_held(target))
+            return bool(real_rotate(*args, **kwargs))
+
+        monkeypatch.setattr(cons_mod, "_rotate_source", recording_rotate)
+
+        loaded = load_state(target)
+
+        assert "unused::a.py::x" in loaded["work_items"]
+        assert lock_held_at_rotation == [True]
+        assert not sibling.exists()
+        assert (target.parent / "state-python.json.bak").exists()
+
+    def test_failed_consolidating_door_drops_queued_rotation_for_retry(
+        self, tmp_path: Path
+    ) -> None:
+        # The consolidating door merges (queueing the rotation) and
+        # then fails before its write/drain. The queued rotation must
+        # be dropped with the abandoned transaction — a stranded queue
+        # entry would suppress re-queueing on the retry load and the
+        # sibling would never rotate.
+        from amussis.engine._state import state_consolidation as cons_mod
+
+        target, sibling, _concurrent_raw = self._seed_clean_sibling(tmp_path)
+        sibling_bytes = sibling.read_bytes()
+
+        def failing_door(fn: Any, path: Path) -> None:
+            fn(json.loads(target.read_text(encoding="utf-8")))
+            raise RuntimeError("door failed after merge")
+
+        def unused_load(path: Path) -> dict[str, Any]:
+            raise AssertionError("plain load must not run after a failed door")
+
+        result = cons_mod.consolidate_on_load(
+            target,
+            load_plain=unused_load,
+            mutate=failing_door,
+            mutate_paired=failing_door,
+        )
+
+        assert result is None
+        assert cons_mod.pending_rotation_mark() == 0
+        assert sibling.read_bytes() == sibling_bytes
+        assert not (target.parent / "state-python.json.bak").exists()
+
+        loaded = load_state(target)
+        assert "unused::a.py::x" in loaded["work_items"]
+        assert not sibling.exists()
+        assert (target.parent / "state-python.json.bak").exists()
+
+    def test_raising_mutator_drops_queued_rotation_for_retry(
+        self, tmp_path: Path
+    ) -> None:
+        # Held-lock load queues the rotation, then the caller's
+        # mutator raises before the door's drain. The stranded queue
+        # entry must be dropped at lock exit so the retry load can
+        # re-queue and rotate instead of skipping the path forever.
+        from amussis.engine._state import state_consolidation as cons_mod
+
+        target, sibling, _concurrent_raw = self._seed_clean_sibling(tmp_path)
+
+        def bump_then_raise(state: dict[str, Any]) -> None:
+            raise RuntimeError("mutator failed")
+
+        with pytest.raises(RuntimeError, match="mutator failed"):
+            mutate_state(bump_then_raise, target)
+
+        assert cons_mod.pending_rotation_mark() == 0
+        assert sibling.exists()
+        assert not (target.parent / "state-python.json.bak").exists()
+
+        loaded = load_state(target)
+        assert "unused::a.py::x" in loaded["work_items"]
+        assert not sibling.exists()
+        assert (target.parent / "state-python.json.bak").exists()
+
+    def test_raising_paired_mutator_drops_queued_rotation_for_retry(
+        self, tmp_path: Path
+    ) -> None:
+        from amussis.engine._state import state_consolidation as cons_mod
+
+        target, sibling, _concurrent_raw = self._seed_clean_sibling(tmp_path)
+
+        def fail(state: dict[str, Any], plan: dict[str, Any]) -> None:
+            raise RuntimeError("paired mutator failed")
+
+        with pytest.raises(RuntimeError, match="paired mutator failed"):
+            mutate_state_and_plan(fail, target)
+
+        assert cons_mod.pending_rotation_mark() == 0
+        assert sibling.exists()
+        assert not (target.parent / "state-python.json.bak").exists()
+
+        loaded = load_state(target)
+        assert "unused::a.py::x" in loaded["work_items"]
+        assert (target.parent / "state-python.json.bak").exists()
+
 
 class TestDetectorCacheV2:
     def test_every_state_stem_pairs_with_single_cache_json(
@@ -956,6 +1067,30 @@ class TestDifferingCollisionBlocksRotation:
         )
         return target, sibling
 
+    def test_raising_mutator_restores_blocked_reporting_for_retry(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A transaction that reports a blocked sibling and then raises must
+        # not carry the reported mark into the next transaction: the
+        # contract is that the next load re-flags collisions still on disk,
+        # and an abandoned transaction changed nothing on disk.
+        target, _sibling = self._seed_collision(tmp_path)
+
+        def fail(state: dict[str, Any]) -> None:
+            raise RuntimeError("mutator failed")
+
+        with pytest.raises(RuntimeError, match="mutator failed"):
+            mutate_state(fail, target)
+        first_err = capsys.readouterr().err
+        assert "state-python.json" in first_err
+
+        # Retry inside a held lock: the blocked sibling is still on disk
+        # and unconsumed, so the warning must fire again — not stay
+        # suppressed by the mark the abandoned transaction left behind.
+        mutate_state(lambda state: None, target)
+        retry_err = capsys.readouterr().err
+        assert "state-python.json" in retry_err
+
     def test_status_varying_collision_preserves_sibling(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1215,6 +1350,31 @@ class TestV3SiblingPlanRewrite:
 
         assert self._NEW_X in captured["state"]["work_items"]
         self._assert_plan_rewritten(target.parent)
+
+    def test_plain_load_rotates_v3_sibling_before_state_lock_release(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The paired state+plan door (chosen for a re-keying v3
+        # sibling) must drain the rotation under its locks, after
+        # both writes — a plain load must not rotate after unlock.
+        from amussis.engine._state import state_consolidation as cons_mod
+
+        target = self._seed(tmp_path, target_version=5)
+        real_rotate = cons_mod._rotate_source
+        lock_held_at_rotation: list[bool] = []
+
+        def recording_rotate(*args: Any, **kwargs: Any) -> bool:
+            lock_held_at_rotation.append(cons_mod._state_lock_held(target))
+            return bool(real_rotate(*args, **kwargs))
+
+        monkeypatch.setattr(cons_mod, "_rotate_source", recording_rotate)
+
+        loaded = load_state(target)
+
+        assert self._NEW_X in loaded["work_items"]
+        assert lock_held_at_rotation == [True]
+        self._assert_plan_rewritten(target.parent)
+        assert (target.parent / "state-python.json.bak").exists()
 
     def test_v2_sibling_plan_refs_follow_rekey(self, tmp_path: Path) -> None:
         # Declared v2 siblings re-key through the same ladder step
