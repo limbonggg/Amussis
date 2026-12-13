@@ -1080,6 +1080,38 @@ class TestBoundaryDeferral:
             saved["refresh_state"]["postflight_scan_completed_at_scan_count"] == 6
         )
 
+    def test_real_runtime_without_peek_defers_ticks_mid_queue(
+        self, tmp_path, monkeypatch
+    ):
+        """A real ScanRuntime never peeked must not force the boundary.
+
+        ``deferred_scan`` defaults to ``None`` (no verdict yet), so the
+        engine recomputes from the loaded plan instead of receiving a
+        fabricated boundary hint.
+        """
+        plan = _plan_with_work()
+        self._write_plan(tmp_path, plan)
+        state = self._state_with_scores(scan_count=2)
+        state["scan_metadata"] = {
+            "source": "scan",
+            "deferred_scans_since_boundary": 1,
+        }
+        runtime = _boundary_runtime(tmp_path, state)
+        assert runtime.deferred_scan is None
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        reconcile_mod.reconcile_plan_post_scan(runtime)
+
+        saved = self._read_plan(tmp_path)
+        assert saved["plan_start_scores"]["strict"] == 70.0
+        assert (
+            saved["refresh_state"].get("postflight_scan_completed_at_scan_count")
+            is None
+        )
+
     def test_deferred_scans_do_not_reattribute_cycle_activity(
         self, tmp_path, monkeypatch
     ):

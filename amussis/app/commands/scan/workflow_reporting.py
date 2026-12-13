@@ -315,7 +315,7 @@ class ScanRuntime:
     expired_provisional_keys: list[str] = field(default_factory=list)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
     force_rescan: bool = False
-    deferred_scan: bool = False
+    deferred_scan: bool | None = None  # None until peek decides
     scan_diff: dict[str, object] | None = None
     prev_dim_scores: dict[str, object] | None = None
     prev_last_scan: str | None = None
