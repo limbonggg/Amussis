@@ -10,15 +10,18 @@ this module after a successful merge and from the scan refusals.
 For each per-language state file whose language has no source files under the
 scan path — and whose recorded scan scope matches this scan's — the recorded
 files are verified against the tree. Open findings on files that no longer
-exist resolve as ``file_deleted``. Nothing else is claimed:
+exist resolve as ``file_deleted``; any remaining file-anchored open findings
+resolve as ``lang_absent`` — the finder proved no sources remain, so no
+detector will ever run for the language again. Nothing else is claimed:
 
 * ``potentials`` is deliberately ``None``, so absence from a detector output
   cannot fire — no code was read this run, and "the detector stopped
-  reporting" is exactly the claim the suspect guard exists to block.
+  reporting" is exactly the claim the suspect guard exists to block. The
+  ``lang_absent`` resolution rests on the finder finding nothing, not on
+  detector silence.
 * ``record_scan=False``: no scan count, history row, or denominator may be
   fabricated for a language nobody read.
-* review-import records (file ``.``) and manual dispositions are untouched by
-  the deletion probe.
+* review-import records (file ``.``) and manual dispositions are untouched.
 * a language without a ``file_finder`` is never swept: emptiness cannot be
   proved, and refusing on an unproved fact is its own dishonesty.
 """
@@ -37,8 +40,11 @@ from amussis.engine.plan_ops import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
+from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
+from amussis.engine.contracts.issues import utc_now
 from amussis.state_ops import MergeScanOptions, merge_scan
-from amussis.state_io import StateModel, get_state_dir
+from amussis.state_io import StateModel, get_state_dir, work_items_of
 from amussis.state_ops import scan_path_of
 from amussis.engine.plan_state import load_plan, plan_lock, save_plan
 from amussis.languages.framework import available_langs, get_lang
@@ -58,8 +64,9 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
     every ``state-<lang>.json`` whose language is absent and whose recorded
     scan scope is covered by *scan_path_rel* — a root scan covers every
     narrower scope, a narrower scan never covers a broader one — open findings
-    whose source file no longer exists are auto-resolved as ``file_deleted``
-    and the plan queue is reconciled the same way a scan reconciles it.
+    whose source file no longer exists are auto-resolved as ``file_deleted``;
+    remaining file-anchored open findings resolve as ``lang_absent``, and the
+    plan queue is reconciled the same way a scan reconciles it.
 
     Returns one human-readable summary line per reconciled state file; an
     empty list means nothing was stale. Failures are logged, never raised:
@@ -77,12 +84,22 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
         lang_name = match.group(1)
         if not _absence_is_provable(lang_name):
             continue
-        resolved = _reconcile_state_file(state_path, lang_name, scan_path_rel)
-        if resolved:
+        deleted, lang_absent = _reconcile_state_file(
+            state_path, lang_name, scan_path_rel
+        )
+        detail: list[str] = []
+        if deleted:
+            detail.append(
+                f"{deleted} finding(s) on deleted files marked file_deleted"
+            )
+        if lang_absent:
+            detail.append(
+                f"language {lang_name} has no sources left: {lang_absent} "
+                f"findings resolved (language absent)"
+            )
+        if detail:
             summaries.append(
-                f"reconciled {state_path.name}: {resolved} finding(s) on "
-                f"deleted files marked file_deleted (no {lang_name} sources "
-                f"remain under the scan path)"
+                f"reconciled {state_path.name}: " + "; ".join(detail)
             )
     return summaries
 
@@ -98,19 +115,24 @@ def _absence_is_provable(lang_name: str) -> bool:
         return False
     return finder is not None
 
-def _reconcile_state_file(state_path: Path, lang_name: str, scan_path_rel: str) -> int:
-    """Sweep one absent language's state file; return the resolved count."""
-    if not _looks_like_state_document(state_path):
-        return 0
+def _reconcile_state_file(
+    state_path: Path, lang_name: str, scan_path_rel: str
+) -> tuple[int, int]:
+    """Sweep one absent language's state file.
 
-    def _sweep(state: StateModel) -> int:
+    Returns ``(file_deleted_count, lang_absent_count)``.
+    """
+    if not _looks_like_state_document(state_path):
+        return 0, 0
+
+    def _sweep(state: StateModel) -> tuple[int, int]:
         state_scope = scan_path_of(state) or "."
         current_scope = scan_path_rel or "."
         if current_scope != "." and not (
             state_scope == current_scope
             or state_scope.startswith(current_scope.rstrip("/") + "/")
         ):
-            return 0
+            return 0, 0
         diff = merge_scan(
             state,
             [],
@@ -122,21 +144,54 @@ def _reconcile_state_file(state_path: Path, lang_name: str, scan_path_rel: str) 
                 scan_path=state_scope,
             ),
         )
-        resolved = int(diff.get("auto_resolved", 0) or 0)
-        if resolved:
+        deleted = int(diff.get("auto_resolved", 0) or 0)
+        lang_absent = _resolve_lang_absent_records(state, lang_name)
+        if deleted or lang_absent:
             save_state(state, state_path, rotate_backup=False)
             _supersede_swept_plan(state_path, state)
-        return resolved
+        return deleted, lang_absent
 
     try:
-        return int(mutate_state(_sweep, state_path))
+        return mutate_state(_sweep, state_path)
     except (OSError, TimeoutError, ValueError) as exc:
         logger.warning(
             "Absent-language reconcile could not sweep %s: %s",
             state_path.name,
             exc,
         )
-        return 0
+        return 0, 0
+
+
+def _resolve_lang_absent_records(state: StateModel, lang_name: str) -> int:
+    """Resolve surviving-file OPEN records of a finder-empty language.
+
+    Finder-emptiness is direct tree evidence — the same class as
+    ``file_deleted`` — because no detector will ever run for the language
+    again under this scan path. Only OPEN, file-anchored records resolve:
+    manual dispositions keep their status, project-level review records
+    (file ``.``) are not file-anchored, and records explicitly naming
+    another language are not this sweep's to claim.
+    """
+    items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    now = utc_now()
+    resolved = 0
+    for record in items.values():
+        if not isinstance(record, dict) or record.get("status") != Status.OPEN:
+            continue
+        record_lang = record.get("lang")
+        if record_lang and record_lang != lang_name:
+            continue
+        record_file = record.get("file")
+        if not record_file or record_file == ".":
+            continue
+        record["status"] = Status.AUTO_RESOLVED
+        record["resolved_at"] = now
+        record["resolution_kind"] = "lang_absent"
+        record["note"] = (
+            f"Auto-resolved: no {lang_name} sources remain under scan path"
+        )
+        resolved += 1
+    return resolved
 
 def _looks_like_state_document(state_path: Path) -> bool:
     """Fail closed on documents that are not states.

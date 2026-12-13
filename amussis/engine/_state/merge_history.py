@@ -28,7 +28,7 @@ def _record_scan_metadata(
     lang: str | None,
     include_slow: bool,
     scan_path: str | None,
-    measure_only: bool = False,
+    deferred: bool = False,
 ) -> None:
     """Advance the scan ledger for a completed real scan.
 
@@ -36,26 +36,27 @@ def _record_scan_metadata(
     ``merge_scan`` with ``record_scan=False``. Only this function may advance
     ``last_scan``/``scan_count`` and the tool/scan-path metadata beside them.
 
-    A measurement-only scan still counts as a scan: ``scan_count`` advances
-    (progression trim cadence, wontfix decay and the fresh-assessment
-    preservation window key off it, and the detector cache invalidates on
-    file fingerprints, never on this counter). Lifecycle readers — the
-    scan gate, the postflight marker, skip resurfacing — do not consume
-    the raw counter: they read the folded ``lifecycle_scan_count`` so a
-    measurement never ages a skip nor reads as the cycle's scan. What
-    must not advance is the *lifecycle* reading of the counter: the full
-    scan's timestamp stays in ``last_scan``, and the measurement's own
-    freshness is recorded under ``scan_metadata.last_measurement_scan``
-    instead, so consumers can tell mechanical truth was refreshed without
-    a lifecycle scan. The folding itself lives in
-    ``lifecycle_scan_count`` (it subtracts
-    ``scan_metadata.measure_only_scans_since_baseline`` from the raw
-    counter) — lifecycle predicates consume that folded count and never
-    fold again, so a measurement can never read as the cycle's post-plan
-    scan. The next full scan clears the measurement markers: its
-    ``last_scan`` then covers both.
+    A deferred (mid-queue) scan still counts as a scan: ``scan_count``
+    advances (progression trim cadence, wontfix decay and the
+    fresh-assessment preservation window key off it, and the detector cache
+    invalidates on file fingerprints, never on this counter). Lifecycle
+    readers — scan gate, postflight marker, skip resurfacing — do not
+    consume the raw counter: they read the folded ``lifecycle_scan_count``
+    so a deferred scan never ages a skip nor reads as the cycle's scan.
+    What must not advance is the *lifecycle* reading of the counter: the
+    boundary scan's timestamp stays in ``last_scan``, and the deferred
+    scan's own freshness is recorded under
+    ``scan_metadata.last_deferred_scan`` instead, so consumers can tell
+    mechanical truth was refreshed without a lifecycle scan. The folding
+    itself lives in ``lifecycle_scan_count`` (it subtracts
+    ``scan_metadata.deferred_scans_since_boundary`` plus the legacy
+    ``measure_only_scans_since_baseline`` from the raw counter) —
+    lifecycle predicates consume that folded count and never fold again,
+    so a deferred scan can never read as the cycle's post-plan scan. The
+    next boundary scan clears both marker families: its ``last_scan``
+    then covers them.
     """
-    if not measure_only:
+    if not deferred:
         state["last_scan"] = now
     state["scan_count"] = state.get("scan_count", 0) + 1
     state["tool_hash"] = compute_tool_hash()
@@ -70,10 +71,10 @@ def _record_scan_metadata(
     metadata: dict[str, Any] = raw_metadata
     if metadata is not existing:
         state["scan_metadata"] = cast(ScanMetadataModel, metadata)
-    if measure_only:
-        metadata["last_measurement_scan"] = now
-        prior = metadata.get("measure_only_scans_since_baseline")
-        metadata["measure_only_scans_since_baseline"] = (
+    if deferred:
+        metadata["last_deferred_scan"] = now
+        prior = metadata.get("deferred_scans_since_boundary")
+        metadata["deferred_scans_since_boundary"] = (
             int(prior) + 1
             if isinstance(prior, int) and not isinstance(prior, bool)
             else 1
@@ -81,6 +82,8 @@ def _record_scan_metadata(
     else:
         metadata.pop("last_measurement_scan", None)
         metadata.pop("measure_only_scans_since_baseline", None)
+        metadata.pop("last_deferred_scan", None)
+        metadata.pop("deferred_scans_since_boundary", None)
 
 
 def _merge_scan_inputs(
@@ -216,16 +219,20 @@ def refresh_scan_history_scores(state: StateModel) -> None:
     history = state.get("scan_history")
     if not isinstance(history, list) or not history:
         return
-    # Measurement scans deliberately leave ``last_scan`` frozen at the
-    # previous full scan; their rows are stamped with the measurement's own
-    # timestamp (mirrored in scan_metadata.last_measurement_scan). Matching
-    # only ``last_scan`` would silently no-op every measurement refresh —
-    # and on a state whose first-ever scan is a measurement there is no
-    # full-scan timestamp at all.
+    # Deferred scans deliberately leave ``last_scan`` frozen at the
+    # previous boundary scan; their rows are stamped with the deferred
+    # scan's own timestamp (mirrored in
+    # scan_metadata.last_deferred_scan; legacy measurement rows carry
+    # last_measurement_scan). Matching only ``last_scan`` would silently
+    # no-op every deferred refresh — and on a state whose first-ever scan
+    # is deferred there is no boundary timestamp at all.
     metadata = coerce_mapping(state.get("scan_metadata"))
+    deferred_scan = metadata.get("last_deferred_scan")
     measurement_scan = metadata.get("last_measurement_scan")
     candidates = {
-        ts for ts in (current_scan, measurement_scan) if isinstance(ts, str) and ts
+        ts
+        for ts in (current_scan, deferred_scan, measurement_scan)
+        if isinstance(ts, str) and ts
     }
     if not candidates:
         return
@@ -249,7 +256,6 @@ def _append_scan_history(
     suppressed_pct: float,
     ignore_pattern_count: int,
     score_attribution: dict[str, Any] | None = None,
-    measure_only: bool = False,
 ) -> None:
     """Append one history row for a completed real scan.
 
@@ -270,8 +276,6 @@ def _append_scan_history(
     })
     if score_attribution is not None:
         entry["score_attribution"] = score_attribution
-    if measure_only:
-        entry["measure_only"] = True
     history.append(entry)
 
     if len(history) > 20:

@@ -259,6 +259,11 @@ def _reconcile_cluster_done_with_resolved_members(plan: dict, statuses: tuple[st
     state = _state_with_issues("a", "b")
     for fid, status in zip(("a", "b"), statuses):
         state["issues"][fid]["status"] = status
+        if status == "auto_resolved":
+            # The merge stamps a verified kind on every auto-resolution it
+            # makes; scan-boundary cluster completion requires that
+            # evidence (a bare kind=None auto_resolved does not complete).
+            state["issues"][fid]["resolution_kind"] = "scan_absent"
     reconcile_plan_after_scan(plan, state)
 
 

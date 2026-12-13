@@ -38,7 +38,15 @@ def _coerce_scan_source(
     metadata_dict = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     raw_source = metadata_dict.get("source")
     source = raw_source if isinstance(raw_source, str) else ""
-    if state.get("last_scan"):
+    # A deferred (mid-queue) scan freezes ``last_scan`` at the previous
+    # boundary scan; on a first-ever deferred scan there is no boundary
+    # timestamp at all, and only its own marker proves a scan ran. Without
+    # it the state reads as empty and plan reconstruction discards it.
+    if (
+        state.get("last_scan")
+        or metadata_dict.get("last_deferred_scan")
+        or metadata_dict.get("last_measurement_scan")
+    ):
         return "scan"
     if source == "plan_reconstruction":
         return source
@@ -49,11 +57,13 @@ def carry_measurement_metadata(
     normalized: ScanMetadataModel,
     metadata: Mapping[str, Any],
 ) -> None:
-    """Carry measurement-lane scan_metadata keys into ``normalized``.
+    """Carry fold-counter scan_metadata keys into ``normalized``.
 
     The schema rebuilds scan_metadata from scratch on every load; without
-    this carry the freshness marker and the lifecycle fold counter are
-    dropped on the first round-trip. Malformed values drop to absent.
+    this carry the freshness markers and the lifecycle fold counters are
+    dropped on the first round-trip. Carries the deferred (mid-queue)
+    family written now and the legacy measurement family written by the
+    retired lane. Malformed values drop to absent.
     """
     last_measurement = metadata.get("last_measurement_scan")
     if isinstance(last_measurement, str) and last_measurement:
@@ -61,6 +71,12 @@ def carry_measurement_metadata(
     measure_count = metadata.get("measure_only_scans_since_baseline")
     if isinstance(measure_count, int) and not isinstance(measure_count, bool) and measure_count > 0:
         normalized["measure_only_scans_since_baseline"] = measure_count
+    last_deferred = metadata.get("last_deferred_scan")
+    if isinstance(last_deferred, str) and last_deferred:
+        normalized["last_deferred_scan"] = last_deferred
+    deferred_count = metadata.get("deferred_scans_since_boundary")
+    if isinstance(deferred_count, int) and not isinstance(deferred_count, bool) and deferred_count > 0:
+        normalized["deferred_scans_since_boundary"] = deferred_count
 
 
 def scan_source(state: Mapping[str, Any]) -> str:

@@ -145,16 +145,7 @@ examples:
     p_scan.add_argument(
         "--force-rescan",
         action="store_true",
-        help="Bypass queue completion check (requires --attest)",
-    )
-    p_scan.add_argument(
-        "--measure-only",
-        action="store_true",
-        help=(
-            "Refresh mechanical findings without lifecycle semantics: no "
-            "phase transition, no plan-start consumption, no provisional "
-            "expiry. Cannot be combined with --force-rescan."
-        ),
+        help="End the current cycle early and force the cycle boundary (requires --attest)",
     )
     p_scan.add_argument(
         "--attest",

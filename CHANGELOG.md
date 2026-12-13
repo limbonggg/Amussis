@@ -96,6 +96,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
   inflated fix counts, falsely completed clusters, and forced a rescan
   gate between every fix.
 
+- Four silent merge losses are closed: a suppressed finding whose
+  detector confirmedly stops reporting it stays suppressed instead of
+  auto-resolving as verified absence (operator disposition outranks
+  tree evidence); a language whose finder finds no sources resolves its
+  surviving records with scan-visible evidence (``lang_absent``) instead
+  of leaving them open forever with no detector left to run; a manual
+  cluster no longer completes at a scan boundary when a member's absence
+  lacks scan evidence (repair-dropped or language-zombie records); and
+  unmatched autofix fixer symbols are reported instead of silently
+  skipped.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font
@@ -165,6 +176,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
   (``#2``, ``#3``, … in line order). Loading a v3 state migrates ids and
   every live plan reference in one locked state→plan transaction;
   execution and commit logs, as history, are untouched.
+
+- Scans are queue-safe and run anytime: the mid-queue scan gate (exit 3)
+  and ``--measure-only`` are gone. A mid-queue scan is a full findings
+  refresh with lifecycle effects deferred — plan-start consumption,
+  phase advance, provisional expiry and skip resurfacing wait for the
+  boundary scan that runs when the queue drains; ``--force-rescan
+  --attest …`` remains the attested cycle reset that fires the boundary
+  immediately. Deferred scans are recorded as such in state
+  (``deferred_scans_since_boundary``) and folded out of lifecycle
+  counts; measurement-era fields in existing files are still read.
 
 - The implicit ``npx --yes jscpd@<pin>`` fallback is now deny-by-default and
   operator-scoped: a scanned repository can never enable it or cause a

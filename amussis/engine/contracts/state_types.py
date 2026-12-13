@@ -45,6 +45,8 @@ class ScanMetadataModel(TypedDict, total=False):
     reconstructed_issue_count: int
     last_measurement_scan: str
     measure_only_scans_since_baseline: int
+    last_deferred_scan: str
+    deferred_scans_since_boundary: int
 
 
 class ScoringIntegrity(TypedDict, total=False):

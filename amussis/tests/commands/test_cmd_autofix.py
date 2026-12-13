@@ -109,6 +109,24 @@ class TestResolveFixerResults:
         resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
         assert resolved == []
 
+    def test_unmatched_symbol_is_reported(self, monkeypatch, capsys):
+        """A fixer symbol with no record is reported, not silently skipped."""
+        monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
+
+        state = self._make_state_with_issues(("unused::a.ts::foo", "open"))
+        results = [{"file": "a.ts", "removed": ["foo", "ghost"]}]
+        resolved = _resolve_fixer_results(state, results, "unused", "unused-imports")
+        assert resolved == ["unused::a.ts::foo"]
+        out = capsys.readouterr().out
+        assert "not matched to any record" in out
+        assert "next scan resolves it" in out
+
+        # A matched-but-not-open symbol is not unmatched: no note.
+        _resolve_fixer_results(
+            state, [{"file": "a.ts", "removed": ["foo"]}], "unused", "unused-imports"
+        )
+        assert "not matched" not in capsys.readouterr().out
+
     def test_adds_auto_fix_note(self, monkeypatch):
         monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
 

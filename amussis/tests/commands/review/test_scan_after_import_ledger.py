@@ -2,29 +2,27 @@
 
 Two contracts are pinned end to end through the production doors:
 
-* The import itself records nothing. A deferred follow-up scan therefore
-  leaves ``scan_count``, ``last_scan``, ``scan_history``, and the tool/scan
-  metadata exactly as the last real scan wrote them.
-* A follow-up scan that actually runs adds exactly one row — the row the real
-  scan's own merge writes — not two (import-plus-scan).
+* The import itself records nothing: ``scan_count``, ``last_scan``,
+  ``scan_history``, and the tool/scan metadata stay exactly as the last
+  real scan wrote them.
+* The follow-up scan always runs and adds exactly one row — the row the
+  real scan's own merge writes — not two (import-plus-scan).
 
 Mutation-kill map:
-- M1 import merge advances the ledger (the original bug) → the ledger equality
-  check in both tests; the deferred test also asserts the child never ran.
-- M2 the deferral path runs the child anyway → ``subprocess_run`` raises in
-  ``test_deferred_scan_after_import_records_no_scan``.
-- M3 the follow-up scan is skipped even when the queue is clear → the call
-  count in ``test_executed_scan_after_import_adds_exactly_one_scan_row``.
+- M1 import merge advances the ledger (the original bug) → the ledger
+  equality check after the import in both tests.
+- M3 the follow-up scan is skipped → the call count in
+  ``test_executed_scan_after_import_adds_exactly_one_scan_row``.
 - M4 import and scan each append a row (double count) → the history length
   assertion in the executed test.
 
 Level: contract — the real ``do_import`` merge and the real
-``run_followup_scan`` queue preflight run; only the child process is a double
-at the process seam. The double performs the same state mutation a scan
-performs (``merge_scan`` plus ``save_state``), so the row counted is the one
-the production merge writes. Flake controls: everything lives under
-``tmp_path`` inside a ``runtime_scope``; no wall-clock, network, or repo-root
-state is read; the child process never starts.
+``run_followup_scan`` run; only the child process is a double at the
+process seam. The double performs the same state mutation a scan
+performs (``merge_scan`` plus ``save_state``), so the row counted is the
+one the production merge writes. Flake controls: everything lives under
+``tmp_path`` inside a ``runtime_scope``; no wall-clock, network, or
+repo-root state is read; the child process never starts.
 """
 
 from __future__ import annotations
@@ -132,16 +130,28 @@ def _import_payload(
     )
 
 
-def test_deferred_scan_after_import_records_no_scan(tmp_path, capsys) -> None:
-    """Kills M1/M2: deferral after an import leaves the ledger untouched."""
+def test_followup_scan_after_import_runs_despite_queued_work(tmp_path, capsys) -> None:
+    """Kills M1: the import records nothing, and the follow-up scan runs.
+
+    A queued review item used to defer the follow-up scan; a plain scan is
+    never gated now, so the child runs and adds exactly the one row its own
+    merge writes.
+    """
     state_path, state = _seed_project(tmp_path, queue_blocked=True)
     payload = _write_payload(tmp_path)
     before = _ledger(load_state(state_path))
     calls: list[list[str]] = []
 
-    def fail_if_called(cmd, **_kwargs):
+    def run_real_scan(cmd, **_kwargs):
         calls.append(cmd)
-        raise AssertionError("a deferred follow-up must not start a scan")
+        document = load_state(state_path)
+        merge_scan(
+            document,
+            [],
+            MergeScanOptions(lang="python", scan_path="."),
+        )
+        save_state(document, state_path)
+        return SimpleNamespace(returncode=0)
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         _import_payload(state_path, state, payload)
@@ -150,14 +160,15 @@ def test_deferred_scan_after_import_records_no_scan(tmp_path, capsys) -> None:
             lang_name="python",
             scan_path=".",
             state_file=state_path,
-            deps=_deps(tmp_path, fail_if_called),
+            deps=_deps(tmp_path, run_real_scan),
         )
 
     assert code == 0
-    assert calls == []
-    assert "deferred" in capsys.readouterr().err.lower()
+    assert len(calls) == 1
+    assert "deferred" not in capsys.readouterr().err.lower()
     after = load_state(state_path)
-    assert _ledger(after) == before
+    assert after["scan_count"] == before["scan_count"] + 1
+    assert len(after["scan_history"]) == len(before["scan_history"]) + 1
     assert after["subjective_assessments"]["naming_quality"]["score"] == 100.0
 
 

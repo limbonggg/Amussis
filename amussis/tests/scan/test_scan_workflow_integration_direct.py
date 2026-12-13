@@ -344,8 +344,9 @@ def test_merge_scan_results_persists_state_and_reconciles_plan(tmp_path):
     plan_after = load_plan(plan_path)
     assert stale_id not in plan_after.get("queue_order", [])
     assert stale_id in plan_after.get("superseded", {})
-    plan_start = plan_after.get("plan_start_scores", {})
-    assert isinstance(plan_start.get("strict"), float)
+    # mid-queue scan (stale id superseded, queue still holds work): the
+    # boundary defers, so plan-start seeding waits for the draining scan
+    assert not plan_after.get("plan_start_scores")
 
 
 def test_framework_runtime_cache_stays_out_of_persisted_review_cache(tmp_path: Path):

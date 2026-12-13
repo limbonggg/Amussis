@@ -404,6 +404,44 @@ def test_absent_member_superseded_and_cluster_completes_same_scan() -> None:
     assert plan["clusters"]["c"]["execution_status"] == "done"
 
 
+def test_repair_dropped_member_blocks_cluster_completion() -> None:
+    plan = _plan_with_cluster(["a", "b"])
+    state = _state_with({"a": "fixed"})
+    result = reconcile_plan_after_scan(plan, state)
+    # b dropped by load-repair: absent from state with no resolution
+    # evidence and no cross-state union vouching its absence. Supersession
+    # still records it, but the scan must not complete the cluster on
+    # repair evidence alone.
+    assert "b" in plan["superseded"]
+    assert plan["clusters"]["c"]["execution_status"] == "active"
+    assert result.clusters_completed == []
+
+
+def test_unverified_kind_member_blocks_cluster_completion() -> None:
+    plan = _plan_with_cluster(["a"])
+    state = _state_with({"a": "auto_resolved"})
+    state["work_items"]["a"]["resolution_kind"] = "scan_excluded"
+    result = reconcile_plan_after_scan(plan, state)
+    assert plan["clusters"]["c"]["execution_status"] == "active"
+    assert result.clusters_completed == []
+
+
+def test_scan_evidenced_kind_member_completes_cluster() -> None:
+    plan = _plan_with_cluster(["a"])
+    state = _state_with({"a": "auto_resolved"})
+    state["work_items"]["a"]["resolution_kind"] = "lang_absent"
+    reconcile_plan_after_scan(plan, state)
+    assert plan["clusters"]["c"]["execution_status"] == "done"
+
+
+def test_zone_policy_member_completes_cluster() -> None:
+    plan = _plan_with_cluster(["a"])
+    state = _state_with({"a": "auto_resolved"})
+    state["work_items"]["a"]["resolution_kind"] = "zone_policy"
+    reconcile_plan_after_scan(plan, state)
+    assert plan["clusters"]["c"]["execution_status"] == "done"
+
+
 # --- Q7: frozen scope corrupt / empty / overwrite ---------------------------
 
 

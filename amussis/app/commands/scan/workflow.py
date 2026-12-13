@@ -30,7 +30,6 @@ from amussis.app.commands.scan.helpers import (
 from amussis.app.commands.scan.wontfix import (
     augment_with_stale_wontfix_issues as _augment_stale_wontfix_impl,
 )
-from amussis.base.exception_sets import UsageError
 from amussis.app.commands.scan.workflow_reporting import (
     ScanMergeResult,
     ScanNoiseSnapshot,
@@ -71,30 +70,6 @@ from amussis.state_io import (
 )
 
 _WONTFIX_DECAY_SCANS_DEFAULT = 20
-
-def refuse_measure_only_conflicts(args: argparse.Namespace) -> None:
-    """Refuse lane combinations contradicting measurement semantics.
-
-    ``--force-rescan`` resets the cycle baseline and
-    ``--reset-subjective`` zeroes subjective scores; the measurement
-    lane does neither. Kept here (not in ``cmd.py``, which is size-
-    ratcheted) so ``_validate_scan_target`` refuses before preflight.
-    """
-    if not getattr(args, "measure_only", False):
-        return
-    if getattr(args, "force_rescan", False):
-        raise UsageError(
-            "--measure-only cannot be combined with --force-rescan: the "
-            "measurement lane never consumes plan-start scores or advances "
-            "the lifecycle, while --force-rescan exists to reset the cycle. "
-            "Drop one flag."
-        )
-    if getattr(args, "reset_subjective", False):
-        raise UsageError(
-            "--measure-only cannot be combined with --reset-subjective: the "
-            "measurement lane never touches subjective scores, while "
-            "--reset-subjective zeroes them. Drop one flag."
-        )
 
 
 def _scan_state_baseline(state: Any) -> dict[str, Any]:
@@ -183,11 +158,6 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         raise ScanStateContractError(
             f"scan --path must point to an existing directory: {path}"
         )
-    # Belt-and-brace for library callers: the CLI refuses contradictory
-    # measurement combinations in ``cmd_scan``; a runtime built directly
-    # must refuse them too, otherwise ``force_rescan`` would reach the
-    # post-scan cycle reset the measurement lane exists to prevent.
-    refuse_measure_only_conflicts(args)
     refuse_target_outside_state_root(args, path, command="scan")
     runtime = command_runtime(args)
     state_file = runtime.state_path
@@ -208,13 +178,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         )
     _refuse_when_target_has_no_source_files(lang_config, path)
     reset_subjective_count = 0
-    # Belt-and-brace for library callers that bypass ``_validate_scan_target``:
-    # a measurement lane must never zero subjective scores, whatever flags
-    # ride along. The CLI refuses the combination outright; here the reset
-    # simply does not run.
-    if getattr(args, "reset_subjective", False) and not getattr(
-        args, "measure_only", False
-    ):
+    if getattr(args, "reset_subjective", False):
         reset_subjective_count = _reset_subjective_assessments_for_scan_reset(
             state,
             lang_name=getattr(lang_config, "name", None),
@@ -253,7 +217,6 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         reset_subjective_count=reset_subjective_count,
         coverage_warnings=coverage_warnings,
         force_rescan=bool(getattr(args, "force_rescan", False)),
-        measure_only=bool(getattr(args, "measure_only", False)),
         state_baseline=state_baseline,
         detector_cache_fingerprint=detector_cache_fingerprint,
     )
@@ -363,7 +326,6 @@ __all__ = [
     "ScanNoiseSnapshot",
     "ScanRuntime",
     "merge_scan_results",
-    "refuse_measure_only_conflicts",
     "print_scope_narrowing_disclosure",
     "persist_reminder_history",
     "prepare_scan_runtime",

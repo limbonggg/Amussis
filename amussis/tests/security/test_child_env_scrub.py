@@ -1029,7 +1029,6 @@ def test_followup_scan_env_scrubbed(
         captured.update(kwargs)
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(followup_scan, "scan_queue_preflight", lambda ns: None)
     deps = followup_scan.FollowupScanDeps(
         project_root=tmp_path,
         timeout_seconds=10,

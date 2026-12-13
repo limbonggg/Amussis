@@ -24,6 +24,7 @@ from amussis.engine._plan.lifecycle.mode import (
     carry_forward_subjective_review,
     current_lifecycle_phase,
 )
+from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.sync.pipeline import (
@@ -210,8 +211,8 @@ def reconcile_plan_post_scan(
     config: Any,
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
-    sync_cycle_meta: Callable[[PlanModel, StateModel], tuple[bool, bool]],
-    measure_only: bool = False,
+    sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
+    boundary_hint: bool | None = None,
 ) -> PostScanOutcome | None:
     """Reconcile plan queue metadata and stale subjective review dimensions.
 
@@ -224,20 +225,11 @@ def reconcile_plan_post_scan(
 
     Returns ``None`` when the plan cannot be loaded. ``sync_cycle_meta`` runs
     the caller-owned score-lifecycle mutations under the held lock and returns
-    ``(changed, postflight_changed)``.
+    ``(changed, postflight_changed)``; it receives the boundary verdict so
+    cycle ticks fire only at a cycle boundary. ``boundary_hint`` is that
+    verdict decided pre-merge; ``None`` computes it here from the loaded plan.
     """
     with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
-        if measure_only:
-            return _reconcile_plan_post_scan_locked(
-                plan_path=plan_path,
-                state=state,
-                state_path=state_path,
-                config=config,
-                force_rescan=force_rescan,
-                persist_state=persist_state,
-                sync_cycle_meta=sync_cycle_meta,
-                measure_only=True,
-            )
         return _reconcile_plan_post_scan_locked(
             plan_path=plan_path,
             state=state,
@@ -257,8 +249,8 @@ def _reconcile_plan_post_scan_locked(
     config: Any,
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
-    sync_cycle_meta: Callable[[PlanModel, StateModel], tuple[bool, bool]],
-    measure_only: bool = False,
+    sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
+    boundary_hint: bool | None = None,
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
@@ -270,14 +262,12 @@ def _reconcile_plan_post_scan_locked(
 
     phase_before = current_lifecycle_phase(plan)
 
-    # The measurement lane never resets the cycle: ``force_rescan`` effects
-    # are lifecycle semantics, and a contradictory caller (both flags) is
-    # refused at the CLI/runtime boundary — guard here as well so no path
-    # into this function can reset a cycle through a measurement.
-    force_rescan_effective = force_rescan and not measure_only
-    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan_effective else 0
+    # ``--force-rescan`` is the attested cycle reset: it always crosses
+    # the boundary, fires the disruptive cycle reset, and refreshes the
+    # preserved baseline (see the ``sync_cycle_meta`` callback).
+    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan else 0
     dirty = rescan_reset_count > 0
-    if force_rescan_effective and phase_before == "plan":
+    if force_rescan and phase_before == "plan":
         old_postflight_scan_count = None
         refresh_state = plan.get("refresh_state")
         if isinstance(refresh_state, dict):
@@ -287,7 +277,8 @@ def _reconcile_plan_post_scan_locked(
         if carry_forward_subjective_review(
             plan,
             old_postflight_scan_count=old_postflight_scan_count,
-            new_scan_count=int(state.get("scan_count", 0) or 0),
+            # Folded dialect: deferred scans never enter lifecycle markers.
+            new_scan_count=lifecycle_scan_count(state),
         ):
             dirty = True
     statuses_before = {
@@ -296,6 +287,17 @@ def _reconcile_plan_post_scan_locked(
             work_items_of(state) or coerce_mapping(state.get("issues"))
         ).items()
     }
+    # The boundary verdict reads the plan as loaded, before structural
+    # reconciliation mutates it: superseding the last queued id during this
+    # scan must not retroactively make this scan the boundary scan. A
+    # caller-supplied hint (the pre-merge peek that already decided the
+    # fold and expiry) is the authority when present, so the verdict can
+    # never diverge from the merge-time decision within one scan.
+    boundary_crossed = (
+        boundary_hint
+        if boundary_hint is not None
+        else (live_planned_queue_empty(plan) or force_rescan)
+    )
     known_ids, has_unreadable_sibling = collect_known_issue_ids(state_path, state)
     post_scan_changed, resurfaced_count = apply_plan_reconciliation(
         plan=plan,
@@ -325,11 +327,11 @@ def _reconcile_plan_post_scan_locked(
             persist_state()
 
     # ``reconcile_plan`` is the boundary pipeline: it injects synthetic
-    # workflow items and rewrites the persisted lifecycle phase. A
-    # measurement scan must not run it — structural reconciliation above
-    # (rekey/resurface) keeps mechanical ids honest; subjective pruning
-    # waits for the next full scan.
-    boundary_crossed = (live_planned_queue_empty(plan) or force_rescan) and not measure_only
+    # workflow items and rewrites the persisted lifecycle phase. A plain
+    # mid-queue scan must not run it — structural reconciliation above
+    # keeps mechanical ids honest; subjective pruning waits for the
+    # boundary scan. ``sync_cycle_meta`` receives the same verdict so
+    # every lifecycle tick keys on the boundary, not the scan.
     result: ReconcileResult | None = None
     if boundary_crossed:
         result = reconcile_plan(
@@ -343,7 +345,7 @@ def _reconcile_plan_post_scan_locked(
         )
         dirty = result.dirty or dirty
 
-    meta_changed, postflight_changed = sync_cycle_meta(plan, state)
+    meta_changed, postflight_changed = sync_cycle_meta(plan, state, boundary_crossed)
     dirty = meta_changed or postflight_changed or dirty
 
     save_succeeded = False

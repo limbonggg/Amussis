@@ -281,8 +281,8 @@ def render_followup_nudges(
     if queue_total > 10:
         print(colorize(
             "\n  Tip: after structural fixes (splitting files, moving code), rescan to "
-            "let cascade effects settle: `amussis scan --path .` — gated while your "
-            "queue is non-empty (exit 3), so run it once the queue clears.",
+            "let cascade effects settle: `amussis scan --path .` — run it anytime; "
+            "the cycle boundary fires when the queue drains.",
             "dim",
         ))
 

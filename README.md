@@ -181,8 +181,10 @@ Goal: the highest honest strict score (`amussis status` shows it; the default
 target is operator-configurable; 85 is the built-in default). Loop exactly as
 the skill describes: `amussis next`, do the one item it prints, run the
 resolve command it prints, then `amussis next` again.
-Do not skip or batch items, do not rescan mid-queue, and never self-initiate a
-review the queue did not offer. A resolve exiting 3 is a workflow gate to
+Do not skip or batch items, and never self-initiate a
+review the queue did not offer. Scans are safe mid-queue — findings
+refresh without breaking your queue; the cycle boundary fires when the
+queue drains. A resolve exiting 3 is a workflow gate to
 clear, not a blocker. Stop when `amussis next` reports no matching items and
 `amussis status --json` shows `strict_target.state` at or above; report genuine
 blockers instead of working around them.

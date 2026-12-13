@@ -455,9 +455,9 @@ def verify_disappeared(
     dispositions, and only records whose file still exists fall through to the
     suspect guard. A scan merge probes
     every origin; an import merge (``import_merge``) leaves review records to
-    the import door's own disposition. Manually
-    resolved items can be marked as scan-verified when they remain absent
-    from a detector confirmed to have run in this scan — but only for files the
+    the import door's own disposition. A suppressed open record is never
+    zone/scan_absent-resolved; manually resolved items can be scan-verified
+    when absent from a detector confirmed to have run — only for files the
     scan actually covered. A narrowed ``scan_path`` that excludes the file
     records ``scan_out_of_scope`` instead and never sets ``scan_verified``.
     """
@@ -643,7 +643,7 @@ def verify_disappeared(
         if previous_status == Status.OPEN:
             file_path = previous_file
             detector = detector_text
-            if zone_map and file_path and should_skip_issue(zone_map, file_path, detector):
+            if zone_map and file_path and not previous.get("suppressed") and should_skip_issue(zone_map, file_path, detector):
                 previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "zone_policy"
@@ -654,7 +654,7 @@ def verify_disappeared(
                 resolved_detectors.add(detector or "unknown")
                 resolved += 1
                 continue
-            if detector and confirmed_detectors is not None and detector in confirmed_detectors:
+            if detector and not previous.get("suppressed") and confirmed_detectors is not None and detector in confirmed_detectors:
                 previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = _SCAN_ABSENT_KIND

@@ -68,16 +68,28 @@ def _resolve_fixer_results(
     state["work_items"] = work_items
     state["issues"] = work_items
     resolved_ids = []
+    unmatched = 0
     for result in results:
         result_file = rel(result["file"])
         for symbol in [*result.get("removed", []), *result.get("resolved", [])]:
             issue_id = _fixed_record_for(work_items, detector, result_file, symbol)
-            if issue_id and work_items[issue_id]["status"] == Status.OPEN:
+            if not issue_id:
+                unmatched += 1
+                continue
+            if work_items[issue_id]["status"] == Status.OPEN:
                 work_items[issue_id]["status"] = Status.FIXED
                 work_items[issue_id]["note"] = (
                     f"auto-fixed by amussis autofix {fixer_name}"
                 )
                 resolved_ids.append(issue_id)
+    if unmatched:
+        print(
+            colorize(
+                f"  {unmatched} fixed symbol(s) not matched to any record — "
+                "fixed in tree, the next scan resolves it",
+                "dim",
+            )
+        )
     return resolved_ids
 
 

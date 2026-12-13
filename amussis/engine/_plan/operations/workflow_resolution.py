@@ -220,19 +220,29 @@ def ensure_triage_queue(plan: PlanModel) -> bool:
 
 
 def lifecycle_scan_count(state: Mapping[str, object]) -> int:
-    """Raw ``scan_count`` with measurement-only scans folded back out.
+    """Raw ``scan_count`` with non-boundary scans folded back out.
 
-    Measurement scans advance the raw counter (cadence consumers key off
-    it) but are not lifecycle scans, so every lifecycle comparison —
-    scan gate, postflight marker, skip resurfacing — must read the
-    folded count. Only the current side folds: a baseline recorded raw
-    already includes any measurements before it.
+    Mid-queue (deferred) scans advance the raw counter (cadence consumers
+    key off it) but are not lifecycle scans, so every lifecycle
+    comparison — scan gate, postflight marker, skip resurfacing — must
+    read the folded count. The deferred counter is
+    ``scan_metadata.deferred_scans_since_boundary``; the legacy
+    measurement counter ``measure_only_scans_since_baseline`` folds the
+    same way for states written by the retired measurement lane, and
+    both sum. Only the current side folds: a baseline recorded from the
+    folded count already excludes deferred scans before it.
     """
     raw_value = state.get("scan_count", 0)
     raw = raw_value if isinstance(raw_value, int) and not isinstance(raw_value, bool) else 0
     metadata = coerce_mapping(state.get("scan_metadata"))
-    measured = metadata.get("measure_only_scans_since_baseline")
-    folded = int(measured) if isinstance(measured, int) and not isinstance(measured, bool) else 0
+
+    def _counter(key: str) -> int:
+        value = metadata.get(key)
+        return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    folded = _counter("deferred_scans_since_boundary") + _counter(
+        "measure_only_scans_since_baseline"
+    )
     return max(0, raw - max(0, folded))
 
 
@@ -243,10 +253,11 @@ def scan_gate_status(
     """Return ``(scan_ran, start_count, current_count)`` or None without a cycle.
 
     One dialect only: callers pass the folded lifecycle count
-    (``lifecycle_scan_count(state)``) — measurement scans are folded out
+    (``lifecycle_scan_count(state)``) — deferred scans are folded out
     there, never here, so there is no second parameter to double-subtract
     through. Only the current side folds (see ``lifecycle_scan_count``):
-    a baseline recorded raw already includes any measurements before it.
+    a baseline recorded from the folded count already excludes deferred
+    scans before it.
     """
     scan_count_at_start = plan.get("scan_count_at_plan_start")
     if scan_count_at_start is None:

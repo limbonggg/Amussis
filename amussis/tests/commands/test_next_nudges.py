@@ -121,7 +121,7 @@ def test_render_subjective_bottleneck_stays_silent_when_mechanical_leads(
     assert "main bottleneck" not in capsys.readouterr().out
 
 
-def test_followup_scan_tip_notes_mid_queue_gate(monkeypatch, capsys) -> None:
+def test_followup_scan_tip_notes_scan_anytime(monkeypatch, capsys) -> None:
     monkeypatch.setattr(nudges_mod, "colorize", lambda text, _style: text)
     monkeypatch.setattr(nudges_mod, "scorecard_subjective", lambda *_a, **_k: [])
     monkeypatch.setattr(
@@ -147,6 +147,8 @@ def test_followup_scan_tip_notes_mid_queue_gate(monkeypatch, capsys) -> None:
 
     out = capsys.readouterr().out
     assert "cascade effects settle" in out
-    assert "gated" in out
-    assert "exit 3" in out
+    assert "run it anytime" in out.lower()
+    assert "cycle boundary fires when the queue drains" in out.lower()
+    assert "gated" not in out.lower()
+    assert "exit 3" not in out
     assert "--force-rescan" not in out

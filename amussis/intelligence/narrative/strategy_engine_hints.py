@@ -6,9 +6,8 @@ from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import FixerLeverage, LaneInfo
 
 _QUEUE_FIRST_GUIDANCE = (
-    "Finish the queue first — don't rescan mid-queue; use "
-    "`amussis scan --measure-only` for mid-queue proof and run a "
-    "full `amussis scan` after the queue drains."
+    "Scan anytime mid-queue — findings refresh without breaking "
+    "your queue; the cycle boundary fires when the queue drains."
 )
 
 

@@ -35,19 +35,84 @@ from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._state.schema import ensure_state_defaults
+# Verified tree-evidence kinds whose stamp evidences a member's absence.
+# Mirrors ``VERIFIED_RESOLUTION_KINDS`` in ``engine/_scoring/policy/core.py``
+# (kept literal: importing the private scoring package here would add a
+# facade-bypass pair the ratchet only allows to shrink).
+_SCAN_EVIDENCED_KINDS = frozenset(
+    {"file_deleted", "zone_policy", "excluded", "scan_absent", "lang_absent"}
+)
+
+
+def _member_absence_evidenced(
+    plan: PlanModel,
+    state: StateModel,
+    fid: str,
+    *,
+    known_ids: set[str] | None,
+    has_unreadable_sibling: bool,
+) -> bool:
+    """Whether a stripped member's absence carries scan evidence.
+
+    A member still in state evidences its absence when a person resolved
+    it (fixed / false_positive / wontfix) or the merge stamped a verified
+    tree-evidence kind. A member absent from state evidences its absence
+    when its supersession points at a live record, or the caller
+    established the cross-state union (``known_ids``) with every sibling
+    readable — absence from every state is then scan-verified, not merely
+    unobserved. Anything else (load-repair drops, unverified kinds) needs
+    an explicit disposition before the cluster may complete.
+    """
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    issue = issues.get(fid)
+    if issue is not None:
+        status = coerce_mapping(issue).get("status")
+        if status == Status.AUTO_RESOLVED:
+            return (
+                coerce_mapping(issue).get("resolution_kind")
+                in _SCAN_EVIDENCED_KINDS
+            )
+        return status in (Status.FIXED, Status.FALSE_POSITIVE, Status.WONTFIX)
+    entry = coerce_mapping(plan["superseded"]).get(fid)
+    if isinstance(entry, dict):
+        targets = [
+            entry.get("remapped_to"),
+            *coerce_sequence(entry.get("candidates")),
+        ]
+        for target in targets:
+            if not isinstance(target, str) or target not in issues:
+                continue
+            if coerce_mapping(issues[target]).get("status") in _ALIVE_STATUSES:
+                return True
+    return known_ids is not None and not has_unreadable_sibling
+
 
 def _complete_empty_manual_clusters(
     plan: PlanModel,
+    state: StateModel,
     *,
-    pre_sizes: dict[str, int],
+    pre_members: dict[str, list[str]],
+    known_ids: set[str] | None,
+    has_unreadable_sibling: bool,
     result: ReconcileResult,
 ) -> None:
     clusters = coerce_mapping(plan["clusters"])
-    for name, prev_size in pre_sizes.items():
-        if prev_size == 0:
+    for name, members in pre_members.items():
+        if not members:
             continue
         cluster = clusters.get(name)
         if cluster is None or len(coerce_sequence(cluster.get("issue_ids"))) != 0:
+            continue
+        if not all(
+            _member_absence_evidenced(
+                plan,
+                state,
+                fid,
+                known_ids=known_ids,
+                has_unreadable_sibling=has_unreadable_sibling,
+            )
+            for fid in members
+        ):
             continue
         result.clusters_completed.append(name)
         cluster["execution_status"] = EXECUTION_STATUS_DONE
@@ -279,8 +344,12 @@ def reconcile_plan_after_scan(
     referenced_ids = _referenced_plan_issue_ids(plan)
 
     clusters = coerce_mapping(plan["clusters"])
-    pre_sizes: dict[str, int] = {
-        name: len(coerce_sequence(cluster.get("issue_ids")))
+    pre_members: dict[str, list[str]] = {
+        name: [
+            fid
+            for fid in coerce_sequence(cluster.get("issue_ids"))
+            if isinstance(fid, str)
+        ]
         for name, cluster in clusters.items()
         if not name.startswith(EPIC_PREFIX)
     }
@@ -320,7 +389,14 @@ def reconcile_plan_after_scan(
             if issue and issue.get("status") == Status.DEFERRED:
                 issue["status"] = Status.OPEN
 
-    _complete_empty_manual_clusters(plan, pre_sizes=pre_sizes, result=result)
+    _complete_empty_manual_clusters(
+        plan,
+        state,
+        pre_members=pre_members,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        result=result,
+    )
     _reconcile_epic_clusters(
         plan,
         state,

@@ -20,7 +20,6 @@ class ScanQueryPayload(TypedDict, total=False):
     prev_strict_score: float | None
     prev_verified_strict_score: float | None
     profile: str
-    measure_only: bool
     noise_budget: int
     noise_global_budget: int
     hidden_by_detector: dict[str, int]

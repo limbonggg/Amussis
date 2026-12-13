@@ -46,7 +46,7 @@ from amussis.app.commands.scan.reporting.summary import (  # noqa: F401
     show_diff_summary,
     show_score_delta,
 )
-from amussis.app.commands.scan.workflow import (ScanRuntime, refuse_measure_only_conflicts, ScanStateContractError,
+from amussis.app.commands.scan.workflow import (ScanRuntime, ScanStateContractError,
     ScanTargetUnscannableError,
     merge_scan_results,
     persist_reminder_history,
@@ -329,9 +329,9 @@ def _refuse_invalid_lang_runtime_options(args: argparse.Namespace) -> None:
     """Refuse a malformed or unsupported ``--lang-opt`` before anything writes.
 
     ``prepare_scan_runtime`` raises the same error, but only after
-    ``scan_queue_preflight`` has created ``.amussis/`` and appended a
-    progression event.  Argument validation belongs above the preflight, with
-    the other target checks, so a refused invocation leaves no artifact.
+    ``scan_queue_preflight`` has run.  Argument validation belongs above the
+    preflight, with the other target checks, so a refused invocation leaves
+    no artifact.
     """
     if getattr(args, "by_language", False):
         return
@@ -353,15 +353,13 @@ def _validate_scan_target(args: argparse.Namespace) -> None:
     ``Path("")`` is ``Path(".")``, so an empty value would silently mean "the
     whole project"; a non-directory would be caught only inside
     ``prepare_scan_runtime``, after ``scan_queue_preflight`` had already
-    created ``.amussis/`` and appended a progression event.  An explicit
-    ``--lang`` is argument validation too, and an unknown name must refuse
-    (exit 2) before the preflight appends a progression event or raises its
-    gate -- otherwise the exit code would depend on whether ``--path`` was
-    also given.  ``--lang-opt`` is the same class of check: a malformed or
-    unsupported key must refuse before the preflight writes.
-    ``prepare_scan_runtime`` repeats the checks for library callers.
+    run.  An explicit ``--lang`` is argument validation too, and an unknown
+    name must refuse (exit 2) before side effects -- otherwise the exit code
+    would depend on whether ``--path`` was also given.  ``--lang-opt`` is
+    the same class of check: a malformed or unsupported key must refuse
+    before the preflight runs.  ``prepare_scan_runtime`` repeats the checks
+    for library callers.
     """
-    refuse_measure_only_conflicts(args)
     refuse_empty_target_args(args)
     if getattr(args, "lang", None) is not None:
         resolve_lang(args)

@@ -37,32 +37,16 @@ from amussis.engine._plan.schema import empty_plan
 
 
 def test_lang_opt_is_refused_before_preflight_writes(monkeypatch, tmp_path):
-    """A live cycle makes the preflight append a progression event.
+    """The refusal precedes any preflight side effect.
 
-    The event is the artifact: a refused invocation must leave no trace, so the
-    ``--lang-opt`` refusal has to happen before ``scan_queue_preflight`` runs.
+    A refused invocation must leave no trace under the project, so the
+    ``--lang-opt`` refusal happens before ``scan_queue_preflight`` runs.
     """
-    from amussis.app.commands.helpers.queue_progress import QueueBreakdown
-
     (tmp_path / "sample.py").write_text("x = 1\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
     write = MagicMock()
-    monkeypatch.setattr(scan_preflight_mod, "_log_preflight", write)
-    monkeypatch.setattr(
-        scan_preflight_mod,
-        "resolve_plan_load_status",
-        lambda: SimpleNamespace(
-            plan={"plan_start_scores": {"strict": 80.0}},
-            degraded=False,
-            error_kind=None,
-        ),
-    )
-    monkeypatch.setattr(
-        scan_preflight_mod,
-        "plan_aware_queue_breakdown",
-        lambda *_args, **_kwargs: QueueBreakdown(queue_total=0, workflow=0),
-    )
+    monkeypatch.setattr(scan_preflight_mod, "_log_preflight", write, raising=False)
 
     args = SimpleNamespace(
         path=".", state=None, lang="python", lang_opt=["not_a_real_option=1"]
@@ -286,7 +270,7 @@ def test_force_rescan_message_does_not_claim_reconciliation_is_skipped(capsys):
     scan_preflight_mod.scan_queue_preflight(args)
 
     out = capsys.readouterr().out
-    assert "bypassing queue completion check" in out
+    assert "ending the current cycle early" in out
     assert "will be skipped" not in out
     assert "still runs" in out
 

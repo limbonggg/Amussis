@@ -369,6 +369,7 @@ def test_scan_refuses_a_local_state_with_an_external_target(tmp_path):
         with patch(
             "amussis.app.commands.scan.cmd.scan_preflight_mod.scan_queue_preflight",
             preflight,
+            create=True,
         ):
             with pytest.raises(TargetOutsideProjectError) as excinfo:
                 cmd_scan(
@@ -460,6 +461,7 @@ def test_scan_refuses_before_the_queue_preflight(tmp_path):
         with patch(
             "amussis.app.commands.scan.cmd.scan_preflight_mod.scan_queue_preflight",
             preflight,
+            create=True,
         ):
             with pytest.raises(TargetOutsideProjectError):
                 cmd_scan(_args(path=str(sibling), by_language=False))

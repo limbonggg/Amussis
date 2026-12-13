@@ -20,6 +20,7 @@ import pytest
 from amussis.app.commands.scan import absent_language_reconcile as mod
 from amussis.app.commands.scan.cmd import _reconcile_absent_languages
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine._scoring.policy.core import is_failure
 from amussis.engine._state.schema import empty_state
 from amussis.engine.plan_state import load_plan, save_plan
 from amussis.state_io import save_state
@@ -246,6 +247,46 @@ def test_manual_disposition_in_absent_language_stays_put(tmp_path, set_project_r
     assert record["status"] == "wontfix"
     attestation = record.get("resolution_attestation") or {}
     assert attestation.get("scan_verified") is not True
+
+def test_surviving_file_records_resolve_lang_absent(
+    tmp_path, set_project_root, monkeypatch
+):
+    """Finder-empty language: surviving-file OPEN records resolve lang_absent.
+
+    The python finder finds nothing, so no detector will ever run for the
+    language again: finder-emptiness is direct tree evidence (same class
+    as file_deleted). Manual dispositions and project-level review records
+    stay untouched.
+    """
+    root = set_project_root
+    (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [])
+    wontfix = _open_issue("smells::keep.py::y", "keep.py")
+    wontfix["status"] = "wontfix"
+    state_path = _write_state(
+        root,
+        "python",
+        [
+            _open_issue("smells::keep.py::x", "keep.py"),
+            wontfix,
+            _make_raw_issue(
+                "review::.::naming", detector="review", file=".", lang="python"
+            ),
+        ],
+    )
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert len(summaries) == 1
+    assert "state-python.json" in summaries[0]
+    assert "no sources left" in summaries[0]
+    assert "language absent" in summaries[0]
+    record = _record(state_path, "smells::keep.py::x")
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "lang_absent"
+    assert is_failure(record, "strict") is False
+    assert _record(state_path, "smells::keep.py::y")["status"] == "wontfix"
+    assert _record(state_path, "review::.::naming")["status"] == "open"
 
 def _sweep_args(**overrides) -> SimpleNamespace:
     defaults = {"state": None, "_by_language_child": False, "path": "."}

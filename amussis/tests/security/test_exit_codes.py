@@ -22,7 +22,6 @@ from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
     PlanGateBlockedError,
-    ScanQueueBlockedError,
     ScanRequiredError,
     TriageValidationError,
     UsageError,
@@ -69,7 +68,6 @@ class TestClassDefaults:
         [
             (CommandError, EXIT_FAILURE, "failure"),
             (PacketValidationError, EXIT_USAGE, "usage"),
-            (ScanQueueBlockedError, EXIT_BLOCKED, "blocked"),
             (PlanGateBlockedError, EXIT_BLOCKED, "blocked"),
             (ScanRequiredError, EXIT_BLOCKED, "blocked"),
             (TriageValidationError, EXIT_USAGE, "usage"),
@@ -83,7 +81,7 @@ class TestClassDefaults:
 
     def test_subclass_defaults_are_class_level(self):
         assert PacketValidationError.default_exit_code == EXIT_USAGE
-        assert ScanQueueBlockedError.default_exit_code == EXIT_BLOCKED
+        assert PlanGateBlockedError.default_exit_code == EXIT_BLOCKED
 
 
 class TestExplicitOverride:
@@ -96,7 +94,7 @@ class TestExplicitOverride:
 
     def test_override_leaves_the_category_alone(self):
         """A bespoke number must not silently relabel what went wrong."""
-        exc = ScanQueueBlockedError("x", exit_code=9)
+        exc = PlanGateBlockedError("x", exit_code=9)
         assert exc.exit_code == 9
         assert exc.code == "blocked"
 

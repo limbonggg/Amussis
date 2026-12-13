@@ -8,7 +8,7 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 
 | Command | What it does |
 | --- | --- |
-| `scan` | Run all detectors, update state, show the score diff (`--measure-only` refreshes mechanical findings without lifecycle semantics) |
+| `scan` | Run all detectors, update state, show the score diff (safe mid-queue: findings refresh, the cycle boundary fires when the queue drains) |
 | `status` | Full project dashboard: score, dimensions, progress, coaching |
 | `next` | Show the next execution item from the living plan |
 | `backlog` | Show broader backlog items not currently driving execution |
@@ -43,16 +43,14 @@ Project root: by default the current directory; set `AMUSSIS_ROOT=<project>`
 to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
 running from a monorepo root against one sub-project. Without it, a scan
 target outside the active root is refused with `AMUSSIS_ROOT=…` named as
-the remedy. Mid-queue rescans are refused (exit `3`) unless
-`amussis scan --force-rescan --attest "…"` is given. The measurement lane
-`amussis scan --measure-only` is the non-lifecycle alternative: it is
-exempt from the mid-queue gate, refreshes mechanical findings and runs
-structural plan reconciliation (rekey/resurface), but never consumes plan-start scores,
-advances the lifecycle phase, unblocks the scan gate, or expires
-provisional overrides. It conflicts with `--force-rescan` (exit `2`).
-Its completion is recorded as a distinct `measure_only_scan_completed`
-progression event, and `status` notes when the last measurement is
-newer than the last full scan.
+the remedy. Scans are safe mid-queue: a plain scan refreshes findings
+(merge, structural reconciliation, staleness) while every lifecycle
+effect stays deferred — no plan-start score is consumed, the phase does
+not advance, and provisional overrides do not expire — because the cycle
+boundary fires only when the queue drains; a queue-empty scan owns the
+transition. `--force-rescan --attest "…"` is the attested cycle reset:
+it ends the current cycle early, fires the boundary immediately, and
+resets the plan-start score.
 
 ## Output and exit codes
 
@@ -74,7 +72,7 @@ forwards the child's code (see the note below the table).
 | `0` | The command did what was asked | Continue |
 | `1` | It ran and failed, for a reason you cannot fix by changing the invocation | Report the failure; do not retry blindly |
 | `2` | The invocation or its input was wrong (bad flag, missing file, malformed payload) | Fix the input and retry |
-| `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, unfinished execution queue, no supported code under the scan path, untrusted state layout) | Clear the named gate or repair the layout, then retry |
+| `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, no supported code under the scan path, untrusted state layout) | Clear the named gate or repair the layout, then retry |
 | `130` | Interrupted (SIGINT, `128 + 2`) | Treat as cancelled |
 
 `2` and `3` carry the useful information: `2` is retryable after correcting

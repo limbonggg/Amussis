@@ -38,7 +38,7 @@ from amussis.engine._state.schema import (
 # ``VERIFIED_RESOLUTION_KINDS`` in ``engine/_scoring/policy/core.py``; a pin in
 # ``test_merge_precedence_precedence_pins.py`` fails if the two drift apart.
 _VERIFIED_AUTO_RESOLVED_KINDS = frozenset(
-    {"file_deleted", "zone_policy", "excluded", "scan_absent"}
+    {"file_deleted", "zone_policy", "excluded", "scan_absent", "lang_absent"}
 )
 
 
