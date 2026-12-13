@@ -516,6 +516,39 @@ class TestCompilerInvocationFailure:
         with pytest.raises(CommandError):
             phase_unused(tmp_path / "src", lang)
 
+    def test_nonzero_returncode_without_npm_markers_is_not_a_clean_zero(
+        self, tmp_path, monkeypatch
+    ):
+        """The returncode arm fails independently of the npm-marker arm.
+
+        The invocation-failure channel has two arms — npm invocation-error
+        lines, and a nonzero returncode without located diagnostics. The
+        other cases combine both signals, so this one uses silent nonzero
+        output to pin the returncode arm on its own.
+        """
+
+        class _Result:
+            returncode = 1
+            stdout = ""
+            stderr = ""
+
+        def _fake_run(*args, **kwargs):
+            if "--showConfig" in args[0]:
+                return subprocess.CompletedProcess(args[0], 0, "{}", "")
+            return _Result()
+
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+
+        with pytest.raises(CommandError):
+            detect_unused(tmp_path / "src")
+
     def test_npx_failure_without_a_returncode_is_not_a_clean_zero(
         self, tmp_path, monkeypatch
     ):
