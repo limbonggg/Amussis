@@ -162,31 +162,30 @@ Paste this into a fresh agent session at the repository root. It installs Amussi
 Install Amussis (Python 3.11+) and use it to improve this codebase.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
+amussis skill install
+
+First — before anything else — read the skill file that just landed
+(.agents/skills/amussis/SKILL.md, or run `amussis skill path` to locate the
+bundled copy). It is the operating manual: workflow, gates, review protocol,
+and scoring rules. Everything below is a summary; the skill is authoritative.
+
+export AMUSSIS_REVIEW_ANCHOR_KEY="<the-operator-pastes-a-secret-32-plus-chars-here>"
+# operator env only, never committed; the operator sets it BEFORE the first scan/review
 printf '\n.amussis/\n' >> .gitignore
 git checkout -b amussis/code-health   # health work never lands directly on main
-export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo; set BEFORE the first scan/review
 amussis scan --path .
 
 Goal: the highest honest strict score (`amussis status` shows it; the default
-target is 85). Follow the scan's instructions for agents — they are the
-operating manual.
-Loop: run `amussis next`, do the item it prints, run the resolve command it
-prints, then run `amussis next` again. Do not skip or batch items, do not
-rescan mid-queue, and never self-initiate a review the queue did not offer —
-the initial subjective review surfaces right after the fresh scan (before
-any execution), while re-reviews surface only after execution drains.
-A resolve exiting 3 is a workflow
-gate to clear (scan step, triage stage), not a blocker. When a review item
-surfaces, follow its instructions exactly: reviewer subagents read only the
-blind packet, never query.json. If this directory holds several independent
-programs, scan each coherent project path separately instead.
-Stop when `amussis next` reports no matching items and `amussis status` shows
-the strict score at or above the target. If a step is genuinely blocked —
-something outside the workflow — report the blocker instead of working
-around it.
+target is 85). Loop exactly as the skill describes: `amussis next`, do the one
+item it prints, run the resolve command it prints, then `amussis next` again.
+Do not skip or batch items, do not rescan mid-queue, and never self-initiate a
+review the queue did not offer. A resolve exiting 3 is a workflow gate to
+clear, not a blocker. Stop when `amussis next` reports no matching items and
+`amussis status` shows the strict score at or above the target; report genuine
+blockers instead of working around them.
 ```
 
-The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. Any harness that loads skills can load that file directly — copy it into the harness's skills directory. Amussis installs nothing.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly.
 
 ## How the loop works
 
