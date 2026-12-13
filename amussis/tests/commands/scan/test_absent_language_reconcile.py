@@ -1,12 +1,13 @@
 """Absent-language state reconciliation (deleted-file sweep).
 
 When every source file of a language is deleted, the language is never
-detected again, its ``state-<lang>.json`` stops being merged, and its
-file-anchored findings persist as unmarked open records. The scan command's
-absent-language sweep verifies those recorded files against the tree: open
+detected again, its records in the one project state file stop being
+merged, and its file-anchored findings persist as unmarked open records.
+The scan command's absent-language sweep derives the doc's languages from
+its records and verifies those recorded files against the tree: open
 findings on files that no longer exist resolve as ``file_deleted``, and
 nothing else is claimed — no absence, no scan metadata, no manual
-dispositions, no review-import records.
+dispositions, no review-import records, and no other language's records.
 """
 
 from __future__ import annotations
@@ -31,18 +32,28 @@ def _open_issue(fid: str, file: str, *, lang: str = "python") -> dict:
 
 _SCANNED_AT = "2025-06-01T00:00:00+00:00"
 
-def _write_state(root: Path, lang: str, issues: list[dict]) -> Path:
-    """Persist a scanned-looking state (a real one always has last_scan).
+def _state_path(root: Path) -> Path:
+    return root / ".amussis" / "state.json"
 
-    Without scan metadata, ``load_state`` treats the document as never-scanned
-    and lets a saved plan reconstruct over it — a recovery path, not what a
-    scan-written state file looks like.
+
+def _write_state(root: Path, lang: str, issues: list[dict]) -> Path:
+    """Add *issues* to the one project doc and persist it.
+
+    Every language lands in the same ``state.json``; repeated calls
+    accumulate records the way scans of different languages merge into the
+    single document. The doc always carries ``last_scan``: without scan
+    metadata, ``load_state`` treats it as never-scanned and lets a saved
+    plan reconstruct over it — a recovery path, not what a scan-written
+    state file looks like.
     """
-    state = empty_state()
+    state_path = _state_path(root)
+    if state_path.exists():
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    else:
+        state = empty_state()
     state["last_scan"] = _SCANNED_AT
     for issue in issues:
         state["work_items"][issue["id"]] = issue
-    state_path = root / ".amussis" / f"state-{lang}.json"
     save_state(state, state_path)
     return state_path
 
@@ -63,13 +74,14 @@ def test_absent_language_state_resolves_deleted_file_findings(
     summaries = mod.reconcile_absent_language_states(root, ".")
 
     assert len(summaries) == 1
-    assert "state-python.json" in summaries[0]
+    assert "state.json" in summaries[0]
+    assert "python" in summaries[0]
     document = json.loads(state_path.read_text(encoding="utf-8"))
     record = document["work_items"]["smells::gone.py::dead"]
     assert record["status"] == "auto_resolved"
     assert record["resolution_kind"] == "file_deleted"
     assert "no longer exists" in record["note"]
-    assert document["scan_count"] == before["scan_count"]
+    assert document.get("scan_metadata") == before.get("scan_metadata")
     assert document.get("scan_history") == before.get("scan_history")
     assert document.get("potentials") == before.get("potentials")
 
@@ -94,7 +106,7 @@ def test_review_import_records_survive_the_sweep(tmp_path, set_project_root):
     assert document["work_items"]["review::.::naming"]["status"] == "open"
 
 def test_present_language_state_is_left_alone(tmp_path, set_project_root):
-    """A language with sources under the path is never swept."""
+    """Languages with sources under the path are never swept."""
     root = set_project_root
     (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
     state_path = _write_state(
@@ -106,6 +118,55 @@ def test_present_language_state_is_left_alone(tmp_path, set_project_root):
     assert summaries == []
     assert _record(state_path, "smells::keep.py::x")["status"] == "open"
 
+
+def test_other_language_records_are_left_alone(tmp_path, set_project_root):
+    """Sweeping an absent language touches no other language's records."""
+    root = set_project_root
+    (root / "keep.js").write_text("export const x = 1;\n", encoding="utf-8")
+    state_path = _write_state(
+        root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
+    )
+    _write_state(
+        root,
+        "javascript",
+        [_open_issue("smells::keep.js::x", "keep.js", lang="javascript")],
+    )
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert len(summaries) == 1
+    assert _record(state_path, "smells::gone.py::dead")["status"] == "auto_resolved"
+    assert _record(state_path, "smells::keep.js::x")["status"] == "open"
+
+
+def test_lang_less_records_are_not_attributed_to_any_sweep(
+    tmp_path, set_project_root, monkeypatch
+):
+    """A record with no language stamp belongs to no sweep.
+
+    The finder proved python empty, but an unattributed record cannot be
+    claimed as a python finding: it stays open for whichever door owns it.
+    """
+    root = set_project_root
+    (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [])
+    unattributed = _open_issue("smells::keep.py::x", "keep.py")
+    del unattributed["lang"]
+    state_path = _write_state(
+        root,
+        "python",
+        [
+            _open_issue("smells::gone.py::dead", "gone.py"),
+            unattributed,
+        ],
+    )
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert len(summaries) == 1
+    assert _record(state_path, "smells::gone.py::dead")["status"] == "auto_resolved"
+    assert _record(state_path, "smells::keep.py::x")["status"] == "open"
+
 def test_root_sweep_covers_a_narrower_state_scope(tmp_path, set_project_root):
     """A root scan proves absence under every narrower scope it contains."""
     root = set_project_root
@@ -115,7 +176,7 @@ def test_root_sweep_covers_a_narrower_state_scope(tmp_path, set_project_root):
     state["work_items"]["smells::src/gone.py::dead"] = _open_issue(
         "smells::src/gone.py::dead", "src/gone.py"
     )
-    state_path = root / ".amussis" / "state-python.json"
+    state_path = root / ".amussis" / "state.json"
     save_state(state, state_path)
 
     summaries = mod.reconcile_absent_language_states(root, ".")
@@ -138,22 +199,13 @@ def test_narrow_sweep_does_not_cover_a_broader_state_scope(tmp_path, set_project
     assert summaries == []
     assert _record(state_path, "smells::gone.py::dead")["status"] == "open"
 
-def test_unknown_language_state_file_is_left_alone(tmp_path, set_project_root):
-    """A state file naming an unregistered language is skipped, not deleted."""
+def test_unknown_language_records_are_left_alone(tmp_path, set_project_root):
+    """Records naming an unregistered language are skipped, not deleted."""
     root = set_project_root
-    state_path = root / ".amussis" / "state-klingon.json"
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(
-        json.dumps(
-            {
-                "work_items": {
-                    "smells::gone.py::dead": _open_issue(
-                        "smells::gone.py::dead", "gone.py"
-                    )
-                }
-            }
-        ),
-        encoding="utf-8",
+    state_path = _write_state(
+        root,
+        "klingon",
+        [_open_issue("smells::gone.py::dead", "gone.py", lang="klingon")],
     )
 
     summaries = mod.reconcile_absent_language_states(root, ".")
@@ -171,19 +223,10 @@ def test_finderless_language_state_is_left_alone(
         mod, "get_lang", lambda name: SimpleNamespace(name=name, file_finder=None)
     )
     monkeypatch.setattr(mod, "detect_present_languages", lambda path: [])
-    state_path = root / ".amussis" / "state-fakelang.json"
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(
-        json.dumps(
-            {
-                "work_items": {
-                    "smells::gone.py::dead": _open_issue(
-                        "smells::gone.py::dead", "gone.py"
-                    )
-                }
-            }
-        ),
-        encoding="utf-8",
+    state_path = _write_state(
+        root,
+        "fakelang",
+        [_open_issue("smells::gone.py::dead", "gone.py", lang="fakelang")],
     )
 
     summaries = mod.reconcile_absent_language_states(root, ".")
@@ -192,9 +235,15 @@ def test_finderless_language_state_is_left_alone(
     assert _record(state_path, "smells::gone.py::dead")["status"] == "open"
 
 def test_unparsable_state_is_left_untouched(tmp_path, set_project_root):
-    """A corrupt document is never the sweep's to replace."""
+    """A corrupt document fails the whole sweep closed, byte-untouched.
+
+    One project doc is the whole store now, so a corrupt doc blocks the
+    sweep for every language instead of one file among many. The sweep is
+    never the writer that quarantines or replaces it; recovery belongs to
+    the load door's backup path.
+    """
     root = set_project_root
-    state_path = root / ".amussis" / "state-python.json"
+    state_path = root / ".amussis" / "state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text("{not json", encoding="utf-8")
 
@@ -202,11 +251,12 @@ def test_unparsable_state_is_left_untouched(tmp_path, set_project_root):
 
     assert summaries == []
     assert state_path.read_text(encoding="utf-8") == "{not json"
+    assert not (root / ".amussis" / "state.json.bak").exists()
 
 def test_plan_references_to_swept_findings_are_superseded(
     tmp_path, set_project_root
 ):
-    """Queue references to swept findings supersede; sibling-language ids keep."""
+    """Queue references to swept findings supersede; other-language ids keep."""
     root = set_project_root
     _write_state(
         root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
@@ -278,7 +328,7 @@ def test_surviving_file_records_resolve_lang_absent(
     summaries = mod.reconcile_absent_language_states(root, ".")
 
     assert len(summaries) == 1
-    assert "state-python.json" in summaries[0]
+    assert "state.json" in summaries[0]
     assert "no sources left" in summaries[0]
     assert "language absent" in summaries[0]
     record = _record(state_path, "smells::keep.py::x")
@@ -319,11 +369,11 @@ def test_reconcile_helper_prints_summaries(monkeypatch, capsys, tmp_path):
     """Sweep summaries surface in scan output."""
     monkeypatch.setattr(
         "amussis.app.commands.scan.cmd.reconcile_absent_language_states",
-        lambda *a: ["reconciled state-python.json: 1 finding(s)"],
+        lambda *a: ["reconciled state.json: 1 finding(s)"],
     )
     _reconcile_absent_languages(_sweep_args(), tmp_path, ".")
     out = capsys.readouterr().out
-    assert "state-python.json" in out
+    assert "state.json" in out
 
 def test_reconcile_helper_swallows_sweep_failures(monkeypatch, tmp_path):
     """A broken sweep must not fail the scan that invoked it."""
@@ -409,3 +459,31 @@ def test_deeply_nested_sibling_is_unreadable_and_left_untouched(
     assert mod._looks_like_state_document(sibling) is False
 
     assert sibling.read_bytes() == before
+
+
+def test_legacy_only_state_is_consolidated_then_swept(
+    tmp_path, set_project_root
+):
+    """No ``state.json`` yet: the sweep consolidates the legacy file first.
+
+    The all-absent ``--by-language`` refusal reaches the sweep with no prior
+    state load in the invocation, so discovery must fold the legacy
+    per-language file into the one doc through the load door instead of
+    reporting an empty store.
+    """
+    root = set_project_root
+    state = empty_state()
+    state["last_scan"] = _SCANNED_AT
+    state["work_items"]["smells::gone.py::dead"] = _open_issue(
+        "smells::gone.py::dead", "gone.py"
+    )
+    legacy_path = root / ".amussis" / "state-python.json"
+    legacy_path.parent.mkdir(parents=True, exist_ok=True)
+    save_state(state, legacy_path)
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert len(summaries) == 1
+    record = _record(root / ".amussis" / "state.json", "smells::gone.py::dead")
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "file_deleted"

@@ -7,6 +7,7 @@ import sys
 
 from amussis.app.commands.review.followup_scan import FollowupScanDeps
 from amussis.app.commands.review.followup_scan import run_followup_scan
+from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.state import empty_state, save_state
@@ -33,7 +34,8 @@ def test_followup_scan_runs_and_refreshes_with_queued_work_remaining(
         "summary": "Ambiguous helper name",
         "detail": {"dimension": "naming_quality"},
     }
-    state_path = project_root / ".amussis" / "state-python.json"
+    # Phase 4 single-file state: the child scan writes state.json.
+    state_path = project_root / ".amussis" / "state.json"
     save_state(state, state_path)
     plan = empty_plan()
     plan["queue_order"] = [review_id]
@@ -41,7 +43,9 @@ def test_followup_scan_runs_and_refreshes_with_queued_work_remaining(
     plan["refresh_state"] = {"lifecycle_phase": "execute"}
     plan_path = state_path.parent / "plan.json"
     save_plan(plan, plan_path)
-    scan_count_before = state["scan_count"]
+    scan_count_before = scan_metadata_by_lang(state).get("python", {}).get(
+        "scan_count", 0
+    )
 
     code = run_followup_scan(
         lang_name="python",
@@ -62,6 +66,8 @@ def test_followup_scan_runs_and_refreshes_with_queued_work_remaining(
     from amussis.state import load_state
 
     after = load_state(state_path)
-    assert after["scan_count"] == scan_count_before + 1
+    assert (
+        scan_metadata_by_lang(after)["python"]["scan_count"] == scan_count_before + 1
+    )
     # Findings refreshed (the review record survived the merge untouched).
     assert after["work_items"][review_id]["status"] == "open"

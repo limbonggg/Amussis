@@ -104,7 +104,7 @@ for languages: import `amussis.languages.framework`, not broad
 
 ```
 scan:   LangRun phases (extractors → detectors → normalize) → generate_issues
-        → engine/_state/merge.py merge_scan → recompute_stats → state-<lang>.json
+        → engine/_state/merge.py merge_scan → recompute_stats → state.json
         → reconcile_plan_post_scan → plan.json
 review: intelligence/review prepare packets → external reviewing agent (no LLM
         call inside the package) → import issues → same merge_scan door
@@ -124,8 +124,8 @@ Invariants you must not break:
   detector is suspect, while import-origin records stay with the import door
   and fall through to the deletion probe. Direct tree evidence outranks the
   guard: a source file that no longer exists resolves as `file_deleted` even
-  when its detector is suspect, and the scan command reconciles
-  `state-<lang>.json` files whose language has no sources left (the merge
+  when its detector is suspect, and the scan command sweeps the one
+  `state.json` for languages with no sources left (a record-level merge
   runs with no `potentials`, so absence alone still cannot resolve anything).
   Scan merges resolve every origin; import merges leave review records to the
   import gate's own disposition.

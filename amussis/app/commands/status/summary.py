@@ -7,6 +7,11 @@ from amussis.app.commands.helpers.score_update import is_score_confidence_reduce
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score
+from amussis.engine.contracts.state_reads import (
+    last_scan_for_lang,
+    scan_count_total,
+    scan_path_of,
+)
 from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.state_io import (
@@ -104,7 +109,7 @@ def _measurement_freshness_line(state: dict) -> str | None:
     measured_at = metadata.get("last_measurement_scan")
     if not isinstance(measured_at, str) or not measured_at:
         return None
-    last_full = state.get("last_scan")
+    last_full = last_scan_for_lang(state) or None
     if isinstance(last_full, str) and measured_at <= last_full:
         return None
     return (
@@ -137,7 +142,7 @@ def print_scan_metrics(state: dict) -> None:
             return
         print(
             colorize(
-                f"  Scans: {state.get('scan_count', 0)} | Last: {state.get('last_scan', 'never')}",
+                f"  Scans: {scan_count_total(state) or 0} | Last: {last_scan_for_lang(state) or 'never'}",
                 "dim",
             )
         )
@@ -157,12 +162,12 @@ def print_scan_metrics(state: dict) -> None:
         print(
             colorize(
                 f"  {total_files} files · {loc_str} LOC · {total_dirs} dirs · "
-                f"Last scan: {state.get('last_scan', 'never')}",
+                f"Last scan: {last_scan_for_lang(state) or 'never'}",
                 "dim",
             )
         )
         return
-    print(colorize(f"  Scans: {state.get('scan_count', 0)} | Last: {state.get('last_scan', 'never')}", "dim"))
+    print(colorize(f"  Scans: {scan_count_total(state) or 0} | Last: {last_scan_for_lang(state) or 'never'}", "dim"))
 
 
 def print_scan_completeness(state: dict) -> None:
@@ -187,7 +192,7 @@ def print_open_scope_breakdown(state: dict) -> None:
     if not isinstance(issues, dict):
         return
 
-    counts = open_scope_breakdown(issues, state.get("scan_path"))
+    counts = open_scope_breakdown(issues, scan_path_of(state))
     print(
         colorize(
             "  "

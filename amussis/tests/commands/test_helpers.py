@@ -309,43 +309,45 @@ def test_state_path_accepts_another_projects_state_file_outside_the_root(
 
 
 def test_state_path_from_lang_arg():
-    """--lang argument produces .amussis/state-{lang}.json."""
+    """--lang no longer picks the file: one project state for every language."""
     args = SimpleNamespace(state=None, lang="python")
     result = state_path(args)
     assert result is not None
-    assert result.name == "state-python.json"
+    assert result.name == "state.json"
     assert ".amussis" in str(result)
 
 
-def test_state_path_no_args_with_auto_detect(monkeypatch):
-    """When neither --state nor --lang is set, auto_detect_lang_name is called."""
-    args = SimpleNamespace(state=None, lang=None)
-    monkeypatch.setattr(
-        "amussis.app.commands.helpers.state.auto_detect_lang_name",
-        lambda _: "typescript",
-    )
-    monkeypatch.setattr(
-        "amussis.app.commands.helpers.state._sole_existing_lang_state_file",
-        lambda: None,
-    )
-    result = state_path(args)
+def test_state_path_no_args_resolves_the_single_project_state():
+    """Without --state the default is the one .amussis/state.json, always."""
+    result = state_path(SimpleNamespace(state=None, lang=None))
     assert result is not None
-    assert "state-typescript.json" in str(result)
+    assert result.name == "state.json"
+    assert ".amussis" in str(result)
 
 
-def test_state_path_returns_none_when_nothing_detected(monkeypatch):
-    """When auto-detection fails and no fallback state file exists, returns None."""
-    args = SimpleNamespace(state=None, lang=None)
+def test_state_path_never_returns_none_without_an_explicit_state():
+    """No detected language and no legacy file still resolves state.json."""
+    result = state_path(SimpleNamespace(state=None, lang=None, command="status"))
+    assert result is not None
+    assert result.name == "state.json"
+
+
+def test_state_path_ignores_a_sole_legacy_lang_file(tmp_path, monkeypatch):
+    """A lone legacy state-<lang>.json is consolidation input, not the default.
+
+    Resolution returns the single project state; the legacy file is picked up
+    by consolidation at load, never silently preferred as the default path.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    (state_dir / "state-typescript.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
-        "amussis.app.commands.helpers.state.auto_detect_lang_name",
-        lambda _: None,
+        "amussis.app.commands.helpers.state.get_project_root", lambda: tmp_path
     )
-    monkeypatch.setattr(
-        "amussis.app.commands.helpers.state._sole_existing_lang_state_file",
-        lambda: None,
-    )
-    result = state_path(args)
-    assert result is None
+
+    for command in ("status", "scan"):
+        args = SimpleNamespace(state=None, lang="python", command=command)
+        assert state_path(args) == state_dir / "state.json"
 
 
 def test_empty_path_is_refused():
@@ -368,15 +370,11 @@ def test_empty_target_args_accepts_real_values():
     assert refuse_empty_target_args(SimpleNamespace(path=None, state="s.json")) is None
 
 
-def test_state_path_ignores_empty_state_string(monkeypatch):
+def test_state_path_ignores_empty_state_string():
     """``--state ""`` must not be treated as the explicit path ``Path("")``."""
-    monkeypatch.setattr(
-        "amussis.app.commands.helpers.state.auto_detect_lang_name",
-        lambda _: "python",
-    )
     result = state_path(SimpleNamespace(state="", lang=None))
     assert result is not None
-    assert result.name == "state-python.json"
+    assert result.name == "state.json"
 
 
 def test_require_issue_inventory_with_last_scan():

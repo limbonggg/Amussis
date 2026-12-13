@@ -14,6 +14,7 @@ from amussis.engine.plan_state import (
     is_synthetic_id,
 )
 from amussis.engine.plan_ops import lifecycle_scan_count
+from amussis.engine.contracts.state_reads import last_scan_for_lang
 from amussis.engine.plan_ops import remove_queue_entries
 from amussis.engine.plan_state import triage_review_issue_snapshot_hash
 from amussis.engine.plan_ops import (
@@ -86,7 +87,7 @@ def _sync_completion_meta(
     coverage_ids: set[str],
 ) -> tuple[dict[str, Any], str]:
     meta = ensure_triage_meta(plan)
-    if state.get("last_scan"):
+    if last_scan_for_lang(state):
         meta["issue_snapshot_hash"] = triage_review_issue_snapshot_hash(plan, state)
     elif not meta.get("issue_snapshot_hash"):
         meta.pop("issue_snapshot_hash", None)
@@ -189,7 +190,7 @@ def _restore_postflight_scan_completion_for_current_scan(
     scan snapshot, so leaving the marker cleared incorrectly bounces `next`
     back to `workflow::run-scan` instead of the freshly triaged review work.
     """
-    if not state.get("last_scan"):
+    if not last_scan_for_lang(state):
         return
     mark_postflight_scan_completed(plan, scan_count=lifecycle_scan_count(state))
 

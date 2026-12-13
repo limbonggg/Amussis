@@ -100,15 +100,25 @@ def test_stable_deferred_batch_escalates_after_three_scans() -> None:
         "last_completed_at": "2026-01-01T00:00:00Z",
         "triaged_ids": [],
     }
-    state["scan_count"] = 10
-    state["last_scan"] = "2026-06-01T00:00:00Z"
+    def _advance(count: int, last_scan: str) -> None:
+        entry = state["scan_metadata"].setdefault("python", {})
+        entry.update(
+            {
+                "scan_path": ".",
+                "last_scan": last_scan,
+                "scan_count": count,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            }
+        )
+
+    _advance(10, "2026-06-01T00:00:00Z")
     first = sync_triage_needed(plan, state)
     assert not first.injected
-    state["scan_count"] = 11
+    _advance(11, "2026-06-01T00:00:00Z")
     second = sync_triage_needed(plan, state)
     assert not second.injected
-    state["scan_count"] = 12
-    state["last_scan"] = "2026-06-03T00:00:00Z"
+    _advance(12, "2026-06-03T00:00:00Z")
     third = sync_triage_needed(plan, state)
     assert third.injected
 

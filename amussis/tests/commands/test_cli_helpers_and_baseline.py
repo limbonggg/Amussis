@@ -18,6 +18,7 @@ from amussis.base.config import (
 )
 from amussis.cli import _apply_persisted_exclusions, create_parser
 from amussis.cli import main as cli_main
+from amussis.engine.contracts.state_reads import scan_count_total, scan_path_of
 
 _SMOKE_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "cli_smoke_project"
 
@@ -212,8 +213,8 @@ class TestCliSmokeBaseline:
         assert state_file.is_file()
         state = json.loads(state_file.read_text(encoding="utf-8"))
         work_items = state["work_items"]
-        assert state["scan_count"] == 1
-        assert state["scan_path"] == "src"
+        assert scan_count_total(state) == 1
+        assert scan_path_of(state) == "src"
         assert state["stats"]["total"] == len(work_items)
         assert work_items
         assert state["dimension_scores"]

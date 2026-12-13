@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_total
 from amussis.engine.contracts.state_types import StateModel
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ def _coerce_non_negative_int(value: object, *, default: int = 0) -> int:
 
 
 def _scan_count(state: StateModel) -> int:
-    return _coerce_non_negative_int(state.get("scan_count"), default=0)
+    return scan_count_total(state) or 0
 
 
 def _normalize_timestamp(raw: object) -> str | None:
@@ -86,7 +87,7 @@ def _current_timestamp(
     *,
     now: str | None = None,
 ) -> str:
-    for raw in (state.get("last_scan"), now):
+    for raw in (last_scan_for_lang(state) or None, now):
         normalized = _normalize_timestamp(raw)
         if normalized:
             return normalized
@@ -195,9 +196,9 @@ def should_escalate_defer_state(
         return True
 
     first_deferred_at = _parse_timestamp(defer_state.get("first_deferred_at"))
-    current_at = _parse_timestamp(state.get("last_scan")) or _parse_timestamp(
-        resolved_options.now
-    )
+    current_at = _parse_timestamp(
+        last_scan_for_lang(state) or None
+    ) or _parse_timestamp(resolved_options.now)
     if first_deferred_at is None or current_at is None:
         return False
     return (current_at - first_deferred_at).total_seconds() >= min_days * 86400

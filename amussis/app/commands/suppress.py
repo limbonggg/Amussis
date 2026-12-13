@@ -30,6 +30,7 @@ from amussis.base import config as config_mod
 from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
+from amussis.engine.contracts.state_reads import last_scan_for_lang
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.state_ops import (
     issue_suppression_fingerprint,
@@ -79,7 +80,7 @@ def cmd_suppress(args: argparse.Namespace) -> None:
         current.setdefault("attestation_log", []).append(
             {
                 "timestamp": utc_now(),
-                "scan_at": current.get("last_scan"),
+                "scan_at": last_scan_for_lang(current) or None,
                 "command": "suppress",
                 "pattern": args.pattern,
                 "attestation": attestation,

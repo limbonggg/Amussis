@@ -27,6 +27,7 @@ from amussis.engine._plan.lifecycle.mode import (
 from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     live_planned_queue_empty,
@@ -72,76 +73,38 @@ def plan_path_for_state_path(state_path: Path | None) -> Path | None:
     return state_path.parent / "plan.json"
 
 
-def _issue_ids_from_state_document(document: object) -> set[str] | None:
-    """Extract issue ids from a raw per-language state document.
-
-    Accepts the canonical ``work_items`` mapping and the legacy on-disk
-    ``issues`` name. Keys are the ids; payloads are not validated — this is
-    a read-only membership probe, not a load.
-
-    Returns ``None`` when the document carries no issue mapping at all: such
-    a document is malformed as a state, not an empty state, and the caller
-    must fail closed. An issue mapping that is empty yields an empty set.
-    """
-    if not isinstance(document, dict):
-        return None
-    items = document.get("work_items")
-    if not isinstance(items, dict):
-        items = document.get("issues")
-    if not isinstance(items, dict):
-        return None
-    return {fid for fid in items if isinstance(fid, str) and fid}
-
-
 def collect_known_issue_ids(
     state_path: Path | None,
     state: StateModel,
 ) -> tuple[set[str] | None, bool]:
-    """Collect the issue-id union across the scanned state and sibling states.
+    """Collect known ids, failing closed on an unreadable sibling.
 
-    State is partitioned per language (``state-{lang}.json``) while the plan
-    is language-agnostic, so reconciliation may declare an id dead only when
-    no language state knows it. Sibling files next to ``state_path`` are
-    parsed as raw JSON — never ``load_state``, which repairs, quarantines,
-    and writes.
+    The scanned document's own ids come from the passed state doc
+    (single-file semantics). Per-language sibling files beside it are
+    globbed solely to detect "possibly alive elsewhere": a sibling that
+    fails to parse sets ``has_unreadable_sibling`` so callers keep ids
+    absent from the scanned doc inert (no supersession, no skip or
+    tombstone drop, no force-rescan review-id prune) — operator
+    disposition outranks absence inference. Sibling payloads are never
+    a known-id source.
 
-    Returns ``(known_ids, has_unreadable_sibling)``. ``known_ids`` is
-    ``None`` when the runtime has no state path, leaving reconciliation
-    single-state. An unreadable or malformed sibling fails closed: every id
-    absent from the scanned state may belong to it.
+    ``known_ids`` is ``None`` when the runtime has no state path,
+    leaving reconciliation single-state.
     """
     if state_path is None:
         return None, False
     items = work_items_of(state) or coerce_mapping(state.get("issues"))
     known_ids = {fid for fid in items if isinstance(fid, str) and fid}
-    has_unreadable_sibling = False
+    has_unreadable = False
     for sibling in sorted(state_path.parent.glob("state-*.json")):
         if sibling.name == state_path.name:
             continue
         try:
-            document = json.loads(sibling.read_text(encoding="utf-8"))
-        except JSON_PARSE_EXCEPTIONS as exc:
-            logger.warning(
-                "Plan reconciliation: sibling state %s is unreadable (%s); "
-                "issue ids absent from the scanned state are treated as "
-                "possibly alive this scan.",
-                sibling.name,
-                exc,
-            )
-            has_unreadable_sibling = True
-            continue
-        sibling_ids = _issue_ids_from_state_document(document)
-        if sibling_ids is None:
-            logger.warning(
-                "Plan reconciliation: sibling state %s is not a usable state "
-                "document; issue ids absent from the scanned state are "
-                "treated as possibly alive this scan.",
-                sibling.name,
-            )
-            has_unreadable_sibling = True
-            continue
-        known_ids |= sibling_ids
-    return known_ids, has_unreadable_sibling
+            json.loads(sibling.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            has_unreadable = True
+            break
+    return known_ids, has_unreadable
 
 
 def reset_cycle_for_force_rescan(plan: PlanModel) -> int:
@@ -307,7 +270,7 @@ def _reconcile_plan_post_scan_locked(
     if statuses_after != statuses_before:
         recompute_stats(
             state,
-            scan_path=state.get("scan_path"),
+            scan_path=scan_path_of(state),
             subjective_integrity_target=target_strict_score_from_config(config),
         )
         refresh_scan_history_scores(state)

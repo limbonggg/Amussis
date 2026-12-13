@@ -42,19 +42,22 @@ from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
+from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.state import empty_state, load_state, save_state
 
 LAST_SCAN = "2026-11-01T12:00:00+00:00"
 REVIEW_ID = "review::src/example.py::naming"
 LEDGER_KEYS = (
-    "last_scan",
-    "scan_count",
+    "scan_metadata",
     "scan_history",
     "tool_hash",
     "tool_version",
-    "scan_path",
     "scan_completeness",
 )
+
+
+def _lang_entry(state: dict, lang: str = "python") -> dict:
+    return scan_metadata_by_lang(state).get(lang, {})
 
 
 def _ledger(state: dict) -> dict:
@@ -66,14 +69,21 @@ def _seed_project(project_root: Path, *, queue_blocked: bool) -> tuple[Path, dic
     state_dir = project_root / ".amussis"
     state_dir.mkdir()
     state = empty_state()
-    state["last_scan"] = LAST_SCAN
-    state["scan_count"] = 3
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "last_scan": LAST_SCAN,
+            "scan_count": 3,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        },
+    }
     state["scan_history"] = [
         {"timestamp": LAST_SCAN, "lang": "python", "diff_new": 1}
     ]
     state["tool_hash"] = "deadbeef"
     state["tool_version"] = "0.1.1"
-    state["scan_path"] = "."
     state["scan_completeness"] = {"python": "full"}
     if queue_blocked:
         state["work_items"][REVIEW_ID] = {
@@ -167,7 +177,7 @@ def test_followup_scan_after_import_runs_despite_queued_work(tmp_path, capsys) -
     assert len(calls) == 1
     assert "deferred" not in capsys.readouterr().err.lower()
     after = load_state(state_path)
-    assert after["scan_count"] == before["scan_count"] + 1
+    assert _lang_entry(after)["scan_count"] == _lang_entry(before)["scan_count"] + 1
     assert len(after["scan_history"]) == len(before["scan_history"]) + 1
     assert after["subjective_assessments"]["naming_quality"]["score"] == 100.0
 
@@ -215,10 +225,10 @@ def test_executed_scan_after_import_adds_exactly_one_scan_row(tmp_path) -> None:
     assert "--state" in calls[0]
     assert str(state_path.resolve()) in calls[0]
     after = load_state(state_path)
-    assert after["scan_count"] == before["scan_count"] + 1
+    assert _lang_entry(after)["scan_count"] == _lang_entry(before)["scan_count"] + 1
     assert len(after["scan_history"]) == len(before["scan_history"]) + 1
     entry = after["scan_history"][-1]
-    assert entry["timestamp"] == after["last_scan"]
+    assert entry["timestamp"] == _lang_entry(after)["last_scan"]
     assert entry["lang"] == "python"
     assert entry["diff_new"] == 1
     assert "unused::src/app.py::os" in after["work_items"]

@@ -13,6 +13,7 @@ from amussis.engine.concerns import (
     generate_concerns,
 )
 from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import (
     HOLISTIC_POTENTIAL,
@@ -225,7 +226,7 @@ def import_holistic_issues(
         review_issues,
         options=MergeScanOptions(
             lang=lang_name,
-            scan_path=state.get("scan_path"),
+            scan_path=scan_path_of(state, lang_name),
             project_root=str(get_project_root()),
             import_merge=True,
             ignore=ignore,

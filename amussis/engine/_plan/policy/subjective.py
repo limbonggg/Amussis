@@ -16,6 +16,7 @@ from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
 from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine.contracts.state_reads import scan_path_of as _state_scan_path
 from amussis.engine._plan.schema import (
     executable_objective_ids as _executable_objective_ids,
 )
@@ -106,7 +107,7 @@ def compute_subjective_visibility(
     )
 
     resolved_scan_path: str | None = (
-        state.get("scan_path")
+        _state_scan_path(state)
         if isinstance(scan_path, _ScanPathFromState)
         else scan_path
     )

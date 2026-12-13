@@ -37,12 +37,9 @@ from amussis.engine._state.schema import (
 )
 from amussis.engine._state.scope import (
     issue_in_scan_scope as _issue_in_scan_scope,
-)
-from amussis.engine._state.scope import (
     open_scope_breakdown as _open_scope_breakdown,
-)
-from amussis.engine._state.scope import (
     path_scoped_issues as _path_scoped_issues,
+    scan_path_of,
 )
 
 
@@ -373,7 +370,7 @@ def remove_ignored_issues(state: StateModel, pattern: str) -> int:
 
     _recompute_stats(
         state,
-        scan_path=state.get("scan_path"),
+        scan_path=scan_path_of(state),
         subjective_integrity_target=preserve_integrity_target(state),
     )
     validate_state_invariants(state)

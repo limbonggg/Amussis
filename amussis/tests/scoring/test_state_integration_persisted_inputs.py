@@ -85,7 +85,7 @@ def test_recompute_stats_tolerates_a_non_string_scan_path(scan_path):
     }
     ensure_state_defaults(state)
 
-    recompute_stats(state, scan_path=state["scan_path"])
+    recompute_stats(state, scan_path=scan_path)
 
     assert state["stats"]["total"] == 1
     assert "Code quality" in state["dimension_scores"]
@@ -110,7 +110,7 @@ def test_recompute_stats_counts_full_inventory_regardless_of_scan_path():
     }
     ensure_state_defaults(state)
 
-    recompute_stats(state, scan_path=state["scan_path"])
+    recompute_stats(state, scan_path="src")
 
     assert state["stats"]["total"] == 2
 

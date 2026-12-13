@@ -16,6 +16,7 @@ from amussis.base.config import ConfigView
 from amussis.engine._plan.operations.workflow_resolution import scan_gate_status
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
+from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine._state.merge_history import _record_scan_metadata
 from amussis.engine._state.progression import load_progression
 from amussis.engine._state.schema import empty_state
@@ -990,6 +991,17 @@ class TestBoundaryDeferral:
         plan = empty_plan()
         plan["queue_order"] = ["workflow::run-scan"]
         self._write_plan(tmp_path, plan)
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
+        }
+        state["scan_count"] = 0
         runtime = _boundary_runtime(tmp_path, state)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
@@ -1016,6 +1028,17 @@ class TestBoundaryDeferral:
         }
         plan = _plan_with_work()
         self._write_plan(tmp_path, plan)
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
+        }
+        state["scan_count"] = 0
         runtime = _boundary_runtime(tmp_path, state, force_rescan=True)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
@@ -1140,7 +1163,19 @@ class TestBoundaryDeferral:
         plan = _plan_with_work()
         self._write_plan(tmp_path, plan)
         state = _assessed_state()
-        state["scan_metadata"] = {"source": "scan"}
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
+        }
+        # Zeroed: fold_v4 mints an unknown entry from top scalars on merge;
+        # count 0 keeps it sum-neutral for the lifecycle fold.
+        state["scan_count"] = 0
         runtime = _boundary_runtime(tmp_path, state)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
@@ -1151,15 +1186,15 @@ class TestBoundaryDeferral:
         merge_scan_results(runtime, [], {}, None)
 
         saved = self._read_plan(tmp_path)
-        meta = runtime.state["scan_metadata"]
+        entry = _lang_entry(runtime.state)
         assert saved["queue_order"] == []
         assert saved["plan_start_scores"] == {}
-        assert "deferred_scans_since_boundary" not in meta
-        assert "last_deferred_scan" not in meta
-        assert runtime.state["last_scan"] != "2026-01-01T00:00:00Z"
+        assert entry["deferred_scans_since_boundary"] == 0
+        assert entry["last_deferred_scan"] is None
+        assert entry["last_scan"] != "2026-01-01T00:00:00Z"
         history_ts = (runtime.state.get("scan_history") or [])[-1]["timestamp"]
-        assert runtime.state["last_scan"] == history_ts
-        assert lifecycle_scan_count(runtime.state) == runtime.state["scan_count"]
+        assert entry["last_scan"] == history_ts
+        assert lifecycle_scan_count(runtime.state) == entry["scan_count"]
 
     def test_peek_boundary_resurface_flips_to_deferred_and_corrects_stamps(
         self, tmp_path, monkeypatch
@@ -1192,16 +1227,21 @@ class TestBoundaryDeferral:
         self._write_plan(tmp_path, plan)
         state = _make_state(scan_count=1)
         state["issues"] = {"issue-1": _make_issue(status="open")}
-        state["last_scan"] = "2026-01-01T00:00:00Z"
         prev_meta = {
             "source": "scan",
-            "deferred_scans_since_boundary": 1,
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+            },
             "last_measurement_scan": "2025-12-01T00:00:00Z",
             "measure_only_scans_since_baseline": 1,
         }
-        state["scan_metadata"] = dict(prev_meta)
+        state["scan_metadata"] = json.loads(json.dumps(prev_meta))
         runtime = _boundary_runtime(tmp_path, state)
-        runtime.state_baseline = {"scan_metadata": dict(prev_meta)}
+        runtime.state_baseline = {"scan_metadata": json.loads(json.dumps(prev_meta))}
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
             "amussis.app.commands.scan.plan_reconcile.append_progression_event",
@@ -1211,19 +1251,179 @@ class TestBoundaryDeferral:
         merge_scan_results(runtime, [], {}, None)
 
         saved = self._read_plan(tmp_path)
+        entry = _lang_entry(runtime.state)
         meta = runtime.state["scan_metadata"]
         assert "issue-1" in saved["queue_order"]
         assert (
             saved["refresh_state"].get("postflight_scan_completed_at_scan_count")
             is None
         )
-        assert runtime.state["last_scan"] == "2026-01-01T00:00:00Z"
-        assert meta["deferred_scans_since_boundary"] == 2
-        assert meta["last_deferred_scan"] == runtime.state["scan_history"][-1][
+        assert entry["last_scan"] == "2026-01-01T00:00:00Z"
+        assert entry["deferred_scans_since_boundary"] == 2
+        assert entry["last_deferred_scan"] == runtime.state["scan_history"][-1][
             "timestamp"
         ]
         assert meta["measure_only_scans_since_baseline"] == 1
         assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
+
+    def test_drain_flip_absorbs_unknown_bucket_only(self, tmp_path, monkeypatch):
+        """Correction mirrors the writer's unknown absorb on a drain flip.
+
+        The peeked-deferred merge left the unknown bucket's deferred
+        counter at its pre-scan value; truth is boundary, so the
+        correction absorbs it (deferred only) while a live other-lang
+        entry keeps its own pending counter untouched.
+        """
+        plan = _plan_with_work()
+        self._write_plan(tmp_path, plan)
+        state = _assessed_state()
+        state.pop("scan_count", None)
+        state.pop("last_scan", None)
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
+            "unknown": {
+                "scan_path": ".",
+                "last_scan": "2025-12-15T00:00:00Z",
+                "scan_count": 3,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+            },
+            "rust": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 2,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-20T00:00:00Z",
+            },
+        }
+        runtime = _boundary_runtime(tmp_path, state)
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        assert self._read_plan(tmp_path)["plan_start_scores"] == {}
+        unknown = _lang_entry(runtime.state, "unknown")
+        assert unknown["deferred_scans_since_boundary"] == 0
+        assert unknown["last_deferred_scan"] == "2025-12-15T00:00:00Z"
+        assert _lang_entry(runtime.state, "rust")["deferred_scans_since_boundary"] == 1
+        assert lifecycle_scan_count(runtime.state) == 6
+
+    def test_resurface_flip_restores_unknown_bucket(self, tmp_path, monkeypatch):
+        """Correction un-absorbs the unknown bucket on a resurface flip.
+
+        The peeked-boundary merge absorbed the unknown bucket; truth is
+        deferred, so the correction restores its pre-scan deferred count
+        from the baseline while a live other-lang entry stays untouched.
+        """
+        plan = empty_plan()
+        plan["queue_order"] = []
+        plan["plan_start_scores"] = {
+            "strict": 70.0,
+            "overall": 75.0,
+            "objective": 72.0,
+            "verified": 68.0,
+        }
+        plan["skipped"] = {
+            "issue-1": {
+                "issue_id": "issue-1",
+                "kind": "temporary",
+                "reason": None,
+                "note": None,
+                "attestation": None,
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 2,
+                "skipped_at_scan": 0,
+            }
+        }
+        self._write_plan(tmp_path, plan)
+        state = _assessed_state()
+        state.pop("scan_count", None)
+        state.pop("last_scan", None)
+        state["work_items"] = {"issue-1": _make_issue(status="open")}
+        prev_meta = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+            },
+            "unknown": {
+                "scan_path": ".",
+                "last_scan": "2025-12-15T00:00:00Z",
+                "scan_count": 3,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+            },
+            "rust": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 2,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-20T00:00:00Z",
+            },
+            "last_measurement_scan": "2025-12-01T00:00:00Z",
+            "measure_only_scans_since_baseline": 1,
+        }
+        state["scan_metadata"] = json.loads(json.dumps(prev_meta))
+        runtime = _boundary_runtime(tmp_path, state)
+        runtime.state_baseline = {"scan_metadata": json.loads(json.dumps(prev_meta))}
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        saved = self._read_plan(tmp_path)
+        assert "issue-1" in saved["queue_order"]
+        unknown = _lang_entry(runtime.state, "unknown")
+        assert unknown["deferred_scans_since_boundary"] == 1
+        assert _lang_entry(runtime.state, "rust")["deferred_scans_since_boundary"] == 1
+        assert lifecycle_scan_count(runtime.state) == 2
+
+    def test_correction_never_stamps_unknown_bucket_as_scanned_lang(self):
+        """Sole-entry fallback must not treat the unknown bucket as python's.
+
+        The writer resolves its own lang independently and would mint a
+        python entry; the bucket holds only pre-migration history, so a
+        correction whose scanned-lang entry is absent leaves it alone.
+        """
+        from types import SimpleNamespace
+
+        unknown = {
+            "scan_path": ".",
+            "last_scan": "2025-12-15T00:00:00Z",
+            "scan_count": 3,
+            "deferred_scans_since_boundary": 1,
+            "last_deferred_scan": "2025-12-15T00:00:00Z",
+        }
+        runtime = SimpleNamespace(
+            state={"scan_metadata": {"source": "scan", "unknown": dict(unknown)}},
+            lang=SimpleNamespace(name="python"),
+            deferred_scan=False,
+            state_baseline={
+                "scan_metadata": {"source": "scan", "unknown": dict(unknown)}
+            },
+        )
+
+        reconcile_mod._correct_deferred_stamps(runtime, boundary_crossed=False)
+
+        assert runtime.deferred_scan is True
+        assert _lang_entry(runtime.state, "unknown")["deferred_scans_since_boundary"] == 1
 
     def test_drain_flip_corrected_stamps_reach_disk(self, tmp_path, monkeypatch):
         """Unstubbed merge path: corrected stamps persist in state.json."""
@@ -1233,7 +1433,17 @@ class TestBoundaryDeferral:
         plan = _plan_with_work()
         self._write_plan(tmp_path, plan)
         state = self._state_with_scores()
-        state["scan_metadata"] = {"source": "scan"}
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
+        }
+        state["scan_count"] = 0
         _save_state(state, tmp_path / "state.json")
         runtime = _boundary_runtime(tmp_path, state)
         monkeypatch.setattr(
@@ -1244,12 +1454,12 @@ class TestBoundaryDeferral:
         merge_scan_results(runtime, [], {}, None)
 
         disk = load_state(tmp_path / "state.json")
-        meta = disk["scan_metadata"]
-        assert "deferred_scans_since_boundary" not in meta
-        assert "last_deferred_scan" not in meta
-        assert disk["last_scan"] != "2026-01-01T00:00:00Z"
-        assert disk["last_scan"] == disk["scan_history"][-1]["timestamp"]
-        assert lifecycle_scan_count(disk) == disk["scan_count"]
+        entry = _lang_entry(disk)
+        assert entry["deferred_scans_since_boundary"] == 0
+        assert entry["last_deferred_scan"] is None
+        assert entry["last_scan"] != "2026-01-01T00:00:00Z"
+        assert entry["last_scan"] == disk["scan_history"][-1]["timestamp"]
+        assert lifecycle_scan_count(disk) == entry["scan_count"]
         assert self._read_plan(tmp_path)["plan_start_scores"] == {}
 
     def test_resurface_flip_corrected_stamps_reach_disk(
@@ -1292,17 +1502,22 @@ class TestBoundaryDeferral:
         self._write_plan(tmp_path, plan)
         state = _make_state(scan_count=1)
         state["work_items"] = {issue["id"]: issue}
-        state["last_scan"] = "2026-01-01T00:00:00Z"
         prev_meta = {
             "source": "scan",
-            "deferred_scans_since_boundary": 1,
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+            },
             "last_measurement_scan": "2025-12-01T00:00:00Z",
             "measure_only_scans_since_baseline": 1,
         }
-        state["scan_metadata"] = dict(prev_meta)
+        state["scan_metadata"] = json.loads(json.dumps(prev_meta))
         _save_state(state, tmp_path / "state.json")
         runtime = _boundary_runtime(tmp_path, state)
-        runtime.state_baseline = {"scan_metadata": dict(prev_meta)}
+        runtime.state_baseline = {"scan_metadata": json.loads(json.dumps(prev_meta))}
         monkeypatch.setattr(
             "amussis.app.commands.scan.plan_reconcile.append_progression_event",
             lambda *a, **k: None,
@@ -1311,10 +1526,11 @@ class TestBoundaryDeferral:
         merge_scan_results(runtime, [], {}, None)
 
         disk = load_state(tmp_path / "state.json")
+        entry = _lang_entry(disk)
         meta = disk["scan_metadata"]
-        assert disk["last_scan"] == "2026-01-01T00:00:00Z"
-        assert meta["deferred_scans_since_boundary"] == 2
-        assert meta["last_deferred_scan"] == disk["scan_history"][-1]["timestamp"]
+        assert entry["last_scan"] == "2026-01-01T00:00:00Z"
+        assert entry["deferred_scans_since_boundary"] == 2
+        assert entry["last_deferred_scan"] == disk["scan_history"][-1]["timestamp"]
         assert meta["measure_only_scans_since_baseline"] == 1
         assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
         assert issue["id"] in self._read_plan(tmp_path)["queue_order"]
@@ -1345,8 +1561,15 @@ class TestBoundaryDeferral:
         state = self._state_with_scores(scan_count=2)
         state["scan_metadata"] = {
             "source": "scan",
-            "deferred_scans_since_boundary": 1,
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 2,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+            },
         }
+        state["scan_count"] = 0
         # Alive in state so only the resurface threshold decides its fate.
         state["work_items"] = {"issue-2": _make_issue(status="open")}
         runtime = _boundary_runtime(tmp_path, state)
@@ -1361,9 +1584,9 @@ class TestBoundaryDeferral:
         saved = self._read_plan(tmp_path)
         # Boundary fired (drain): baseline cleared, fold corrected...
         assert saved["plan_start_scores"] == {}
-        assert "deferred_scans_since_boundary" not in runtime.state["scan_metadata"]
         # ...but the threshold-exact skip did not resurface this scan.
         assert "issue-2" in saved.get("skipped", {})
+        assert _lang_entry(runtime.state)["deferred_scans_since_boundary"] == 0
 
     def test_deferred_scans_do_not_reattribute_cycle_activity(
         self, tmp_path, monkeypatch
@@ -1490,9 +1713,16 @@ class TestBoundaryDeferral:
 
     def test_merge_recorder_advances_deferred_counter_not_lifecycle(self):
         state = empty_state()
-        state["scan_count"] = 1
-        state["last_scan"] = "2026-01-01T00:00:00Z"
-        state["scan_metadata"] = {"source": "scan"}
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
+        }
 
         _record_scan_metadata(
             state,
@@ -1504,23 +1734,27 @@ class TestBoundaryDeferral:
         )
 
         lifecycle, deferred = _lifecycle_counts(state)
-        assert state["scan_count"] == 2
+        entry = _lang_entry(state)
+        assert entry["scan_count"] == 2
         assert lifecycle == 1
         assert deferred == 1
-        assert state["last_scan"] == "2026-01-01T00:00:00Z"
-        assert state["scan_metadata"]["last_deferred_scan"] == "2026-02-01T00:00:00Z"
+        assert entry["last_scan"] == "2026-01-01T00:00:00Z"
+        assert entry["last_deferred_scan"] == "2026-02-01T00:00:00Z"
         assert "measure_only_scans_since_baseline" not in state["scan_metadata"]
 
     def test_merge_recorder_boundary_clears_deferred_and_legacy_counters(self):
         state = empty_state()
-        state["scan_count"] = 4
-        state["last_scan"] = "2026-01-01T00:00:00Z"
         state["scan_metadata"] = {
             "source": "scan",
             "measure_only_scans_since_baseline": 2,
-            "deferred_scans_since_boundary": 1,
             "last_measurement_scan": "2026-01-15T00:00:00Z",
-            "last_deferred_scan": "2026-01-20T00:00:00Z",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 4,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2026-01-20T00:00:00Z",
+            },
         }
 
         _record_scan_metadata(
@@ -1532,14 +1766,15 @@ class TestBoundaryDeferral:
             deferred=False,
         )
 
-        assert state["scan_count"] == 5
+        entry = _lang_entry(state)
+        assert entry["scan_count"] == 5
         assert lifecycle_scan_count(state) == 5
-        assert state["last_scan"] == "2026-02-01T00:00:00Z"
+        assert entry["last_scan"] == "2026-02-01T00:00:00Z"
+        assert entry["deferred_scans_since_boundary"] == 0
+        assert entry["last_deferred_scan"] is None
         for key in (
             "measure_only_scans_since_baseline",
-            "deferred_scans_since_boundary",
             "last_measurement_scan",
-            "last_deferred_scan",
         ):
             assert key not in state["scan_metadata"]
 
@@ -1567,7 +1802,7 @@ class TestBoundaryDeferral:
         history = runtime.state.get("scan_history") or []
         assert history
         assert "measure_only" not in history[-1]
-        assert runtime.state["scan_metadata"]["deferred_scans_since_boundary"] == 1
+        assert _lang_entry(runtime.state)["deferred_scans_since_boundary"] == 1
 
     def test_legacy_measurement_fields_survive_load_round_trip(self, tmp_path):
         from amussis.engine._state.persistence import load_state, save_state as _save_state
@@ -1586,6 +1821,8 @@ class TestBoundaryDeferral:
 
         assert reloaded["scan_metadata"]["last_measurement_scan"] == "2026-02-01T00:00:00Z"
         assert reloaded["scan_metadata"]["measure_only_scans_since_baseline"] == 1
+        # v5 fold: the migrated entry's scan_count (3) still contains the
+        # measurement scan; the flat legacy counter folds alongside entries.
         assert lifecycle_scan_count(reloaded) == 2
 
 
@@ -1668,10 +1905,25 @@ def _stub_merge_io(monkeypatch, runtime: ScanRuntime) -> None:
     monkeypatch.setattr(workflow_reporting, "rel", lambda p: ".")
 
 
+def _lang_entry(state: dict, lang: str = "python") -> dict:
+    return scan_metadata_by_lang(state).get(lang, {})
+
+
 def _lifecycle_counts(state: dict) -> tuple[int, int]:
-    metadata = state.get("scan_metadata") or {}
-    deferred = metadata.get("deferred_scans_since_boundary")
-    return (
-        lifecycle_scan_count(state),
-        deferred if isinstance(deferred, int) and not isinstance(deferred, bool) else 0,
-    )
+    entries = scan_metadata_by_lang(state)
+    if entries:
+        deferred = sum(
+            value
+            for entry in entries.values()
+            if isinstance((value := entry.get("deferred_scans_since_boundary")), int)
+            and not isinstance(value, bool)
+        )
+    else:
+        metadata = state.get("scan_metadata") or {}
+        deferred = metadata.get("deferred_scans_since_boundary")
+        deferred = (
+            deferred
+            if isinstance(deferred, int) and not isinstance(deferred, bool)
+            else 0
+        )
+    return (lifecycle_scan_count(state), deferred)

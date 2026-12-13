@@ -16,8 +16,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+from amussis.base.coercions import coerce_number
 from amussis.engine.contracts.issues import WorkItem
-from amussis.engine.contracts.state_types import ScanMetadataModel, StateModel
+from amussis.engine.contracts.state_types import (
+    SCAN_METADATA_RESERVED_KEYS,
+    ScanMetadataModel,
+    StateModel,
+)
 
 
 def work_items_of(state: Mapping[str, Any]) -> dict[str, WorkItem]:
@@ -38,14 +43,22 @@ def _coerce_scan_source(
     metadata_dict = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     raw_source = metadata_dict.get("source")
     source = raw_source if isinstance(raw_source, str) else ""
-    # A deferred (mid-queue) scan freezes ``last_scan`` at the previous
-    # boundary scan; on a first-ever deferred scan there is no boundary
-    # timestamp at all, and only its own marker proves a scan ran. Without
-    # it the state reads as empty and plan reconstruction discards it.
+    # A deferred (mid-queue) scan freezes its language's ``last_scan`` at the
+    # previous boundary scan; on a first-ever deferred scan there is no
+    # boundary timestamp at all, and only its own marker proves a scan ran.
+    # Without it the state reads as empty and plan reconstruction discards it.
+    # The top-level ``last_scan``/``last_deferred_scan`` reads are the legacy
+    # v4 spellings, seen only on documents no loader has normalized yet.
     if (
         state.get("last_scan")
         or metadata_dict.get("last_deferred_scan")
         or metadata_dict.get("last_measurement_scan")
+        or any(
+            isinstance(entry, Mapping)
+            and (entry.get("last_scan") or entry.get("last_deferred_scan"))
+            for key, entry in metadata_dict.items()
+            if key not in SCAN_METADATA_RESERVED_KEYS
+        )
     ):
         return "scan"
     if source == "plan_reconstruction":
@@ -61,9 +74,10 @@ def carry_measurement_metadata(
 
     The schema rebuilds scan_metadata from scratch on every load; without
     this carry the freshness markers and the lifecycle fold counters are
-    dropped on the first round-trip. Carries the deferred (mid-queue)
-    family written now and the legacy measurement family written by the
-    retired lane. Malformed values drop to absent.
+    dropped on the first round-trip. Carries only the legacy measurement
+    family written by the retired lane: the deferred family lives in the
+    per-language entries since v5 and is normalized there. Malformed
+    values drop to absent.
     """
     last_measurement = metadata.get("last_measurement_scan")
     if isinstance(last_measurement, str) and last_measurement:
@@ -71,12 +85,153 @@ def carry_measurement_metadata(
     measure_count = metadata.get("measure_only_scans_since_baseline")
     if isinstance(measure_count, int) and not isinstance(measure_count, bool) and measure_count > 0:
         normalized["measure_only_scans_since_baseline"] = measure_count
-    last_deferred = metadata.get("last_deferred_scan")
-    if isinstance(last_deferred, str) and last_deferred:
-        normalized["last_deferred_scan"] = last_deferred
-    deferred_count = metadata.get("deferred_scans_since_boundary")
-    if isinstance(deferred_count, int) and not isinstance(deferred_count, bool) and deferred_count > 0:
-        normalized["deferred_scans_since_boundary"] = deferred_count
+
+
+def scan_metadata_by_lang(state: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return the per-language scan-metadata entries (schema v5).
+
+    Every mapping value under ``scan_metadata`` whose key is not a reserved
+    project-level key (:data:`SCAN_METADATA_RESERVED_KEYS`) is one language's
+    entry. Entries are the live persisted dicts, never copies.
+    """
+    raw = state.get("scan_metadata")
+    if not isinstance(raw, Mapping):
+        return {}
+    return {
+        str(key): cast(dict[str, Any], entry)
+        for key, entry in raw.items()
+        if key not in SCAN_METADATA_RESERVED_KEYS and isinstance(entry, Mapping)
+    }
+
+
+def _lang_key(lang: str | None) -> str:
+    return lang.strip().lower() if isinstance(lang, str) else ""
+
+
+def lang_scan_metadata(state: Mapping[str, Any], lang: str | None) -> dict[str, Any]:
+    """Return one language's scan-metadata entry, or ``{}`` when unscanned.
+
+    The entry is the live persisted dict; absent fields read as missing,
+    never as a guessed value. The language key is normalized
+    (``strip().lower()``) like every writer; ``None``/blank misses.
+    """
+    key = _lang_key(lang)
+    return scan_metadata_by_lang(state).get(key, {}) if key else {}
+
+
+def scan_path_of(
+    state: Mapping[str, Any], lang: str | None = None
+) -> str | None:
+    """Read the persisted scan scope: *lang*'s entry, else the project's.
+
+    The scope is persisted input, so it can be any JSON value. Since v5
+    the scope lives in ``scan_metadata[lang]``: *lang*'s entry wins; with
+    no language the legacy top-level spelling, then the single entry,
+    then the most recently scanned entry. A value that is not a string
+    reads as ``None``.
+    """
+    entries = scan_metadata_by_lang(state)
+    lang = lang.strip().lower() if isinstance(lang, str) else None
+    if lang and lang in entries:
+        value = entries[lang].get("scan_path")
+        return value if isinstance(value, str) else None
+    raw = state.get("scan_path")
+    if isinstance(raw, str):
+        return raw
+    if not entries:
+        return None
+    if len(entries) == 1:
+        value = next(iter(entries.values())).get("scan_path")
+        return value if isinstance(value, str) else None
+    latest = max(
+        entries.items(),
+        key=lambda item: str(item[1].get("last_scan") or ""),
+    )
+    value = latest[1].get("scan_path")
+    return value if isinstance(value, str) else None
+
+
+def scan_count_total(state: Mapping[str, Any]) -> int | None:
+    """Whole-document scan count: the sum of the per-language entries.
+
+    Schema v5 has no top-level scalar: the project total is the sum. An
+    unreadable entry count makes the total unknown — ``None``, never a
+    fabricated ``0``; a pre-v5 document's scalar remains its total.
+    """
+    entries = scan_metadata_by_lang(state)
+    if not entries:
+        version = state.get("version")
+        if not isinstance(version, int) or version < 5:
+            raw = state.get("scan_count")
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                return max(0, raw)
+            number = coerce_number(raw)
+            return max(0, int(number)) if number is not None else None
+        return None
+    total = 0
+    for entry in entries.values():
+        value = entry.get("scan_count")
+        if isinstance(value, int) and not isinstance(value, bool):
+            total += max(0, value)
+            continue
+        number = coerce_number(value)
+        if number is None:
+            return None
+        total += max(0, int(number))
+    return total
+
+
+def _entry_count(entry: Mapping[str, Any]) -> int:
+    value = entry.get("scan_count")
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(0, value)
+    number = coerce_number(value)
+    return max(0, int(number)) if number is not None else 0
+
+
+def scan_count_for_lang(state: Mapping[str, Any], lang: str | None = None) -> int:
+    """Resolve a scan count: *lang*'s entry, else the legacy top-level scalar.
+
+    The top-level read serves documents no loader has normalized yet (the
+    v4 spelling). With several entries and no language, the maximum count
+    is the project reading — the most-scanned language's ledger.
+    """
+    entries = scan_metadata_by_lang(state)
+    lang = _lang_key(lang) or None
+    if lang and lang in entries:
+        return _entry_count(entries[lang])
+    raw_top = state.get("scan_count")
+    if isinstance(raw_top, int) and not isinstance(raw_top, bool):
+        return max(0, raw_top)
+    top = coerce_number(raw_top)
+    if top is not None:
+        return max(0, int(top))
+    if len(entries) == 1:
+        return _entry_count(next(iter(entries.values())))
+    return max((_entry_count(entry) for entry in entries.values()), default=0)
+
+
+def last_scan_for_lang(state: Mapping[str, Any], lang: str | None = None) -> str:
+    """Resolve a boundary-scan timestamp: *lang*'s entry, else project latest.
+
+    Falls back to the legacy top-level ``last_scan`` for documents no
+    loader has normalized yet, then to the newest entry timestamp.
+    """
+    entries = scan_metadata_by_lang(state)
+    lang = _lang_key(lang) or None
+    if lang and lang in entries:
+        value = entries[lang].get("last_scan")
+        if isinstance(value, str) and value:
+            return value
+    top = state.get("last_scan")
+    if isinstance(top, str) and top:
+        return top
+    stamps = [
+        value
+        for entry in entries.values()
+        if isinstance((value := entry.get("last_scan")), str) and value
+    ]
+    return max(stamps, default="")
 
 
 def scan_source(state: Mapping[str, Any]) -> str:
@@ -132,8 +287,12 @@ def preserve_integrity_target(state: StateModel) -> float | None:
 
 
 __all__ = [
+    "lang_scan_metadata",
+    "last_scan_for_lang",
     "preserve_integrity_target",
+    "scan_count_for_lang",
     "scan_inventory_available",
+    "scan_metadata_by_lang",
     "scan_metadata",
     "scan_metrics_available",
     "scan_reconstructed_issue_count",

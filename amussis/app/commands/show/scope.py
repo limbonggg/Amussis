@@ -13,6 +13,7 @@ from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.state_scoring import DIMENSIONS
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     build_issue_items,
@@ -217,7 +218,7 @@ def load_matches(
         return [item for item in queue.get("items", []) if item.get("kind") == "issue"]
     return build_issue_items(
         state,
-        scan_path=state.get("scan_path"),
+        scan_path=scan_path_of(state),
         status_filter=status_filter,
         scope=scope,
         chronic=chronic,

@@ -2,13 +2,14 @@
 
 Two contracts:
 
-* ``status --by-language`` reads one ``state-<lang>.json`` per detected
-  language. ``--state`` names one file and ``--lang`` pins one language, so
-  either flag would be discarded by the sweep; a usage error names the flag.
-* ``status --json`` with an explicit, unknown ``--lang`` used to fall back to
-  the sole existing language state file: the command answered about python
-  while the invocation said ``klingon``. The terminal form already refused
-  the unknown name; the JSON form must refuse it the same way.
+* ``status --by-language`` reads the one project state file and covers
+  every language in it. ``--state`` names one file and ``--lang`` pins one
+  language, so either flag would be discarded by the view; a usage error
+  names the flag.
+* ``status --json`` with an explicit, unknown ``--lang`` must refuse: the
+  command must never answer about a known language while the invocation
+  said ``klingon``. The terminal form already refused the unknown name;
+  the JSON form must refuse it the same way.
 """
 
 from __future__ import annotations
@@ -73,7 +74,7 @@ def test_json_with_unknown_explicit_lang_refuses_instead_of_falling_back(
     state["stats"] = {"open": 0, "total": 0}
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
-    (state_dir / "state-python.json").write_text(
+    (state_dir / "state.json").write_text(
         json.dumps(state), encoding="utf-8"
     )
 

@@ -194,8 +194,16 @@ def test_corrupt_persisted_state_still_emits_standard_finite_json(
     state_dir = root / ".amussis"
     state_dir.mkdir()
     state = empty_state()
-    state["scan_count"] = 2
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_count": 2,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        },
+    }
     state["dimension_coverage"] = {
         "naming_quality": {
             "files_read": ["a.py", "b.py", "c.py"],
@@ -214,9 +222,7 @@ def test_corrupt_persisted_state_still_emits_standard_finite_json(
             "wall_seconds": float("inf"),
         }
     }
-    (state_dir / "state-python.json").write_text(
-        json.dumps(state), encoding="utf-8"
-    )
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
     result = _run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
 

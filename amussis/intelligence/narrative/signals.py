@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from amussis.base.coercions import coerce_count, coerce_mapping, coerce_text
+from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.config import (
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
@@ -25,7 +25,12 @@ from amussis.engine.contracts.issues import (
     is_review_work_item,
     normalized_work_item_origin,
 )
-from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_reads import (
+    last_scan_for_lang,
+    scan_count_total,
+    scan_path_of,
+    work_items_of,
+)
 from amussis.engine.state_api import detector_policy
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
 from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
@@ -330,7 +335,8 @@ def compute_score_temporality(
     verifies is narrower: that fixed items stay absent, denominators
     and coverage are re-measured, and nothing reopened unnoticed. This
     block says exactly that: ``measured_at`` is the last completed scan
-    (``last_scan``/``scan_count``), ``resolved_since_scan`` counts, by
+    (``last_scan_for_lang``/``scan_count_total`` over the per-language
+    ``scan_metadata`` entries), ``resolved_since_scan`` counts, by
     issue id, the *fixed* resolutions recorded after it (manual
     resolves stamp ``resolved_at`` on a ``fixed``/``auto_resolved``
     record; plan execution-log entries count only under the canonical
@@ -340,14 +346,14 @@ def compute_score_temporality(
     are not fixes (wontfix, false positive) never count as progress
     awaiting verification.
 
-    Without a parseable ``last_scan`` there is no scan boundary to
-    count since, so the block stays measured-at-nothing: zero counted,
-    no recommendation, no message — never an inverted claim that every
-    historical resolution is "since scan".
+    Without a parseable last scan (``last_scan_for_lang``) there is no scan
+    boundary to count since, so the block stays measured-at-nothing: zero
+    counted, no recommendation, no message — never an inverted claim that
+    every historical resolution is "since scan".
     """
-    measured_at = coerce_text(state.get("last_scan")) or None
+    measured_at = coerce_text(last_scan_for_lang(state) or None) or None
     measured_dt = parse_review_timestamp(measured_at)
-    scan_count = coerce_count(state.get("scan_count")) if measured_at else None
+    scan_count = scan_count_total(state) if measured_at else None
 
     resolved_ids: set[str] = set()
     if measured_dt is not None:
@@ -411,7 +417,7 @@ def history_for_lang(raw_history: list[dict], lang: str | None) -> list[dict]:
 
 def scoped_issues(state: StateModel) -> dict[str, Issue]:
     return path_scoped_issues(
-        (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
+        (work_items_of(state) or coerce_mapping(state.get("issues"))), scan_path_of(state)
     )
 
 

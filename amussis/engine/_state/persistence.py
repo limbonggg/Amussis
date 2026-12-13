@@ -81,7 +81,8 @@ from amussis.engine._state.schema import (
     validate_state_invariants,
 )
 from amussis.engine.plan_state import rewrite_plan_refs
-from amussis.engine._state import persistence_io
+from amussis.engine._state import persistence_io, state_consolidation
+from amussis.engine._state.detector_cache import load_detector_cache, save_detector_cache
 from amussis.engine._state.rename_map import v4_rename_for, write_with_paired_plan
 from amussis.engine._state.persistence_paths import (
     _is_tool_owned_state_file,
@@ -153,7 +154,8 @@ def _file_lock(lock_path: Path, *, timeout: float) -> Generator[None, None, None
         acquire=_acquire_state_lock,
         release=_release_state_lock,
     ):
-        yield
+        with state_consolidation.track_state_lock(lock_path):
+            yield
 
 
 def _load_json(path: Path) -> dict[str, object]:
@@ -366,14 +368,22 @@ def load_state(path: Path | None = None) -> StateModel:
     1. parse (JSON / unicode / IO errors still fall back to the backup, and the
        corrupt primary is preserved under a quarantine name so the next write
        cannot be the last place it existed)
-    2. a newer-than-supported version loads read-only instead of being
-       silently downgraded and then written back
-    3. default, migrate, repair, validate — a document that only needs repair
-       is repaired and reported, with a pre-repair copy preserved
-    4. only a document that cannot be parsed at all yields ``empty_state()``,
-       and the original is quarantined rather than overwritten
+    2. a newer-than-supported version loads read-only instead of being silently
+       downgraded and then written back
+    3. default, migrate, repair, validate — a document that only needs repair is
+       repaired and reported, with a pre-repair copy preserved
+    4. only a document that cannot be parsed at all yields ``empty_state()``, and
+       the original is quarantined rather than overwritten
     """
     state_path = path or _default_state_file()
+    consolidated = state_consolidation.consolidate_on_load(
+        state_path,
+        load_plain=load_state,
+        mutate=mutate_state,
+        normalize_source=lambda data: _normalize_loaded_state(data),
+    )
+    if consolidated is not None:
+        return consolidated
     if not state_path.exists():
         plan_path = plan_path_for_state(state_path)
         if plan_path.exists():
@@ -627,7 +637,6 @@ def _serialize_state(
         # here too normalized a 10k-item document twice per save.
         recompute_stats(
             state,
-            scan_path=state.get("scan_path"),
             subjective_integrity_target=_resolve_integrity_target(
                 state,
                 subjective_integrity_target,
@@ -675,71 +684,6 @@ def save_state(
         stats_fresh=stats_fresh,
     )
     write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
-
-
-_DETECTOR_CACHE_FORMAT_VERSION = 1
-
-
-def load_detector_cache(state_path: Path | None) -> tuple[dict[str, Any], str]:
-    """Load the detector-cache artifact beside ``state_path``.
-
-    Returns ``(detectors, fingerprint)``. The detector payloads inside are
-    already keyed by the fingerprint of the inputs they were produced from, so
-    this store only has to be *reached*; a missing, unreadable or
-    stale-format artifact reads as ``({}, "")`` and the next scan recomputes.
-    The cache is an optimization and never a correctness input.
-    """
-    if state_path is None:
-        return {}, ""
-    path = detector_cache_path(state_path)
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return {}, ""
-    if not isinstance(document, dict):
-        return {}, ""
-    if document.get("version") != _DETECTOR_CACHE_FORMAT_VERSION:
-        return {}, ""
-    detectors = document.get("detectors")
-    if not isinstance(detectors, dict):
-        return {}, ""
-    fingerprint = document.get("fingerprint")
-    return detectors, fingerprint if isinstance(fingerprint, str) else ""
-
-
-def save_detector_cache(
-    state_path: Path,
-    detectors: Mapping[str, Any],
-    *,
-    previous_fingerprint: str = "",
-) -> str:
-    """Write the detector-cache artifact and return the fingerprint on disk.
-
-    The artifact lives beside ``state-<lang>.json`` (``cache-<lang>.json``) so
-    multi-megabyte, fully regenerable detector payloads stop riding in the
-    document every command parses and every mutation rewrites. Callers write it
-    while holding the state lock (the scan merge does), and the write stays
-    atomic — temp file + ``os.replace`` — but skips the fsync: ARCHITECTURE §5
-    reserves durable writes for artifacts that cannot be regenerated.
-
-    The envelope fingerprint covers the whole ``detectors`` subtree; an
-    unchanged cache is left untouched instead of being rewritten every scan.
-    """
-    payload = json.dumps(
-        detectors, sort_keys=True, separators=(",", ":"), default=json_default
-    )
-    fingerprint = hashlib.blake2b(
-        payload.encode("utf-8"), digest_size=16
-    ).hexdigest()
-    if fingerprint == previous_fingerprint:
-        return fingerprint
-    content = (
-        '{"version": %d, "fingerprint": "%s", "detectors": %s}\n'
-        % (_DETECTOR_CACHE_FORMAT_VERSION, fingerprint, payload)
-    )
-    path = detector_cache_path(state_path)
-    safe_write_text(path, content)
-    return fingerprint
 
 
 _STATE_DOCUMENT_KEYS = ("work_items", "issues")
@@ -809,6 +753,7 @@ def mutate_state(
     ``state.json.bak`` off the copy worth keeping.
     """
     state_path = path or _default_state_file()
+    rotation_mark = state_consolidation.pending_rotation_mark()
     with _file_lock(state_path.with_suffix(".json.lock"), timeout=timeout):
         state = load_state(state_path)
         _refuse_forward_incompatible_state(state, state_path)
@@ -822,6 +767,7 @@ def mutate_state(
         )
         if not persistence_io._content_is_on_disk(state_path, content):
             write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
+        state_consolidation.drain_pending_rotations(rotation_mark)
         return result
 
 
@@ -886,6 +832,7 @@ def mutate_state_and_plan(
     so each ``.bak`` keeps the document the transaction started from.
     """
     effective_state_path = state_path or _default_state_file()
+    rotation_mark = state_consolidation.pending_rotation_mark()
     effective_plan_path = plan_path or plan_path_for_state(effective_state_path)
     with _file_lock(effective_state_path.with_suffix(".json.lock"), timeout=timeout):
         with plan_file_lock(effective_plan_path, timeout=timeout):
@@ -916,5 +863,6 @@ def mutate_state_and_plan(
                         ", ".join(failed),
                     )
                 raise
+            state_consolidation.drain_pending_rotations(rotation_mark)
             return result
 

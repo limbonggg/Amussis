@@ -55,7 +55,13 @@ def _write_scanned_project(root: Path) -> None:
     state_dir = root / ".amussis"
     state_dir.mkdir(parents=True, exist_ok=True)
     state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_metadata"]["rust"] = {
+        "scan_path": ".",
+        "last_scan": "2026-01-01T00:00:00+00:00",
+        "scan_count": 1,
+        "deferred_scans_since_boundary": 0,
+        "last_deferred_scan": None,
+    }
     state["work_items"][ISSUE_ID] = {
         "id": ISSUE_ID,
         "status": "open",
@@ -66,7 +72,7 @@ def _write_scanned_project(root: Path) -> None:
         "tier": 3,
         "detail": {"dimension": "design_coherence"},
     }
-    (state_dir / "state-rust.json").write_text(json.dumps(state), encoding="utf-8")
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     plan = empty_plan()
     plan["queue_order"] = [ISSUE_ID]
     plan["refresh_state"]["lifecycle_phase"] = "execute"

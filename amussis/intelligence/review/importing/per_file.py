@@ -10,6 +10,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_display
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import MergeScanOptions, merge_scan
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
@@ -185,7 +186,7 @@ def import_review_issues(
         review_issues,
         options=MergeScanOptions(
             lang=lang_name,
-            scan_path=state.get("scan_path"),
+            scan_path=scan_path_of(state, lang_name),
             project_root=str(get_project_root()),
             import_merge=True,
             ignore=ignore,

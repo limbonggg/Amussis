@@ -107,12 +107,22 @@ def _migrate_single_state_file(config: dict, path: Path) -> bool:
 
 
 def _migrate_from_state_files(config_path: Path, *, save_config_fn=None) -> dict:
-    """Migrate config keys from state-*.json files into config.json.
+    """Migrate config keys from the state files into config.json.
 
-    Reads state["config"] from all state files, merges them (union for
-    lists, merge for dicts), writes config.json, and strips "config" from
-    the state files.  Stripping is deferred until after a successful save
-    so that a save failure leaves the source state files intact.
+    Reads state["config"] from the legacy per-language files and then
+    ``state.json``, merges them (first writer wins scalars; lists union,
+    dicts fill missing keys), writes config.json, and strips "config" from
+    every migrated file.  Stripping is deferred until after a successful
+    save so that a save failure leaves the source state files intact.
+
+    This runs at config load -- possibly BEFORE the state load door that
+    would consolidate the legacy siblings -- so the sibling glob stays:
+    without it, a config-first boot migrates only the single document and
+    a sibling whose config lives nowhere else rotates away unread.  The
+    state-first ordering is covered by the load-side consolidation, which
+    absorbs embedded ``config`` dicts (target-first, operator-scoped keys
+    dropped) into the single document before rotating a source; after
+    that rotation this glob finds only ``state.json`` and both doors agree.
     """
     config: dict = {}
     state_dir = config_path.parent

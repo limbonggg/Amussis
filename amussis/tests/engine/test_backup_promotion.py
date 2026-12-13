@@ -23,6 +23,7 @@ from amussis.engine.contracts.plan_types import PLAN_VERSION
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import CURRENT_VERSION
+from amussis.engine.contracts.state_reads import scan_count_total
 
 _PLAN_A = "review::a.py::issue-1"
 _PLAN_B = "review::b.py::issue-2"
@@ -127,7 +128,7 @@ def test_keep_a_healthy_primary_is_kept_by_rotation(tmp_path: Path) -> None:
     assert state_persistence._take_backup_once(state_path) is True
 
     assert state_path.read_bytes() == state_b_bytes
-    assert json.loads(state_backup.read_text(encoding="utf-8"))["scan_count"] == 1
+    assert scan_count_total(json.loads(state_backup.read_text(encoding="utf-8"))) == 1
 
 
 def test_keep_b_corrupt_primary_is_repaired_from_healthy_backup(

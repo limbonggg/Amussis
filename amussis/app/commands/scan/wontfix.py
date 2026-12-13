@@ -10,6 +10,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.enums import Status
 from amussis.state_io import work_items_of
+from amussis.engine.contracts.state_reads import scan_count_for_lang
 
 _STRUCTURAL_COMPLEXITY_GROWTH_THRESHOLD = 10
 _STRUCTURAL_LOC_GROWTH_THRESHOLD = 50
@@ -177,7 +178,11 @@ def augment_with_stale_wontfix_issues(
             continue
 
         monitored += 1
-        scan_count = state["scan_count"]
+        issue = current_by_id[issue_id]
+        issue_lang = issue.get("lang")
+        scan_count = scan_count_for_lang(
+            state, issue_lang if isinstance(issue_lang, str) else None
+        )
         since_scan = scan_count - int(previous.get("wontfix_scan_count", scan_count) or 0)
         since_scan = max(since_scan, 0)
 

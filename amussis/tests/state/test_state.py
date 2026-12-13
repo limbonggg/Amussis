@@ -246,8 +246,9 @@ class TestEmptyState:
     def test_structure(self):
         s = empty_state()
         assert s["version"] == CURRENT_VERSION
-        assert s["last_scan"] is None
-        assert s["scan_count"] == 0
+        assert "last_scan" not in s
+        assert "scan_count" not in s
+        assert s["scan_metadata"] == {"source": "empty"}
         assert "config" not in s
         assert s["overall_score"] == 0
         assert s["objective_score"] == 0
@@ -278,7 +279,7 @@ class TestLoadState:
             json.dumps({"version": 1, "issues": {"x": {"id": "x", "tier": 3}}})
         )
         s = load_state(p)
-        assert s["scan_count"] == 0
+        assert "scan_count" not in s and "last_scan" not in s
         assert s["stats"] == {}
         assert s["issues"]["x"]["status"] == "open"
         assert s["issues"]["x"]["issue_kind"] == MECHANICAL_DEFECT

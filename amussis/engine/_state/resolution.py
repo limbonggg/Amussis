@@ -18,12 +18,13 @@ from amussis.base.text_utils import is_numeric
 from amussis.base.rounding import display_score
 from amussis.engine._state import recompute_stats
 from amussis.engine._state.filtering import _matches_pattern
+from amussis.engine._state.scope import scan_path_of
 from amussis.engine.contracts.issues import (
     is_imported_confirmed_concern,
     is_review_defect_work_item,
 )
 from amussis.engine.contracts.issues import utc_now
-from amussis.engine.contracts.state_reads import preserve_integrity_target
+from amussis.engine.contracts.state_reads import preserve_integrity_target, scan_count_for_lang
 from amussis.engine.contracts.state_types import (
     StateModel,
     SubjectiveAssessment,
@@ -227,6 +228,10 @@ def _resolve_matches(
     resolved: list[str] = []
     resolved_issues: list[dict] = []
 
+    def _wontfix_scan_count(issue: dict) -> int:
+        lang = issue.get("lang")
+        return scan_count_for_lang(state, lang if isinstance(lang, str) else None)
+
     def _refresh_original_wontfix(issue: dict) -> None:
         if status != Status.FIXED or issue.get("detector") != "stale_wontfix":
             return
@@ -237,7 +242,7 @@ def _resolve_matches(
         original = state["work_items"].get(original_issue_id)
         if not isinstance(original, dict) or original.get("status") != Status.WONTFIX:
             return
-        snapshot_scan_count = state["scan_count"]
+        snapshot_scan_count = _wontfix_scan_count(original)
         original["wontfix_scan_count"] = snapshot_scan_count
         original["wontfix_snapshot"] = {
             "captured_at": now,
@@ -256,7 +261,7 @@ def _resolve_matches(
 
         extra_updates: dict[str, object] = {}
         if status == Status.WONTFIX:
-            snapshot_scan_count = state["scan_count"]
+            snapshot_scan_count = _wontfix_scan_count(issue)
             extra_updates["wontfix_scan_count"] = snapshot_scan_count
             extra_updates["wontfix_snapshot"] = {
                 "captured_at": now,
@@ -338,7 +343,7 @@ def _resolve_matches(
 
     recompute_stats(
         state,
-        scan_path=state.get("scan_path"),
+        scan_path=scan_path_of(state),
         subjective_integrity_target=preserve_integrity_target(state),
     )
     validate_state_invariants(state)

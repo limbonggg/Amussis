@@ -46,6 +46,7 @@ from amussis.state_ops import (
     resolve_issue_noise_settings,
 )
 from amussis.engine.work_queue import mark_stale_holistic
+from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_total, scan_path_of
 from amussis.languages.framework import (
     DetectorCoverageRecord,
 )
@@ -156,8 +157,7 @@ def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
     """Reconcile plan queue metadata and stale subjective review dimensions."""
     _reconcile_plan_post_scan_impl(
         runtime,
-        # The reconciler recomputes stats before persisting whenever it changed
-        # the issue inventory, and does not persist when it changed nothing.
+        # The reconciler recomputes stats before persisting when the issue inventory changed.
         persist_state=lambda: save_state(
             runtime.state,
             runtime.state_path,
@@ -398,7 +398,7 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
     would be half-recognised.
     """
     assessments = _state_subjective_assessments(state)
-    current_scan_index = state["scan_count"] + 1
+    current_scan_index = (scan_count_total(state) or 0) + 1
     expired: list[str] = []
     for key in sorted(assessments):
         payload = assessments.get(key)
@@ -482,7 +482,8 @@ def merge_scan_results(
         runtime.state = state
 
         scan_path_rel = rel(str(runtime.path))
-        prev_scan_path = runtime.state.get("scan_path")
+        lang_name = runtime.lang.name if runtime.lang else None
+        prev_scan_path = scan_path_of(runtime.state, lang_name)
         path_changed = prev_scan_path is not None and prev_scan_path != scan_path_rel
 
         if not path_changed:
@@ -503,7 +504,7 @@ def merge_scan_results(
             profile=runtime.profile,
         )
 
-        runtime.prev_last_scan = runtime.state["last_scan"]
+        runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
 
         # Boundary peek: mid-queue scans fold out + skip expiry.
         runtime.deferred_scan = peek_scan_deferred(runtime)
@@ -578,10 +579,8 @@ def merge_scan_results(
         runtime.state_path,
         subjective_integrity_target=target_score,
         rotate_backup=False,
-        # The mutator recomputes inside ``merge_scan`` and again in the
-        # reconciler only when it changes issue statuses; everything else it
-        # touches after those points (notes, coverage, plan metadata,
-        # progression) does not feed scoring.
+        # The mutator recomputes inside merge_scan and again in the reconciler
+        # only when it changes issue statuses; later writes do not feed scoring.
         stats_fresh=True,
     )
 
@@ -597,7 +596,7 @@ def resolve_noise_snapshot(
     open_issues = [
         issue
         for issue in path_scoped_issues(
-            issues_by_id, state.get("scan_path")
+            issues_by_id, scan_path_of(state)
         ).values()
         if issue.get("status") == Status.OPEN
     ]

@@ -228,6 +228,9 @@ def test_every_lever_records_one_entry_when_state_path_is_ambiguous(
             "affected",
         }
         assert entry["attestation"] == ATTEST
+        # every state doc here carries the same frozen stamp, and the
+        # markerless ones fold it under the "unknown" preservation entry:
+        # whichever route resolves it, the stamp is the project's last scan
         assert entry["scan_at"] == "2026-01-01T00:00:00+00:00"
         assert entry["timestamp"] != entry["scan_at"]
         datetime.fromisoformat(entry["timestamp"])
@@ -569,12 +572,20 @@ def test_suppress_mutates_the_resolved_default_with_remove_and_audit_atomic(
     assert entry["command"] == "suppress"
     assert entry["pattern"] == "unused::*"
     assert entry["affected"] == 1
+    # the markerless siblings consolidate under the "unknown" preservation
+    # entry: fold_v4_scan_scalars moves their last_scan there, and the
+    # project-newest reader resolves it as the last completed scan
     assert entry["scan_at"] == "2026-01-01T00:00:00+00:00"
     datetime.fromisoformat(entry["timestamp"])
     assert entry["timestamp"] != "2026-01-01T00:00:00+00:00"
+    # consolidation folded both siblings into the single state.json and
+    # rotated the originals once; the audit row lives in the primary only
     for name in ("state-python.json", "state-typescript.json"):
+        assert not (root / ".amussis" / name).exists(), (
+            f"{name} should be consolidated away"
+        )
         sibling = json.loads(
-            (root / ".amussis" / name).read_text(encoding="utf-8")
+            (root / ".amussis" / (name + ".bak")).read_text(encoding="utf-8")
         )
         assert sibling.get("attestation_log") in (None, []), (
             f"{name} was mutated for the default's audit row"

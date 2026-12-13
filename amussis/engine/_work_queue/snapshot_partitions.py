@@ -28,6 +28,7 @@ from amussis.engine._work_queue.review_scope import (
     review_blockers,
     scored_dimensions,
 )
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.synthetic import (
     build_subjective_items,
@@ -56,9 +57,9 @@ def _option_value(options: object | None, name: str, default: Any) -> Any:
 
 
 def _resolved_scan_path(options: object | None, state: StateModel) -> str | None:
-    scan_path = _option_value(options, "scan_path", state.get("scan_path"))
+    scan_path = _option_value(options, "scan_path", scan_path_of(state))
     if isinstance(scan_path, _ScanPathFromState):
-        return state.get("scan_path")
+        return scan_path_of(state)
     return scan_path
 
 

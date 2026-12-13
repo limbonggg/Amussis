@@ -732,39 +732,67 @@ def test_by_language_status_json_carries_rows_and_envelope_keys(
     monkeypatch, capsys, tmp_path
 ) -> None:
     """Kills: by-language rows that lose each language's coverage evidence."""
-    python_state = _status_state(
-        scan_coverage={"python": _coverage(0.4, "unused")},
-        score_confidence={"confidence": 0.4, "dimensions": ["Code quality"]},
+    single = _status_state(
+        scan_coverage={
+            "python": _coverage(0.4, "unused"),
+            "rust": _coverage(0.6, "clippy_warning"),
+        },
+        score_confidence={"confidence": 0.5, "dimensions": ["Code quality"]},
     )
-    rust_state = _status_state(
-        scan_coverage={"rust": _coverage(0.6, "clippy_warning")},
-        score_confidence={"confidence": 0.6, "dimensions": ["Code quality"]},
-    )
-    states = {"python": python_state, "rust": rust_state}
-    monkeypatch.setattr(
-        status_cmd_mod, "detect_present_languages", lambda _root: list(states)
-    )
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "language_state_path",
-        lambda lang: tmp_path / f"state-{lang}.json",
-    )
-    for lang in states:
-        (tmp_path / f"state-{lang}.json").write_text("{}", encoding="utf-8")
+    single["work_items"] = {
+        "unused::src/a.py::x": {
+            "id": "unused::src/a.py::x",
+            "lang": "python",
+            "status": "open",
+            "detector": "unused",
+            "file": "src/a.py",
+            "tier": 1,
+            "confidence": "high",
+            "summary": "s",
+        },
+        "clippy::src/b.rs::y": {
+            "id": "clippy::src/b.rs::y",
+            "lang": "rust",
+            "status": "open",
+            "detector": "clippy",
+            "file": "src/b.rs",
+            "tier": 1,
+            "confidence": "high",
+            "summary": "s",
+        },
+    }
+    single["scan_metadata"] = {
+        "python": {
+            "scan_count": 1,
+            "last_scan": "2026-11-28T00:00:00+00:00",
+            "scan_path": "src",
+        },
+        "rust": {
+            "scan_count": 1,
+            "last_scan": "2026-11-28T00:00:00+00:00",
+            "scan_path": "src",
+        },
+    }
+    (tmp_path / ".amussis").mkdir()
+    (tmp_path / ".amussis" / "state.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
     monkeypatch.setattr(
         status_cmd_mod,
         "load_state",
-        lambda path: states[path.stem.removeprefix("state-")],
+        lambda path: single,
     )
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
 
     payload = json.loads(capsys.readouterr().out)
     rows = {row["language"]: row for row in payload["languages"]}
-    assert rows["python"]["scan_coverage"] == python_state["scan_coverage"]
-    assert rows["python"]["score_confidence"] == python_state["score_confidence"]
-    assert rows["rust"]["scan_coverage"] == rust_state["scan_coverage"]
-    assert rows["rust"]["score_confidence"] == rust_state["score_confidence"]
+    assert rows["python"]["scan_coverage"] == {"python": _coverage(0.4, "unused")}
+    assert rows["rust"]["scan_coverage"] == {"rust": _coverage(0.6, "clippy_warning")}
+    # score_confidence is a whole-document measurement: every row carries
+    # the doc's copy unchanged — per-language copies retired with the
+    # per-language file layout
+    assert rows["python"]["score_confidence"] == single["score_confidence"]
+    assert rows["rust"]["score_confidence"] == single["score_confidence"]
     assert payload["scan_coverage"] == {}
     assert payload["score_confidence"] == {}
 

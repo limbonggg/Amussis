@@ -32,6 +32,7 @@ from amussis.engine._state.persistence import (
     mutate_state_and_plan,
     save_state,
 )
+from amussis.engine.contracts.state_reads import scan_count_for_lang
 from amussis.engine._state.schema import empty_state
 
 
@@ -72,9 +73,9 @@ class TestMutateStateAdoptsTheReturnedDocument:
         result = mutate_state(_rebuild, state_path)
 
         assert isinstance(result, dict)
-        assert result["scan_count"] == 42
+        assert scan_count_for_lang(result) == 42
         on_disk = load_state(state_path)
-        assert on_disk["scan_count"] == 42
+        assert on_disk["scan_metadata"]["unknown"]["scan_count"] == 42
         assert set(on_disk["work_items"]) == {"rebuilt::1"}
 
     def test_in_place_mutation_still_persists_when_mutator_returns_none(
@@ -177,7 +178,7 @@ class TestMutateStateSkipsNoOpWrites:
 
         mutate_state(lambda state: state.__setitem__("scan_count", 7), state_path)
 
-        assert load_state(state_path)["scan_count"] == 7
+        assert load_state(state_path)["scan_metadata"]["unknown"]["scan_count"] == 7
         assert (tmp_path / "state.json.bak").exists()
 
 

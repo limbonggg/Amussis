@@ -169,6 +169,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Scan state is a single per-project file: `.amussis/state.json` now holds
+  every language's records, per-language scan metadata
+  (``scan_metadata[lang]`` — path, stamps, counts, deferred counters),
+  history, and the merged detector cache, replacing the per-language
+  `state-<lang>.json` layout. Legacy per-language files are consolidated
+  on load under the state lock (records union by id, per-language maps
+  absorbed, audit logs appended identity-deduped, embedded settings
+  absorbed target-first with operator-scope keys refused, the source
+  rotated to `.json.bak`); unreadable siblings are left byte-identical and
+  fail closed — ids they may own are never treated as absent. Loading a
+  v4 document migrates its scan scalars into per-language entries in one
+  transaction; explicit `--state` paths remain addressable.
 - Issue ids are now position-free: the name segment is a pure content key
   (symbol, rule id, or message digest) — never a line or column number —
   so an edit that shifts lines no longer re-keys surviving findings. Two

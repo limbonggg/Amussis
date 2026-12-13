@@ -7,6 +7,10 @@ from typing import Any
 
 from amussis.base.enums import Status
 from amussis.engine.contracts.issues import is_defect_work_item
+from amussis.engine.contracts.state_reads import (
+    scan_metadata_by_lang,
+    scan_path_of as _contracts_scan_path_of,
+)
 from amussis.engine.contracts.issues import Issue
 
 
@@ -41,15 +45,16 @@ def issue_in_scan_scope(file_path: str, scan_path: str | None) -> bool:
     )
 
 
-def scan_path_of(state: Mapping[str, Any]) -> str | None:
-    """Read a persisted scan scope as a string.
+def scan_path_of(state: Mapping[str, Any], lang: str | None = None) -> str | None:
+    """Read a persisted scan scope as a string (contracts.state_reads).
 
-    ``scan_path`` is persisted input, so it can be any JSON value, and scope
+    The scope is persisted input, so it can be any JSON value, and scope
     filtering calls ``str`` methods on it. A corrupt scope is read as "all
-    findings" instead of raising out of a status render.
+    findings" instead of raising out of a status render. The derivation
+    lives in :func:`contracts.state_reads.scan_path_of` — this wrapper is
+    the in-package reader for scope filtering.
     """
-    raw = state.get("scan_path")
-    return raw if isinstance(raw, str) else None
+    return _contracts_scan_path_of(state, lang)
 
 
 def objective_backlog_count(

@@ -276,7 +276,7 @@ def test_history_trim_keeps_the_payload():
             MergeScanOptions(lang="python", potentials={"unused": 20}),
         )
 
-    assert state["scan_count"] == 21
+    assert state["scan_metadata"]["python"]["scan_count"] == 21
     assert len(state["scan_history"]) == 20
     assert "score_attribution" in state["scan_history"][-1]
     assert state["scan_history"][-1]["score_attribution"]["score_after"] == state[

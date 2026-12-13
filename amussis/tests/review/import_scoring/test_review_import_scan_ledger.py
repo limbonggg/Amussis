@@ -32,31 +32,37 @@ from amussis.intelligence.review import (
     import_holistic_issues,
     import_review_issues,
 )
+from amussis.engine.contracts.state_reads import (
+    lang_scan_metadata,
+    last_scan_for_lang,
+    scan_count_for_lang,
+    scan_count_total,
+    scan_path_of,
+)
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 
 LAST_SCAN = "2026-11-01T12:00:00+00:00"
-LEDGER_KEYS = (
-    "last_scan",
-    "scan_count",
-    "scan_history",
-    "tool_hash",
-    "tool_version",
-    "scan_path",
-    "scan_completeness",
-)
+_LANG = "typescript"
 
 
 def _seeded_state() -> dict:
     """A state whose ledger records one completed real scan."""
     state = empty_state()
-    state["last_scan"] = LAST_SCAN
-    state["scan_count"] = 4
+    state["scan_metadata"] = {
+        "source": "scan",
+        _LANG: {
+            "scan_path": "src",
+            "last_scan": LAST_SCAN,
+            "scan_count": 4,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        },
+    }
     state["scan_history"] = [
         {"timestamp": LAST_SCAN, "lang": "typescript", "diff_new": 2}
     ]
     state["tool_hash"] = "deadbeef"
     state["tool_version"] = "0.1.1"
-    state["scan_path"] = "src"
     state["scan_completeness"] = {"typescript": "full"}
     return state
 
@@ -80,7 +86,18 @@ def _payload() -> dict:
 
 
 def _ledger(state: dict) -> dict:
-    return {key: deepcopy(state[key]) for key in LEDGER_KEYS}
+    """Snapshot every ledger surface a real scan moves, via the v5 readers."""
+    return {
+        "last_scan": last_scan_for_lang(state, _LANG),
+        "scan_count": scan_count_for_lang(state, _LANG),
+        "scan_count_total": scan_count_total(state),
+        "scan_path": scan_path_of(state, _LANG),
+        "lang_entry": deepcopy(lang_scan_metadata(state, _LANG)),
+        "scan_history": deepcopy(state.get("scan_history")),
+        "tool_hash": state.get("tool_hash"),
+        "tool_version": state.get("tool_version"),
+        "scan_completeness": deepcopy(state.get("scan_completeness")),
+    }
 
 
 @pytest.mark.parametrize(
@@ -108,8 +125,9 @@ def test_first_import_does_not_create_a_scan(import_fn, tmp_path) -> None:
 
     import_fn(_payload(), state, "typescript", project_root=tmp_path)
 
-    assert state["last_scan"] is None
-    assert state["scan_count"] == 0
+    assert last_scan_for_lang(state, _LANG) == ""
+    assert scan_count_for_lang(state, _LANG) == 0
+    assert (scan_count_total(state) or 0) == 0
     assert state.get("scan_history") == []
     assert state["scan_metadata"]["source"] == "empty"
 
@@ -117,7 +135,8 @@ def test_first_import_does_not_create_a_scan(import_fn, tmp_path) -> None:
 def test_real_scan_merge_appends_exactly_one_row() -> None:
     """Kills M4: the ledger is for real scans, and each writes one row."""
     state = _seeded_state()
-    previous_count = state["scan_count"]
+    previous_count = scan_count_for_lang(state, _LANG)
+    previous_total = scan_count_total(state)
     previous_history = len(state["scan_history"])
 
     merge_scan(
@@ -126,8 +145,9 @@ def test_real_scan_merge_appends_exactly_one_row() -> None:
         MergeScanOptions(lang="typescript", scan_path="src"),
     )
 
-    assert state["scan_count"] == previous_count + 1
+    assert scan_count_for_lang(state, _LANG) == previous_count + 1
+    assert scan_count_total(state) == (previous_total or 0) + 1
     assert len(state["scan_history"]) == previous_history + 1
     entry = state["scan_history"][-1]
-    assert entry["timestamp"] == state["last_scan"]
+    assert entry["timestamp"] == last_scan_for_lang(state, _LANG)
     assert entry["lang"] == "typescript"

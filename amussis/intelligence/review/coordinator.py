@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.exec_resolution import build_child_env
+from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.intelligence.review.blind_packet import build_blind_packet
 
 
@@ -25,10 +26,7 @@ def _stable_json_sha256(payload: Any) -> str:
 
 
 def _coerce_scan_count(state: Mapping[str, Any]) -> int:
-    raw = state.get("scan_count", 0)
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        return 0
-    return raw
+    return scan_count_total(state) or 0
 
 
 def state_sha256(state: Mapping[str, Any]) -> str:

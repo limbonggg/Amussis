@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from amussis.base.config import ConfigView
 from amussis.state_io import StateModel
+from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.state_io import utc_now
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (
@@ -98,7 +99,7 @@ def mark_manual_override_assessments_provisional(
         return 0
 
     now = utc_now()
-    expires_scan = state["scan_count"] + PROVISIONAL_EXPIRY_OFFSET
+    expires_scan = (scan_count_total(state) or 0) + PROVISIONAL_EXPIRY_OFFSET
     marked = 0
     for key in sorted(assessment_keys):
         payload = store.get(key)

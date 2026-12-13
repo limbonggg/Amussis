@@ -699,17 +699,17 @@ class TestDetectorNames:
 
 
 class TestStatePath:
-    def test_auto_detects_lang_when_no_state_or_lang(self):
-        """state_path auto-detects language and returns lang-specific path."""
-        args = SimpleNamespace()
-        with patch("amussis.app.commands.helpers.state.auto_detect_lang_name", return_value="python"):
-            result = state_path(args)
-            assert result is not None
-            assert "state-python.json" in str(result)
-        with patch("amussis.app.commands.helpers.state.auto_detect_lang_name", return_value=None), \
-             patch("amussis.app.commands.helpers.state._sole_existing_lang_state_file", return_value=None):
-            result = state_path(args)
-            assert result is None
+    def test_no_state_or_lang_resolves_the_single_project_state(self):
+        """Without --state, resolution is always the one .amussis/state.json.
+
+        Language detection no longer picks the file, and resolution never
+        returns None: the single project state is the default for every
+        command, scanned language or not.
+        """
+        result = state_path(SimpleNamespace())
+        assert result is not None
+        assert result.name == "state.json"
+        assert result.parent.name == ".amussis"
 
     def test_returns_explicit_state_path(self, tmp_path, monkeypatch):
         """An explicit ``--state`` is honoured verbatim when it is state-shaped.
@@ -770,10 +770,11 @@ class TestStatePath:
             assert {entry.name for entry in home.iterdir()} == {name}
 
     def test_returns_lang_based_path_when_lang_set(self):
+        """--lang scopes the merge, never the file: still the one state.json."""
         args = SimpleNamespace(lang="python")
         result = state_path(args)
         assert result is not None
-        assert "state-python.json" in str(result)
+        assert result.name == "state.json"
         assert ".amussis" in str(result)
 
     def test_explicit_state_takes_precedence_over_lang(self, tmp_path, monkeypatch):
@@ -793,58 +794,15 @@ class TestStatePath:
         result = state_path(args)
         assert result == selected
 
-    def test_non_scan_falls_back_to_sole_existing_lang_state(
+    def test_legacy_lang_files_never_become_the_default(
         self, monkeypatch, tmp_path
     ):
-        state_dir = tmp_path / ".amussis"
-        state_dir.mkdir()
-        existing = state_dir / "state-typescript.json"
-        existing.write_text("{}")
-        monkeypatch.setattr(
-            "amussis.app.commands.helpers.state.get_project_root",
-            lambda: tmp_path,
-        )
+        """Existing state-<lang>.json files do not steer resolution.
 
-        args = SimpleNamespace(state=None, lang="python", command="status")
-        result = state_path(args)
-        assert result == existing
-
-    def test_scan_does_not_fallback_to_other_lang_state(self, monkeypatch, tmp_path):
-        state_dir = tmp_path / ".amussis"
-        state_dir.mkdir()
-        (state_dir / "state-typescript.json").write_text("{}")
-        monkeypatch.setattr(
-            "amussis.app.commands.helpers.state.get_project_root",
-            lambda: tmp_path,
-        )
-
-        args = SimpleNamespace(state=None, lang="python", command="scan")
-        result = state_path(args)
-        assert result == state_dir / "state-python.json"
-
-    def test_non_scan_without_lang_uses_sole_existing_state(
-        self, monkeypatch, tmp_path
-    ):
-        state_dir = tmp_path / ".amussis"
-        state_dir.mkdir()
-        existing = state_dir / "state-python.json"
-        existing.write_text("{}")
-        monkeypatch.setattr(
-            "amussis.app.commands.helpers.state.get_project_root",
-            lambda: tmp_path,
-        )
-        monkeypatch.setattr(
-            "amussis.app.commands.helpers.state.auto_detect_lang_name",
-            lambda _args: None,
-        )
-
-        args = SimpleNamespace(state=None, lang=None, command="status")
-        result = state_path(args)
-        assert result == existing
-
-    def test_non_scan_with_ambiguous_existing_states_keeps_resolved_lang_path(
-        self, monkeypatch, tmp_path
-    ):
+        A sole legacy file, several legacy files, a lang-less invocation:
+        every combination resolves the single .amussis/state.json.  The
+        legacy files are consolidation input at load time, not defaults.
+        """
         state_dir = tmp_path / ".amussis"
         state_dir.mkdir()
         (state_dir / "state-python.json").write_text("{}")
@@ -854,9 +812,13 @@ class TestStatePath:
             lambda: tmp_path,
         )
 
-        args = SimpleNamespace(state=None, lang="csharp", command="status")
-        result = state_path(args)
-        assert result == state_dir / "state-csharp.json"
+        for args in (
+            SimpleNamespace(state=None, lang="python", command="status"),
+            SimpleNamespace(state=None, lang="python", command="scan"),
+            SimpleNamespace(state=None, lang=None, command="status"),
+            SimpleNamespace(state=None, lang="csharp", command="status"),
+        ):
+            assert state_path(args) == state_dir / "state.json"
 
 
 class TestResolveDefaultPath:

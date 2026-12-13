@@ -386,10 +386,10 @@ def cmd_scan(args: argparse.Namespace) -> None:
             )
         if getattr(args, "state", None):
             raise UsageError(
-                "--state cannot be combined with --by-language: the sweep "
-                "writes one state-<lang>.json per detected language. Drop "
-                "--state, or run `scan --lang <name> --state <file>` for a "
-                "single language.",
+                "--state cannot be combined with --by-language: the sweep merges "
+                "every detected language into the one project state file "
+                "(.amussis/state.json), so the pinned file would be ignored. "
+                "Drop --state, or run `scan --lang <name> --state <file>` for one language.",
             )
         scan_preflight_mod.warn_cargo_build_execution(
             Path(getattr(args, "path", None) or get_project_root())
@@ -511,11 +511,11 @@ def _reconcile_absent_languages(
 ) -> None:
     """Resolve deleted-file findings in languages with no sources under *path*.
 
-    A language whose files are all gone is never detected again, so its state
-    file stops being merged and its findings would persist unmarked forever.
-    The sweep resolves only tree-evidence deletions in absent languages' state
-    files; an explicit ``--state`` (one named file is this invocation's scope)
-    and ``--by-language`` children (the wrapper reconciles once) skip it.
+    A language whose files are all gone is never detected again, so its
+    records in the one project state stop being merged and would persist
+    unmarked forever. The sweep resolves only tree-evidence deletions among
+    absent languages' records; an explicit ``--state`` (one named file is
+    this invocation's scope) and ``--by-language`` children skip it.
     """
     if getattr(args, "state", None):
         return
@@ -542,7 +542,7 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
     print(colorize("\nAmussis Scan by Language\n", "bold"))
     print(
         colorize(
-            "  Aggregate policy: states stay independent; status averages scanned languages equally.",
+            "  Aggregate policy: every language merges into the one project state file (.amussis/state.json); project scores cover the whole document.",
             "dim",
         )
     )

@@ -22,6 +22,7 @@ import sys
 from amussis.engine._plan import persistence as plan_persistence
 from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import CURRENT_VERSION
+from amussis.engine.contracts.state_reads import scan_count_total
 
 _NEEDS_REPAIR_PLAN = {
     "version": 8,
@@ -74,7 +75,7 @@ def test_state_backup_recovery_survives_a_failing_stderr(tmp_path, monkeypatch) 
 
     state = state_persistence.load_state(state_path)
 
-    assert state["scan_count"] == 7
+    assert scan_count_total(state) == 7
     assert state["stats"] == {}
     assert state["version"] == CURRENT_VERSION
 
@@ -103,7 +104,7 @@ def test_state_backup_repair_warning_still_reaches_a_working_stderr(
     state = state_persistence.load_state(state_path)
 
     err = capsys.readouterr().err.lower()
-    assert state["scan_count"] == 7
+    assert scan_count_total(state) == 7
     assert "state file repaired" in err
     assert "loaded from backup" in err
 

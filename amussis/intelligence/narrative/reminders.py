@@ -26,6 +26,7 @@ from amussis.intelligence.narrative.reminders_rules_primary import (
     _wontfix_debt_reminders,
     _zone_classification_reminder,
 )
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import score_snapshot
@@ -52,7 +53,7 @@ def compute_reminders(
     strict_score = score_snapshot(state).strict
     reminder_history = coerce_mapping(state.get("reminder_history"))
     scoped_issues = path_scoped_issues(
-        (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
+        (work_items_of(state) or coerce_mapping(state.get("issues"))), scan_path_of(state)
     )
     reminders: list[ReminderItem] = []
     fp_rates = _compute_fp_rates(scoped_issues)

@@ -18,7 +18,7 @@ from amussis.base.coercions import (
 from amussis.base.enums import Status
 from amussis.engine.contracts.issues import is_synthetic_id
 from amussis.engine.contracts.issues import utc_now
-from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_reads import scan_count_for_lang, work_items_of
 
 PROGRESSION_VERSION = 1
 
@@ -136,9 +136,7 @@ def _make_envelope(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Build a full progression event envelope."""
-    scan_count = (
-        int(state.get("scan_count", 0) or 0) if isinstance(state, dict) else None
-    )
+    scan_count = scan_count_for_lang(state) if isinstance(state, dict) else None
     envelope: dict[str, Any] = {
         "schema_version": PROGRESSION_VERSION,
         "event_type": event_type,

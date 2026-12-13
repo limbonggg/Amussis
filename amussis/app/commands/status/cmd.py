@@ -6,17 +6,17 @@ import argparse
 
 from amussis.state_io import StateModel
 from amussis.app.commands.helpers.by_language import (
-    aggregate_language_scores,
-    detect_present_languages,
-    language_score_row,
-    language_state_path,
+    language_score_rows,
     reduced_coverage_message,
+    scan_totals,
+    whole_document_aggregate,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     ScanRequiredError,
     require_issue_inventory,
+    state_path,
 )
 from amussis.base.coercions import (
     coerce_count,
@@ -24,7 +24,6 @@ from amussis.base.coercions import (
     coerce_optional_mapping,
     coerce_percent,
 )
-from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
 from amussis.intelligence.narrative.signals import compute_score_temporality, compute_strict_target, scoped_issues
@@ -40,6 +39,7 @@ from amussis.engine.scorecard.projection import (
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
 from amussis.state_io import load_state
 from amussis.engine.plan_state import load_plan
+from amussis.engine.contracts.state_reads import scan_path_of
 
 from .flow import render_terminal_status
 
@@ -47,17 +47,18 @@ from .flow import render_terminal_status
 def _refuse_flags_by_language_ignores(args: argparse.Namespace) -> None:
     """Refuse a flag the per-language view would silently discard.
 
-    ``--by-language`` reads one ``state-<lang>.json`` per detected language,
-    so neither a pinned ``--state`` file nor a pinned ``--lang`` selection can
-    ever shape its rows.  Accepting them -- as ``scan --by-language`` used to
-    for the same pair -- lets a wrapper believe it scoped the view while the
-    output covered everything; the refusal names the discarded flag.
+    ``--by-language`` reads the one project state file and covers every
+    language recorded in it, so neither a pinned ``--state`` file nor a
+    pinned ``--lang`` selection can shape its rows.  Accepting them -- as
+    ``scan --by-language`` does for the same pair -- lets a wrapper believe
+    it scoped the view while the output covered everything; the refusal
+    names the discarded flag.
     """
     if getattr(args, "state", None):
         raise UsageError(
             "--state cannot be combined with --by-language: the view reads "
-            "one state-<lang>.json per detected language, so the pinned file "
-            "would be ignored. Drop --state, or run "
+            "the one project state file (.amussis/state.json), so the pinned "
+            "file would be ignored. Drop --state, or run "
             "`status --lang <name> --state <file>` for a single language."
         )
     if getattr(args, "lang", None):
@@ -69,15 +70,15 @@ def _refuse_flags_by_language_ignores(args: argparse.Namespace) -> None:
 
 
 def _refuse_unknown_explicit_lang(args: argparse.Namespace) -> None:
-    """Resolve an explicit ``--lang`` so an unknown name refuses, not falls back.
+    """Resolve an explicit ``--lang`` so an unknown name refuses outright.
 
-    ``state_path`` falls back to the sole existing language state file when
-    the named one does not exist -- the right default for auto-detection, the
-    wrong answer for a name the caller typed.  The JSON form returned before
+    A name the caller typed must be judged on its own validity: answering
+    with a known language's scores for ``--lang klingon`` would report exit
+    ``0`` for a language that does not exist.  The JSON form returned before
     the terminal renderer ever resolved the language, so ``status --json
-    --lang klingon`` answered with another language's scores and exit ``0``.
-    Resolving the explicit name up front makes the JSON form refuse exactly
-    what the terminal form already refused.
+    --lang klingon`` answered with another language's scores.  Resolving the
+    explicit name up front makes the JSON form refuse exactly what the
+    terminal form already refused.
     """
     if getattr(args, "lang", None) is None:
         return
@@ -216,15 +217,9 @@ def _fmt_count(value: object) -> str:
     return "n/a" if count is None else str(count)
 
 def _cmd_status_by_language(args: argparse.Namespace) -> None:
-    project_root = get_project_root()
-    languages = detect_present_languages(project_root)
-    rows = []
-    for lang_name in languages:
-        path = language_state_path(lang_name)
-        if not path.exists():
-            continue
-        state = load_state(path)
-        rows.append(language_score_row(lang_name, state))
+    state_file = state_path(args)
+    state = load_state(state_file)
+    rows = language_score_rows(state, state_file=state_file)
 
     if not rows:
         refusal = ScanRequiredError(
@@ -234,7 +229,7 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
             emit_document(_status_error_payload(refusal))
         raise refusal
 
-    aggregate = aggregate_language_scores(rows)
+    aggregate = whole_document_aggregate(state, rows)
     if getattr(args, "json", False):
         settings = command_runtime(args).settings
         emit_document(
@@ -249,7 +244,7 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
         return
 
     print(colorize("\nAmussis Status by Language\n", "bold"))
-    print(colorize("  Aggregate: equal-weight average over scanned language states", "dim"))
+    print(colorize("  Aggregate: whole-document score over the one project state", "dim"))
     if aggregate:
         print(
             f"  Overall {_fmt(aggregate['overall_score'])} | "
@@ -323,10 +318,11 @@ def _status_json_payload(
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     score_temporality = compute_score_temporality(state, scoped_issues(state), plan)
     open_scope = (
-        open_scope_breakdown(issues, state.get("scan_path"))
+        open_scope_breakdown(issues, scan_path_of(state))
         if isinstance(issues, dict)
         else None
     )
+    scan_count, last_scan = scan_totals(state)
     return _status_envelope(
         overall_score=scores.overall,
         objective_score=scores.objective,
@@ -341,8 +337,8 @@ def _status_json_payload(
         stats=stats,
         open_scope=open_scope,
         suppression=suppression,
-        scan_count=state["scan_count"],
-        last_scan=state["last_scan"],
+        scan_count=scan_count,
+        last_scan=last_scan,
         scan_metadata=coerce_mapping(state["scan_metadata"]),
         scan_coverage=coerce_optional_mapping(state.get("scan_coverage")),
         score_confidence=coerce_optional_mapping(state.get("score_confidence")),
@@ -361,17 +357,17 @@ def _by_language_json_payload(
 ) -> dict[str, object]:
     """The per-language form of the one envelope.
 
-    The score keys carry the equal-weight aggregate over the scanned language
-    states, so ``overall_score`` means the same thing in both forms: the score
-    of the thing the command is about. The single-state detail keys are empty
-    here because there is no single state behind this view -- the per-language
-    rows live under ``languages`` and the aggregate beside them.
+    The score keys carry the whole-document aggregate, so
+    ``overall_score`` means the same thing in both forms: the score of the
+    one project state this command is about. The single-state detail keys
+    are empty here because the per-language rows live under ``languages``
+    and the aggregate beside them.
 
-    ``stats`` carries the one count the aggregate knows (the open issues
-    across the scanned languages), so ``stats["open"]`` reads the same in
-    both forms. Each ``languages`` row owns that language's exact
-    ``scan_coverage``/``score_confidence`` evidence; the envelope's copies of
-    those two keys keep their empty defaults so both JSON forms stay one shape.
+    ``stats`` carries the aggregate's open count (the doc's own stats
+    total), so ``stats["open"]`` reads the same in both forms. Each
+    ``languages`` row owns that language's record-derived aggregates and
+    its ``scan_coverage`` slice; the envelope's copies of the coverage keys
+    keep their empty defaults so both JSON forms stay one shape.
     """
     scores: dict[str, object] = aggregate or {}
     return _status_envelope(

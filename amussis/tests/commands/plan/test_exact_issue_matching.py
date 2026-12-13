@@ -140,8 +140,14 @@ def test_native_plan_commands_update_only_selected_exact_id(tmp_path, command, l
     state, (target, sibling, _) = issue_state()
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
-    state_path = state_dir / "state-python.json"
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state_path = state_dir / "state.json"
+    state["scan_metadata"]["python"] = {
+        "scan_path": ".",
+        "last_scan": "2026-01-01T00:00:00+00:00",
+        "scan_count": 1,
+        "deferred_scans_since_boundary": 0,
+        "last_deferred_scan": None,
+    }
     save_state(state, state_path)
     plan = empty_plan()
     plan["queue_order"] = list(state["work_items"])

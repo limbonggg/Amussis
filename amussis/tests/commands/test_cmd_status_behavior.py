@@ -34,8 +34,14 @@ def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
     recorded, because "the JSON form skips the gate" is the defect.
     """
     state = empty_state()
-    state["last_scan"] = "2026-01-01T00:00:00+00:00"
-    state["scan_count"] = 7
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_count": 7,
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_path": ".",
+        },
+    }
     runtime = _runtime(state=state)
 
     monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
@@ -125,107 +131,117 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
     assert captured["suppression"] == {"x": 1}
 
 
+def _record(fid: str, lang: str, file: str) -> dict:
+    return {
+        "id": fid,
+        "detector": "smells",
+        "file": file,
+        "lang": lang,
+        "status": "open",
+        "tier": 3,
+    }
+
+
+def _single_doc_state() -> dict:
+    """One project doc holding two scanned languages.
+
+    Whole-document score fields are the project headline; per-language scan
+    evidence lives in ``scan_metadata[lang]`` and in the records themselves.
+    Python has the same single open finding as rust but a tenth of the
+    potential, so its record-derived score must read lower.
+    """
+    state = empty_state()
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_count"] = 2
+    state["overall_score"] = 70.0
+    state["objective_score"] = 70.0
+    state["strict_score"] = 60.0
+    state["verified_strict_score"] = 60.0
+    state["stats"] = {"open": 2, "total": 2}
+    ts = "2026-01-01T00:00:00+00:00"
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
+        "rust": {"scan_count": 1, "last_scan": ts, "scan_path": "."},
+    }
+    state["work_items"] = {
+        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py"),
+        "smells::b.rs::y": _record("smells::b.rs::y", "rust", "b.rs"),
+    }
+    state["potentials"] = {"python": {"smells": 10}, "rust": {"smells": 100}}
+    return state
+
+
 def test_cmd_status_by_language_json_reports_rows_and_aggregate(
     monkeypatch,
     tmp_path,
     capsys,
 ) -> None:
-    states = {}
-    for lang, overall, strict in [("python", 80.0, 70.0), ("rust", 60.0, 50.0)]:
-        state = empty_state()
-        state["last_scan"] = "2026-01-01T00:00:00+00:00"
-        state["scan_count"] = 1
-        state["overall_score"] = overall
-        state["objective_score"] = overall
-        state["strict_score"] = strict
-        state["verified_strict_score"] = strict
-        state["stats"] = {"open": 2}
-        states[lang] = state
+    doc = _single_doc_state()
+    loads: list[object] = []
 
-    monkeypatch.setattr(status_cmd_mod, "detect_present_languages", lambda _root: ["python", "rust"])
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "language_state_path",
-        lambda lang: tmp_path / f"state-{lang}.json",
-    )
-    for lang in states:
-        (tmp_path / f"state-{lang}.json").write_text("{}")
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "load_state",
-        lambda path: states[path.stem.removeprefix("state-")],
-    )
+    def _load(path):
+        loads.append(path)
+        return doc
+
+    monkeypatch.setattr(status_cmd_mod, "load_state", _load)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
 
     payload = json.loads(capsys.readouterr().out)
+    # One load of the one project state file feeds every row.
+    assert len(loads) == 1
+    assert loads[0].name == "state.json"
     assert [row["language"] for row in payload["languages"]] == ["python", "rust"]
-    assert payload["aggregate"]["method"] == "equal_weight_per_scanned_language"
+    assert [row["open"] for row in payload["languages"]] == [1, 1]
+    assert [row["scan_count"] for row in payload["languages"]] == [1, 1]
+    python_row, rust_row = payload["languages"]
+    assert python_row["strict_score"] < rust_row["strict_score"]
+    assert payload["aggregate"]["method"] == "whole_document"
     assert payload["aggregate"]["overall_score"] == 70.0
     assert payload["aggregate"]["strict_score"] == 60.0
+    assert payload["aggregate"]["open"] == 2
+    assert payload["overall_score"] == 70.0
 
 def test_cmd_status_by_language_never_fabricates_a_score(
     monkeypatch,
     tmp_path,
     capsys,
 ) -> None:
-    """A language with no readable score must read ``n/a``, not ``0.0``.
+    """A language with records but no scan evidence must read ``n/a``.
 
-    Two defects in one row. ``language_score_row`` read scores through
-    ``score_snapshot``, which returns the empty-state ``0.0`` defaults for a
-    language that has never been scored, so the aggregate averaged them in and
-    one unscanned language reported the project as broken. And a persisted
-    ``null`` score — which ``load_state`` keeps verbatim — reached the text
-    renderer's ``:.1f`` and raised ``TypeError``, so the same state printed
-    fine as ``--json`` and crashed the human path.
+    Per-language scores are derived from the one doc's records and
+    per-language scan metadata. A language that only ever contributed
+    records (say, an import) has no scan behind it, so its row carries no
+    measured score -- never a fabricated ``0.0`` or the project headline
+    borrowed from another language.
     """
-    scored = empty_state()
-    scored["last_scan"] = "2026-01-01T00:00:00+00:00"
-    scored["scan_count"] = 1
-    scored["overall_score"] = 80.0
-    scored["objective_score"] = 80.0
-    scored["strict_score"] = 70.0
-    scored["verified_strict_score"] = 70.0
-    scored["stats"] = {"open": 1}
+    doc = _single_doc_state()
+    doc["overall_score"] = 80.0
+    doc["objective_score"] = 80.0
+    doc["strict_score"] = 70.0
+    doc["verified_strict_score"] = 70.0
+    # Rust keeps its record but loses every trace of a scan: no metadata,
+    # no history row, no potentials.
+    del doc["scan_metadata"]["rust"]
+    del doc["potentials"]["rust"]
+    doc["scan_history"] = [
+        {"timestamp": "2026-01-01T00:00:00+00:00", "lang": "python"}
+    ]
 
-    unscored = empty_state()
-    unscored["scan_count"] = 1
-    unscored["overall_score"] = None
-    unscored["strict_score"] = None
-    unscored["stats"] = {"open": 0}
-
-    never_scanned = empty_state()
-    never_scanned["scan_count"] = 1
-    never_scanned["stats"] = {"open": 0}
-
-    states = {"python": scored, "rust": unscored, "go": never_scanned}
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "detect_present_languages",
-        lambda _root: ["python", "rust", "go"],
-    )
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "language_state_path",
-        lambda lang: tmp_path / f"state-{lang}.json",
-    )
-    for lang in states:
-        (tmp_path / f"state-{lang}.json").write_text("{}")
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "load_state",
-        lambda path: states[path.stem.removeprefix("state-")],
-    )
+    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
     assert "rust: overall n/a, strict n/a" in out
     assert "rust: overall 0.0" not in out
-    assert "go: overall n/a, strict n/a" in out
-    assert "go: overall 0.0" not in out
+    assert "python: overall n/a" not in out
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     payload = json.loads(capsys.readouterr().out)
+    rows = {row["language"]: row for row in payload["languages"]}
+    assert rows["rust"]["overall_score"] is None
+    assert rows["rust"]["strict_score"] is None
     assert payload["aggregate"]["overall_score"] == 80.0
     assert payload["aggregate"]["strict_score"] == 70.0
 
@@ -236,46 +252,87 @@ def test_cmd_status_by_language_reads_unreadable_counts_as_na(
 ) -> None:
     """A corrupt count is unknown, not zero, and must not crash the renderer.
 
-    ``int(stats.get("open", 0) or 0)`` in ``language_score_row`` and
-    ``int(row.get("scan_count", 0) or 0)`` in ``aggregate_language_scores``
-    raised ``ValueError`` on a persisted ``"abc"`` -- the same crash class as
-    the score fields -- and the text path printed the raw value.
+    The per-language scan count comes from the doc's per-language scan
+    metadata: a persisted ``"abc"`` there reads as unknown (``n/a``), never
+    as zero and never as a crash. The open count is tallied from records,
+    so it stays exact even when the persisted whole-document stats total
+    is unreadable; that total then reads unknown in the aggregate instead
+    of being summed from an unknown addend. A non-record entry in the
+    inventory is skipped, not fatal.
     """
-    measured = empty_state()
-    measured["last_scan"] = "2026-01-01T00:00:00+00:00"
-    measured["scan_count"] = "abc"
-    measured["overall_score"] = 80.0
-    measured["objective_score"] = 80.0
-    measured["strict_score"] = 70.0
-    measured["verified_strict_score"] = 70.0
-    measured["stats"] = {"open": "abc"}
+    doc = _single_doc_state()
+    doc["overall_score"] = 80.0
+    doc["objective_score"] = 80.0
+    doc["strict_score"] = 70.0
+    doc["verified_strict_score"] = 70.0
+    doc["stats"] = {"open": "abc"}
+    doc["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_count": "abc",
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_path": ".",
+        },
+    }
+    doc["work_items"] = {
+        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py"),
+        "junk": "not-a-record",
+    }
+    doc["potentials"] = {"python": {"smells": 10}}
 
-    states = {"python": measured}
-    monkeypatch.setattr(
-        status_cmd_mod, "detect_present_languages", lambda _root: ["python"]
-    )
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "language_state_path",
-        lambda lang: tmp_path / f"state-{lang}.json",
-    )
-    (tmp_path / "state-python.json").write_text("{}")
-    monkeypatch.setattr(
-        status_cmd_mod,
-        "load_state",
-        lambda path: states[path.stem.removeprefix("state-")],
-    )
+    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
-    assert "open n/a, scans n/a" in out
+    assert "open 1, scans n/a" in out
     assert "open None" not in out
     assert "open abc" not in out
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     payload = json.loads(capsys.readouterr().out)
     row = payload["languages"][0]
-    assert row["open"] is None
+    assert row["open"] == 1
     assert row["scan_count"] is None
     assert payload["aggregate"]["open"] is None
     assert payload["aggregate"]["overall_score"] == 80.0
+
+
+def test_cmd_status_by_language_history_only_language_reads_no_score(
+    monkeypatch,
+    capsys,
+) -> None:
+    """History proves a scan happened; it cannot fabricate its score.
+
+    A language whose only trace is a scan-history row (no potentials, no
+    records) has no denominator to score against: its row carries unknown
+    scores and an unknown scan count (capped history counts are a lower
+    bound, never a total), with only the last-scan stamp readable.
+    """
+    doc = _single_doc_state()
+    doc["scan_history"] = [
+        {"timestamp": "2026-01-02T00:00:00+00:00", "lang": "rust"}
+    ]
+    doc["work_items"] = {
+        "smells::a.py::x": _record("smells::a.py::x", "python", "a.py")
+    }
+    doc["potentials"] = {"python": {"smells": 10}}
+    doc["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_count": 1,
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_path": ".",
+        },
+    }
+
+    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+
+    status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
+    payload = json.loads(capsys.readouterr().out)
+    rows = {row["language"]: row for row in payload["languages"]}
+    assert rows["rust"]["overall_score"] is None
+    assert rows["rust"]["strict_score"] is None
+    assert rows["rust"]["scan_count"] is None
+    assert rows["rust"]["last_scan"] == "2026-01-02T00:00:00+00:00"
+    assert rows["rust"]["open"] == 0
+    assert rows["python"]["overall_score"] is not None

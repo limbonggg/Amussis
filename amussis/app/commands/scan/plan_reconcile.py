@@ -41,6 +41,7 @@ from amussis.engine.plan_ops import (
     plan_path_for_state_path,
     reconcile_plan_post_scan as _engine_reconcile_plan_post_scan,
 )
+from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine.plan_state import load_plan, plan_lock
 from amussis.state_ops import (
     append_progression_event,
@@ -137,7 +138,6 @@ def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> 
         logger.warning("Failed to append entered_planning_mode progression event", exc_info=True)
 
 
-_DEFERRED_STAMP_KEYS = ("last_deferred_scan", "deferred_scans_since_boundary")
 _LEGACY_STAMP_KEYS = ("last_measurement_scan", "measure_only_scans_since_baseline")
 
 
@@ -145,52 +145,84 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
     """Align merge stamps with the post-structural verdict on a peek flip.
 
     The peek only predicts merge-time options. When structural
-    reconciliation flips the verdict, the stamps the merge wrote must
-    match truth before the seed/postflight ticks in ``sync_cycle_meta``
-    read the folded count: a truth-boundary scan clears both counter
-    families and advances ``last_scan``; a truth-deferred scan restores
+    reconciliation flips the verdict, the per-language stamps the merge
+    wrote must match truth before the seed/postflight ticks in
+    ``sync_cycle_meta`` read the folded count: a truth-boundary scan
+    clears the entry's deferred markers, pops the flat legacy keys and
+    advances the entry's ``last_scan``; a truth-deferred scan restores
     the pre-scan fold (from the runtime's ``state_baseline`` snapshot)
-    and freezes ``last_scan``. Readers inside structural reconciliation
-    (skip resurfacing) already consumed the peek-stamped fold before
-    this correction runs, so a drain-flip resurface can lag one scan by
-    fold design. History rows need no correction: merges append them
-    either way. Expiry stays peek-bound (it runs pre-merge; the next
-    boundary scan picks it up).
+    and freezes the entry's ``last_scan``. Both flips also mirror the
+    writer's ``unknown``-bucket absorb (boundary zeroes its deferred
+    counter; deferred restores the baseline count) — live other-lang
+    counters stay untouched. Readers inside structural
+    reconciliation (skip resurfacing) already consumed the peek-stamped
+    fold before this correction runs, so a drain-flip resurface can lag
+    one scan by fold design. History rows need no correction: merges
+    append them either way. Expiry stays peek-bound (it runs pre-merge;
+    the next boundary scan picks it up).
     """
     peeked = getattr(runtime, "deferred_scan", None)
     if peeked is None or bool(peeked) != bool(boundary_crossed):
         return
+    runtime.deferred_scan = not boundary_crossed
     state = runtime.state
     metadata = state.get("scan_metadata")
     if not isinstance(metadata, dict):
-        metadata = {}
-        state["scan_metadata"] = metadata
-    now_ts = metadata.get("last_deferred_scan") or state.get("last_scan")
+        return
+    entries = scan_metadata_by_lang(state)
+    lang_name = getattr(getattr(runtime, "lang", None), "name", None)
+    key = lang_name.strip().lower() if isinstance(lang_name, str) and lang_name.strip() else None
+    entry = entries.get(key) if key else None
+    if entry is None and len(entries) == 1:
+        only_key, only_entry = next(iter(entries.items()))
+        # The unknown bucket is never a scanned-lang proxy: the writer
+        # resolves its own lang independently and mints that entry.
+        if only_key != "unknown":
+            key, entry = only_key, only_entry
+    if entry is None:
+        return
+    now_ts = entry.get("last_deferred_scan") or entry.get("last_scan")
     if boundary_crossed:
-        for key in _DEFERRED_STAMP_KEYS + _LEGACY_STAMP_KEYS:
-            metadata.pop(key, None)
+        entry["deferred_scans_since_boundary"] = 0
+        entry["last_deferred_scan"] = None
         if isinstance(now_ts, str):
-            state["last_scan"] = now_ts
+            entry["last_scan"] = now_ts
+        for legacy_key in _LEGACY_STAMP_KEYS:
+            metadata.pop(legacy_key, None)
+        if key != "unknown":
+            unknown_entry = entries.get("unknown")
+            if unknown_entry is not None:
+                unknown_entry["deferred_scans_since_boundary"] = 0
     else:
         baseline = getattr(runtime, "state_baseline", None) or {}
         prev_meta = baseline.get("scan_metadata") if isinstance(baseline, dict) else None
-        if not isinstance(prev_meta, dict):
-            prev_meta = {}
-        for key in _LEGACY_STAMP_KEYS:
-            if key in prev_meta:
-                metadata[key] = prev_meta[key]
+        prev_entry = prev_meta.get(key) if isinstance(prev_meta, dict) else None
+        if not isinstance(prev_entry, dict):
+            prev_entry = {}
+        for legacy_key in _LEGACY_STAMP_KEYS:
+            if isinstance(prev_meta, dict) and legacy_key in prev_meta:
+                metadata[legacy_key] = prev_meta[legacy_key]
             else:
-                metadata.pop(key, None)
-        prior = prev_meta.get("deferred_scans_since_boundary")
-        metadata["deferred_scans_since_boundary"] = (
+                metadata.pop(legacy_key, None)
+        prior = prev_entry.get("deferred_scans_since_boundary")
+        entry["deferred_scans_since_boundary"] = (
             prior + 1
             if isinstance(prior, int) and not isinstance(prior, bool)
             else 1
         )
         if isinstance(now_ts, str):
-            metadata["last_deferred_scan"] = now_ts
-        state["last_scan"] = getattr(runtime, "prev_last_scan", None)
-    runtime.deferred_scan = not boundary_crossed
+            entry["last_deferred_scan"] = now_ts
+        entry["last_scan"] = prev_entry.get("last_scan")
+        if key != "unknown":
+            unknown_entry = entries.get("unknown")
+            prev_unknown = prev_meta.get("unknown") if isinstance(prev_meta, dict) else None
+            if unknown_entry is not None and isinstance(prev_unknown, dict):
+                if "deferred_scans_since_boundary" in prev_unknown:
+                    unknown_entry["deferred_scans_since_boundary"] = prev_unknown[
+                        "deferred_scans_since_boundary"
+                    ]
+                else:
+                    unknown_entry.pop("deferred_scans_since_boundary", None)
 
 
 def reconcile_plan_post_scan(

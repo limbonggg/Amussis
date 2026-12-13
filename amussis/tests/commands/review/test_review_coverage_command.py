@@ -298,7 +298,12 @@ def test_terminal_usage_line_is_a_count_not_the_metadata(capsys) -> None:
 
 @pytest.mark.parametrize(
     "state",
-    [{}, {"scan_count": 0}, {"scan_count": True}, {"scan_count": "3"}],
+    [
+        {},
+        {"version": 5, "scan_metadata": {"python": {"scan_count": 0}}},
+        {"version": 5, "scan_metadata": {"python": {"scan_count": True}}},
+        {"version": 5, "scan_metadata": {"python": {"scan_count": "three"}}},
+    ],
     ids=["absent", "zero", "bool", "string"],
 )
 def test_no_positive_scan_count_refuses_with_exit_3(state, capsys) -> None:

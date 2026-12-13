@@ -39,14 +39,43 @@ from amussis.engine.contracts.state_types_review import (
 from amussis.engine.contracts.coverage_types import ScanCoverageRecord
 
 
+#: Top-level ``scan_metadata`` keys that are not per-language entries. Every
+#: other mapping value under ``scan_metadata`` is a :class:`LangScanMetadata`
+#: entry keyed by language (schema v5); these keys stay project-level.
+SCAN_METADATA_RESERVED_KEYS: frozenset[str] = frozenset(
+    {
+        "source",
+        "plan_queue_available",
+        "reconstructed_issue_count",
+        "reconstructed_work_item_count",
+        "last_measurement_scan",
+        "measure_only_scans_since_baseline",
+    }
+)
+
+
 class ScanMetadataModel(TypedDict, total=False):
+    """Project-level scan-metadata keys (see :data:`SCAN_METADATA_RESERVED_KEYS`).
+
+    Per-language entries live beside these keys under their language name;
+    the deferred-scan family moved into them in v5.
+    """
+
     source: Required[str]
     plan_queue_available: bool
     reconstructed_issue_count: int
     last_measurement_scan: str
     measure_only_scans_since_baseline: int
-    last_deferred_scan: str
+
+
+class LangScanMetadata(TypedDict, total=False):
+    """One language's scan ledger inside ``scan_metadata[lang]`` (schema v5)."""
+
+    scan_path: str | None
+    last_scan: str | None
+    scan_count: int
     deferred_scans_since_boundary: int
+    last_deferred_scan: str | None
 
 
 class ScoringIntegrity(TypedDict, total=False):
@@ -103,8 +132,6 @@ class StatePayload(TypedDict, total=False):
 
     version: int
     created: str
-    last_scan: str | None
-    scan_count: int
     overall_score: float
     objective_score: float
     strict_score: float
@@ -113,7 +140,6 @@ class StatePayload(TypedDict, total=False):
     work_items: dict[str, WorkItem]
     issues: dict[str, WorkItem]
     dimension_scores: dict[str, DimensionScore]
-    scan_path: str | None
     tool_hash: str
     tool_version: str
     scan_completeness: dict[str, str]
@@ -151,8 +177,6 @@ class StateModel(TypedDict, total=False):
 
     version: Required[int]
     created: Required[str]
-    last_scan: Required[str | None]
-    scan_count: Required[int]
     overall_score: Required[float]
     objective_score: Required[float]
     strict_score: Required[float]
@@ -161,7 +185,6 @@ class StateModel(TypedDict, total=False):
     work_items: Required[dict[str, WorkItem]]
     issues: NotRequired[dict[str, WorkItem]]
     dimension_scores: dict[str, DimensionScore]
-    scan_path: str | None
     tool_hash: str
     tool_version: str
     scan_completeness: dict[str, str]
@@ -238,6 +261,8 @@ __all__ = [
     "LangCapability",
     "ReviewCacheModel",
     "IgnoreIntegrityModel",
+    "SCAN_METADATA_RESERVED_KEYS",
+    "LangScanMetadata",
     "ScanMetadataModel",
     "ScoringIntegrity",
     "StateModel",
