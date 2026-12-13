@@ -137,12 +137,9 @@ def _validate_temporary_skip_confirmation(
 ) -> None:
     """Reject an unconfirmed temporary skip by raising, never by returning.
 
-    These two refusals used to ``return False`` into ``return``, so a plain
-    ``plan skip <pat> --confirm`` without ``--reason`` exited **0** with the
-    refusal on stdout: the caller believed the item was deferred, the item
-    stayed open, and the attestation gate was defeated in the only sense that
-    matters to an agent. A refusal is not an answer — it raises, exactly as
-    the zero-match refusal a few lines below already does.
+    A returned refusal exits 0 while the item stays open — the caller
+    believes it was deferred, defeating the attestation gate in the only
+    sense that matters to an agent.
     """
     if not confirm or kind != "temporary":
         return
@@ -185,16 +182,27 @@ def _validate_temporary_skip_confirmation(
     )
 
 
-def _validate_review_after(review_after: int | None) -> None:
-    """Refuse a non-positive re-surface bound as bad input (exit 2).
+def _validate_review_after(
+    review_after: int | None, kind: str = "temporary"
+) -> None:
+    """Refuse a meaningless re-surface bound as bad input (exit 2).
 
-    Expiry is a single comparison,
-    ``current_scan_count >= skipped_at_scan + review_after`` (see
-    ``engine/_plan/operations/skip.py::resurface_stale_skips``): zero and every
-    negative put the threshold in the past, so the item resurfaces on the very
-    next reconciliation and the skip defers nothing. Enforced on the handler
-    rather than in the parser so every skip-path caller is covered.
+    Expiry is ``current_scan_count >= skipped_at_scan + review_after`` (see
+    ``engine/_plan/operations/skip.py::resurface_stale_skips``): zero and
+    negative bounds put the threshold in the past — the item resurfaces on
+    the next reconciliation and the skip defers nothing. Durable kinds never
+    resurface, so the bound is meaningless there too. Enforced on the
+    handler so every skip-path caller is covered.
     """
+    if review_after is not None and kind != "temporary":
+        raise UsageError(
+            f"--review-after only applies to temporary skips, not to a "
+            f"{kind!r} skip (got --review-after {review_after}).\n"
+            "  Only temporary skips re-surface at scan reconciliation; a "
+            f"{kind} skip is a durable judgment and never resurfaces. "
+            "Omit --review-after for this skip, or drop "
+            "--permanent/--false-positive to make a temporary one."
+        )
     if review_after is None or review_after >= 1:
         return
     raise UsageError(
@@ -210,13 +218,10 @@ def _validate_review_after(review_after: int | None) -> None:
 def _warn_or_block_bulk_skip(issue_ids: list[str], *, confirm: bool) -> None:
     if len(issue_ids) <= _BULK_SKIP_THRESHOLD:
         return
-    print(
-        colorize(
-            f"  Bulk skip: {len(issue_ids)} items will be removed from the active queue.",
-            "yellow",
-        ),
-        file=sys.stderr,
-    )
+    print(colorize(
+        f"  Bulk skip: {len(issue_ids)} items will be removed from the active queue.",
+        "yellow",
+    ), file=sys.stderr)
     if confirm:
         return
     raise CommandError(
@@ -256,7 +261,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
 
     kind = skip_kind_from_flags(permanent=permanent, false_positive=false_positive)
 
-    _validate_review_after(review_after)
+    _validate_review_after(review_after, kind)
     _validate_temporary_skip_confirmation(
         confirm=bool(getattr(args, "confirm", False)),
         kind=kind,
@@ -346,9 +351,8 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
         )
         # Cluster bookkeeping at the write: a durable skip of the last
         # open member completes its cluster now (temporary skips park
-        # members as deferred and never complete one). Scoped to the
-        # clusters holding the skipped ids — unrelated stale clusters
-        # heal at their own write door or the next scan, not here.
+        # members as deferred instead). Scoped to the clusters holding
+        # the skipped ids — unrelated ones heal at their own write door.
         sync_manual_cluster_statuses(
             plan,
             state,
@@ -370,7 +374,9 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
     )
 
     print(colorize(f"  {SKIP_KIND_LABELS[kind]} {count} item(s).", "green"))
-    if review_after:
+    # Defense in depth: the refusal above keeps durable kinds bound-free;
+    # this gate keeps the announcement honest regardless.
+    if review_after and kind == "temporary":
         print(colorize(
             f"  Marked to re-surface at scan reconciliation when the "
             f"lifecycle count reaches its threshold (review after "
@@ -378,13 +384,11 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             "dim",
         ))
     if kind == "temporary":
-        print(
-            colorize(
-                "  If you're actually not going to fix these, use "
-                "`amussis plan skip <patterns> --permanent` instead to wontfix them.",
-                "dim",
-            )
-        )
+        print(colorize(
+            "  If you're actually not going to fix these, use "
+            "`amussis plan skip <patterns> --permanent` instead to wontfix them.",
+            "dim",
+        ))
     print_agent_guidance(
         "Hey — if skipping was the right call, just continue with"
         " what you were doing. If you think a broader re-triage is"
@@ -501,9 +505,8 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
             exit_code=EXIT_USAGE,
         )
 
-    # Q18 (D-loop): backlog dispositions parked work only. Ids whose
-    # state status is already resolved (fixed/auto_resolved/wontfix/…)
-    # are not reopened and not counted — a wildcard backlog must never
+    # Ids already resolved in state (fixed/auto_resolved/wontfix/…) are
+    # not reopened and not counted — a wildcard backlog must never
     # resurrect resolved renames into fresh triage rounds.
     _RESOLVED_STATUSES = {
         Status.FIXED,

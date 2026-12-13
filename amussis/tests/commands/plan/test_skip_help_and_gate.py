@@ -235,6 +235,67 @@ def test_the_handler_refuses_a_bad_bound_before_it_touches_the_plan(
     assert resolved == [], "a refused skip must not resolve or rewrite anything"
 
 
+@pytest.mark.parametrize("kind", ["permanent", "false_positive"])
+def test_plan_skip_refuses_review_after_for_a_non_temporary_kind(kind: str) -> None:
+    """``--review-after`` on a durable skip promises a re-surface that never comes.
+
+    ``resurface_stale_skips`` only resurfaces ``temporary`` entries, so a
+    permanent/false-positive record carrying ``review_after`` keeps the
+    value forever and the "Marked to re-surface" footer describes exactly
+    what will not happen. The combination is user error (exit 2), like the
+    non-positive bound: the help already says "(temporary only ...)".
+    """
+    with pytest.raises(UsageError) as excinfo:
+        skip_mod._validate_review_after(3, kind=kind)
+    assert excinfo.value.exit_code == EXIT_USAGE
+    assert "--review-after" in excinfo.value.message
+    assert "temporary" in excinfo.value.message
+
+
+@pytest.mark.parametrize("kind", ["temporary", "permanent", "false_positive"])
+def test_plan_skip_without_review_after_is_accepted_for_every_kind(kind: str) -> None:
+    """Omitting the flag is fine for every kind; only the combination is refused."""
+    assert skip_mod._validate_review_after(None, kind=kind) is None
+
+
+@pytest.mark.parametrize(
+    "flags", [{"permanent": True, "false_positive": False}, {"permanent": False, "false_positive": True}]
+)
+def test_the_handler_refuses_review_after_on_a_durable_kind_before_touching_the_plan(
+    monkeypatch: pytest.MonkeyPatch, flags: dict[str, bool]
+) -> None:
+    """The kind gate is enforced on the path, before anything is resolved or written."""
+    runtime = CommandRuntime(
+        config={},
+        state={"last_scan": "2026-03-01T00:00:00+00:00", "scan_count": 2, "issues": {}},
+        state_path=None,
+    )
+    monkeypatch.setattr(skip_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(skip_mod, "require_issue_inventory", lambda _state: True)
+
+    called: list[str] = []
+    monkeypatch.setattr(
+        skip_mod,
+        "resolve_ids_from_patterns",
+        lambda *_a, **_k: called.append("called") or [],
+    )
+
+    with pytest.raises(UsageError, match="--review-after"):
+        skip_mod.cmd_plan_skip(
+            argparse.Namespace(
+                patterns=["review::*"],
+                reason=None,
+                review_after=3,
+                note="deliberate",
+                attest="I have reviewed this and I am not gaming the score.",
+                confirm=False,
+                **flags,
+            )
+        )
+
+    assert called == [], "a refused skip must not resolve or rewrite anything"
+
+
 def test_the_review_after_flag_lands_in_the_field_the_record_writes() -> None:
     """The parser's dest is the one ``skip_items`` stores as ``review_after``."""
     args = create_parser().parse_args(["plan", "skip", "app.py", "--review-after", "3"])

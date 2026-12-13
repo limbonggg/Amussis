@@ -2488,7 +2488,10 @@ def test_plan_skip_cluster_preserves_resolved_history(monkeypatch, inventory_key
         lambda *, mutate, **_kwargs: mutate(state, plan),
     )
     override_skip_mod.cmd_plan_skip(argparse.Namespace(
-        patterns=["mixed-cluster"], reason="reviewed", confirm=True, review_after=1,
+        patterns=["mixed-cluster"], reason="reviewed", confirm=True,
+        # --review-after is temporary-only (refused for durable kinds), so
+        # the durable parametrizations exercise the same plumbing without it.
+        review_after=1 if kind == "temporary" else None,
         permanent=kind == "permanent", false_positive=kind == "false_positive",
         note="reviewed", attest="I have actually reviewed these and am not gaming the score"))
     expected = ["open-item", "deferred-item", "synthetic-plan-item"]
