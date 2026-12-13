@@ -523,7 +523,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   resolved through ``/proc/self/fd`` as a cheap partial close (documented
   residual: ``os.write``/``mmap``/C-level channels on pre-opened
   descriptors remain outside the audit hook).
-- Rust diagnostic identity and namespaces (wave 7): clippy, cargo-check and
+- Rust diagnostic identity and namespaces: clippy, cargo-check and
   rustdoc diagnostics now partition by code namespace (one compiler error
   mints one item in one detector instead of up to three across two score
   dimensions), every tool diagnostic carries a stable per-diagnostic entry id
