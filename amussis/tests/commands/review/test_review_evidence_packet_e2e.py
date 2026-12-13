@@ -383,8 +383,8 @@ def test_next_and_gated_scan_between_prepare_and_import_preserve_the_join(
 ) -> None:
     """Query-writing commands interposed in the workflow must not erase it.
 
-    ``next`` rewrites ``query.json`` outright; a mid-review rescan is refused
-    by the rescan gate -- and even its refusal must leave the join intact.
+    ``next`` rewrites ``query.json`` outright; a mid-review rescan is
+    queue-safe -- it runs, and the running scan must leave the join intact.
     """
     root = _project(tmp_path)
     (root / "src" / "real.py").write_text(
@@ -398,7 +398,7 @@ def test_next_and_gated_scan_between_prepare_and_import_preserve_the_join(
     assert nxt.returncode == 0, nxt.stdout + nxt.stderr
     assert _query(root)["command"] == "next"
     rescan = _run_cli(tmp_path, root, "scan", "--path", ".", "--no-badge", "--skip-slow")
-    assert rescan.returncode != 0
+    assert rescan.returncode == 0, rescan.stdout + rescan.stderr
 
     payload = _write_payload(
         root,
