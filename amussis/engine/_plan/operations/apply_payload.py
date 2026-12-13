@@ -27,6 +27,12 @@ workflow gates the payload never asked for. Supplying exactly one of
 the pair is a caller error. ``repo_root`` is the caller-supplied
 project root (never the cwd); the version-1 payload carries no
 step/effort fields, so no path resolution happens yet.
+
+Defer parity (``apply_defer``): a bulk defer (>5 items) requires
+``confirm: true`` + ``reason`` on every defer action; defer+cluster
+on one id is refused pre-materialization; and a deferral lands as a
+temporary skip stamped at the current scan, flipping the state work
+item to ``deferred`` when the caller supplies state.
 """
 
 from __future__ import annotations
@@ -37,11 +43,17 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
+from amussis.engine._plan.operations.apply_defer import (
+    DeferDetails,
+    finalize_deferred,
+    materialize_defer,
+    refuse_bulk_defer,
+    refuse_defer_cluster_conflict,
+)
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.engine._plan.operations.cluster_ops import add_to_cluster, create_cluster
 from amussis.engine._plan.operations.meta import append_log_entry
-from amussis.engine._plan.operations.queue import move_items, remove_queue_entries
-from amussis.engine._plan.operations.skip import skip_items
+from amussis.engine._plan.operations.queue import move_items
 from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
@@ -106,6 +118,13 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
                 )
         elif action == "defer":
             _validate_optional_string(entry, "note", where, violations)
+            _validate_optional_string(entry, "reason", where, violations)
+            _validate_optional_string(entry, "attestation", where, violations)
+            if "confirm" in entry and not isinstance(entry["confirm"], bool):
+                violations.append(
+                    f"{where}.confirm must be a boolean, "
+                    f"got {entry['confirm']!r}"
+                )
     return violations
 
 
@@ -215,14 +234,19 @@ def _refuse_unmaterializable(
             + ". Protected review items are outside bulk organization."
         )
 
+    refuse_bulk_defer(actions)
+    refuse_defer_cluster_conflict(actions)
+
     # A queue action promises placement at the top, but the queue move
     # silently filters durable skips (wontfix/false_positive): the id
-    # would stay skipped while the summary claimed it applied. Refuse
-    # the whole payload instead (mirrors queue._is_durable_skip_entry).
+    # would stay skipped while the summary claimed it applied. A defer
+    # would silently downgrade the durable disposition to temporary.
+    # Refuse the whole payload instead (mirrors
+    # queue._is_durable_skip_entry).
     skipped_map = coerce_mapping(plan.get("skipped"))
     durable: list[str] = []
     for entry in actions:
-        if entry.get("action") != "queue":
+        if entry.get("action") not in ("queue", "defer"):
             continue
         for issue_id in cast(list[str], entry["ids"]):
             skip_entry = coerce_mapping(skipped_map.get(issue_id))
@@ -232,10 +256,10 @@ def _refuse_unmaterializable(
                 durable.append(issue_id)
     if durable:
         raise PlanGateBlockedError(
-            "Cannot queue durable-skipped id(s) in apply payload: "
+            "Cannot queue or defer durable-skipped id(s) in apply payload: "
             + ", ".join(durable)
             + ". A durable skip is deliberate judgment; reopen it "
-            "with `plan unskip --force` before queueing it."
+            "with `plan unskip --force` before queueing or deferring it."
         )
 
     existing = coerce_mapping(plan.get("clusters"))
@@ -273,33 +297,11 @@ def _materialize_cluster(plan: PlanModel, entry: dict[str, Any]) -> None:
         )
 
 
-def _materialize_defer(
-    plan: PlanModel,
-    entry: dict[str, Any],
-    pending_deferred: list[str],
-    deferred_notes: dict[str, str],
-) -> None:
-    ids = cast(list[str], entry["ids"])
-    remove_queue_entries(plan, list(ids))
-    note = entry.get("note")
-    note_value = None if note is None else str(note)
-    for issue_id in ids:
-        if issue_id not in pending_deferred:
-            pending_deferred.append(issue_id)
-        if note_value is not None:
-            deferred_notes[issue_id] = note_value
-    # Every operation re-runs ensure_plan_defaults, which migrates a
-    # non-empty deferred list into temporary skips. Pending deferrals
-    # therefore live outside the document until the loop ends, so a
-    # later action in this same payload cannot migrate them mid-apply.
-    plan["deferred"] = []
-
-
 def _materialize_queue(
     plan: PlanModel,
     entry: dict[str, Any],
     pending_deferred: list[str],
-    deferred_notes: dict[str, str],
+    deferred_details: DeferDetails,
 ) -> None:
     ids = cast(list[str], entry["ids"])
     try:
@@ -315,7 +317,7 @@ def _materialize_queue(
         if issue_id in queued and issue_id in pending_deferred:
             pending_deferred.remove(issue_id)
         if issue_id in queued:
-            deferred_notes.pop(issue_id, None)
+            deferred_details.pop(issue_id, None)
     plan["deferred"] = []
 
 
@@ -384,7 +386,7 @@ def apply_plan_payload(
         for issue_id in coerce_sequence(plan.get("deferred"))
         if isinstance(issue_id, str)
     ]
-    deferred_notes: dict[str, str] = {}
+    deferred_details: DeferDetails = {}
     ensure_plan_defaults(plan)
     counts: dict[str, int] = {name: 0 for name in APPLY_ACTIONS}
     for entry in actions:
@@ -392,9 +394,9 @@ def apply_plan_payload(
         if kind == "cluster":
             _materialize_cluster(plan, entry)
         elif kind == "defer":
-            _materialize_defer(plan, entry, pending_deferred, deferred_notes)
+            materialize_defer(plan, entry, pending_deferred, deferred_details)
         else:
-            _materialize_queue(plan, entry, pending_deferred, deferred_notes)
+            _materialize_queue(plan, entry, pending_deferred, deferred_details)
         counts[kind] += 1
 
     queued_final = {
@@ -402,21 +404,17 @@ def apply_plan_payload(
         for issue_id in coerce_sequence(plan.get("queue_order"))
         if isinstance(issue_id, str)
     }
-    # Noted deferrals land as temporary skips directly, carrying the
-    # note the schema advertises; pre-existing ids ride the deferred
-    # list to the save-time migration.
-    for issue_id, issue_note in deferred_notes.items():
-        if issue_id in queued_final or issue_id not in pending_deferred:
-            continue
-        try:
-            skipped = skip_items(plan, [issue_id], kind="temporary", note=issue_note)
-        except ValueError as exc:
-            raise PlanGateBlockedError(str(exc)) from exc
-        if skipped != 1:
-            raise PlanGateBlockedError(
-                f"protected review item refuses a defer: {issue_id}"
-            )
-        pending_deferred.remove(issue_id)
+    # Payload deferrals land as temporary skips (stamped at the
+    # current scan, preserving existing entry text, and flipping
+    # state when supplied — see apply_defer); pre-existing ids ride
+    # the deferred list to the save-time migration.
+    finalize_deferred(
+        plan,
+        pending_deferred,
+        deferred_details,
+        queued_final=queued_final,
+        state=state,
+    )
     plan["deferred"] = [
         issue_id for issue_id in pending_deferred if issue_id not in queued_final
     ]
@@ -449,6 +447,10 @@ def payload_schema_document() -> dict[str, Any]:
                     "action": "defer",
                     "ids": ["<plan id>"],
                     "note": "<optional string>",
+                    "reason": "<optional string>",
+                    "attestation": "<optional string>",
+                    "confirm": "<optional boolean; true with a reason "
+                    "when deferring more than 5 items>",
                 },
                 {
                     "action": "queue",
@@ -464,7 +466,7 @@ def payload_schema_document() -> dict[str, Any]:
             },
             "defer": {
                 "required": ["action", "ids"],
-                "optional": ["note"],
+                "optional": ["note", "reason", "attestation", "confirm"],
             },
             "queue": {
                 "required": ["action", "ids", "position"],

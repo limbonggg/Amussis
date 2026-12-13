@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 
+from amussis import state as state_mod
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.engine import plan_ops as plan_ops_module
 from amussis.engine._plan.sync import pipeline as pipeline_module
@@ -18,8 +20,10 @@ from amussis.engine._plan.operations.apply_payload import (
     validate_apply_payload,
 )
 from amussis.engine._plan.operations.cluster_ops import create_cluster
+from amussis.engine._plan.operations.skip import unskip_items
 from amussis.engine._plan.persistence import load_plan, mutate_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine._state.schema import empty_state
 from amussis.engine.plan_ops import (
     APPLY_ACTIONS,
     APPLY_PAYLOAD_SCHEMA_VERSION,
@@ -41,10 +45,23 @@ def _cluster_payload(ids: list[str], cluster: str = "group-1") -> dict:
     }
 
 
-def _defer_payload(ids: list[str], note: str | None = None) -> dict:
+def _defer_payload(
+    ids: list[str],
+    note: str | None = None,
+    *,
+    confirm: bool | None = None,
+    reason: str | None = None,
+    attestation: str | None = None,
+) -> dict:
     action: dict[str, Any] = {"action": "defer", "ids": ids}
     if note is not None:
         action["note"] = note
+    if confirm is not None:
+        action["confirm"] = confirm
+    if reason is not None:
+        action["reason"] = reason
+    if attestation is not None:
+        action["attestation"] = attestation
     return {"schema_version": 1, "actions": [action]}
 
 
@@ -53,6 +70,27 @@ def _queue_payload(ids: list[str]) -> dict:
         "schema_version": 1,
         "actions": [{"action": "queue", "ids": ids, "position": "top"}],
     }
+
+
+def _state_with_open(ids: list[str], *, scan_count: int = 7) -> dict:
+    """A real state document with open work items and a scan ledger."""
+    state = empty_state()
+    for fid in ids:
+        issue = state_mod.make_issue(
+            "test", "test.py", fid, tier=1, confidence="high", summary=fid
+        )
+        issue["id"] = fid
+        issue["status"] = "open"
+        state["work_items"][fid] = issue
+    entry = state["scan_metadata"].setdefault("python", {})
+    entry.update(
+        {
+            "scan_count": scan_count,
+            "scan_path": ".",
+            "last_scan": "2026-01-01T00:00:00Z",
+        }
+    )
+    return state
 
 
 class TestValidateApplyPayload:
@@ -167,6 +205,26 @@ class TestValidateApplyPayload:
         assert any(".attestation" in item for item in violations)
         assert any(".note" in item for item in violations)
 
+    def test_defer_confirm_reason_attestation_must_be_typed(self):
+        payload = {
+            "schema_version": 1,
+            "actions": [
+                {
+                    "action": "defer",
+                    "ids": ["a"],
+                    "confirm": "yes",
+                    "reason": 3,
+                    "attestation": ["x"],
+                }
+            ],
+        }
+
+        violations = validate_apply_payload(payload)
+
+        assert any(".confirm" in item for item in violations)
+        assert any(".reason" in item for item in violations)
+        assert any(".attestation" in item for item in violations)
+
     def test_all_violations_collected_in_one_pass(self):
         payload = {
             "schema_version": 9,
@@ -198,6 +256,14 @@ class TestPayloadSchemaDocument:
         ]
         assert examples[2]["position"] == "top"
         assert document["action_fields"]["queue"]["position_values"] == ["top"]
+
+    def test_document_advertises_defer_confirm_fields(self):
+        """The additive v1 defer fields are part of the emitted contract
+        so payload producers can discover the bulk-defer guard."""
+        document = payload_schema_document()
+
+        optional = document["action_fields"]["defer"]["optional"]
+        assert {"note", "reason", "attestation", "confirm"} <= set(optional)
 
     def test_document_is_json_serializable(self):
         rendered = json.dumps(payload_schema_document())
@@ -291,8 +357,10 @@ class TestApplyPlanPayloadMaterialization:
 
         assert summary["actions"]["defer"] == 1
         assert plan["queue_order"] == ["a", "c"]
-        assert plan["deferred"] == ["b"]
-        assert "b" not in plan["skipped"]
+        # A payload deferral lands as a temporary skip (the interactive
+        # temporary-skip shape), not as a deferred-list entry.
+        assert plan["deferred"] == []
+        assert plan["skipped"]["b"]["kind"] == "temporary"
 
     def test_preexisting_deferred_ids_survive_an_unrelated_payload(self):
         plan = _plan_with_queue("a", "b")
@@ -351,7 +419,8 @@ class TestApplyPlanPayloadMaterialization:
             "actions": {"cluster": 1, "defer": 1, "queue": 1},
         }
         assert plan["clusters"]["group-1"]["issue_ids"] == ["a"]
-        assert plan["deferred"] == ["b"]
+        assert plan["deferred"] == []
+        assert plan["skipped"]["b"]["kind"] == "temporary"
         assert plan["queue_order"] == ["d", "a", "c"]
 
     def test_later_queue_action_undoes_an_earlier_defer(self):
@@ -379,7 +448,306 @@ class TestApplyPlanPayloadMaterialization:
         )
 
         assert summary["actions"]["defer"] == 1
-        assert plan["deferred"] == ["cluster-only"]
+        assert plan["deferred"] == []
+        assert plan["skipped"]["cluster-only"]["kind"] == "temporary"
+
+
+class TestApplyDeferBulkGuard:
+    """M7: bulk defer mirrors the interactive ``plan skip`` guard.
+
+    Interactive skip refuses more than 5 items without ``--confirm``
+    (plus reason/attest on the confirmed temporary path). Apply's
+    ``defer`` must refuse the same bulk shape instead of silently
+    parking the whole queue.
+    """
+
+    def test_bulk_defer_without_confirm_is_refused_exit3(self):
+        ids = [f"i{n}" for n in range(6)]
+        plan = _plan_with_queue(*ids)
+
+        with pytest.raises(PlanGateBlockedError) as excinfo:
+            apply_plan_payload(
+                plan, _defer_payload(ids, note="later"), repo_root=REPO_ROOT
+            )
+
+        assert excinfo.value.default_exit_code == 3
+        message = str(excinfo.value)
+        assert "confirm" in message and "reason" in message
+        assert plan["queue_order"] == ids
+        assert plan["skipped"] == {}
+        assert coerce_sequence(plan.get("deferred")) == []
+
+    def test_bulk_defer_confirm_without_reason_is_refused(self):
+        ids = [f"i{n}" for n in range(6)]
+        plan = _plan_with_queue(*ids)
+
+        with pytest.raises(PlanGateBlockedError):
+            apply_plan_payload(
+                plan,
+                _defer_payload(ids, note="later", confirm=True),
+                repo_root=REPO_ROOT,
+            )
+
+        assert plan["queue_order"] == ids
+        assert plan["skipped"] == {}
+
+    def test_bulk_defer_with_confirm_and_reason_applies(self):
+        ids = [f"i{n}" for n in range(6)]
+        plan = _plan_with_queue(*ids)
+
+        summary = apply_plan_payload(
+            plan,
+            _defer_payload(
+                ids, note="later", confirm=True, reason="parked for next cycle"
+            ),
+            repo_root=REPO_ROOT,
+        )
+
+        assert summary["actions"]["defer"] == 1
+        for fid in ids:
+            entry = coerce_mapping(plan.get("skipped"))[fid]
+            assert entry["kind"] == "temporary"
+            assert entry["reason"] == "parked for next cycle"
+        assert plan["queue_order"] == []
+
+    def test_bulk_defer_across_actions_without_confirm_is_refused(self):
+        plan = _plan_with_queue("a", "b", "c", "d", "e", "f")
+        payload = {
+            "schema_version": 1,
+            "actions": [
+                {"action": "defer", "ids": ["a", "b", "c"]},
+                {"action": "defer", "ids": ["d", "e", "f"]},
+            ],
+        }
+
+        with pytest.raises(PlanGateBlockedError):
+            apply_plan_payload(plan, payload, repo_root=REPO_ROOT)
+
+        assert plan["queue_order"] == ["a", "b", "c", "d", "e", "f"]
+
+    def test_defer_at_threshold_without_confirm_still_applies(self):
+        ids = [f"i{n}" for n in range(5)]
+        plan = _plan_with_queue(*ids)
+
+        apply_plan_payload(
+            plan, _defer_payload(ids, note="later"), repo_root=REPO_ROOT
+        )
+
+        skipped = coerce_mapping(plan.get("skipped"))
+        assert sorted(skipped) == sorted(ids)
+        assert all(skipped[fid]["kind"] == "temporary" for fid in ids)
+
+
+class TestApplyDeferClusterConflict:
+    """M8: defer + cluster on the same id is refused, never silently
+    resolved by whichever action happened to run last."""
+
+    @pytest.mark.parametrize("order", ["defer-first", "cluster-first"])
+    def test_defer_and_cluster_same_id_is_refused_both_orders(self, order):
+        plan = _plan_with_queue("a", "b")
+        defer = {"action": "defer", "ids": ["a"], "note": "parked for 0.2"}
+        cluster = {"action": "cluster", "ids": ["a"], "cluster": "group-1"}
+        actions = [defer, cluster] if order == "defer-first" else [cluster, defer]
+
+        with pytest.raises(PlanGateBlockedError) as excinfo:
+            apply_plan_payload(
+                plan,
+                {"schema_version": 1, "actions": actions},
+                repo_root=REPO_ROOT,
+            )
+
+        message = str(excinfo.value)
+        assert "a" in message
+        assert "defer" in message and "cluster" in message
+        assert excinfo.value.default_exit_code == 3
+        assert plan["queue_order"] == ["a", "b"]
+        assert plan["clusters"] == {}
+        assert plan["skipped"] == {}
+        assert coerce_sequence(plan.get("deferred")) == []
+
+
+class TestApplyDeferStateParity:
+    """M9: apply defer is the interactive temporary skip in state too:
+    the work item flips to ``deferred``, the skip entry is stamped at
+    the current scan, and an existing entry's reason/attestation
+    survive unless the payload supplies new ones."""
+
+    def test_apply_defer_flips_state_item_to_deferred_at_current_scan(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(pipeline_module, "reconcile_plan", lambda *a, **k: None)
+        plan = _plan_with_queue("a", "b")
+        state = _state_with_open(["a", "b"], scan_count=7)
+
+        apply_plan_payload(
+            plan,
+            _defer_payload(["a"], note="parked"),
+            repo_root=REPO_ROOT,
+            state=state,  # type: ignore[arg-type]
+            target_strict=95.0,
+        )
+
+        assert state["work_items"]["a"]["status"] == "deferred"
+        assert state["work_items"]["b"]["status"] == "open"
+        entry = coerce_mapping(plan.get("skipped"))["a"]
+        assert entry["kind"] == "temporary"
+        assert entry["skipped_at_scan"] == 7
+
+    def test_apply_defer_preserves_existing_reason_attestation(self):
+        plan = _plan_with_queue("b")
+        plan["skipped"] = {
+            "a": {
+                "issue_id": "a",
+                "kind": "temporary",
+                "reason": "orig reason",
+                "note": "orig note",
+                "attestation": "orig attest",
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 3,
+                "skipped_at_scan": 2,
+            }
+        }
+
+        apply_plan_payload(
+            plan, _defer_payload(["a"], note="new note"), repo_root=REPO_ROOT
+        )
+
+        entry = coerce_mapping(plan.get("skipped"))["a"]
+        assert entry["reason"] == "orig reason"
+        assert entry["attestation"] == "orig attest"
+        assert entry["note"] == "new note"
+        assert entry["review_after"] == 3
+        # No state document supplied, so no current scan is known: the
+        # existing stamp is preserved rather than zeroed.
+        assert entry["skipped_at_scan"] == 2
+
+    def test_apply_defer_payload_reason_attestation_replace_existing(self):
+        plan = _plan_with_queue("b")
+        plan["skipped"] = {
+            "a": {
+                "issue_id": "a",
+                "kind": "temporary",
+                "reason": "orig reason",
+                "note": "orig note",
+                "attestation": "orig attest",
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 3,
+                "skipped_at_scan": 2,
+            }
+        }
+
+        apply_plan_payload(
+            plan,
+            _defer_payload(
+                ["a"], note="new note", reason="new reason",
+                attestation="new attest",
+            ),
+            repo_root=REPO_ROOT,
+        )
+
+        entry = coerce_mapping(plan.get("skipped"))["a"]
+        assert entry["reason"] == "new reason"
+        assert entry["attestation"] == "new attest"
+
+    def test_unskip_reopens_apply_deferred_state_item(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(pipeline_module, "reconcile_plan", lambda *a, **k: None)
+        plan = _plan_with_queue("a", "b")
+        state = _state_with_open(["a", "b"])
+
+        apply_plan_payload(
+            plan,
+            _defer_payload(["a"], note="parked"),
+            repo_root=REPO_ROOT,
+            state=state,  # type: ignore[arg-type]
+            target_strict=95.0,
+        )
+        assert state["work_items"]["a"]["status"] == "deferred"
+
+        # The interactive unskip door, step for step: unskip_items
+        # reports which ids need their state status reopened, and the
+        # door resolves exactly those back to open.
+        count, need_reopen, protected_kept = unskip_items(plan, ["a"])
+        assert (count, need_reopen, protected_kept) == (1, ["a"], [])
+        reopened = state_mod.resolve_issue_ids(state, need_reopen, Status.OPEN)  # type: ignore[arg-type]
+
+        assert reopened == ["a"]
+        assert state["work_items"]["a"]["status"] == Status.OPEN
+        assert "a" in plan["queue_order"]
+        assert "a" not in coerce_mapping(plan.get("skipped"))
+
+    def test_redefer_of_already_deferred_item_preserves_both_entries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Re-defer with no payload text preserves plan AND state text.
+
+        Plan-side: the existing entry's reason/attestation survive.
+        State-side: the item is already ``deferred``, so the flip is
+        an eligibility-gated no-op (``resolve_issue_ids`` only flips
+        open items, exactly like the interactive door) — its note and
+        resolution attestation are untouched, not overwritten with
+        ``""``/None. The stamp still refreshes to the current scan
+        because a state document was supplied.
+        """
+        monkeypatch.setattr(pipeline_module, "reconcile_plan", lambda *a, **k: None)
+        plan = _plan_with_queue("b")
+        plan["skipped"] = {
+            "a": {
+                "issue_id": "a",
+                "kind": "temporary",
+                "reason": "orig reason",
+                "note": "orig note",
+                "attestation": "orig attest",
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 3,
+                "skipped_at_scan": 2,
+            }
+        }
+        state = _state_with_open(["a", "b"], scan_count=7)
+        item = state["work_items"]["a"]
+        item["status"] = "deferred"
+        item["note"] = "orig state note"
+        item["resolution_attestation"] = {
+            "kind": "manual",
+            "text": "orig state attest",
+            "attested_at": "2026-01-01T00:00:00Z",
+            "scan_verified": False,
+        }
+
+        apply_plan_payload(
+            plan,
+            _defer_payload(["a"]),
+            repo_root=REPO_ROOT,
+            state=state,  # type: ignore[arg-type]
+            target_strict=95.0,
+        )
+
+        entry = coerce_mapping(plan.get("skipped"))["a"]
+        assert entry["reason"] == "orig reason"
+        assert entry["attestation"] == "orig attest"
+        assert entry["note"] == "orig note"
+        assert entry["review_after"] == 3
+        assert entry["skipped_at_scan"] == 7
+        assert item["status"] == "deferred"
+        assert item["note"] == "orig state note"
+        assert item["resolution_attestation"]["text"] == "orig state attest"
+
+    def test_defer_of_durable_skipped_id_is_refused_exit3(self):
+        plan = _plan_with_queue("b")
+        plan["skipped"] = {
+            "a": {"issue_id": "a", "kind": "permanent", "note": "deliberate"}
+        }
+
+        with pytest.raises(PlanGateBlockedError) as excinfo:
+            apply_plan_payload(
+                plan, _defer_payload(["a"]), repo_root=REPO_ROOT
+            )
+
+        assert excinfo.value.default_exit_code == 3
+        assert "a" in str(excinfo.value)
+        assert plan["skipped"]["a"]["kind"] == "permanent"
+        assert coerce_sequence(plan.get("deferred")) == []
 
 
 class TestApplyPlanPayloadRefusals:

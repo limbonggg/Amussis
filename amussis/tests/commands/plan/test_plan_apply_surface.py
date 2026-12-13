@@ -19,6 +19,7 @@ import pytest
 
 import amussis.app.commands.plan.cmd as plan_cmd
 import amussis.engine.plan_ops as plan_ops
+from amussis import state as state_mod
 from amussis.app.commands.plan.apply import cmd_plan_apply, cmd_plan_schema
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,
@@ -381,3 +382,112 @@ def test_apply_refuses_output_flag(tmp_path: Path) -> None:
     assert excinfo.value.exit_code == EXIT_USAGE
     assert "--output" in excinfo.value.message
     assert not target.exists()
+
+
+# --- defer parity: bulk guard (M7), state flip + unskip reopen (M9) -------
+
+
+def test_bulk_defer_without_confirm_is_blocked_exit3_and_persists_nothing(
+    tmp_path: Path, set_project_root
+) -> None:
+    queue = tuple(f"detector::src/{letter}.py::x" for letter in "abcdef")
+    _state_file, plan_file = _seed(tmp_path, queue=queue)
+    before = plan_file.read_bytes()
+    payload_file = _write_payload(
+        tmp_path,
+        {
+            "schema_version": 1,
+            "actions": [
+                {"action": "defer", "ids": list(queue), "note": "later"}
+            ],
+        },
+    )
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        cmd_plan_apply(_apply_args(payload_file, _state_file))
+
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert "confirm" in excinfo.value.message
+    assert plan_file.read_bytes() == before
+
+
+def test_bulk_defer_dry_run_reports_the_same_refusal(
+    tmp_path: Path, set_project_root, capsys
+) -> None:
+    queue = tuple(f"detector::src/{letter}.py::x" for letter in "abcdef")
+    state_file, plan_file = _seed(tmp_path, queue=queue)
+    before = plan_file.read_bytes()
+    payload_file = _write_payload(
+        tmp_path,
+        {
+            "schema_version": 1,
+            "actions": [
+                {"action": "defer", "ids": list(queue), "note": "later"}
+            ],
+        },
+    )
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        cmd_plan_apply(_apply_args(payload_file, state_file, dry_run=True))
+
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert plan_file.read_bytes() == before
+    assert capsys.readouterr().out == ""
+
+
+def test_apply_defer_flips_persisted_state_and_unskip_reopens(
+    tmp_path: Path, set_project_root, capsys
+) -> None:
+    """Apply defer is a temporary skip in state as well as in plan.
+
+    The persisted work item reads ``deferred`` (stamped at the current
+    scan), and the interactive ``plan unskip`` door reopens it — the
+    exact sequence an interactive ``plan skip`` produces.
+    """
+    state_file, plan_file = _seed(tmp_path)
+    state_doc = json.loads(state_file.read_text(encoding="utf-8"))
+    state_doc["scan_metadata"]["python"] = {
+        "scan_count": 7,
+        "scan_path": ".",
+        "last_scan": "2026-01-01T00:00:00Z",
+    }
+    state_file.write_text(json.dumps(state_doc), encoding="utf-8")
+    payload_file = _write_payload(
+        tmp_path,
+        {
+            "schema_version": 1,
+            "actions": [
+                {"action": "defer", "ids": [QUEUE[0]], "note": "parked"}
+            ],
+        },
+    )
+
+    cmd_plan_apply(_apply_args(payload_file, state_file))
+    capsys.readouterr()
+
+    plan = load_plan(plan_file)
+    assert plan["skipped"][QUEUE[0]]["kind"] == "temporary"
+    assert plan["skipped"][QUEUE[0]]["skipped_at_scan"] == 7
+    state = state_mod.load_state(state_file)
+    assert state["work_items"][QUEUE[0]]["status"] == "deferred"
+
+    from amussis.app.commands.helpers.command_runtime import CommandRuntime
+    from amussis.app.commands.plan.override.skip import cmd_plan_unskip
+
+    fresh_state = state_mod.load_state(state_file)
+    cmd_plan_unskip(
+        argparse.Namespace(
+            runtime=CommandRuntime(
+                config={}, state=fresh_state, state_path=state_file
+            ),
+            patterns=[QUEUE[0]],
+            force=False,
+        )
+    )
+    capsys.readouterr()
+
+    reopened = state_mod.load_state(state_file)
+    assert reopened["work_items"][QUEUE[0]]["status"] == "open"
+    plan = load_plan(plan_file)
+    assert QUEUE[0] in plan["queue_order"]
+    assert QUEUE[0] not in plan["skipped"]
