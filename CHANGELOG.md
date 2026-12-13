@@ -144,6 +144,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- The implicit ``npx --yes jscpd@<pin>`` fallback is now deny-by-default and
+  operator-scoped: a scanned repository can never enable it or cause a
+  registry fetch, and only an operator who deliberately sets
+  ``allow_jscpd_npx`` (attestation-gated,
+  ``config set allow_jscpd_npx true --attest "…"``) can turn the fallback
+  on. Installed ``jscpd`` resolution is unchanged.
+
 - Scan output now always prints the full agent workflow instructions
   (`INSTRUCTIONS FOR AGENTS`) after a scan, in every environment. Previously
   the block printed only inside a recognised agent harness; elsewhere the

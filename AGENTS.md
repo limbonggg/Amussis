@@ -292,7 +292,11 @@ Practical notes:
   `dev/ARCHITECTURE.md` §5. Operator-scoped config lives outside the project
   (`~/.config/amussis/config.json`); `OPERATOR_SCOPE_KEYS` decide what the
   tool *does* — a scanned repo cannot set them, and `config set` is
-  deny-by-default in operator scope.
+  deny-by-default in operator scope. The twelve keys are `trust_plugins`,
+  `trusted_plugins`, `exclude`, `target_strict_score`, `badge_path`, `ignore`,
+  `ignore_metadata`, `zone_overrides`, `bandit_skip_tests`,
+  `large_files_threshold`, `props_threshold` and `allow_jscpd_npx` (the last
+  gates the pinned `npx jscpd` fallback; deny by default).
 - **Optional dependencies degrade gracefully.** No tree-sitter → generic
   plugins fall back to tool-only mode; no bandit → Python security depth is
   skipped with reduced score confidence. Never hard-fail on a missing extra.

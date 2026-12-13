@@ -221,6 +221,17 @@ with `--manual-override`, `--attested-external` **and `--allow-partial`**
 import is a usage refusal), and the audit records the unverified provenance
 reason. See [trust](trust.md).
 
+### `config set` operator levers
+
+Operator-scoped keys (`trust.md`) are deny-by-default in operator scope: a
+repository-local `.amussis/config.json` cannot set them, and `config set`
+writes them only to the operator's own configuration, never the project file.
+The attestation-gated levers — including `allow_jscpd_npx`, which lets the
+pinned `npx jscpd` fallback run when no installed `jscpd` resolves — require
+`--attest "..."`; without a valid attestation the set is refused (exit `2`)
+and nothing is written. The remaining operator-scoped keys are refused by name
+in favour of their dedicated commands (`plugins trust`, `suppress`, `zone`).
+
 ## Related
 
 - [Trust model](trust.md) — operator-scoped settings, zones, plugins.
