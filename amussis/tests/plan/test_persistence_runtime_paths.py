@@ -55,9 +55,15 @@ def test_resolve_plan_load_status_marks_backup_recovery_degraded(tmp_path, capsy
     assert "recovered from backup" in capsys.readouterr().err
 
 
-def test_resolve_plan_load_status_marks_fresh_start_when_recovery_fails(tmp_path, capsys):
+def test_resolve_plan_load_status_marks_fresh_start_when_recovery_fails(tmp_path, capsys, monkeypatch):
     plan_file = tmp_path / "plan.json"
     plan_file.write_text("{not json", encoding="utf-8")
+    # The recovery path and the assertion both build their plan through
+    # schema.empty_plan(); pinning its clock keeps the full-document equality
+    # deterministic instead of racing the one-second timestamp resolution.
+    monkeypatch.setattr(
+        "amussis.engine._plan.schema.utc_now", lambda: "2026-01-01T00:00:00+00:00"
+    )
 
     status = persistence_mod.resolve_plan_load_status(plan_file)
 
