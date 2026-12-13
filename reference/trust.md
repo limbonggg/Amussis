@@ -208,15 +208,25 @@ after any caller-supplied overrides and matches the name under any casing.
 A test-suite AST guard enforces this over the production modules: each
 such spawn's `env` must provably come from `build_child_env`, judged on
 the final effective value when a `**kwargs` dict's `env` is overwritten
-in the same frame — a conditional (branch, loop, short-circuit, or
-ternary) overwrite, a loop-carried overwrite placed after the spawn
-inside the same loop (it runs before the next iteration), an unpack
-placed after a literal `env` entry, an overwrite arriving through any
+in the same frame — a conditional (branch, loop, short-circuit,
+ternary, walrus-in-a-conditional-operand, comprehension-element, or
+lambda-body) overwrite, a loop-carried overwrite placed after the spawn
+inside the same loop or comprehension (header writes included; it
+runs before the next iteration), an unpack
+placed after a literal `env` entry, a dict key the
+guard cannot prove is a harmless literal (a concatenated or
+variable key may be `"env"` at runtime), an overwrite arriving through any
 positional, `env=`, or `**` source of an `update` (or of the spawn call
-itself; a positional env argument is never credited), or an
-env-removing mutation (`del`, `pop` with any key the
-guard cannot prove harmless, `popitem`, `|=`, `clear`, or a mutation
-of the env dict itself) cannot hide behind an earlier scrubbed write,
+itself; a positional env argument is never credited), a mutation of
+the shared dict through an aliased name or the original name after
+an alias was taken (`alias = options; options["env"] = ...`), a
+rebinding through an unpacking assignment or a `with ... as` target,
+or an env-removing mutation (`del`, `pop`/`setdefault` with any key the
+guard cannot prove harmless once the whole frame — loop rebinding
+of the key included — has been seen, `popitem`, `|=`, `clear`, a
+subscript `|=` or `del` (or the equivalent `__setitem__`/`__delitem__`
+calls) under any key it cannot prove harmless, or a mutation of the
+env dict itself) cannot hide behind an earlier scrubbed write,
 and cannot rescue an unscrubbed one. That
 guard is narrower than "every child", stated
 plainly: it does not cover other process-creation APIs such as
@@ -224,7 +234,12 @@ plainly: it does not cover other process-creation APIs such as
 one would inherit the parent environment (anchor key included), so such
 a call must never be added without its own scrubbing. The guard also
 only inspects files that parse; an unparseable file yields no guard
-findings rather than failing closed. On Linux the parent
+findings rather than failing closed. It tracks a frame's own
+bindings and mutations only: a dict handed to another function that
+mutates it, reached through a container element holding it, or
+mutated through a computed callable (such as a `getattr`-selected
+method) is not followed, so a spawn after such a mutation is
+outside what the guard proves. On Linux the parent
 additionally marks itself non-dumpable at startup
 (`prctl(PR_SET_DUMPABLE, 0)`), closing the readback channel a same-user
 child otherwise has via `/proc/<pid>/environ`; the guard is the parent's

@@ -49,6 +49,25 @@ _SPAWN_FUNCS = frozenset({"Popen", "run", "check_output", "check_call", "call"})
 #: iteration's spawn, so it is judged like a write before the spawn.
 _LoopSpans = tuple[tuple[tuple[int, int], tuple[int, int]], ...]
 
+
+def _node_span(
+    node: ast.AST,
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Whole-node span, header (test/iter) through ``else`` body.
+
+    A loop header write (``while (spawn(...), kwargs.update(...),
+    True)[2]:``) runs between iterations exactly like a body
+    write, so loop spans must cover the whole loop node, not only
+    the body statements.
+    """
+    return (
+        (getattr(node, "lineno", 0), getattr(node, "col_offset", 0)),
+        (
+            getattr(node, "end_lineno", getattr(node, "lineno", 0)),
+            getattr(node, "end_col_offset", getattr(node, "col_offset", 0)),
+        ),
+    )
+
 # Explicit per-site exemptions: (repo-relative path, qualified function name)
 # -> reason. Must stay empty unless a spawn genuinely cannot thread the
 # scrubbed env (e.g. a test-double seam). Zero tolerance by construction:
@@ -216,6 +235,7 @@ def _is_env_guard_expr(
     *,
     loops: _LoopSpans = (),
     _depth: int = 0,
+    _horizon: tuple[int, int] | None = None,
 ) -> bool:
     """True when *expr* provably evaluates to a scrubbed child env.
 
@@ -244,25 +264,37 @@ def _is_env_guard_expr(
         )
     if isinstance(expr, ast.IfExp):
         return _is_env_guard_expr(
-            expr.body, frame, loops=loops, _depth=_depth + 1
+            expr.body, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
         ) and _is_env_guard_expr(
-            expr.orelse, frame, loops=loops, _depth=_depth + 1
+            expr.orelse, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
         )
     if isinstance(expr, ast.Name) and frame is not None:
-        pos = (expr.lineno, expr.col_offset)
-        info = frame.latest_binding(expr.id, pos)
+        # ``lookup_pos`` is where this name node was evaluated (the
+        # spawn for a direct name, an alias assignment for a hop):
+        # it decides which object the name denotes. ``horizon`` is
+        # the spawn position threaded through alias/dict captures:
+        # mutations of that same object up to the spawn count, while
+        # a rebinding of the source name after the capture does not
+        # change the captured object.
+        lookup_pos = (expr.lineno, expr.col_offset)
+        horizon = _horizon if _horizon is not None else lookup_pos
+        info = frame.latest_binding(expr.id, lookup_pos)
         if info is None:
             return False
         definite_pos, bound = info
-        if not _is_env_guard_expr(bound, frame, loops=loops, _depth=_depth + 1):
+        if not _is_env_guard_expr(
+            bound, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
+        ):
             return False
         # A conditional rebinding only runs on some paths: every such
         # write after the definite binding must itself be scrubbed, or
         # the fall-through/branch left in place may be unscrubbed.
         if not all(
-            _is_env_guard_expr(value, frame, loops=loops, _depth=_depth + 1)
+            _is_env_guard_expr(
+                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
+            )
             for _, value in frame.conditional_bindings_after(
-                expr.id, pos, definite_pos
+                expr.id, lookup_pos, definite_pos
             )
         ):
             return False
@@ -270,9 +302,11 @@ def _is_env_guard_expr(
         # an enclosing loop body runs before the next iteration's
         # spawn, so it must be scrubbed too.
         if not all(
-            _is_env_guard_expr(value, frame, loops=loops, _depth=_depth + 1)
+            _is_env_guard_expr(
+                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
+            )
             for _, value in frame.conditional_in_loops_after(
-                "conditional_bindings", expr.id, pos, loops
+                "conditional_bindings", expr.id, lookup_pos, loops
             )
         ):
             return False
@@ -285,14 +319,33 @@ def _is_env_guard_expr(
         # ``child = build_child_env()``). Loop-carried conditional
         # writes count like writes before the spawn.
         for writes in (
-            frame.kwargs_env_after(expr.id, pos, definite_pos),
-            frame.conditional_kwargs_after(expr.id, pos, definite_pos),
-            frame.conditional_in_loops_after(
-                "conditional_kwargs_env", expr.id, pos, loops
-            ),
+            [
+                (p, v)
+                for p, v in frame.alias_kwargs_entries(
+                    "kwargs_env", expr.id, lookup_pos
+                )
+                if definite_pos < p < horizon
+            ],
+            [
+                (p, v)
+                for p, v in frame.alias_kwargs_entries(
+                    "conditional_kwargs_env", expr.id, lookup_pos
+                )
+                if definite_pos < p < horizon
+            ],
+            [
+                (p, v)
+                for p, v in frame.alias_kwargs_entries(
+                    "conditional_kwargs_env", expr.id, lookup_pos
+                )
+                if p > horizon
+                and any(start <= p <= end for start, end in loops)
+            ],
         ):
             if not all(
-                _is_env_guard_expr(value, frame, loops=loops, _depth=_depth + 1)
+                _is_env_guard_expr(
+                    value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
+                )
                 for _, value in writes
             ):
                 return False
@@ -356,6 +409,13 @@ def _dict_effective_env(
                 kind, value = "unknown", None
         elif isinstance(key, ast.Constant) and key.value == "env":
             kind, value = "env", entry
+        elif isinstance(key, ast.Constant):
+            continue  # a literal that is not ``"env"`` sets no env
+        else:
+            # A non-literal key (``'en' + 'v'``, a variable, an
+            # f-string) cannot be proven not to be ``"env"`` here:
+            # it decides like a dynamic unpack.
+            kind, value = "unknown", None
     return kind, value
 
 
@@ -365,6 +425,7 @@ def _dict_env_state(
     *,
     loops: _LoopSpans = (),
     _depth: int = 0,
+    _horizon: tuple[int, int] | None = None,
 ) -> str:
     """``"none"`` / ``"scrubbed"`` / ``"unscrubbed"`` for a dict literal.
 
@@ -384,16 +445,17 @@ def _dict_env_state(
         # beside a scrubbed ``env`` -- the scrub is exact by key name.
         return "unscrubbed"
     state = "none"
+    dict_pos = (expr.lineno, expr.col_offset)
     for key, entry in zip(expr.keys, expr.values, strict=True):
         if key is None:  # ``**`` unpacking
             if isinstance(entry, ast.Dict):
                 sub = _dict_env_state(
-                    entry, frame, loops=loops, _depth=_depth + 1
+                    entry, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
                 )
                 if sub != "none":
                     state = sub
             elif _star_has_scrubbed_env(
-                entry, frame, loops=loops, _depth=_depth + 1
+                entry, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
             ):
                 state = "scrubbed"
             else:
@@ -401,9 +463,46 @@ def _dict_env_state(
         elif isinstance(key, ast.Constant) and key.value == "env":
             state = (
                 "scrubbed"
-                if _is_env_guard_expr(entry, frame, loops=loops, _depth=_depth + 1)
+                if _is_env_guard_expr(
+                    entry, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
+                )
                 else "unscrubbed"
             )
+        elif isinstance(key, ast.Constant):
+            continue  # a literal that is not ``"env"`` sets no env
+        else:
+            # A non-literal key decides unless the frame proves it is
+            # a specific literal: ``'en' + 'v'`` at runtime IS
+            # ``"env"``, and a variable may hold it -- both must fail
+            # closed unless resolution proves a harmless literal.
+            resolved: str | None = None
+            if frame is not None and isinstance(key, ast.Name):
+                resolved = _literal_pop_key(key, frame, dict_pos)
+                if (
+                    resolved is not None
+                    and loops
+                    and frame.conditional_in_loops_after(
+                        "conditional_bindings", key.id, dict_pos, loops
+                    )
+                ):
+                    resolved = None
+            if resolved == "env":
+                state = (
+                    "scrubbed"
+                    if _is_env_guard_expr(
+                        entry,
+                        frame,
+                        loops=loops,
+                        _depth=_depth + 1,
+                        _horizon=_horizon,
+                    )
+                    else "unscrubbed"
+                )
+            elif resolved is not None and resolved.upper() in CHILD_ENV_SCRUB_KEYS:
+                return "unscrubbed"
+            elif resolved is None:
+                state = "unscrubbed"
+            # else: provably a harmless literal -- records nothing.
     return state
 
 
@@ -413,10 +512,14 @@ def _dict_literal_has_scrubbed_env(
     *,
     loops: _LoopSpans = (),
     _depth: int = 0,
+    _horizon: tuple[int, int] | None = None,
 ) -> bool:
     """True when *expr* is a dict literal whose effective (last)
     ``"env"`` entry provably qualifies."""
-    return _dict_env_state(expr, frame, loops=loops, _depth=_depth) == "scrubbed"
+    return (
+        _dict_env_state(expr, frame, loops=loops, _depth=_depth, _horizon=_horizon)
+        == "scrubbed"
+    )
 
 
 def _star_has_scrubbed_env(
@@ -425,6 +528,7 @@ def _star_has_scrubbed_env(
     *,
     loops: _LoopSpans = (),
     _depth: int = 0,
+    _horizon: tuple[int, int] | None = None,
 ) -> bool:
     """True when expanding ``**expr`` provably supplies a scrubbed env.
 
@@ -440,7 +544,7 @@ def _star_has_scrubbed_env(
         return False
     if isinstance(expr, ast.Dict):
         return _dict_literal_has_scrubbed_env(
-            expr, frame, loops=loops, _depth=_depth + 1
+            expr, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
         )
     if isinstance(expr, ast.Name):
         if frame is None:
@@ -449,23 +553,37 @@ def _star_has_scrubbed_env(
         # the latest ``<name>["env"]`` subscript write comes last before
         # the spawn decides -- an earlier scrubbed write overwritten by
         # an unscrubbed one (or a rebinding to an unscrubbed dict) fails.
-        pos = (expr.lineno, expr.col_offset)
+        # Binding lookup uses this name node's own position (where it
+        # was evaluated -- an alias assignment for a hop), while
+        # subscript/kwargs writes are judged up to ``horizon`` (the
+        # spawn position threaded through alias captures): mutating
+        # the shared dict through the original name after
+        # ``alias = options`` therefore taints ``**alias``, but
+        # rebinding the original name does not.
+        lookup_pos = (expr.lineno, expr.col_offset)
+        horizon = _horizon if _horizon is not None else lookup_pos
+        pos = horizon
         candidates: list[tuple[tuple[int, int], bool]] = []
-        found, write_pos, write_value = frame.latest_kwargs_env_write(
-            expr.id, pos
+        # Writes recorded under an alias of this dict (or this name
+        # aliasing another) mutate the same object: pool them by
+        # ultimate-name resolution at each write position.
+        pooled_kwargs = frame.alias_kwargs_entries(
+            "kwargs_env", expr.id, lookup_pos
         )
-        if found:
-            scrubbed = write_value is not None and _is_env_guard_expr(
-                write_value, frame, loops=loops, _depth=_depth + 1
+        before_writes = [(p, v) for p, v in pooled_kwargs if p < horizon]
+        if before_writes:
+            write_pos, write_value = max(before_writes)
+            scrubbed = _is_env_guard_expr(
+                write_value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
             )
+            candidates.append((write_pos, scrubbed))
+        elif pooled_kwargs:
             # Writes existing only after *pos* carry no information
             # about the value at *pos*: rank them below every real
             # candidate (a scrubbed dict binding still decides),
             # while leaving the spawn unproven when they stand alone.
-            candidates.append(
-                ((write_pos if write_pos is not None else (-1, -1)), scrubbed)
-            )
-        bound_info = frame.latest_binding(expr.id, pos)
+            candidates.append(((-1, -1), False))
+        bound_info = frame.latest_binding(expr.id, lookup_pos)
         if bound_info is not None:
             bound_pos, bound = bound_info
             if not (isinstance(bound, ast.Name) and bound.id == expr.id):
@@ -473,7 +591,11 @@ def _star_has_scrubbed_env(
                     (
                         bound_pos,
                         _star_has_scrubbed_env(
-                            bound, frame, loops=loops, _depth=_depth + 1
+                            bound,
+                            frame,
+                            loops=loops,
+                            _depth=_depth + 1,
+                            _horizon=horizon,
                         ),
                     )
                 )
@@ -487,40 +609,52 @@ def _star_has_scrubbed_env(
         # scrubbed AND every conditional write after it is scrubbed
         # (a conditional scrubbed write cannot rescue an unscrubbed
         # definite value on the fall-through path).
-        for _, value in frame.conditional_kwargs_after(
-            expr.id, pos, definite_pos
+        for write_pos, value in frame.alias_kwargs_entries(
+            "conditional_kwargs_env", expr.id, lookup_pos
         ):
-            if not _is_env_guard_expr(value, frame, loops=loops, _depth=_depth + 1):
+            if definite_pos < write_pos < pos and not _is_env_guard_expr(
+                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
+            ):
                 return False
         for _, value in frame.conditional_bindings_after(
-            expr.id, pos, definite_pos
+            expr.id, lookup_pos, definite_pos
         ):
             if not _star_has_scrubbed_env(
-                value, frame, loops=loops, _depth=_depth + 1
+                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
             ):
                 return False
         # Loop-carried: conditional writes after the spawn inside an
         # enclosing loop body (``<name>["env"] = ...`` or a rebinding)
         # run before the next iteration's spawn, so every such write
         # must itself be scrubbed -- a backwards-only look misses them.
-        for _, value in frame.conditional_in_loops_after(
-            "conditional_kwargs_env", expr.id, pos, loops
+        for write_pos, value in frame.alias_kwargs_entries(
+            "conditional_kwargs_env", expr.id, lookup_pos
         ):
-            if not _is_env_guard_expr(value, frame, loops=loops, _depth=_depth + 1):
+            if (
+                write_pos > pos
+                and any(start <= write_pos <= end for start, end in loops)
+                and not _is_env_guard_expr(
+                    value,
+                    frame,
+                    loops=loops,
+                    _depth=_depth + 1,
+                    _horizon=horizon,
+                )
+            ):
                 return False
         for _, value in frame.conditional_in_loops_after(
-            "conditional_bindings", expr.id, pos, loops
+            "conditional_bindings", expr.id, lookup_pos, loops
         ):
             if not _star_has_scrubbed_env(
-                value, frame, loops=loops, _depth=_depth + 1
+                value, frame, loops=loops, _depth=_depth + 1, _horizon=horizon
             ):
                 return False
         return definite_scrubbed
     if isinstance(expr, ast.IfExp):
         return _star_has_scrubbed_env(
-            expr.body, frame, loops=loops, _depth=_depth + 1
+            expr.body, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
         ) and _star_has_scrubbed_env(
-            expr.orelse, frame, loops=loops, _depth=_depth + 1
+            expr.orelse, frame, loops=loops, _depth=_depth + 1, _horizon=_horizon
         )
     return False
 
@@ -550,6 +684,12 @@ class _Frame:
             str, list[tuple[tuple[int, int], ast.AST]]
         ] = {}
         self.params: set[str] = set()
+        # ``pop``/``setdefault`` calls whose key is resolved only
+        # after the whole frame is collected (see
+        # :func:`_flush_pending_pops`): (dict name, conditional, pos, call).
+        self.pending_pops: list[
+            tuple[str, bool, tuple[int, int], ast.Call]
+        ] = []
 
     def record(self, name: str, pos: tuple[int, int], value: ast.AST) -> None:
         self.bindings.setdefault(name, []).append((pos, value))
@@ -597,24 +737,6 @@ class _Frame:
         return self._conditional_after(
             "conditional_bindings", name, pos, after_pos
         )
-
-    def conditional_kwargs_after(
-        self,
-        name: str,
-        pos: tuple[int, int],
-        after_pos: tuple[int, int],
-    ) -> list[tuple[tuple[int, int], ast.AST]]:
-        return self._conditional_after(
-            "conditional_kwargs_env", name, pos, after_pos
-        )
-
-    def kwargs_env_after(
-        self,
-        name: str,
-        pos: tuple[int, int],
-        after_pos: tuple[int, int],
-    ) -> list[tuple[tuple[int, int], ast.AST]]:
-        return self._conditional_after("kwargs_env", name, pos, after_pos)
 
     def conditional_in_loops_after(
         self,
@@ -685,33 +807,101 @@ class _Frame:
             frame = frame.parent
         return None
 
-    def latest_kwargs_env_write(
-        self, name: str, pos: tuple[int, int]
-    ) -> tuple[bool, tuple[int, int] | None, ast.AST | None]:
-        """Latest ``<name>["env"]`` write before *pos* as ``(found, pos, value)``.
-
-        The walk stops at the nearest frame writing *name*: an earlier
-        scrubbed write overwritten by a later unscrubbed one yields the
-        later value, never ``any(...)`` over intermediate writes. Writes
-        existing only after *pos* yield ``(True, None, None)`` -- the
-        value at *pos* is whatever arrived before, hence unproven.
-        """
+    def _all_names(self) -> set[str]:
+        out: set[str] = set()
         frame: _Frame | None = self
         while frame is not None:
-            entries = frame.kwargs_env.get(name)
-            if entries:
-                best: ast.AST | None = None
-                best_pos: tuple[int, int] | None = None
-                for cand_pos, value in entries:
-                    if cand_pos < pos and (
-                        best_pos is None or cand_pos > best_pos
-                    ):
-                        best, best_pos = value, cand_pos
-                if best_pos is None:
-                    return True, None, None
-                return True, best_pos, best
+            out.update(frame.bindings)
+            out.update(frame.conditional_bindings)
+            out.update(frame.kwargs_env)
+            out.update(frame.conditional_kwargs_env)
             frame = frame.parent
-        return False, None, None
+        return out
+
+    def _definite_identity(
+        self, name: str, pos: tuple[int, int]
+    ) -> tuple[str, tuple[int, int] | None]:
+        """Identity ``(root name, root binding pos)`` of the object
+        *name* denotes at *pos*, following definite ``alias =
+        <name>`` hops iteratively (each hop looked up where the
+        alias was bound; a visited set terminates cycles, with no
+        depth cap a long alias chain could slip under). The binding
+        position distinguishes incarnations: a name rebound to a
+        new dict is a different object than the one an older alias
+        captured."""
+        visited: set[str] = set()
+        cur_name, cur_pos = name, pos
+        while cur_name not in visited:
+            visited.add(cur_name)
+            info = self.latest_binding(cur_name, cur_pos)
+            if info is None:
+                return cur_name, None
+            bound_pos, bound = info
+            if isinstance(bound, ast.Name):
+                cur_name, cur_pos = bound.id, (bound.lineno, bound.col_offset)
+                continue
+            return cur_name, bound_pos
+        return cur_name, None
+
+    def _possible_identities(
+        self, name: str, pos: tuple[int, int]
+    ) -> set[tuple[str, object]]:
+        """Identities *name* may denote at *pos*: its definite
+        identity plus, fail-closed, every identity a conditional
+        binding after the definite one (``if c: alias = options``)
+        may have installed -- a mutation through such a conditional
+        alias mutates the root object on that path."""
+        out: set[tuple[str, object]] = set()
+        stack: list[tuple[str, tuple[int, int]]] = [(name, pos)]
+        seen: set[tuple[str, tuple[int, int]]] = set()
+        while stack:
+            cur_name, cur_pos = stack.pop()
+            if (cur_name, cur_pos) in seen:
+                continue
+            seen.add((cur_name, cur_pos))
+            out.add(self._definite_identity(cur_name, cur_pos))
+            info = self.latest_binding(cur_name, cur_pos)
+            definite_pos = info[0] if info is not None else (-1, -1)
+
+            def push_value(value: ast.AST) -> None:
+                if isinstance(value, ast.Name):
+                    stack.append((value.id, (value.lineno, value.col_offset)))
+                elif isinstance(value, ast.IfExp):
+                    push_value(value.body)
+                    push_value(value.orelse)
+                else:
+                    out.add(("<expr>", id(value)))
+
+            if info is not None and isinstance(info[1], ast.IfExp):
+                push_value(info[1])
+            for _, value in self.conditional_bindings_after(
+                cur_name, cur_pos, definite_pos
+            ):
+                push_value(value)
+        return out
+
+    def alias_kwargs_entries(
+        self, table_name: str, name: str, lookup_pos: tuple[int, int]
+    ) -> list[tuple[tuple[int, int], ast.AST]]:
+        """Kwargs-env writes mutating the object *name* denotes at
+        *lookup_pos*, pooled across alias names: an entry recorded
+        under ``alias`` counts when the identities ``alias`` may
+        denote at the write position intersect those of *name* at
+        *lookup_pos* -- same root name *and* incarnation, both
+        directions of alias mutation, conditional aliases included."""
+        roots = self._possible_identities(name, lookup_pos)
+        out: list[tuple[tuple[int, int], ast.AST]] = []
+        for alias in self._all_names():
+            frame: _Frame | None = self
+            while frame is not None:
+                table: dict[str, list[tuple[tuple[int, int], ast.AST]]] = getattr(
+                    frame, table_name
+                )
+                for cand_pos, value in table.get(alias, ()):
+                    if self._possible_identities(alias, cand_pos) & roots:
+                        out.append((cand_pos, value))
+                frame = frame.parent
+        return out
 
 
 def _record_env_write(
@@ -752,6 +942,51 @@ def _record_subscript_write(
     _record_env_write(frame, conditional, name, pos, fallback)
 
 
+def _record_binding_target(
+    frame: "_Frame",
+    conditional: bool,
+    target: ast.AST,
+    value: ast.AST,
+    pos: tuple[int, int],
+    fallback: ast.AST,
+) -> None:
+    """Record one assignment target, unpacking tuple/list targets.
+
+    A paired unpack (``options, timeout = {...}, 5``) binds each
+    element its own value; any other unpack binds the whole
+    right-hand side, which never qualifies as a scrubbed env --
+    an unpacked rebinding must not leave a stale scrubbed binding
+    alive for a later spawn.
+    """
+    if isinstance(target, ast.Name):
+        if conditional:
+            frame.record_conditional(target.id, pos, value)
+        else:
+            frame.record(target.id, pos, value)
+    elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+        _record_subscript_write(
+            frame, conditional, target.value.id, pos, target.slice, value, fallback
+        )
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        if (
+            isinstance(value, (ast.Tuple, ast.List))
+            and len(value.elts) == len(target.elts)
+        ):
+            for elt, sub_value in zip(target.elts, value.elts, strict=True):
+                _record_binding_target(
+                    frame, conditional, elt, sub_value, pos, fallback
+                )
+        else:
+            for elt in target.elts:
+                _record_binding_target(
+                    frame, conditional, elt, value, pos, fallback
+                )
+    elif isinstance(target, ast.Starred):
+        _record_binding_target(
+            frame, conditional, target.value, value, pos, fallback
+        )
+
+
 _BRANCH_NODES = (ast.If, ast.Try, ast.For, ast.AsyncFor, ast.While, ast.Match)
 if hasattr(ast, "TryStar"):  # Python 3.11+
     _BRANCH_NODES = (*_BRANCH_NODES, ast.TryStar)  # type: ignore[attr-defined]
@@ -770,23 +1005,9 @@ def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> N
     pos = (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
     if isinstance(node, ast.Assign):
         for target in node.targets:
-            if isinstance(target, ast.Name):
-                if conditional:
-                    frame.record_conditional(target.id, pos, node.value)
-                else:
-                    frame.record(target.id, pos, node.value)
-            elif isinstance(target, ast.Subscript) and isinstance(
-                target.value, ast.Name
-            ):
-                _record_subscript_write(
-                    frame,
-                    conditional,
-                    target.value.id,
-                    pos,
-                    target.slice,
-                    node.value,
-                    node,
-                )
+            _record_binding_target(
+                frame, conditional, target, node.value, pos, node
+            )
     elif isinstance(node, ast.AnnAssign):
         if (
             isinstance(node.target, ast.Name)
@@ -810,17 +1031,67 @@ def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> N
                 node.value,
                 node,
             )
+    elif isinstance(
+        node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+    ):
+        # Comprehension targets bind before the element runs each
+        # iteration, whatever their textual position: record them
+        # at the comprehension's opening position so a pop/key
+        # read in the element cannot resolve to a pre-loop literal.
+        for generator in node.generators:
+            for target_name in ast.walk(generator.target):
+                if isinstance(target_name, ast.Name):
+                    frame.record_conditional(
+                        target_name.id, pos, generator.iter
+                    )
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+        # A loop target rebinds on every iteration the loop runs
+        # (zero iterations leave the prior binding): a conditional
+        # binding, so a key/env name reused as a loop target can
+        # never be resolved to its pre-loop literal.
+        for target_name in ast.walk(node.target):
+            if isinstance(target_name, ast.Name):
+                frame.record_conditional(
+                    target_name.id,
+                    (target_name.lineno, target_name.col_offset),
+                    node.iter,
+                )
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        for item in node.items:
+            if item.optional_vars is not None:
+                _record_binding_target(
+                    frame,
+                    conditional,
+                    item.optional_vars,
+                    item.context_expr,
+                    pos,
+                    node,
+                )
+    elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+        # ``(options := {...})`` binds exactly like an assignment;
+        # in a short-circuited/ternary operand *conditional* is
+        # already True, so the binding records conditional there.
+        if conditional:
+            frame.record_conditional(node.target.id, pos, node.value)
+        else:
+            frame.record(node.target.id, pos, node.value)
     elif isinstance(node, ast.Delete):
         for target in node.targets:
-            if (
-                isinstance(target, ast.Subscript)
-                and isinstance(target.value, ast.Name)
-                and isinstance(target.slice, ast.Constant)
-                and target.slice.value == "env"
+            if isinstance(target, ast.Subscript) and isinstance(
+                target.value, ast.Name
             ):
-                # ``del kwargs["env"]``: the spawn then inherits the
-                # parent env unscrubbed -- record as an unproven write.
-                _record_env_write(frame, conditional, target.value.id, pos, node)
+                slice_node = target.slice
+                if not (
+                    isinstance(slice_node, ast.Constant)
+                    and isinstance(slice_node.value, str)
+                    and slice_node.value != "env"
+                ):
+                    # ``del kwargs["env"]`` (or a key that cannot be
+                    # proven harmless): the spawn then inherits the
+                    # parent env unscrubbed -- record unproven.
+                    _record_env_write(
+                        frame, conditional, target.value.id, pos, node
+                    )
     elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr):
         if isinstance(node.target, ast.Name):
             if isinstance(node.value, ast.Dict):
@@ -840,13 +1111,25 @@ def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> N
                 # "none": provably never touches ``env`` -- record nothing.
             else:
                 _record_env_write(frame, conditional, node.target.id, pos, node)
-        elif (
-            isinstance(node.target, ast.Subscript)
-            and isinstance(node.target.value, ast.Name)
-            and isinstance(node.target.slice, ast.Constant)
-            and node.target.slice.value == "env"
+        elif isinstance(node.target, ast.Subscript) and isinstance(
+            node.target.value, ast.Name
         ):
-            _record_env_write(frame, conditional, node.target.value.id, pos, node)
+            # Mirror ``_record_subscript_write``: a literal ``"env"``
+            # or scrubbed key, or any subscript that cannot be proven
+            # a harmless literal (``kwargs['en' + 'v'] |= ...``),
+            # records as an unproven env write.
+            slice_node = node.target.slice
+            if isinstance(slice_node, ast.Constant) and isinstance(
+                slice_node.value, str
+            ):
+                if slice_node.value == "env" or _is_scrub_key_node(slice_node):
+                    _record_env_write(
+                        frame, conditional, node.target.value.id, pos, node
+                    )
+            else:
+                _record_env_write(
+                    frame, conditional, node.target.value.id, pos, node
+                )
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
@@ -860,18 +1143,32 @@ def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> N
             # Removes an arbitrary (last-inserted) entry: may strip the
             # scrubbed ``env`` -- fail closed like ``del``.
             _record_env_write(frame, conditional, node.func.value.id, pos, node)
+        elif node.func.attr == "__setitem__" and len(node.args) >= 2:
+            _record_subscript_write(
+                frame,
+                conditional,
+                node.func.value.id,
+                pos,
+                node.args[0],
+                node.args[1],
+                node,
+            )
+        elif node.func.attr == "__delitem__" and node.args:
+            slice_node = node.args[0]
+            if not (
+                isinstance(slice_node, ast.Constant)
+                and isinstance(slice_node.value, str)
+                and slice_node.value != "env"
+            ):
+                _record_env_write(frame, conditional, node.func.value.id, pos, node)
         elif node.func.attr in {"pop", "setdefault"}:
             if node.args:
-                key = _literal_pop_key(node.args[0], frame, pos)
-                if (
-                    key is None
-                    or key == "env"
-                    or (
-                        node.func.attr == "setdefault"
-                        and key.upper() in CHILD_ENV_SCRUB_KEYS
-                    )
-                ):
-                    _record_env_write(frame, conditional, node.func.value.id, pos, node)
+                # Defer: a rebinding of the key name later in a loop
+                # enclosing this call is invisible until the frame
+                # is fully collected (see ``_flush_pending_pops``).
+                frame.pending_pops.append(
+                    (node.func.value.id, conditional, pos, node)
+                )
     # Short-circuit / ternary expressions: the body/orelse operands run
     # only conditionally (``c and kwargs.update(env=build...())`` must
     # not count as a definite overwrite), while an IfExp test always
@@ -887,19 +1184,36 @@ def _collect_frame(node: ast.AST, frame: _Frame, conditional: bool = False) -> N
         _collect_frame(node.body, frame, True)
         _collect_frame(node.orelse, frame, True)
         return
-    child_conditional = conditional or isinstance(node, _BRANCH_NODES)
+    # Comprehension elements and lambda bodies may run zero times
+    # (empty iterable, never-called lambda): writes inside them are
+    # conditional, never definite overwrites.
+    child_conditional = (
+        conditional
+        or isinstance(node, _BRANCH_NODES)
+        or isinstance(
+            node,
+            (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda),
+        )
+    )
     for child in ast.iter_child_nodes(node):
         _collect_frame(child, frame, child_conditional)
 
 
 def _literal_pop_key(
-    expr: ast.AST, frame: "_Frame", pos: tuple[int, int]
+    expr: ast.AST,
+    frame: "_Frame",
+    pos: tuple[int, int],
+    loops: _LoopSpans = (),
 ) -> str | None:
     """Literal string key of a ``pop``/``setdefault`` argument, else None.
 
     A name counts only when its latest definite binding before *pos*
     is that literal and no conditional rebinding intervenes; anything
     else (parameter, call, subscript) is unproven and fails closed.
+    A conditional rebinding after *pos* inside a loop in *loops*
+    (``key = 'timeout'`` ... ``pop(key)`` ... ``key = 'env'`` in the
+    same loop body) pops the new key on the next iteration, so it
+    disqualifies the literal too.
     """
     if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
         return expr.value
@@ -908,9 +1222,63 @@ def _literal_pop_key(
         if info is not None:
             bound_pos, bound = info
             if isinstance(bound, ast.Constant) and isinstance(bound.value, str):
-                if not frame.conditional_bindings_after(expr.id, pos, bound_pos):
-                    return bound.value
+                if frame.conditional_bindings_after(expr.id, pos, bound_pos):
+                    return None
+                if loops and frame.conditional_in_loops_after(
+                    "conditional_bindings", expr.id, pos, loops
+                ):
+                    return None
+                return bound.value
     return None
+
+
+def _flush_pending_pops(frame: "_Frame", root: ast.AST) -> None:
+    """Resolve deferred ``pop``/``setdefault`` keys for a whole frame.
+
+    Runs after :func:`_collect_frame` has seen every statement of
+    the frame: only then is a conditional rebinding of the key name
+    inside a loop enclosing the pop (which happens after the pop in
+    source order, and pops the new key on the next iteration)
+    visible, so the pop fails closed instead of trusting the
+    binding that was latest when the pop was first visited.
+    """
+    if not frame.pending_pops:
+        return
+    spans = tuple(
+        _node_span(node)
+        for node in ast.walk(root)
+        if isinstance(
+            node,
+            (
+                ast.For,
+                ast.AsyncFor,
+                ast.While,
+                ast.ListComp,
+                ast.SetComp,
+                ast.DictComp,
+                ast.GeneratorExp,
+            ),
+        )
+    )
+    pending, frame.pending_pops = frame.pending_pops, []
+    for name, conditional, pos, node in pending:
+        enclosing = tuple(
+            span for span in spans if span[0] <= pos <= span[1]
+        )
+        key = (
+            _literal_pop_key(node.args[0], frame, pos, loops=enclosing)
+            if node.args
+            else None
+        )
+        if (
+            key is None
+            or key == "env"
+            or (
+                node.func.attr == "setdefault"  # type: ignore[attr-defined]
+                and key.upper() in CHILD_ENV_SCRUB_KEYS
+            )
+        ):
+            _record_env_write(frame, conditional, name, pos, node)
 
 
 def _record_update_env_write(
@@ -1056,6 +1424,7 @@ class _SpawnVisitor(ast.NodeVisitor):
         frame.params = _frame_params(node)
         for stmt in node.body:
             _collect_frame(stmt, frame)
+        _flush_pending_pops(frame, node)
         self.frames.append(frame)
         self.stack.append(node.name)
         self.generic_visit(node)
@@ -1068,15 +1437,7 @@ class _SpawnVisitor(ast.NodeVisitor):
     def _loop_span(node: ast.For | ast.AsyncFor | ast.While) -> tuple[
         tuple[int, int], tuple[int, int]
     ]:
-        first = node.body[0]
-        last = node.body[-1]
-        return (
-            (first.lineno, first.col_offset),
-            (
-                getattr(last, "end_lineno", last.lineno),
-                getattr(last, "end_col_offset", last.col_offset),
-            ),
-        )
+        return _node_span(node)
 
     def visit_For(self, node: ast.For) -> None:
         self.loops.append(self._loop_span(node))
@@ -1086,10 +1447,23 @@ class _SpawnVisitor(ast.NodeVisitor):
     visit_AsyncFor = visit_For  # type: ignore[assignment]
     visit_While = visit_For  # type: ignore[assignment]
 
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        # A spawn in a comprehension element repeats per iteration
+        # exactly like a loop body spawn: writes after it inside
+        # the comprehension are loop-carried into the next element.
+        self.loops.append(_node_span(node))
+        self.generic_visit(node)
+        self.loops.pop()
+
+    visit_SetComp = visit_ListComp  # type: ignore[assignment]
+    visit_DictComp = visit_ListComp  # type: ignore[assignment]
+    visit_GeneratorExp = visit_ListComp  # type: ignore[assignment]
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         frame = _Frame(self._frame())
         for stmt in node.body:
             _collect_frame(stmt, frame)
+        _flush_pending_pops(frame, node)
         self.frames.append(frame)
         self.stack.append(node.name)
         self.generic_visit(node)
@@ -1950,6 +2324,501 @@ def test_guard_recognizes_annassign_module_aliases(tmp_path: Path) -> None:
     assert "unscrubbed" in qualnames
     assert "inner_unscrubbed" in qualnames
     assert "scrubbed" not in qualnames
+
+
+def test_guard_rejects_nonliteral_dict_keys(tmp_path: Path) -> None:
+    """A dict key that is not provably a harmless literal may be
+    ``"env"`` at runtime (``'en' + 'v'``, a variable): after a
+    scrubbed literal ``env`` it decides like an unproven unpack in
+    a spawn literal, an ``update`` argument, and a ``|=`` merge. A
+    provably harmless literal key -- or a later literal ``env``
+    overriding the unproven key -- still passes."""
+    probe = tmp_path / "nonliteral_keys.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def concat_key_after():\n"
+        "    subprocess.run(['t'], **{'env': build_child_env(), 'en' + 'v': os.environ})\n"
+        "\n"
+        "def var_key_after(key):\n"
+        "    subprocess.run(['t'], **{'env': build_child_env(), key: os.environ})\n"
+        "\n"
+        "def bound_env_key():\n"
+        "    key = 'env'\n"
+        "    subprocess.run(['t'], **{'env': build_child_env(), key: os.environ})\n"
+        "\n"
+        "def update_concat_key():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    kwargs.update({'env': build_child_env(), 'en' + 'v': os.environ})\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def augassign_concat_key():\n"
+        "    kwargs = {}\n"
+        "    kwargs |= {'env': build_child_env(), 'en' + 'v': os.environ}\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def other_literal_key():\n"
+        "    subprocess.run(['t'], **{'env': build_child_env(), 'timeout': 5})\n"
+        "\n"
+        "def bound_timeout_key():\n"
+        "    key = 'timeout'\n"
+        "    subprocess.run(['t'], **{'env': build_child_env(), key: 5})\n"
+        "\n"
+        "def concat_before_literal():\n"
+        "    subprocess.run(['t'], **{'en' + 'v': os.environ, 'env': build_child_env()})\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "concat_key_after" in qualnames
+    assert "var_key_after" in qualnames
+    assert "bound_env_key" in qualnames
+    assert "update_concat_key" in qualnames
+    assert "augassign_concat_key" in qualnames
+    assert "other_literal_key" not in qualnames
+    assert "bound_timeout_key" not in qualnames
+    assert "concat_before_literal" not in qualnames
+
+
+def test_guard_alias_mutation_through_original_name_taints_spawn(
+    tmp_path: Path,
+) -> None:
+    """``alias = options`` shares one dict: mutating it through the
+    original name after the alias binding (subscript or ``update``,
+    directly or through a dict entry capturing an env dict) taints
+    a spawn through the alias. A clean alias, a scrubbed rewrite,
+    and rebinding the original name (which leaves the captured
+    dict untouched) still pass."""
+    probe = tmp_path / "alias_mutation.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def alias_subscript_mutated():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    options['env'] = os.environ\n"
+        "    subprocess.run(['t'], **alias)\n"
+        "\n"
+        "def alias_update_mutated():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    options.update(env=os.environ)\n"
+        "    subprocess.run(['t'], **alias)\n"
+        "\n"
+        "def env_alias_update_mutated():\n"
+        "    child = build_child_env()\n"
+        "    alias = child\n"
+        "    child.update({'AMUSSIS_REVIEW_ANCHOR_KEY': 'x'})\n"
+        "    subprocess.run(['t'], env=alias)\n"
+        "\n"
+        "def dict_entry_child_mutated():\n"
+        "    child = build_child_env()\n"
+        "    options = {'env': child}\n"
+        "    child.update({'AMUSSIS_REVIEW_ANCHOR_KEY': 'x'})\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def alias_mutated_spawn_original():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    alias['env'] = os.environ\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def env_alias_mutated_spawn_original():\n"
+        "    child = build_child_env()\n"
+        "    alias = child\n"
+        "    alias.update({'AMUSSIS_REVIEW_ANCHOR_KEY': 'x'})\n"
+        "    subprocess.run(['t'], env=child)\n"
+        "\n"
+        "def rebound_incarnation_mutated_via_old_alias():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    options = {'env': os.environ}\n"
+        "    alias['env'] = build_child_env()\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def conditional_alias_mutated_spawn_original(c):\n"
+        "    options = {'env': build_child_env()}\n"
+        "    if c:\n"
+        "        alias = options\n"
+        "    alias['env'] = os.environ\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def deep_chain_alias_mutated_spawn_original():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    a1 = options\n"
+        "    a2 = a1\n"
+        "    a3 = a2\n"
+        "    a4 = a3\n"
+        "    a5 = a4\n"
+        "    a6 = a5\n"
+        "    a7 = a6\n"
+        "    a8 = a7\n"
+        "    a8['env'] = os.environ\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def deep_chain_original_mutated_spawn_alias():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    a1 = options\n"
+        "    a2 = a1\n"
+        "    a3 = a2\n"
+        "    a4 = a3\n"
+        "    a5 = a4\n"
+        "    a6 = a5\n"
+        "    a7 = a6\n"
+        "    a8 = a7\n"
+        "    options['env'] = os.environ\n"
+        "    subprocess.run(['t'], **a8)\n"
+        "\n"
+        "def conditional_alias_scrubbed_rewrite(c):\n"
+        "    options = {'env': os.environ}\n"
+        "    if c:\n"
+        "        alias = options\n"
+        "    alias['env'] = build_child_env()\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def clean_alias():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    subprocess.run(['t'], **alias)\n"
+        "\n"
+        "def rebound_original_after_alias():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    options = {'env': os.environ}\n"
+        "    subprocess.run(['t'], **alias)\n"
+        "\n"
+        "def alias_scrubbed_rewrite():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    alias = options\n"
+        "    options['env'] = build_child_env()\n"
+        "    subprocess.run(['t'], **alias)\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "alias_subscript_mutated" in qualnames
+    assert "alias_update_mutated" in qualnames
+    assert "env_alias_update_mutated" in qualnames
+    assert "dict_entry_child_mutated" in qualnames
+    assert "alias_mutated_spawn_original" in qualnames
+    assert "env_alias_mutated_spawn_original" in qualnames
+    assert "rebound_incarnation_mutated_via_old_alias" in qualnames
+    assert "conditional_alias_mutated_spawn_original" in qualnames
+    assert "deep_chain_alias_mutated_spawn_original" in qualnames
+    assert "deep_chain_original_mutated_spawn_alias" in qualnames
+    assert "clean_alias" not in qualnames
+    assert "conditional_alias_scrubbed_rewrite" not in qualnames
+    assert "rebound_original_after_alias" not in qualnames
+    assert "alias_scrubbed_rewrite" not in qualnames
+
+
+def test_guard_subscript_augassign_and_delete_unproven_key(
+    tmp_path: Path,
+) -> None:
+    """``kwargs[key] |= ...``, ``del kwargs[key]``, and
+    ``kwargs.__setitem__(key, ...)`` with a key that
+    is not provably harmless (concatenated, variable, or the anchor
+    key itself) record as unproven env writes, mirroring plain
+    subscript assignment. A provably harmless literal key passes."""
+    probe = tmp_path / "augsub_key.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def augsub_concat_key():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    kwargs['en' + 'v'] |= os.environ\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def augsub_var_key(key):\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    kwargs[key] |= os.environ\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def augsub_scrub_key():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    kwargs['AMUSSIS_REVIEW_ANCHOR_KEY'] |= {'x': 1}\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def del_var_key(key):\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    del kwargs[key]\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def augsub_timeout_key():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    kwargs['timeout'] |= 5\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def del_timeout_key():\n"
+        "    kwargs = {'env': build_child_env(), 'timeout': 5}\n"
+        "    del kwargs['timeout']\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def setitem_concat_key():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    kwargs.__setitem__('en' + 'v', os.environ)\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def setitem_env_scrubbed():\n"
+        "    kwargs = {'env': os.environ}\n"
+        "    kwargs.__setitem__('env', build_child_env())\n"
+        "    subprocess.run(['t'], **kwargs)\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "augsub_concat_key" in qualnames
+    assert "augsub_var_key" in qualnames
+    assert "augsub_scrub_key" in qualnames
+    assert "del_var_key" in qualnames
+    assert "augsub_timeout_key" not in qualnames
+    assert "del_timeout_key" not in qualnames
+    assert "setitem_concat_key" in qualnames
+    assert "setitem_env_scrubbed" not in qualnames
+
+
+def test_guard_pop_key_rebound_inside_enclosing_loop_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """``key = 'timeout'`` then in a loop body ``kwargs.pop(key)``
+    followed by ``key = 'env'`` pops ``env`` on the second
+    iteration: the key is resolved only after the frame is fully
+    collected, and a conditional rebinding inside a loop enclosing
+    the pop fails closed (even a rebinding to the same literal is
+    disqualified -- an accepted conservative false positive: the
+    guard does not track which value each iteration held). A pop
+    before the loop, with the rebinding after it, is unaffected."""
+    probe = tmp_path / "pop_loop_key.py"
+    probe.write_text(
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def pop_loop_env_key(c):\n"
+        "    kwargs = {'env': build_child_env(), 'timeout': 5}\n"
+        "    key = 'timeout'\n"
+        "    while c:\n"
+        "        kwargs.pop(key, None)\n"
+        "        key = 'env'\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def pop_loop_target_key():\n"
+        "    kwargs = {'env': build_child_env(), 'timeout': 5}\n"
+        "    key = 'timeout'\n"
+        "    for key in ['timeout', 'env']:\n"
+        "        kwargs.pop(key, None)\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def pop_comp_loopvar_key(keys):\n"
+        "    kwargs = {'env': build_child_env(), 'timeout': 5}\n"
+        "    key = 'timeout'\n"
+        "    [kwargs.pop(key, None) for key in keys]\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def pop_loop_same_literal_rebind(c):\n"
+        "    kwargs = {'env': build_child_env(), 'timeout': 5}\n"
+        "    key = 'timeout'\n"
+        "    while c:\n"
+        "        kwargs.pop(key, None)\n"
+        "        key = 'timeout'\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def pop_then_loop_rebind(c):\n"
+        "    kwargs = {'env': build_child_env(), 'timeout': 5}\n"
+        "    key = 'timeout'\n"
+        "    kwargs.pop(key, None)\n"
+        "    while c:\n"
+        "        key = 'env'\n"
+        "    subprocess.run(['t'], **kwargs)\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "pop_loop_env_key" in qualnames
+    assert "pop_loop_target_key" in qualnames
+    assert "pop_comp_loopvar_key" in qualnames
+    assert "pop_loop_same_literal_rebind" in qualnames
+    assert "pop_then_loop_rebind" not in qualnames
+
+
+def test_guard_walrus_bindings_recorded_with_their_context(
+    tmp_path: Path,
+) -> None:
+    """A walrus binding in a short-circuited or ternary operand
+    (``c or (options := {...})``) records as conditional, like any
+    other conditional overwrite; an unconditional walrus (including
+    a first short-circuit operand, which always evaluates) records
+    as the definite binding."""
+    probe = tmp_path / "walrus_binding.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def boolop_walrus_evil(c):\n"
+        "    options = {'env': build_child_env()}\n"
+        "    c or (options := {'env': os.environ})\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def ifexp_walrus_evil(c):\n"
+        "    options = {'env': build_child_env()}\n"
+        "    (options := {'env': os.environ}) if c else None\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def definite_walrus_scrubbed():\n"
+        "    options = {'env': os.environ}\n"
+        "    (options := {'env': build_child_env()})\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def first_operand_walrus_scrubbed(c):\n"
+        "    options = {'env': os.environ}\n"
+        "    (options := {'env': build_child_env()}) or c\n"
+        "    subprocess.run(['t'], **options)\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "boolop_walrus_evil" in qualnames
+    assert "ifexp_walrus_evil" in qualnames
+    assert "definite_walrus_scrubbed" not in qualnames
+    assert "first_operand_walrus_scrubbed" not in qualnames
+
+
+def test_guard_comprehension_and_lambda_writes_are_conditional(
+    tmp_path: Path,
+) -> None:
+    """A write inside a comprehension element or a lambda body may
+    never run (empty iterable, never-called lambda): it records as
+    conditional, so it can neither rescue an unscrubbed definite
+    env nor hide behind a scrubbed one."""
+    probe = tmp_path / "comp_lambda_writes.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def comp_rescue_scrubbed(c):\n"
+        "    kwargs = {'env': os.environ}\n"
+        "    [kwargs.update(env=build_child_env()) for _ in c]\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def lambda_rescue_scrubbed():\n"
+        "    kwargs = {'env': os.environ}\n"
+        "    run = lambda: kwargs.update(env=build_child_env())\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def comp_evil_after_scrubbed(c):\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    [kwargs.update(env=os.environ) for _ in c]\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def lambda_evil_after_scrubbed():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    run = lambda: kwargs.update(env=os.environ)\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def comp_scrubbed_after_scrubbed(c):\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    [kwargs.update(env=build_child_env()) for _ in c]\n"
+        "    subprocess.run(['t'], **kwargs)\n"
+        "\n"
+        "def comp_spawn_then_evil_update(c):\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    [(subprocess.run(['t'], **kwargs), kwargs.update(env=os.environ)) for _ in c]\n"
+        "\n"
+        "def comp_spawn_then_scrubbed_update(c):\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    [(subprocess.run(['t'], **kwargs), kwargs.update(env=build_child_env())) for _ in c]\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "comp_rescue_scrubbed" in qualnames
+    assert "lambda_rescue_scrubbed" in qualnames
+    assert "comp_evil_after_scrubbed" in qualnames
+    assert "lambda_evil_after_scrubbed" in qualnames
+    assert "comp_scrubbed_after_scrubbed" not in qualnames
+    assert "comp_spawn_then_evil_update" in qualnames
+    assert "comp_spawn_then_scrubbed_update" not in qualnames
+
+
+def test_guard_while_test_writes_are_loop_carried(tmp_path: Path) -> None:
+    """A write in a ``while`` test after the spawn in the same test
+    (``while (run(**kwargs), kwargs.update(...), True)[2]:``) runs
+    before the next iteration's spawn: loop spans cover the whole
+    loop node, header included. A scrubbed rewrite there passes."""
+    probe = tmp_path / "while_test_write.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def while_test_evil():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    while (subprocess.run(['t'], **kwargs), kwargs.update(env=os.environ), True)[2]:\n"
+        "        pass\n"
+        "\n"
+        "def while_test_scrubbed_rewrite():\n"
+        "    kwargs = {'env': build_child_env()}\n"
+        "    while (subprocess.run(['t'], **kwargs), kwargs.update(env=build_child_env()), True)[2]:\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "while_test_evil" in qualnames
+    assert "while_test_scrubbed_rewrite" not in qualnames
+
+
+def test_guard_unpack_and_with_bindings_replace_stale_binding(
+    tmp_path: Path,
+) -> None:
+    """An unpacking assignment or a ``with ... as`` target rebinds
+    its name like any assignment: a stale scrubbed binding must
+    not bless a later spawn after an unscrubbed unpack/with
+    rebinding, while a paired unpack binding the scrubbed dict
+    itself passes."""
+    probe = tmp_path / "unpack_with_binding.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def tuple_unpack_evil():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    options, x = {'env': os.environ}, 1\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def with_as_evil(cm):\n"
+        "    options = {'env': build_child_env()}\n"
+        "    with cm() as options:\n"
+        "        pass\n"
+        "    subprocess.run(['t'], **options)\n"
+        "\n"
+        "def tuple_unpack_scrubbed():\n"
+        "    options = {'env': os.environ}\n"
+        "    options, x = {'env': build_child_env()}, 1\n"
+        "    subprocess.run(['t'], **options)\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "tuple_unpack_evil" in qualnames
+    assert "with_as_evil" in qualnames
+    assert "tuple_unpack_scrubbed" not in qualnames
 
 
 # ---------------------------------------------------------------------------
