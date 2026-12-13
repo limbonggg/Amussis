@@ -897,4 +897,3 @@ reason = "the CLI hardening probe reads /proc/<ppid>/environ, a Linux procfs sur
 nodeid = "amussis.tests.security.test_child_env_scrub.test_hardening_is_noop_without_anchor_key"
 platform = "win32"
 reason = "the no-op hardening probe asserts /proc-based markers of the parent's dumpable state, a Linux procfs surface; Windows lacks /proc so the probe would test nothing."
-

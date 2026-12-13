@@ -80,6 +80,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
   (`prctl(PR_SET_DUMPABLE, 0)`), closing the same-user
   `/proc/<pid>/environ` readback channel for spawned children.
 
+- **`plan apply` defer now carries the interactive skip contract.**
+  Deferring more than five ids in one action requires `confirm: true`
+  and a non-empty reason (the interactive bulk-skip threshold; the
+  phrase attestation is not required here), a payload that both defers
+  and clusters the same id is refused instead of silently undoing
+  either disposition, and apply defer flips the state work item to
+  `deferred` exactly like the interactive door — an existing entry's
+  reason and attestation are preserved unless the payload supplies new
+  ones, and `plan unskip` reopens apply-deferred items.
+
 - Advisory lock sidecars (``state-*.json.lock``) are created with
   owner-only 0600 permissions instead of inheriting the process umask
   default (0755 on a typical umask); both the ``O_NOFOLLOW`` fast path and
