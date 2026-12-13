@@ -23,6 +23,7 @@ from amussis.app.output.scorecard import (
     load_font,
     score_color,
 )
+from amussis.app.output.scorecard_parts import draw as draw_parts_mod
 from amussis.app.output.scorecard_parts.meta import (
     resolve_package_version,
     resolve_project_name,
@@ -85,6 +86,60 @@ class TestScaleHelper:
     def test_scale_factor_is_2(self):
         """Verify the module-level SCALE constant is 2 for retina."""
         assert SCALE == 2
+
+
+class TestFontLoading:
+    """The loader must return fonts scaled to the requested size.
+
+    Regression pins: on hosts whose font layout is not the Debian
+    ``truetype/`` tree, every candidate used to miss and Pillow's fixed-size
+    default font collapsed the whole type hierarchy into one size.
+    """
+
+    def test_larger_requested_size_yields_larger_font(self):
+        pytest.importorskip("PIL.ImageFont")
+        small = load_font(10)
+        large = load_font(44, bold=True)
+        small_height = sum(small.getmetrics()[:2])
+        large_height = sum(large.getmetrics()[:2])
+        assert large_height > small_height * 2
+
+    def test_basename_index_finds_fonts_outside_debian_layout(self, tmp_path, monkeypatch):
+        """A Fedora-style vendor directory must resolve by basename."""
+        pytest.importorskip("PIL.ImageFont")
+        import amussis.app.output.scorecard_parts.theme as theme_mod
+
+        # locate any real scalable font the host can already resolve
+        source = None
+        for candidate in (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+        ):
+            resolved = theme_mod._resolve_font_path(candidate)
+            if resolved is not None:
+                source = resolved
+                break
+        if source is None:
+            pytest.skip("no scalable sans font resolvable on this host")
+
+        vendor_dir = tmp_path / "liberation-sans-fonts"
+        vendor_dir.mkdir()
+        staged = vendor_dir / "LiberationSans-Regular.ttf"
+        staged.write_bytes(Path(source).read_bytes())
+
+        monkeypatch.setattr(theme_mod, "_FONT_SEARCH_DIRS", (str(tmp_path),))
+        monkeypatch.setattr(theme_mod, "_FONT_BASENAME_INDEX", None)
+        resolved = theme_mod._resolve_font_path(
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+        )
+        assert resolved == str(staged)
+
+    def test_missing_font_returns_sized_default_not_fixed_bitmap(self):
+        """The last-resort default must still honor the requested size."""
+        image_font_mod = pytest.importorskip("PIL.ImageFont")
+        font = load_font(20)
+        assert sum(font.getmetrics()[:2]) >= 20
 
 
 class TestIgnoreWarning:
@@ -570,9 +625,12 @@ def _measured_long_project() -> str:
     image_mod = pytest.importorskip("PIL.Image")
     draw_mod = pytest.importorskip("PIL.ImageDraw")
     measure = draw_mod.Draw(image_mod.new("RGB", (8, 8)))
-    font = load_font(12)
-    brand_width = measure.textlength("Amussis", font=load_font(16, bold=True))
-    title_width = measure.textlength("Code health report", font=load_font(13))
+    production_fonts = draw_parts_mod._fonts()
+    font = production_fonts["project"]
+    brand_width = measure.textlength("Amussis", font=production_fonts["brand"])
+    title_width = measure.textlength(
+        "Code health report", font=production_fonts["report_title"]
+    )
     lockup_width = max(brand_width, title_width)
     project_width = (
         scale(780)

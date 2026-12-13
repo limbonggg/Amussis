@@ -26,7 +26,7 @@ from amussis.app.output.scorecard_parts.dimension_tables import (
     layout_dimension_tables,
 )
 from amussis.app.output.scorecard_parts.mark import draw_scan_lens
-from amussis.app.output.scorecard_parts.text_layout import fit_lines
+from amussis.app.output.scorecard_parts.text_layout import fit_lines, line_step, text_height
 from amussis.app.output.scorecard_parts.theme import (
     BAR_TRACK,
     INK,
@@ -68,23 +68,23 @@ _NOTE_MEASURE = scale(345)
 
 def _fonts() -> dict[str, object]:
     return {
-        "brand": load_font(16, bold=True),
-        "report_title": load_font(13),
-        "project": load_font(12),
-        "meta": load_font(10),
-        "channel_label": load_font(10, bold=True),
+        "brand": load_font(22, bold=True),
+        "report_title": load_font(17),
+        "project": load_font(16),
+        "meta": load_font(13),
+        "channel_label": load_font(14, bold=True),
         "hero": load_font(44, bold=True),
-        "bar_tick": load_font(10, bold=True),
-        "definition": load_font(10),
-        "section": load_font(13, bold=True),
-        "section_note": load_font(10),
-        "table_head": load_font(10, bold=True),
-        "row": load_font(11),
-        "row_bold": load_font(11, bold=True),
-        "number": load_font(11, bold=True),
-        "footer": load_font(10),
-        "footer_label": load_font(10, bold=True),
-        "warning": load_font(10, bold=True),
+        "bar_tick": load_font(12, bold=True),
+        "definition": load_font(13),
+        "section": load_font(17, bold=True),
+        "section_note": load_font(13),
+        "table_head": load_font(13, bold=True),
+        "row": load_font(15),
+        "row_bold": load_font(15, bold=True),
+        "number": load_font(15, bold=True),
+        "footer": load_font(13),
+        "footer_label": load_font(13, bold=True),
+        "warning": load_font(13, bold=True),
     }
 
 
@@ -94,11 +94,6 @@ def _ascent(font) -> int:
 
 def _descent(font) -> int:
     return font.getmetrics()[1]
-
-
-def _text_height(font) -> int:
-    ascent, descent = font.getmetrics()
-    return ascent + descent
 
 
 def _draw_baseline(draw, x, baseline, text, font, fill) -> None:
@@ -137,7 +132,7 @@ def _layout_header(
         measure, project_name, fonts["project"], project_width, max_lines=2
     ) or [""]
 
-    project_line_height = scale(15)
+    project_line_height = line_step(fonts["project"])
     last_project_baseline = baseline_a + (len(project_lines) - 1) * project_line_height
     meta_baseline = last_project_baseline + scale(22)
     title_bottom = baseline_b + _descent(fonts["report_title"])
@@ -216,11 +211,11 @@ def _layout_summary(
 ) -> tuple[list[dict], dict]:
     """Lay out the equal-weight triptych: label, numeral, scale, definition."""
     hero_ascent, hero_descent = fonts["hero"].getmetrics()
-    label_bottom = top + _text_height(fonts["channel_label"])
+    label_bottom = top + text_height(fonts["channel_label"])
     hero_baseline = label_bottom + scale(4) + hero_ascent
     hero_bottom = hero_baseline + hero_descent
     tick_label_top = hero_bottom + scale(4)
-    tick_label_bottom = tick_label_top + _text_height(fonts["bar_tick"])
+    tick_label_bottom = tick_label_top + text_height(fonts["bar_tick"])
     bar_y = tick_label_bottom + scale(6)  # label gap above the track
     definition_y = bar_y + _BAR_HEIGHT + scale(12)
 
@@ -245,7 +240,7 @@ def _layout_summary(
                 "definition_lines": definition_lines,
             }
         )
-    bottom = definition_y + max_definition_lines * scale(13)
+    bottom = definition_y + max_definition_lines * line_step(fonts["definition"])
     geometry = {
         "hero_baseline": hero_baseline,
         "tick_label_top": tick_label_top,
@@ -272,7 +267,7 @@ def _draw_threshold_bar(draw, x, width, y, value, tick_font) -> None:
                 (x, y, x + fill_width - 1, y + _BAR_HEIGHT - 1),
                 fill=score_color(value),
             )
-    label_top = y - scale(6) - _text_height(tick_font)
+    label_top = y - scale(6) - text_height(tick_font)
     for pct in (0, 100):
         _draw_scale_end(draw, x, width, pct, tick_font, label_top)
     for pct in _TICKS:
@@ -331,7 +326,7 @@ def _draw_summary(
         definition_y = geometry["definition_y"]
         for line in channel["definition_lines"]:
             draw.text((x, definition_y), line, font=fonts["definition"], fill=MUTED)
-            definition_y += scale(13)
+            definition_y += line_step(fonts["definition"])
 
 
 def _draw_warning_line(draw, fonts: dict[str, object], y: int, warning: str) -> int:
@@ -350,7 +345,7 @@ def _draw_warning_line(draw, fonts: dict[str, object], y: int, warning: str) -> 
     text_x = _MARGIN + scale(14)
     for line in lines:
         draw.text((text_x, y), line, font=fonts["warning"], fill=INK)
-        y += scale(13)
+        y += line_step(fonts["warning"])
     return y
 
 
@@ -414,7 +409,7 @@ def format_scorecard(
     )
     below_summary = scale(14) if unmeasured else 0
     if agreement_text:
-        below_summary = scale(14) + scale(13)
+        below_summary = scale(14) + line_step(fonts["section_note"])
     guidance_bottom = summary_bottom + below_summary
 
     section_y = guidance_bottom + scale(14)
@@ -422,7 +417,7 @@ def format_scorecard(
         measure, _SECTION_NOTE, fonts["section_note"], _NOTE_MEASURE, max_lines=2
     )
     note_y = section_y + scale(24)
-    note_bottom = note_y + len(note_lines) * scale(13)
+    note_bottom = note_y + len(note_lines) * line_step(fonts["section_note"])
     tables_y = note_bottom + scale(12)
     tables, dimensions_height = layout_dimension_tables(
         measure,
@@ -434,7 +429,7 @@ def format_scorecard(
 
     footnote_lines = _table_footnote_lines(unassessed_count, bool(tables))
     footnote_y = tables_y + dimensions_height + (scale(4) if footnote_lines else 0)
-    footer_y = footnote_y + len(footnote_lines) * scale(13) + scale(10)
+    footer_y = footnote_y + len(footnote_lines) * line_step(fonts["section_note"]) + scale(10)
     label_column = _footer_label_column(measure, fonts)
     value_x = _MARGIN + label_column + scale(12)
     value_width = _REPORT_WIDTH - _MARGIN - value_x
@@ -454,8 +449,8 @@ def format_scorecard(
     )
     footer_text_y = footer_y + scale(12)
     if warning_lines:
-        footer_text_y += len(warning_lines) * scale(13) + scale(6)
-    legend_bottom = footer_text_y + len(scale_lines) * scale(13)
+        footer_text_y += len(warning_lines) * line_step(fonts["warning"]) + scale(6)
+    legend_bottom = footer_text_y + len(scale_lines) * line_step(fonts["footer"])
     height = legend_bottom + scale(18)
 
     image = image_mod.new("RGB", (_REPORT_WIDTH, height), PAPER)
@@ -481,7 +476,7 @@ def format_scorecard(
     draw.text((_MARGIN, section_y), "Dimensions", font=fonts["section"], fill=INK)
     for index, line in enumerate(note_lines):
         draw.text(
-            (_MARGIN, note_y + index * scale(13)),
+            (_MARGIN, note_y + index * line_step(fonts["section_note"])),
             line,
             font=fonts["section_note"],
             fill=INK,
@@ -500,7 +495,7 @@ def format_scorecard(
         )
     for index, line in enumerate(footnote_lines):
         draw.text(
-            (_MARGIN, footnote_y + index * scale(13)),
+            (_MARGIN, footnote_y + index * line_step(fonts["section_note"])),
             line,
             font=fonts["section_note"],
             fill=MUTED,
@@ -520,7 +515,7 @@ def format_scorecard(
     )
     for line in scale_lines:
         draw.text((value_x, legend_y), line, font=fonts["footer"], fill=INK)
-        legend_y += scale(13)
+        legend_y += line_step(fonts["footer"])
 
     return image
 

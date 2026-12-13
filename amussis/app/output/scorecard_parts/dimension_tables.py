@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from amussis.app.output.scorecard_parts.text_layout import fit_lines, text_bbox
+from amussis.app.output.scorecard_parts.text_layout import fit_lines, text_bbox, text_height
 from amussis.app.output.scorecard_parts.theme import (
     INK,
     MUTED,
@@ -22,8 +22,17 @@ from amussis.base.coercions import coerce_count, coerce_percent
 _TABLE_HEADER_HEIGHT = scale(26)
 _TABLE_HEADER_RULE_GAP = scale(6)
 _TABLE_BOTTOM_PAD = scale(4)
-_ROW_LINE_HEIGHT = scale(13)
+_ROW_LEADING_PAD = scale(4)
 _ROW_VERTICAL_PAD = scale(14)
+
+
+def _row_line_height(font) -> int:
+    """Multi-line advance for row labels, derived from the row font.
+
+    Leading is the font's ascent+descent plus a small pad; a fixed constant
+    overlapped lines as soon as the type scale grew past it.
+    """
+    return text_height(font) + _ROW_LEADING_PAD
 _NAME_INDENT = scale(16)
 _VALUE_WIDTH = scale(52)
 _VALUE_GAP = scale(12)
@@ -95,7 +104,7 @@ def _layout_dimension_rows(
     total_height = 0
     for name, data in rows:
         lines = fit_lines(measure, name, fonts["row"], name_width, max_lines=2)
-        height = max(1, len(lines)) * _ROW_LINE_HEIGHT + _ROW_VERTICAL_PAD
+        height = max(1, len(lines)) * _row_line_height(fonts["row"]) + _ROW_VERTICAL_PAD
         score, strict, verified = _dimension_values(data)
         laid_out.append(
             _DimensionRowLayout(
@@ -205,11 +214,12 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
         if row.lines:
             first_bbox = text_bbox(draw, (0, 0), row.lines[0], fonts["row"])
             first_height = first_bbox[3] - first_bbox[1]
-            visual_height = (len(row.lines) - 1) * _ROW_LINE_HEIGHT + first_height
+            row_line_height = _row_line_height(fonts["row"])
+            visual_height = (len(row.lines) - 1) * row_line_height + first_height
             text_y = row_y + (row.height - visual_height) // 2 - first_bbox[1]
             for line in row.lines:
                 draw.text((table.name_x, text_y), line, font=fonts["row"], fill=INK)
-                text_y += _ROW_LINE_HEIGHT
+                text_y += row_line_height
 
         for text, right, is_na in (
             (row.checks_text, table.checks_right, row.checks_text == "n/a"),

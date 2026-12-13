@@ -42,6 +42,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+
+- Scorecard fonts no longer collapse to a single fixed-size bitmap font on
+  non-Debian Linux hosts: candidate resolution now searches installed font
+  directories by basename (Fedora/RHEL vendor dirs, Homebrew, user fonts),
+  the sans fallback chain includes Liberation Sans and Noto Sans, and the
+  last-resort default honors the requested size. Type scale across the card
+  is larger throughout so tables and footnotes stay readable at typical
+  display widths.
+
+
 - An unknown persisted disposition decision now refuses `plan triage
   --confirm organize` with an actionable exit-3 message naming the issue
   and the remedy, instead of passing through a cast.

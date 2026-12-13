@@ -2,7 +2,24 @@
 
 from __future__ import annotations
 
+from amussis.app.output.scorecard_parts.theme import scale
+
 ELLIPSIS = "…"
+
+
+def text_height(font) -> int:
+    """Font ascent + descent in pixels."""
+    ascent, descent = font.getmetrics()
+    return ascent + descent
+
+
+def line_step(font) -> int:
+    """Multi-line advance for ``font``: its height plus a small leading pad.
+
+    Every wrapped block must advance by this, never by a fixed scale()
+    constant — fixed constants overlap lines when the type scale grows.
+    """
+    return text_height(font) + scale(2)
 
 
 def _width(draw, text: str, font) -> float:

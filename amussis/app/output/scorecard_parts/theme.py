@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 
 from amussis.base.coercions import coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
@@ -47,6 +48,60 @@ def score_color(score: object, *, muted: bool = False) -> tuple[int, int, int]:
     return RUST
 
 
+_FONT_SEARCH_DIRS = (
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    "/opt/homebrew/share/fonts",
+)
+
+_FONT_BASENAME_INDEX: dict[str, str] | None = None
+
+
+def _font_basename_index() -> dict[str, str]:
+    """Index every font file under the usual share dirs by lowercase basename.
+
+    The hardcoded candidate paths assume the Debian ``truetype/`` layout;
+    Fedora/RHEL, Arch and Homebrew install the same families under
+    vendor-specific directories (``liberation-sans-fonts/``,
+    ``google-noto/`` ...). One walk per process builds the lookup that makes
+    candidate resolution distribution-agnostic; missing dirs are skipped.
+    """
+    global _FONT_BASENAME_INDEX
+    if _FONT_BASENAME_INDEX is not None:
+        return _FONT_BASENAME_INDEX
+    index: dict[str, str] = {}
+    for base in _FONT_SEARCH_DIRS:
+        if not os.path.isdir(base):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(base):
+            for filename in filenames:
+                if not filename.lower().endswith((".ttf", ".otf")):
+                    continue
+                index.setdefault(filename.lower(), os.path.join(dirpath, filename))
+    user_fonts = os.path.expanduser("~/.local/share/fonts")
+    if os.path.isdir(user_fonts):
+        for dirpath, _dirnames, filenames in os.walk(user_fonts):
+            for filename in filenames:
+                if not filename.lower().endswith((".ttf", ".otf")):
+                    continue
+                index.setdefault(filename.lower(), os.path.join(dirpath, filename))
+    _FONT_BASENAME_INDEX = index
+    return index
+
+
+def _resolve_font_path(candidate: str) -> str | None:
+    """Resolve a candidate path, falling back to a basename search.
+
+    Returns the candidate itself when it exists, else the first indexed
+    match for its basename (the same family installed under a vendor
+    directory), else ``None``. ``[wdth,wght]`` variable-font suffixes in
+    the filename are matched literally — no globbing is involved.
+    """
+    if os.path.isfile(candidate):
+        return candidate
+    return _font_basename_index().get(os.path.basename(candidate).lower())
+
+
 def _font_candidates(*, serif: bool, bold: bool, mono: bool) -> list[str]:
     if mono:
         if bold:
@@ -88,6 +143,8 @@ def _font_candidates(*, serif: bool, bold: bool, mono: bool) -> list[str]:
             "/System/Library/Fonts/SFCompact.ttf",
             "/System/Library/Fonts/HelveticaNeue.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
             "C:/Windows/Fonts/segoeuib.ttf",
             "C:/Windows/Fonts/arialbd.ttf",
         ]
@@ -96,6 +153,8 @@ def _font_candidates(*, serif: bool, bold: bool, mono: bool) -> list[str]:
         "/System/Library/Fonts/SFCompact.ttf",
         "/System/Library/Fonts/HelveticaNeue.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
         "C:/Windows/Fonts/segoeui.ttf",
         "C:/Windows/Fonts/arial.ttf",
     ]
@@ -252,15 +311,23 @@ def load_font(
 
     pixel_size = int(round(size * SCALE))
     for path in _font_candidates(serif=serif, bold=bold, mono=mono):
+        resolved = _resolve_font_path(path)
+        if resolved is None:
+            continue
         try:
-            font = image_font_mod.truetype(path, pixel_size)
+            font = image_font_mod.truetype(resolved, pixel_size)
         except OSError as exc:
             log_best_effort_failure(
-                logger, f"load scorecard font candidate {path}", exc
+                logger, f"load scorecard font candidate {resolved}", exc
             )
             continue
-        return _select_variable_weight(font, path, bold=bold)
-    return _adapt_default_font(image_font_mod.load_default())
+        return _select_variable_weight(font, resolved, bold=bold)
+    # Last resort: Pillow 10.1+ can scale its built-in default font to the
+    # requested size; older Pillow degrades to the fixed-size bitmap font.
+    try:
+        return image_font_mod.load_default(size=pixel_size)
+    except TypeError:
+        return _adapt_default_font(image_font_mod.load_default())
 
 
 def scale(v: int | float) -> int:
