@@ -39,7 +39,9 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.engine._plan.operations.cluster_ops import add_to_cluster, create_cluster
+from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.queue import move_items, remove_queue_entries
+from amussis.engine._plan.operations.skip import skip_items
 from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
@@ -260,16 +262,32 @@ def _materialize_cluster(plan: PlanModel, entry: dict[str, Any]) -> None:
         except ValueError as exc:
             raise UsageError(str(exc)) from exc
     add_to_cluster(plan, name, list(ids))
+    attestation = entry.get("attestation")
+    if attestation is not None:
+        append_log_entry(
+            plan,
+            "apply_cluster",
+            issue_ids=list(ids),
+            cluster_name=name,
+            note=str(attestation),
+        )
 
 
 def _materialize_defer(
-    plan: PlanModel, entry: dict[str, Any], pending_deferred: list[str]
+    plan: PlanModel,
+    entry: dict[str, Any],
+    pending_deferred: list[str],
+    deferred_notes: dict[str, str],
 ) -> None:
     ids = cast(list[str], entry["ids"])
     remove_queue_entries(plan, list(ids))
+    note = entry.get("note")
+    note_value = None if note is None else str(note)
     for issue_id in ids:
         if issue_id not in pending_deferred:
             pending_deferred.append(issue_id)
+        if note_value is not None:
+            deferred_notes[issue_id] = note_value
     # Every operation re-runs ensure_plan_defaults, which migrates a
     # non-empty deferred list into temporary skips. Pending deferrals
     # therefore live outside the document until the loop ends, so a
@@ -278,7 +296,10 @@ def _materialize_defer(
 
 
 def _materialize_queue(
-    plan: PlanModel, entry: dict[str, Any], pending_deferred: list[str]
+    plan: PlanModel,
+    entry: dict[str, Any],
+    pending_deferred: list[str],
+    deferred_notes: dict[str, str],
 ) -> None:
     ids = cast(list[str], entry["ids"])
     try:
@@ -293,6 +314,8 @@ def _materialize_queue(
     for issue_id in ids:
         if issue_id in queued and issue_id in pending_deferred:
             pending_deferred.remove(issue_id)
+        if issue_id in queued:
+            deferred_notes.pop(issue_id, None)
     plan["deferred"] = []
 
 
@@ -361,6 +384,7 @@ def apply_plan_payload(
         for issue_id in coerce_sequence(plan.get("deferred"))
         if isinstance(issue_id, str)
     ]
+    deferred_notes: dict[str, str] = {}
     ensure_plan_defaults(plan)
     counts: dict[str, int] = {name: 0 for name in APPLY_ACTIONS}
     for entry in actions:
@@ -368,9 +392,9 @@ def apply_plan_payload(
         if kind == "cluster":
             _materialize_cluster(plan, entry)
         elif kind == "defer":
-            _materialize_defer(plan, entry, pending_deferred)
+            _materialize_defer(plan, entry, pending_deferred, deferred_notes)
         else:
-            _materialize_queue(plan, entry, pending_deferred)
+            _materialize_queue(plan, entry, pending_deferred, deferred_notes)
         counts[kind] += 1
 
     queued_final = {
@@ -378,6 +402,21 @@ def apply_plan_payload(
         for issue_id in coerce_sequence(plan.get("queue_order"))
         if isinstance(issue_id, str)
     }
+    # Noted deferrals land as temporary skips directly, carrying the
+    # note the schema advertises; pre-existing ids ride the deferred
+    # list to the save-time migration.
+    for issue_id, issue_note in deferred_notes.items():
+        if issue_id in queued_final or issue_id not in pending_deferred:
+            continue
+        try:
+            skipped = skip_items(plan, [issue_id], kind="temporary", note=issue_note)
+        except ValueError as exc:
+            raise PlanGateBlockedError(str(exc)) from exc
+        if skipped != 1:
+            raise PlanGateBlockedError(
+                f"protected review item refuses a defer: {issue_id}"
+            )
+        pending_deferred.remove(issue_id)
     plan["deferred"] = [
         issue_id for issue_id in pending_deferred if issue_id not in queued_final
     ]

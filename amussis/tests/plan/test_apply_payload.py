@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.engine import plan_ops as plan_ops_module
 from amussis.engine._plan.sync import pipeline as pipeline_module
@@ -40,11 +41,11 @@ def _cluster_payload(ids: list[str], cluster: str = "group-1") -> dict:
     }
 
 
-def _defer_payload(ids: list[str]) -> dict:
-    return {
-        "schema_version": 1,
-        "actions": [{"action": "defer", "ids": ids}],
-    }
+def _defer_payload(ids: list[str], note: str | None = None) -> dict:
+    action: dict[str, Any] = {"action": "defer", "ids": ids}
+    if note is not None:
+        action["note"] = note
+    return {"schema_version": 1, "actions": [action]}
 
 
 def _queue_payload(ids: list[str]) -> dict:
@@ -213,6 +214,50 @@ class TestPayloadSchemaDocument:
 
 
 class TestApplyPlanPayloadMaterialization:
+    def test_defer_note_lands_in_the_persisted_skip_entry(self):
+        """The schema advertises `defer.note`; materialization carries it.
+
+        The payload-noted deferral lands as a temporary skip carrying the
+        note, instead of riding the deferred list whose save-time
+        migration hard-drops it.
+        """
+        plan = _plan_with_queue("a")
+
+        apply_plan_payload(plan, _defer_payload(["a"], note="parked for 0.2"), repo_root=REPO_ROOT)
+
+        entry = coerce_mapping(plan.get("skipped"))["a"]
+        assert entry["kind"] == "temporary"
+        assert entry["note"] == "parked for 0.2"
+        assert coerce_sequence(plan.get("deferred")) == []
+
+    def test_cluster_attestation_lands_in_the_execution_log(self):
+        """The schema advertises `cluster.attestation`; materialization
+        records it instead of dropping the field on the floor."""
+        plan = _plan_with_queue("a")
+
+        apply_plan_payload(
+            plan,
+            {
+                "schema_version": 1,
+                "actions": [
+                    {
+                        "action": "cluster",
+                        "ids": ["a"],
+                        "cluster": "cleanup",
+                        "attestation": "one open finding blocking the cut",
+                    }
+                ],
+            },
+            repo_root=REPO_ROOT,
+        )
+
+        log = coerce_sequence(plan.get("execution_log"))
+        entries = [e for e in log if isinstance(e, dict) and e.get("action") == "apply_cluster"]
+        assert len(entries) == 1
+        assert entries[0]["cluster_name"] == "cleanup"
+        assert entries[0]["note"] == "one open finding blocking the cut"
+        assert entries[0]["issue_ids"] == ["a"]
+
     def test_cluster_action_creates_cluster_with_members(self):
         plan = _plan_with_queue("a", "b", "c")
 
