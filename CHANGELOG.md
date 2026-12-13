@@ -10,6 +10,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis skill install` copies the bundled skill document into the
+  detected harness skills directory (`.agents/skills`, `.claude/skills`,
+  `.omp/skills`, or `.codex/skills`, in that order; `--path DIR` overrides),
+  refusing to overwrite a foreign file or a newer stamped version without
+  `--force`. `amussis skill path` prints the bundled document's package
+  path and version so a harness can load it directly. Both accept `--json`.
 - `amussis export --format sarif` writes open findings as a SARIF 2.1.0
   document for code-scanning integrations. Each result carries the detector
   as its rule id, the issue tier mapped to a SARIF level, and the recorded

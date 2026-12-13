@@ -41,4 +41,19 @@ REVIEW_PATH_HELP = (
     "root>/<language source dir> — the project root itself for most languages)"
 )
 
-__all__ = ["REVIEW_PATH_HELP", "SOURCE_DIR_FAMILIES", "TARGET_PATH_HELP"]
+# ``skill install --path`` names an install directory, not a scan target: it
+# is exempt from ``cli._resolve_default_path`` like ``plugins``, so neither
+# scan-target constant above can truthfully prefix its help. It gets its own
+# shared constant for the same one-source-of-truth reason.
+SKILL_PATH_HELP = (
+    "Harness skills directory to install the skill document into "
+    "(default: the first existing harness skills directory, else "
+    ".agents/skills; wins over detection)"
+)
+
+__all__ = [
+    "REVIEW_PATH_HELP",
+    "SKILL_PATH_HELP",
+    "SOURCE_DIR_FAMILIES",
+    "TARGET_PATH_HELP",
+]

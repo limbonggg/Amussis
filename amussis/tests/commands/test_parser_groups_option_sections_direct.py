@@ -326,7 +326,7 @@ def _walk_path_actions(parser: argparse.ArgumentParser) -> dict[str, str | None]
     return found
 
 
-def test_every_path_option_shares_one_of_two_constants() -> None:
+def test_every_path_option_shares_a_shared_constant() -> None:
     """No parser may restate the ``--path`` default; it may only append.
 
     Seven copies of one wrong sentence is how the defect survived: a shared
@@ -337,6 +337,7 @@ def test_every_path_option_shares_one_of_two_constants() -> None:
     from amussis.app.cli_support.parser import create_parser
     from amussis.app.cli_support.target_path_help import (
         REVIEW_PATH_HELP,
+        SKILL_PATH_HELP,
         TARGET_PATH_HELP,
     )
     from amussis.languages import available_langs
@@ -345,14 +346,22 @@ def test_every_path_option_shares_one_of_two_constants() -> None:
     helps = _walk_path_actions(parser)
 
     assert helps, "the parser tree exposes no --path; the walker is broken, not the help"
-    allowed = (TARGET_PATH_HELP, REVIEW_PATH_HELP)
-    bespoke = {cmd: text for cmd, text in helps.items() if not text.startswith(allowed)}
+    # ``skill install --path`` names an install directory, not a scan target
+    # (exempt from ``cli._resolve_default_path`` like ``plugins``), so it
+    # carries SKILL_PATH_HELP instead of a scan-target constant. The pin
+    # stays exact: every --path in the tree must begin with one of the three
+    # shared constants, and each family must actually be used.
+    allowed = (TARGET_PATH_HELP, REVIEW_PATH_HELP, SKILL_PATH_HELP)
+    bespoke = {
+        cmd: text for cmd, text in helps.items() if not text.startswith(allowed)
+    }
     assert not bespoke, (
         "these --path options do not begin with a shared constant, so they restate "
         f"the default and will drift: {bespoke}"
     )
     assert any(text == TARGET_PATH_HELP for text in helps.values())
     assert any(text == REVIEW_PATH_HELP for text in helps.values())
+    assert any(text == SKILL_PATH_HELP for text in helps.values())
 
 
 def test_path_help_families_match_registry() -> None:

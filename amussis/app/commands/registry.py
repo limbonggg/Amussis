@@ -27,6 +27,7 @@ def _build_handlers() -> dict[str, CommandHandler]:
     from amussis.app.commands.review import cmd_review
     from amussis.app.commands.scan import cmd_scan
     from amussis.app.commands.show import cmd_show
+    from amussis.app.commands.skill import cmd_skill
     from amussis.app.commands.status import cmd_status
     from amussis.app.commands.viz import cmd_tree, cmd_viz
     from amussis.app.commands.zone import cmd_zone
@@ -52,6 +53,7 @@ def _build_handlers() -> dict[str, CommandHandler]:
         "dev": cmd_dev,
         "langs": cmd_langs,
         "export": cmd_export,
+        "skill": cmd_skill,
     }
 
 

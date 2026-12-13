@@ -150,7 +150,7 @@ Invariants you must not break:
 | Path | Purpose |
 | --- | --- |
 | `amussis/cli.py` | thin orchestrator: parser, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel; the `.amussis` symlink-traversal gates it calls live in `app/commands/helpers/state_tree_containment.py` |
-| `amussis/app/commands/` | one package per command (20 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; owns command routing, argparse-facing orchestration, confirmations, display and deterministic prompt builders — domain logic and state live below. Shared plumbing in `app/commands/helpers/` |
+| `amussis/app/commands/` | one package per command (21 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; owns command routing, argparse-facing orchestration, confirmations, display and deterministic prompt builders — domain logic and state live below. Shared plumbing in `app/commands/helpers/` |
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
 | `amussis/base/` | L0 foundation: `config/`, `discovery/`, `output/`, `registry/`; scoring constants, optional-dependency probes, attestation/coercion helpers and other foundation modules |
 | `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |

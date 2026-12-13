@@ -23,6 +23,7 @@ from amussis.app.cli_support.parser_groups import (
     _add_review_parser,
     _add_scan_parser,
     _add_show_parser,
+    _add_skill_parser,
     _add_status_parser,
     _add_suppress_parser,
     _add_tree_parser,
@@ -55,6 +56,7 @@ improve:
 
 integrate:
   export     Export open findings as SARIF for code-scanning tools
+  skill      Install or locate the bundled skill document
 
 configure:
   zone       Show/set zone classifications
@@ -169,6 +171,7 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
     _add_langs_parser(sub)
     _add_dev_parser(sub)
     _add_export_parser(sub)
+    _add_skill_parser(sub)
     return parser
 
 

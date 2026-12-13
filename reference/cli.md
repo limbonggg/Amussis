@@ -28,9 +28,10 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `langs` | List language plugins with depth and tools |
 | `dev` | Developer utilities for working on Amussis itself |
 | `export` | Export open findings as SARIF 2.1.0 for code-scanning tools |
+| `skill` | Install the bundled skill document into a harness skills directory (`install`), or print its package path (`path`) |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
-`plugins`, `zone`, and `dev` have subcommands; `review` exposes
+`plugins`, `zone`, `dev`, and `skill` have subcommands; `review` exposes
 its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`, `--coverage`).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
@@ -126,6 +127,8 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
 | `show --output FILE` | JSON issue detail written to a file |
 | `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |
+| `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |
+| `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
 | `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
 
 For `show`, `next`, and `backlog`, `--status` accepts `all`, `open`, `fixed`,

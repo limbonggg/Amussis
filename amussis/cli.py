@@ -187,10 +187,11 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     plugin directory ``.amussis/plugins`` (applied by the command layer's
     ``_default_plugins_dir``), not a scan target, and filling a scan default
     here would point a bare ``plugins trust`` at the project root instead.
+    ``skill install --path`` is likewise an install dir, not a scan target.
     ``main()`` refuses an empty target before this runs, so the exemption
     does not reopen the empty-``--path`` hole.
     """
-    if getattr(args, "command", None) == "plugins":
+    if getattr(args, "command", None) in {"plugins", "skill"}:
         return
     refuse_empty_target_args(args)
     if getattr(args, "path", None) is not None:
@@ -302,9 +303,9 @@ def _wants_review_coverage_document(args: argparse.Namespace) -> bool:
     """
     if not getattr(args, "coverage", False):
         return False
-    return bool(getattr(args, "json", False)) or (
-        getattr(args, "format", "terminal") == "json"
-    )
+    return bool(getattr(args, "json", False)) or getattr(
+        args, "format", "terminal"
+    ) == "json"
 
 
 def _wants_error_document(
@@ -351,7 +352,7 @@ def _wants_error_document(
     if document_emitted:
         return False
     command = getattr(args, "command", None)
-    if command == "detect":
+    if command in {"detect", "skill"}:
         return bool(getattr(args, "json", False))
     if command == "backlog":
         return getattr(args, "format", "terminal") == "json"
@@ -408,6 +409,7 @@ _ATTEMPT_SUBCOMMAND_DESTS = (
     "config_action",
     "plugins_action",
     "dev_action",
+    "skill_action",
 )
 
 _TRIAGE_STAGE_DESTS = ("stage", "confirm", "stage_prompt", "stage_prompt_preview")
@@ -641,9 +643,7 @@ def main() -> None:
                         root=pre_anchor_root,
                         link=Path(explicit_state),
                         target=None,
-                        reason=(
-                            "the --state path is a symlink loop or cannot be resolved"
-                        ),
+                        reason="the --state path is a symlink loop or cannot be resolved",
                     )
                 else:
                     selected_state_file = Path(explicit_state).absolute()
@@ -656,10 +656,7 @@ def main() -> None:
                             root=pre_anchor_root,
                             link=selected_state_file,
                             target=explicit_state_file,
-                            reason=(
-                                "the --state path leads outside the project "
-                                "through .amussis"
-                            ),
+                            reason="the --state path leads outside the project through .amussis",
                         )
                     runtime.plan_file = plan_path_for_state(selected_state_file)
             refuse_nested_state_entries(pre_anchor_root)

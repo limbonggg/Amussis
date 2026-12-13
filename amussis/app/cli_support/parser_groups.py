@@ -20,9 +20,9 @@ from amussis.app.cli_support.arg_types import (
     non_negative_int,
     positive_int,
 )
-from amussis.app.cli_support.output_options import add_output_options
+from amussis.app.cli_support.output_options import add_json_flag, add_output_options
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
-from amussis.app.cli_support.target_path_help import TARGET_PATH_HELP
+from amussis.app.cli_support.target_path_help import SKILL_PATH_HELP, TARGET_PATH_HELP
 from amussis.base.enums import issue_status_tokens
 from amussis.app.commands.helpers.attestation import (
     JUDGMENT_ATTESTATION_ALTERNATIVES,
@@ -49,6 +49,7 @@ __all__ = [
     "_add_review_parser",
     "_add_scan_parser",
     "_add_show_parser",
+    "_add_skill_parser",
     "_add_status_parser",
     "_add_tree_parser",
     "_add_viz_parser",
@@ -447,3 +448,47 @@ def _add_exclude_parser(sub) -> None:
             + f'--attest "{ATTEST_EXAMPLE}"'
         ),
     )
+
+
+def _add_skill_parser(sub) -> None:
+    p_skill = sub.add_parser(
+        "skill",
+        help="Install the bundled skill document, or print its location",
+        epilog="""\
+examples:
+  amussis skill install                  # copy into the detected harness skills dir
+  amussis skill install --path DIR       # copy into DIR/amussis/SKILL.md
+  amussis skill path                     # print the bundled skill's package path""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    skill_sub = p_skill.add_subparsers(dest="skill_action")
+    p_install = skill_sub.add_parser(
+        "install",
+        help=(
+            "Copy the bundled SKILL.md into <dir>/amussis/SKILL.md. "
+            "Without --path, the first existing harness skills directory "
+            "(.agents/skills, .claude/skills, .omp/skills, .codex/skills) "
+            "wins; otherwise .agents/skills is created."
+        ),
+    )
+    p_install.add_argument(
+        "--path",
+        type=str,
+        default=None,
+        metavar="DIR",
+        help=SKILL_PATH_HELP,
+    )
+    p_install.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Replace an existing SKILL.md even when it is not an amussis "
+            "skill, is unstamped, or carries a newer version stamp"
+        ),
+    )
+    add_json_flag(p_install)
+    p_path = skill_sub.add_parser(
+        "path",
+        help="Print the bundled skill document's package path and version",
+    )
+    add_json_flag(p_path)
