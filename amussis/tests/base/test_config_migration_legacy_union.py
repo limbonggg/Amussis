@@ -25,8 +25,14 @@ def _run_migration(config_path: Path) -> dict:
         saved.update(config)
         saved["_path"] = path
 
+    from amussis.app.commands.helpers.command_runtime import (
+        strip_embedded_state_config,
+    )
+
     result = migration_mod._migrate_from_state_files(
-        config_path, save_config_fn=_save
+        config_path,
+        save_config_fn=_save,
+        strip_config_fn=strip_embedded_state_config,
     )
     assert saved.get("_path") == config_path
     return result

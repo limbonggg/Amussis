@@ -7,11 +7,15 @@ import hashlib
 import json
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .migration import (
     _migrate_from_state_files as _migrate_from_state_files_impl,
+)
+from .migration import (
+    _strip_embedded_config_from_state_files as _strip_embedded_impl,
 )
 from .operator import (
     MIGRATION_REFUSED_REMEDIES,
@@ -65,10 +69,12 @@ def _load_config_json(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _load_config_payload(path: Path) -> dict[str, Any]:
+def _load_config_payload(
+    path: Path, *, strip_config_fn: Callable[[Path], None] | None = None
+) -> dict[str, Any]:
     if path.exists():
         try:
-            return _load_config_json(path)
+            payload = _load_config_json(path)
         except JSON_PARSE_EXCEPTIONS as ex:
             warned = _corrupt_config_cache_key(path)
             emit = warned not in _CORRUPT_CONFIG_WARNED
@@ -127,7 +133,11 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
                     quarantine_ex,
                 )
             return {}
-    return _migrate_from_state_files(path)
+        else:
+            if strip_config_fn is not None:
+                _strip_embedded_impl(path, strip_config_fn)
+            return payload
+    return _migrate_from_state_files(path, strip_config_fn=strip_config_fn)
 
 
 def _migrate_legacy_noise_keys(config: dict[str, Any]) -> None:
@@ -293,7 +303,11 @@ def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]
     return present
 
 
-def load_config(path: Path | None = None) -> dict[str, Any]:
+def load_config(
+    path: Path | None = None,
+    *,
+    strip_config_fn: Callable[[Path], None] | None = None,
+) -> dict[str, Any]:
     """Load config from disk, auto-migrating from state files if needed.
 
     A load never writes an existing project file: missing keys are filled
@@ -303,14 +317,20 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     only when no backup rescues the load.
     The rename reaches disk with the next explicit write, which saves this
     same renamed view. If no config.json exists, attempts migration from
-    state-*.json files, which does create it.
+    state-*.json files, which does create it. *strip_config_fn*, when
+    supplied, removes the migrated embedded ``config`` blocks from the
+    state files through the caller's locked state door; the app layer
+    supplies it at command setup.  A strip-enabled load also removes
+    blocks a previous plain load left behind when it created
+    ``config.json``; without a strip function the blocks stay put
+    (never an unlocked rewrite from this layer).
 
     Operator-scoped keys are never sourced from *path*: they come from the
     operator config (see :mod:`amussis.base.config.operator`), which the scan
     target cannot write.
     """
     p = path or _default_config_file()
-    config = _load_config_payload(p)
+    config = _load_config_payload(p, strip_config_fn=strip_config_fn)
     _ignored = _ignore_operator_scope_keys(config, p)
 
     drop_removed_agent_steering_keys(config, source=str(p.resolve()))
@@ -348,9 +368,15 @@ def config_for_query(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _migrate_from_state_files(config_path: Path) -> dict:
+def _migrate_from_state_files(
+    config_path: Path,
+    *,
+    strip_config_fn: Callable[[Path], None] | None = None,
+) -> dict:
     """Compatibility wrapper for state-file config migration."""
-    return _migrate_from_state_files_impl(config_path, save_config_fn=save_config)
+    return _migrate_from_state_files_impl(
+        config_path, save_config_fn=save_config, strip_config_fn=strip_config_fn
+    )
 
 
 __all__ = [
