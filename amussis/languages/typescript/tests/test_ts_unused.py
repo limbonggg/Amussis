@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
+from amussis.base.exception_sets import CommandError
 from amussis.base.exec_resolution import shim_command_line
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
@@ -438,3 +439,215 @@ class TestDenoFallback:
             },
         }
         assert not (tmp_path / "libs/contracts/tsconfig.amussis.json").exists()
+
+
+class TestCompilerInvocationFailure:
+    """`npx --no-install tsc` failing to run the compiler is not a clean zero."""
+
+    def _npx_failure_run(self):
+        class _Result:
+            returncode = 1
+            stdout = ""
+            stderr = (
+                "npm error could not determine executable to run\n"
+                "npm error command failed\n"
+            )
+
+        def _fake_run(*args, **kwargs):
+            if "--showConfig" in args[0]:
+                return subprocess.CompletedProcess(args[0], 0, "{}", "")
+            return _Result()
+
+        return _fake_run
+
+    def test_npx_no_install_failure_is_not_a_clean_zero_result(
+        self, tmp_path, monkeypatch
+    ):
+        """npm error lines match no TS diagnostic; they must not filter to zero.
+
+        Fail-pre: the npm lines matched neither the TS6133/TS6192 regexes nor
+        the ``error TS`` config prefix, ``detect_unused`` returned ``([], N)``
+        and no reduced-coverage record was made — the scan reported zero
+        unused findings for a tree the compiler never read, contradicting
+        reference/trust.md ("a missing tool is reported unavailable").
+        """
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._npx_failure_run())
+
+        with pytest.raises(CommandError) as excinfo:
+            detect_unused(tmp_path / "src")
+        assert "npm error" in excinfo.value.message
+
+    def test_phase_unused_raises_like_the_missing_compiler_path(
+        self, tmp_path, monkeypatch
+    ):
+        """Same channel as a missing compiler: raise, so phase isolation records it.
+
+        The missing-tool path (no local tsc, no npx, no tsc) raises
+        ``CommandError`` from ``detect_unused``; the scan's isolation boundary
+        turns that raise into the reduced-coverage record. An
+        ``npx --no-install`` invocation failure must land in that same
+        channel, not in a silent ``([], total)`` return.
+        """
+        from amussis.languages.framework import make_lang_run
+        from amussis.languages.typescript import TypeScriptConfig
+        from amussis.languages.typescript.phases_basic import phase_unused
+
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+        lang = make_lang_run(TypeScriptConfig())
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._npx_failure_run())
+        with pytest.raises(CommandError):
+            phase_unused(tmp_path / "src", lang)
+
+        monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: None)
+        with pytest.raises(CommandError):
+            phase_unused(tmp_path / "src", lang)
+
+    def test_npx_failure_without_a_returncode_is_not_a_clean_zero(
+        self, tmp_path, monkeypatch
+    ):
+        """The npm wrapper's own error lines are the failure signal, rc or not.
+
+        A result object with no usable ``returncode`` attribute at all must
+        still not filter to zero findings: ``npx`` reporting it could not
+        determine the executable is recognisable from the output itself.
+        """
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+
+        class _Result:
+            stdout = ""
+            stderr = "npm error could not determine executable to run\n"
+
+        def _fake_run(*args, **kwargs):
+            if "--showConfig" in args[0]:
+                return subprocess.CompletedProcess(args[0], 0, "{}", "")
+            return _Result()
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+
+        with pytest.raises(CommandError):
+            detect_unused(tmp_path / "src")
+
+    def test_clean_empty_tsc_run_remains_a_clean_zero(self, tmp_path, monkeypatch):
+        """Exit 0 with no output is a measured clean tree, not a failure."""
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "export const x = 1;\n")
+
+        class _Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        def _fake_run(*args, **kwargs):
+            if "--showConfig" in args[0]:
+                return subprocess.CompletedProcess(args[0], 0, "{}", "")
+            return _Result()
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+
+        entries, total = detect_unused(tmp_path / "src")
+        assert entries == []
+        assert total == 1
+
+    def test_scan_isolation_records_reduced_unused_coverage_on_npx_failure(
+        self, tmp_path, monkeypatch
+    ):
+        """End to end: the raise becomes the reduced-coverage record, no potential.
+
+        This is the scan-level outcome the missing-compiler path already
+        produces through ``_run_phases`` isolation; the npx invocation
+        failure must land in the same record rather than publish a clean
+        ``unused`` potential against the discovered file count.
+        """
+        from amussis.engine.scan import PHASE_FAILURE_REASON, _run_phases
+        from amussis.languages._framework.base.types import DetectorPhase
+        from amussis.languages.framework import make_lang_run
+        from amussis.languages.typescript import TypeScriptConfig
+        from amussis.languages.typescript.phases_basic import phase_unused
+
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._npx_failure_run())
+        lang = make_lang_run(TypeScriptConfig())
+        phase = DetectorPhase(
+            "Unused (tsc)", phase_unused, detector_ids=("unused",)
+        )
+
+        issues, potentials = _run_phases(tmp_path / "src", lang, [phase])
+
+        assert issues == []
+        assert potentials == {}
+        recorded = lang.detector_coverage.get("unused")
+        assert isinstance(recorded, dict), lang.detector_coverage
+        assert recorded["status"] == "reduced"
+        assert recorded["reason"] == PHASE_FAILURE_REASON
+        assert any(
+            w.get("detector") == "unused" and w.get("status") == "reduced"
+            for w in lang.coverage_warnings
+        ), lang.coverage_warnings
+
+
+    def test_nonzero_exit_with_source_diagnostics_still_extracts(
+        self, tmp_path, monkeypatch
+    ):
+        """A compiler that ran and reported diagnostics is not an invocation failure.
+
+        tsc exits 1 whenever it reports errors; located TS diagnostics prove
+        the compiler read the tree, so a run whose only diagnostics are
+        non-unused source errors still yields its (empty) unused result.
+        """
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x: number = 'nope';\n")
+
+        class _Result:
+            returncode = 1
+            stdout = (
+                "src/app.ts(1,7): error TS2322: Type 'string' is not "
+                "assignable to type 'number'.\n"
+            )
+            stderr = ""
+
+        def _fake_run(*args, **kwargs):
+            if "--showConfig" in args[0]:
+                return subprocess.CompletedProcess(args[0], 0, "{}", "")
+            return _Result()
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+
+        entries, total = detect_unused(tmp_path / "src")
+        assert entries == []
+        assert total == 1
