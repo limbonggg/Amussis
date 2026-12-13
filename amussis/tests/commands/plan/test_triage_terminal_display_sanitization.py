@@ -40,7 +40,7 @@ def _plain_terminal(monkeypatch) -> None:
         rendering_mod,
     ):
         monkeypatch.setattr(module, "colorize", lambda text, _color: text)
-    monkeypatch.setattr(dashboard_mod, "print_user_message", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(dashboard_mod, "print_agent_guidance", lambda *_args, **_kwargs: None)
 
 
 def _cluster(description: str = "Fix parser", steps: list[str] | None = None) -> dict:

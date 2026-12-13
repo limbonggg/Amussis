@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.engine.plan_triage import (
     compute_triage_progress,
     steps_with_bad_paths,
@@ -130,7 +130,7 @@ class EnrichStageDeps:
         _count_mutating_cluster_updates_since
     )
     colorize: ColorizeFn = colorize
-    print_user_message: Callable[[str], None] = print_user_message
+    print_agent_guidance: Callable[[str], None] = print_agent_guidance
     print_cascade_clear_feedback: Callable[[list[str], dict], None] = print_cascade_clear_feedback
     default_triage_services: Callable[[], TriageServices] = default_triage_services
     get_project_root: Callable[[], Path] | None = None
@@ -382,7 +382,7 @@ def run_stage_enrich(
         print(resolved_deps.colorize("  Now confirm the enrichment.", "yellow"))
         print(resolved_deps.colorize("    amussis plan triage --confirm enrich", "dim"))
 
-    resolved_deps.print_user_message(
+    resolved_deps.print_agent_guidance(
         "Enrich recorded. Before confirming — check the subagent's"
         " work. Could a developer who has never seen this code"
         " execute every step without asking a question? Every step"

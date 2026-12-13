@@ -6,7 +6,7 @@ import argparse
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.base.output.terminal import colorize, safe_block, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.engine.plan_triage import TriageInput, build_triage_snapshot
 
 from amussis.engine.plan_state import cluster_issue_ids
@@ -145,7 +145,7 @@ def print_reflect_result(
 
     print()
     _print_briefing_box("Strategic briefing (share with user before organizing)", report)
-    print_user_message(
+    print_agent_guidance(
         "Reflect recorded. Before confirming — check the"
         " subagent's report. Is it a strategy or just observe"
         " restated? It should include a concrete cluster"
@@ -182,7 +182,7 @@ def print_organize_result(
 
     print()
     _print_briefing_box("Prioritized organization (share with user)", report)
-    print_user_message(
+    print_agent_guidance(
         "Organize recorded. Before confirming — does the"
         " organize output match the reflect blueprint? Clusters"
         " by file area (same PR), not by theme? Shared changes"

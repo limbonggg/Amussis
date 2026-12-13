@@ -7,7 +7,7 @@ import re
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import colorize, safe_block, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from ..diagnostics import Diagnostic
 from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
@@ -342,7 +342,7 @@ def confirm_observe(
     if auto_skipped:
         print(colorize(f"  Auto-skipped {auto_skipped} false-positive/exaggerated issue(s).", "green"))
 
-    print_user_message(
+    print_agent_guidance(
         "Hey — observe is confirmed. Run `amussis plan triage"
         " --stage reflect --report \"...\"` next. No need to reply,"
         " just keep going."
@@ -420,7 +420,7 @@ def confirm_reflect(
         ),
         services=resolved_services,
     )
-    print_user_message(
+    print_agent_guidance(
         "Hey — reflect is confirmed. Now create clusters, enrich"
         " them with action steps, then run `amussis plan triage"
         " --stage organize --report \"...\"`. No need to reply,"

@@ -2127,7 +2127,7 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(fresh_state, plan),
     )
-    monkeypatch.setattr(override_skip_mod, "print_user_message", lambda _msg: None)
+    monkeypatch.setattr(override_skip_mod, "print_agent_guidance", lambda _msg: None)
 
     override_skip_mod.cmd_plan_skip(
         argparse.Namespace(

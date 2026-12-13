@@ -28,7 +28,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_io import work_items_of
 from amussis.state_io import StateModel
 from amussis.engine.plan_ops import invalidate_postflight_scan, reconcile_plan
@@ -386,7 +386,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
                 "dim",
             )
         )
-    print_user_message(
+    print_agent_guidance(
         "Hey — if skipping was the right call, just continue with"
         " what you were doing. If you think a broader re-triage is"
         " needed, use `amussis plan triage`. Run `amussis"

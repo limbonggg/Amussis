@@ -17,7 +17,7 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
@@ -369,7 +369,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
     print()
 
     if items and plan_data and show_execution_prompt:
-        print_user_message(
+        print_agent_guidance(
             "Start working on the task above. When done:"
             " `amussis plan resolve`. Full queue:"
             " `amussis plan show`."

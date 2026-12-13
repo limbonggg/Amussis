@@ -28,7 +28,7 @@ def test_no_match_message_uses_open_vs_resolved_label() -> None:
 
 def test_print_fixed_next_user_message_handles_cluster_states(monkeypatch) -> None:
     messages: list[str] = []
-    monkeypatch.setattr(messages_mod, "print_user_message", lambda msg: messages.append(msg))
+    monkeypatch.setattr(messages_mod, "print_agent_guidance", lambda msg: messages.append(msg))
 
     args = _args(status="fixed")
     messages_mod.print_fixed_next_user_message(
@@ -73,7 +73,7 @@ def test_print_fixed_next_user_message_handles_cluster_states(monkeypatch) -> No
 
 def test_print_fixed_next_user_message_noop_when_not_fixed_or_not_next(monkeypatch) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(messages_mod, "print_user_message", lambda msg: calls.append(msg))
+    monkeypatch.setattr(messages_mod, "print_agent_guidance", lambda msg: calls.append(msg))
 
     messages_mod.print_fixed_next_user_message(
         args=_args(status="open"),

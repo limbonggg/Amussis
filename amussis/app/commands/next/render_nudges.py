@@ -19,7 +19,7 @@ from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_ops import is_assessment_request
 from amussis.engine.work_queue import ATTEST_EXAMPLE, is_auto_fix_item
@@ -77,7 +77,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
             )
         print(colorize("\n  Review with:", "dim"))
         print(f"    {primary}")
-        print_user_message(
+        print_agent_guidance(
             "Hey — this is a subjective review item. Run"
             " `amussis review --prepare` to generate the"
             " review packet (one batch per dimension)."

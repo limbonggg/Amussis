@@ -209,7 +209,7 @@ def test_run_stage_enrich_handles_no_queue_and_records_stage(tmp_path, capsys) -
             resolve_reusable_report=lambda report, _existing: (report, False),
             record_enrich_stage=_record_enrich,
             get_project_root=lambda: tmp_path,
-            print_user_message=lambda _msg: None,
+            print_agent_guidance=lambda _msg: None,
         ),
     )
     out = capsys.readouterr().out
@@ -253,7 +253,7 @@ def test_run_stage_enrich_ignores_legacy_clusters_for_empty_frozen_scope(
             resolve_reusable_report=lambda report, _existing: (report, False),
             record_enrich_stage=_record_enrich,
             get_project_root=lambda: tmp_path,
-            print_user_message=lambda _msg: None,
+            print_agent_guidance=lambda _msg: None,
         ),
     )
 

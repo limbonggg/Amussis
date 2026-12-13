@@ -6,7 +6,7 @@ import argparse
 from typing import Protocol
 
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 
 from ..services import TriageServices, default_triage_services
 from amussis.engine.plan_triage import active_triage_issue_scope, scoped_manual_clusters_with_issues
@@ -231,7 +231,7 @@ def confirm_enrich(
         ),
         services=resolved_services,
     )
-    print_user_message(
+    print_agent_guidance(
         "Hey — enrich is confirmed. Run `amussis plan triage"
         " --stage sense-check --report \"...\"` to verify step"
         " accuracy and cross-cluster dependencies."
@@ -282,7 +282,7 @@ def confirm_sense_check(
         ),
         services=resolved_services,
     )
-    print_user_message(
+    print_agent_guidance(
         "Hey — sense-check is confirmed. Run `amussis plan triage"
         " --complete --strategy \"...\"` to finish triage."
     )

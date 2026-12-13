@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from amussis.base.output.terminal import colorize
-from amussis.base.output.user_message import print_user_message
+from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.engine import plan_triage
 from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
@@ -259,7 +259,7 @@ def _observe_stage_locked(
 
     print(colorize("  Now confirm your analysis.", "yellow"))
     print(colorize("    amussis plan triage --confirm observe", "dim"))
-    print_user_message(
+    print_agent_guidance(
         "Observe recorded. Before confirming — did the subagent"
         " verify every issue with code reads? Check: are there"
         " specific file/line citations in the report, or just"
