@@ -833,3 +833,50 @@ reason = "os.mkfifo is POSIX-only: the test pins that hashing never opens non-re
 nodeid = "amussis.tests.review.import_scoring.test_import_boundary_hardening.test_roast_hash_file_fifo_substituted_after_stat_does_not_hang"
 platform = "win32"
 reason = "requires POSIX fifo + setitimer: the test pins the stat-then-open substitution attack, a POSIX-specific filesystem primitive."
+
+# --- jscpd real-run + pinned-npx fallback (capability-gated detector tests) ---
+#
+# The npx fallback for jscpd is operator-gated (allow_jscpd_npx, denied by
+# default), so on a host without a jscpd binary the real-run contract tests
+# skip with the adapter reduced-coverage record instead of downloading a
+# Node package during the suite. The fallback-pinning test needs the same
+# resolution to succeed, so it skips under the same absence.
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_gitignore_tool_threading.test_jscpd_real_run_excludes_ignored_keeps_tracked_matching"
+tool = "jscpd"
+reason = "jscpd is not resolvable outside the scan root and the pinned npx fallback is operator-gated (denied by default), so the real-run contract test skips with the adapter reduced-coverage record."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_gitignore_tool_threading.test_jscpd_real_run_keeps_tracked_same_suffix_collisions"
+tool = "jscpd"
+reason = "jscpd is not resolvable outside the scan root and the pinned npx fallback is operator-gated (denied by default), so the real-run contract test skips with the adapter reduced-coverage record."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_scan_trust_hardening.test_jscpd_npx_fallback_is_pinned"
+tool = "jscpd"
+reason = "the pinned-npx fallback test needs a resolvable jscpd (binary or operator-enabled fallback); with neither on PATH it skips rather than exercise the fallback."
+
+# --- identity mint shapes need real tree-sitter grammars ---
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_identity_mint_sites.TestTreesitterMintShapes.test_unused_import_symbol_shape_and_line_shift"
+missing = "tree-sitter-language-pack"
+reason = "the mint-shape tests assert what real tree-sitter grammars produce; without the treesitter/full extra the shapes cannot be minted, so the tests skip until grammars are installed."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_identity_mint_sites.TestTreesitterMintShapes.test_empty_catch_bare_kind_and_line_in_detail"
+missing = "tree-sitter-language-pack"
+reason = "the mint-shape tests assert what real tree-sitter grammars produce; without the treesitter/full extra the shapes cannot be minted, so the tests skip until grammars are installed."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_identity_mint_sites.TestTreesitterMintShapes.test_cohesion_bare_kind_no_duplicated_path"
+missing = "tree-sitter-language-pack"
+reason = "the mint-shape tests assert what real tree-sitter grammars produce; without the treesitter/full extra the shapes cannot be minted, so the tests skip until grammars are installed."
+
+# --- lock-sidecar mode bits are POSIX-only ---
+
+[[skip]]
+nodeid = "amussis.tests.base.test_file_lock.test_a_new_lock_sidecar_is_created_owner_only"
+platform = "win32"
+reason = "the owner-only (0600) lock sidecar assertion checks POSIX mode bits, which Windows cannot express; the Windows lane runs the non-mode half of the lock contract instead."
