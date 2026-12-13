@@ -13,12 +13,16 @@ no disposition is silently discarded; deep-equal records are not
 collisions and rotate normally. The write goes through ``mutate_state``
 unlocked — or the paired state+plan door when a pre-v4 sibling re-keys
 ids, so live plan refs rewrite in the same transaction. Under a held
-lock the merge lands in that transaction's document and rotations
-drain after its write. A rotation rechecks the source bytes against
+lock the merge lands in that transaction's document. Either way the
+merged sources only *queue* a rotation: the holding door drains the
+queue after its write, while still holding the state lock, so the
+rotation can neither precede the durable merged state nor race a
+lock-respecting writer. A rotation rechecks the source bytes against
 the bytes that were merged: a writer that ignored the lock and updated
-the sibling in between leaves different bytes at the path, and those
-stay in place for the next load instead of rotating silently into
-``.bak``. Mixed sets were previously read by preference
+the sibling during the transaction leaves different bytes at the path,
+and those stay in place for the next load instead of rotating silently
+into ``.bak`` (see :func:`_rotate_source` for the residual window that
+check cannot close). Mixed sets were previously read by preference
 (one file loaded, rest orphaned); consolidation strictly reduces that
 silent loss. The merge is pure dict work
 (:mod:`amussis.engine._state.sibling_merge`); persistence injects
@@ -81,10 +85,21 @@ def track_state_lock(lock_path: Path) -> Iterator[None]:
     ``mutate_state`` stores ``load_state`` under the lock, so consolidation
     on that path merges in memory instead of deadlocking on a nested
     ``mutate_state``. Locks are not reentrant; this set is the proof.
+
+    This is also the abandonment boundary for queued rotations: the
+    doors drain only on their success path, so if the transaction
+    raises after a held-lock load queued a rotation, the entry would
+    strand pre-mark and suppress re-queueing forever in this context.
+    Dropping entries queued since lock entry (entries from before it
+    belong to an outer transaction and stay) makes the next load retry.
     """
     token = _HELD_LOCKS.set(_HELD_LOCKS.get() | {_lock_key(lock_path)})
+    rotation_mark = len(_PENDING_ROTATIONS.get())
     try:
         yield
+    except BaseException:
+        _drop_pending_rotations_since(rotation_mark)
+        raise
     finally:
         _HELD_LOCKS.reset(token)
 
@@ -120,41 +135,75 @@ def _source_digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _rotate_source(path: Path, expected_digest: str | None = None) -> bool:
+def _queue_rotations(
+    sources: list[tuple[Path, dict[str, Any]]],
+    digests: dict[Path, str],
+    blocked: dict[Path, Any],
+) -> int:
+    """Queue rotations for merged (non-blocked) sources; return the count.
+
+    Already-queued paths are skipped: under a held lock the merge runs
+    on every load, and only the first queueing reports/rotates.
+    """
+    pending = _PENDING_ROTATIONS.get()
+    pending_paths = {path for path, _digest in pending}
+    new_rotations = tuple(
+        (path, digests[path])
+        for path, _doc in sources
+        if path not in pending_paths and path not in blocked
+    )
+    if new_rotations:
+        _PENDING_ROTATIONS.set(pending + new_rotations)
+    return len(new_rotations)
+
+
+def _drop_pending_rotations_since(mark: int) -> None:
+    """Discard rotations queued since *mark* (abandoned transaction)."""
+    _PENDING_ROTATIONS.set(_PENDING_ROTATIONS.get()[:mark])
+
+
+def _rotate_source(path: Path, expected_digest: str) -> bool:
     """Move one merged sibling aside to ``<name>.json.bak`` (one rotation).
 
-    Only a real file inside a ``.amussis`` directory rotates: a symlink or
-    outside path stays put (next load re-merges idempotently). When
-    *expected_digest* is given, the bytes now at the path must still be
-    the bytes that were merged; a writer that ignored the lock in the
-    window since the read leaves different bytes behind, and those stay
-    put for the next load instead of rotating into ``.bak`` unmerged.
+    Only called from :func:`drain_pending_rotations` — by a mutate door
+    after its write, still holding the state lock — so no
+    lock-respecting writer can be between the merged read and this
+    rename. The digest recheck covers the remaining cooperating-window
+    threat: a lock-ignoring writer that replaced the sibling during the
+    transaction leaves different bytes behind, and those stay put for
+    the next load instead of rotating into ``.bak`` unmerged.
+
+    Residual window, stated plainly: a lock-ignoring writer acting
+    between the recheck read and the rename below can still lose that
+    update to ``.bak``. Advisory locks cannot exclude such a writer by
+    definition, and there is no portable atomic compare-and-rename, so
+    the check-then-act gap is narrowed to the rename itself, not
+    eliminated.
     """
     try:
         if path.is_symlink() or not path.exists():
             return False
         if path.resolve().parent.name != ".amussis":
             return False
-        if expected_digest is not None:
-            try:
-                current_digest = _source_digest(path.read_bytes())
-            except OSError as exc:
-                logger.warning(
-                    "Consolidated state %s could not recheck before "
-                    "rotation to .bak: %s",
-                    path,
-                    exc,
-                )
-                return False
-            if current_digest != expected_digest:
-                message = (
-                    f"  ⚠ Sibling state {path.name} changed since it was "
-                    "merged; left in place so the update is merged on "
-                    "the next load."
-                )
-                stderr_best_effort(message)
-                logger.warning("%s", message)
-                return False
+        try:
+            current_digest = _source_digest(path.read_bytes())
+        except OSError as exc:
+            logger.warning(
+                "Consolidated state %s could not recheck before "
+                "rotation to .bak: %s",
+                path,
+                exc,
+            )
+            return False
+        if current_digest != expected_digest:
+            message = (
+                f"  ⚠ Sibling state {path.name} changed since it was "
+                "merged; left in place so the update is merged on "
+                "the next load."
+            )
+            stderr_best_effort(message)
+            logger.warning("%s", message)
+            return False
         path.replace(backup_path(path))
         return True
     except OSError as exc:
@@ -327,14 +376,16 @@ def consolidate_on_load(
 
     ``None`` when consolidation does not apply (suppressed, no siblings,
     nothing readable, forward-incompatible target). Under a held lock the
-    merge folds into the loaded document and rotations queue for the
-    holding transaction (blocked sources never queue); otherwise it
-    persists through a mutate door. When a pre-v4 sibling actually re-keys
-    ids and a plan sits beside the target, the persisting transaction is
-    the paired state+plan door (state -> plan lock order), so live plan
-    refs rewrite in the same transaction as the absorption; the mutator
-    itself touches only the state document and never calls another
-    write door.
+    merge folds into the loaded document; otherwise it persists through
+    a mutate door. Both branches only queue rotations (blocked sources
+    never queue): the holding door drains them after its write, still
+    under the state lock — rotation after the durable merged write,
+    never before it and never after unlock. When a pre-v4 sibling
+    actually re-keys ids and a plan sits beside the target, the
+    persisting transaction is the paired state+plan door (state ->
+    plan lock order), so live plan refs rewrite in the same transaction
+    as the absorption; the mutator itself touches only the state
+    document and never calls another write door.
     """
     if _SUPPRESS.get():
         return None
@@ -353,33 +404,26 @@ def consolidate_on_load(
         # Merge on every load (consistent view); queue + report once per
         # source. Blocked sources are reported here but never queued:
         # their losing records survive only in the sibling file.
-        pending = _PENDING_ROTATIONS.get()
-        pending_paths = {path for path, _digest in pending}
-        new_rotations = tuple(
-            (path, digests[path])
-            for path, _doc in sources
-            if path not in pending_paths and path not in outcome.blocked
-        )
-        if new_rotations:
-            _PENDING_ROTATIONS.set(pending + new_rotations)
-            _report(state_path.name, len(new_rotations), skipped)
+        queued = _queue_rotations(sources, digests, outcome.blocked)
+        if queued:
+            _report(state_path.name, queued, skipped)
         _report_blocked(outcome)
         return target
 
-    merged: list[tuple[Path, str]] = []
-    result_box: dict[str, Any] = {"outcome": None, "skipped": 0}
+    result_box: dict[str, Any] = {"outcome": None, "skipped": 0, "queued": 0}
 
     def _merge(state: StateModel, _plan: Any = None) -> StateModel:
+        # Runs inside the door's lock: queue (never rotate here — the
+        # merged write has not happened yet), and the door drains the
+        # queue after that write, still under the lock.
         fresh, fresh_skipped, _fresh_renames, fresh_digests = _prepared_sources(
             siblings, normalize_source
         )
         outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
         result_box["outcome"] = outcome
         result_box["skipped"] = fresh_skipped
-        merged.extend(
-            (path, fresh_digests[path])
-            for path, _doc in fresh
-            if path not in outcome.blocked
+        result_box["queued"] = _queue_rotations(
+            fresh, fresh_digests, outcome.blocked
         )
         return state
 
@@ -394,12 +438,18 @@ def consolidate_on_load(
     # The mutate's inner load must stay plain: _merge performs the single
     # merge (and single report) from fresh reads, or the held-lock branch
     # would merge+report first and _merge would count every record again.
+    queue_mark = pending_rotation_mark()
     token = _SUPPRESS.set(True)
     try:
         door(_merge, state_path)
     except ForwardIncompatibleWriteRefused:
+        _drop_pending_rotations_since(queue_mark)
         return None
     except Exception as exc:  # best-effort on the load path; retry next load
+        # The door never drained (its write failed or its mutator
+        # raised): drop the queued rotations so a later transaction's
+        # mark cannot strand them, and retry the merge on a later load.
+        _drop_pending_rotations_since(queue_mark)
         logger.warning("Sibling consolidation for %s deferred: %s", state_path, exc)
         stderr_best_effort(
             f"  ⚠ Sibling state consolidation deferred ({type(exc).__name__}); "
@@ -408,9 +458,7 @@ def consolidate_on_load(
         return None
     finally:
         _SUPPRESS.reset(token)
-    for path, digest in merged:
-        _rotate_source(path, digest)
-    _report(state_path.name, len(merged), int(result_box["skipped"]))
+    _report(state_path.name, int(result_box["queued"]), int(result_box["skipped"]))
     if result_box["outcome"] is not None:
         _report_blocked(cast(MergeOutcome, result_box["outcome"]))
     return _plain_load(load_plain, state_path)
