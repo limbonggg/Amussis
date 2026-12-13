@@ -38,7 +38,7 @@ PERSONAS: tuple[Persona, ...] = (
 )
 
 
-# RV-P2-5: personas are assigned by dimension family, not round-robin
+# Personas are assigned by dimension family, not round-robin
 # unrelated to risk. A security dimension gets the Bug Hunter's edge-case
 # attention; an architecture dimension gets the Architect. Unknown
 # dimensions fall back to the Pragmatist (the neutral lens).
@@ -109,7 +109,7 @@ def assign_personas(batch_count: int) -> list[Persona]:
     """Return round-robin persona assignments for *batch_count* batches.
 
     Kept for callers that only know a count; batch construction prefers
-    :func:`persona_for_dimension` (RV-P2-5).
+    :func:`persona_for_dimension`.
     """
     if batch_count <= 0:
         return []

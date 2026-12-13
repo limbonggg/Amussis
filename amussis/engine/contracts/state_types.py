@@ -229,7 +229,7 @@ class ScanDiff(TypedDict):
     suppressed_pct: float
     skipped: NotRequired[int]
     skipped_details: NotRequired[list[dict]]
-    # RV-P0-3/P2-3/P2-5 import-outcome extras (holistic import only):
+    # Import-outcome extras (holistic import only):
     # quarantined disposition tallies, duplicate-identifier warnings,
     # and per-dimension assessment deltas.
     quarantined: NotRequired[int]

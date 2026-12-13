@@ -1095,7 +1095,7 @@ _PLAN_REFUSAL_ROWS = [
         None,
     ),
     (
-        # F9: with work uncommitted, HEAD detection is reached and its
+        # With work uncommitted, HEAD detection is reached and its
         # usage refusal (exit 2) still pins. The empty-selection case is
         # now an exit-3 gate refusal checked before HEAD (separate test).
         "commit-log record without a resolvable SHA",
@@ -1180,7 +1180,7 @@ def test_exit_2_plan_refusal_matrix(
 
 
 def test_exit_3_commit_log_record_empty_refusal(tmp_path: Path) -> None:
-    """F9: recording with nothing uncommitted is a gate refusal (3).
+    """Recording with nothing uncommitted is a gate refusal (3).
 
     Exit 0 here read as "commits recorded"; the emptiness check now runs
     before HEAD detection, so even a non-git fixture gets the remedy,

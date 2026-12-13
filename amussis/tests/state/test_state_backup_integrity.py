@@ -1,4 +1,4 @@
-"""M3: backup rotation must never destroy the only good copy.
+"""Backup rotation must never destroy the only good copy.
 
 When the primary state file cannot be parsed, the backup is the recovery path.
 Recovery therefore preserves the corrupt primary under a quarantine name, and

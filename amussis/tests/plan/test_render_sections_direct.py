@@ -1,6 +1,6 @@
 """Contract tests for ``format_plan_item`` (declared ``-> list[str]``).
 
-Batch F, finding F1/M2: the function is annotated ``-> list[str]`` and all three
+The function is annotated ``-> list[str]`` and all three
 call sites in the same module do ``lines.extend(format_plan_item(...))``, yet a
 ``return None`` mutation left the whole suite green. Nothing reached the
 function, so nothing could notice the contract breaking.
@@ -24,7 +24,7 @@ def test_format_plan_item_returns_list_of_strings() -> None:
         "overrides": {
             "naming::src/a.py::1": {
                 "description": "Split the module in two",
-                "note": "Deferred from Q1",
+                "note": "Deferred earlier",
             }
         }
     }
@@ -37,7 +37,7 @@ def test_format_plan_item_returns_list_of_strings() -> None:
     assert lines[0] == "- [ ] [high] Untangle the import graph"
     assert "      → Split the module in two" in lines
     assert "      `naming::src/a.py::1`" in lines
-    assert "      Note: Deferred from Q1" in lines
+    assert "      Note: Deferred earlier" in lines
 
 
 def test_format_plan_item_without_annotations_is_exact() -> None:

@@ -239,7 +239,7 @@ def _materialize_dimension_scores(
     prev_dim_scores = dict(coerce_mapping(state.get("dimension_scores")))
 
     # Copy the detector payloads: ``coerce_mapping`` returns the bundle's own
-    # dicts, so writing through them mutated the caller's bundle (S3).
+    # dicts, so writing through them mutated the caller's bundle.
     # Placeholder weights are already zero at the source
     # (``subjective.core._subjective_dimension_entry``); the zeroing below is
     # a defensive restatement for rows that arrive weighted anyway, applied

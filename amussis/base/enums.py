@@ -29,7 +29,7 @@ class Status(enum.StrEnum):
     DEFERRED = "deferred"
     TRIAGED_OUT = "triaged_out"
     RESOLVED = "resolved"
-    # Quarantined (W6d, RV-P0-3/D-E): a holistic finding a re-import did not
+    # Quarantined: a holistic finding a re-import did not
     # re-report, held out of the queue without being declared fixed. It is
     # lifecycle-documented (dev/QUEUE_LIFECYCLE.md): not open (no execution
     # work is created from it), not resolved (it earns no score credit and

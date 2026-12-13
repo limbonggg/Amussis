@@ -1,4 +1,4 @@
-"""S7 — review-cache detector payloads must be per-language.
+"""Review-cache detector payloads must be per-language.
 
 A pinned ``--state <file>`` is one state file for every language the caller
 selects, so ``review_cache["detectors"][detector]`` is shared across languages.

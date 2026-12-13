@@ -195,8 +195,8 @@ def clear_protected_triage_artifacts(
     visible to ``next``.  Manual cluster membership is retained, but automated
     cluster membership and all queue/override references are removed.
 
-    Queue/promoted placement is stripped for every protected id (Q13,
-    by design): placement carries no provenance record (reorder/promote
+    Queue/promoted placement is stripped for every protected id
+    by design: placement carries no provenance record (reorder/promote
     write none), so a protected id must not remain servable by ``next``
     under any flag. What sanitation must not destroy is user prose:
     override descriptions/notes survive with their cluster pointer
@@ -275,7 +275,7 @@ def clear_protected_triage_artifacts(
 
     # Overrides carry cluster pointers (automation-owned) plus user
     # descriptions/notes (user-owned). Clear only the cluster pointer;
-    # never pop user prose (Q13).
+    # never pop user prose.
     overrides = plan.get("overrides")
     if isinstance(overrides, MutableMapping):
         for issue_id in protected_ids:

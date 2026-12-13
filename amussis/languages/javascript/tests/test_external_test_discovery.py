@@ -75,7 +75,7 @@ def test_external_tests_map_to_javascript_without_expanding_production_scope(
     }[scan_scope]
     # Reload re-fires the plugin body for this test's context; restore the
     # module afterwards in a finally so a failure mid-test cannot strand a
-    # half-reloaded javascript package for later tests (C4).
+    # half-reloaded javascript package for later tests.
     importlib.reload(javascript)
     try:
         cfg = get_lang("javascript")

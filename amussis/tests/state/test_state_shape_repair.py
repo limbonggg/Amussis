@@ -1,4 +1,4 @@
-"""M4: repairable shape corruption must not wipe history silently.
+"""Repairable shape corruption must not wipe history silently.
 
 ``ensure_state_defaults`` replaces a malformed collection with an empty one.
 That is destructive, so it is recorded in ``RepairReport``; the load path then
@@ -125,7 +125,7 @@ def test_non_dict_stats_is_recorded_in_the_report():
 
 @pytest.mark.parametrize("value", [{"k": 1}, "junk", 5, None])
 def test_non_list_attestation_log_is_repaired_and_reported(value) -> None:
-    """F3: ``attestation_log`` was the one container the normalizer missed.
+    """``attestation_log`` was the one container the normalizer missed.
 
     ``suppress`` does ``state.setdefault("attestation_log", []).append(...)``,
     so a persisted dict/str/null raised ``AttributeError`` *after* the config

@@ -362,7 +362,7 @@ def _parse_cargo_messages(
     (rustdoc::* only). The three phases are disjoint by construction:
     one compiler error mints exactly one item in exactly one detector.
     Scored clippy drops no lint by name; the backlog run routes by run
-    (D-B) because its command already limited output to the forced
+    because its command already limited output to the forced
     groups — see :func:`parse_clippy_backlog_messages`.
     """
     entries: list[dict[str, Any]] = []
@@ -536,7 +536,7 @@ def parse_clippy_messages(output: str, scan_path: Path) -> list[dict[str, Any]]:
 
     Rustc diagnostics ride ``parse_cargo_errors`` instead; rustdoc
     diagnostics ride ``parse_rustdoc_messages``. Forced-group lints
-    (pedantic/cargo/restriction, D-B) go to the backlog parser.
+    (pedantic/cargo/restriction) go to the backlog parser.
     """
     return _parse_cargo_messages(
         output,
@@ -548,7 +548,7 @@ def parse_clippy_messages(output: str, scan_path: Path) -> list[dict[str, Any]]:
 
 
 def parse_clippy_backlog_messages(output: str, scan_path: Path) -> list[dict[str, Any]]:
-    """Parse the forced-group backlog run (zero-weight detector, D-B).
+    """Parse the forced-group backlog run (zero-weight detector).
 
     Routes by run: the backlog command (`-A clippy::all` + forced groups)
     already limited output to the forced set, so every `clippy::*`

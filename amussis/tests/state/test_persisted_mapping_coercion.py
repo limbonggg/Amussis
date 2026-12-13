@@ -3,7 +3,7 @@
 ``ensure_state_defaults`` runs inside ``load_state``; a corrupt value persisted
 as ``null``/``[]``/``5`` under a mapping key previously flowed to the first
 ``.items()``/``.get()`` reader and raised ``AttributeError``. These tests pin
-the coerce-at-boundary behavior added in the P2 persisted-mappings sweep.
+the coerce-at-boundary behavior for persisted mappings.
 """
 
 from __future__ import annotations

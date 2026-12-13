@@ -686,10 +686,10 @@ def test_high_impact_subjective_before_low_impact_mechanical():
     """A subjective dimension with high headroom sorts before a mechanical
     issue in a near-perfect dimension.
 
-    Under D-C a dimension's per-point value is its coverage-scaled share,
+    A dimension's per-point value is its coverage-scaled share,
     so the fixture uses High elegance (weight 22/123) rather than the
     weight-2 naming nudge, whose ~1.2% share no longer outranks even a
-    small mechanical issue — that is the intended D-C behavior.
+    small mechanical issue — that is the intended coverage-scaled behavior.
     """
     from amussis.engine._work_queue.ranking import enrich_with_impact, item_sort_key
 

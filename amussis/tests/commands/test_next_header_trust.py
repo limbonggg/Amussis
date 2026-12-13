@@ -1,6 +1,6 @@
 """Header trust: ``--explain`` and the scope denominator.
 
-The header is the one line an agent reads before acting.  Two P2 defects lived
+The header is the one line an agent reads before acting.  Two defects lived
 there: the "N of M" branch returned before the explanation block, so
 ``--explain`` was silently dropped exactly when the page was truncated; and the
 denominator was the *unscoped* plan queue, so a scoped view announced a total

@@ -272,7 +272,7 @@ def test_action_guidance_blocks_enrich_until_organize_confirmed(monkeypatch, cap
 
 
 def test_cluster_ops_window_starts_at_first_reflect_record() -> None:
-    """E2E-D8: re-recording reflect must not reset the organize ops window.
+    """Re-recording reflect must not reset the organize ops window.
     Cluster ops logged after the first reflect record still count even when
     a later reflect re-record bumped the stage timestamp."""
     from amussis.app.commands.plan.triage.validation.organize_rendering import (
@@ -336,7 +336,7 @@ def _dispositioned_open_issues() -> dict:
 def test_dashboard_progress_shows_dispositioned_not_unclustered_list(
     monkeypatch, capsys
 ) -> None:
-    """E2E-D9 display: 1 clustered + 1 observe-auto-skipped must read as
+    """Display: 1 clustered + 1 observe-auto-skipped must read as
     fully dispositioned, with no yellow 'not yet in a cluster' list."""
     monkeypatch.setattr(display_mod, "colorize", lambda text, _style: text)
 

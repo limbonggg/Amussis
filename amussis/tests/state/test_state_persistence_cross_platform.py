@@ -44,7 +44,7 @@ def test_mutate_state_times_out_without_bad_file_descriptor(tmp_path):
 
 
 def test_state_lock_shim_is_gone():
-    """D10: the deprecated shim must not come back through any facade.
+    """The deprecated shim must not come back through any facade.
 
     ``state_lock`` yielded a state object the caller could hand to ``save_state``
     outside the lock, so keeping it exported re-creates the unlocked-write hole

@@ -453,7 +453,7 @@ class TestApplyPlanPayloadMaterialization:
 
 
 class TestApplyDeferBulkGuard:
-    """M7: bulk defer mirrors the interactive ``plan skip`` guard.
+    """Bulk defer mirrors the interactive ``plan skip`` guard.
 
     Interactive skip refuses more than 5 items without ``--confirm``
     (plus reason/attest on the confirmed temporary path). Apply's
@@ -539,7 +539,7 @@ class TestApplyDeferBulkGuard:
 
 
 class TestApplyDeferClusterConflict:
-    """M8: defer + cluster on the same id is refused, never silently
+    """Defer + cluster on the same id is refused, never silently
     resolved by whichever action happened to run last."""
 
     @pytest.mark.parametrize("order", ["defer-first", "cluster-first"])
@@ -567,7 +567,7 @@ class TestApplyDeferClusterConflict:
 
 
 class TestApplyDeferStateParity:
-    """M9: apply defer is the interactive temporary skip in state too:
+    """Apply defer is the interactive temporary skip in state too:
     the work item flips to ``deferred``, the skip entry is stamped at
     the current scan, and an existing entry's reason/attestation
     survive unless the payload supplies new ones."""

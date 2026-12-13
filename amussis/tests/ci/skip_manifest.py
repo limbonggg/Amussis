@@ -1,6 +1,6 @@
 """Reviewed skip manifest: the replacement for phrase-matching skip gates.
 
-Batch F, finding F5/F-E. The old gate in CI flagged any skip whose message
+The old gate in CI flagged any skip whose message
 contained ``"not installed"``/``"unavailable"``. On a healthy core checkout that
 is 365 of 384 skips, so the gate rejected correct runs and told you nothing
 about the 19 skips it did not flag. This module checks skips in both
@@ -35,7 +35,7 @@ CONDITION_KEYS = frozenset({"missing", "present", "tool", "env", "grammar", "pla
 KEY_FIELDS = frozenset({"nodeid", "module"})
 ENTRY_FIELDS = KEY_FIELDS | CONDITION_KEYS | {"reason"}
 PLATFORM_PREFIXES = frozenset({"win32", "linux", "darwin"})
-# Full command strings the probe may execute (S2): allowlisting only the
+# Full command strings the probe may execute: allowlisting only the
 # first token let ``cargo build``/``cargo run ...`` execute build scripts
 # from the checked-out tree on every manifest check, inside a gate whose
 # contract is pure bookkeeping.  The allowlist is therefore whole strings:
@@ -383,7 +383,7 @@ def read_junit_counts(path: Path) -> tuple[int, int, int]:
 def format_suite_report(
     collected: int, executed: int, skipped: int, install_profile: str
 ) -> str:
-    """Render the three numbers *with* the profile that produced them (F-G).
+    """Render the three numbers *with* the profile that produced them.
 
     ``"8168 passed, 384 skipped"`` is not a report: 371 of those 384 skips are
     install-related and vanish under ``.[full]``, so the same code produces a

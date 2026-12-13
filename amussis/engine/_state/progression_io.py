@@ -157,7 +157,7 @@ def append_progression_event(
 
 
 def _refuse_symlinked_progression_path(target: Path) -> None:
-    """Refuse a symlinked state dir, log file, or lock sidecar (SEC-S4).
+    """Refuse a symlinked state dir, log file, or lock sidecar.
 
     ``record_command_attempt`` already enforced this for its own appends;
     hoisting the refusals into :func:`append_progression_event` itself

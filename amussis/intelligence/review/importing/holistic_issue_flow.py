@@ -28,14 +28,14 @@ from amussis.intelligence.review.importing.resolution import (
     auto_resolve_review_issues,
 )
 
-# Coverage gate for the auto-resolve disposition (RV-P0-3/D-E): a full-sweep
+# Coverage gate for the auto-resolve disposition: a full-sweep
 # import may FIX unreported findings only in dimensions whose self-reported
 # coverage meets this ratio against the packet-joined expected evidence.
 # Below the gate (or with no joined expectation) the finding is quarantined.
 COVERAGE_GATE_RATIO = 0.5
 
 # Explicit payload kind that marks an entry a positive observation rather
-# than a defect (RV-P2-4). The old summary-prefix heuristic ("good ...",
+# than a defect. The old summary-prefix heuristic ("good ...",
 # "clean ...") silently dropped defect findings whose summary merely
 # started with a praise word, so it is gone: only an explicit ``kind``
 # (or ``observation``) field opts an entry out of defect filing.
@@ -72,8 +72,8 @@ def validate_and_build_issues(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Validate raw holistic issues and build state-ready issue dicts.
 
-    Returns (review_issues, skipped, dismissed_concerns). Duplicate-
-    identifier warnings (RV-P2-5) ride in ``skipped`` entries carrying a
+    Returns (review_issues, skipped, dismissed_concerns).
+    Duplicate-identifier warnings ride in ``skipped`` entries carrying a
     ``"warning"`` key instead of ``"missing"``; callers split them out —
     they warn, they never refuse the import.
     """
@@ -93,9 +93,9 @@ def validate_and_build_issues(
             allow_dismissed=True,
             project_root=project_root,
         )
-        # P2-5: the same identifier filed under two dimensions in one
+        # The same identifier filed under two dimensions in one
         # import (a sweep batch plus its per-dimension batch) is almost
-        # always the same defect charged twice (RV-P1-4/D-A). The import
+        # always the same defect charged twice. The import
         # keeps both — cross-dimension dedup in ``review --merge`` is the
         # deliberate owner — but the double-charge is never silent.
         if isinstance(raw_issue, dict):
@@ -138,7 +138,7 @@ def validate_and_build_issues(
             continue
 
         summary_text = str(issue.get("summary", ""))
-        # RV-P2-4: only an explicit ``kind`` opts an entry out of defect
+        # Only an explicit ``kind`` opts an entry out of defect
         # filing. A defect summary that merely starts with a praise word
         # ("Clean code violation ...") is a defect and imports.
         kind_text = str(issue.get("kind", "")).strip().lower()
@@ -200,7 +200,7 @@ def validate_and_build_issues(
                         f"duplicate identifier {identifier_key!r} filed under "
                         f"multiple dimensions ({', '.join(sorted(dimensions_seen))}); "
                         "the same defect may be charged more than once — confirm "
-                        "one primary dimension (RV-P2-5)"
+                        "one primary dimension"
                     ),
                     "identifier": identifier_key,
                 }
@@ -419,7 +419,7 @@ def auto_resolve_stale_holistic(
 ) -> None:
     """Dispose of stale holistic issues not present in the latest import.
 
-    RV-P0-3/D-E: an unreported finding is **quarantined** by default. It is
+    An unreported finding is **quarantined** by default. It is
     only stamped ``fixed`` when the operator opted in with
     ``--resolve-missing``, or when the payload declares a full sweep *and*
     the dimension's joined coverage meets :data:`COVERAGE_GATE_RATIO`.
@@ -443,7 +443,7 @@ def auto_resolve_stale_holistic(
 
     ratios = _dimension_coverage_ratios(dimension_coverage, expected_evidence)
 
-    # Merge-group exception (pre-existing contract, RV-P0-3 boundary): an
+    # Merge-group exception (pre-existing contract): an
     # omitted merge primary whose duplicates ARE reported in this import
     # has an explicit representative, so it fixes (not quarantines) and
     # the restore pass reopens one duplicate as stand-in. Quarantining

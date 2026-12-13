@@ -1,4 +1,4 @@
-"""Regression tests for assessment score integrity on review imports (M2).
+"""Regression tests for assessment score integrity on review imports.
 
 A malformed assessment payload used to be coerced to a score of 0 (silent data
 loss) or raise a bare ``TypeError`` mid-import. These tests pin the replacement

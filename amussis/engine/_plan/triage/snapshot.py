@@ -26,7 +26,7 @@ _cluster_issue_ids = cluster_issue_ids
 
 
 class TriageScopeCorrupt(RuntimeError):
-    """The persisted frozen triage scope exists but cannot be read (Q7).
+    """The persisted frozen triage scope exists but cannot be read.
 
     Fail-closed sibling of ``ProtectedIdsCorrupt``: a present-but-corrupt
     ``active_triage_issue_ids`` must never silently widen triage to the
@@ -44,7 +44,7 @@ class TriageScopeCorrupt(RuntimeError):
 
 
 def frozen_scope_or_raise(plan: PlanModel) -> list[str] | None:
-    """Return the persisted frozen scope, raising on corruption (Q7).
+    """Return the persisted frozen scope, raising on corruption.
 
     ``None`` means unfrozen (key absent). Sync/reconcile seams call this
     so a corrupt freeze degrades loudly at their boundary instead of
@@ -113,7 +113,7 @@ def plan_review_ids(plan: PlanModel) -> list[str]:
 def coverage_open_ids(plan: PlanModel, state: StateModel | Mapping[str, Any]) -> set[str]:
     """Return the frozen or live open review IDs covered by this triage run.
 
-    Q17: protected ids are subtracted on every path, including the
+    Protected ids are subtracted on every path, including the
     frozen path — a protected finding inside the freeze is excluded
     from automated triage scope entirely, matching the other readers.
     """
@@ -135,7 +135,7 @@ def active_triage_issue_ids(
     """Return the frozen review issue set for the current triage run.
 
     Raises ``TriageScopeCorrupt`` when the persisted freeze is corrupt
-    (Q7) — never silently falls back to the live set.
+    — never silently falls back to the live set.
     """
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     frozen = _validated_frozen_issue_ids(meta)
@@ -229,7 +229,7 @@ def triage_coverage(
     (non-temporary ``skipped`` entry; see ``dispositioned_skip_ids``).
     An observe-auto-skipped or reflect-skipped issue has an explicit
     decision and must not read as ``not yet in any cluster`` at
-    completion (E2E-D9), while a merely deferred issue still counts
+    completion, while a merely deferred issue still counts
     as outstanding.
     """
     clusters = coerce_mapping(plan.get("clusters"))
@@ -283,7 +283,7 @@ class TriageSnapshot:
 def build_triage_snapshot(plan: PlanModel, state: StateModel) -> TriageSnapshot:
     """Build a canonical triage snapshot from plan and state.
 
-    Display/derivation snapshot: a corrupt frozen scope (Q7) degrades to
+    Display/derivation snapshot: a corrupt frozen scope degrades to
     "unfrozen + stale" instead of raising — queue serving and phase
     derivation must not crash on a corrupt freeze. Triage *decisions*
     still refuse fail-closed via the validated readers; the triage

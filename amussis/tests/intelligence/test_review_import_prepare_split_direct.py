@@ -894,7 +894,7 @@ def _insight_cap_deps() -> orchestration_mod.HolisticPrepareDependencies:
 
 
 def test_dimension_contexts_are_capped_at_packet_and_prompt_level() -> None:
-    """R6: accumulated insights are bounded, and the omission is disclosed."""
+    """Accumulated insights are bounded, and the omission is disclosed."""
     cap = orchestration_mod.MAX_DIMENSION_INSIGHTS
     insights = [
         {"header": f"insight {index}", "description": f"detail {index}"}

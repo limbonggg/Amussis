@@ -116,7 +116,7 @@ def create_cluster(
 
 
 def _reactivate_done_cluster(cluster: Cluster) -> None:
-    """A done cluster receiving new members stops being done (Q9)."""
+    """A done cluster receiving new members stops being done."""
     if infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DONE:  # type: ignore[arg-type]
         cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
 
@@ -130,11 +130,11 @@ def add_to_cluster(
 
     For non-auto clusters, also ensures the issue IDs appear in
     ``queue_order`` so they're visible in ``amussis next`` — unless the
-    issue is skipped (Q3): membership is retained for skipped issues
+    issue is skipped: membership is retained for skipped issues
     (skip deliberately keeps ownership), but queue placement would
     violate the queue∩skipped invariant and ``save_plan`` refuses it.
     Adding genuinely new members to a ``done`` cluster reactivates it
-    (Q9) instead of burying queued work under a completed cluster.
+    instead of burying queued work under a completed cluster.
     """
     ensure_plan_defaults(plan)
     cluster = _cluster_or_raise(plan, cluster_name)
@@ -294,7 +294,7 @@ def move_cluster(
 ) -> int:
     """Move all cluster members as a contiguous block. Returns count moved.
 
-    Reordering an auto cluster by hand is a user edit (Q11): it marks
+    Reordering an auto cluster by hand is a user edit: it marks
     the cluster ``user_modified`` so auto sync preserves the placement
     judgment instead of treating the cluster as machine-owned.
     """

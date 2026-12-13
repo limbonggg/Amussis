@@ -305,7 +305,7 @@ def test_root_modules_import_get_project_root_unaliased() -> None:
     ``install_state_sandbox`` rebinds ``module.get_project_root``.  A root
     module that imported it as ``get_project_root as _root`` would keep calling
     the real function while ``_sandboxed_sites()`` still marked every site in
-    that module covered -- the same aliasing hole P2 closed for the resolvers,
+    that module covered -- the same aliasing hole closed for the resolvers earlier,
     left open on the root side.  Pinning the import shape keeps it closed
     without a general identity rebind, which would need every root module's
     private call sites enumerated.
@@ -333,7 +333,7 @@ def test_ratchet_anchors_on_the_repo_root_not_the_state_dir(
 
     ``REPO_STATE_DIR`` is the *resolved* state directory, so its ``.parent`` is
     the link target's parent -- not the checkout -- on exactly the layout the
-    P1 fix supports.  Anchoring the scan there made ``rglob`` return nothing
+    fix supports.  Anchoring the scan there made ``rglob`` return nothing
     (a vacuous pass) and ``_module_source_path`` raise ``ValueError``.
     """
     elsewhere = tmp_path / "elsewhere"
@@ -986,7 +986,7 @@ def test_guard_refuses_os_open_through_a_dir_fd(
 
 
 def test_builds_state_path_sees_constant_variable_and_concat_spellings() -> None:
-    """H6: ``root / _STATE_DIR_NAME``, concat folds and joinpath variables.
+    """``root / _STATE_DIR_NAME``, concat folds and joinpath variables.
 
     The module-level constant exists in the tree
     (``persistence_paths._STATE_DIR_NAME``); a construction through the
@@ -1008,7 +1008,7 @@ def test_builds_state_path_sees_constant_variable_and_concat_spellings() -> None
 
 @pytest.mark.skipif(os.name != "posix", reason="hardlink semantics are POSIX")
 def test_guard_refuses_a_hardlink_out_of_real_state(tmp_path: Path) -> None:
-    """H2: ``os.link`` must check the source end, like ``os.rename`` does.
+    """``os.link`` must check the source end, like ``os.rename`` does.
 
     Checking only the destination let a hardlink exfiltrate the real inode
     to a tmp path, after which writes through the alias mutated real state
@@ -1039,7 +1039,7 @@ def test_guard_refuses_a_hardlink_out_of_real_state(tmp_path: Path) -> None:
 def test_guard_refuses_ftruncate_through_an_int_descriptor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """H3 (cheap half): ``os.ftruncate(fd)`` resolves via ``/proc/self/fd``.
+    """Cheap half: ``os.ftruncate(fd)`` resolves via ``/proc/self/fd``.
 
     The audit event for ``os.ftruncate`` carries only the integer fd; waving
     int paths through left any descriptor opened before the guard armed
@@ -1056,7 +1056,7 @@ def test_guard_refuses_ftruncate_through_an_int_descriptor(
 
     # Open the descriptor *before* pointing the guard at this directory:
     # ``os.open`` itself is a guarded write, and the channel under test is
-    # the pre-opened fd (the H3 latent shape).
+    # the pre-opened fd.
     fd = os.open(victim, os.O_RDWR)
     monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR", fake.resolve())
     monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR_LINK", fake)
@@ -1069,7 +1069,7 @@ def test_guard_refuses_ftruncate_through_an_int_descriptor(
 
 
 def test_spawn_guard_blocks_an_unmarked_in_tree_child(tmp_path: Path) -> None:
-    """H1: an in-tree Python child without explicit sandbox env fails."""
+    """An in-tree Python child without explicit sandbox env fails."""
     marker = _hermetic_state.SANDBOX_ENV_MARKER
     clean_env = {k: v for k, v in os.environ.items() if k != marker}
     with pytest.raises(StateWriteViolation, match="spawned Python child"):
@@ -1093,7 +1093,7 @@ def test_spawn_guard_blocks_an_unmarked_in_tree_child(tmp_path: Path) -> None:
 
 
 def test_spawn_guard_allows_a_tmp_rooted_child(tmp_path: Path) -> None:
-    """H1 control: the ``followup_scan`` shape (cwd=tmp) stays legal."""
+    """Control: the ``followup_scan`` shape (cwd=tmp) stays legal."""
     marker = _hermetic_state.SANDBOX_ENV_MARKER
     clean_env = {k: v for k, v in os.environ.items() if k != marker}
     result = subprocess.run(
@@ -1109,7 +1109,7 @@ def test_spawn_guard_allows_a_tmp_rooted_child(tmp_path: Path) -> None:
 
 
 def test_spawn_guard_allows_a_marked_in_tree_child(tmp_path: Path) -> None:
-    """H1 control: explicit ``child_sandbox_env()`` attests an in-tree child."""
+    """Control: explicit ``child_sandbox_env()`` attests an in-tree child."""
     result = subprocess.run(
         [sys.executable, "-c", "print('marked ok')"],
         cwd=REPO_ROOT,
@@ -1125,7 +1125,7 @@ def test_spawn_guard_allows_a_marked_in_tree_child(tmp_path: Path) -> None:
 def test_sandbox_pointer_follows_the_submitting_context(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """H4: a worker inheriting the submitter's context reads its sandbox."""
+    """A worker inheriting the submitter's context reads its sandbox."""
     import contextvars
     import threading
 
@@ -1162,7 +1162,7 @@ def test_sandbox_pointer_follows_the_submitting_context(
 def test_missing_hermetic_helper_fails_loudly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """H5: no helper + no opt-out must raise, not silently degrade."""
+    """No helper + no opt-out must raise, not silently degrade."""
     from amussis import conftest as suite_conftest
 
     real_helper = suite_conftest._hermetic_state

@@ -105,7 +105,7 @@ def pytest_configure(config: pytest.Config) -> None:
         # the marker explicitly via ``child_sandbox_env()``.  tmp-rooted
         # children pass on their root alone.  See ``_hermetic_state``.
     elif os.environ.get("AMUSSIS_ALLOW_UNGUARDED_TESTS") != "1":
-        # H5: the wheel fallback used to degrade *silently* to a no-op --
+        # The wheel fallback used to degrade *silently* to a no-op --
         # plugin execution at collection and real-.amussis writes returned
         # with no warning.  Fail loudly instead: running this suite against
         # an installed wheel without the test helper is a broken invocation,

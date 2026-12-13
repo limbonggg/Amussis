@@ -193,7 +193,7 @@ def _reflect_window_start(stages: dict) -> str:
 
     Re-recording reflect bumps ``timestamp`` on every attempt; the organize
     ops window must start at the first record so cluster work logged after
-    the original blueprint is not erased by a re-record (E2E-D8). Falls back
+    the original blueprint is not erased by a re-record. Falls back
     to the stage timestamp for plans recorded before ``first_recorded_at``.
     """
     reflect_stage = coerce_mapping(stages.get("reflect"))

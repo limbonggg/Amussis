@@ -608,7 +608,7 @@ _ENRICH_GATE_STAGES = {"organize": {"timestamp": "2026-03-09T00:00:00+00:00"}}
 
 
 def test_enrich_gate_ignores_noop_cluster_updates(capsys):
-    """Forensics-F2: entries whose detail proves no mutation must not satisfy
+    """Entries whose detail proves no mutation must not satisfy
     the anti-shallow activity gate."""
     from amussis.app.commands.plan.triage.stages.enrich import (
         _require_cluster_update_activity,
@@ -664,7 +664,7 @@ def test_enrich_gate_counts_mutating_add_step(capsys):
 
 
 def test_enrich_gate_counts_legacy_detail_without_mutation_marker(capsys):
-    """Pre-F2 entries carry only ``description``; they predate mutation
+    """Legacy entries carry only ``description``; they predate mutation
     evidence and still count, so in-flight plans are not stranded."""
     from amussis.app.commands.plan.triage.stages.enrich import (
         _require_cluster_update_activity,

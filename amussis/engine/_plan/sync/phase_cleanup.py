@@ -49,7 +49,7 @@ def prune_synthetic_for_phase(plan: PlanModel, phase: str) -> list[str]:
             seen.add(raw_id)
     plan["queue_order"] = kept_order
 
-    # Promoted ids and focus must not outlive the pruned work (Q12): a
+    # Promoted ids and focus must not outlive the pruned work: a
     # stale promoted id keeps matching future queue candidates, and a
     # focus pointing at an emptied cluster hijacks the next command.
     promoted = plan.get("promoted_ids")

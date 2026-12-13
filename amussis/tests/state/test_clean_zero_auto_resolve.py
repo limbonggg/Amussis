@@ -1,4 +1,4 @@
-"""Clean-zero detector runs must auto-resolve absent findings (ScanQual-D1/D3).
+"""Clean-zero detector runs must auto-resolve absent findings.
 
 A detector that ran successfully and reported zero findings is authoritative
 evidence its old findings are gone — it is not a suspect/transient run. The

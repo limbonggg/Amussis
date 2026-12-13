@@ -83,7 +83,7 @@ def _read_packet_bytes(path: Path) -> bytes | None:
 def _resolve_packet_path(raw_path: object) -> Path | None:
     """Resolve a caller-supplied packet path inside the retained dir.
 
-    RV-P2-2: packet identity is the SHA-256 content address everywhere.
+    Packet identity is the SHA-256 content address everywhere.
     A supplied path is accepted only as a *hint* confined to
     ``review_packet_dir`` (or the legacy unstamped path); the bytes are
     then matched by content (see ``_assessment_provenance_status``), so
@@ -108,7 +108,7 @@ def _resolve_packet_path(raw_path: object) -> Path | None:
 def _read_sha_matched_packet_bytes(supplied_sha: str) -> bytes | None:
     """Return retained blind-packet bytes whose SHA-256 is *supplied_sha*.
 
-    Content-addressed join (RV-P2-2): the stamped filename is only a
+    Content-addressed join: the stamped filename is only a
     hint; identity is the bytes themselves. Delegates to the one shared
     implementation (``coverage._read_sha256_matched_bytes``) so provenance
     and coverage can never disagree on which packet a SHA names.
@@ -176,7 +176,7 @@ def _assessment_provenance_status(
                 import_file=import_file,
             )
 
-    # RV-P2-2: identity is the SHA content address. Resolve bytes by
+    # Identity is the SHA content address. Resolve bytes by
     # content match against the retained packets (the coverage join's
     # rule); a path hint, when given, must name those same bytes.
     packet_bytes = _read_sha_matched_packet_bytes(str(packet_hash))
@@ -276,7 +276,7 @@ def _session_baseline_drift_errors(
 ) -> list[str]:
     """Evaluate the payload-carried session baseline against current state.
 
-    RV-P2-2/D-G: ``coordinator.evaluate_session_baseline_drift`` was dead
+    ``coordinator.evaluate_session_baseline_drift`` was dead
     code (zero callers) while attested imports accepted packets prepared
     against an old HEAD. When the provenance carries a
     ``session_baseline`` (captured at prepare) and the caller supplies
@@ -317,7 +317,7 @@ def _retrospective_contamination_errors(
 ) -> list[str]:
     """Refuse attested-external when the reviewed packet carried history.
 
-    D-G: retrospective history is prior verdicts. A blind attestation
+    Retrospective history is prior verdicts. A blind attestation
     ("without awareness ... unbiased") cannot hold for a packet that
     carried it. The flag is derived from the retained packet's
     ``prepared_packet_contract.retrospective`` (stamped by prepare into

@@ -21,7 +21,7 @@ from amussis.engine.contracts.issues import utc_now
 def set_focus(plan: PlanModel, cluster_name: str) -> None:
     """Set the active cluster focus.
 
-    The done check goes through the canonical semantic reader (Q9):
+    The done check goes through the canonical semantic reader:
     ``"Done"``/``" DONE "`` are done, and a raw-string compare would
     happily focus a completed cluster. Review/deferred clusters may
     still be focused explicitly — serving backlog is the user's call
@@ -59,7 +59,7 @@ def clear_focus_if_cluster_empty(plan: PlanModel) -> None:
         return
     queue_order = set(coerce_sequence(plan["queue_order"]))
     skipped_ids = set(coerce_mapping(plan["skipped"]))
-    # Q9: a focused cluster whose remaining members are all skipped has
+    # A focused cluster whose remaining members are all skipped has
     # no servable work — clear focus instead of serving parked work.
     # (Skipped members are never in queue_order, so the queue check
     # alone already covers this; the explicit skip check keeps the

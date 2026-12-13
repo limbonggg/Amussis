@@ -93,7 +93,7 @@ def _open_queue_count(plan: PlanModel) -> int:
 
 
 def _empty_record_refusal(plan: PlanModel) -> PlanGateBlockedError:
-    """F9: nothing to record while queue work remains is a gate refusal.
+    """Nothing to record while queue work remains is a gate refusal.
 
     Exit 3 (not 0): exit 0 read as "commits recorded" and the agent
     pushed believing work was done. Always names the remedy order:
@@ -182,7 +182,7 @@ def _cmd_commit_log_record(args: argparse.Namespace, plan: PlanModel) -> None:
     note = getattr(args, "note", None)
     only_patterns: list[str] | None = getattr(args, "only", None)
 
-    # F9: emptiness is checked (and refused) before HEAD detection, so a
+    # Emptiness is checked (and refused) before HEAD detection, so a
     # non-git directory reports "nothing to record", never a HEAD error.
     issue_ids = _select_commit_issue_ids(plan, only_patterns=only_patterns)
     sha, branch = _resolve_commit_identity(sha=sha, branch=branch)

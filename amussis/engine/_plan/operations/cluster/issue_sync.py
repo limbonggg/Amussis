@@ -110,7 +110,7 @@ def _sync_user_modified_cluster_members(
 ) -> int:
     """Sync member IDs for a user-modified cluster, returns count of changes.
 
-    Membership is reconciled both ways (Q11): newly grouped ids join,
+    Membership is reconciled both ways: newly grouped ids join,
     and ids the detector no longer groups here leave — a user-modified
     cluster must not accumulate resolved/departed phantom members.
     User edits to description/action/steps are preserved (only
@@ -143,7 +143,7 @@ def _sync_user_modified_cluster_members(
             overrides[fid] = {"issue_id": fid, "created_at": now}
         overrides[fid]["cluster"] = existing_name
         overrides[fid]["updated_at"] = now
-    # Q11: preserve a user-promoted active status against detector policy.
+    # Preserve a user-promoted active status against detector policy.
     if cluster.get("execution_status") != EXECUTION_STATUS_ACTIVE:
         cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
     if normalize_cluster_semantics(cluster):
@@ -191,7 +191,7 @@ def _sync_auto_cluster(
             cluster["updated_at"] = now
             changes = 1
         execution_status = _auto_cluster_execution_status(cluster, detector=detector)
-        # Q11: a user-promoted active cluster keeps its status even if
+        # A user-promoted active cluster keeps its status even if
         # the detector lost auto_queue; detector policy only governs
         # machine-owned clusters.
         if cluster.get("user_modified") and cluster.get("execution_status") == EXECUTION_STATUS_ACTIVE:

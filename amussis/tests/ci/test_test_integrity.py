@@ -1564,7 +1564,7 @@ def test_the_gate_scans_assertions_inside_control_flow_branches(tmp_path: Path) 
 
 
 def test_the_gate_flags_a_callable_assertion_in_a_helper(tmp_path: Path) -> None:
-    """M1: an assertion extracted into a helper must not leave the gate."""
+    """An assertion extracted into a helper must not leave the gate."""
     probe = tmp_path / "test_probe_helper.py"
     probe.write_text(
         "def check(x):\n"
@@ -1583,7 +1583,7 @@ def test_the_gate_flags_a_callable_assertion_in_a_helper(tmp_path: Path) -> None
 
 
 def test_the_gate_flags_aliased_and_globals_module_skips(tmp_path: Path) -> None:
-    """M2: aliased ``pytest`` bindings and globals() writes are module skips."""
+    """Aliased ``pytest`` bindings and globals() writes are module skips."""
     (tmp_path / "test_probe_alias.py").write_text(
         "import pytest as pt\n"
         "pytestmark = pt.mark.skipif(True, reason='probe')\n",
@@ -1618,7 +1618,7 @@ def test_the_gate_flags_aliased_and_globals_module_skips(tmp_path: Path) -> None
 def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
     tmp_path: Path,
 ) -> None:
-    """M3: attribute callable, constant comparisons, unittest vacuity, zero-assert."""
+    """Attribute callable, constant comparisons, unittest vacuity, zero-assert."""
     (tmp_path / "test_probe_attr.py").write_text(
         "import builtins\n"
         "\n"
@@ -1669,7 +1669,7 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
 def test_the_gate_records_an_unparseable_module_instead_of_crashing(
     tmp_path: Path,
 ) -> None:
-    """M4: a syntax error is a named scan failure, not a scanner traceback."""
+    """A syntax error is a named scan failure, not a scanner traceback."""
     (tmp_path / "test_probe_broken.py").write_text(
         "def test_a(:\n    pass\n", encoding="utf-8"
     )
@@ -1685,7 +1685,7 @@ def test_the_gate_records_an_unparseable_module_instead_of_crashing(
 
 
 def test_the_gate_keys_orphan_reachability_by_dotted_path(tmp_path: Path) -> None:
-    """M5: a wrapper re-exporting one same-stem module must not vouch for both."""
+    """A wrapper re-exporting one same-stem module must not vouch for both."""
     (tmp_path / "pkg1").mkdir()
     (tmp_path / "pkg2").mkdir()
     (tmp_path / "pkg1" / "helpers_cases.py").write_text(

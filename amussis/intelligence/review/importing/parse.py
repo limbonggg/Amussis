@@ -93,7 +93,7 @@ class ImportParseOptions:
     ``operator_attested`` is the retroactive recovery path: it pairs with
     ``--attest`` alone, with no provenance requirement.
     ``drift_state``/``drift_packet``/``drift_project_root`` carry the
-    session-baseline drift context (RV-P2-2) the app door supplies from
+    session-baseline drift context the app door supplies from
     the loaded state and the retained blind packet; ``None`` disables
     the drift check for library callers that hold neither.
     """
@@ -136,7 +136,7 @@ def _coerce_import_parse_options(
         operator_attested=bool(base.operator_attested),
         manual_attest=coerce_optional_str(base.manual_attest),
         project_root=_coerce_optional_path(base.project_root),
-        # RV-P2-2: drift context must survive coercion (it was dropped
+        # Drift context must survive coercion (it was dropped
         # here, making the app-door wiring inert).
         drift_state=base.drift_state,
         drift_packet=base.drift_packet,
@@ -802,7 +802,7 @@ def _validate_feedback_requirements(
 ) -> list[str]:
     """Validate feedback and low-score issue requirements.
 
-    RV-P2-1: in trusted/attested modes (durable scores), every assessed
+    In trusted/attested modes (durable scores), every assessed
     dimension must carry a judgment and every score above 85 must carry
     the ``issues_preventing_higher_score`` note — the system prompt
     requires both, and a bare ``{dim: 100}`` payload previously sailed
@@ -987,7 +987,7 @@ def _parse_and_validate_import(
         )
     normalized_issues_data["_coverage_warnings"] = _initial_warnings
 
-    # RV-P1-1: bare-string evidence/related_files normalize to a
+    # Bare-string evidence/related_files normalize to a
     # one-element list; record each normalization as a coverage warning
     # (visible, never silent) without refusing the import.
     _bare_string_warnings: list[str] = []
@@ -1084,7 +1084,7 @@ def _parse_and_validate_import(
     if assessment_key_errors:
         return None, assessment_key_errors
 
-    # RV-P2-1: judgment/high-score-note enforcement binds durable-score
+    # Judgment/high-score-note enforcement binds durable-score
     # modes only (trusted_internal / attested_external /
     # operator_attested). Manual override is provisional and keeps its
     # attest waiver; issues-only imports carry no assessments to judge.

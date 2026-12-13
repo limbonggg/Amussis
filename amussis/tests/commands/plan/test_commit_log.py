@@ -266,7 +266,7 @@ def test_record_with_only_filter(monkeypatch, capsys) -> None:
 
 
 def test_record_no_uncommitted_warns(monkeypatch, capsys) -> None:
-    """Record with empty uncommitted list is refused exit 3 (F9).
+    """Record with empty uncommitted list is refused exit 3.
 
     Pins the defective 0-exit implicitly: updates the old warning pin —
     nothing-to-record now raises PlanGateBlockedError with a remedy.

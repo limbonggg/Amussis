@@ -1035,7 +1035,7 @@ class TestScoreCarry:
 
 
 class TestDifferingCollisionBlocksRotation:
-    """B1: a differing collision must not silently discard a disposition.
+    """A differing collision must not silently discard a disposition.
 
     The sibling carrying the loser record stays on disk (never rotated),
     the colliding ids are named on stderr, and non-colliding material
@@ -1227,7 +1227,7 @@ class TestDifferingCollisionBlocksRotation:
 
 
 class TestV3SiblingPlanRewrite:
-    """M1: v3 sibling ids re-key on absorption; live plan refs must follow.
+    """V3 sibling ids re-key on absorption; live plan refs must follow.
 
     The paired-plan rewrite gate must not key off the target document's
     on-disk version: mainstream upgrades have the target absent or at

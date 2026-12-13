@@ -213,7 +213,7 @@ def evaluate_completion_readiness(
         if state is not None and triage_scope is None
         else (triage_scope or set())
     )
-    # Q7: an explicitly frozen-empty scope must never short-circuit to
+    # An explicitly frozen-empty scope must never short-circuit to
     # ready while live open review work exists outside it. Empty freeze
     # and missing freeze are unified at the writers (no key); a legacy
     # persisted ``[]`` still reaches here, so completeness falls back to

@@ -90,7 +90,7 @@ def _resolve_offset_position(
 
 
 def _is_protected_skip_entry(entry: object) -> bool:
-    """A durable skip with a note is protected human judgment (Q4)."""
+    """A durable skip with a note is protected human judgment."""
     if not isinstance(entry, dict):
         return False
     kind = str(entry.get("kind", ""))
@@ -115,7 +115,7 @@ def move_items(
 ) -> int:
     """Move issue IDs to a position in queue_order. Returns count moved.
 
-    Skip authority (Q4): moving an id is an explicit unskip for
+    Skip authority: moving an id is an explicit unskip for
     temporary skips (promotion into the queue), but a pure positioning
     verb never annuls a durable disposition. Protected durable skips
     (permanent/false_positive with a note) are refused outright — they
@@ -159,7 +159,7 @@ def move_items(
     for fid in movers:
         skipped.pop(fid, None)
 
-    # Strip every moving id (all copies — Q14 dup guard), then re-insert.
+    # Strip every moving id (all copies — duplicate guard), then re-insert.
     moving_set = set(movers)
     original_order = list(order)
     clean_order = [item_id for item_id in order if item_id not in moving_set]
@@ -217,8 +217,8 @@ def _apply_offset_swaps(
     ``order`` arrives with movers stripped (the clean order). Each
     mover is re-inserted ``offset`` slots from its clean-coordinate
     anchor — the count of non-moving items before it in the original
-    queue, the same anchor the cluster within-reorder translator uses
-    (Q14): ``[a,b,c,d,e]`` moving ``[b,d]`` up 1 becomes
+    queue, the same anchor the cluster within-reorder translator uses:
+    ``[a,b,c,d,e]`` moving ``[b,d]`` up 1 becomes
     ``[b,a,c,d,e]``. Movers processed in order stack at the anchor so
     their relative order is preserved. Ids absent from the queue keep
     the historical fallback (``down`` appends, ``up`` lands
@@ -227,7 +227,7 @@ def _apply_offset_swaps(
     moving_set = set(movers)
     # Restore movers to their original slots, then swap in place: the
     # caller strips movers, but swap accounting needs the live list.
-    # Deduplicated (Q14): a hand-edited plan may carry a mover twice;
+    # Deduplicated: a hand-edited plan may carry a mover twice;
     # restoring verbatim would re-insert it once per copy.
     deduped_order: list[str] = []
     _seen: set[str] = set()

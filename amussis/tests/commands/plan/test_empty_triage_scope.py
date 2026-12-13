@@ -56,7 +56,7 @@ def test_explicit_empty_scope_is_distinct_from_missing_scope():
 
 @pytest.mark.parametrize("value", [None, "bad", {"bad": "scope"}, [None], [""]])
 def test_malformed_scope_fails_closed(value):
-    # Q7: present-but-corrupt scope raises TriageScopeCorrupt instead of
+    # Present-but-corrupt scope raises TriageScopeCorrupt instead of
     # silently falling back to unscoped (whole-live-set) validation.
     from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
 
@@ -232,7 +232,7 @@ def test_zero_open_cluster_excluded_without_state_or_scope():
 
 
 def test_stale_active_fixed_member_cluster_scoping_boundary():
-    """C1-residual pin: fixed-member + still-active shape, both scoping modes.
+    """Residual pin: fixed-member + still-active shape, both scoping modes.
 
     The D-enrich shape that shipped: every member resolved (``fixed``) but
     ``execution_status`` never transitioned off ``active``.  Two scoping

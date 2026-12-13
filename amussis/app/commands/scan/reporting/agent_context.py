@@ -370,7 +370,7 @@ def _print_llm_header() -> None:
     present scan results. Called from print_llm_summary. The header
     spelling matches SKILL.md ("INSTRUCTIONS FOR AGENTS") so a
     grep-driven harness extracting the block by its documented name
-    finds it (F7).
+    finds it.
     """
     print("─" * 60)
     print("INSTRUCTIONS FOR AGENTS")

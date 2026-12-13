@@ -239,7 +239,7 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
             # still retire stale items from its previous-inventory evidence,
             # which is sound because a bin-only scope cannot emit rustdoc
             # findings at all. The zero-weight backlog detector publishes
-            # no potential at all (excluded from the score pool, D-B).
+            # no potential at all (excluded from the score pool).
             meta = result.meta if isinstance(result.meta, dict) else {}
             if result.status == "error" or meta.get("skipped"):
                 return [], {}
@@ -329,7 +329,7 @@ def tool_phase_clippy():
 
 
 def tool_phase_clippy_pedantic():
-    """Zero-weight backlog phase (D-B): forced groups, tier 4, no potential."""
+    """Zero-weight backlog phase: forced groups, tier 4, no potential."""
     return _make_rust_tool_phase(
         RUST_CLIPPY_BACKLOG_LABEL,
         lambda path: run_cargo_result(

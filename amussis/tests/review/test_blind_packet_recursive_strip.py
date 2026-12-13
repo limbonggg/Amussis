@@ -133,7 +133,7 @@ def test_reviewer_needed_fields_survive() -> None:
     assert blind["language"] == "python"
     assert blind["dimensions"] == ["naming_quality"]
     assert blind["dimension_prompts"] == {"naming_quality": "rubric"}
-    # RV-P0-1/D-G allowlist supersedes the old denylist survival pins:
+    # Allowlist supersedes the old denylist survival pins:
     # scan_evidence and dimension_contexts carry prior-cycle signal and
     # are excluded by construction (file-derived context survives).
     assert "scan_evidence" not in blind["holistic_context"]
@@ -150,7 +150,7 @@ def test_reviewer_needed_fields_survive() -> None:
 
 
 def test_existing_issues_dropped_under_allowlist() -> None:
-    """RV-P0-1/D-G: prior-verdict sections are excluded by construction.
+    """Prior-verdict sections are excluded by construction.
 
     Supersedes the earlier survival pin: ``review_context.existing_issues``
     names prior verdicts, so the blind copy drops the section wholesale

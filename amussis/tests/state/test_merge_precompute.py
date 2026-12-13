@@ -142,7 +142,7 @@ def test_verify_disappeared_fixed_record_in_excluded_file_gains_no_verification(
 
 
 def test_verify_disappeared_import_only_open_issue_is_exempt_from_second_guard():
-    """M4 contract (updated pin): import-origin OPEN rows are exempt at
+    """Contract (updated pin): import-origin OPEN rows are exempt at
     BOTH exclusion guards — a scan-time exclusion must not auto-resolve
     user-held review work. This test previously pinned the defective
     second-guard stamp; the mechanical control below still stamps.

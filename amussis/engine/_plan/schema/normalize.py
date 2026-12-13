@@ -39,8 +39,8 @@ _OBJECT_VALUE_MAPS = ("clusters", "superseded", "skipped")
 
 _ID_LISTS = ("queue_order", "deferred", "promoted_ids", "uncommitted_issues")
 
-# ``active_triage_issue_ids`` is deliberately NOT in this repair list
-# (Q7): it is the frozen triage scope, and repairing corruption to ``[]``
+# ``active_triage_issue_ids`` is deliberately NOT in this repair list:
+# it is the frozen triage scope, and repairing corruption to ``[]``
 # would silently widen a later triage to the whole live set. Like the
 # protected record, a corrupt value survives load untouched so the
 # validated readers raise ``TriageScopeCorrupt`` and the triage command
@@ -615,7 +615,7 @@ def normalize_cluster_defaults(
     Superseded ids are excluded from every membership source (current
     issue_ids, execution-log recovery, and override pointers): a scan that
     superseded an id already recorded the disposition, and log replay must
-    never resurrect it (Q1). Skipped ids keep membership — skipping retains
+    never resurrect it. Skipped ids keep membership — skipping retains
     cluster ownership deliberately; only supersession strips it.
     """
     recovered_members, hash_lookup, removed_members = _execution_log_cluster_members(

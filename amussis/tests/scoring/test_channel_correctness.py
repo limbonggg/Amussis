@@ -1,10 +1,10 @@
-"""W6a regression pins: S1, S2-residual clamp, S3, S5, S6, S8, D-C.
+"""Score-channel regression pins.
 
-Each pin failed on the pre-fix base and passes after its fix (see the
-worker report for the captured fail-pre evidence). S6 is documentation-only
-in ``docs/scoring.md``; its pin below passes before and after by design —
-it pins the current loc-unit charge so a future confidence-folding change
-must update the pin and the docs deliberately together.
+Each pin failed on the pre-fix base and passes after its fix. The
+documentation pin below passes before and after by design — it pins the
+current loc-unit charge in ``docs/scoring.md`` so a future
+confidence-folding change must update the pin and the docs deliberately
+together.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def _scored(potentials, items=(), assessments=None):
     return state
 
 
-# ---------------------------------------------------------------- S1
+# ---------------------------------------------------------------- Unverified-resolution denominators
 
 @pytest.mark.parametrize("status", ["fixed", "false_positive"])
 def test_unverified_resolution_only_detector_gets_a_denominator(status):
@@ -75,7 +75,7 @@ def test_unverified_resolution_only_detector_gets_a_denominator(status):
 
 
 def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
-    """The loc-weighted detector synthesizes in its own unit too (S1).
+    """The loc-weighted detector synthesizes in its own unit too.
 
     ``_loc_weight_denominator`` gates on its modes' failure sums and counts
     findings per mode; with ``verified_strict`` in the synthesis modes a
@@ -129,7 +129,7 @@ def test_verified_only_charge_matches_open_sibling_denominator():
     assert with_open["scoring_integrity"]["unscored_detectors"] == {"unused": 2}
 
 
-# ---------------------------------------------------------------- S2 residual
+# ---------------------------------------------------------------- Aggregate channel clamp
 
 @pytest.mark.parametrize(
     "dim",
@@ -212,7 +212,7 @@ def test_every_corrupt_spelling_clamps_not_just_strings():
         ), corrupt
 
 
-# ---------------------------------------------------------------- S3
+# ---------------------------------------------------------------- Bundle mutation
 
 def test_bundle_matches_persisted_path_for_unassessed_pool():
     bundle = compute_score_bundle(
@@ -267,9 +267,9 @@ def test_materialize_does_not_mutate_the_bundle():
     assert bundle.overall_score == 99.0
 
 
-# ---------------------------------------------------------------- S5
+# ---------------------------------------------------------------- Verified-channel impact
 
-# ---------------------------------------------------------------- S8
+# ---------------------------------------------------------------- Impact fixtures
 
 def _impact_dims():
     return {
@@ -323,7 +323,7 @@ def test_verified_impact_refuses_until_verified_payloads_exist():
     assert view["Code quality"]["detectors"]["unused"]["weighted_failures"] == 100.0
 
 
-# ---------------------------------------------------------------- D-C
+# ---------------------------------------------------------------- Coverage scaling
 
 def _blend(subj_rows, mech_score=80.0):
     dims = {
@@ -379,12 +379,12 @@ def test_dc_fraction_is_monotone_in_assessed_coverage():
 
 
 def test_dc_configured_total_matches_the_registry():
-    """Ratchet: the hardcoded D-C denominator must track the scorecard.
+    """Ratchet: the hardcoded coverage-scaling denominator must track the scorecard.
 
     ``SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL`` is a constant because the
     aggregate has no language to resolve per-lang weights against; if the
     registry weights change, this pin fails and the constant must move with
-    them — otherwise the D-C share silently rots.
+    them — otherwise the coverage-scaled share silently rots.
     """
     from amussis.engine._scoring.policy.core import (
         SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL,
@@ -428,7 +428,7 @@ def test_dc_zero_assessed_weight_means_no_subjective_pool():
 
 
 def test_dc_partial_zero_no_longer_caps_headline_at_mechanical_fraction():
-    """Naming @ 0 with mech 100: overall stays near 100, not 25 (S9/D-C)."""
+    """Naming @ 0 with mech 100: overall stays near 100, not 25."""
     bd = _blend([("Naming quality", 2.0, 0.0)], mech_score=100.0)
     assert bd["overall_score"] > 98.0
 
@@ -442,7 +442,7 @@ def test_dc_end_to_end_single_assessment_moves_headline_only_slightly():
     assert state["overall_score"] < 100.0
 
 
-# ---------------------------------------------------------------- S6 (doc pin)
+# ---------------------------------------------------------------- Loc-unit charge (doc pin)
 
 def test_loc_weighted_charge_ignores_confidence_by_design():
     """test_coverage charges the file's loc weight; confidence does not fold in.

@@ -297,7 +297,7 @@ def _persisted_execute_board_with_stale_residue() -> tuple[dict, dict]:
 def test_persisted_execute_board_survives_stale_queue_residue() -> None:
     plan, state = _persisted_execute_board_with_stale_residue()
 
-    # Q12: single-state callers must supply the cross-language id union;
+    # Single-state callers must supply the cross-language id union;
     # without it, absent-from-state ids fail closed (kept) instead of
     # pruning as stale.
     result = reconcile_plan(plan, state, target_strict=95.0, known_ids=set())

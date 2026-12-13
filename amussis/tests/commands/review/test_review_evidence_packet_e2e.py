@@ -351,7 +351,7 @@ def test_importing_packet_a_after_packet_b_prepared_joins_packet_a(
 def test_status_between_prepare_and_import_preserves_the_evidence_join(
     tmp_path: Path,
 ) -> None:
-    """The exact F1 repro: an everyday read-only command must not erase the join."""
+    """An everyday read-only command must not erase the join."""
     root = _project(tmp_path)
     (root / "src" / "real.py").write_text(
         "open(__file__).close()\n", encoding="utf-8"
@@ -493,7 +493,7 @@ def test_typescript_prepare_from_subdirectory_emits_canonical_evidence(
 def test_symlink_alias_files_read_matches_frozen_evidence_end_to_end(
     tmp_path: Path,
 ) -> None:
-    """The F3 repro: spelling the symlink measures as reading the real file."""
+    """Spelling the symlink measures as reading the real file."""
     root = _project(tmp_path)
     real = root / "src" / "real.py"
     real.write_text("open(__file__).close()\n", encoding="utf-8")
@@ -522,7 +522,7 @@ _E2E_ANCHOR_KEY = "e2e-anchor-key-that-is-long-enough-32chars"
 
 
 def test_conflicting_valid_hmacs_degrade_end_to_end(tmp_path: Path) -> None:
-    """The F4 repro: a correct SHA plus conflicting valid HMACs never launder."""
+    """A correct SHA plus conflicting valid HMACs never launder."""
     root = _project(tmp_path)
     (root / "src" / "real.py").write_text(
         "open(__file__).close()\n", encoding="utf-8"
@@ -676,7 +676,7 @@ def test_coverage_display_survives_packet_and_query_deletion(tmp_path: Path) -> 
 def test_retargeted_symlink_after_prepare_does_not_inflate_coverage(
     tmp_path: Path,
 ) -> None:
-    """The B1 repro: a frozen expectation must not follow a later retarget.
+    """A frozen expectation must not follow a later retarget.
 
     Prepare freezes ``src/real.py`` as a plain file. The file is then replaced
     by a symlink to ``src/other.py`` and the reviewer reports reading

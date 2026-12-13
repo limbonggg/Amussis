@@ -1,4 +1,4 @@
-"""W65-D regression: the version ladder must RENAME legacy triage ids, not drop them.
+"""The version ladder must RENAME legacy triage ids, not drop them.
 
 The epic triage record has two container eras: v5 payloads stored it under
 ``epic_synthesis_meta`` (writer shape: ``synthesized_ids``, ``last_run``,
@@ -298,7 +298,7 @@ def test_a_corrupt_legacy_active_scope_never_breaks_the_set_readers(
     tmp_path,
 ) -> None:
     """Tolerant set readers survive a corrupt legacy freeze; the
-    validated frozen-scope reader refuses fail-closed (Q7). Raw
+    validated frozen-scope reader refuses fail-closed. Raw
     ``set(42)`` iteration sites were migrated to validated/coerced
     reads, so corruption is no longer repaired away at load."""
     plan = _load_payload(

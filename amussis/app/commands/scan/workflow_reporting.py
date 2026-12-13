@@ -419,7 +419,7 @@ def _reset_subjective_assessments_for_scan_reset(
 ) -> int:
     """Reset known subjective dimensions to 0 so the next scan starts fresh.
 
-    RV-P1-5: the catalog ``reset_on_scan: false`` flag now governs
+    The catalog ``reset_on_scan: false`` flag now governs
     *existing* keys as documented. Previously every present key reset
     regardless of its flag (the flag only controlled which absent keys
     got placeholder entries), so an operator running

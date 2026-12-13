@@ -191,7 +191,7 @@ def print_triage_state_line(
     return True
 
 
-# One force-resolve bypass contract everywhere (F3): `--force-resolve
+# One force-resolve bypass contract everywhere: `--force-resolve
 # --note "<50+ chars>" --confirm`. cmd_plan_resolve pre-validates every real
 # resolve with validate_attestation (phrases "i have actually" + "not
 # gaming") BEFORE this gate runs; its --confirm path synthesizes that
@@ -201,7 +201,7 @@ def print_triage_state_line(
 # prints. Acceptance: bypass + note>=50 + phrase-valid attestation (the
 # same predicate the pre-validator enforces; byte-equality to the
 # synthesized string would reject hand-written attestations with the
-# same phrases but a different joiner — the exact failure F3 exists to
+# same phrases but a different joiner — the exact failure this contract exists to
 # kill). An --attest-only bypass (no note) cannot survive the
 # pre-validator, so it is refused here too.
 _BYPASS_SPELLING = (
@@ -243,7 +243,7 @@ def require_triage_current_or_exit(
 ) -> None:
     """Gate: raise PlanGateBlockedError (exit 3) when triage is stale and not bypassed.
 
-    The bypass is the unified F3 contract: ``bypass`` (--force-resolve)
+    The bypass is the unified contract: ``bypass`` (--force-resolve)
     plus a ``note`` of 50+ chars and a phrase-valid attestation (see
     :func:`_bypass_attestation_ok`).
     """

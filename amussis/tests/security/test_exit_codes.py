@@ -1,4 +1,4 @@
-"""S4: the exit-code taxonomy.
+"""The exit-code taxonomy.
 
 Callers script against these numbers, so they are a contract, not an
 implementation detail. Before this work every exception exited ``1`` unless a

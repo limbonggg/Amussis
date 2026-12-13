@@ -35,7 +35,7 @@ class ReviewImportConfig:
     operator_attested: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
-    # RV-P0-3/D-E: opt-in fixed disposition for unreported findings in
+    # Opt-in fixed disposition for unreported findings in
     # covered dimensions (default quarantines instead).
     resolve_missing: bool = False
 
@@ -76,7 +76,7 @@ def imported_assessment_keys(issues_data: NormalizedReviewImportPayload) -> set[
     return keys
 
 
-# RV-P0-4: provisional manual-override scores expire at scan_count+2, not
+# Provisional manual-override scores expire at scan_count+2, not
 # +1. The documented happy path is ``--import --scan-after-import``: the
 # follow-up scan spawned by the importing command itself is scan N+1 and
 # must NOT expire the just-stamped scores before the operator reads them;

@@ -33,7 +33,7 @@ def _packet(*, with_rationale: bool) -> dict:
             }
         },
     }
-    # RV-P2-1: trusted imports always carry judgment; the no-rationale
+    # Trusted imports always carry judgment; the no-rationale
     # variant differs only by omitting strengths/context_updates.
     packet["dimension_judgment"] = {
         _DIMENSION: (
@@ -108,7 +108,7 @@ def test_import_door_persists_dimension_judgment_and_context_updates(
 def test_import_door_without_rationale_fields_writes_no_empty_keys(
     tmp_path: Path,
 ) -> None:
-    # RV-P2-1 note: a judgment-less trusted packet is refused at parse,
+    # Note: a judgment-less trusted packet is refused at parse,
     # so the "without rationale" packet carries minimal judgment and
     # this pin now covers its remaining half — no context_updates means
     # no dimension_contexts keys are written.

@@ -1,4 +1,4 @@
-"""P3 — a corrupt legacy assessment must be marked placeholder, not measured 0.
+"""A corrupt legacy assessment must be marked placeholder, not measured 0.
 
 ``_mark_stale_assessments_on_review_resolve`` migrates a legacy non-dict
 ``subjective_assessments`` entry when a review issue resolves.  The old code

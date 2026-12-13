@@ -26,7 +26,7 @@ _SWEEP_FLAGS = pytest.mark.parametrize(
 
 
 def _judgment(*dimensions: str) -> dict:
-    """RV-P2-1 trusted-mode judgment + high-score notes for *dimensions*."""
+    """Trusted-mode judgment + high-score notes for *dimensions*."""
     return {
         "dimension_judgment": {
             d: {"dimension_character": "mixed", "score_rationale": "evidence fixture"}
@@ -133,7 +133,7 @@ def test_partial_trusted_import_preserves_unrelated_findings_and_assessments(
         tmp_path,
     )
 
-    # RV-P0-3: without --resolve-missing and without joined coverage
+    # Without --resolve-missing and without joined coverage
     # evidence, an unreported covered finding quarantines (held), never
     # silently fixes — for every sweep flag. Dimension scope still
     # protects unrelated dimensions entirely.
@@ -214,7 +214,7 @@ def test_comprehensive_explicit_dimension_scope_resolves_all_superseded_findings
         tmp_path,
     )
 
-    # RV-P0-3: an explicit full sweep still needs joined coverage (or
+    # An explicit full sweep still needs joined coverage (or
     # --resolve-missing) to fix; without either, both quarantine.
     assert diff.get("quarantined") == 2
     assert diff["auto_resolved"] == 0
@@ -249,7 +249,7 @@ def test_reconciliation_normalizes_covered_and_existing_dimensions(detector: str
         full_sweep_included=True,
     )
 
-    # RV-P0-3: full sweep alone no longer fixes — joined coverage must
+    # Full sweep alone no longer fixes — joined coverage must
     # also meet the gate (no coverage input here, so quarantine).
     assert diff.get("quarantined") == 1
     assert diff["auto_resolved"] == 0

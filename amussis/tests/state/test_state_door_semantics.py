@@ -1,13 +1,13 @@
-"""Contract tests for the state/plan write doors (D2, D4, D5).
+"""Contract tests for the state/plan write doors.
 
 Three properties, each one a defect that shipped silently:
 
-* **D2 — the mutator's returned document is the one that persists.** A mutator
+* **The mutator's returned document is the one that persists.** A mutator
   that rebuilt the document had its work dropped on the floor: the door saved
   the object it had loaded and the command still exited 0.
-* **D4 — a mutation that changes nothing does not write.** The write was a
+* **A mutation that changes nothing does not write.** The write was a
   no-op that also rotated ``state.json.bak`` off the copy worth keeping.
-* **D5 — the transaction rollback writes durably.** A rollback is the last
+* **The transaction rollback writes durably.** A rollback is the last
   chance to restore a consistent file; a torn one leaves neither document
   readable.
 """

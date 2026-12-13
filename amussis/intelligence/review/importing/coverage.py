@@ -63,7 +63,7 @@ class ExpectedEvidenceExtraction(NamedTuple):
     unresolvable project root) degrade to unknown with a warning, and a
     genuinely absent identity stays silent unknown.
 
-    ``packet_binding`` (SEC-S5) records how strongly the join was bound:
+    ``packet_binding`` records how strongly the join was bound:
     ``"hmac"`` when a supplied HMAC verified over the matched bytes,
     ``"sha_only"`` when content matched without authentication, ``"none"``
     when no packet joined (or a preserved legacy expectation was kept).
@@ -730,7 +730,7 @@ def persist_coverage_and_usage(
                 )
                 if preserved is not None:
                     expected_files, files_expected = preserved
-            # SEC-S5: a preserved legacy expectation was not bound by
+            # A preserved legacy expectation was not bound by
             # this import's packet join, so it records "none" honestly.
             entry_binding = packet_binding
             if files_expected is not None and expected_evidence.get(dimension) is None:
@@ -743,7 +743,7 @@ def persist_coverage_and_usage(
                 "imported_at": imported_at,
                 "reviewed_scan_count": scan_count,
             }
-            # SEC-S5: an unbound join ("none") is the historical default
+            # An unbound join ("none") is the historical default
             # and stays absent so legacy entry shapes are unchanged; a
             # real binding (hmac/sha_only) is always recorded.
             if entry_binding != "none":

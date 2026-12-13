@@ -70,7 +70,7 @@ def store_assessments(
 ) -> dict[str, dict[str, Any]]:
     """Store dimension assessments in state.
 
-    Returns the per-dimension delta map (RV-P2-3): for every dimension
+    Returns the per-dimension delta map: for every dimension
     that replaced a prior *measured* assessment, ``{prev_score, score,
     delta, prev_assessed_at}``. The store persists ``prev_score`` /
     ``delta`` / ``prev_assessed_at`` on the entry itself (before
@@ -155,7 +155,7 @@ def store_assessments(
             entry["component_scores"] = cleaned_scores
         if cleaned_judgment:
             entry["judgment"] = cleaned_judgment
-        # RV-P2-3: carry the replaced verdict forward as prev_* before
+        # Carry the replaced verdict forward as prev_* before
         # overwrite. Read from the pre-write store (``existing`` above);
         # a placeholder/reset prior carries no verdict, so prev_score
         # stays absent and no delta is fabricated. A same-score re-store
@@ -199,7 +199,7 @@ def stale_weighted_share(
 ) -> float | None:
     """Configured-weight share carried by stale (refresh-due) assessments.
 
-    RV-P1-5: a plain scan resets nothing, so assessments survive across
+    A plain scan resets nothing, so assessments survive across
     scans; the score output must say how much of the subjective pool is
     stale instead of presenting cycle-1 verdicts as current. An
     assessment is stale when it carries ``needs_review_refresh`` (set by

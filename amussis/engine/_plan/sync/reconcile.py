@@ -189,11 +189,11 @@ def _restore_reappeared_superseded_ids(
         was_done = infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DONE
         add_to_cluster(plan, origin, [fid])
         if was_done:
-            # ``add_to_cluster`` reactivates done clusters (Q9); here the
+            # ``add_to_cluster`` reactivates done clusters; here the
             # shared sync owns the reactivation record, so undo the flip
             # and let it fire with its ``cluster_reactivated`` log entry.
             cluster["execution_status"] = EXECUTION_STATUS_DONE
-        # Log the re-attachment (Q1): the supersession strip wrote a
+        # Log the re-attachment: the supersession strip wrote a
         # system ``cluster_remove``; without a later ``cluster_add`` the
         # next load-time replay would strip the restored member again.
         append_log_entry(
@@ -374,7 +374,7 @@ def reconcile_plan_after_scan(
     )
     _restore_reappeared_superseded_ids(plan, state, result=result)
 
-    # Resurface BEFORE the cluster sync (Q16): a resurfaced member flips
+    # Resurface BEFORE the cluster sync: a resurfaced member flips
     # deferred -> open here, so the shared sync below reactivates its
     # done cluster in this same scan instead of the next one.
     # Folded count: a measurement must not age a skip past its threshold.

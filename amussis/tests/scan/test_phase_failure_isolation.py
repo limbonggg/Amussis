@@ -1,4 +1,4 @@
-"""M8: one crashing detector phase must not abort the whole scan.
+"""One crashing detector phase must not abort the whole scan.
 
 ``_run_phases`` used to call ``phase.run`` unguarded, so any unexpected
 exception escaped ``generate_issues`` before the merge: nothing was persisted

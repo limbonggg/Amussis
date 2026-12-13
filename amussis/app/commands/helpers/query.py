@@ -29,7 +29,7 @@ class QueryWriter:
             detail = result.message or "unknown write failure"
             # Best-effort must stay best-effort: a dead stderr here would
             # raise ENOSPC through a path whose contract is "failure does
-            # not move the exit code" (final-gate C12 hole, same class as
+            # not move the exit code" (same class as
             # the core query writer's confirmation line).
             with contextlib.suppress(BrokenPipeError, OSError):
                 print(

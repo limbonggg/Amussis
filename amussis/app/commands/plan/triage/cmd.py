@@ -14,7 +14,7 @@ from .workflow import run_triage_workflow
 def cmd_plan_triage(args: argparse.Namespace) -> None:
     """Run staged triage workflow: strategize -> observe -> reflect -> organize -> enrich -> sense-check -> commit.
 
-    Q7: a corrupt persisted frozen scope fails closed at this boundary —
+    A corrupt persisted frozen scope fails closed at this boundary —
     triage never silently widens to the whole live set. The user recovers
     by re-freezing (remove the corrupt ``active_triage_issue_ids`` value
     or restart triage), never by having the scope discarded for them.

@@ -1926,7 +1926,7 @@ class TestImportLinterAdapter:
         assert any("followlinks" in note for note in result.residual_risks)
 
     def test_resolution_ignores_relative_and_in_tree_path_entries(self, tmp_path):
-        """PATH is rebuilt from absolute out-of-tree entries only (F4 arm)."""
+        """PATH is rebuilt from absolute out-of-tree entries only."""
         self._write_config(tmp_path)
         seen: dict[str, str | None] = {}
         outside = tmp_path.parent / "system-bin"

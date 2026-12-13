@@ -2,7 +2,7 @@
 
 Every Rust detector historically re-read the corpus through
 ``read_text_or_none`` and re-ran its own ``strip_rust_comments`` char scan
-(PERF-P0-2: ~4-5 s of redundant read+strip at 68k LOC). This module routes
+(~4-5 s of redundant read+strip at 68k LOC). This module routes
 policy/smell/deps/extractor reads through the scan-scoped
 ``read_file_text`` cache and memoizes the derived views detectors actually
 need — comment-stripped (preserve_lines), stripped (compact), and

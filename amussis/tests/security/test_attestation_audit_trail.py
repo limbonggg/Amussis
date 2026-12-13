@@ -1,4 +1,4 @@
-"""Pins for the attestation audit trail (G-F4 / G-F5).
+"""Pins for the attestation audit trail.
 
 Every attestation-gated scope lever — ``zone set`` into a finding-removing
 zone, ``exclude``, and ``config set <operator-scope key>`` — verifies a human

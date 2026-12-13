@@ -1,6 +1,6 @@
 """Contract tests for the LangConfig -> LangRun delegation surface.
 
-W65-B (HIGH): ``LangConfig.boilerplate_min_lines`` was declared on the config
+``LangConfig.boilerplate_min_lines`` was declared on the config
 and set by plugins (Rust -> 8) but never delegated to ``LangRun``, so the
 consumer in ``base/shared_phases_review.py``::
 

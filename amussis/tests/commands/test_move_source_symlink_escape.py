@@ -1,4 +1,4 @@
-"""F5: a directory move whose source holds an escaping symlink.
+"""A directory move whose source holds an escaping symlink.
 
 ``move <dir> <dest>`` collects every file under the source and *resolves* it,
 then :func:`build_directory_move_plan` derives each file's new position from

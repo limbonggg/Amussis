@@ -70,7 +70,7 @@ def _record(state: dict, identifier: str) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# P0-3: quarantine instead of silent FIXED
+# Quarantine instead of silent FIXED
 # --------------------------------------------------------------------------- #
 def test_unreported_finding_is_quarantined_not_fixed_by_default(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.holistic import import_holistic_issues
@@ -209,7 +209,7 @@ def test_reimport_reopens_quarantined_when_reported_again(tmp_path: Path) -> Non
 
 
 # --------------------------------------------------------------------------- #
-# P0-4: provisional expiry + coverage exclusion
+# Provisional expiry + coverage exclusion
 # --------------------------------------------------------------------------- #
 def test_provisional_stamps_scan_count_plus_two() -> None:
     from amussis.app.commands.review.importing.flags import (
@@ -262,7 +262,7 @@ def test_expired_provisional_does_not_resolve_coverage_issue() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# P1-1: str -> [str] normalization
+# str -> [str] normalization
 # --------------------------------------------------------------------------- #
 def test_bare_string_evidence_and_related_files_normalize(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.holistic_issue_flow import (
@@ -285,7 +285,7 @@ def test_bare_string_evidence_and_related_files_normalize(tmp_path: Path) -> Non
 
 
 # --------------------------------------------------------------------------- #
-# P2-4: explicit kind replaces positive-prefix heuristic
+# Explicit kind replaces positive-prefix heuristic
 # --------------------------------------------------------------------------- #
 def test_positive_summary_without_kind_still_imports_as_defect(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.holistic_issue_flow import (
@@ -325,7 +325,7 @@ def test_explicit_positive_kind_is_skipped(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# P2-1: judgment presence + high-score note + thresholds
+# Judgment presence + high-score note + thresholds
 # --------------------------------------------------------------------------- #
 def test_trusted_mode_requires_judgment(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.parse import (
@@ -430,7 +430,7 @@ def test_score_threshold_boundaries_are_explicit() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# P2-3: prev_score / delta persisted + outcome diff
+# prev_score / delta persisted + outcome diff
 # --------------------------------------------------------------------------- #
 def test_reimport_persists_prev_score_and_delta(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.holistic import import_holistic_issues
@@ -471,7 +471,7 @@ def test_reimport_persists_prev_score_and_delta(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# P2-5: duplicate identifier across sweep/per-dimension + persona by family
+# Duplicate identifier across sweep/per-dimension + persona by family
 # --------------------------------------------------------------------------- #
 def test_duplicate_identifier_warns_across_dimensions(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.holistic_issue_flow import (
@@ -506,7 +506,7 @@ def test_persona_assigned_by_dimension_family() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# SEC-S5 / P2-2: packet_binding + drift guard
+# Packet binding + drift guard
 # --------------------------------------------------------------------------- #
 def test_packet_binding_recorded_and_surfaced(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.coverage import (
@@ -522,7 +522,7 @@ def test_packet_binding_recorded_and_surfaced(tmp_path: Path) -> None:
         utc_now_fn=lambda: _NOW,
     )
     entry = state["dimension_coverage"]["naming_quality"]
-    # SEC-S5: "none" is the absent historical default; a real binding
+    # "none" is the absent historical default; a real binding
     # (hmac/sha_only) is always recorded explicitly.
     assert entry.get("packet_binding", "none") == "none"
     state2: dict = {"scan_count": 2}
@@ -630,7 +630,7 @@ def test_attested_import_refuses_session_drift(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# P1-5: reset_on_scan governs existing keys
+# reset_on_scan governs existing keys
 # --------------------------------------------------------------------------- #
 def test_reset_on_scan_false_existing_key_is_preserved() -> None:
     from amussis.app.commands.scan.workflow_reporting import (
@@ -664,7 +664,7 @@ def test_stale_weighted_share_helper() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# P0-1 content half: blind packet allowlist
+# Blind packet allowlist
 # --------------------------------------------------------------------------- #
 def _nested_anchor_packet() -> dict:
     return {

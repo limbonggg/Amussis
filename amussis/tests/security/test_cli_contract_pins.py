@@ -1,4 +1,4 @@
-"""W8 CLI contract pins .
+"""CLI contract pins.
 
 Each test names the finding it pins. Fixtures drive the real code paths
 (subprocess for stream/exit contracts); nothing is monkeypatched inside a
@@ -140,7 +140,7 @@ class _DeadStream(io.StringIO):
 
 
 # --------------------------------------------------------------------------
-# C4: machine `code` must derive from the final exit code.
+# Machine `code` must derive from the final exit code.
 # --------------------------------------------------------------------------
 
 
@@ -189,7 +189,7 @@ class TestC4CodeDerivation:
 
 
 # --------------------------------------------------------------------------
-# C12: dead stderr must not mask the taxonomy exit.
+# Dead stderr must not mask the taxonomy exit.
 # --------------------------------------------------------------------------
 
 
@@ -211,7 +211,7 @@ class TestC12DeadStderr:
     def test_funnel_preserves_usage_exit_with_dead_stderr(
         self, tmp_path: Path
     ):
-        """``--lang klingon ... 2>/dev/full`` keeps rc 2 (C12 probe).
+        """``--lang klingon ... 2>/dev/full`` keeps rc 2.
 
         The fixture carries a completed scan so the unknown-language
         refusal (2) is the first gate reached, not scan-required (3).
@@ -234,7 +234,7 @@ class TestC12DeadStderr:
 
 
 # --------------------------------------------------------------------------
-# C1: broken pipe / ENOSPC on stdout -> one stderr line, exit 1, no traceback.
+# Broken pipe / ENOSPC on stdout -> one stderr line, exit 1, no traceback.
 # --------------------------------------------------------------------------
 
 
@@ -307,7 +307,7 @@ class TestC1Enospc:
 
 
 # --------------------------------------------------------------------------
-# C2: LockTimeoutError must not be rewrapped to exit 1.
+# LockTimeoutError must not be rewrapped to exit 1.
 # --------------------------------------------------------------------------
 
 
@@ -389,7 +389,7 @@ class TestC2LockTimeout:
 
 
 # --------------------------------------------------------------------------
-# C3: status --json handler-time refusals emit exactly one document.
+# Status --json handler-time refusals emit exactly one document.
 # --------------------------------------------------------------------------
 
 
@@ -414,7 +414,7 @@ class TestC3StatusJsonRefusals:
 
 
 # --------------------------------------------------------------------------
-# C5: prepare no-files exits 2; malformed packet stays 1.
+# Prepare no-files exits 2; malformed packet stays 1.
 # --------------------------------------------------------------------------
 
 
@@ -457,7 +457,7 @@ class TestC5PrepareExitCodes:
 
 
 # --------------------------------------------------------------------------
-# C7: bare invocation exits 2 with help on stderr.
+# Bare invocation exits 2 with help on stderr.
 # --------------------------------------------------------------------------
 
 
@@ -477,7 +477,7 @@ class TestC7BareInvocation:
 
 
 # --------------------------------------------------------------------------
-# C8: colorize gates on the stderr stream at stderr print sites.
+# Colorize gates on the stderr stream at stderr print sites.
 # --------------------------------------------------------------------------
 
 
@@ -546,7 +546,7 @@ class TestC8ColorizeStream:
 
 
 # --------------------------------------------------------------------------
-# C9 / UX-F6.2: review non-coverage modes refuse --format json (exit 2).
+# Review non-coverage modes refuse --format json (exit 2).
 # --------------------------------------------------------------------------
 
 
@@ -586,7 +586,7 @@ class TestC9ReviewFormatRefusal:
         )
 
     def test_refusal_emits_exactly_one_error_document(self, tmp_path: Path):
-        """F6.2: a refused JSON caller gets the envelope, never empty stdout."""
+        """A refused JSON caller gets the envelope, never empty stdout."""
         root = _scanned_project(tmp_path)
         result = _run_cli(
             tmp_path, root, "review", "--merge", "--format", "json"
@@ -599,7 +599,7 @@ class TestC9ReviewFormatRefusal:
 
 
 # --------------------------------------------------------------------------
-# C10: guardrail advisories go to stderr when --output is set.
+# Guardrail advisories go to stderr when --output is set.
 # --------------------------------------------------------------------------
 
 
@@ -699,7 +699,7 @@ class TestC10GuardrailStreams:
 
 
 # --------------------------------------------------------------------------
-# C11: dev workflow joins the error-document funnel.
+# Dev workflow joins the error-document funnel.
 # --------------------------------------------------------------------------
 
 
@@ -722,7 +722,7 @@ class TestC11DevWorkflowFunnel:
 
 
 # --------------------------------------------------------------------------
-# UX-F6.1: plan resolve --format json emits one result document.
+# Plan resolve --format json emits one result document.
 # --------------------------------------------------------------------------
 
 
@@ -745,7 +745,7 @@ class TestResolveJsonDocument:
     def test_resolve_json_dead_stderr_keeps_document(
         self, tmp_path: Path
     ):
-        """C12 on the new surface: dead stderr must not fail a success.
+        """On the new surface: dead stderr must not fail a success.
 
         Portable form: the child replaces ``sys.stderr`` with an object
         whose writes and flush fail, and leaves a partial line buffered,
@@ -849,7 +849,7 @@ class TestResolveJsonDocument:
 
 
 # --------------------------------------------------------------------------
-# UX-F6.3: status --json carries the strict_target block.
+# Status --json carries the strict_target block.
 # --------------------------------------------------------------------------
 
 

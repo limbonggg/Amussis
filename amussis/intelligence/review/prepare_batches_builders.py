@@ -186,7 +186,7 @@ def build_investigation_batches(
 
         batches.append(batch)
 
-    # RV-P2-5: persona by dimension family, not round-robin order.
+    # Persona by dimension family, not round-robin order.
     for batch in batches:
         raw_dims = batch.get("dimensions")
         if isinstance(raw_dims, list) and raw_dims:

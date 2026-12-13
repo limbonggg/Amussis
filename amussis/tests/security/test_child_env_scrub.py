@@ -2861,7 +2861,7 @@ def test_explicit_override_cannot_readd_scrubbed_key(
 def test_raw_environ_caller_cannot_readd_scrubbed_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Reviewer shape (M11): ``{**os.environ}`` handed in by a caller must
+    """Reviewer shape: ``{**os.environ}`` handed in by a caller must
     not re-add the anchor past the scrub, via overrides or via ``base=``,
     while unrelated overrides still land."""
     monkeypatch.setenv(ANCHOR_KEY, "raw-secret")
@@ -2942,7 +2942,7 @@ def test_real_child_cannot_see_anchor_key(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 # ---------------------------------------------------------------------------
-# Linux /proc readback probe (B2): scrubbing the child's own env is not
+# Linux /proc readback probe: scrubbing the child's own env is not
 # enough while the parent stays dumpable — a same-uid child reads the
 # anchor back from /proc/<ppid>/environ (the initial-stack snapshot, so
 # popping os.environ does not help). The intermediary parent below is
@@ -3298,7 +3298,7 @@ def test_jscpd_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
     jscpd_process._run_jscpd_command(["jscpd", "--version"], timeout=5, env=None)
     _assert_scrubbed(captured.get("env"))
     # A caller handing raw os.environ as the overlay must not re-add the
-    # anchor past spawn-time scrubbing (M11), while its overlay survives.
+    # anchor past spawn-time scrubbing, while its overlay survives.
     jscpd_process._run_jscpd_command(
         ["jscpd", "--version"], timeout=5, env={**os.environ}
     )

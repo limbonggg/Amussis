@@ -282,7 +282,7 @@ DETECTORS: dict[str, DetectorMeta] = {
         "clippy pedantic backlog",
         "Code quality",
         "manual_fix",
-        "review opt-in pedantic/cargo/restriction Clippy backlog; zero score weight (D-B)",
+        "review opt-in pedantic/cargo/restriction Clippy backlog; zero score weight",
         tier=4,
     ),
     "cargo_error": DetectorMeta(

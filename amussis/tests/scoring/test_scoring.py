@@ -494,7 +494,7 @@ class TestVerifiedStrictInvariant:
     lenient); and the aggregate clamps each stricter channel to the
     channel below it, so a *present-but-corrupt* field — which keeps its
     per-field absent default 0.0 in its own channel — can no longer invert
-    the tuple either (S2 residual). Recorded dimension values are never
+    the tuple either. Recorded dimension values are never
     rewritten; the clamp is a property of the aggregate only, pinned in
     ``test_corrupt_present_fields_keep_per_channel_zero``.
     """
@@ -609,7 +609,7 @@ class TestVerifiedStrictInvariant:
         The missing-key ladder (verified→strict→lenient) preserves the
         ordering for legacy/sparse rows, and a field that is present and
         unreadable keeps the documented per-field absent default instead of
-        borrowing a neighbour channel's value. What changes (S2 residual)
+        borrowing a neighbour channel's value. What changes
         is the *aggregate*: each stricter channel is capped at the channel
         below, so the tuple can never invert even though the corrupt field
         still reads 0.0 in its own channel:
@@ -819,7 +819,7 @@ class TestComputeHealthBreakdown:
             },
         }
         breakdown = compute_health_breakdown(scores)
-        # D-C: one dimension of weight 22 out of the configured 123 spends
+        # One dimension of weight 22 out of the configured 123 spends
         # only its coverage share of the 75% budget; the remainder goes to
         # mechanical. Full coverage (all 20) restores 0.25/0.75 exactly —
         # see test_channel_correctness.py.

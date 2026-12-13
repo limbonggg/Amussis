@@ -332,7 +332,7 @@ def _prune_stale_review_queue_entries(
             continue
         if issue_id in live_review_ids:
             continue
-        # Q12: an id absent from this state may be live work owned by a
+        # An id absent from this state may be live work owned by a
         # sibling language state. ``known_ids=None`` (single-state caller)
         # cannot distinguish dead from foreign-owned, so fail closed:
         # keep the queue entry. Dead ids still prune whenever the
@@ -570,7 +570,7 @@ def reconcile_plan(
         if result.triage.injected:
             _log_gate_changes(plan, "sync_triage", {"injected": True})
 
-    # Phase cleanup runs BEFORE display-phase derivation (Q12): pruned
+    # Phase cleanup runs BEFORE display-phase derivation: pruned
     # synthetics must not inflate the persisted phase/progress for one
     # cycle. The cleanup targets the phase the queue is transitioning
     # into; derive it from the pre-cleanup queue first, prune, then

@@ -104,7 +104,7 @@ def _ledger(state: dict) -> dict:
     "import_fn", [import_holistic_issues, import_review_issues]
 )
 def test_import_does_not_advance_scan_ledger(import_fn, tmp_path) -> None:
-    """Kills M1/M2: an import may merge findings, but not count as a scan."""
+    """An import may merge findings, but not count as a scan."""
     state = _seeded_state()
     before = _ledger(state)
 
@@ -133,7 +133,7 @@ def test_first_import_does_not_create_a_scan(import_fn, tmp_path) -> None:
 
 
 def test_real_scan_merge_appends_exactly_one_row() -> None:
-    """Kills M4: the ledger is for real scans, and each writes one row."""
+    """The ledger is for real scans, and each writes one row."""
     state = _seeded_state()
     previous_count = scan_count_for_lang(state, _LANG)
     previous_total = scan_count_total(state)

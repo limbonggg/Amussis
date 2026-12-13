@@ -1,4 +1,4 @@
-"""D1: the post-scan plan reconcile must hold the plan lock (scan).
+"""The post-scan plan reconcile must hold the plan lock (scan).
 
 The scan reaches ``reconcile_plan_post_scan`` holding the *state* lock, and it
 loads plan.json, mutates it, and writes it back. Without the plan lock a

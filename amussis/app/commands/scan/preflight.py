@@ -52,7 +52,7 @@ def _is_proc_macro_manifest(manifest: Path) -> bool:
 
 
 def warn_cargo_build_execution(scan_path: Path) -> None:
-    """Warn (never gate) when a Rust scan will execute repo build code (SEC-S2).
+    """Warn (never gate) when a Rust scan will execute repo build code.
 
     Scanning a Rust workspace runs ``cargo clippy``/``check``/``doc`` at the
     workspace root, which compiles and executes workspace ``build.rs``
@@ -60,7 +60,7 @@ def warn_cargo_build_execution(scan_path: Path) -> None:
     exactly like running ``cargo check`` itself. This lists the concrete
     surfaces found under *scan_path* before any tool runs, so a plain
     ``amussis scan`` on an untrusted clone is never silent about it. A
-    consent gate is deferred to the owner decision (D-J); until then this
+    consent gate is deferred to the owner decision; until then this
     is a warning, not a gate.
     """
     try:

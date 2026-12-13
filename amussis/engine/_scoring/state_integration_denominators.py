@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 # are unverified ``fixed``/``false_positive`` records still gets a
 # denominator: those records are exactly the debt the verified channel
 # charges, and without a denominator the detector is skipped in every
-# channel, so verified read a perfect 100 with no integrity warning (S1).
+# channel, so verified read a perfect 100 with no integrity warning.
 # The exemptions inside ``is_failure`` still apply, so a scan-corroborated
 # resolution (which passes verified) never synthesizes one.
 _SYNTHESIS_MODES: tuple[ScoreMode, ...] = (
@@ -75,7 +75,7 @@ def _subjective_pool(
     computed score at the mechanical fraction while the empty-pool branch
     treated the same absence as "nothing to score" — the same findings produced
     100 or 25 depending on whether an unrelated, scoring-excluded potential
-    happened to be non-zero (M10).
+    happened to be non-zero.
 
     Unassessed scorecard dimensions are still *rendered* as placeholders,
     because the review queue derives the dimensions that still need review from
@@ -110,16 +110,16 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
     ``wontfix`` and ``auto_resolved`` as failures, so keying on
     ``resolved_statuses()`` alone dropped wontfix-only detectors from the
     synthesis entirely: their failures scored nothing and the strict score rose
-    as findings were wontfixed (M11). ``verified_strict`` additionally counts
+    as findings were wontfixed. ``verified_strict`` additionally counts
     ``fixed``/``false_positive`` until a scan corroborates them, so an
-    unverified-resolution-only detector is synthesized too (S1); a
+    unverified-resolution-only detector is synthesized too; a
     scan-corroborated resolution passes verified and is not counted.
 
     Zone policy is the detector's own: the same ``excluded_zones`` filter that
     ``detection._file_based_failures_by_mode`` applies to the numerator is
     applied here, so a detector whose findings all live in test/vendor zones
     gets no synthesized denominator instead of a denominator with zero failures
-    — a 100% pass rate that diluted its sibling detectors (M12).
+    — a 100% pass rate that diluted its sibling detectors.
 
     Detectors in ``SCORING_EXCLUDED_DETECTORS`` are skipped: they stay queue
     visible but are deliberately unscored, so a missing denominator for them is
@@ -153,7 +153,7 @@ def _loc_weight_denominator(detector: str, issues: dict) -> int | None:
     file's loc weight via ``detection._loc_file_weight``. When every counted
     finding charges zero there is no failing evidence to divide, and any
     positive denominator could only fabricate a 100% pass rate: the same false
-    perfect the zone guard (M12) refuses. ``None`` abstains instead, leaving
+    perfect the zone guard refuses. ``None`` abstains instead, leaving
     the detector unscored, which is the honest read of findings that
     contribute nothing to the score in either direction.
     """

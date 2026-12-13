@@ -58,7 +58,7 @@ def inject_triage_stages(plan: PlanModel) -> list[str]:
 def ensure_active_triage_issue_ids(plan: PlanModel, state: StateModel) -> list[str]:
     """Freeze the current triage issue set for validation across stage reruns.
 
-    Q7: a freeze is write-once per run. If a valid freeze already exists
+    A freeze is write-once per run. If a valid freeze already exists
     (the stages are mid-run), it is returned unchanged — re-freezing on
     restart would silently drop issues dispositioned in earlier stages.
     An empty freeze (nothing open at freeze time) is stored as *no key*,
