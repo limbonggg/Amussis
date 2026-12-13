@@ -109,13 +109,10 @@ class TestFontLoading:
         pytest.importorskip("PIL.ImageFont")
         import amussis.app.output.scorecard_parts.theme as theme_mod
 
-        # locate any real scalable font the host can already resolve
+        # locate any real scalable font the host can already resolve, using
+        # the production candidate list (covers Linux distros, macOS, Windows)
         source = None
-        for candidate in (
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
-        ):
+        for candidate in theme_mod._font_candidates(serif=False, bold=False, mono=False):
             resolved = theme_mod._resolve_font_path(candidate)
             if resolved is not None:
                 source = resolved
@@ -130,8 +127,12 @@ class TestFontLoading:
 
         monkeypatch.setattr(theme_mod, "_FONT_SEARCH_DIRS", (str(tmp_path),))
         monkeypatch.setattr(theme_mod, "_FONT_BASENAME_INDEX", None)
+        # The candidate path must not exist on any host: only then does
+        # resolution fall through to the basename index — the behavior under
+        # test. Ubuntu ships the real Liberation tree, so the production
+        # candidate would resolve as a file before the index is consulted.
         resolved = theme_mod._resolve_font_path(
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+            "/nonexistent-truetype-layout/LiberationSans-Regular.ttf"
         )
         assert resolved == str(staged)
 

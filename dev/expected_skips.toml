@@ -402,6 +402,21 @@ missing = "Pillow"
 reason = "Pillow (the `badge`/`full` extra) is not installed, so the default bitmap font cannot render this report PNG."
 
 [[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestFontLoading.test_larger_requested_size_yields_larger_font"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so font loading cannot be exercised."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestFontLoading.test_basename_index_finds_fonts_outside_debian_layout"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so font loading cannot be exercised."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestFontLoading.test_missing_font_returns_sized_default_not_fixed_bitmap"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so font loading cannot be exercised."
+
+[[skip]]
 nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_latin1_default_bitmap_font_escapes_unsupported_project_codepoints"
 missing = "Pillow"
 reason = "Pillow (the `badge`/`full` extra) is not installed, so the default bitmap font cannot render this report PNG."
