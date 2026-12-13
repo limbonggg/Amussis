@@ -31,6 +31,7 @@ from amussis.app.cli_support.parser_groups import (
     _add_zone_parser,
     _lang_option_help,
 )
+from amussis import __version__
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 
 USAGE_EXAMPLES = """
@@ -95,7 +96,9 @@ def cli_version_string() -> str:
     try:
         version_label = f"amussis {get_version('amussis')}"
     except PackageNotFoundError:
-        version_label = "amussis (version unknown)"
+        version_label = (
+            f"amussis {__version__}" if __version__ else "amussis (version unknown)"
+        )
     return f"{version_label}\nPython {platform.python_version()} at {sys.executable}"
 
 

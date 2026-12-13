@@ -53,6 +53,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   default (0755 on a typical umask); both the ``O_NOFOLLOW`` fast path and
   the lstat-guarded fallback open with the mode.
 
+- ``amussis --version`` in an uninstalled checkout now reports the package
+  version instead of ``(version unknown)``: the version resolves from
+  installed metadata, then the package's own ``__version__``, and a drift
+  test pins both constants to ``pyproject.toml``.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font

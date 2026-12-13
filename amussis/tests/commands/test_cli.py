@@ -41,6 +41,82 @@ class TestModuleImport:
         assert hasattr(cli_mod, "create_parser")
 
 
+def _pyproject_version() -> str:
+    import tomllib
+
+    root = Path(__file__).resolve().parents[3]
+    with (root / "pyproject.toml").open("rb") as handle:
+        data = tomllib.load(handle)
+    return str(data["project"]["version"])
+
+
+class TestVersionFallback:
+    def test_package_and_fallback_versions_match_pyproject(self) -> None:
+        import amussis
+        from amussis.base.tooling import PACKAGE_VERSION_FALLBACK
+
+        expected = _pyproject_version()
+        assert amussis.__version__ == expected
+        assert PACKAGE_VERSION_FALLBACK == expected
+
+    def test_version_string_falls_back_when_metadata_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import amussis.app.cli_support.parser as parser_mod
+        from importlib.metadata import PackageNotFoundError
+
+        from amussis.base.tooling import PACKAGE_VERSION_FALLBACK
+
+        def _raise(name: str) -> str:
+            raise PackageNotFoundError(name)
+
+        monkeypatch.setattr(parser_mod, "get_version", _raise)
+        label = parser_mod.cli_version_string()
+        assert label.startswith(f"amussis {PACKAGE_VERSION_FALLBACK}")
+        assert "(version unknown)" not in label
+
+    def test_version_string_uses_package_version_tier(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import amussis.app.cli_support.parser as parser_mod
+        from importlib.metadata import PackageNotFoundError
+
+        def _raise(name: str) -> str:
+            raise PackageNotFoundError(name)
+
+        monkeypatch.setattr(parser_mod, "get_version", _raise)
+        monkeypatch.setattr(parser_mod, "__version__", "7.7.7", raising=False)
+        label = parser_mod.cli_version_string()
+        assert label.startswith("amussis 7.7.7\n")
+
+    def test_version_string_unknown_only_when_no_tier_has_a_version(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import amussis.app.cli_support.parser as parser_mod
+        from importlib.metadata import PackageNotFoundError
+
+        def _raise(name: str) -> str:
+            raise PackageNotFoundError(name)
+
+        monkeypatch.setattr(parser_mod, "get_version", _raise)
+        monkeypatch.setattr(parser_mod, "__version__", "", raising=False)
+        label = parser_mod.cli_version_string()
+        assert label.startswith("amussis (version unknown)\n")
+
+    def test_version_string_installed_format(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import platform as platform_mod
+        import sys as sys_mod
+
+        import amussis.app.cli_support.parser as parser_mod
+
+        monkeypatch.setattr(parser_mod, "get_version", lambda name: "9.9.9")
+        label = parser_mod.cli_version_string()
+        assert label == (
+            f"amussis 9.9.9\nPython {platform_mod.python_version()} "
+            f"at {sys_mod.executable}"
+        )
+
+
 class TestInstalledPackageCheckoutWarning:
     def test_detects_installed_package_running_from_checkout(
         self, tmp_path: Path
