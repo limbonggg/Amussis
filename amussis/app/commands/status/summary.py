@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.app.commands.helpers.by_language import reduced_coverage_message
+from amussis.app.commands.helpers.score_update import is_score_confidence_reduced
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score
@@ -22,6 +23,7 @@ def score_summary_lines(
     strict_score: float | None,
     verified_strict_score: float | None,
     target_strict: float | None = None,
+    score_confidence_reduced: bool = False,
 ) -> list[tuple[str, str]]:
     """Return formatted top-line score summary rows."""
     if (
@@ -54,6 +56,11 @@ def score_summary_lines(
                 lines.append((
                     f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})"
                     " — run `amussis next` to find the next improvement",
+                    "dim",
+                ))
+            elif score_confidence_reduced:
+                lines.append((
+                    f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})",
                     "dim",
                 ))
             else:

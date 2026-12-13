@@ -12,6 +12,7 @@ from amussis.app.commands.helpers.guardrails import (
     print_triage_state_line,
 )
 from amussis.app.commands.helpers.lang import resolve_lang
+from amussis.app.commands.helpers.score_update import is_score_confidence_reduced
 from amussis.app.commands.helpers.queue_progress import (
     ScoreDisplayMode,
     format_queue_block,
@@ -174,6 +175,7 @@ def print_score_section(
             strict_score=scores.strict,
             verified_strict_score=scores.verified,
             target_strict=target_strict_score,
+            score_confidence_reduced=is_score_confidence_reduced(state),
         ):
             print(colorize(line, style))
         try:

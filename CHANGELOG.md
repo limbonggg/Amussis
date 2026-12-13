@@ -58,6 +58,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   installed metadata, then the package's own ``__version__``, and a drift
   test pins both constants to ``pyproject.toml``.
 
+- The strict-target banner no longer celebrates ``reached!`` while score
+  confidence is reduced: the scan score reveal, the post-scan score update,
+  and the ``status`` summary all print the dim ``Strict X (target: Y)``
+  form instead, so a partial scan cannot advertise a target it has not
+  fully measured.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font

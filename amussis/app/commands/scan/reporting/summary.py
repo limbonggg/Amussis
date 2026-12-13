@@ -7,7 +7,10 @@ from typing import Any
 
 from amussis import state as state_mod
 import amussis.state_scoring as scoring_mod
-from amussis.app.commands.helpers.score_update import print_strict_target_nudge
+from amussis.app.commands.helpers.score_update import (
+    is_score_confidence_reduced,
+    print_strict_target_nudge,
+)
 from amussis.base.output.terminal import format_score_delta
 from amussis.base.rounding import display_score
 from amussis.app.output import presentation as presentation_mod
@@ -78,6 +81,8 @@ def _show_score_reveal(
         target_gap = round(target_strict - new_strict, 1)
         if target_gap > 0:
             print(colorize(f"  Target:     {target_strict:.1f} (+{target_gap:.1f} to go)", "dim"))
+        elif is_score_confidence_reduced(state):
+            print(colorize(f"  Target:     {target_strict:.1f}", "dim"))
         else:
             print(colorize(f"  Target:     {target_strict:.1f} — reached!", "green"))
     print(colorize(f"  {bar}", "cyan"))
@@ -436,7 +441,12 @@ def show_score_delta(
     _print_score_legend(state, gap)
 
     if target_strict is not None and new.strict is not None:
-        print_strict_target_nudge(new.strict, target_strict, show_next=False)
+        print_strict_target_nudge(
+            new.strict,
+            target_strict,
+            show_next=False,
+            score_confidence_reduced=is_score_confidence_reduced(state),
+        )
 
     _print_integrity_warnings(state)
 

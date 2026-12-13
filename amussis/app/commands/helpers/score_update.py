@@ -4,9 +4,19 @@ from __future__ import annotations
 
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base import config as config_mod
+from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize, format_score_delta
 from amussis.base.rounding import display_delta, display_score
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
+
+
+def is_score_confidence_reduced(state: dict) -> bool:
+    """Return True when persisted score confidence is reduced."""
+    score_confidence = coerce_mapping(state.get("score_confidence"))
+    return (
+        isinstance(score_confidence, dict)
+        and str(score_confidence.get("status", "full")).lower() == "reduced"
+    )
 
 
 def print_score_update(
@@ -55,20 +65,36 @@ def print_score_update(
         config = ConfigView.from_mapping(config_mod.load_config())
 
     target = target_strict_score_from_config(config)
-    print_strict_target_nudge(new.strict, target)
+    print_strict_target_nudge(
+        new.strict,
+        target,
+        score_confidence_reduced=is_score_confidence_reduced(state),
+    )
 
 
 def print_strict_target_nudge(
-    strict: float, target: float, *, show_next: bool = True,
+    strict: float,
+    target: float,
+    *,
+    show_next: bool = True,
+    score_confidence_reduced: bool = False,
 ) -> None:
     """Print a one-liner with strict→target and optional next-command nudge."""
     strict_shown = display_score(strict)
     gap = round(target - strict_shown, 1)
-    if gap > 0:
-        suffix = " — run `amussis next` to find the next improvement" if show_next else ""
+    if gap > 0 or score_confidence_reduced:
+        suffix = (
+            " — run `amussis next` to find the next improvement"
+            if show_next and gap > 0
+            else ""
+        )
         print(colorize(f"  Strict {strict_shown:.1f} (target: {target:.1f}){suffix}", "dim"))
     else:
         print(colorize(f"  Strict {strict_shown:.1f} — target {target:.1f} reached!", "green"))
 
 
-__all__ = ["print_score_update", "print_strict_target_nudge"]
+__all__ = [
+    "is_score_confidence_reduced",
+    "print_score_update",
+    "print_strict_target_nudge",
+]
