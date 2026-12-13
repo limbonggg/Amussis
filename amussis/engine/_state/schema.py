@@ -31,6 +31,7 @@ from amussis.engine.contracts.issues import (
     WORK_ITEM_KINDS,
     WORK_ITEM_ORIGINS,
 )
+from amussis.engine._state.id_migration import migrate_v3_to_v4
 from amussis.engine._state.schema_scores import (
     json_default,
 )
@@ -130,7 +131,7 @@ def get_state_file() -> Path:
     return get_state_dir() / "state.json"
 
 
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
 
 
 def empty_state() -> StateModel:
@@ -230,13 +231,12 @@ def migrate_state_keys(state: StateModel | dict[str, Any]) -> None:
                     if isinstance(ds, dict):
                         rename_key(ds, "issues", "failing")
 
-
 STATE_MIGRATIONS: tuple[StateMigration, ...] = (
-    StateMigration(0, CURRENT_VERSION, migrate_state_keys),
-    StateMigration(1, CURRENT_VERSION, migrate_state_keys),
-    StateMigration(2, CURRENT_VERSION, migrate_state_keys),
+    StateMigration(0, 3, migrate_state_keys),
+    StateMigration(1, 3, migrate_state_keys),
+    StateMigration(2, 3, migrate_state_keys),
+    StateMigration(3, CURRENT_VERSION, migrate_v3_to_v4),
 )
-
 
 def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport:
     """Advance ``state["version"]`` through the ladder, stamping after each step.

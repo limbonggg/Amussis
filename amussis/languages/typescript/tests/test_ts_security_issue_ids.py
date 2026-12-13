@@ -41,7 +41,7 @@ def test_single_json_parse_keeps_the_unsuffixed_id() -> None:
     file_checks_mod._check_json_parse_unguarded("src/parse.ts", lines, entries)
 
     assert len(entries) == 1
-    assert _names(entries)[0].count("::") == 3
+    assert _names(entries)[0].count("::") == 2
 
 def test_two_create_views_on_one_line_get_distinct_ids() -> None:
     content = "CREATE VIEW first_view AS SELECT 1; CREATE VIEW second_view AS SELECT 2;\n"
@@ -63,7 +63,7 @@ def test_single_create_view_keeps_the_unsuffixed_id() -> None:
     )
 
     assert len(entries) == 1
-    assert _names(entries)[0].count("::") == 3
+    assert _names(entries)[0].count("::") == 2
 
 def test_later_views_invoker_does_not_vouch_for_an_earlier_view() -> None:
     content = (
@@ -87,9 +87,12 @@ def test_the_discriminator_is_the_ordinal_not_the_character_offset() -> None:
 
     file_checks_mod._check_json_parse_unguarded("src/parse.ts", lines, entries)
 
+    import hashlib
+
+    digest = hashlib.sha256(lines[0].encode()).hexdigest()[:16]
     assert _names(entries) == [
-        "security::json_parse_unguarded::src/parse.ts::1::1",
-        "security::json_parse_unguarded::src/parse.ts::1::2",
+        f"security::json_parse_unguarded::{digest}::1",
+        f"security::json_parse_unguarded::{digest}::2",
     ]
 
 

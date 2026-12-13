@@ -458,6 +458,20 @@ def test_recover_state_from_saved_plan_rehydrates_queue_and_step_refs():
     assert recovered["issues"]["concerns::b.ts::5678"]["detector"] == "concerns"
 
 
+def test_recover_state_from_saved_plan_strips_occurrence_in_summary():
+    """``#N`` ids keep their full key; only the readable summary strips it (§7)."""
+    state = {"issues": {}, "last_scan": None}
+    plan = {"queue_order": ["review::a.py::os#2"], "clusters": {}}
+
+    recovered = recover_state_from_saved_plan(state, plan)
+
+    assert set(recovered["issues"]) == {"review::a.py::os#2"}
+    assert (
+        recovered["issues"]["review::a.py::os#2"]["summary"]
+        == "Recovered review item for a.py: os"
+    )
+
+
 def _make_followup(**overrides) -> SimpleNamespace:
     payload = {
         "low_assessed": False,

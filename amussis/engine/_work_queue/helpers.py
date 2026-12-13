@@ -17,6 +17,8 @@ from amussis.engine.contracts.issues import (
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._work_queue.types import WorkQueueItem
 
+_OCCURRENCE_SUFFIX_RE = re.compile(r"#\d+$")
+
 ALL_STATUSES = set(issue_status_tokens(include_all=True))
 ACTION_TYPE_PRIORITY = {"auto_fix": 0, "refactor": 1, "manual_fix": 2, "reorganize": 3}
 ATTEST_EXAMPLE = (
@@ -108,7 +110,11 @@ def scope_matches(item: WorkQueueItem | dict[str, Any], scope: str | None) -> bo
         )
 
     if len(lowered) >= 8 and re.fullmatch(r"[0-9a-f]+", lowered):
-        return item_id.lower().endswith("::" + lowered)
+        return (
+            item_id.lower().endswith("::" + lowered)
+            or _OCCURRENCE_SUFFIX_RE.sub("", item_id.rsplit("::", 1)[-1]).lower()
+            == lowered
+        )
 
     return (
         detector == scope

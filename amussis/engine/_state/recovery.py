@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -19,8 +20,21 @@ from amussis.engine.contracts.state_reads import (
 from amussis.engine._state.schema import ensure_state_defaults
 
 
+_OCCURRENCE_SUFFIX_RE = re.compile(r"#\d+$")
+
+
+def _strip_occurrence(value: str) -> str:
+    """Drop a trailing occurrence suffix (``#2``) for display purposes.
+
+    The recovered record keeps the full id as its key; only the
+    human-readable identifier loses the occurrence marker, which is
+    scan bookkeeping rather than part of the finding's name.
+    """
+    return _OCCURRENCE_SUFFIX_RE.sub("", value)
+
+
 def _readable_token(value: str) -> str:
-    return value.replace("_", " ").replace("-", " ").strip() or "unknown"
+    return _strip_occurrence(value.replace("_", " ").replace("-", " ")).strip() or "unknown"
 
 
 def _recovered_review_summary(issue_id: str) -> str:

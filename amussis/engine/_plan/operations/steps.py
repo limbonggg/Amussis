@@ -174,6 +174,14 @@ def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
     return fixed_ids
 
 
+_OCCURRENCE_SUFFIX_RE = re.compile(r"#\d+$")
+
+
+def _strip_occurrence(segment: str) -> str:
+    """Drop a trailing occurrence suffix (``#2``) from one id segment."""
+    return _OCCURRENCE_SUFFIX_RE.sub("", segment)
+
+
 def _ref_matches_fixed(ref: str, fixed_ids: set[str]) -> bool:
     """Exact-id match, plus boundary-suffix match for short refs (Q8).
 
@@ -181,14 +189,23 @@ def _ref_matches_fixed(ref: str, fixed_ids: set[str]) -> bool:
     only at a ``::`` boundary: ``gone1`` matches ``review::done::gone1``
     and ``legacy::fixed`` matches ``review::legacy::fixed``, but a bare
     substring suffix (``123`` inside ``abc123``) never matches. Full refs
-    must match exactly.
+    must match exactly. A trailing occurrence suffix (``#N``) strips
+    before the last-segment compare, so the bare semantic name ``os``
+    matches the fixed ``...::os#2`` record; the ``::`` boundary rule is
+    unchanged (``s`` still never matches ``os#2``).
     """
     if ref in fixed_ids:
         return True
+    stripped_ref = _strip_occurrence(ref.rsplit("::", 1)[-1]) if "::" in ref else _strip_occurrence(ref)
     if "::" in ref:
-        return any(issue_id.endswith("::" + ref) for issue_id in fixed_ids)
+        return any(
+            issue_id.endswith("::" + ref)
+            or _strip_occurrence(issue_id).endswith("::" + _strip_occurrence(ref))
+            for issue_id in fixed_ids
+        )
     return any(
-        issue_id.rsplit("::", 1)[-1] == ref for issue_id in fixed_ids
+        _strip_occurrence(issue_id.rsplit("::", 1)[-1]) == stripped_ref
+        for issue_id in fixed_ids
     )
 
 

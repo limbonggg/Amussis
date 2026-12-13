@@ -152,13 +152,16 @@ def test_unused_enum_file_is_project_relative(project, monkeypatch):
 
 
 def test_security_issue_id_is_project_relative(project, monkeypatch):
+    import hashlib
+
     def run():
         return phase_security(project.root, _SecurityLang())
 
     at_root, outside = _both_runs(project, monkeypatch, run)
+    digest = hashlib.sha256("    password = 'supersecret123'".encode()).hexdigest()[:16]
     ids = [issue["id"] for issue in at_root[0]]
     assert ids == [
-        "security::app/sec.py::security::hardcoded_secret_name::app/sec.py::2"
+        f"security::app/sec.py::security::hardcoded_secret_name::{digest}"
     ]
     assert [issue["id"] for issue in outside[0]] == ids
     assert [issue["file"] for issue in outside[0]] == ["app/sec.py"]
@@ -171,8 +174,11 @@ def test_security_entry_name_is_project_relative(project, monkeypatch):
         )
         return entries
 
+    import hashlib
+
     at_root, outside = _both_runs(project, monkeypatch, run)
-    assert at_root[0]["name"] == "security::hardcoded_secret_name::app/sec.py::2"
+    digest = hashlib.sha256("    password = 'supersecret123'".encode()).hexdigest()[:16]
+    assert at_root[0]["name"] == f"security::hardcoded_secret_name::{digest}"
     assert outside == at_root
 
 

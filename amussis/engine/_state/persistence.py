@@ -80,8 +80,9 @@ from amussis.engine._state.schema import (
     normalize_and_repair,
     validate_state_invariants,
 )
-
+from amussis.engine.plan_state import rewrite_plan_refs
 from amussis.engine._state import persistence_io
+from amussis.engine._state.rename_map import v4_rename_for, write_with_paired_plan
 from amussis.engine._state.persistence_paths import (
     _is_tool_owned_state_file,
     detector_cache_path,
@@ -91,7 +92,6 @@ from amussis.engine._state.persistence_paths import (
     resolve_state_path,
     state_dir_anchor,
 )
-
 logger = logging.getLogger(__name__)
 
 _QUARANTINE_MESSAGES = QuarantineMessages(
@@ -109,7 +109,6 @@ _NON_PERSISTED_STATE_KEYS = frozenset(
         "_plan_start_scores_for_reveal",
     }
 )
-
 
 from amussis.engine._state import recompute_stats
 
@@ -675,13 +674,7 @@ def save_state(
         subjective_integrity_target=subjective_integrity_target,
         stats_fresh=stats_fresh,
     )
-    persistence_io._write_state_file(
-        state_path,
-        content,
-        rotate_backup=rotate_backup,
-        take_backup_once=_take_backup_once,
-        safe_write_text=safe_write_text,
-    )
+    write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
 
 
 _DETECTOR_CACHE_FORMAT_VERSION = 1
@@ -828,14 +821,12 @@ def mutate_state(
             stats_fresh=stats_fresh,
         )
         if not persistence_io._content_is_on_disk(state_path, content):
-            persistence_io._write_state_file(
-                state_path,
-                content,
-                rotate_backup=rotate_backup,
-                take_backup_once=_take_backup_once,
-                safe_write_text=safe_write_text,
-            )
+            write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
         return result
+
+
+def _plan_io(rb: bool):  # facade load/save for the §6.2 paired rewrite
+    return (lambda p: cast(dict[str, Any], load_plan_state(p)), lambda pl, p: save_plan_state(pl, p, rotate_backup=rb))
 
 
 def _read_snapshot(path: Path) -> str | None:
@@ -900,6 +891,7 @@ def mutate_state_and_plan(
         with plan_file_lock(effective_plan_path, timeout=timeout):
             state = load_state(effective_state_path)
             plan = load_plan_state(effective_plan_path)
+            rewrite_plan_refs(cast(dict[str, Any], plan), v4_rename_for(effective_state_path))
             snapshots = (
                 (effective_state_path, _read_snapshot(effective_state_path)),
                 (effective_plan_path, _read_snapshot(effective_plan_path)),

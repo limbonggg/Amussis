@@ -235,7 +235,6 @@ def _normalize_tool_entry(entry: dict) -> dict | None:
     filepath = str(entry.get("file", "")).strip()
     line = int(entry.get("line", 0) or 0)
     raw_severity = str(entry.get("severity", "warning")).strip().lower()
-
     if not filepath or line <= 0 or not message:
         return None
     if not _looks_security_finding(source, check_id, message):
@@ -249,14 +248,13 @@ def _normalize_tool_entry(entry: dict) -> dict | None:
         "Review the finding in context and replace the unsafe API or pattern with a safer alternative.",
     )
     summary = f"[{check_id}] {message}" if check_id else message
-    rel_path = rel(filepath)
     dedupe_subject = _normalize_kind(check_id, message) and _dedupe_subject(
         {"kind": kind, "check_id": check_id or kind, "content": message[:200]}
     )
     unique_token = dedupe_subject or check_id or kind
     return {
         "file": filepath,
-        "name": f"security::{kind}::{rel_path}::{line}::{unique_token}",
+        "name": f"security::{kind}::{unique_token}",
         "tier": 2,
         "confidence": confidence,
         "summary": summary,

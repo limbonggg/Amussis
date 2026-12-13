@@ -1,0 +1,239 @@
+"""State v3 -> v4 id re-key (identity contract §6).
+
+Extracted from ``schema.py`` so the grandfathered ladder module does
+not grow: the rename rule, the state-side reference rewrite, and the
+content migration step live here; ``schema.py`` owns the ladder.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any
+
+
+_DIGITS_RE = re.compile(r"^\d+$")
+_OCCURRENCE_RE = re.compile(r"^#\d+$")
+_KTLINT_COORD_RE = re.compile(r"^\d+:\d+$")
+
+
+def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
+    """Re-key one v3 double-path security id from its stored content.
+
+    ``security::<f>::security::<check>::<f>::<line>[::<i>-<slug>]`` becomes
+    ``security::<f>::security::<check>::<sha256(content[:200])[:16]>`` with
+    any occurrence slug preserved verbatim. A record without stored content
+    keeps its old id: it cannot be re-keyed, resolves by absence on the
+    next scan, and the suspect guard still governs that resolution.
+    """
+    rest = parts[2:]
+    if len(rest) < 3 or rest[0] != "security":
+        return ""
+    detail = item.get("detail") if isinstance(item, dict) else None
+    content = detail.get("content") if isinstance(detail, dict) else None
+    if not isinstance(content, str) or not content:
+        return ""
+    digest = hashlib.sha256(
+        content[:200].encode("utf-8")).hexdigest()[:16]
+    tail = rest[3:]
+    if tail and _DIGITS_RE.match(tail[0]):
+        tail = tail[1:]
+    head = [parts[0], parts[1], "security", rest[1], digest]
+    return "::".join(head + tail) if tail else "::".join(head)
+
+
+_LINE_MAX_DIGITS = 6
+
+
+def _strip_trailing_line(name: str) -> str:
+    """Drop one trailing line number: ``:digits`` (symbol+line) or ``::digits``.
+
+    Length-guarded (≤6 digits): an all-digit 8-hex content digest (v4 tool
+    smells, cppcheck) must never be mistaken for a line number — that is
+    what keeps the rule idempotent on v4 ids.
+    """
+    head, sep, tail = name.rpartition("::")
+    if sep and _DIGITS_RE.match(tail) and len(tail) <= _LINE_MAX_DIGITS:
+        return head
+    head, sep, tail = name.rpartition(":")
+    if sep and head and _DIGITS_RE.match(tail) and len(tail) <= _LINE_MAX_DIGITS:
+        return head
+    return name
+
+
+def _detail_of(item: dict[str, Any]) -> dict[str, Any]:
+    detail = item.get("detail") if isinstance(item, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
+def _cxx_security_rekey(parts: list[str], item: dict[str, Any]) -> str:
+    """Re-key one C++ security-tools id, keeping its dedupe token.
+
+    ``security::<f>::security::<kind>::<rel>::<line>::<token>`` becomes
+    ``security::<f>::security::<kind>::<token>`` — the token is the content
+    key (minted sibling shape), never a digest of ``detail.content``.
+    Discriminator: the C++ detail carries a ``check_id`` key; the generic
+    Python security detail does not (bandit carries ``source`` but no
+    ``check_id`` and follows the digest rule). The 5-segment form is
+    already v4 and passes through unchanged (idempotency).
+    """
+    if len(parts) == 5:
+        return "::".join(parts)
+    if len(parts) >= 6:
+        return "::".join([parts[0], parts[1], "security", parts[3], parts[-1]])
+    return ""
+
+
+def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
+    """Map one v3 issue id to its v4 (position-free) spelling.
+
+    Mechanical inverse of the mint table: strip one trailing ``:digits``
+    from the name segment, with per-family reorders for the shapes whose
+    line sat mid-name (treesitter, cohesion), the ktlint ``line:col``
+    form, and the security double-path. Already-position-free ids and
+    ``#N`` occurrence suffixes pass through; the function is idempotent
+    on v4 ids and returns unknown shapes unchanged.
+    """
+    if not isinstance(issue_id, str) or "::" not in issue_id:
+        return issue_id
+    parts = issue_id.split("::")
+    if len(parts) < 2:
+        return issue_id
+    record = item if isinstance(item, dict) else {}
+    if parts[0] == "security" and len(parts) >= 3 and parts[2] == "security":
+        # C++ security-tools records carry detail.check_id and keep their
+        # dedupe token; generic/bandit records digest stored content.
+        if "check_id" in _detail_of(record):
+            return _cxx_security_rekey(parts, record) or issue_id
+        rebuilt = _security_rekey(parts, record)
+        return rebuilt or issue_id
+    name = "::".join(parts[2:])
+    if not name:
+        return issue_id
+    segments = name.split("::")
+    last = segments[-1]
+    if segments[0] == "cohesion" and len(segments) == 2:
+        return "::".join(parts[:2] + ["cohesion"])
+    if segments[0] == "unused_import" and len(segments) >= 2 \
+            and _DIGITS_RE.match(segments[1]):
+        if len(segments) == 2:
+            return "::".join(parts[:2] + ["unused_import"])
+        return "::".join(parts[:2] + ["unused_import"] + segments[2:])
+    if segments[0] in ("empty_catch", "unreachable_code") \
+            and len(segments) == 2 and _DIGITS_RE.match(segments[1]):
+        return "::".join(parts[:2] + [segments[0]])
+    if segments[0] == "ktlint_violation" and len(segments) >= 3 \
+            and _KTLINT_COORD_RE.match(segments[-1]):
+        # Real ktlint parser detail is {rule, column} only — the message
+        # survives on the record summary (tool phase sets summary=message).
+        # Use detail.message when present, else the stored summary.
+        detail = _detail_of(record)
+        message = detail.get("message")
+        if not (isinstance(message, str) and message):
+            summary = record.get("summary") if isinstance(record, dict) else None
+            message = summary if isinstance(summary, str) and summary else None
+        if message:
+            digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:8]
+            kept = segments[:-1] + [digest]
+            return "::".join(parts[:2] + kept)
+        return "::".join(parts[:2] + segments[:-1])
+    if _OCCURRENCE_RE.match(last):
+        head = "::".join(parts[:2] + segments[:-1])
+        return _strip_trailing_line(head) + "::" + last if segments[:-1] else issue_id
+    # tool smells ``{smell}::{line}::{col}?::{sha1(msg)[:8]}?``: the trailing
+    # digest (when present) is already the content key — drop the numeric
+    # line/col segments ahead of it, keep everything else.
+    if len(segments) >= 3 and _DIGITS_RE.match(segments[-2]) \
+            and not _DIGITS_RE.match(segments[-1]) \
+            and not _KTLINT_COORD_RE.match(segments[-1]):
+        # Covers tool smells ({smell}::{line}::[{col}::]{digest}) and the
+        # 3-segment cppcheck form ({smell}::{line}::{md5[:8]}): the trailing
+        # digest already IS the content key — drop the numeric segments.
+        trimmed = segments[:-1]
+        while len(trimmed) >= 2 and _DIGITS_RE.match(trimmed[-1]):
+            trimmed = trimmed[:-1]
+        return "::".join(parts[:2] + trimmed + [segments[-1]])
+    return "::".join(parts[:2] + [_strip_trailing_line(name)])
+
+
+def _rekey_state_refs(state: dict[str, Any], rename: dict[str, str]) -> None:
+    """Rewrite state-side id references through a computed rename map."""
+    dismissals = state.get("concern_dismissals")
+    if isinstance(dismissals, dict):
+        for entry in dismissals.values():
+            if isinstance(entry, dict):
+                sources = entry.get("source_issue_ids")
+                if isinstance(sources, list):
+                    entry["source_issue_ids"] = [
+                        rename.get(s, s) if isinstance(s, str) else s
+                        for s in sources]
+    items = state.get("work_items")
+    if not isinstance(items, dict):
+        return
+    for item in items.values():
+        if not isinstance(item, dict):
+            continue
+        detail = item.get("detail")
+        if isinstance(detail, dict):
+            merged = detail.get("merged_from")
+            if isinstance(merged, list):
+                detail["merged_from"] = [
+                    rename.get(m, m) if isinstance(m, str) else m
+                    for m in merged]
+        attestation = item.get("resolution_attestation")
+        if isinstance(attestation, dict):
+            into = attestation.get("merged_into")
+            if isinstance(into, str) and into in rename:
+                attestation["merged_into"] = rename[into]
+
+
+def disambiguate_id(new_id: str, taken: set[str]) -> str:
+    """Return ``new_id``, or a ``#2``/``#3``… variant free in ``taken``.
+
+    Collision suffixing (contract §3 occurrence semantics): two v3 records
+    collapsing to one v4 id (two line-only ``empty_catch`` rows in one
+    file) must BOTH survive with distinct ids — dropping the loser would
+    silently delete a record, its history, and its dispositions.
+    """
+    candidate = new_id
+    index = 2
+    while candidate in taken:
+        candidate = f"{new_id}#{index}"
+        index += 1
+    return candidate
+
+
+def migrate_v3_to_v4(state: dict[str, Any]) -> None:
+    """Re-key every v3 work-item id to its position-free v4 spelling.
+
+    Pure rename: statuses and dispositions travel with their records;
+    nothing resolves or completes. Collisions suffix ``#2``, ``#3``… in
+    insertion order (the same occurrence ordering the mint pass uses), so
+    every record survives; plan refs rewrite through the same map via
+    :mod:`amussis.engine._state.rename_map`.
+    """
+    items = state.get("work_items")
+    if not isinstance(items, dict):
+        return
+    rename: dict[str, str] = {}
+    rekeyed: dict[str, Any] = {}
+    for old_id, item in items.items():
+        lookup = item if isinstance(item, dict) else {}
+        new_id = rekey_v3_id(old_id, lookup) if isinstance(old_id, str) else old_id
+        if isinstance(new_id, str) and new_id != old_id:
+            new_id = disambiguate_id(new_id, set(rekeyed))
+        if isinstance(new_id, str):
+            rename[old_id] = new_id
+        if isinstance(item, dict) and isinstance(new_id, str):
+            item = dict(item)
+            item["id"] = new_id
+        if new_id in rekeyed:
+            continue
+        rekeyed[new_id] = item
+    state["work_items"] = rekeyed
+    if isinstance(state.get("issues"), dict):
+        state["issues"] = state["work_items"]
+    _rekey_state_refs(state, rename)
+
+
+__all__ = ["disambiguate_id", "migrate_v3_to_v4", "rekey_v3_id"]

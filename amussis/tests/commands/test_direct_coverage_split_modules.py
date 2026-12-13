@@ -86,7 +86,7 @@ def test_append_subjective_dimensions_marks_every_dimension_as_placeholder():
 def test_upsert_issues_records_new_issues_and_returns_counts():
     existing: dict = {}
     issue = {
-        "id": "unused::a.py::os:1",
+        "id": "unused::a.py::os",
         "detector": "unused",
         "file": "a.py",
         "status": "open",
@@ -100,13 +100,13 @@ def test_upsert_issues_records_new_issues_and_returns_counts():
         merge_issues.upsert_issues(existing, [issue], [], "2026-01-01T00:00:00Z", lang="python")
     )
 
-    assert new_ids == {"unused::a.py::os:1"}
+    assert new_ids == {"unused::a.py::os"}
     assert new_count == 1
     assert reopened == 0
     assert by_detector == {"unused": 1}
     assert ignored == 0
     assert detectors == {"unused"}
-    assert existing["unused::a.py::os:1"]["status"] == "open"
+    assert existing["unused::a.py::os"]["status"] == "open"
 
 
 def test_verify_disappeared_leaves_unsuspected_detectors_alone():

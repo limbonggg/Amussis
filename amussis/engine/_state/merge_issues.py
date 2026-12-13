@@ -13,6 +13,7 @@ from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.base.enums import Status
 from amussis.engine._state.filtering import (
     IgnoreSet,
+    _reconcile_occurrences,
     issue_suppression_fingerprint,
     merge_group_representative,
 )
@@ -725,6 +726,9 @@ def upsert_issues(
     by_detector: dict[str, int] = {}
     changed_detectors: set[str] = set()
     deferred_merges: list[tuple[str, str]] = []
+    # §4 reconcile BEFORE the fingerprint rebuild + legacy snapshot: both
+    # key maps by record id, so a re-keyed survivor must use its new id.
+    _reconcile_occurrences(existing, (str(issue.get("id")) for issue in current_issues))
     effective_ignore_metadata, suppression_fingerprints = (
         _suppression_metadata_from_state(
             existing,
@@ -754,11 +758,7 @@ def upsert_issues(
                 and duplicate_id not in legacy_primary_by_duplicate
             ):
                 legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
-    ignore_set = IgnoreSet(
-        ignore,
-        effective_ignore_metadata,
-        fingerprints=suppression_fingerprints,
-    )
+    ignore_set = IgnoreSet(ignore, effective_ignore_metadata, fingerprints=suppression_fingerprints)
 
     for caller_issue in current_issues:
         # Normalise on a copy: filling in detector/file/note/lang must not

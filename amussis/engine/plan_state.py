@@ -75,6 +75,7 @@ from amussis.engine._plan.schema import (
     validate_plan,
     VALID_SKIP_KINDS,
 )
+from amussis.engine._plan.schema.ref_rewrite import rewrite_plan_refs
 
 if TYPE_CHECKING:
     from amussis.engine._plan.operations.cluster.semantics import EXECUTION_STATUS_DONE
@@ -176,4 +177,5 @@ __all__ = [
     "triage_clusters",
     "triage_review_issue_snapshot_hash",
     "validate_plan",
+    "rewrite_plan_refs",
 ]

@@ -39,31 +39,38 @@ from amussis.engine.contracts.issues import Issue, make_issue
 def tool_entry_name(entry: dict[str, Any], smell_id: str) -> str:
     """Stable work-item name for one tool entry.
 
-    An explicit ``id`` wins. Otherwise the fallback embeds everything an
-    entry actually distinguishes on — line, column (when known), and a
-    message digest — so two different diagnostics on one line (different
-    lint, column, or text) cannot collapse onto one stored item the way
-    the old ``f"{smell_id}::{line}"`` fallback did. KtLint entries carry
-    their own ``id`` and never reach the fallback.
+    An explicit ``id`` wins. Otherwise the fallback is
+    ``{smell_id}::{sha1(message)[:8]}``: the message digest is the
+    content key, so the identity survives line shifts while two
+    different diagnostics stay distinct. KtLint entries carry their
+    own ``id`` and never reach the fallback. Entries with no message
+    fall back to the bare smell id (the occurrence pass disambiguates
+    repeats within one scan).
     """
     explicit = entry.get("id")
     if explicit:
         return str(explicit)
-    line = entry.get("line")
-    parts = [smell_id, str(line)]
-    column: Any = None
-    detail = entry.get("detail")
-    if isinstance(detail, dict):
-        column = detail.get("column")
-    if column is None:
-        column = entry.get("column")
-    if isinstance(column, int) and not isinstance(column, bool) and column > 0:
-        parts.append(str(column))
     message = entry.get("message") or entry.get("summary") or ""
     if message:
         digest = hashlib.sha1(str(message).encode("utf-8")).hexdigest()[:8]
-        parts.append(digest)
-    return "::".join(parts)
+        return f"{smell_id}::{digest}"
+    return smell_id
+
+
+def _entry_issue_detail(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """Issue detail for one tool entry, carrying the source line.
+
+    Generic parsers emit ``{file, line, message}`` with no detail dict;
+    the line must still land in ``detail.line`` (SARIF/display read it,
+    and the occurrence pass sorts twins by it). Entry detail wins on
+    conflicts except ``line``, which the entry's own line owns.
+    """
+    raw = entry.get("detail")
+    base = raw if isinstance(raw, dict) else {}
+    line = entry.get("line")
+    if isinstance(line, int) and not isinstance(line, bool):
+        return {**base, "line": line}
+    return dict(base) or None
 
 
 def _record_tool_failure_coverage(
@@ -138,7 +145,7 @@ def make_tool_phase(
                 tier=tier,
                 confidence=str(entry.get("confidence") or confidence),
                 summary=str(entry.get("summary") or entry["message"]),
-                detail=entry.get("detail") if isinstance(entry.get("detail"), dict) else None,
+                detail=_entry_issue_detail(entry),
             )
             for entry in entries
         ]
@@ -283,16 +290,16 @@ def _issue_name(entry: dict[str, Any], smell_id: str) -> str:
 
 
 def _rule_of(name: str) -> str:
-    """An issue name without its trailing line/column/identity parts.
+    """An issue name without its trailing identity parts.
 
     Strips the message-digest segment `tool_entry_name` appends
-    (`rule::12::da39a3ee`, `rule::12::5::da39a3ee`) as well as trailing
-    numeric line/column segments, so a surviving violation still maps
-    to the same rule after a formatter moves it (§1 identity format).
+    (`rule::da39a3ee`) as well as any trailing numeric segments, so a
+    surviving violation still maps to the same rule after a formatter
+    moves it (§1 identity format).
     """
     parts = name.split("::")
     if (
-        len(parts) > 2
+        len(parts) > 1
         and len(parts[-1]) == 8
         and all(c in "0123456789abcdef" for c in parts[-1])
     ):
@@ -310,10 +317,10 @@ def _resolved_names(
 ) -> list[str]:
     """Names of the file's issues the fix certainly removed.
 
-    Issue names carry line numbers, and a formatter moves lines, so a
-    violation that survives can come back under a different name. Only a
-    rule that no longer fires anywhere in the file proves its issues are
-    gone; issues of a rule that still fires stay open for the next scan.
+    Issue names are position-free (message-digest keyed), so a violation
+    that survives a formatter keeps its name. Only a rule that no
+    longer fires anywhere in the file proves its issues are gone;
+    issues of a rule that still fires stay open for the next scan.
     """
     names = []
     for entry in entries:

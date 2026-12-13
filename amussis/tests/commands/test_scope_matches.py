@@ -38,6 +38,19 @@ class TestHashSuffixMatching:
         item = _item(id="smells::a.py::abcdef01", detector="smells")
         assert scope_matches(item, "smells") is True
 
+    def test_hash_suffix_matches_with_occurrence_suffix(self):
+        """``hex8#N`` ids still answer to the bare hex scope (identity contract §7)."""
+        item = _item(id="smells::a.py::1497da0b#2")
+        assert scope_matches(item, "1497da0b") is True
+
+    def test_hash_suffix_no_match_with_occurrence_suffix(self):
+        item = _item(id="smells::a.py::1497da0b#2")
+        assert scope_matches(item, "deadbeef") is False
+
+    def test_hash_suffix_case_insensitive_with_occurrence_suffix(self):
+        item = _item(id="smells::a.py::1497DA0B#2")
+        assert scope_matches(item, "1497da0b".upper()) is True
+
 
 class TestNullPersistedFields:
     """A persisted ``null`` in a string field must filter, not crash.

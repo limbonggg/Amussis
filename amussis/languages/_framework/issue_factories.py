@@ -27,7 +27,7 @@ def make_unused_issues(entries: list[dict], stderr_fn) -> list[Issue]:
             make_issue(
                 "unused",
                 e["file"],
-                f"{e['name']}:{e['line']}",
+                e["name"],
                 tier=tier,
                 confidence="high",
                 summary=f"Unused {e['category']}: {e['name']}",

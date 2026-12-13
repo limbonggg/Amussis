@@ -233,7 +233,7 @@ class TestParseKtlint:
                 "file": "src/main/Foo.kt",
                 "line": 10,
                 "message": "Newline expected",
-                "id": "ktlint_violation::standard:class-signature::10:5",
+                "id": "ktlint_violation::standard:class-signature::" + __import__("hashlib").sha1("Newline expected".encode()).hexdigest()[:8],
                 "detail": {"rule": "standard:class-signature", "column": 5},
             }
         ]

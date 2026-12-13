@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, cast
 
 __all__ = [
@@ -381,6 +381,76 @@ def remove_ignored_issues(state: StateModel, pattern: str) -> int:
 
 
 _HEX8_RE = re.compile(r'^[0-9a-f]{8}$')
+_OCCURRENCE_RE = re.compile(r"#(\d+)$")
+
+
+def _strip_occurrence(segment: str) -> str:
+    """Drop a trailing occurrence suffix (``#2``) from one id segment."""
+    return _OCCURRENCE_RE.sub("", segment)
+
+
+def _occurrence_key(issue_id: str) -> tuple[str, int]:
+    """Split an id into match unit + occurrence index (bare = 1, §4).
+
+    ``#1`` normalizes to bare (the mint never emits it); a ``#`` without
+    digits is part of the name, not a suffix."""
+    m = _OCCURRENCE_RE.search(issue_id)
+    if m is None or int(m.group(1)) <= 1:
+        return (issue_id[: m.start()] if m else issue_id), 1
+    return issue_id[: m.start()], int(m.group(1))
+
+
+def _occurrence_groups(ids: Iterable[str]) -> dict[str, list[tuple[int, str]]]:
+    """Group ids by match unit, each group sorted by occurrence index."""
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for issue_id in ids:
+        unit, index = _occurrence_key(str(issue_id))
+        groups.setdefault(unit, []).append((index, str(issue_id)))
+    return {u: sorted(m) for u, m in groups.items()}
+
+
+def _reconcile_occurrences(existing: dict, current_ids: Iterable[str]) -> dict[str, str]:
+    """Pair old occurrences to incoming ones by match unit, index order (§4).
+
+    A survivor whose suffix changed is re-keyed in place (key + ``id``
+    move together); status/notes are untouched — pairing completes
+    nothing. Re-keys are staged so a rotation never clobbers a record.
+    """
+    incoming_groups = _occurrence_groups(dict.fromkeys(str(i) for i in current_ids))  # dedupe refreshes
+    existing_groups = _occurrence_groups(existing.keys())
+    rekeys: list[tuple[str, str]] = []
+    for unit, incoming_members in incoming_groups.items():
+        existing_members = existing_groups.get(unit)
+        if not existing_members:
+            continue
+        for (_old_index, old_id), (_new_index, new_id) in zip(
+            existing_members, incoming_members, strict=False
+        ):
+            if old_id != new_id:
+                rekeys.append((old_id, new_id))
+    staged = {old_id: existing.pop(old_id) for old_id, _new_id in rekeys}
+    for old_id, new_id in rekeys:
+        record = staged[old_id]
+        if isinstance(record, dict):
+            record["id"] = new_id
+        existing[new_id] = record
+    mapping = dict(rekeys)
+    # Remap merge-group edges stored on other records (``merged_from`` /
+    # ``merged_into``) or the deferred-merge pass loses the group.
+    for record in existing.values():
+        if not isinstance(record, dict):
+            continue
+        detail = record.get("detail")
+        if isinstance(detail, dict):
+            members = detail.get("merged_from")
+            if isinstance(members, list):
+                detail["merged_from"] = [mapping.get(m, m) if isinstance(m, str) else m for m in members]
+        attestation = record.get("resolution_attestation")
+        if isinstance(attestation, dict):
+            target = attestation.get("merged_into")
+            if isinstance(target, str) and target in mapping:
+                attestation["merged_into"] = mapping[target]
+    return mapping
 
 
 def _matches_issue_path(issue: dict[str, str], pattern: str) -> bool:
@@ -393,23 +463,23 @@ def _matches_issue_path(issue: dict[str, str], pattern: str) -> bool:
 
 
 def _matches_issue_name_segment(issue_id: str, pattern: str) -> bool:
-    """Match against the name segment of the issue ID.
+    """Match against the name segment; hashed ids match descriptive name.
 
-    For hashed IDs (detector::path::name::hex8), also match the descriptive
-    name (second-to-last segment).  Returns False for IDs without :: or
-    patterns containing ::.
-    """
+    ``#N`` strips before compares (exact ``#N`` patterns still match)."""
     if "::" in pattern or "::" not in issue_id:
         return False
     segments = issue_id.split("::")
     name_segment = segments[-1]
     if name_segment == pattern:
         return True
-    return (
-        len(segments) >= 3
-        and bool(_HEX8_RE.match(name_segment))
-        and segments[-2] == pattern
-    )
+    stripped_last = _strip_occurrence(name_segment)
+    if stripped_last == pattern:
+        return True
+    if len(segments) < 3:
+        return False
+    if _HEX8_RE.match(stripped_last):
+        return _strip_occurrence(segments[-2]) == pattern
+    return bool(_HEX8_RE.match(name_segment)) and _strip_occurrence(segments[-2]) == pattern
 
 
 def _matches_pattern(issue_id: str, issue: dict[str, str], pattern: str) -> bool:
@@ -418,7 +488,13 @@ def _matches_pattern(issue_id: str, issue: dict[str, str], pattern: str) -> bool
         issue_id == pattern
         or ("*" in pattern and fnmatch.fnmatch(issue_id, pattern))
         or ("::" in pattern and issue_id.startswith(pattern))
-        or (bool(_HEX8_RE.match(pattern)) and issue_id.endswith("::" + pattern))
+        or (
+            bool(_HEX8_RE.match(pattern))
+            and (
+                issue_id.endswith("::" + pattern)
+                or _strip_occurrence(issue_id.rsplit("::", 1)[-1]) == pattern
+            )
+        )
         or _matches_issue_path(issue, pattern)
         or _matches_issue_name_segment(issue_id, pattern)
     )

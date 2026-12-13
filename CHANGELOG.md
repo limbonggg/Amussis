@@ -90,6 +90,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   operator-config override survive into children), enforced by a
   zero-tolerance AST guard over all production subprocess call sites.
 
+- The line-shift re-key bug is closed: deleting an unrelated line above
+  an open finding no longer auto-resolves it as absent while reopening it
+  as a new record with reset history — the failure mode that silently
+  inflated fix counts, falsely completed clusters, and forced a rescan
+  gate between every fix.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font
@@ -151,6 +157,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
   instead of diverging whenever the three components differ.
 
 ### Changed
+
+- Issue ids are now position-free: the name segment is a pure content key
+  (symbol, rule id, or message digest) — never a line or column number —
+  so an edit that shifts lines no longer re-keys surviving findings. Two
+  identical findings in one file disambiguate with an occurrence suffix
+  (``#2``, ``#3``, … in line order). Loading a v3 state migrates ids and
+  every live plan reference in one locked state→plan transaction;
+  execution and commit logs, as history, are untouched.
 
 - The implicit ``npx --yes jscpd@<pin>`` fallback is now deny-by-default and
   operator-scoped: a scanned repository can never enable it or cause a
