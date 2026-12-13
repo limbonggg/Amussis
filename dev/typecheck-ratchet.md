@@ -12,19 +12,19 @@ required test gate; an unregistered instrument would never run in CI.
 
 ## Current state
 
-Measured 2026-12-06 after spine waves 1–4, package-shape moves and both
+Measured 2026-12-06 after spine migration rounds 1–4, package-shape moves and both
 facade migrations:
 
 - 30 allowlist entries expand to 608 package `.py` files (floor 608).
 - `python -m mypy --no-error-summary --no-pretty` exits 0 with no errors,
   including `check_untyped_defs` under the scoped overrides.
-- All spine waves 1–4 have zero-error budgets and corresponding package
+- All spine migration rounds 1–4 have zero-error budgets and corresponding package
   coverage.  The harness measures the current tree.
 
-The historical numbers below are the initial pre-wave inventory, not today's
+The historical numbers below are the initial pre-migration inventory, not today's
 allowlist coverage.
 
-## Measured wave surface
+## Measured migration surface
 
 The budgets below are the measured isolated counts for each package, run as:
 
@@ -36,7 +36,7 @@ Only output lines starting with the package path and containing `" error: "`
 count.  A budget of 0 is valid only after the package itself is onboarded to
 `[tool.mypy].files`.
 
-| Wave | Package                            | Files | Measured errors | `WAVE_BUDGETS` |
+| Migration round | Package                            | Files | Measured errors | `ROUND_BUDGETS` |
 | ---: | ---------------------------------- | ----: | --------------: | -------------: |
 |    1 | `amussis/base`                     |    56 |               9 |              9 |
 |    1 | `amussis/engine/planning`          |    13 |               2 |              2 |
@@ -50,29 +50,29 @@ count.  A budget of 0 is valid only after the package itself is onboarded to
 |    4 | `amussis/intelligence`             |   106 |              97 |             97 |
 |    4 | `amussis/languages/_framework`     |   104 |             140 |            140 |
 
-## Waves
+## Migration rounds
 
-- **Wave 0 — harness.**  Pin the shrink-only coverage floor at 42 files,
-  require the existing allowlist to be clean, and ratchet the unlisted wave
+- **Migration round 0 — harness.**  Pin the shrink-only coverage floor at 42 files,
+  require the existing allowlist to be clean, and ratchet the unlisted migration round
   budgets.  No package onboarding yet.
-- **Wave 1 — first expansion.**  Add `amussis/base/`,
+- **Migration round 1 — first expansion.**  Add `amussis/base/`,
   `amussis/engine/planning/`, `amussis/app/commands/review/`, and
   `amussis/app/commands/helpers/`; consolidate the seven explicit entries now
   covered by those directories (18 -> 15 entries); raise the floor to 142.
   Enable scoped `check_untyped_defs` for the checked set.
-- **Wave 2 — scoring surface.**  Add `amussis/engine/_scoring/` and
+- **Migration round 2 — scoring surface.**  Add `amussis/engine/_scoring/` and
   `amussis/engine/detectors/`; consolidate the three explicit `_scoring`
   entries (15 -> 14 entries); raise the floor to 198.
-- **Wave 3 — state and plan mediums.**  Add `amussis/engine/_state/` and
+- **Migration round 3 — state and plan mediums.**  Add `amussis/engine/_state/` and
   `amussis/app/commands/plan/` (16 entries); raise the floor to 293.  Type the
   StateModel seams as part of the fixes.
-- **Wave 4 — large packages.**  Add `amussis/engine/_plan/`,
+- **Migration round 4 — large packages.**  Add `amussis/engine/_plan/`,
   `amussis/intelligence/`, and `amussis/languages/_framework/`; consolidate the
   two explicit framework entries (16 -> 17 entries); raise the floor to 576.
 
-## Per-wave procedure
+## Per-migration round procedure
 
-For every package in the wave:
+For every package in the migration round:
 
 1. **Measure the scoped package.**
 
@@ -81,12 +81,12 @@ For every package in the wave:
    ```
 
 2. **Fix the scoped errors to zero**, deliberately annotating untrusted data
-   boundaries instead of deleting live guards.  Clean up the wave's
+   boundaries instead of deleting live guards.  Clean up the migration round's
    `[unreachable]` sites as part of the same change.
 3. **Onboard the package directory** in `[tool.mypy].files` and delete every
    explicit entry that directory already covers.  Append; never leave a file
    beside its covering directory.
-4. **Set the package's `WAVE_BUDGETS` entry to 0** in
+4. **Set the package's `ROUND_BUDGETS` entry to 0** in
    `tools/arch/test_typecheck_ratchet.py`.  The harness asserts that a budget
    of 0 is paired with the directory entry in `[tool.mypy].files`.
 5. **Raise `ALLOWLISTED_FILE_FLOOR`** to the new expanded union of the
@@ -110,7 +110,7 @@ isolated package count.
 
 ## Invariants
 
-- `WAVE_BUDGETS` values never rise; they only fall to 0 as packages are fixed.
+- `ROUND_BUDGETS` values never rise; they only fall to 0 as packages are fixed.
 - `ALLOWLISTED_FILE_FLOOR` only rises; it never shrinks for convenience.
 - Entries are added to `[tool.mypy].files` only after their package is clean.
 - Adding a directory means removing every explicit file entry it covers.

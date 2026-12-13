@@ -8,7 +8,7 @@ The allowlist is a ratchet, not a wish list:
 * every package not yet allowlisted carries a measured error budget that may
   only fall; a budget of 0 is allowed only after the package is onboarded.
 
-The per-wave protocol is documented in ``dev/typecheck-ratchet.md``.
+The per-round protocol is documented in ``dev/typecheck-ratchet.md``.
 
 Run directly:
 
@@ -31,14 +31,14 @@ from repo_root import repo_root  # noqa: E402
 REPO_ROOT = repo_root(__file__)
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 
-# Shrink-only: the coverage floor follows the expanded allowlist. Each wave
+# Shrink-only: the coverage floor follows the expanded allowlist. Each round
 # raises this to the union after its directories are clean.
 ALLOWLISTED_FILE_FLOOR = 611
 
 # Measured isolated error counts for packages that are not yet in the mypy
-# allowlist.  Budgets never rise; a wave fixes its package and sets the entry
+# allowlist.  Budgets never rise; a round fixes its package and sets the entry
 # to 0, then adds the directory to [tool.mypy].files.
-WAVE_BUDGETS: dict[str, int] = {
+ROUND_BUDGETS: dict[str, int] = {
     "amussis/base": 0,
     "amussis/engine/planning": 0,
     "amussis/app/commands/review": 0,
@@ -93,7 +93,7 @@ def _nested_entries(entries: Sequence[str]) -> list[tuple[str, str]]:
 
     Keeping an explicit file beside the directory that covers it makes mypy
     exit 2 with ``Duplicate module named ...`` before it reports errors, so a
-    wave must consolidate entries rather than append beside them.
+    round must consolidate entries rather than append beside them.
     """
     normalised = {entry: _normalise_entry(entry) for entry in entries}
     nested: list[tuple[str, str]] = []
@@ -153,7 +153,7 @@ def _package_is_allowlisted(package: str, entries: Sequence[str]) -> bool:
 def test_allowlist_entries_exist_and_coverage_does_not_shrink() -> None:
     """Every entry exists, is non-overlapping, and covers at least 42 files.
 
-    The entry count is deliberately not pinned: waves replace explicit files
+    The entry count is deliberately not pinned: rounds replace explicit files
     with the directory that covers them (18 -> 15 -> 14 -> 16 -> 17).
     """
     entries = _mypy_files()
@@ -191,7 +191,7 @@ def test_allowlist_is_clean() -> None:
     )
 
 
-def test_unlisted_wave_budgets_do_not_grow() -> None:
+def test_unlisted_round_budgets_do_not_grow() -> None:
     """Each not-yet-allowlisted package stays at or below its error budget.
 
     A budget of 0 means the package was onboarded to ``[tool.mypy].files``;
@@ -200,7 +200,7 @@ def test_unlisted_wave_budgets_do_not_grow() -> None:
     entries = _mypy_files()
     failures: list[str] = []
 
-    for package, budget in WAVE_BUDGETS.items():
+    for package, budget in ROUND_BUDGETS.items():
         if budget == 0 and _package_is_allowlisted(package, entries):
             # R1: the allowlist run (test_allowlist_is_clean) already proves
             # this package clean; re-measuring it per-package cost one mypy
@@ -232,7 +232,7 @@ def test_unlisted_wave_budgets_do_not_grow() -> None:
                 + "\n".join(f"  {line}" for line in output.splitlines()[:10])
             )
 
-    assert not failures, "wave budgets grew:\n" + "\n".join(failures)
+    assert not failures, "round budgets grew:\n" + "\n".join(failures)
 
 
 def _top_level_packages() -> list[str]:
@@ -242,7 +242,7 @@ def _top_level_packages() -> list[str]:
     ``amussis/`` that is a Python package (``base``, ``engine``, ``app``,
     ``intelligence``, ``languages``).  This grain is deliberate:
 
-    * ``WAVE_BUDGETS`` is denominated in sub-package paths
+    * ``ROUND_BUDGETS`` is denominated in sub-package paths
       (``amussis/engine/_scoring``), so a finer census (every ``__init__``
       dir, or every ``amussis/languages/<plugin>``) would demand budgets per
       submodule/plugin that this ratchet never charged -- verified: an
@@ -280,7 +280,7 @@ def test_every_top_level_package_is_allowlisted_or_budgeted() -> None:
     census.
     """
     entries = _mypy_files()
-    budgeted = set(WAVE_BUDGETS)
+    budgeted = set(ROUND_BUDGETS)
     failures: list[str] = []
 
     def accounted(unit: str) -> bool:
@@ -312,7 +312,7 @@ def test_every_top_level_package_is_allowlisted_or_budgeted() -> None:
                 )
             continue
         if not accounted(unit):
-            failures.append(f"{unit}: neither in [tool.mypy].files nor in WAVE_BUDGETS")
+            failures.append(f"{unit}: neither in [tool.mypy].files nor in ROUND_BUDGETS")
 
     assert not failures, (
         "top-level packages invisible to the typecheck ratchet:\n"
