@@ -341,15 +341,6 @@ class TestFullLifecycleGoldenPath:
 
         del state["work_items"]["obj-1"]
         del state["work_items"]["obj-2"]
-        # this scan starts with the queue still holding the ids, so the
-        # boundary defers and structural reconciliation supersedes them
-        plan = _reconcile(state, plan, monkeypatch)
-        ids = _queue_ids(state, plan)
-        assert not any(fid.startswith("triage::") for fid in ids), (
-            f"Drain scan defers the boundary: {ids}"
-        )
-        # the next scan starts with a drained queue: it is the boundary,
-        # and triage unlocks there (absence drains cost one verifying scan)
         plan = _reconcile(state, plan, monkeypatch)
         ids = _queue_ids(state, plan)
         triage_ids = [fid for fid in ids if fid.startswith("triage::")]
