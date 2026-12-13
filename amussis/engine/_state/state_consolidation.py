@@ -92,13 +92,19 @@ def track_state_lock(lock_path: Path) -> Iterator[None]:
     strand pre-mark and suppress re-queueing forever in this context.
     Dropping entries queued since lock entry (entries from before it
     belong to an outer transaction and stay) makes the next load retry.
+    The blocked-source report marks roll back the same way: they exist
+    to deduplicate warnings inside one transaction, so a transaction
+    that never completed must not suppress the retry's re-flagging of
+    collisions still on disk.
     """
     token = _HELD_LOCKS.set(_HELD_LOCKS.get() | {_lock_key(lock_path)})
     rotation_mark = len(_PENDING_ROTATIONS.get())
+    blocked_snapshot = _BLOCKED_REPORTED.get()
     try:
         yield
     except BaseException:
         _drop_pending_rotations_since(rotation_mark)
+        _BLOCKED_REPORTED.set(blocked_snapshot)
         raise
     finally:
         _HELD_LOCKS.reset(token)

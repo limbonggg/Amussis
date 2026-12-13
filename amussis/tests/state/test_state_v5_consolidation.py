@@ -1067,6 +1067,30 @@ class TestDifferingCollisionBlocksRotation:
         )
         return target, sibling
 
+    def test_raising_mutator_restores_blocked_reporting_for_retry(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A transaction that reports a blocked sibling and then raises must
+        # not carry the reported mark into the next transaction: the
+        # contract is that the next load re-flags collisions still on disk,
+        # and an abandoned transaction changed nothing on disk.
+        target, _sibling = self._seed_collision(tmp_path)
+
+        def fail(state: dict[str, Any]) -> None:
+            raise RuntimeError("mutator failed")
+
+        with pytest.raises(RuntimeError, match="mutator failed"):
+            mutate_state(fail, target)
+        first_err = capsys.readouterr().err
+        assert "state-python.json" in first_err
+
+        # Retry inside a held lock: the blocked sibling is still on disk
+        # and unconsumed, so the warning must fire again — not stay
+        # suppressed by the mark the abandoned transaction left behind.
+        mutate_state(lambda state: None, target)
+        retry_err = capsys.readouterr().err
+        assert "state-python.json" in retry_err
+
     def test_status_varying_collision_preserves_sibling(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
