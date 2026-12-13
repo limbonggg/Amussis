@@ -205,6 +205,101 @@ def test_steps_with_bad_paths_plus_suffix_extension_keeps_full_spelling(tmp_path
     )
 
 
+def test_steps_with_bad_paths_schemeless_authority_urls_are_not_repo_paths(tmp_path: Path) -> None:
+    """Schemeless URLs carrying a port or userinfo are not in-repo paths."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See example.com:8080/src/file.py for the example"},
+        {"title": "fix", "detail": "See user@example.com/src/file.py for the example"},
+        {"title": "fix", "detail": "See user:secret@example.com/src/file.py for it"},
+        {"title": "fix", "detail": "See localhost:8000/src/file.py for the local app"},
+        {"title": "fix", "detail": "See see:example.com:8080/src/file.py for it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    mixed_plan = _plan_with_steps([
+        {
+            "title": "fix",
+            "detail": "See example.com:8080/src/file.py, then update src/missing.ts",
+        },
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(mixed_plan, tmp_path), "src/missing.ts"
+    )
+
+
+def test_steps_with_bad_paths_ipv4_schemeless_urls_are_not_repo_paths(tmp_path: Path) -> None:
+    """Schemeless URLs on an IPv4 host, with or without a port, are skipped."""
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "See 127.0.0.1/src/file.py for the local copy"},
+        {"title": "fix", "detail": "See 127.0.0.1:8000/src/file.py for the local app"},
+        {"title": "fix", "detail": "See see:127.0.0.1:8000/src/file.py for it"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_dotted_directory_is_extracted_despite_host_shape(tmp_path: Path) -> None:
+    """Dotted directories that are not well-known hosts keep whole-path validation."""
+    cases = [
+        ("foo.bar/src/file.py", "foo.bar/src/file.py"),
+        ("My-App.xcodeproj/src/main.swift", "My-App.xcodeproj/src/main.swift"),
+        ("My-App.app/src/file.ts", "My-App.app/src/file.ts"),
+        (r"my.project\src\file.ts", "my.project/src/file.ts"),
+    ]
+    for detail_path, reported_path in cases:
+        missing_plan = _plan_with_steps([
+            {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
+        ])
+        _assert_single_bad_path(
+            steps_with_bad_paths(missing_plan, tmp_path), reported_path
+        )
+
+        existing = tmp_path.joinpath(*reported_path.split("/"))
+        existing.parent.mkdir(parents=True, exist_ok=True)
+        existing.write_text("content")
+        plan = _plan_with_steps([
+            {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
+        ])
+        assert steps_with_bad_paths(plan, tmp_path) == []
+        existing.unlink()
+
+
+def test_steps_with_bad_paths_plus_separator_splits_glued_paths(tmp_path: Path) -> None:
+    """A plus ending an extension splits glued paths instead of joining them."""
+    existing = tmp_path / "src" / "foo.ts"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("export {}")
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/foo.ts+extra to fix the bug"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+    missing_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/bar.ts+extra to fix the bug"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(missing_plan, tmp_path), "src/bar.ts"
+    )
+
+    glued_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/file.ts+src/other.ts to fix them"},
+    ])
+    result = steps_with_bad_paths(glued_plan, tmp_path)
+    assert result == [("test-cluster", 1, ["src/file.ts", "src/other.ts"])]
+
+    suffixed_plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update src/file.ts:42+src/other.ts to fix them"},
+    ])
+    assert steps_with_bad_paths(suffixed_plan, tmp_path) == [
+        ("test-cluster", 1, ["src/file.ts:42", "src/other.ts"])
+    ]
+
+    for glued_path in ("src/file.ts", "src/other.ts"):
+        glued_existing = tmp_path.joinpath(*glued_path.split("/"))
+        glued_existing.parent.mkdir(parents=True, exist_ok=True)
+        glued_existing.write_text("export {}")
+    assert steps_with_bad_paths(glued_plan, tmp_path) == []
+
+
 def test_steps_with_bad_paths_long_slash_heavy_detail_completes_quickly(tmp_path: Path) -> None:
     """A long slash-heavy detail with no paths finishes promptly, without quadratic retry."""
     plan = _plan_with_steps([
