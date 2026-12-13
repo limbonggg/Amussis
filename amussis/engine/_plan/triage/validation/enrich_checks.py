@@ -11,7 +11,8 @@ from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
 
-_PATH_RE = re.compile(r"(?:[\w./-]+/)?(?:src|supabase)/[\w./-]+\.\w+(?::\d+(?:[-:]\d+)?)?")
+_PATH_RE = re.compile(r"(?:[\w./-]+/)[\w.-]+\.[A-Za-z][A-Za-z0-9_]*(?::\d+(?:[-:]\d+)?)?")
+_URL_RE = re.compile(r"https?://[^\s\"'<>`)\]]+")
 _LINE_SUFFIX_RE = re.compile(r":\d+(?:[-:]\d+)?$")
 _EXT_SWAPS = {".ts": ".tsx", ".tsx": ".ts", ".js": ".jsx", ".jsx": ".js"}
 _VALID_EFFORTS = {"trivial", "small", "medium", "large"}
@@ -43,7 +44,8 @@ def _detail_paths(detail: str) -> list[str]:
     """Extract file paths from one step detail string."""
     if not detail:
         return []
-    return _PATH_RE.findall(detail)
+    cleaned = _URL_RE.sub(" ", detail)
+    return _PATH_RE.findall(cleaned)
 
 
 def _path_exists_or_alt_exists(repo_root: Path, path_str: str) -> bool:

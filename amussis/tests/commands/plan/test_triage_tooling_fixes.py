@@ -104,6 +104,42 @@ def test_steps_with_bad_paths_monorepo_invalid(tmp_path: Path) -> None:
     assert "packages/backend/src/nonexistent.ts" in result[0][2]
 
 
+def test_steps_with_bad_paths_missing_non_src_flagged(tmp_path: Path) -> None:
+    """Missing paths outside src/ should be flagged."""
+    (tmp_path / "amussis" / "base").mkdir(parents=True)
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update amussis/base/missing.py:10 to fix"},
+    ])
+    _assert_single_bad_path(
+        steps_with_bad_paths(plan, tmp_path), "amussis/base/missing.py:10"
+    )
+
+
+def test_steps_with_bad_paths_existing_non_src_valid(tmp_path: Path) -> None:
+    """Existing paths outside src/ should validate."""
+    source = tmp_path / "amussis" / "base" / "present.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("sentinel = 1\n")
+    plan = _plan_with_steps([
+        {"title": "fix", "detail": "Update amussis/base/present.py:10 to fix"},
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
+def test_steps_with_bad_paths_urls_and_bare_symbols_ignored(tmp_path: Path) -> None:
+    """HTTP(S) URLs and bare dotted symbols are not in-repo paths."""
+    plan = _plan_with_steps([
+        {
+            "title": "fix",
+            "detail": (
+                "See https://example.com/amussis/base/missing.py and "
+                "http://example.com/src/missing.ts; call os.path.join instead"
+            ),
+        },
+    ])
+    assert steps_with_bad_paths(plan, tmp_path) == []
+
+
 def test_steps_with_bad_paths_auto_cluster_skipped(tmp_path: Path) -> None:
     """Auto clusters should be skipped."""
     plan = {

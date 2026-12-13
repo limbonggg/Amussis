@@ -76,6 +76,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   ``amussis scan`` after the queue drains — instead of instructing a plain
   rescan after each fix or phase.
 
+- Triage step enrichment now recognizes any in-repo relative path
+  (``amussis/…``, ``tools/…``, ``dev/…``, not just ``src/`` and
+  ``supabase/`` prefixes) when validating a plan's cited files; HTTP(S)
+  URLs are ignored, bare dotted symbols stay invisible, and repo-root
+  containment is unchanged.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font
