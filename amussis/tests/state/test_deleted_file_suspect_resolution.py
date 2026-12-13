@@ -147,7 +147,7 @@ def test_scan_merge_resolves_deleted_review_finding(tmp_path):
     Per-file re-imports only dispose files they re-imported, and stale
     holistic bookkeeping only touches holistic records, so a review finding
     whose file vanished would otherwise persist forever — the weakness this
-    wave fixes. The scan's tree probe resolves it as ``file_deleted``.
+    change fixes. The scan's tree probe resolves it as ``file_deleted``.
     """
     state = empty_state()
     issue = _add(state, "review::gone.py::naming", "review", file="gone.py")
