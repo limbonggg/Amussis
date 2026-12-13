@@ -63,7 +63,8 @@ def is_agent_environment() -> bool:
 
 def _agent_instructions_suppressed() -> bool:
     """True only when AMUSSIS_AGENT is set to a false-y token."""
-    return os.environ.get("AMUSSIS_AGENT", "").casefold() in _SUPPRESSING_AGENT_VALUES
+    value = os.environ.get("AMUSSIS_AGENT", "").strip().casefold()
+    return value in _SUPPRESSING_AGENT_VALUES
 
 
 def _load_scores(state: StateModel) -> state_mod.ScoreSnapshot:

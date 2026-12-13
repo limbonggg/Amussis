@@ -159,7 +159,7 @@ def test_print_llm_summary_suppressed_by_falsey_amussis_agent(monkeypatch, capsy
     """Explicit suppression: AMUSSIS_AGENT set to a false-y token prints
     nothing from the instruction block and no reminder on either channel."""
     state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
-    for token in ("0", "false", "no", "off", "FALSE", "No", "OFF"):
+    for token in ("0", "false", "no", "off", "FALSE", "No", "OFF", " 0 ", "\toff\n"):
         monkeypatch.setenv("AMUSSIS_AGENT", token)
         agent_context.print_llm_summary(state, badge_path=None, narrative=None)
         captured = capsys.readouterr()
