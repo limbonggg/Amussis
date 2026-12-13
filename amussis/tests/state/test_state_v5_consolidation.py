@@ -420,6 +420,79 @@ class TestSiblingConsolidation:
         assert (state_dir / "state.json").exists()
 
 
+class TestChangedSiblingIsLeftForNextLoad:
+    """A writer that ignored the lock between merge and rotation.
+
+    The sibling bytes at rotation time differ from the bytes that were
+    merged, so the rotation must leave the file in place — rotating it
+    would move the unmerged update into ``.bak`` and lose it.
+    """
+
+    def _seed_clean_sibling(self, tmp_path: Path) -> tuple[Path, Path, bytes]:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(target, _v4_doc())
+        _write(
+            sibling,
+            _v4_doc(
+                work_items={"unused::a.py::x": _issue("unused::a.py::x", lang="python")}
+            ),
+        )
+        concurrent_doc = _v4_doc(
+            work_items={"unused::b.py::y": _issue("unused::b.py::y", lang="python")}
+        )
+        concurrent_raw = (json.dumps(concurrent_doc) + "\n").encode("utf-8")
+        return target, sibling, concurrent_raw
+
+    def test_update_written_after_the_merge_read_is_not_rotated(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from amussis.engine._state import state_consolidation as cons_mod
+
+        target, sibling, concurrent_raw = self._seed_clean_sibling(tmp_path)
+        real_merge = cons_mod.merge_sibling_documents
+
+        def racing_merge(state: dict[str, Any], sources: Any) -> Any:
+            outcome = real_merge(state, sources)
+            sibling.write_bytes(concurrent_raw)
+            return outcome
+
+        monkeypatch.setattr(cons_mod, "merge_sibling_documents", racing_merge)
+
+        loaded = load_state(target)
+
+        # The original sibling merged; the racing update was not merged
+        # yet, but it is still at the sibling path (not rotated away).
+        assert "unused::a.py::x" in loaded["work_items"]
+        assert "unused::b.py::y" not in loaded["work_items"]
+        assert sibling.read_bytes() == concurrent_raw
+        assert not (target.parent / "state-python.json.bak").exists()
+
+        monkeypatch.undo()
+        reloaded = load_state(target)
+        assert "unused::b.py::y" in reloaded["work_items"]
+        assert not sibling.exists()
+        assert (target.parent / "state-python.json.bak").read_bytes() == concurrent_raw
+
+    def test_update_written_during_a_mutation_is_not_rotated_on_drain(
+        self, tmp_path: Path
+    ) -> None:
+        target, sibling, concurrent_raw = self._seed_clean_sibling(tmp_path)
+
+        def bump(state: dict[str, Any]) -> None:
+            # A writer ignoring the lock updates the sibling while the
+            # transaction that merged it is still running.
+            sibling.write_bytes(concurrent_raw)
+            state["tool_version"] = "changed-sibling-test"
+
+        mutate_state(bump, target)
+
+        assert sibling.read_bytes() == concurrent_raw
+        assert not (target.parent / "state-python.json.bak").exists()
+
+
 class TestDetectorCacheV2:
     def test_every_state_stem_pairs_with_single_cache_json(
         self, tmp_path: Path

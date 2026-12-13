@@ -14,7 +14,11 @@ collisions and rotate normally. The write goes through ``mutate_state``
 unlocked — or the paired state+plan door when a pre-v4 sibling re-keys
 ids, so live plan refs rewrite in the same transaction. Under a held
 lock the merge lands in that transaction's document and rotations
-drain after its write. Mixed sets were previously read by preference
+drain after its write. A rotation rechecks the source bytes against
+the bytes that were merged: a writer that ignored the lock and updated
+the sibling in between leaves different bytes at the path, and those
+stay in place for the next load instead of rotating silently into
+``.bak``. Mixed sets were previously read by preference
 (one file loaded, rest orphaned); consolidation strictly reduces that
 silent loss. The merge is pure dict work
 (:mod:`amussis.engine._state.sibling_merge`); persistence injects
@@ -24,6 +28,7 @@ loader/mutator callbacks to avoid an import cycle.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Iterator
@@ -52,7 +57,7 @@ _SUPPRESS: ContextVar[bool] = ContextVar(
 _HELD_LOCKS: ContextVar[frozenset[str]] = ContextVar(
     "state_consolidation_held_locks", default=frozenset()
 )
-_PENDING_ROTATIONS: ContextVar[tuple[Path, ...]] = ContextVar(
+_PENDING_ROTATIONS: ContextVar[tuple[tuple[Path, str], ...]] = ContextVar(
     "state_consolidation_pending_rotations", default=()
 )
 _BLOCKED_REPORTED: ContextVar[frozenset[Path]] = ContextVar(
@@ -105,23 +110,51 @@ def drain_pending_rotations(mark: int) -> None:
     transaction re-flags collisions that are still on disk.
     """
     pending = _PENDING_ROTATIONS.get()
-    for path in pending[mark:]:
-        _rotate_source(path)
+    for path, digest in pending[mark:]:
+        _rotate_source(path, digest)
     _PENDING_ROTATIONS.set(pending[:mark])
     _BLOCKED_REPORTED.set(frozenset())
 
 
-def _rotate_source(path: Path) -> bool:
+def _source_digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _rotate_source(path: Path, expected_digest: str | None = None) -> bool:
     """Move one merged sibling aside to ``<name>.json.bak`` (one rotation).
 
     Only a real file inside a ``.amussis`` directory rotates: a symlink or
-    outside path stays put (next load re-merges idempotently).
+    outside path stays put (next load re-merges idempotently). When
+    *expected_digest* is given, the bytes now at the path must still be
+    the bytes that were merged; a writer that ignored the lock in the
+    window since the read leaves different bytes behind, and those stay
+    put for the next load instead of rotating into ``.bak`` unmerged.
     """
     try:
         if path.is_symlink() or not path.exists():
             return False
         if path.resolve().parent.name != ".amussis":
             return False
+        if expected_digest is not None:
+            try:
+                current_digest = _source_digest(path.read_bytes())
+            except OSError as exc:
+                logger.warning(
+                    "Consolidated state %s could not recheck before "
+                    "rotation to .bak: %s",
+                    path,
+                    exc,
+                )
+                return False
+            if current_digest != expected_digest:
+                message = (
+                    f"  ⚠ Sibling state {path.name} changed since it was "
+                    "merged; left in place so the update is merged on "
+                    "the next load."
+                )
+                stderr_best_effort(message)
+                logger.warning("%s", message)
+                return False
         path.replace(backup_path(path))
         return True
     except OSError as exc:
@@ -147,24 +180,31 @@ def sibling_state_files(state_path: Path) -> list[Path]:
     )
 
 
-def _read_source(path: Path) -> dict[str, Any] | None:
-    """Parse one sibling raw; skip (never rotate) anything unusable."""
+def _read_source(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """Parse one sibling raw; skip (never rotate) anything unusable.
+
+    Returns the document plus the digest of the exact bytes it was
+    parsed from, so a later rotation can prove the path still holds
+    the bytes that were merged.
+    """
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        document = json.loads(raw.decode("utf-8"))
     except JSON_PARSE_EXCEPTIONS:
         logger.warning("Sibling state %s is unreadable; leaving it in place", path)
-        return None
+        return None, ""
+    digest = _source_digest(raw)
     if not isinstance(document, dict):
         logger.warning("Sibling state %s is not a document; leaving it", path)
-        return None
+        return None, digest
     version = document.get("version")
     if isinstance(version, int) and not isinstance(version, bool) and version > CURRENT_VERSION:
         logger.warning(
             "Sibling state %s declares version %s > supported %s; leaving it",
             path, version, CURRENT_VERSION,
         )
-        return None
-    return document
+        return None, digest
+    return document, digest
 
 
 def _report(target_name: str, merged: int, skipped: int) -> None:
@@ -232,18 +272,25 @@ def _sibling_rename_map(document: dict[str, Any]) -> dict[str, str]:
 def _prepared_sources(
     siblings: list[Path],
     normalize_source: Callable[[dict[str, Any]], Any] | None,
-) -> tuple[list[tuple[Path, dict[str, Any]]], int, dict[Path, dict[str, str]]]:
+) -> tuple[
+    list[tuple[Path, dict[str, Any]]],
+    int,
+    dict[Path, dict[str, str]],
+    dict[Path, str],
+]:
     """Read siblings, optionally normalize each in memory; skip failures.
 
     ``normalize_source`` drops shape-invalid sources here (left in place
     for a later retry) instead of merging garbage into the target.
-    Also returns each prepared source's v3 rename map (changed ids only).
+    Also returns each prepared source's v3 rename map (changed ids only)
+    and the digest of the bytes each prepared source was read from.
     """
     prepared: list[tuple[Path, dict[str, Any]]] = []
     renames: dict[Path, dict[str, str]] = {}
+    digests: dict[Path, str] = {}
     skipped = 0
     for path in siblings:
-        document = _read_source(path)
+        document, digest = _read_source(path)
         if document is None:
             skipped += 1
             continue
@@ -262,9 +309,10 @@ def _prepared_sources(
                 continue
             document = normalized
         prepared.append((path, document))
+        digests[path] = digest
         if rename_map:
             renames[path] = rename_map
-    return prepared, skipped, renames
+    return prepared, skipped, renames, digests
 
 
 def consolidate_on_load(
@@ -293,7 +341,7 @@ def consolidate_on_load(
     siblings = sibling_state_files(state_path)
     if not siblings:
         return None
-    sources, skipped, renames = _prepared_sources(siblings, normalize_source)
+    sources, skipped, renames, digests = _prepared_sources(siblings, normalize_source)
     if not sources:
         return None
 
@@ -306,29 +354,32 @@ def consolidate_on_load(
         # source. Blocked sources are reported here but never queued:
         # their losing records survive only in the sibling file.
         pending = _PENDING_ROTATIONS.get()
-        new_paths = tuple(
-            path
+        pending_paths = {path for path, _digest in pending}
+        new_rotations = tuple(
+            (path, digests[path])
             for path, _doc in sources
-            if path not in pending and path not in outcome.blocked
+            if path not in pending_paths and path not in outcome.blocked
         )
-        if new_paths:
-            _PENDING_ROTATIONS.set(pending + new_paths)
-            _report(state_path.name, len(new_paths), skipped)
+        if new_rotations:
+            _PENDING_ROTATIONS.set(pending + new_rotations)
+            _report(state_path.name, len(new_rotations), skipped)
         _report_blocked(outcome)
         return target
 
-    merged: list[Path] = []
+    merged: list[tuple[Path, str]] = []
     result_box: dict[str, Any] = {"outcome": None, "skipped": 0}
 
     def _merge(state: StateModel, _plan: Any = None) -> StateModel:
-        fresh, fresh_skipped, _fresh_renames = _prepared_sources(
+        fresh, fresh_skipped, _fresh_renames, fresh_digests = _prepared_sources(
             siblings, normalize_source
         )
         outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
         result_box["outcome"] = outcome
         result_box["skipped"] = fresh_skipped
         merged.extend(
-            path for path, _doc in fresh if path not in outcome.blocked
+            (path, fresh_digests[path])
+            for path, _doc in fresh
+            if path not in outcome.blocked
         )
         return state
 
@@ -357,8 +408,8 @@ def consolidate_on_load(
         return None
     finally:
         _SUPPRESS.reset(token)
-    for path in merged:
-        _rotate_source(path)
+    for path, digest in merged:
+        _rotate_source(path, digest)
     _report(state_path.name, len(merged), int(result_box["skipped"]))
     if result_box["outcome"] is not None:
         _report_blocked(cast(MergeOutcome, result_box["outcome"]))
