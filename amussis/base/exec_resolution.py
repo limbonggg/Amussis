@@ -33,24 +33,35 @@ from __future__ import annotations
 import ntpath
 import os
 import subprocess
+import sys
 
 __all__ = [
     "CHILD_ENV_SCRUB_KEYS",
     "build_child_env",
+    "harden_process_against_environ_readback",
     "prepare_spawn_command",
     "resolve_tool_path",
     "shim_argv",
     "shim_command_line",
 ]
 
+#: ``prctl`` option making the calling process non-dumpable (Linux).
+_PR_SET_DUMPABLE = 4
+
 #: Env keys never handed to a spawned child tool. ``AMUSSIS_REVIEW_ANCHOR_KEY``
 #: is the operator-held HMAC anchor for review artifacts: a child tool runs
 #: with the scanned repository as its working directory, so a hostile
 #: repository's tool config could read the child env and exfiltrate the
-#: anchor, enabling forged review artifacts. Exact-name scrub, NOT prefix:
-#: the hermetic sandbox marker and the operator-config override MUST
-#: survive into children (only the anchor key above is removed).
+#: anchor, enabling forged review artifacts. Exact-name scrub (matched
+#: case-insensitively, since Windows env blocks are case-insensitive),
+#: NOT prefix: the hermetic sandbox marker and the operator-config
+#: override MUST survive into children (only the anchor key above is
+#: removed).
 CHILD_ENV_SCRUB_KEYS: frozenset[str] = frozenset({"AMUSSIS_REVIEW_ANCHOR_KEY"})
+
+_CHILD_ENV_SCRUB_KEYS_UPPER: frozenset[str] = frozenset(
+    key.upper() for key in CHILD_ENV_SCRUB_KEYS
+)
 
 
 def build_child_env(
@@ -58,19 +69,64 @@ def build_child_env(
     *,
     base: dict[str, str] | os._Environ[str] | None = None,
 ) -> dict[str, str]:
-    """Child process env: *base* (or ``os.environ``) minus scrub keys, plus *overrides*.
+    """Child process env: *base* (or ``os.environ``) plus *overrides*, minus scrub keys.
 
     Every production spawn builds its child env here so the review anchor
     key never reaches an external tool. The scrub is exact-name (see
-    :data:`CHILD_ENV_SCRUB_KEYS`): *overrides* are applied on top, so an
-    explicit override may deliberately re-add a scrubbed key.
+    :data:`CHILD_ENV_SCRUB_KEYS`, matched case-insensitively) and runs
+    LAST: caller overrides are applied first, then scrub keys are
+    stripped from the final env unconditionally, so no caller —
+    including one handing in raw ``os.environ`` — can re-add a scrubbed
+    key under any casing. Children are untrusted tool processes;
+    nothing legitimate needs the anchor key.
     """
     source: dict[str, str] = dict(os.environ if base is None else base)
-    for key in CHILD_ENV_SCRUB_KEYS:
-        source.pop(key, None)
     if overrides:
         source.update(overrides)
+    for key in [
+        name for name in source if name.upper() in _CHILD_ENV_SCRUB_KEYS_UPPER
+    ]:
+        source.pop(key, None)
     return source
+
+
+def harden_process_against_environ_readback() -> bool:
+    """Make this process non-dumpable when a scrub key is in its env.
+
+    Scrubbing child envs (see :func:`build_child_env`) stops passive
+    inheritance, but on Linux a spawned tool running as the same user
+    can still read the anchor back from ``/proc/<ppid>/environ``.
+    Popping ``os.environ`` does not help: the proc file is a snapshot
+    of the initial process stack. ``prctl(PR_SET_DUMPABLE, 0)`` makes
+    the kernel refuse same-uid non-root readers of this process's
+    ``/proc`` entries, closing that readback channel.
+
+    Linux only, deliberately: other platforms have no ``/proc``
+    environ file, and this call claims no protection there (macOS
+    ``ps eww`` exposes a parent environment in the same class and is
+    NOT covered). The debugging tradeoff — same-uid ptrace/core-dump
+    access to a non-dumpable process is refused — is paid only when a
+    scrub key is actually present, and only in the amussis parent.
+
+    Returns ``True`` when the hardening was applied (idempotent: a
+    second call re-applies and returns ``True`` again); ``False`` when
+    it is a no-op — non-Linux platform, no scrub key in
+    ``os.environ``, or ``prctl`` unavailable/failing. Never raises.
+    """
+    if sys.platform != "linux":
+        return False
+    if not any(key in os.environ for key in CHILD_ENV_SCRUB_KEYS):
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        prctl = libc.prctl
+        prctl.restype = ctypes.c_int
+        result = prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0)
+    except (OSError, AttributeError, TypeError, ValueError):
+        return False
+    return result == 0
 
 
 def resolve_tool_path(

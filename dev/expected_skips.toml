@@ -880,3 +880,16 @@ reason = "the mint-shape tests assert what real tree-sitter grammars produce; wi
 nodeid = "amussis.tests.base.test_file_lock.test_a_new_lock_sidecar_is_created_owner_only"
 platform = "win32"
 reason = "the owner-only (0600) lock sidecar assertion checks POSIX mode bits, which Windows cannot express; the Windows lane runs the non-mode half of the lock contract instead."
+
+# --- /proc parent-environ hardening probes are Linux-only ---
+
+[[skip]]
+nodeid = "amussis.tests.security.test_child_env_scrub.test_child_cannot_read_anchor_from_parent_proc_environ"
+platform = "win32"
+reason = "the anchor-key readback probe reads /proc/<ppid>/environ, a Linux procfs surface; Windows lacks /proc so the probe would test nothing."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_child_env_scrub.test_cli_main_hardens_parent_against_proc_readback"
+platform = "win32"
+reason = "the CLI hardening probe reads /proc/<ppid>/environ, a Linux procfs surface; Windows lacks /proc so the probe would test nothing."
+

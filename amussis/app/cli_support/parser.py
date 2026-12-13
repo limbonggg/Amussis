@@ -32,6 +32,7 @@ from amussis.app.cli_support.parser_groups import (
     _lang_option_help,
 )
 from amussis import __version__
+from amussis.base.exec_resolution import harden_process_against_environ_readback
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 
 USAGE_EXAMPLES = """
@@ -99,12 +100,22 @@ def cli_version_string() -> str:
         version_label = (
             f"amussis {__version__}" if __version__ else "amussis (version unknown)"
         )
+    # ``--version`` exits before the parser is built: this string getter
+    # is the other early funnel of the production entry, so the process
+    # hardening (non-dumpable parent while the review anchor key is set,
+    # Linux) fires here too instead of only in create_parser.
+    harden_process_against_environ_readback()
     return f"{version_label}\nPython {platform.python_version()} at {sys.executable}"
 
 
 def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.ArgumentParser:
     """Build top-level CLI parser with all subcommands."""
 
+    # Before the CLI can dispatch anything that spawns a child tool: when
+    # the reviewed anchor key is in our environment, make this process
+    # non-dumpable (Linux) so a same-uid child cannot read the key back
+    # from /proc/<ppid>/environ. No-op otherwise and on non-Linux.
+    harden_process_against_environ_readback()
     parser = _NoAbbrevArgumentParser(
         prog="amussis",
         description="Amussis — codebase health tracker",

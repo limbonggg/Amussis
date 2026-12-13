@@ -106,9 +106,10 @@ def _run_jscpd_command(
     )
     spawn_cmd = prepare_spawn_command(cmd)
     # ``env`` is a caller-built overlay (``_jscpd_env``: scrubbed env or
-    # None). Scrubbing is unconditional: a fresh build_child_env() with
-    # the overlay applied on top -- never inherited verbatim, even when
-    # the caller hands back os.environ-derived content.
+    # None). Scrubbing is unconditional and runs last inside
+    # build_child_env(): the overlay's non-anchor entries (e.g. the npm
+    # prefer-offline keys) land, but no caller — even one handing back
+    # os.environ-derived content — can re-add the anchor key.
     child_env = build_child_env(env)
     proc = subprocess.Popen(  # nosec B603
         spawn_cmd,

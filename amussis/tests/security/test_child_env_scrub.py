@@ -17,6 +17,7 @@ children.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -677,12 +678,46 @@ def test_overrides_applied_on_top(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ANCHOR_KEY not in env
 
 
-def test_explicit_override_may_readd_scrubbed_key(
+def test_explicit_override_cannot_readd_scrubbed_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Scrubbing is LAST: an explicit anchor override is still stripped."""
     monkeypatch.setenv(ANCHOR_KEY, "from-parent")
-    env = build_child_env({ANCHOR_KEY: "deliberate"})
-    assert env[ANCHOR_KEY] == "deliberate"
+    env = build_child_env({ANCHOR_KEY: "deliberate", "X_KEEP": "1"})
+    assert ANCHOR_KEY not in env
+    assert env["X_KEEP"] == "1"
+
+
+def test_raw_environ_caller_cannot_readd_scrubbed_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reviewer shape (M11): ``{**os.environ}`` handed in by a caller must
+    not re-add the anchor past the scrub, via overrides or via ``base=``,
+    while unrelated overrides still land."""
+    monkeypatch.setenv(ANCHOR_KEY, "raw-secret")
+    monkeypatch.setenv("X_UNRELATED", "parent-value")
+
+    env = build_child_env({**os.environ})
+    assert ANCHOR_KEY not in env
+    assert env["X_UNRELATED"] == "parent-value"
+
+    env = build_child_env({"X_UNRELATED": "override-value"})
+    assert env["X_UNRELATED"] == "override-value"
+    assert ANCHOR_KEY not in env
+
+    env = build_child_env(base={**os.environ, ANCHOR_KEY: "base-secret"})
+    assert ANCHOR_KEY not in env
+    assert env["X_UNRELATED"] == "parent-value"
+
+
+def test_case_variant_override_cannot_readd_scrubbed_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows env blocks are case-insensitive: a differently-cased
+    spelling of the anchor must not slip past the scrub either."""
+    monkeypatch.setenv(ANCHOR_KEY, "secret")
+    env = build_child_env({"amussis_review_anchor_key": "lowercase"})
+    assert not any(key.upper() == ANCHOR_KEY for key in env)
 
 
 def test_base_honored(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -730,12 +765,212 @@ def test_real_child_cannot_see_anchor_key(monkeypatch: pytest.MonkeyPatch) -> No
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    import json
-
     seen = json.loads(result.stdout.strip())
     assert seen["anchor"] is None
     assert seen["operator"] == "/tmp/op.json"
     assert seen["sandbox"], "sandbox marker must survive into the child"
+
+
+# ---------------------------------------------------------------------------
+# Linux /proc readback probe (B2): scrubbing the child's own env is not
+# enough while the parent stays dumpable — a same-uid child reads the
+# anchor back from /proc/<ppid>/environ (the initial-stack snapshot, so
+# popping os.environ does not help). The intermediary parent below is
+# launched WITH the anchor in its initial environment, exactly like an
+# operator-exported amussis launch; its grandchild probes the parent's
+# /proc entry before and after the hardening call.
+# ---------------------------------------------------------------------------
+
+_PROC_CHILD_SCRIPT = (
+    "import json, os, sys\n"
+    "secret = sys.argv[1].encode()\n"
+    "ppid = os.getppid()\n"
+    "own_has_anchor = 'AMUSSIS_REVIEW_ANCHOR_KEY' in os.environ\n"
+    "try:\n"
+    "    data = open('/proc/%d/environ' % ppid, 'rb').read()\n"
+    "    print(json.dumps({'has': secret in data, 'err': None,\n"
+    "                      'own_has_anchor': own_has_anchor}))\n"
+    "except Exception as exc:\n"
+    "    print(json.dumps({'has': False,\n"
+    "                      'err': type(exc).__name__ + ':' + str(exc),\n"
+    "                      'own_has_anchor': own_has_anchor}))\n"
+)
+
+
+# The intermediary parent resets dumpable to the fresh-launch default (1)
+# before probing, establishing a known starting state regardless of any
+# flag inherited from the test worker (exec normally resets dumpable in
+# the child, but the probe does not rely on that). Without a known
+# starting state, a previously hardened worker could void the probe's
+# "before" half.
+_PROC_PARENT_RESET = (
+    "import ctypes\n"
+    "try:\n"
+    "    ctypes.CDLL(None, use_errno=True).prctl(4, 1, 0, 0, 0)\n"
+    "except Exception:\n"
+    "    pass\n"
+)
+
+
+def _proc_parent_env(**extra: str) -> dict[str, str]:
+    env = {**os.environ, **child_sandbox_env(), **extra}
+    pythonpath = str(REPO_ROOT)
+    if env.get("PYTHONPATH"):
+        pythonpath = pythonpath + os.pathsep + env["PYTHONPATH"]
+    env["PYTHONPATH"] = pythonpath
+    return env
+
+
+def _run_proc_parent(tmp_path: Path, script: str, env: dict[str, str]) -> dict:
+    parent = tmp_path / "proc_probe_parent.py"
+    parent.write_text(script, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(parent)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.strip())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux /proc probe only")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root bypasses dumpable restrictions",
+)
+def test_child_cannot_read_anchor_from_parent_proc_environ(tmp_path: Path) -> None:
+    secret = "proc-probe-anchor-secret-0123456789"
+    script = (
+        "import json, os, subprocess, sys\n"
+        + _PROC_PARENT_RESET
+        + "from amussis.base.exec_resolution import build_child_env\n"
+        f"CHILD = { _PROC_CHILD_SCRIPT !r}\n"
+        "SECRET = os.environ['AMUSSIS_REVIEW_ANCHOR_KEY']\n"
+        "def probe():\n"
+        "    r = subprocess.run([sys.executable, '-c', CHILD, SECRET],\n"
+        "                       env=build_child_env(), capture_output=True,\n"
+        "                       text=True, check=False)\n"
+        "    return json.loads(r.stdout.strip())\n"
+        "result = {'before': probe(), 'import_error': None}\n"
+        "try:\n"
+        "    from amussis.base.exec_resolution import (\n"
+        "        harden_process_against_environ_readback,\n"
+        "    )\n"
+        "except Exception as exc:\n"
+        "    result['import_error'] = type(exc).__name__ + ': ' + str(exc)\n"
+        "    result['applied_first'] = False\n"
+        "else:\n"
+        "    result['applied_first'] = harden_process_against_environ_readback()\n"
+        "    result['after_first'] = probe()\n"
+        "    result['applied_second'] = harden_process_against_environ_readback()\n"
+        "    result['after_second'] = probe()\n"
+        "print(json.dumps(result))\n"
+    )
+    env = _proc_parent_env(**{ANCHOR_KEY: secret})
+    result = _run_proc_parent(tmp_path, script, env)
+
+    # The probe must bite: before hardening, the scrubbed grandchild
+    # still reads the anchor verbatim from its parent's /proc entry.
+    assert result["before"]["own_has_anchor"] is False
+    assert result["before"]["has"] is True, result
+    assert result["import_error"] is None, result
+    # After hardening (idempotently): same-uid readback is refused.
+    assert result["applied_first"] is True
+    assert result["after_first"]["has"] is False
+    assert result["after_first"]["err"] is not None
+    assert result["applied_second"] is True
+    assert result["after_second"]["has"] is False
+    assert result["after_second"]["err"] is not None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux /proc probe only")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root bypasses dumpable restrictions",
+)
+def test_cli_main_hardens_parent_against_proc_readback(tmp_path: Path) -> None:
+    """cli.main (the production entry) applies the hardening: a child
+    spawned after main() returns still cannot read the anchor from the
+    (still-running) parent's /proc entry."""
+    secret = "proc-probe-cli-secret-0123456789"
+    script = (
+        "import json, os, subprocess, sys\n"
+        + _PROC_PARENT_RESET
+        + f"CHILD = { _PROC_CHILD_SCRIPT !r}\n"
+        "sys.argv = ['amussis', '--version']\n"
+        "from amussis.cli import main\n"
+        "main()\n"
+        "env = {k: v for k, v in os.environ.items()\n"
+        "       if k != 'AMUSSIS_REVIEW_ANCHOR_KEY'}\n"
+        "r = subprocess.run([sys.executable, '-c', CHILD,\n"
+        "                    os.environ['AMUSSIS_REVIEW_ANCHOR_KEY']],\n"
+        "                   env=env, capture_output=True, text=True, check=False)\n"
+        "print('PROBE:' + r.stdout.strip())\n"
+    )
+    parent = tmp_path / "proc_probe_cli_parent.py"
+    parent.write_text(script, encoding="utf-8")
+    env = _proc_parent_env(**{ANCHOR_KEY: secret})
+    result = subprocess.run(
+        [sys.executable, str(parent)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    probe_lines = [ln for ln in result.stdout.splitlines() if ln.startswith("PROBE:")]
+    assert len(probe_lines) == 1, result.stdout
+    probed = json.loads(probe_lines[0][len("PROBE:"):])
+    assert probed["own_has_anchor"] is False
+    assert probed["has"] is False
+    assert probed["err"] is not None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux /proc probe only")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root bypasses dumpable restrictions",
+)
+def test_hardening_is_noop_without_anchor_key(tmp_path: Path) -> None:
+    """No anchor in the parent env -> no dumpable change (marker readable)."""
+    marker = "proc-probe-marker-value-0123456789"
+    script = (
+        "import json, os, subprocess, sys\n"
+        + _PROC_PARENT_RESET
+        + "from amussis.base.exec_resolution import build_child_env\n"
+        f"CHILD = { _PROC_CHILD_SCRIPT !r}\n"
+        "MARKER = os.environ['AMUSSIS_PROBE_MARKER']\n"
+        "def probe():\n"
+        "    r = subprocess.run([sys.executable, '-c', CHILD, MARKER],\n"
+        "                       env=build_child_env(), capture_output=True,\n"
+        "                       text=True, check=False)\n"
+        "    return json.loads(r.stdout.strip())\n"
+        "result = {'before': probe(), 'import_error': None}\n"
+        "try:\n"
+        "    from amussis.base.exec_resolution import (\n"
+        "        harden_process_against_environ_readback,\n"
+        "    )\n"
+        "    result['applied'] = harden_process_against_environ_readback()\n"
+        "except Exception as exc:\n"
+        "    result['import_error'] = type(exc).__name__ + ': ' + str(exc)\n"
+        "    result['applied'] = False\n"
+        "result['after'] = probe()\n"
+        "print(json.dumps(result))\n"
+    )
+    env = _proc_parent_env(AMUSSIS_PROBE_MARKER=marker)
+    env.pop(ANCHOR_KEY, None)
+    result = _run_proc_parent(tmp_path, script, env)
+
+    assert result["before"]["has"] is True, result
+    assert result["import_error"] is None, result
+    assert result["applied"] is False
+    # Still dumpable: the marker remains readable from /proc/<ppid>.
+    assert result["after"]["has"] is True
+    assert result["after"]["err"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -891,6 +1126,12 @@ def test_jscpd_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(jscpd_process.subprocess, "Popen", FakePopen)
     jscpd_process._run_jscpd_command(["jscpd", "--version"], timeout=5, env=None)
+    _assert_scrubbed(captured.get("env"))
+    # A caller handing raw os.environ as the overlay must not re-add the
+    # anchor past spawn-time scrubbing (M11), while its overlay survives.
+    jscpd_process._run_jscpd_command(
+        ["jscpd", "--version"], timeout=5, env={**os.environ}
+    )
     _assert_scrubbed(captured.get("env"))
 
 
