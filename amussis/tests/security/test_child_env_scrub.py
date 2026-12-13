@@ -1373,7 +1373,9 @@ def _record_update_env_write(
     # "none": provably never touches ``env`` -- record nothing.
 
 
-def _frame_params(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+def _frame_params(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda,
+) -> set[str]:
     args = node.args
     names = {
         a.arg
@@ -1432,6 +1434,21 @@ class _SpawnVisitor(ast.NodeVisitor):
         self.frames.pop()
 
     visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        # Spawn checking inside a lambda body needs the params to shadow:
+        # without a param-aware frame a shadowed name resolves to whatever
+        # the enclosing scope holds, so a scrubbed outer binding would bless
+        # ``lambda options: run(**options)`` regardless of what callers pass.
+        # Writes inside the body stay collected into the enclosing frame as
+        # conditional (the lambda may never run); this frame only scopes
+        # resolution, so it carries no collected writes of its own.
+        parent = self._frame()
+        frame = _Frame(parent)
+        frame.params = _frame_params(node)
+        self.frames.append(frame)
+        self.generic_visit(node)
+        self.frames.pop()
 
     @staticmethod
     def _loop_span(node: ast.For | ast.AsyncFor | ast.While) -> tuple[
@@ -2780,6 +2797,46 @@ def test_guard_while_test_writes_are_loop_carried(tmp_path: Path) -> None:
     }
     assert "while_test_evil" in qualnames
     assert "while_test_scrubbed_rewrite" not in qualnames
+
+
+def test_guard_lambda_params_shadow_enclosing_bindings(tmp_path: Path) -> None:
+    """A lambda parameter shadows the enclosing binding for spawn checks.
+
+    Pinned at function scope deliberately: the module frame never collects
+    bindings, so every ``**name`` spawn flags spuriously there and a
+    module-scope pin would pass with or without param handling. Inside a
+    function, ``lambda options: run(**options)`` must flag — the param's
+    origin is whatever callers pass — while a closure over the enclosing
+    scrubbed binding and an in-body scrubbed spawn pass.
+    """
+    probe = tmp_path / "lambda_param_shadow.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def param_shadow():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda options: subprocess.run(['t'], **options)\n"
+        "\n"
+        "def closure_scrubbed():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda: subprocess.run(['t'], **options)\n"
+        "\n"
+        "def scrubbed_in_body():\n"
+        "    fn = lambda: subprocess.run(['t'], env=build_child_env())\n"
+        "\n"
+        "def evil_in_body():\n"
+        "    fn = lambda: subprocess.run(['t'], env=os.environ)\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "param_shadow" in qualnames
+    assert "evil_in_body" in qualnames
+    assert "closure_scrubbed" not in qualnames
+    assert "scrubbed_in_body" not in qualnames
 
 
 def test_guard_unpack_and_with_bindings_replace_stale_binding(
