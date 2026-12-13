@@ -589,10 +589,11 @@ class TestReconcilePlanPostScan:
 
         assert len(saved) == 1
         assert "issue-1" in saved[0]["superseded"]
-        # Mid-queue: the postflight tick is deferred to the boundary scan.
+        # Supersession drained the queue: this IS the boundary scan, so the
+        # postflight tick fires in the same scan (post-structural verdict).
         assert (
             saved[0]["refresh_state"].get("postflight_scan_completed_at_scan_count")
-            is None
+            == 1
         )
 
     def test_plan_path_derived_from_state_path(self, monkeypatch, tmp_path: Path):
@@ -831,6 +832,11 @@ class TestBoundaryDeferral:
         plan = _plan_with_start_scores()
         self._write_plan(tmp_path, plan)
         state = self._state_with_scores()
+        # Queued item alive in state: the queue stays mid-cycle after
+        # structural reconciliation, so the verdict defers the ticks.
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
+        }
         monkeypatch.setattr(
             "amussis.app.commands.scan.plan_reconcile.append_progression_event",
             lambda *a, **k: None,
@@ -853,6 +859,9 @@ class TestBoundaryDeferral:
         plan["queue_order"] = ["orphaned::mod.py::helper"]
         self._write_plan(tmp_path, plan)
         state = self._state_with_scores()
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
+        }
         monkeypatch.setattr(
             "amussis.app.commands.scan.plan_reconcile.append_progression_event",
             lambda *a, **k: None,
@@ -918,6 +927,9 @@ class TestBoundaryDeferral:
         state["scan_metadata"] = {
             "source": "scan",
             "deferred_scans_since_boundary": 1,
+        }
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
         }
         assert lifecycle_scan_count(state) == 1
         assert scan_gate_status(plan, lifecycle_scan_count(state)) == (False, 1, 1)
@@ -1087,11 +1099,15 @@ class TestBoundaryDeferral:
 
         ``deferred_scan`` defaults to ``None`` (no verdict yet), so the
         engine recomputes from the loaded plan instead of receiving a
-        fabricated boundary hint.
+        fabricated boundary hint. The queued item is alive in state, so
+        the post-structural verdict stays mid-queue (deferred).
         """
         plan = _plan_with_work()
         self._write_plan(tmp_path, plan)
         state = self._state_with_scores(scan_count=2)
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
+        }
         state["scan_metadata"] = {
             "source": "scan",
             "deferred_scans_since_boundary": 1,
@@ -1112,6 +1128,103 @@ class TestBoundaryDeferral:
             is None
         )
 
+    def test_peek_deferred_drain_flips_to_boundary_and_corrects_stamps(
+        self, tmp_path, monkeypatch
+    ):
+        """Supersession drains the queue: post-structural truth is boundary.
+
+        The peek predicted deferred, so the merge folded this scan out;
+        the verdict flip must correct the stamps (counter cleared,
+        ``last_scan`` advanced) in the same transaction.
+        """
+        plan = _plan_with_work()
+        self._write_plan(tmp_path, plan)
+        state = _assessed_state()
+        state["scan_metadata"] = {"source": "scan"}
+        runtime = _boundary_runtime(tmp_path, state)
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        saved = self._read_plan(tmp_path)
+        meta = runtime.state["scan_metadata"]
+        assert saved["queue_order"] == []
+        assert saved["plan_start_scores"] == {}
+        assert "deferred_scans_since_boundary" not in meta
+        assert "last_deferred_scan" not in meta
+        assert runtime.state["last_scan"] != "2026-01-01T00:00:00Z"
+        history_ts = (runtime.state.get("scan_history") or [])[-1]["timestamp"]
+        assert runtime.state["last_scan"] == history_ts
+        assert lifecycle_scan_count(runtime.state) == runtime.state["scan_count"]
+
+    def test_peek_boundary_resurface_flips_to_deferred_and_corrects_stamps(
+        self, tmp_path, monkeypatch
+    ):
+        """Resurfacing refills the queue: truth is deferred, ticks stay off.
+
+        The peek predicted boundary, so the merge cleared the fold and
+        advanced ``last_scan``; the flip must restore the pre-scan stamps.
+        """
+        plan = empty_plan()
+        plan["queue_order"] = []
+        plan["plan_start_scores"] = {
+            "strict": 70.0,
+            "overall": 75.0,
+            "objective": 72.0,
+            "verified": 68.0,
+        }
+        plan["skipped"] = {
+            "issue-1": {
+                "issue_id": "issue-1",
+                "kind": "temporary",
+                "reason": None,
+                "note": None,
+                "attestation": None,
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 2,
+                "skipped_at_scan": 0,
+            }
+        }
+        self._write_plan(tmp_path, plan)
+        state = _make_state(scan_count=1)
+        state["issues"] = {"issue-1": _make_issue(status="open")}
+        state["last_scan"] = "2026-01-01T00:00:00Z"
+        prev_meta = {
+            "source": "scan",
+            "deferred_scans_since_boundary": 1,
+            "last_measurement_scan": "2025-12-01T00:00:00Z",
+            "measure_only_scans_since_baseline": 1,
+        }
+        state["scan_metadata"] = dict(prev_meta)
+        runtime = _boundary_runtime(tmp_path, state)
+        runtime.state_baseline = {"scan_metadata": dict(prev_meta)}
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        saved = self._read_plan(tmp_path)
+        meta = runtime.state["scan_metadata"]
+        assert "issue-1" in saved["queue_order"]
+        assert (
+            saved["refresh_state"].get("postflight_scan_completed_at_scan_count")
+            is None
+        )
+        assert runtime.state["last_scan"] == "2026-01-01T00:00:00Z"
+        assert meta["deferred_scans_since_boundary"] == 2
+        assert meta["last_deferred_scan"] == runtime.state["scan_history"][-1][
+            "timestamp"
+        ]
+        assert meta["measure_only_scans_since_baseline"] == 1
+        assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
+
     def test_deferred_scans_do_not_reattribute_cycle_activity(
         self, tmp_path, monkeypatch
     ):
@@ -1127,6 +1240,9 @@ class TestBoundaryDeferral:
         ]
         self._write_plan(tmp_path, plan)
         state = self._state_with_scores()
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
+        }
         captured: list[dict] = []
         monkeypatch.setattr(
             "amussis.app.commands.scan.plan_reconcile.append_progression_event",

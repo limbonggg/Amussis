@@ -212,7 +212,6 @@ def reconcile_plan_post_scan(
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
-    boundary_hint: bool | None = None,
 ) -> PostScanOutcome | None:
     """Reconcile plan queue metadata and stale subjective review dimensions.
 
@@ -225,9 +224,8 @@ def reconcile_plan_post_scan(
 
     Returns ``None`` when the plan cannot be loaded. ``sync_cycle_meta`` runs
     the caller-owned score-lifecycle mutations under the held lock and returns
-    ``(changed, postflight_changed)``; it receives the boundary verdict so
-    cycle ticks fire only at a cycle boundary. ``boundary_hint`` is that
-    verdict decided pre-merge; ``None`` computes it here from the loaded plan.
+    ``(changed, postflight_changed)``; it receives the post-structural
+    boundary verdict so cycle ticks fire only at a cycle boundary.
     """
     with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
         return _reconcile_plan_post_scan_locked(
@@ -250,7 +248,6 @@ def _reconcile_plan_post_scan_locked(
     force_rescan: bool,
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
-    boundary_hint: bool | None = None,
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
@@ -287,17 +284,6 @@ def _reconcile_plan_post_scan_locked(
             work_items_of(state) or coerce_mapping(state.get("issues"))
         ).items()
     }
-    # The boundary verdict reads the plan as loaded, before structural
-    # reconciliation mutates it: superseding the last queued id during this
-    # scan must not retroactively make this scan the boundary scan. A
-    # caller-supplied hint (the pre-merge peek that already decided the
-    # fold and expiry) is the authority when present, so the verdict can
-    # never diverge from the merge-time decision within one scan.
-    boundary_crossed = (
-        boundary_hint
-        if boundary_hint is not None
-        else (live_planned_queue_empty(plan) or force_rescan)
-    )
     known_ids, has_unreadable_sibling = collect_known_issue_ids(state_path, state)
     post_scan_changed, resurfaced_count = apply_plan_reconciliation(
         plan=plan,
@@ -306,6 +292,12 @@ def _reconcile_plan_post_scan_locked(
         has_unreadable_sibling=has_unreadable_sibling,
     )
     dirty = post_scan_changed or dirty
+    # Post-structural verdict is truth: a scan whose supersession drains
+    # the queue IS the boundary scan (the pre-gate contract). The
+    # pre-merge peek only predicted merge-time options; when this verdict
+    # flips that prediction, ``sync_cycle_meta`` corrects the stamps the
+    # merge wrote before any tick reads them.
+    boundary_crossed = live_planned_queue_empty(plan) or force_rescan
     statuses_after = {
         fid: issue.get("status")
         for fid, issue in (

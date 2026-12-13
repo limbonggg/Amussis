@@ -137,6 +137,58 @@ def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> 
         logger.warning("Failed to append entered_planning_mode progression event", exc_info=True)
 
 
+_DEFERRED_STAMP_KEYS = ("last_deferred_scan", "deferred_scans_since_boundary")
+_LEGACY_STAMP_KEYS = ("last_measurement_scan", "measure_only_scans_since_baseline")
+
+
+def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
+    """Align merge stamps with the post-structural verdict on a peek flip.
+
+    The peek only predicts merge-time options. When structural
+    reconciliation flips the verdict, the stamps the merge wrote must
+    match truth before any tick reads the folded count: a truth-boundary
+    scan clears both counter families and advances ``last_scan``; a
+    truth-deferred scan restores the pre-scan fold (from the runtime's
+    ``state_baseline`` snapshot) and freezes ``last_scan``. History rows
+    need no correction: merges append them either way. Expiry stays
+    peek-bound (it runs pre-merge; the next boundary scan picks it up).
+    """
+    peeked = getattr(runtime, "deferred_scan", None)
+    if peeked is None or bool(peeked) != bool(boundary_crossed):
+        return
+    state = runtime.state
+    metadata = state.get("scan_metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+        state["scan_metadata"] = metadata
+    now_ts = metadata.get("last_deferred_scan") or state.get("last_scan")
+    if boundary_crossed:
+        for key in _DEFERRED_STAMP_KEYS + _LEGACY_STAMP_KEYS:
+            metadata.pop(key, None)
+        if isinstance(now_ts, str):
+            state["last_scan"] = now_ts
+    else:
+        baseline = getattr(runtime, "state_baseline", None) or {}
+        prev_meta = baseline.get("scan_metadata") if isinstance(baseline, dict) else None
+        if not isinstance(prev_meta, dict):
+            prev_meta = {}
+        for key in _LEGACY_STAMP_KEYS:
+            if key in prev_meta:
+                metadata[key] = prev_meta[key]
+            else:
+                metadata.pop(key, None)
+        prior = prev_meta.get("deferred_scans_since_boundary")
+        metadata["deferred_scans_since_boundary"] = (
+            prior + 1
+            if isinstance(prior, int) and not isinstance(prior, bool)
+            else 1
+        )
+        if isinstance(now_ts, str):
+            metadata["last_deferred_scan"] = now_ts
+        state["last_scan"] = getattr(runtime, "prev_last_scan", None)
+    runtime.deferred_scan = not boundary_crossed
+
+
 def reconcile_plan_post_scan(
     runtime: Any, *, persist_state: Callable[[], None] | None = None
 ) -> None:
@@ -148,6 +200,7 @@ def reconcile_plan_post_scan(
     force_rescan = bool(getattr(runtime, "force_rescan", False))
 
     def sync_cycle_meta(plan, state, boundary_crossed):
+        _correct_deferred_stamps(runtime, boundary_crossed)
         # Both lifecycle ticks are phase transitions, not measurement:
         # seeding/clearing the plan-start baseline and marking the
         # postflight scan complete fire only at the cycle boundary.
@@ -175,11 +228,6 @@ def reconcile_plan_post_scan(
             force_rescan=force_rescan,
             persist_state=persist_state,
             sync_cycle_meta=sync_cycle_meta,
-            boundary_hint=(
-                None
-                if getattr(runtime, "deferred_scan", None) is None
-                else not bool(runtime.deferred_scan)
-            ),
         )
     except TimeoutError as exc:
         raise CommandError(
