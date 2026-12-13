@@ -783,8 +783,14 @@ class _Frame:
             bound = frame.latest_before(frame.bindings, name, pos)
             if bound is not None:
                 return bound
-            if name in frame.params and frame is self:
-                return None  # parameter: value unknown, never scrubbed
+            if name in frame.params:
+                # A parameter in ANY frame on the chain shadows every outer
+                # binding — its value is whatever callers pass, never
+                # provably scrubbed. Restricting the stop to the starting
+                # frame would let a nested lambda's lookup walk past an
+                # enclosing param frame and inherit an outer scrubbed
+                # binding the spawn does not actually see.
+                return None
             frame = frame.parent
         return None
 
@@ -802,8 +808,8 @@ class _Frame:
                     best, best_pos = value, cand_pos
             if best_pos is not None and best is not None:
                 return best_pos, best
-            if name in frame.params and frame is self:
-                return None  # parameter: value unknown, never scrubbed
+            if name in frame.params:
+                return None  # parameter in any chain frame: shadows outer
             frame = frame.parent
         return None
 
@@ -1421,6 +1427,28 @@ class _SpawnVisitor(ast.NodeVisitor):
         return self.frames[-1]
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        # Decorators, defaults, and annotations evaluate in the enclosing
+        # scope at definition time: they are visited before the new frame
+        # exists (annotations only as strings under the future import, but
+        # the guard cannot assume the scanned module uses it).
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for default in node.args.defaults:
+            self.visit(default)
+        for kw_default in node.args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
+        for arg in (
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+            node.args.vararg,
+            node.args.kwarg,
+        ):
+            if arg is not None and arg.annotation is not None:
+                self.visit(arg.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
         parent = self._frame()
         frame = _Frame(parent)
         frame.params = _frame_params(node)
@@ -1429,7 +1457,8 @@ class _SpawnVisitor(ast.NodeVisitor):
         _flush_pending_pops(frame, node)
         self.frames.append(frame)
         self.stack.append(node.name)
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
         self.stack.pop()
         self.frames.pop()
 
@@ -1443,11 +1472,18 @@ class _SpawnVisitor(ast.NodeVisitor):
         # Writes inside the body stay collected into the enclosing frame as
         # conditional (the lambda may never run); this frame only scopes
         # resolution, so it carries no collected writes of its own.
+        # Defaults evaluate in the ENCLOSING scope at definition time, so
+        # they are visited before the param frame exists.
+        for default in node.args.defaults:
+            self.visit(default)
+        for kw_default in node.args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
         parent = self._frame()
         frame = _Frame(parent)
         frame.params = _frame_params(node)
         self.frames.append(frame)
-        self.generic_visit(node)
+        self.visit(node.body)
         self.frames.pop()
 
     @staticmethod
@@ -2819,24 +2855,44 @@ def test_guard_lambda_params_shadow_enclosing_bindings(tmp_path: Path) -> None:
         "    options = {'env': build_child_env()}\n"
         "    fn = lambda options: subprocess.run(['t'], **options)\n"
         "\n"
+        "def nested_param_shadow():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda options: (lambda: subprocess.run(['t'], **options))()\n"
+        "\n"
         "def closure_scrubbed():\n"
         "    options = {'env': build_child_env()}\n"
         "    fn = lambda: subprocess.run(['t'], **options)\n"
+        "\n"
+        "def nested_closure_scrubbed():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda: (lambda: subprocess.run(['t'], **options))()\n"
         "\n"
         "def scrubbed_in_body():\n"
         "    fn = lambda: subprocess.run(['t'], env=build_child_env())\n"
         "\n"
         "def evil_in_body():\n"
-        "    fn = lambda: subprocess.run(['t'], env=os.environ)\n",
+        "    fn = lambda: subprocess.run(['t'], env=os.environ)\n"
+        "\n"
+        "def default_reads_enclosing():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda options, _=subprocess.run(['t'], **options): None\n"
+        "\n"
+        "def evil_default_reads_enclosing():\n"
+        "    options = {'env': os.environ}\n"
+        "    fn = lambda options, _=subprocess.run(['t'], **options): None\n",
         encoding="utf-8",
     )
     qualnames = {
         q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
     }
     assert "param_shadow" in qualnames
+    assert "nested_param_shadow" in qualnames
     assert "evil_in_body" in qualnames
+    assert "evil_default_reads_enclosing" in qualnames
     assert "closure_scrubbed" not in qualnames
+    assert "nested_closure_scrubbed" not in qualnames
     assert "scrubbed_in_body" not in qualnames
+    assert "default_reads_enclosing" not in qualnames
 
 
 def test_guard_unpack_and_with_bindings_replace_stale_binding(
