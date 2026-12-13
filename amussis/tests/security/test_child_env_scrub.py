@@ -2861,24 +2861,20 @@ def test_guard_while_test_writes_are_loop_carried(tmp_path: Path) -> None:
 def test_guard_type_param_exprs_visit_enclosing_scope(tmp_path: Path) -> None:
     """Type parameter bounds and defaults are enclosing-scope expressions.
 
-    ``def f[T = <expr>]`` and ``class C[T: <expr>]`` evaluate those
-    expressions outside the new scope, so their spawns are checked against
-    the enclosing frame — an evil env there flags exactly once (no
-    double-visiting), a scrubbed one passes. PEP-695 syntax exists only
-    where the running parser is 3.12+: below it the probe source is
-    unparseable, which is itself the relevant fact — production modules
-    using the syntax cannot reach the guard on such a runtime.
+    Bounds (``class C[T: <expr>]``, PEP 695) parse from 3.12 and defaults
+    (``def f[T = <expr>]``, PEP 696) only from 3.13 — the two gates are
+    pinned as separate probes because a mixed source is unparseable on
+    3.12 for the wrong reason. Where a probe cannot parse, that is itself
+    the relevant fact: production modules using the syntax cannot reach
+    the guard on such a runtime. Where it parses, an evil env flags
+    exactly once (no double-visiting) and a scrubbed one passes.
     """
-    probe_source = (
+    header = (
         "import os\n"
         "import subprocess\n"
         "from amussis.base.exec_resolution import build_child_env\n"
-        "\n"
-        "def evil_default():\n"
-        "    def f[T = subprocess.run(['t'], env=os.environ)](x: T) -> T: ...\n"
-        "\n"
-        "def scrubbed_default():\n"
-        "    def f[T = subprocess.run(['t'], env=build_child_env())](x: T) -> T: ...\n"
+    )
+    bound_source = header + (
         "\n"
         "def evil_bound():\n"
         "    class C[T: subprocess.run(['t'], env=os.environ)]: ...\n"
@@ -2886,18 +2882,32 @@ def test_guard_type_param_exprs_visit_enclosing_scope(tmp_path: Path) -> None:
         "def scrubbed_bound():\n"
         "    class C[T: subprocess.run(['t'], env=build_child_env())]: ...\n"
     )
+    default_source = header + (
+        "\n"
+        "def evil_default():\n"
+        "    def f[T = subprocess.run(['t'], env=os.environ)](x: T) -> T: ...\n"
+        "\n"
+        "def scrubbed_default():\n"
+        "    def f[T = subprocess.run(['t'], env=build_child_env())](x: T) -> T: ...\n"
+    )
     try:
-        tree = ast.parse(probe_source)
+        bound_tree = ast.parse(bound_source)
     except SyntaxError:
         assert sys.version_info < (3, 12)
         return
-    hits = _find_unscrubbed(tree)
-    qualnames = [q for _, q in hits]
-    assert "evil_default" in qualnames
-    assert "evil_bound" in qualnames
-    assert qualnames.count("evil_default") == 1  # visited once, not twice
-    assert "scrubbed_default" not in qualnames
-    assert "scrubbed_bound" not in qualnames
+    bound_names = [q for _, q in _find_unscrubbed(bound_tree)]
+    assert "evil_bound" in bound_names
+    assert bound_names.count("evil_bound") == 1  # visited once, not twice
+    assert "scrubbed_bound" not in bound_names
+    try:
+        default_tree = ast.parse(default_source)
+    except SyntaxError:
+        assert sys.version_info < (3, 13)
+        return
+    default_names = [q for _, q in _find_unscrubbed(default_tree)]
+    assert "evil_default" in default_names
+    assert default_names.count("evil_default") == 1  # visited once
+    assert "scrubbed_default" not in default_names
 
 
 def test_guard_lambda_params_shadow_enclosing_bindings(tmp_path: Path) -> None:
