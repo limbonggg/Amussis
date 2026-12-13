@@ -1449,6 +1449,7 @@ class _SpawnVisitor(ast.NodeVisitor):
                 self.visit(arg.annotation)
         if node.returns is not None:
             self.visit(node.returns)
+        self._visit_type_params(node)
         parent = self._frame()
         frame = _Frame(parent)
         frame.params = _frame_params(node)
@@ -1512,14 +1513,36 @@ class _SpawnVisitor(ast.NodeVisitor):
     visit_DictComp = visit_ListComp  # type: ignore[assignment]
     visit_GeneratorExp = visit_ListComp  # type: ignore[assignment]
 
+    def _visit_type_params(self, node: ast.AST) -> None:
+        # PEP-695 type parameter bounds and defaults lexically belong to
+        # the enclosing scope; visit them before the new frame exists.
+        # getattr throughout: the field does not exist before 3.12 ASTs.
+        for type_param in getattr(node, "type_params", ()):
+            bound = getattr(type_param, "bound", None)
+            if bound is not None:
+                self.visit(bound)
+            default_value = getattr(type_param, "default_value", None)
+            if default_value is not None:
+                self.visit(default_value)
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        # Decorators, bases, keywords, and type params evaluate in the
+        # enclosing scope at definition time — same split as function defs.
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword)
+        self._visit_type_params(node)
         frame = _Frame(self._frame())
         for stmt in node.body:
             _collect_frame(stmt, frame)
         _flush_pending_pops(frame, node)
         self.frames.append(frame)
         self.stack.append(node.name)
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
         self.stack.pop()
         self.frames.pop()
 
@@ -2833,6 +2856,48 @@ def test_guard_while_test_writes_are_loop_carried(tmp_path: Path) -> None:
     }
     assert "while_test_evil" in qualnames
     assert "while_test_scrubbed_rewrite" not in qualnames
+
+
+def test_guard_type_param_exprs_visit_enclosing_scope(tmp_path: Path) -> None:
+    """Type parameter bounds and defaults are enclosing-scope expressions.
+
+    ``def f[T = <expr>]`` and ``class C[T: <expr>]`` evaluate those
+    expressions outside the new scope, so their spawns are checked against
+    the enclosing frame — an evil env there flags exactly once (no
+    double-visiting), a scrubbed one passes. PEP-695 syntax exists only
+    where the running parser is 3.12+: below it the probe source is
+    unparseable, which is itself the relevant fact — production modules
+    using the syntax cannot reach the guard on such a runtime.
+    """
+    probe_source = (
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def evil_default():\n"
+        "    def f[T = subprocess.run(['t'], env=os.environ)](x: T) -> T: ...\n"
+        "\n"
+        "def scrubbed_default():\n"
+        "    def f[T = subprocess.run(['t'], env=build_child_env())](x: T) -> T: ...\n"
+        "\n"
+        "def evil_bound():\n"
+        "    class C[T: subprocess.run(['t'], env=os.environ)]: ...\n"
+        "\n"
+        "def scrubbed_bound():\n"
+        "    class C[T: subprocess.run(['t'], env=build_child_env())]: ...\n"
+    )
+    try:
+        tree = ast.parse(probe_source)
+    except SyntaxError:
+        assert sys.version_info < (3, 12)
+        return
+    hits = _find_unscrubbed(tree)
+    qualnames = [q for _, q in hits]
+    assert "evil_default" in qualnames
+    assert "evil_bound" in qualnames
+    assert qualnames.count("evil_default") == 1  # visited once, not twice
+    assert "scrubbed_default" not in qualnames
+    assert "scrubbed_bound" not in qualnames
 
 
 def test_guard_lambda_params_shadow_enclosing_bindings(tmp_path: Path) -> None:
