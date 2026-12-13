@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_number
@@ -207,6 +208,57 @@ def disambiguate_id(new_id: str, taken: set[str]) -> str:
     return candidate
 
 
+def v3_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
+    """Exact old->new map for one v3 document's work items.
+
+    Mirrors :func:`migrate_v3_to_v4`'s pass (insertion order, ``#2`` dose
+    for ids that re-key onto an already-taken spelling) so plan-ref
+    rewrites and sibling absorption share one disambiguation outcome.
+    """
+    rename: dict[str, str] = {}
+    taken: set[str] = set()
+    for old_id, item in items.items():
+        if not isinstance(old_id, str):
+            continue
+        new_id = rekey_v3_id(old_id, item if isinstance(item, dict) else {})
+        if new_id != old_id:
+            new_id = disambiguate_id(new_id, taken)
+        taken.add(new_id)
+        rename[old_id] = new_id
+    return rename
+
+
+def declared_version(data: dict[str, Any]) -> int:
+    """Read the on-disk version as an int; unversioned payloads are v1."""
+    raw = data.get("version")
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) else 1
+
+
+def pre_v4_id_rename_map(document: dict[str, Any]) -> dict[str, str] | None:
+    """Exact rename map for a pre-v4 document, or ``None`` when >= v4.
+
+    Every declared version below 4 reaches the v3->v4 re-key through the
+    ladder (0/1/2 first pass ``migrate_state_keys``, which only renames
+    the container — ``findings``/``issues`` -> ``work_items`` — never the
+    ids), so the map is computed from whichever container the raw
+    document carries. ``None`` is the gate: v4+ documents never re-key.
+    """
+    if declared_version(document) >= 4:
+        return None
+    for key in ("work_items", "issues", "findings"):
+        raw = document.get(key)
+        if isinstance(raw, dict):
+            return v3_id_rename_map(raw)
+    # No records container: an explicitly pre-v4 document still fires
+    # (empty map -> pure-rule fallback for plan-only refs, as before),
+    # but a missing/unparseable document is not evidence of pre-v4
+    # records and must stay identity.
+    raw_version = document.get("version")
+    if isinstance(raw_version, int) and not isinstance(raw_version, bool):
+        return {}
+    return None
+
+
 def migrate_v3_to_v4(state: dict[str, Any]) -> None:
     """Re-key every v3 work-item id to its position-free v4 spelling.
 
@@ -219,15 +271,10 @@ def migrate_v3_to_v4(state: dict[str, Any]) -> None:
     items = state.get("work_items")
     if not isinstance(items, dict):
         return
-    rename: dict[str, str] = {}
+    rename = v3_id_rename_map(items)
     rekeyed: dict[str, Any] = {}
     for old_id, item in items.items():
-        lookup = item if isinstance(item, dict) else {}
-        new_id = rekey_v3_id(old_id, lookup) if isinstance(old_id, str) else old_id
-        if isinstance(new_id, str) and new_id != old_id:
-            new_id = disambiguate_id(new_id, set(rekeyed))
-        if isinstance(new_id, str):
-            rename[old_id] = new_id
+        new_id = rename.get(old_id, old_id) if isinstance(old_id, str) else old_id
         if isinstance(item, dict) and isinstance(new_id, str):
             item = dict(item)
             item["id"] = new_id
@@ -395,11 +442,14 @@ def migrate_v4_to_v5(state: dict[str, Any]) -> None:
 
 
 __all__ = [
+    "declared_version",
     "disambiguate_id",
     "fold_v4_scan_scalars",
     "migrate_v3_to_v4",
     "migrate_v4_to_v5",
     "normalize_lang_scan_entry",
     "normalize_v5_scan_metadata",
+    "pre_v4_id_rename_map",
     "rekey_v3_id",
+    "v3_id_rename_map",
 ]

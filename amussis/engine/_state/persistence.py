@@ -380,6 +380,7 @@ def load_state(path: Path | None = None) -> StateModel:
         state_path,
         load_plain=load_state,
         mutate=mutate_state,
+        mutate_paired=mutate_state_and_plan,
         normalize_source=lambda data: _normalize_loaded_state(data),
     )
     if consolidated is not None:
@@ -767,6 +768,14 @@ def mutate_state(
         )
         if not persistence_io._content_is_on_disk(state_path, content):
             write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
+        elif state_consolidation.has_pending_rotations_since(rotation_mark):
+            # Byte-identical state still owes the paired-plan rewrite
+            # when a pending sibling absorption re-keyed ids (pre-v4
+            # sibling, crash-retry re-merge): rotating the sibling
+            # first would orphan those refs permanently, since its
+            # .bak is never re-read. The paired rewrite no-ops when
+            # identity or no plan exists.
+            write_with_paired_plan(state_path, lambda: None, _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
         state_consolidation.drain_pending_rotations(rotation_mark)
         return result
 

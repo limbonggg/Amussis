@@ -7,9 +7,11 @@ Pins for the single-file state layout:
 * a v5 document loads writable, a newer-than-v5 document loads read-only
   (forward-incompatible refusal);
 * ``state-*.json`` siblings consolidate into ``state.json`` on load under
-  the state lock: union by id (first wins on collision, reported), per-lang
-  maps absorbed, history unioned/sorted/capped, originals rotated to
-  ``.bak``, scores recomputed rather than merged;
+  the state lock: union by id (first wins in the merged view; a differing
+  collision blocks rotation of its source and is named on stderr, while
+  deep-equal records rotate normally), per-lang maps absorbed, history
+  unioned/sorted/capped, clean originals rotated to ``.bak``, scores
+  recomputed rather than merged;
 * the detector cache is one ``cache.json`` with lang-keyed payloads and
   per-lang fingerprints (saving one language never rewrites another's
   unchanged subtree).
@@ -37,6 +39,7 @@ from amussis.engine._state.persistence import (
     load_detector_cache,
     load_state,
     mutate_state,
+    mutate_state_and_plan,
     save_detector_cache,
     save_state,
 )
@@ -320,10 +323,15 @@ class TestSiblingConsolidation:
         assert set(items) == {
             "unused::a.py::x", "unused::c.py::z", "unused::b.ts::y", "review::shared",
         }
-        # Collision: first (target) record kept, count reported, nothing silent.
+        # Differing collision: first (target) record kept in the merged
+        # view, but the python sibling is NOT rotated — its differing
+        # records (work item + per-lang entries) survive on disk and the
+        # colliding ids are named on stderr. Nothing is silently dropped.
         assert items["review::shared"]["summary"] == "target wins"
-        assert err.count("Consolidated") == 1
-        assert "1 collision" in err
+        assert "state-python.json" in err
+        assert "review::shared" in err
+        assert "potentials:python" in err
+        assert err.count("scan_metadata:python") == 1
         # Per-lang maps: target wins per key, siblings fill the rest.
         assert loaded["potentials"] == {"python": {"det_a": 10}, "typescript": {"det_b": 5}}
         assert loaded["codebase_metrics"] == {
@@ -345,17 +353,22 @@ class TestSiblingConsolidation:
         # over the union at the consolidating save.
         assert loaded.get("strict_score") != 42.0
         assert loaded["stats"]["total"] == 4
-        # Originals rotated to .bak after the consolidated write succeeded.
-        for sibling in ("state-python.json", "state-typescript.json"):
-            assert not (state_dir / sibling).exists()
-            bak = state_dir / sibling.replace(".json", ".json.bak")
-            assert bak.read_bytes() == originals[state_dir / sibling]
+        # The clean typescript sibling rotated to .bak after the
+        # consolidated write succeeded; the blocked python sibling stays.
+        assert not (state_dir / "state-typescript.json").exists()
+        ts_bak = state_dir / "state-typescript.json.bak"
+        assert ts_bak.read_bytes() == originals[state_dir / "state-typescript.json"]
+        assert (state_dir / "state-python.json").exists()
+        assert not (state_dir / "state-python.json.bak").exists()
         on_disk = json.loads(target.read_text(encoding="utf-8"))
         assert set(on_disk["work_items"]) == set(items)
 
-        # A second load finds no siblings: no churn, no collision report.
+        # A second load re-flags the still-blocked python sibling (nothing
+        # was consumed); the rotated typescript sibling is gone for good.
         load_state(target)
-        assert "collision" not in capsys.readouterr().err.lower()
+        err2 = capsys.readouterr().err
+        assert "state-python.json" in err2
+        assert "review::shared" in err2
 
     def test_consolidation_inside_a_mutation_persists_and_rotates(
         self, tmp_path: Path
@@ -370,8 +383,13 @@ class TestSiblingConsolidation:
         on_disk = json.loads(target.read_text(encoding="utf-8"))
         assert "unused::b.ts::y" in on_disk["work_items"]
         assert on_disk["tool_version"] == "consolidation-test"
-        assert not (target.parent / "state-python.json").exists()
-        assert (target.parent / "state-python.json.bak").exists()
+        # Held-lock consolidation: the clean typescript sibling rotates
+        # with the transaction; the differing-collision python sibling
+        # is blocked and stays on disk.
+        assert (target.parent / "state-python.json").exists()
+        assert not (target.parent / "state-python.json.bak").exists()
+        assert not (target.parent / "state-typescript.json").exists()
+        assert (target.parent / "state-typescript.json.bak").exists()
 
     def test_explicit_per_lang_load_does_not_consolidate(
         self, tmp_path: Path, capsys
@@ -730,7 +748,7 @@ class TestDocLevelKeyClasses:
         assert loaded["reminder_history"] == {"low": 5, "stale": 9}
 
     def test_audit_append_is_idempotent_under_remerge(self) -> None:
-        from amussis.engine._state.state_consolidation import (
+        from amussis.engine._state.sibling_merge import (
             merge_sibling_documents,
         )
 
@@ -790,7 +808,7 @@ class TestScoreCarry:
         assert (state_dir / "state-python.json.bak").exists()
 
     def test_merge_fills_only_missing_scores(self) -> None:
-        from amussis.engine._state.state_consolidation import (
+        from amussis.engine._state.sibling_merge import (
             merge_sibling_documents,
         )
 
@@ -830,6 +848,365 @@ class TestScoreCarry:
             nan_target, [(Path("state-python.json"), nan_source)]
         )
         assert not nan_target["strict_score"]
+
+
+class TestDifferingCollisionBlocksRotation:
+    """B1: a differing collision must not silently discard a disposition.
+
+    The sibling carrying the loser record stays on disk (never rotated),
+    the colliding ids are named on stderr, and non-colliding material
+    still consolidates. Identical records are not collisions at all.
+    """
+
+    def _seed_collision(self, tmp_path: Path) -> tuple[Path, Path]:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        issue_id = "unused::src/a.py::x"
+        target_rec = _issue(issue_id, lang="python", summary="older open")
+        sibling_rec = _issue(issue_id, lang="python", summary="newer wontfix")
+        sibling_rec["status"] = "wontfix"
+        sibling_rec["note"] = "accepted risk, see ticket"
+        sibling_rec["last_seen"] = "2026-02-01T00:00:00+00:00"
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(target, _v4_doc(work_items={issue_id: target_rec}))
+        _write(
+            sibling,
+            _v4_doc(
+                work_items={
+                    issue_id: sibling_rec,
+                    "unused::src/b.py::y": _issue(
+                        "unused::src/b.py::y", lang="python"
+                    ),
+                }
+            ),
+        )
+        return target, sibling
+
+    def test_status_varying_collision_preserves_sibling(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target, sibling = self._seed_collision(tmp_path)
+
+        loaded = load_state(target)
+        err = capsys.readouterr().err
+
+        # Non-colliding material consolidates; the target record wins in
+        # the merged view, but the sibling disposition survives on disk.
+        assert "unused::src/b.py::y" in loaded["work_items"]
+        assert loaded["work_items"]["unused::src/a.py::x"]["status"] == "open"
+        assert sibling.exists()
+        assert not (tmp_path / ".amussis" / "state-python.json.bak").exists()
+        on_disk_sibling = json.loads(sibling.read_text(encoding="utf-8"))
+        loser = on_disk_sibling["work_items"]["unused::src/a.py::x"]
+        assert loser["status"] == "wontfix"
+        assert loser["note"] == "accepted risk, see ticket"
+        # Exactly where the collision is, named for the operator.
+        assert "state-python.json" in err
+        assert "unused::src/a.py::x" in err
+
+        # Nothing was consumed: the next load re-flags the same collision.
+        load_state(target)
+        err2 = capsys.readouterr().err
+        assert "unused::src/a.py::x" in err2
+        assert sibling.exists()
+
+    def test_per_lang_differing_collision_blocks_rotation(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(target, _v4_doc(potentials={"python": {"det": 1}}))
+        _write(
+            sibling,
+            _v4_doc(
+                potentials={
+                    "python": {"det": 2},
+                    "typescript": {"det": 3},
+                }
+            ),
+        )
+
+        loaded = load_state(target)
+        err = capsys.readouterr().err
+
+        assert loaded["potentials"]["python"] == {"det": 1}
+        assert loaded["potentials"]["typescript"] == {"det": 3}
+        assert sibling.exists()
+        assert "state-python.json" in err
+        assert "potentials" in err
+        assert "python" in err
+
+    def test_scan_metadata_differing_collision_blocks_rotation(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        target_doc = _v4_doc(
+            scan_metadata={
+                "source": "scan",
+                "python": {
+                    "scan_path": ".",
+                    "last_scan": "2026-01-05T00:00:00+00:00",
+                    "scan_count": 3,
+                    "deferred_scans_since_boundary": 0,
+                    "last_deferred_scan": None,
+                },
+            }
+        )
+        _write(target, target_doc)
+        # v4 sibling scalars fold to a python entry with scan_count 7.
+        _write(sibling, _v4_doc())
+
+        loaded = load_state(target)
+        err = capsys.readouterr().err
+
+        assert _entry(loaded, "python")["scan_count"] == 3
+        assert sibling.exists()
+        assert "scan_metadata" in err
+        assert "python" in err
+
+    def test_key_order_different_records_are_not_collision(self) -> None:
+        from amussis.engine._state.sibling_merge import merge_sibling_documents
+
+        record = {"id": "unused::a.py::x", "status": "open", "note": None}
+        reordered = dict(reversed(list(record.items())))
+        target: dict[str, Any] = {
+            "work_items": {"unused::a.py::x": record},
+            "scan_metadata": {"source": "scan"},
+        }
+        outcome = merge_sibling_documents(
+            target,
+            [(Path("state-python.json"), {"work_items": {"unused::a.py::x": reordered}})],
+        )
+        assert outcome.differing == 0
+        assert outcome.blocked == {}
+
+    def test_identical_records_rotate_without_collision(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        record = _issue("unused::src/a.py::x", lang="python")
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(
+            target,
+            _v4_doc(
+                work_items={"unused::src/a.py::x": copy.deepcopy(record)},
+                potentials={"python": {"det": 1}},
+            ),
+        )
+        _write(
+            sibling,
+            _v4_doc(
+                work_items={"unused::src/a.py::x": copy.deepcopy(record)},
+                potentials={"python": {"det": 1}},
+            ),
+        )
+
+        loaded = load_state(target)
+        err = capsys.readouterr().err
+
+        assert "unused::src/a.py::x" in loaded["work_items"]
+        assert "collision" not in err.lower()
+        assert not sibling.exists()
+        assert (state_dir / "state-python.json.bak").exists()
+
+
+class TestV3SiblingPlanRewrite:
+    """M1: v3 sibling ids re-key on absorption; live plan refs must follow.
+
+    The paired-plan rewrite gate must not key off the target document's
+    on-disk version: mainstream upgrades have the target absent or at
+    v4/v5 while the v3 records live in ``state-<lang>.json``.
+    """
+
+    _OLD_X = "unused::src/a.py::x:12"
+    _OLD_Y = "unused::src/b.py::y:3"
+    _NEW_X = "unused::src/a.py::x"
+    _NEW_Y = "unused::src/b.py::y"
+
+    def _plan_doc(self) -> dict[str, Any]:
+        skipped_entry = {
+            "issue_id": self._OLD_Y,
+            "kind": "permanent",
+            "reason": None,
+            "note": "keep this triage note",
+            "attestation": "because",
+            "created_at": "2025-01-01T00:00:00+00:00",
+            "skipped_at_scan": 1,
+        }
+        return {
+            "version": 8,
+            "created": "2025-01-01T00:00:00+00:00",
+            "updated": "2025-01-01T00:00:00+00:00",
+            "queue_order": [self._OLD_X],
+            "skipped": {self._OLD_Y: skipped_entry},
+            "clusters": {
+                "epic/demo": {
+                    "name": "epic/demo",
+                    "description": None,
+                    "issue_ids": [self._OLD_X],
+                    "created_at": "2025-01-01T00:00:00+00:00",
+                    "updated_at": "2025-01-01T00:00:00+00:00",
+                    "action_steps": [
+                        {
+                            "title": "fix",
+                            "detail": "",
+                            "issue_refs": [self._OLD_X],
+                            "effort": "s",
+                            "done": False,
+                        }
+                    ],
+                }
+            },
+        }
+
+    def _seed(
+        self, tmp_path: Path, *, target_version: int | None, sibling_version: int = 3
+    ) -> Path:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        sibling = state_dir / "state-python.json"
+        _write(
+            sibling,
+            _v4_doc(
+                version=sibling_version,
+                work_items={
+                    self._OLD_X: _issue(self._OLD_X, lang="python"),
+                    self._OLD_Y: _issue(self._OLD_Y, lang="python"),
+                },
+            ),
+        )
+        from amussis.engine._plan.persistence import save_plan as _save_plan
+
+        _save_plan(self._plan_doc(), state_dir / "plan.json")
+        if target_version is not None:
+            _write(
+                state_dir / "state.json",
+                _v4_doc(
+                    version=target_version,
+                    work_items={
+                        "review::shared": _issue("review::shared"),
+                    },
+                ),
+            )
+        return state_dir / "state.json"
+
+    def _assert_plan_rewritten(self, state_dir: Path) -> None:
+        plan = json.loads((state_dir / "plan.json").read_text(encoding="utf-8"))
+        assert plan["queue_order"] == [self._NEW_X]
+        assert list(plan["skipped"]) == [self._NEW_Y]
+        entry = plan["skipped"][self._NEW_Y]
+        assert entry["issue_id"] == self._NEW_Y
+        assert entry["note"] == "keep this triage note"
+        cluster = plan["clusters"]["epic/demo"]
+        assert cluster["issue_ids"] == [self._NEW_X]
+        assert cluster["action_steps"][0]["issue_refs"] == [self._NEW_X]
+
+    def test_target_absent_plan_refs_follow_rekey(self, tmp_path: Path) -> None:
+        target = self._seed(tmp_path, target_version=None)
+
+        loaded = load_state(target)
+
+        assert self._NEW_X in loaded["work_items"]
+        assert self._NEW_Y in loaded["work_items"]
+        self._assert_plan_rewritten(target.parent)
+
+    def test_target_v5_plan_refs_follow_rekey(self, tmp_path: Path) -> None:
+        target = self._seed(tmp_path, target_version=5)
+
+        loaded = load_state(target)
+
+        assert self._NEW_X in loaded["work_items"]
+        assert self._NEW_Y in loaded["work_items"]
+        self._assert_plan_rewritten(target.parent)
+
+    def test_held_paired_transaction_rewrites_plan_refs(
+        self, tmp_path: Path
+    ) -> None:
+        target = self._seed(tmp_path, target_version=5)
+        plan_path = target.parent / "plan.json"
+
+        captured: dict[str, Any] = {}
+
+        def _noop(state: dict[str, Any], plan: dict[str, Any]) -> None:
+            captured["state"] = state
+
+        mutate_state_and_plan(_noop, target, plan_path=plan_path)
+
+        assert self._NEW_X in captured["state"]["work_items"]
+        self._assert_plan_rewritten(target.parent)
+
+    def test_v2_sibling_plan_refs_follow_rekey(self, tmp_path: Path) -> None:
+        # Declared v2 siblings re-key through the same ladder step
+        # (migrate_state_keys, then v3->v4): the plan gate must cover
+        # every pre-v4 sibling that actually re-keys ids, not only v3.
+        target = self._seed(
+            tmp_path, target_version=5, sibling_version=2
+        )
+
+        loaded = load_state(target)
+
+        assert self._NEW_X in loaded["work_items"]
+        self._assert_plan_rewritten(target.parent)
+
+    def test_held_mutate_state_byte_identical_still_rewrites_plan(
+        self, tmp_path: Path
+    ) -> None:
+        # Crash-retry shape: the canonical target already holds the
+        # re-keyed records (byte-identical after merge) while a v3
+        # sibling and a stale plan are back on disk. A no-op held
+        # mutate_state must still rewrite plan refs BEFORE the sibling
+        # rotates away — afterwards the v3 map is unrecoverable.
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        _write(
+            target,
+            _v4_doc(
+                version=5,
+                work_items={
+                    self._NEW_X: _issue(self._NEW_X, lang="python"),
+                    self._NEW_Y: _issue(self._NEW_Y, lang="python"),
+                },
+            ),
+        )
+        # Canonicalize through one merge pass so the on-disk bytes are
+        # the fixed point a re-merge reproduces (empty per-lang maps
+        # materialized) — otherwise the merge itself changes the bytes
+        # and the write-skip branch under test never runs.
+        from amussis.engine._state.sibling_merge import merge_sibling_documents
+
+        canonical_doc = load_state(target)
+        merge_sibling_documents(canonical_doc, [])
+        save_state(canonical_doc, target)
+        canonical_bytes = target.read_bytes()
+        _write(
+            state_dir / "state-python.json",
+            _v4_doc(
+                version=3,
+                work_items={
+                    self._OLD_X: _issue(self._OLD_X, lang="python"),
+                    self._OLD_Y: _issue(self._OLD_Y, lang="python"),
+                },
+            ),
+        )
+        from amussis.engine._plan.persistence import save_plan as _save_plan
+
+        _save_plan(self._plan_doc(), state_dir / "plan.json")
+
+        mutate_state(lambda s: None, target)
+
+        assert target.read_bytes() == canonical_bytes
+        self._assert_plan_rewritten(state_dir)
+        assert not (state_dir / "state-python.json").exists()
+        assert (state_dir / "state-python.json.bak").exists()
 
 
 def envelope_fp_ts(tmp_path: Path) -> str:

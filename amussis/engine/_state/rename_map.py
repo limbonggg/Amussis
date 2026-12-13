@@ -1,13 +1,20 @@
-"""v3 -> v4 rename callable builder (identity contract §6.2).
+"""Pre-v4 -> v4 rename callable builders (identity contract §6.2).
 
-Reads the on-disk v3 document (still v3 until the transaction saves) and
-returns a rename function: exact map hits for known ids (collision-suffixed
-identically to the state step), the pure re-key rule for plan-only refs
-(e.g. superseded originals) — but ONLY when the on-disk document is v3.
-On a v4 document the callable is the identity: re-running the pure rule
-here would corrupt already-migrated ids (an all-digit 8-hex digest is
-indistinguishable from a line number out of context). Kept leaf-sized so
-the grandfathered ``persistence.py`` stays at its baseline.
+Reads on-disk pre-v4 documents — the target *and* any per-language
+siblings beside it — and returns a rename function: exact map hits for
+known ids (collision-suffixed identically to the state step), the pure
+re-key rule for plan-only refs (e.g. superseded originals) — but ONLY
+when some document in the set is still pre-v4. On an all-v4+ set the
+callable is the identity: re-running the pure rule here would corrupt
+already-migrated ids (an all-digit 8-hex digest is indistinguishable
+from a line number out of context).
+
+The sibling inclusion is load-bearing: pre-v5 language scans wrote
+``state-<lang>.json``, so the mainstream upgrade has v3 records only in
+a sibling while the target is absent or already v4/v5. Gating the
+paired-plan rewrite on the target's version alone left those plan refs
+keyed by dead positional ids forever. Kept leaf-sized so the
+grandfathered ``persistence.py`` stays at its baseline.
 """
 
 from __future__ import annotations
@@ -17,37 +24,44 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.engine._state.id_migration import disambiguate_id, rekey_v3_id
+from amussis.engine._state.id_migration import pre_v4_id_rename_map, rekey_v3_id
+from amussis.engine._state.state_consolidation import sibling_state_files
 from amussis.engine.plan_state import rewrite_plan_refs
 
 
-def _declared_version(data: dict[str, Any]) -> int:
-    raw = data.get("version")
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) else 1
+def _read_document(path: Path) -> dict[str, Any]:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def v4_rename_for(state_path: Path) -> Callable[[str], str]:
-    """Return the rename callable for a transaction about to save v4."""
-    rename_map: dict[str, str] = {}
-    try:
-        parsed = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        parsed = {}
-    on_disk = parsed if isinstance(parsed, dict) else {}
-    if _declared_version(on_disk) != 3:
+    """Return the rename callable for a transaction about to save v4.
+
+    Combines the target's pre-v4 map with every canonical sibling's
+    pre-v4 map, target first: a sibling being absorbed by the same
+    transaction re-keys its ids exactly as the sibling migration does,
+    and live plan refs must follow in that same transaction. Identity
+    only when no document in the set is pre-v4.
+    """
+    combined: dict[str, str] = {}
+    any_pre_v4 = False
+    target_map = pre_v4_id_rename_map(_read_document(state_path))
+    if target_map is not None:
+        any_pre_v4 = True
+        combined.update(target_map)
+    for sibling in sibling_state_files(state_path):
+        sibling_map = pre_v4_id_rename_map(_read_document(sibling))
+        if sibling_map is None:
+            continue
+        any_pre_v4 = True
+        for old_id, new_id in sibling_map.items():
+            combined.setdefault(old_id, new_id)
+    if not any_pre_v4:
         return lambda value: value
-    raw = on_disk.get("work_items") or on_disk.get("issues")
-    if isinstance(raw, dict):
-        taken: set[str] = set()
-        for old, rec in raw.items():
-            if not isinstance(old, str):
-                continue
-            new_id = rekey_v3_id(old, rec if isinstance(rec, dict) else {})
-            if new_id != old:
-                new_id = disambiguate_id(new_id, taken)
-            taken.add(new_id)
-            rename_map[old] = new_id
-    return lambda value: rename_map.get(value, rekey_v3_id(value))
+    return lambda value: combined.get(value, rekey_v3_id(value))
 
 
 def paired_plan_changed(
@@ -59,10 +73,11 @@ def paired_plan_changed(
 ) -> bool:
     """Rewrite live refs in the plan beside ``state_path``; report writes.
 
-    Identity rename (already-v4 document) and missing plans are no-ops.
-    Load/save go through injected callables (the plan facade) so this
-    leaf stays free of persistence imports. Returns True when the plan
-    was written, so callers can roll it back if their write then fails.
+    Identity rename (already-v4 document set) and missing plans are
+    no-ops. Load/save go through injected callables (the plan facade) so
+    this leaf stays free of persistence imports. Returns True when the
+    plan was written, so callers can roll it back if their write then
+    fails.
     """
     load_plan, save_plan = plan_io
     if not plan_path.exists():

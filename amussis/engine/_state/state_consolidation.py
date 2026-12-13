@@ -2,16 +2,23 @@
 
 On load of the single default document, per-language siblings from the
 old partitioned layout merge into it under the state lock — union by
-record id (first wins; collisions reported), per-language maps and scan
+record id (first wins in the merged view), per-language maps and scan
 ledgers absorbed, doc-level keys classified by ownership (audit lists
 union, user maps fill-missing, score fields fill-missing), history
 unioned/sorted/capped — then each merged source rotates to ``.bak``.
-The write goes through ``mutate_state`` unlocked; under a held lock the
-merge lands in that transaction's document and rotations drain after
-its write. Mixed sets were previously read by preference (one file
-loaded, rest orphaned); consolidation strictly reduces that silent
-loss. The merge is pure dict work (:func:`merge_sibling_documents`);
-persistence injects loader/mutator callbacks to avoid an import cycle.
+A source whose records differ from what is already loaded on any
+colliding id (work item or whole per-language entry) does NOT rotate:
+the sibling stays on disk with the colliding ids named on stderr, so
+no disposition is silently discarded; deep-equal records are not
+collisions and rotate normally. The write goes through ``mutate_state``
+unlocked — or the paired state+plan door when a pre-v4 sibling re-keys
+ids, so live plan refs rewrite in the same transaction. Under a held
+lock the merge lands in that transaction's document and rotations
+drain after its write. Mixed sets were previously read by preference
+(one file loaded, rest orphaned); consolidation strictly reduces that
+silent loss. The merge is pure dict work
+(:mod:`amussis.engine._state.sibling_merge`); persistence injects
+loader/mutator callbacks to avoid an import cycle.
 """
 
 from __future__ import annotations
@@ -19,28 +26,23 @@ from __future__ import annotations
 import copy
 import json
 import logging
-import math
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, cast
 
-from amussis.base.config.operator import OPERATOR_SCOPE_KEYS
 from amussis.base.discovery.backup_rotation import backup_path
 from amussis.base.exception_sets import (
     ForwardIncompatibleWriteRefused,
     JSON_PARSE_EXCEPTIONS,
 )
 from amussis.base.output.fallbacks import stderr_best_effort
-from amussis.engine._state.id_migration import normalize_lang_scan_entry
+from amussis.engine._state.id_migration import pre_v4_id_rename_map
 from amussis.engine._state.persistence_paths import is_state_artifact_name
 from amussis.engine._state.schema import CURRENT_VERSION
-from amussis.engine.contracts.state_types import (
-    SCAN_METADATA_RESERVED_KEYS,
-    StateModel,
-)
-from amussis.engine.state_lang import resolve_state_lang
+from amussis.engine._state.sibling_merge import MergeOutcome, merge_sibling_documents
+from amussis.engine.contracts.state_types import StateModel
 
 logger = logging.getLogger(__name__)
 
@@ -53,22 +55,11 @@ _HELD_LOCKS: ContextVar[frozenset[str]] = ContextVar(
 _PENDING_ROTATIONS: ContextVar[tuple[Path, ...]] = ContextVar(
     "state_consolidation_pending_rotations", default=()
 )
+_BLOCKED_REPORTED: ContextVar[frozenset[Path]] = ContextVar(
+    "state_consolidation_blocked_reported", default=frozenset()
+)
 
-_PER_LANG_MAP_KEYS = (
-    "potentials", "codebase_metrics", "scan_completeness", "lang_capabilities",
-    "scan_coverage",
-)
-# Doc-level keys by ownership: audit lists UNION; user maps fill-missing;
-# all else is per-scan analytics recomputed whole-doc at the next scan.
-_AUDIT_LIST_KEYS = ("attestation_log", "assessment_import_audit")
-_FILL_MISSING_MAP_KEYS = (
-    "subjective_assessments", "subjective_integrity", "runner_usage",
-    "concern_dismissals", "dimension_contexts", "dimension_scores",
-)
-# Persisted scores are display state, not per-scan scratch: fill-missing
-# (target 0/absent lacks the field; first source carrying it wins).
-_SCORE_SCALAR_KEYS = ("overall_score", "objective_score", "strict_score", "verified_strict_score")
-_HISTORY_CAP = 20
+
 
 
 def _lock_key(lock_path: Path) -> str:
@@ -102,12 +93,22 @@ def pending_rotation_mark() -> int:
     return len(_PENDING_ROTATIONS.get())
 
 
+def has_pending_rotations_since(mark: int) -> bool:
+    """True when sources were queued for rotation since *mark*."""
+    return len(_PENDING_ROTATIONS.get()) > mark
+
+
 def drain_pending_rotations(mark: int) -> None:
-    """Rotate every source registered since *mark*; drop them from the queue."""
+    """Rotate every source registered since *mark*; drop them from the queue.
+
+    Also the transaction boundary for blocked-source reporting: the next
+    transaction re-flags collisions that are still on disk.
+    """
     pending = _PENDING_ROTATIONS.get()
     for path in pending[mark:]:
         _rotate_source(path)
     _PENDING_ROTATIONS.set(pending[:mark])
+    _BLOCKED_REPORTED.set(frozenset())
 
 
 def _rotate_source(path: Path) -> bool:
@@ -166,221 +167,39 @@ def _read_source(path: Path) -> dict[str, Any] | None:
     return document
 
 
-def _filename_lang(path: Path) -> str | None:
-    stem = path.stem
-    if stem.startswith("state-") and len(stem) > len("state-"):
-        return stem[len("state-"):].strip().lower() or None
-    return None
-
-
-def _source_lang(document: dict[str, Any], path: Path) -> str:
-    lang = _filename_lang(path) or resolve_state_lang(document)
-    if lang is None or lang in SCAN_METADATA_RESERVED_KEYS:
-        return "unknown"
-    return lang
-
-
-def _source_entry(document: dict[str, Any], lang: str) -> dict[str, Any] | None:
-    """One source's scan ledger as a v5 entry, from either document shape."""
-    metadata = document.get("scan_metadata")
-    metadata = metadata if isinstance(metadata, dict) else {}
-    raw_entry = metadata.get(lang)
-    if isinstance(raw_entry, dict):
-        return normalize_lang_scan_entry(raw_entry)
-    if any(key in document for key in ("last_scan", "scan_count", "scan_path")) or (
-        "last_deferred_scan" in metadata or "deferred_scans_since_boundary" in metadata
-    ):
-        return normalize_lang_scan_entry(
-            {
-                "scan_path": document.get("scan_path"),
-                "last_scan": document.get("last_scan"),
-                "scan_count": document.get("scan_count", 0),
-                "deferred_scans_since_boundary": metadata.get(
-                    "deferred_scans_since_boundary", 0
-                ),
-                "last_deferred_scan": metadata.get("last_deferred_scan"),
-            }
-        )
-    return None
-
-
-def _absorb_source_config(target: dict[str, Any], document: dict[str, Any]) -> None:
-    """Union a source's embedded ``config`` into the target, target-first.
-
-    Sources fill missing keys (lists append, dicts recurse); operator-
-    scoped keys are dropped with a warning: the repo cannot set operator config.
-    """
-    source_config = document.get("config")
-    if not isinstance(source_config, dict) or not source_config:
-        return
-    target_config = target.get("config")
-    if not isinstance(target_config, dict):
-        target_config = target["config"] = {}
-    for key, value in source_config.items():
-        if key in OPERATOR_SCOPE_KEYS:
-            logger.warning(
-                "Ignoring operator-scoped key %r in consolidated state "
-                "config: set it deliberately with the attested command "
-                "if you reviewed it.",
-                key,
-            )
-            continue
-        _fill_config_key(target_config, key, value)
-
-
-def _fill_config_key(target_config: dict[str, Any], key: str, value: Any) -> None:
-    if key not in target_config:
-        target_config[key] = copy.deepcopy(value)
-        return
-    if isinstance(value, list) and isinstance(target_config[key], list):
-        for item in value:
-            if item not in target_config[key]:
-                target_config[key].append(copy.deepcopy(item))
-        return
-    if isinstance(value, dict) and isinstance(target_config[key], dict):
-        for nested_key, nested_value in value.items():
-            _fill_config_key(target_config[key], nested_key, nested_value)
-
-
-def merge_sibling_documents(
-    target: dict[str, Any], sources: list[tuple[Path, dict[str, Any]]]
-) -> int:
-    """Merge raw sibling documents into the normalized *target* in place.
-
-    First occurrence wins (target first, then siblings in order): work items
-    by id (collisions counted), per-lang maps/ledgers by language, history
-    and audit rows identity-deduped, doc-level keys by ownership class.
-    """
-    items = target.get("work_items")
-    if not isinstance(items, dict):
-        items = {}
-        target["work_items"] = items
-    collisions = 0
-    for _path, document in sources:
-        raw_items = document.get("work_items") or document.get("issues")
-        if not isinstance(raw_items, dict):
-            continue
-        for issue_id, record in raw_items.items():
-            if issue_id in items:
-                collisions += 1
-            else:
-                items[issue_id] = record
-    target["issues"] = items
-
-    for key in _PER_LANG_MAP_KEYS:
-        target_map = target.get(key)
-        if not isinstance(target_map, dict):
-            target_map = {}
-            target[key] = target_map
-        for _path, document in sources:
-            source_map = document.get(key)
-            if isinstance(source_map, dict):
-                for lang, value in source_map.items():
-                    target_map.setdefault(lang, value)
-
-    for key in _AUDIT_LIST_KEYS:
-        audit_rows = target.get(key)
-        if not isinstance(audit_rows, list):
-            audit_rows = []
-        audit_seen = {json.dumps(row, sort_keys=True, default=str) for row in audit_rows}
-        for _path, document in sources:
-            source_rows = document.get(key)
-            if isinstance(source_rows, list):
-                for row in source_rows:
-                    identity = json.dumps(row, sort_keys=True, default=str)
-                    if identity not in audit_seen:
-                        audit_seen.add(identity)
-                        audit_rows.append(row)
-        if audit_rows or key in target:
-            target[key] = audit_rows
-    # reminder_history counters take the max per key: neither file's
-    # cadence state may regress to the staler value.
-    for key in (*_FILL_MISSING_MAP_KEYS, "reminder_history"):
-        filled = target.get(key)
-        if not isinstance(filled, dict):
-            filled = {}
-        for _path, document in sources:
-            source_map = document.get(key)
-            if isinstance(source_map, dict):
-                for entry_key, value in source_map.items():
-                    current = filled.get(entry_key)
-                    if key == "reminder_history" and type(current) is int and type(value) is int:
-                        filled[entry_key] = max(current, value)
-                    else:
-                        filled.setdefault(entry_key, value)
-        if filled or key in target:
-            target[key] = filled
-    for key in _SCORE_SCALAR_KEYS:
-        if not target.get(key):
-            for _path, document in sources:
-                value = document.get(key)
-                finite = isinstance(value, int) or isinstance(value, float) and math.isfinite(value)
-                if isinstance(value, (int, float)) and not isinstance(value, bool) and value and finite:
-                    target[key] = value
-                    break
-
-    for _path, document in sources:
-        _absorb_source_config(target, document)
-
-    metadata = target.get("scan_metadata")
-    if not isinstance(metadata, dict):
-        metadata = {}
-        target["scan_metadata"] = metadata
-    for path, document in sources:
-        absorbed = False
-        source_metadata = document.get("scan_metadata")
-        if isinstance(source_metadata, dict):
-            for entry_lang, raw_entry in source_metadata.items():
-                if entry_lang in SCAN_METADATA_RESERVED_KEYS or not isinstance(
-                    raw_entry, dict
-                ):
-                    continue
-                if entry_lang not in metadata:
-                    metadata[entry_lang] = normalize_lang_scan_entry(raw_entry)
-                    absorbed = True
-        if absorbed:
-            continue
-        lang = _source_lang(document, path)
-        if lang in metadata:
-            continue
-        entry = _source_entry(document, lang)
-        if entry is not None:
-            metadata[lang] = entry
-
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    history_sources = [target.get("scan_history")]
-    history_sources.extend(document.get("scan_history") for _p, document in sources)
-    for history in history_sources:
-        if not isinstance(history, list):
-            continue
-        for row in history:
-            if not isinstance(row, dict):
-                continue
-            identity = json.dumps(row, sort_keys=True, default=str)
-            if identity not in seen:
-                seen.add(identity)
-                rows.append(row)
-    rows.sort(
-        key=lambda row: (str(row.get("timestamp") or ""), str(row.get("lang") or ""))
-    )
-    target["scan_history"] = rows[-_HISTORY_CAP:]
-    return collisions
-
-
-def _report(target_name: str, merged: int, collisions: int, skipped: int) -> None:
+def _report(target_name: str, merged: int, skipped: int) -> None:
     if merged <= 0:
         return
     suffix = f"; {skipped} unreadable sibling(s) left in place" if skipped else ""
-    if collisions:
+    if skipped:
         stderr_best_effort(
-            f"  ⚠ Consolidated {merged} sibling state file(s) into {target_name}: "
-            f"{collisions} collision(s) kept the first record{suffix}."
+            f"  ⚠ Consolidated {merged} sibling state file(s) into {target_name}{suffix}."
         )
     logger.info(
-        "Consolidated %s sibling state file(s) into %s (%s collision(s)%s)",
-        merged, target_name, collisions, suffix,
+        "Consolidated %s sibling state file(s) into %s%s",
+        merged, target_name, suffix,
     )
+
+
+def _report_blocked(outcome: MergeOutcome) -> None:
+    """Name each blocked source and its colliding ids on stderr (once
+    per transaction; the next load after the transaction re-flags)."""
+    if not outcome.blocked:
+        return
+    reported = _BLOCKED_REPORTED.get()
+    for path, labels in outcome.blocked.items():
+        if path in reported:
+            continue
+        reported = reported | {path}
+        _BLOCKED_REPORTED.set(reported)
+        message = (
+            f"  ⚠ Sibling state {path.name} left in place (not consolidated): "
+            f"{len(labels)} differing record(s) collide with state already "
+            f"loaded ({', '.join(labels)}). Resolve the duplicate(s), then "
+            "remove the sibling file."
+        )
+        stderr_best_effort(message)
+        logger.warning("%s", message)
 
 
 def _plain_load(
@@ -393,22 +212,42 @@ def _plain_load(
         _SUPPRESS.reset(token)
 
 
+def _sibling_rename_map(document: dict[str, Any]) -> dict[str, str]:
+    """Changed-id rename map for one raw sibling (pre-v4 only, else empty).
+
+    Computed from the *raw* document: normalization re-keys pre-v4 ids
+    in memory, and the paired-plan rewrite needs the old->new pairs the
+    sibling migration produces. Only entries that actually change
+    count — an absorbed sibling whose ids were already position-free
+    needs no plan rewrite.
+    """
+    rename = pre_v4_id_rename_map(document) or {}
+    return {
+        old_id: new_id
+        for old_id, new_id in rename.items()
+        if old_id != new_id
+    }
+
+
 def _prepared_sources(
     siblings: list[Path],
     normalize_source: Callable[[dict[str, Any]], Any] | None,
-) -> tuple[list[tuple[Path, dict[str, Any]]], int]:
+) -> tuple[list[tuple[Path, dict[str, Any]]], int, dict[Path, dict[str, str]]]:
     """Read siblings, optionally normalize each in memory; skip failures.
 
     ``normalize_source`` drops shape-invalid sources here (left in place
     for a later retry) instead of merging garbage into the target.
+    Also returns each prepared source's v3 rename map (changed ids only).
     """
     prepared: list[tuple[Path, dict[str, Any]]] = []
+    renames: dict[Path, dict[str, str]] = {}
     skipped = 0
     for path in siblings:
         document = _read_source(path)
         if document is None:
             skipped += 1
             continue
+        rename_map = _sibling_rename_map(document)
         if normalize_source is not None:
             try:
                 normalized = normalize_source(copy.deepcopy(document))
@@ -423,7 +262,9 @@ def _prepared_sources(
                 continue
             document = normalized
         prepared.append((path, document))
-    return prepared, skipped
+        if rename_map:
+            renames[path] = rename_map
+    return prepared, skipped, renames
 
 
 def consolidate_on_load(
@@ -431,6 +272,7 @@ def consolidate_on_load(
     *,
     load_plain: Callable[[Path], StateModel],
     mutate: Callable[..., Any],
+    mutate_paired: Callable[..., Any],
     normalize_source: Callable[[dict[str, Any]], Any] | None = None,
 ) -> StateModel | None:
     """Consolidate siblings into *state_path*, or ``None`` to load plainly.
@@ -438,14 +280,20 @@ def consolidate_on_load(
     ``None`` when consolidation does not apply (suppressed, no siblings,
     nothing readable, forward-incompatible target). Under a held lock the
     merge folds into the loaded document and rotations queue for the
-    holding transaction; otherwise it persists through ``mutate``.
+    holding transaction (blocked sources never queue); otherwise it
+    persists through a mutate door. When a pre-v4 sibling actually re-keys
+    ids and a plan sits beside the target, the persisting transaction is
+    the paired state+plan door (state -> plan lock order), so live plan
+    refs rewrite in the same transaction as the absorption; the mutator
+    itself touches only the state document and never calls another
+    write door.
     """
     if _SUPPRESS.get():
         return None
     siblings = sibling_state_files(state_path)
     if not siblings:
         return None
-    sources, skipped = _prepared_sources(siblings, normalize_source)
+    sources, skipped, renames = _prepared_sources(siblings, normalize_source)
     if not sources:
         return None
 
@@ -453,33 +301,51 @@ def consolidate_on_load(
         target = _plain_load(load_plain, state_path)
         if target.get("_forward_incompatible"):
             return None
-        collisions = merge_sibling_documents(cast(dict[str, Any], target), sources)
-        # Merge on every load (consistent view); queue + report once per source.
+        outcome = merge_sibling_documents(cast(dict[str, Any], target), sources)
+        # Merge on every load (consistent view); queue + report once per
+        # source. Blocked sources are reported here but never queued:
+        # their losing records survive only in the sibling file.
         pending = _PENDING_ROTATIONS.get()
-        new_paths = tuple(path for path, _doc in sources if path not in pending)
+        new_paths = tuple(
+            path
+            for path, _doc in sources
+            if path not in pending and path not in outcome.blocked
+        )
         if new_paths:
             _PENDING_ROTATIONS.set(pending + new_paths)
-            _report(state_path.name, len(sources), collisions, skipped)
+            _report(state_path.name, len(new_paths), skipped)
+        _report_blocked(outcome)
         return target
 
     merged: list[Path] = []
-    outcome: dict[str, int] = {"collisions": 0, "skipped": 0}
+    result_box: dict[str, Any] = {"outcome": None, "skipped": 0}
 
-    def _merge(state: StateModel) -> StateModel:
-        fresh, fresh_skipped = _prepared_sources(siblings, normalize_source)
-        outcome["collisions"] = merge_sibling_documents(
-            cast(dict[str, Any], state), fresh
+    def _merge(state: StateModel, _plan: Any = None) -> StateModel:
+        fresh, fresh_skipped, _fresh_renames = _prepared_sources(
+            siblings, normalize_source
         )
-        outcome["skipped"] = fresh_skipped
-        merged.extend(path for path, _doc in fresh)
+        outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
+        result_box["outcome"] = outcome
+        result_box["skipped"] = fresh_skipped
+        merged.extend(
+            path for path, _doc in fresh if path not in outcome.blocked
+        )
         return state
 
+    # A pre-v4 sibling that re-keys ids rewrites live plan refs; ride the
+    # paired door (state -> plan locks) when a plan exists to rewrite.
+    plan_path = state_path.parent / "plan.json"
+    door = (
+        mutate_paired
+        if renames and plan_path.exists()
+        else mutate
+    )
     # The mutate's inner load must stay plain: _merge performs the single
     # merge (and single report) from fresh reads, or the held-lock branch
     # would merge+report first and _merge would count every record again.
     token = _SUPPRESS.set(True)
     try:
-        mutate(_merge, state_path)
+        door(_merge, state_path)
     except ForwardIncompatibleWriteRefused:
         return None
     except Exception as exc:  # best-effort on the load path; retry next load
@@ -493,5 +359,7 @@ def consolidate_on_load(
         _SUPPRESS.reset(token)
     for path in merged:
         _rotate_source(path)
-    _report(state_path.name, len(merged), outcome["collisions"], outcome["skipped"])
+    _report(state_path.name, len(merged), int(result_box["skipped"]))
+    if result_box["outcome"] is not None:
+        _report_blocked(cast(MergeOutcome, result_box["outcome"]))
     return _plain_load(load_plain, state_path)
