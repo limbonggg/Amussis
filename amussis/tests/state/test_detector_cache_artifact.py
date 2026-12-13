@@ -244,6 +244,70 @@ class TestMergeDoorPersistsTheCache:
 
         assert runtime.detector_cache_fingerprint == ""
 
+    def test_persist_writes_only_the_runtime_language_subtree(
+        self, tmp_path: Path
+    ) -> None:
+        """A stale other-language slot must not revert a concurrent save.
+
+        The python scan loads the whole envelope at start; meanwhile a
+        typescript scan saves a fresher typescript subtree. Persisting
+        the python scan's runtime cache writes only python's subtree, so
+        the fresher typescript content survives.
+        """
+        state_path = tmp_path / "state.json"
+        save_detector_cache(
+            state_path, {"dupes": {"python": {"fingerprint": "py-old"}}}, lang="python"
+        )
+        save_detector_cache(
+            state_path,
+            {"dupes": {"typescript": {"fingerprint": "ts-old"}}},
+            lang="typescript",
+        )
+        loaded, fingerprint = load_detector_cache(state_path)
+        loaded["dupes"]["python"] = {"fingerprint": "py-new"}
+        runtime = SimpleNamespace(
+            state_path=state_path,
+            lang=SimpleNamespace(
+                name="python", review_cache={"detectors": loaded}
+            ),
+            detector_cache_fingerprint=fingerprint,
+        )
+        ts_fresh = {"dupes": {"typescript": {"fingerprint": "ts-fresh"}}}
+        save_detector_cache(state_path, ts_fresh, lang="typescript")
+
+        _persist_detector_cache(runtime)
+
+        assert load_detector_cache(state_path, lang="typescript")[0] == ts_fresh
+        assert load_detector_cache(state_path, lang="python")[0] == {
+            "dupes": {"python": {"fingerprint": "py-new"}}
+        }
+
+    def test_targeted_save_ignores_other_language_slots(self, tmp_path: Path) -> None:
+        state_path = tmp_path / "state.json"
+        save_detector_cache(
+            state_path,
+            {"dupes": {"typescript": {"fingerprint": "ts-fresh"}}},
+            lang="typescript",
+        )
+
+        save_detector_cache(
+            state_path,
+            {
+                "dupes": {
+                    "python": {"fingerprint": "py-new"},
+                    "typescript": {"fingerprint": "ts-stale"},
+                }
+            },
+            lang="python",
+        )
+
+        assert load_detector_cache(state_path, lang="typescript")[0] == {
+            "dupes": {"typescript": {"fingerprint": "ts-fresh"}}
+        }
+        assert load_detector_cache(state_path, lang="python")[0] == {
+            "dupes": {"python": {"fingerprint": "py-new"}}
+        }
+
 
 class TestArtifactWriteDiscipline:
     def test_write_is_atomic_and_not_fsynced(

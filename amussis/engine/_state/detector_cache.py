@@ -156,15 +156,21 @@ def save_detector_cache(
     the write stays atomic but skips the fsync (ARCHITECTURE §5 reserves
     durable writes for artifacts that cannot be regenerated). Touched
     languages are the explicit/stem language when given, else derived
-    from the incoming slots. The write is skipped when a targeted
-    language's subtree fingerprint is unchanged, or — untargeted — when
-    the previous fingerprint still matches the whole envelope and every
-    touched subtree is unchanged. Untouched languages always survive a
-    rewrite (read-modify-write), so a stale-fingerprint save for one
-    language never drops another's subtree.
+    from the incoming slots. A targeted save writes only that language's
+    subtree — other-language slots in the payload are ignored, so a
+    stale copy loaded before a concurrent scan cannot revert the fresher
+    subtree that scan wrote. The write is skipped when a targeted
+    language's subtree already matches the stored fingerprint, or —
+    untargeted — when the previous fingerprint still matches the whole
+    envelope and every touched subtree is unchanged. Untouched languages
+    always survive a rewrite (read-modify-write), so a
+    stale-fingerprint save for one language never drops another's
+    subtree.
     """
     wanted = _wanted_lang(state_path, lang)
     touched = _slots_by_lang(detectors)
+    if wanted is not None:
+        touched = {wanted: touched[wanted]} if wanted in touched else {}
     if not touched:
         return previous_fingerprint
     path = detector_cache_path(state_path)
@@ -175,11 +181,8 @@ def save_detector_cache(
         key: _detector_fingerprint(subtree) for key, subtree in touched.items()
     }
     if wanted is not None and wanted in touched_fps:
-        if (
-            touched_fps[wanted] == previous_fingerprint
-            and fingerprints.get(wanted) == previous_fingerprint
-        ):
-            return previous_fingerprint
+        if fingerprints.get(wanted) == touched_fps[wanted]:
+            return touched_fps[wanted]
     elif wanted is None and previous_fingerprint:
         if previous_fingerprint == _envelope_fingerprint(envelope) and all(
             fingerprints.get(key) == fp for key, fp in touched_fps.items()
