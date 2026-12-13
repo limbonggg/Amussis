@@ -194,6 +194,19 @@ unknown with a warning instead of joining. When no HMAC is supplied the join
 proceeds on the content address alone, exactly as in the unkeyed mode above —
 setting the key does not enforce it.
 
+While the key is set, amussis itself holds it in the parent process
+environment, and every child it spawns for tooling gets an environment
+scrubbed of the key — the strip applies after any caller-supplied
+overrides and matches the name under any casing. On Linux the parent
+additionally marks itself non-dumpable at startup
+(`prctl(PR_SET_DUMPABLE, 0)`), closing the readback channel a same-user
+child otherwise has via `/proc/<pid>/environ`; the guard is the parent's
+own flag (the child's dumpable state is irrelevant — `execve` resets it),
+and root bypasses dumpable restrictions, so single-user-root surfaces are
+out of scope. macOS has no `/proc`, and the `ps eww` class of parent
+environment exposure is not covered there: the same-user boundary is
+best-effort, stated plainly rather than implied.
+
 None of this makes the HMAC mandatory. Scoring, the planning queue, and
 assessment trust never consume coverage, and none of that behavior changes:
 the key exists for harnesses that need to know the reviewed packet is one

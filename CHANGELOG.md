@@ -59,6 +59,26 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Consolidation no longer discards dispositions on collision.** When
+  consolidating per-language state files into `state.json`, byte-equal
+  duplicate records merge silently (a crash-retry re-merge no longer counts
+  phantom collisions), while a *differing* record under the same id blocks
+  that source file's rotation instead of being silently dropped: the ids
+  are named, the sibling stays on disk, and nothing is consumed. The
+  paired-plan reference rewrite now fires whenever a sibling migration
+  actually re-keyed ids (any pre-v4 sibling), not only when the target file
+  itself declared v3 — the mainstream per-language upgrade path no longer
+  orphans `queue_order` / skip notes / cluster memberships.
+- **A failed language finder no longer reads as absence.** The `lang_absent`
+  sweep is skipped for a language whose presence finder errored (a tree it
+  could not walk is not proof the language is gone); records keep their own
+  file evidence — a record whose anchored file exists is never resolved
+  `lang_absent` — and suppressed records are never swept.
+- **The review anchor key is stripped from child tooling environments
+  after caller overrides, under any casing**, and while the key is set the
+  amussis process marks itself non-dumpable on Linux at startup
+  (`prctl(PR_SET_DUMPABLE, 0)`), closing the same-user
+  `/proc/<pid>/environ` readback channel for spawned children.
 
 - Advisory lock sidecars (``state-*.json.lock``) are created with
   owner-only 0600 permissions instead of inheriting the process umask

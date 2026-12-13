@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 43 -->
+<!-- amussis-skill-version: 44 -->
 
 # Amussis
 
@@ -72,7 +72,7 @@ amussis plan apply payload.json --dry-run    # preview; persists nothing
 amussis plan apply payload.json              # materialize atomically
 ```
 
-Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
+Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (mirroring the interactive bulk-skip guard), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
 
 **Interactive triage — the staged ceremony.** For human-paced triage, use the stage chain: **strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` (the commit step). `next` shows the current step; `--show-requirements` prints every stage's gates:
 
