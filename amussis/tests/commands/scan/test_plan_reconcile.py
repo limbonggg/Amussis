@@ -352,6 +352,94 @@ class TestDisplayReconcileResults:
         captured = capsys.readouterr()
         assert "mid-cycle scan" in captured.out
 
+    def test_reports_auto_cluster_changes_at_boundary(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(auto_cluster_changes=3),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert "3" in captured.out
+        assert "auto-cluster" in captured.out.lower()
+
+    def test_reports_pruned_queue_entries(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(
+                queue_entries_pruned=["stale-1", "stale-2"]
+            ),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert "pruned" in captured.out.lower()
+        assert "2" in captured.out
+
+    def test_reports_phase_cleanup_pruned(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(
+                phase_cleanup_pruned=["workflow::run-scan"]
+            ),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert "phase" in captured.out.lower()
+        assert "pruned" in captured.out.lower()
+
+    def test_reports_workflow_injected_by_communicate_score(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(
+                communicate_score=QueueSyncResult(
+                    injected=["workflow::communicate-score"]
+                )
+            ),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert "injected" in captured.out.lower()
+        assert "1" in captured.out
+
+    def test_indicator_lists_only_effects_that_occurred(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(auto_cluster_changes=2),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert "auto-cluster" in captured.out.lower()
+        assert "pruned" not in captured.out.lower()
+        assert "injected" not in captured.out.lower()
+
+    def test_reports_protected_triage_flipped(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(
+                protected_triage_flipped=["review::naming", "concerns::x"]
+            ),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert "protected" in captured.out.lower()
+        assert "flipped" in captured.out.lower()
+        assert "2" in captured.out
+
+    def test_silent_when_reconcile_changed_nothing(self, capsys):
+        plan = empty_plan()
+        reconcile_mod._display_reconcile_results(
+            reconcile_mod.ReconcileResult(),
+            plan,
+            mid_cycle=False,
+        )
+        captured = capsys.readouterr()
+        assert captured.out == ""
+
 
 class TestIsMidCycleScan:
 

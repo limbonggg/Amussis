@@ -118,9 +118,11 @@ every violation named, while a well-formed payload refused by a gate
 validated whole before anything is written, and materialization runs
 in one state+plan transaction — both documents save or neither does.
 `plan apply --dry-run` previews the same summary with a `dry_run`
-marker and persists nothing. Applying completes nothing: completion
-authority stays with `plan resolve` / `plan skip --permanent` /
-`plan reopen`.
+marker and persists nothing. Applying completes nothing: the
+reconcile it runs may regenerate auto-clusters, inject workflow
+synthetic items, prune stale queue entries, and flip protected
+triage artifacts, but completion authority stays with
+`plan resolve` / `plan skip --permanent` / `plan reopen`.
 
 ### Machine-readable output
 

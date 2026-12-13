@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 45 -->
+<!-- amussis-skill-version: 46 -->
 
 # Amussis
 
@@ -72,7 +72,7 @@ amussis plan apply payload.json --dry-run    # preview; persists nothing
 amussis plan apply payload.json              # materialize atomically
 ```
 
-Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold — the phrase attestation is not required here), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
+Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold — the phrase attestation is not required here), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: the reconcile it runs may regenerate auto-clusters, inject workflow synthetic items, prune stale queue entries, and flip protected triage artifacts, but completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
 
 **Interactive triage — the staged ceremony.** For human-paced triage, use the stage chain: **strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` (the commit step). `next` shows the current step; `--show-requirements` prints every stage's gates:
 
@@ -125,7 +125,7 @@ amussis plan apply payload.json      # bulk-organize (cluster/defer/queue) in on
 
 ### Phase 3: Execute — grind the queue to completion
 
-Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan` refreshes findings (queue and plan survive unchanged; issue IDs are position-free) while all lifecycle effects stay deferred until the cycle boundary fires when the queue drains: no plan-start score is consumed, the phase does not advance, and provisional expiries wait for that boundary. A queue-empty scan owns the transition. (The attested cycle reset still exists — `amussis scan --force-rescan --attest "…"` ends the current cycle early and fires the boundary immediately; it is not a gate bypass.)
+Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan` refreshes findings (issue IDs are position-free) while lifecycle effects stay deferred until the cycle boundary fires when the queue drains: no plan-start score is consumed, the phase does not advance, and provisional expiries wait for that boundary. A queue-empty scan owns the transition: at the boundary its reconcile regenerates auto-clusters and injects workflow synthetic items (both boundary-only), prunes stale queue entries, and flips protected triage artifacts (prunes and flips run on every `reconcile_plan` pass), and the scan summary names each effect that occurred (`Plan: reconcile — …`). Reconcile never completes work items: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`. (The attested cycle reset still exists — `amussis scan --force-rescan --attest "…"` ends the current cycle early and fires the boundary immediately; it is not a gate bypass.)
 
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
