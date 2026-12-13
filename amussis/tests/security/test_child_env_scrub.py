@@ -783,8 +783,14 @@ class _Frame:
             bound = frame.latest_before(frame.bindings, name, pos)
             if bound is not None:
                 return bound
-            if name in frame.params and frame is self:
-                return None  # parameter: value unknown, never scrubbed
+            if name in frame.params:
+                # A parameter in ANY frame on the chain shadows every outer
+                # binding — its value is whatever callers pass, never
+                # provably scrubbed. Restricting the stop to the starting
+                # frame would let a nested lambda's lookup walk past an
+                # enclosing param frame and inherit an outer scrubbed
+                # binding the spawn does not actually see.
+                return None
             frame = frame.parent
         return None
 
@@ -802,8 +808,8 @@ class _Frame:
                     best, best_pos = value, cand_pos
             if best_pos is not None and best is not None:
                 return best_pos, best
-            if name in frame.params and frame is self:
-                return None  # parameter: value unknown, never scrubbed
+            if name in frame.params:
+                return None  # parameter in any chain frame: shadows outer
             frame = frame.parent
         return None
 
@@ -1373,7 +1379,9 @@ def _record_update_env_write(
     # "none": provably never touches ``env`` -- record nothing.
 
 
-def _frame_params(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+def _frame_params(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda,
+) -> set[str]:
     args = node.args
     names = {
         a.arg
@@ -1419,6 +1427,29 @@ class _SpawnVisitor(ast.NodeVisitor):
         return self.frames[-1]
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        # Decorators, defaults, and annotations evaluate in the enclosing
+        # scope at definition time: they are visited before the new frame
+        # exists (annotations only as strings under the future import, but
+        # the guard cannot assume the scanned module uses it).
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for default in node.args.defaults:
+            self.visit(default)
+        for kw_default in node.args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
+        for arg in (
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+            node.args.vararg,
+            node.args.kwarg,
+        ):
+            if arg is not None and arg.annotation is not None:
+                self.visit(arg.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
+        self._visit_type_params(node)
         parent = self._frame()
         frame = _Frame(parent)
         frame.params = _frame_params(node)
@@ -1427,11 +1458,34 @@ class _SpawnVisitor(ast.NodeVisitor):
         _flush_pending_pops(frame, node)
         self.frames.append(frame)
         self.stack.append(node.name)
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
         self.stack.pop()
         self.frames.pop()
 
     visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        # Spawn checking inside a lambda body needs the params to shadow:
+        # without a param-aware frame a shadowed name resolves to whatever
+        # the enclosing scope holds, so a scrubbed outer binding would bless
+        # ``lambda options: run(**options)`` regardless of what callers pass.
+        # Writes inside the body stay collected into the enclosing frame as
+        # conditional (the lambda may never run); this frame only scopes
+        # resolution, so it carries no collected writes of its own.
+        # Defaults evaluate in the ENCLOSING scope at definition time, so
+        # they are visited before the param frame exists.
+        for default in node.args.defaults:
+            self.visit(default)
+        for kw_default in node.args.kw_defaults:
+            if kw_default is not None:
+                self.visit(kw_default)
+        parent = self._frame()
+        frame = _Frame(parent)
+        frame.params = _frame_params(node)
+        self.frames.append(frame)
+        self.visit(node.body)
+        self.frames.pop()
 
     @staticmethod
     def _loop_span(node: ast.For | ast.AsyncFor | ast.While) -> tuple[
@@ -1459,14 +1513,36 @@ class _SpawnVisitor(ast.NodeVisitor):
     visit_DictComp = visit_ListComp  # type: ignore[assignment]
     visit_GeneratorExp = visit_ListComp  # type: ignore[assignment]
 
+    def _visit_type_params(self, node: ast.AST) -> None:
+        # PEP-695 type parameter bounds and defaults lexically belong to
+        # the enclosing scope; visit them before the new frame exists.
+        # getattr throughout: the field does not exist before 3.12 ASTs.
+        for type_param in getattr(node, "type_params", ()):
+            bound = getattr(type_param, "bound", None)
+            if bound is not None:
+                self.visit(bound)
+            default_value = getattr(type_param, "default_value", None)
+            if default_value is not None:
+                self.visit(default_value)
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        # Decorators, bases, keywords, and type params evaluate in the
+        # enclosing scope at definition time — same split as function defs.
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword)
+        self._visit_type_params(node)
         frame = _Frame(self._frame())
         for stmt in node.body:
             _collect_frame(stmt, frame)
         _flush_pending_pops(frame, node)
         self.frames.append(frame)
         self.stack.append(node.name)
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
         self.stack.pop()
         self.frames.pop()
 
@@ -2780,6 +2856,118 @@ def test_guard_while_test_writes_are_loop_carried(tmp_path: Path) -> None:
     }
     assert "while_test_evil" in qualnames
     assert "while_test_scrubbed_rewrite" not in qualnames
+
+
+def test_guard_type_param_exprs_visit_enclosing_scope(tmp_path: Path) -> None:
+    """Type parameter bounds and defaults are enclosing-scope expressions.
+
+    Bounds (``class C[T: <expr>]``, PEP 695) parse from 3.12 and defaults
+    (``def f[T = <expr>]``, PEP 696) only from 3.13 — the two gates are
+    pinned as separate probes because a mixed source is unparseable on
+    3.12 for the wrong reason. Where a probe cannot parse, that is itself
+    the relevant fact: production modules using the syntax cannot reach
+    the guard on such a runtime. Where it parses, an evil env flags
+    exactly once (no double-visiting) and a scrubbed one passes.
+    """
+    header = (
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+    )
+    bound_source = header + (
+        "\n"
+        "def evil_bound():\n"
+        "    class C[T: subprocess.run(['t'], env=os.environ)]: ...\n"
+        "\n"
+        "def scrubbed_bound():\n"
+        "    class C[T: subprocess.run(['t'], env=build_child_env())]: ...\n"
+    )
+    default_source = header + (
+        "\n"
+        "def evil_default():\n"
+        "    def f[T = subprocess.run(['t'], env=os.environ)](x: T) -> T: ...\n"
+        "\n"
+        "def scrubbed_default():\n"
+        "    def f[T = subprocess.run(['t'], env=build_child_env())](x: T) -> T: ...\n"
+    )
+    try:
+        bound_tree = ast.parse(bound_source)
+    except SyntaxError:
+        assert sys.version_info < (3, 12)
+        return
+    bound_names = [q for _, q in _find_unscrubbed(bound_tree)]
+    assert "evil_bound" in bound_names
+    assert bound_names.count("evil_bound") == 1  # visited once, not twice
+    assert "scrubbed_bound" not in bound_names
+    try:
+        default_tree = ast.parse(default_source)
+    except SyntaxError:
+        assert sys.version_info < (3, 13)
+        return
+    default_names = [q for _, q in _find_unscrubbed(default_tree)]
+    assert "evil_default" in default_names
+    assert default_names.count("evil_default") == 1  # visited once
+    assert "scrubbed_default" not in default_names
+
+
+def test_guard_lambda_params_shadow_enclosing_bindings(tmp_path: Path) -> None:
+    """A lambda parameter shadows the enclosing binding for spawn checks.
+
+    Pinned at function scope deliberately: the module frame never collects
+    bindings, so every ``**name`` spawn flags spuriously there and a
+    module-scope pin would pass with or without param handling. Inside a
+    function, ``lambda options: run(**options)`` must flag — the param's
+    origin is whatever callers pass — while a closure over the enclosing
+    scrubbed binding and an in-body scrubbed spawn pass.
+    """
+    probe = tmp_path / "lambda_param_shadow.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def param_shadow():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda options: subprocess.run(['t'], **options)\n"
+        "\n"
+        "def nested_param_shadow():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda options: (lambda: subprocess.run(['t'], **options))()\n"
+        "\n"
+        "def closure_scrubbed():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda: subprocess.run(['t'], **options)\n"
+        "\n"
+        "def nested_closure_scrubbed():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda: (lambda: subprocess.run(['t'], **options))()\n"
+        "\n"
+        "def scrubbed_in_body():\n"
+        "    fn = lambda: subprocess.run(['t'], env=build_child_env())\n"
+        "\n"
+        "def evil_in_body():\n"
+        "    fn = lambda: subprocess.run(['t'], env=os.environ)\n"
+        "\n"
+        "def default_reads_enclosing():\n"
+        "    options = {'env': build_child_env()}\n"
+        "    fn = lambda options, _=subprocess.run(['t'], **options): None\n"
+        "\n"
+        "def evil_default_reads_enclosing():\n"
+        "    options = {'env': os.environ}\n"
+        "    fn = lambda options, _=subprocess.run(['t'], **options): None\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        q for _, q in _find_unscrubbed(ast.parse(probe.read_text(encoding="utf-8")))
+    }
+    assert "param_shadow" in qualnames
+    assert "nested_param_shadow" in qualnames
+    assert "evil_in_body" in qualnames
+    assert "evil_default_reads_enclosing" in qualnames
+    assert "closure_scrubbed" not in qualnames
+    assert "nested_closure_scrubbed" not in qualnames
+    assert "scrubbed_in_body" not in qualnames
+    assert "default_reads_enclosing" not in qualnames
 
 
 def test_guard_unpack_and_with_bindings_replace_stale_binding(
