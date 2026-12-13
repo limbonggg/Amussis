@@ -523,7 +523,7 @@ def _subjective_summary_parts(
         parts.append(f"{stale_count} stale")
     if coverage_global > 0:
         verb = "needs" if coverage_global == 1 else "need"
-        parts.append(f"{pluralize(coverage_global, 'file')} {verb} review")
+        parts.append(f"{pluralize(coverage_global, 'assessment request')} {verb} review")
     return parts
 
 

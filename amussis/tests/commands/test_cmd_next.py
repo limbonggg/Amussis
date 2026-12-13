@@ -285,7 +285,7 @@ class TestCmdNextOutput:
         out = capsys.readouterr().out
         assert "North star: strict 80.0/100 → target 85.0 (+5.0 needed)" in out
         assert "Subjective:" in out
-        assert "need review" in out
+        assert "1 assessment request needs review" in out
         assert "show subjective" in out
 
     def test_unassessed_subjective_gap_prioritizes_holistic_refresh(

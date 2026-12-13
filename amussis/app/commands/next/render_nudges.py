@@ -15,6 +15,7 @@ from amussis.app.commands.helpers.subjective import (
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import load_config
 from amussis.base.enums import Status
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score
@@ -224,7 +225,8 @@ def _subjective_summary_parts(
             f"{open_review_count} review work item{'s' if open_review_count != 1 else ''} open"
         )
     if coverage_open > 0:
-        parts.append(f"{coverage_open} file{'s' if coverage_open != 1 else ''} need review")
+        verb = "needs" if coverage_open == 1 else "need"
+        parts.append(f"{pluralize(coverage_open, 'assessment request')} {verb} review")
     return parts
 
 

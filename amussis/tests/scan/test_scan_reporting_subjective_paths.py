@@ -169,7 +169,7 @@ def test_show_subjective_paths_prints_out_of_scope_subjective_breakdown(monkeypa
     )
     out = capsys.readouterr().out
     assert "Subjective:" in out
-    assert "files need review" in out
+    assert "2 assessment requests need review" in out
     assert "show subjective" in out
 
 

@@ -75,7 +75,7 @@ def test_render_followup_nudges_prints_subjective_summary(monkeypatch, capsys) -
     assert "below target" in out
     assert "stale" in out
     assert "unassessed" in out
-    assert "need review" in out
+    assert "2 assessment requests need review" in out
 
 
 def test_render_subjective_bottleneck_fires_on_the_pool_key(monkeypatch, capsys) -> None:

@@ -64,6 +64,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   form instead, so a partial scan cannot advertise a target it has not
   fully measured.
 
+- Open subjective review placeholders are counted and labelled as
+  ``assessment request(s)`` (with matching singular/plural verb) on every
+  surface — ``next``, ``show``, ``status`` and the scan follow-up — instead
+  of mislabelling the open-issue count as a file count, so a two-file
+  project with open review work no longer reads as ``N files need review``.
+
 
 - Scorecard fonts no longer collapse to a single fixed-size bitmap font on
   non-Debian Linux hosts: candidate resolution now searches installed font

@@ -83,7 +83,7 @@ def test_scan_report_strict_cell_never_rounds_an_imperfect_score_to_100() -> Non
     assert _strict_cell(None) == "n/a"
 
 
-def test_subjective_coverage_singular_file() -> None:
+def test_subjective_coverage_singular_assessment_request() -> None:
     parts = _subjective_summary_parts(
         low_assessed=[],
         unassessed=[],
@@ -92,7 +92,19 @@ def test_subjective_coverage_singular_file() -> None:
         threshold_label="75",
     )
 
-    assert parts == ["1 file needs review"]
+    assert parts == ["1 assessment request needs review"]
+
+
+def test_subjective_coverage_plural_assessment_requests() -> None:
+    parts = _subjective_summary_parts(
+        low_assessed=[],
+        unassessed=[],
+        stale_count=0,
+        coverage_global=20,
+        threshold_label="75",
+    )
+
+    assert parts == ["20 assessment requests need review"]
 
 
 def test_manual_fix_action_singular_issue() -> None:
