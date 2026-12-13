@@ -1144,7 +1144,7 @@ def test_serialize_item_cleans_nested_plan_cluster_dependency_metadata() -> None
 
 
 def _divergent_stamp_cycle_plan() -> tuple[list[dict], dict]:
-    """Canonical manual `clean` stamp + `auto` cycle-a membership (B1 shape)."""
+    """Canonical manual `clean` stamp + `auto` cycle-a membership."""
     issues = [
         _issue("smells::src/div.py::one", file="src/div.py"),
         _issue("smells::src/sib.py::one", file="src/sib.py"),

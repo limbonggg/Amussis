@@ -354,8 +354,8 @@ class TestPlanRewrite:
         assert plan["overrides"][new]["cluster"] == "epic/demo"
         assert plan["overrides"][_SEC_NEW]["cluster"] == new
         cluster = plan["clusters"]["epic/demo"]
-        # superseded ids are excluded from membership by the plan loader
-        # (normalize Q1) — only the live security member survives.
+        # superseded ids are excluded from membership by the plan loader.
+        # Only the live security member survives.
         assert cluster["issue_ids"] == [_SEC_NEW]
         assert cluster["action_steps"][0]["issue_refs"] == [new, "os:1"]
         assert plan["promoted_ids"] == [new]

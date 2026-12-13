@@ -19,7 +19,7 @@ from amussis.engine._plan.schema.version_upgrades import (
 )
 from amussis.engine.plan_state import load_plan
 
-# ``active_triage_issue_ids`` exempt (Q7) — see test_plan_meta_container_repair.
+# ``active_triage_issue_ids`` exempt — see test_plan_meta_container_repair.
 LEGACY_META_ID_LIST_KEYS = (
     "synthesized_ids",
     "dismissed_ids",

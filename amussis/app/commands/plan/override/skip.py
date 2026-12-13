@@ -303,7 +303,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
 
     _warn_or_block_bulk_skip(issue_ids, confirm=bool(getattr(args, "confirm", False)))
 
-    # Q5: refuse durable downgrades at the command boundary with a gate
+    # Refuse durable downgrades at the command boundary with a gate
     # message (the engine raises ValueError as defense in depth).
     if skip_kind_state_status(kind) not in ("wontfix", "false_positive"):
         _skipped_map = coerce_mapping(plan.get("skipped"))

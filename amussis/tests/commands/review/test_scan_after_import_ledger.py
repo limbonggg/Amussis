@@ -141,7 +141,7 @@ def _import_payload(
 
 
 def test_followup_scan_after_import_runs_despite_queued_work(tmp_path, capsys) -> None:
-    """Kills M1: the import records nothing, and the follow-up scan runs.
+    """The import records nothing, and the follow-up scan runs.
 
     A queued review item used to defer the follow-up scan; a plain scan is
     never gated now, so the child runs and adds exactly the one row its own
@@ -183,7 +183,7 @@ def test_followup_scan_after_import_runs_despite_queued_work(tmp_path, capsys) -
 
 
 def test_executed_scan_after_import_adds_exactly_one_scan_row(tmp_path) -> None:
-    """Kills M1/M3/M4: import + real follow-up scan adds one row, not two."""
+    """Import + real follow-up scan adds one row, not two."""
     state_path, state = _seed_project(tmp_path, queue_blocked=False)
     payload = _write_payload(tmp_path)
     before = _ledger(load_state(state_path))

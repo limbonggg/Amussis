@@ -41,7 +41,7 @@ class SubjectiveAssessment(TypedDict, total=False):
     refresh_reason: str | None
     stale_since: str | None
     judgment: SubjectiveAssessmentJudgment
-    # RV-P2-3: verdict this assessment replaced, persisted at import so
+    # Verdict this assessment replaced, persisted at import so
     # re-review deltas survive between scans (scan_history cannot see
     # imports). Absent on a first or post-placeholder assessment.
     prev_score: float
@@ -142,7 +142,7 @@ class DimensionCoverageEntry(TypedDict, total=False):
     self_reported: bool
     imported_at: str
     reviewed_scan_count: int
-    # SEC-S5: strength of the packet binding behind files_expected:
+    # Strength of the packet binding behind files_expected:
     # "hmac" (verified anchor), "sha_only" (content-matched, unverified),
     # or "none" (no joined packet / preserved legacy expectation).
     packet_binding: str

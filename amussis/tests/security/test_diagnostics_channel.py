@@ -1,4 +1,4 @@
-"""S0: the diagnostic channel and the stdout/stderr split.
+"""The diagnostic channel and the stdout/stderr split.
 
 Before this work there was no way to ask the tool for more detail, and one exit
 path printed ``"\\nInterrupted."`` to *stdout* -- which corrupts a JSON payload

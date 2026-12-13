@@ -272,7 +272,7 @@ def _sync_hash_change(
     if not new_since_triage and not _baseline_triage_issue_ids(meta):
         new_since_triage = stale_policy_mod.triage_open_review_ids(plan, state)
     if new_since_triage:
-        # Q18 (D-loop): a handful of newly-open findings after a completed
+        # A handful of newly-open findings after a completed
         # triage (typically backlog reopens) must batch, not respawn a
         # full 7-stage mini-triage per disposition round. Route small
         # batches through the defer tracker; escalation (3 scans / 7
@@ -342,7 +342,7 @@ def sync_triage_needed(
     *,
     policy: SubjectiveVisibility | None = None,
 ) -> QueueSyncResult:
-    """Sync entry for scan/import reconciles: corrupt-scope safe (Q7).
+    """Sync entry for scan/import reconciles: corrupt-scope safe.
 
     A corrupt persisted freeze must not crash scan or review-import
     reconciliation: degrade to a deferred result with a loud warning.

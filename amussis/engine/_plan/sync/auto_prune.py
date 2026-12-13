@@ -52,7 +52,7 @@ def prune_stale_clusters(
                 for issue_id in issue_ids
                 if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
             ]
-            # Q11: a user-modified cluster whose members departed is
+            # A user-modified cluster whose members departed is
             # never deleted wholesale — user edits to
             # description/action/steps survive; prune membership to the
             # alive set and keep the (possibly empty) cluster. A cluster

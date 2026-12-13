@@ -1,6 +1,6 @@
 """Bidirectional skip gate: every skip expected, every expectation real.
 
-Batch F, finding F5/F-E. Replaces the CI step that rejected any skip whose
+Replaces the CI step that rejected any skip whose
 message contained ``"not installed"`` — 365 of 384 skips on a healthy core
 checkout — with a reviewed manifest (``dev/expected_skips.toml``) checked in
 both directions.
@@ -595,7 +595,7 @@ def test_every_manifest_target_still_exists_in_the_tree() -> None:
     ]
     assert not missing, f"manifest entries name tests that no longer exist: {missing}"
 
-    # S3: a [param] entry excused by a *sibling* param on a host without the
+    # A [param] entry excused by a *sibling* param on a host without the
     # conditioned distribution is recorded, and the excuse must be empty on
     # a host where the distribution IS installed (there the exact param id
     # either collects or the parametrization really is gone, and the JUnit
@@ -648,7 +648,7 @@ def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
         base = entry.key[: entry.key.rindex("[")]
         if entry.key in known:
             return True
-        # S3 (recorded excuse): a sibling param sharing this *function*
+        # A sibling param sharing this *function* (recorded excuse):
         # excuses the entry only on a host without the distribution, and
         # ``_sibling_excused_params`` records that it did so.  A bare ``base``
         # without brackets (the unparametrized id) does not excuse a [param]
@@ -661,7 +661,7 @@ def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
 def _sibling_excused_params(
     entries: list[sm.SkipEntry], known: set[str]
 ) -> set[str]:
-    """[param] entry keys excused by a sibling param (S3 accounting).
+    """[param] entry keys excused by a sibling param.
 
     An entry is excused when it is not itself collected, its ``present``
     distribution is absent on this host, and another parametrization of the
@@ -702,7 +702,7 @@ def test_suite_report_refuses_to_render_without_a_known_profile(profile: str) ->
 def test_manifest_rejects_a_contradictory_missing_and_present_entry(
     tmp_path: Path,
 ) -> None:
-    """S4: ``missing = X`` + ``present = X`` can never hold -- a dead entry."""
+    """``missing = X`` + ``present = X`` can never hold -- a dead entry."""
     path = _manifest(
         tmp_path,
         """
@@ -721,7 +721,7 @@ def test_manifest_rejects_a_contradictory_missing_and_present_entry(
 def test_manifest_rejects_a_command_probe_outside_the_full_string_allowlist(
     tmp_path: Path,
 ) -> None:
-    """S2: ``cargo build`` widens probe vocabulary; only full strings pass."""
+    """``cargo build`` widens probe vocabulary; only full strings pass."""
     path = _manifest(
         tmp_path,
         """
@@ -739,7 +739,7 @@ def test_manifest_rejects_a_command_probe_outside_the_full_string_allowlist(
 def test_sibling_param_does_not_excuse_a_deleted_parametrization_on_a_full_host(
     monkeypatch,
 ) -> None:
-    """S3: with the pack installed, a [rust] entry with only [cxx] collected
+    """With the pack installed, a [rust] entry with only [cxx] collected
     is not excused -- the parametrization is gone, not host-shaped."""
     monkeypatch.setattr(sm, "dist_installed", lambda _name: True)
     entry = sm.SkipEntry(

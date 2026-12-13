@@ -1,4 +1,4 @@
-"""P5 — health-breakdown entries must carry the same status truth as ``dimension_scores``.
+"""Health-breakdown entries must carry the same status truth as ``dimension_scores``.
 
 ``amussis status --json`` emits ``dimension_scores`` and ``score_breakdown``
 side by side.  A dimension this scan did not measure is carried forward at

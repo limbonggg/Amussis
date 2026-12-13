@@ -350,7 +350,7 @@ def test_surviving_file_records_are_not_lang_absent_resolved(
 def test_existing_file_outside_finder_glob_is_not_swept(
     tmp_path, set_project_root
 ):
-    """M2 shape (b): existing file outside the finder glob is not swept.
+    """Shape (b): existing file outside the finder glob is not swept.
 
     The real python finder enumerates ``*.py`` only, so it finds nothing
     under this root; the python-stamped record anchors on ``keep.txt``,
@@ -373,7 +373,7 @@ def test_existing_file_outside_finder_glob_is_not_swept(
 def test_suppressed_record_is_never_lang_absent_swept(
     tmp_path, set_project_root, monkeypatch
 ):
-    """M2 shape (c): suppressed records outrank the lang_absent sweep.
+    """Shape (c): suppressed records outrank the lang_absent sweep.
 
     The record's file exists and the finder is empty, so pre-fix the
     lang_absent path resolved it -- contradicting the suppressed
@@ -398,7 +398,7 @@ def test_suppressed_record_is_never_lang_absent_swept(
 def test_finder_failure_leaves_records_open_with_reduced_coverage(
     tmp_path, set_project_root, monkeypatch
 ):
-    """M2 shape (a): a finder that raises is not a finder that found nothing.
+    """Shape (a): a finder that raises is not a finder that found nothing.
 
     The python finder raises ``PermissionError`` (permission-denied tree);
     pre-fix the probe swallowed that into "absent" and the sweep resolved

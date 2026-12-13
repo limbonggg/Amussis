@@ -100,7 +100,7 @@ _SCORECARD_SUBJECTIVE_AT_TARGET = bind_scorecard_subjective_at_target(
 def _drift_packet_for_import(import_file) -> dict | None:
     """Return the retained full packet for the payload's blind SHA, or None.
 
-    RV-P2-2 drift context: read the payload's declared packet SHA
+    Drift context: read the payload's declared packet SHA
     (provenance or reviewed_packet), match retained blind bytes by
     content, then resolve the sibling full packet by shared run stamp
     (``holistic_packet_<stamp>.json`` beside ``review_packet_blind_

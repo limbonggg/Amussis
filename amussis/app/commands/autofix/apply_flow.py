@@ -87,7 +87,7 @@ def _apply_resolution_to_plan(
     actor: str = "autofix",
     state: dict | None = None,
 ) -> None:
-    """Route autofix resolutions through living-plan authority (Q2).
+    """Route autofix resolutions through living-plan authority.
 
     Autofix already flipped state to ``fixed``; this mirrors the resolve
     living-plan path so queue, clusters, steps, and the commit ledger
@@ -165,7 +165,7 @@ def _apply_and_report(
         )
         return state, prev_snapshot, resolved, unmatched
 
-    # Q2: when a living plan exists, flip state and plan in one
+    # When a living plan exists, flip state and plan in one
     # transaction (state -> plan lock order) so the queue never keeps
     # ids the fixer just resolved. Without a living plan, the plain
     # state-only door keeps working.

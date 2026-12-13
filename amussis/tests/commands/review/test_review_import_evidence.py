@@ -594,7 +594,7 @@ def test_runner_usage_never_enters_scoring_state(set_project_root, tmp_path):
 
 
 def test_validate_import_fails_loud_on_bogus_packet_sha(set_project_root, tmp_path, capsys):
-    """E2E-D2: pre-flight must not bless a SHA naming no retained packet."""
+    """Pre-flight must not bless a SHA naming no retained packet."""
     _write_retained_packet(
         tmp_path,
         [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
@@ -626,7 +626,7 @@ def test_validate_import_without_packet_identity_still_passes(set_project_root, 
 def test_bogus_sha_import_preserves_known_coverage_expectations(
     set_project_root, tmp_path
 ):
-    """E2E-D2 repro: good import, then a stray bogus-SHA import must not
+    """Repro: good import, then a stray bogus-SHA import must not
     clobber the measured expectations to unknown."""
     packet_sha = _write_retained_packet(
         tmp_path,

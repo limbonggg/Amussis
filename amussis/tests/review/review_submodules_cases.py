@@ -150,7 +150,7 @@ class TestBuildInvestigationBatches:
         assert arch_batch["dimensions"] == ["cross_module_architecture"]
 
     def test_batches_assign_personas_round_robin(self, mock_lang):
-        # RV-P2-5: personas are assigned by dimension family, not by
+        # Personas are assigned by dimension family, not by
         # round-robin batch order.
         result = _build_investigation_batches({}, mock_lang)
         assert all(batch["persona"] for batch in result)

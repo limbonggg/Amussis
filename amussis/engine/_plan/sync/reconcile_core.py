@@ -70,7 +70,7 @@ def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
     """Detach completed work without discarding its deliberate disposition.
 
     Every cluster membership stripped here gets a matching system
-    ``cluster_remove`` execution-log entry (Q1): load-time log replay
+    ``cluster_remove`` execution-log entry: load-time log replay
     rebuilds membership from later history, so a strip without a log
     entry is undone by the next ``ensure_plan_defaults``. The durable
     skip entry itself is never touched here — ``_supersede_id`` owns
@@ -109,7 +109,7 @@ def _origin_cluster_of(plan: PlanModel, issue_id: str) -> str | None:
     later reactivation round trip can re-attach the reappeared issue to its
     original cluster. Only manual clusters qualify: auto clusters own their
     membership and execution status through auto-cluster sync. Epic
-    clusters DO qualify for the origin record (Q15): their membership is
+    clusters DO qualify for the origin record: their membership is
     rebuilt by epic reconciliation from alive issues, but the origin
     capture is the audit trail that lets a reappeared member's placement
     be recovered. Restoration still refuses epic targets (see
@@ -143,7 +143,7 @@ def _supersede_id(
 
     A durable skip (permanent / false_positive) is inert: it is a
     deliberate user completion act, and supersession must never pop it
-    or write a superseded record over it (Q5). Callers that already
+    or write a superseded record over it. Callers that already
     detached action references for a durable skip keep the skip entry —
     only the queue/cluster placement is removed, the judgment stays.
     """
@@ -256,7 +256,7 @@ def _prune_existing_superseded_references(
     # owned by any sibling drops its skip bookkeeping with the tombstone
     # (the deliberate disposition has nothing left to protect), while
     # the tombstone record itself is kept as audit. Durable skips for
-    # ids alive or possibly alive elsewhere stay inert (Q5).
+    # ids alive or possibly alive elsewhere stay inert.
     for fid in list(coerce_mapping(plan["superseded"])):
         if not (isinstance(fid, str) and fid and _has_durable_skip(plan, fid)):
             continue
@@ -270,7 +270,7 @@ def _prune_existing_superseded_references(
         ):
             continue
         superseded_ids.add(fid)
-    # Q16 compounding: an id that is actionable again in state will be
+    # Resurface compounding: an id that is actionable again in state will be
     # restored below — its skip bookkeeping must survive this prune so
     # ``resurface`` can own the expiry decision in the same scan. Keep
     # such ids out of the strip set entirely.
@@ -297,7 +297,7 @@ def _prune_existing_superseded_references(
     for fid in list(skipped):
         # Every id in the strip set drops its skip bookkeeping with the
         # record. Durable skips for alive/unknown ids never enter the
-        # set (Q5); dead-everywhere tombstones enter deliberately
+        # set; dead-everywhere tombstones enter deliberately
         # above, so their (now purposeless) durable entry cleans up
         # while the tombstone record survives as audit.
         if fid in superseded_ids:

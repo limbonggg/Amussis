@@ -607,7 +607,7 @@ def cmd_stage_prompt(
         if report:
             prior_reports[prior_stage] = report
 
-    # F4 owned half: `--stage-prompt-output-only` (parser registration is a
+    # `--stage-prompt-output-only` (parser registration is a
     # cross-owner dependency on cli_support/cli.py) switches the printed
     # prompt from self_record to output_only so an orchestrator can hand a
     # subagent an analysis-only prompt and record/confirm itself. Without

@@ -41,8 +41,8 @@ _RUFF_AVAILABLE = (
 )
 needs_ruff = pytest.mark.skipif(not _RUFF_AVAILABLE, reason="ruff not installed")
 
-# Gate on what the adapter can actually resolve outside the scan root
-# (SEC-S3), not on bare PATH presence: an npx shim on PATH wins the old
+# Gate on what the adapter can actually resolve outside the scan root,
+# not on bare PATH presence: an npx shim on PATH wins the old
 # check but refuses to run from this module's import context on Windows,
 # and a repo-root npx is refused by design. Resolution is the contract
 # the real-run tests exercise; when it fails the adapter returns None

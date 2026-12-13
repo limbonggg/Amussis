@@ -45,7 +45,7 @@ from amussis.engine.detectors.jscpd_process import (  # noqa: F401  (patch seam)
     _terminate_process_tree,
 )
 
-# Pinned fallback (SEC-S3): npx names an exact version instead of a
+# Pinned fallback: npx names an exact version instead of a
 # mutable registry latest. Bump deliberately, never to a floating range.
 _JSCPD_NPX_PIN = f"jscpd@{jscpd_version._JSCPD_PINNED_VERSION}"
 
@@ -261,8 +261,8 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
     """Return the best available command prefix for running jscpd.
 
     Prefers a locally/globally installed ``jscpd`` executable over ``npx``.
-    Both are resolved outside *scan_root* (SEC-S3: a repo-shipped
-    ``jscpd``/``npx`` at the scan root must never win on Windows). The
+    Both are resolved outside *scan_root* — a repo-shipped
+    ``jscpd``/``npx`` at the scan root must never win on Windows. The
     npx fallback is pinned to an exact version — never ``--yes jscpd``
     (mutable registry latest). Returns ``None`` when neither resolves.
 

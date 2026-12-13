@@ -1,4 +1,4 @@
-"""Contract for the shared generic-plugin declaration skeleton (L7).
+"""Contract for the shared generic-plugin declaration skeleton.
 
 ``generic_tool_lang`` is the one place the 23 tool-based plugins' wiring lives:
 registration through ``generic_lang`` plus name-keyed tree-sitter spec

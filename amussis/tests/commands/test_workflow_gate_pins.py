@@ -32,7 +32,7 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.intelligence.narrative.core import NarrativeContext
 
 
-# ---------------------------------------------------------------- F2
+# ---------------------------------------------------------------- Focus remedy
 
 def _state_ab() -> dict:
     return {
@@ -70,7 +70,7 @@ def _setup_queue_plan(tmp_path, monkeypatch, queue_order, clusters=None):
 
 
 def test_queue_guard_remedy_names_focus(tmp_path, monkeypatch, capsys):
-    """F2: exit-3 remedy must offer `plan focus <cluster>` (pre-fix: absent)."""
+    """Exit-3 remedy must offer `plan focus <cluster>` (pre-fix: absent)."""
     monkeypatch.setattr(queue_guard_mod, "colorize", lambda t, _s=None: t)
     _setup_queue_plan(tmp_path, monkeypatch, ["a", "b"])
     blocked = queue_guard_mod._check_queue_order_guard(_state_ab(), ["b"], "fixed")
@@ -81,7 +81,7 @@ def test_queue_guard_remedy_names_focus(tmp_path, monkeypatch, capsys):
 
 
 def test_cluster_card_names_focus(monkeypatch, capsys):
-    """F2: cluster cards must offer `plan focus <cluster>` (pre-fix: absent)."""
+    """Cluster cards must offer `plan focus <cluster>` (pre-fix: absent)."""
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s=None: t)
     monkeypatch.setattr(next_render_mod, "colorize", lambda t, _s=None: t)
     item = {
@@ -104,7 +104,7 @@ def test_cluster_action_commands_keyed():
     assert cmds["focus"] == "amussis plan focus auto/dead-code"
 
 
-# ---------------------------------------------------------------- F3
+# ---------------------------------------------------------------- Force-resolve bypass
 
 _BYPASS_NOTE = (
     "Skipping stale triage to unblock objective work; will re-triage "
@@ -113,7 +113,7 @@ _BYPASS_NOTE = (
 
 
 def test_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, capsys):
-    """F3: Gate A must accept --force-resolve --note (50+) --confirm synthesis.
+    """Gate A must accept --force-resolve --note (50+) --confirm synthesis.
 
     Pre-fix Gate A required --attest 30+ and printed an --attest template
     that fails the plan-resolve phrase pre-validator. Post-fix the unified
@@ -148,7 +148,7 @@ def test_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, capsys
 
 
 def test_gate_a_refusal_prints_unified_contract_not_attest_template():
-    """F3: refusal text must print the note contract, never --attest template."""
+    """Refusal text must print the note contract, never --attest template."""
     state = {
         "last_scan": "2026-03-12T10:00:00Z",
         "issues": {
@@ -174,7 +174,7 @@ def test_gate_a_refusal_prints_unified_contract_not_attest_template():
 
 
 def test_gate_a_accepts_handwritten_attestation_with_valid_phrases():
-    """F3: phrase-valid attestation with a different joiner must pass.
+    """Phrase-valid attestation with a different joiner must pass.
 
     The pre-validator predicate is phrases, not byte-equality to the
     --confirm synthesis; a hand-written --attest ("… I am not gaming…"
@@ -209,7 +209,7 @@ def test_gate_a_accepts_handwritten_attestation_with_valid_phrases():
 
 
 def test_gate_a_attest_only_bypass_no_longer_accepted():
-    """F3: the old --attest-only bypass spelling must not pass the gate."""
+    """The old --attest-only bypass spelling must not pass the gate."""
     state = {
         "last_scan": "2026-03-12T10:00:00Z",
         "issues": {
@@ -235,10 +235,10 @@ def test_gate_a_attest_only_bypass_no_longer_accepted():
         )
 
 
-# ---------------------------------------------------------------- F4 (owned half)
+# ---------------------------------------------------------------- CLI reference
 
 def test_cli_reference_is_two_step_not_attestation_on_stage():
-    """F4: printed reference must show --stage then --confirm (two-step)."""
+    """Printed reference must show --stage then --confirm (two-step)."""
     ref = shared_mod.format_cli_reference()
     assert "--stage reflect --report" in ref
     # Confirmation is a separate step carrying the attestation.
@@ -253,7 +253,7 @@ def test_cli_reference_is_two_step_not_attestation_on_stage():
 
 
 def test_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
-    """F4 owned half: cmd_stage_prompt honors stage_prompt_output_only.
+    """``cmd_stage_prompt`` honors stage_prompt_output_only.
 
     Pre-fix the handler ignores the dest entirely (self_record always).
     Post-fix, with output_only set, the prompt must carry the
@@ -293,10 +293,10 @@ def test_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
     assert "mutates plan.json directly" not in out
 
 
-# ---------------------------------------------------------------- F6.3b
+# ---------------------------------------------------------------- Narrative context config
 
-def test_3b_narrative_contexts_carry_config(monkeypatch):
-    """F6.3b: both NarrativeContext sites pass config (85-vs-95 divergence).
+def test_narrative_contexts_carry_config(monkeypatch):
+    """Both NarrativeContext sites pass config (85-vs-95 divergence).
 
     Source-level pin: build_stage_prompt-style runtime construction is
     heavy; assert the module no longer constructs NarrativeContext
@@ -312,7 +312,7 @@ def test_3b_narrative_contexts_carry_config(monkeypatch):
     assert "config" in queue_flow_mod.QueueViewInvocation.__dataclass_fields__
 
 
-# ---------------------------------------------------------------- F7
+# ---------------------------------------------------------------- Agent header
 
 def test_scan_instructions_print_without_any_env_var(monkeypatch, capsys):
     """Default-on: no agent-harness env var set still prints the full
@@ -348,7 +348,7 @@ def test_scan_instructions_suppressed_by_falsey_amussis_agent(monkeypatch, capsy
 
 
 def test_header_matches_skill_name(monkeypatch, capsys):
-    """F7: printed header must be INSTRUCTIONS FOR AGENTS (SKILL.md spelling)."""
+    """Printed header must be INSTRUCTIONS FOR AGENTS (SKILL.md spelling)."""
     monkeypatch.setenv("AMUSSIS_AGENT", "1")
     state = {"dimension_scores": {"naming_quality": {
         "score": 50.0, "strict": 40.0, "checks": 5, "failing": 3,
@@ -359,7 +359,7 @@ def test_header_matches_skill_name(monkeypatch, capsys):
     assert "INSTRUCTIONS FOR AGENTS" in out
 
 
-# ---------------------------------------------------------------- F9
+# ---------------------------------------------------------------- Commit log recording
 
 def _git_ok():
     return SimpleNamespace(available=True, branch="feat/x", head_sha="abc1234", has_uncommitted=False)
@@ -376,7 +376,7 @@ def _record_args(**kw):
 
 
 def test_empty_record_with_open_queue_exits_blocked(monkeypatch, capsys):
-    """F9: nothing to record + open queue -> exit 3 remedy (pre-fix: silent 0)."""
+    """Nothing to record + open queue -> exit 3 remedy (pre-fix: silent 0)."""
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s=None: t)
     monkeypatch.setattr(commit_log_mod, "detect_git_context", _git_ok)
     plan = {
@@ -392,7 +392,7 @@ def test_empty_record_with_open_queue_exits_blocked(monkeypatch, capsys):
 
 
 def test_empty_checked_before_head_detection(monkeypatch, capsys):
-    """F9: empty selection wins over HEAD detection (pre-fix: HEAD error first)."""
+    """Empty selection wins over HEAD detection (pre-fix: HEAD error first)."""
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s=None: t)
     monkeypatch.setattr(commit_log_mod, "detect_git_context", _git_none)
     plan = {
@@ -408,7 +408,7 @@ def test_empty_checked_before_head_detection(monkeypatch, capsys):
     assert exc.value.exit_code == 3
 
 
-# ---------------------------------------------------------------- F10
+# ---------------------------------------------------------------- Focus dimensions
 
 def _briefing(name: str = "nope_not_a_dimension") -> dict:
     return {
@@ -424,7 +424,7 @@ def _briefing(name: str = "nope_not_a_dimension") -> dict:
 
 
 def test_invented_focus_dimension_refused():
-    """F10: unknown focus-dimension name refused, listing valid keys."""
+    """Unknown focus-dimension name refused, listing valid keys."""
     scores = {"naming_quality": {"score": 40.0}, "Code quality": {"score": 80.0}}
     with pytest.raises(CommandError):
         strategize_mod._validate_focus_dimensions(_briefing(), scores)
@@ -441,17 +441,17 @@ def test_known_focus_dimension_accepted():
 
 
 def test_empty_registry_vacuous_accept():
-    """F10 vacuity: no dimension knowledge -> accept (matches observe style)."""
+    """Vacuity: no dimension knowledge -> accept (matches observe style)."""
     assert (
         strategize_mod._validate_focus_dimensions(_briefing("anything"), {})
         is None
     )
 
 
-# ---------------------------------------------------------------- F11 (requirements truth)
+# ---------------------------------------------------------------- Requirements truth
 
 def test_reflect_requirements_do_not_claim_heading_check():
-    """F11: requirements must not claim a heading check the validator lacks."""
+    """Requirements must not claim a heading check the validator lacks."""
     text = validation_mod.format_validation_requirements("reflect")
     assert "## Coverage Ledger" in text  # still taught as format guidance
     assert "advisory" in text.lower()
@@ -464,22 +464,22 @@ def test_observe_requirements_note_zero_issue_vacuity():
 
 
 def test_enrich_detail_wording_matches_and_semantics():
-    """F11/enrich: detail rule is 80+ OR a path (vagueness), paths must exist."""
+    """Enrich detail rule is 80+ OR a path (vagueness), paths must exist."""
     text = validation_mod.format_validation_requirements("enrich")
     assert "80+ chars INCLUDING a file path" not in text
     assert "must exist on disk" in text
 
 
-# ---------------------------------------------------------------- F12
+# ---------------------------------------------------------------- Dev workflow metrics
 
 def test_focus_is_productive_not_bookkeeping():
-    """F12: focus reclassified productive (pre-fix: in BOOKKEEPING_ACTIONS)."""
+    """Focus reclassified productive (pre-fix: in BOOKKEEPING_ACTIONS)."""
     assert "focus" in dev_workflow_mod.PRODUCTIVE_ACTIONS
     assert "focus" not in dev_workflow_mod.BOOKKEEPING_ACTIONS
 
 
 def test_blocker_message_carried_into_metrics():
-    """F12: top blocker message per stage+code surfaces in metrics."""
+    """Top blocker message per stage+code surfaces in metrics."""
     events = [
         {"event_type": "command_attempt", "timestamp": "2026-01-01T00:00:00+00:00",
          "command": "plan", "subcommand": "triage", "outcome": "blocked_gate",

@@ -168,7 +168,7 @@ def _coverage_rows(
         expected = _expected_count(entry)
         imported_at = entry.get("imported_at") if isinstance(entry, dict) else None
         assessed = _assessed(assessments, dimension)
-        # Binding strength recorded at import (SEC-S5): absent means the
+        # Binding strength recorded at import: absent means the
         # historical unbound default; unknown/corrupt values degrade to
         # "none" rather than echoing state verbatim into the document.
         _binding = entry.get("packet_binding") if isinstance(entry, dict) else None

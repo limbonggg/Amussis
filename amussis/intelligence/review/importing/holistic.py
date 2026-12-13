@@ -87,7 +87,7 @@ def import_holistic_issues(
 ) -> ScanDiff:
     """Import holistic (codebase-wide) issues into state.
 
-    ``resolve_missing`` is the RV-P0-3/D-E opt-in: unreported findings in
+    ``resolve_missing`` is the opt-in: unreported findings in
     covered dimensions are stamped fixed instead of quarantined.
     ``expected_evidence`` is the packet-joined expectation the coverage
     gate reads (full-sweep + ratio); the app import door binds it before
@@ -206,7 +206,7 @@ def import_holistic_issues(
     if potentials.get("concerns", 0) > 0:
         merge_potentials_dict["concerns"] = potentials["concerns"]
 
-    # RV-P0-3 lifecycle: a quarantined finding that a later import
+    # Quarantine lifecycle: a quarantined finding that a later import
     # reports again reopens. The merge engine reopens fixed/auto-resolved
     # rows but not quarantined ones (held, never resolved), so flip
     # re-reported quarantined rows to open here — inside import
@@ -255,7 +255,7 @@ def import_holistic_issues(
         expected_evidence=expected_evidence,
     )
 
-    # RV-P2-5 warnings (duplicate identifier across dimensions) never
+    # Warnings (duplicate identifier across dimensions) never
     # count as skipped issues: they warn on stderr and ride in
     # diff["warnings"] for the outcome/query document.
     real_skipped = [e for e in skipped if "missing" in e]

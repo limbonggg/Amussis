@@ -23,7 +23,7 @@ from amussis.engine._scoring.policy.core import (
 
 @pytest.fixture(autouse=True)
 def _registry_restored_on_failure():
-    """C4: reset+load_all in teardown, even when the test body fails.
+    """Reset+load_all in teardown, even when the test body fails.
 
     The reset tests end with a manual ``reset_runtime_state(); load_all()``
     pair; an assertion failure between the two left the process registry

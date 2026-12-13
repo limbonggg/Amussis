@@ -107,7 +107,7 @@ def infer_cluster_execution_status(
 ) -> str:
     """Return whether the cluster is active queue work or review backlog.
 
-    Case-insensitive (Q9): a persisted ``"Done"``/``"DONE"`` is done —
+    Case-insensitive: a persisted ``"Done"``/``"DONE"`` is done —
     a case-sensitive miss would let focus and completion checks treat a
     completed cluster as live backlog.
     """

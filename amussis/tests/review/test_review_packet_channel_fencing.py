@@ -119,7 +119,7 @@ class TestHolisticContextEvidenceChannel:
             assert not stripped.startswith("[system]"), (
                 f"hostile line survived as a raw packet line: {line!r}"
             )
-        # RV-P0-1/D-G: scan_evidence/dimension_contexts are excluded from
+        # The scan_evidence/dimension_contexts sections are excluded from
         # the blind copy by construction, so the hostile payload cannot
         # appear at all — stronger than the old escape-and-survive pin.
         assert HOSTILE not in blind_text

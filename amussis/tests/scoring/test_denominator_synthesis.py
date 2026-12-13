@@ -1,14 +1,14 @@
-"""Denominator-synthesis regressions (M10, M11, M12).
+"""Denominator-synthesis regressions.
 
 Three defects in the step that decides which detectors get a score at all:
 
-* M10 — a scoring-excluded potential (``stale_wontfix``, ``review``,
+* a scoring-excluded potential (``stale_wontfix``, ``review``,
   ``concerns``, ...) gated the whole computation, so the same findings scored
   100 or 25 depending on whether an unscored potential was non-zero.
-* M11 — the synthesis counted only *unresolved* findings, but ``strict`` scores
+* the synthesis counted only *unresolved* findings, but ``strict`` scores
   ``wontfix``/``auto_resolved`` as failures: a wontfix-only detector with no
   scan denominator contributed nothing to strict.
-* M12 — the synthesis ignored the detector's zone policy, so a file-based
+* the synthesis ignored the detector's zone policy, so a file-based
   detector with findings only in test/vendor zones got a denominator with zero
   failures — a 100% pass rate that diluted real failures in sibling detectors.
 """
@@ -173,7 +173,7 @@ def test_partially_assessed_state_still_queues_the_unassessed_dimensions():
 def test_assessed_dimensions_are_the_whole_subjective_pool():
     """An assessed dimension forms the pool; unassessed ones stay out.
 
-    Under D-C the pool's *share* of the headline is scaled by the assessed
+    The pool's *share* of the headline is scaled by the assessed
     weight fraction (naming_quality is 2/123, so ~1.2% of the headline),
     while the pool average itself still renormalizes over assessed
     dimensions only. The headline therefore moves only slightly from the
@@ -191,8 +191,8 @@ def test_assessed_at_zero_still_counts():
     """Explicit zero is evidence; absence is not.
 
     Guards the rule from being implemented as "drop dimensions that score 0",
-    which would silently ignore a review that rated a dimension at 0. Under
-    D-C a single weight-2 zero costs only its coverage-scaled share (~1.2
+    which would silently ignore a review that rated a dimension at 0. A
+    single weight-2 zero costs only its coverage-scaled share (~1.2
     points), but it still counts: the row carries weight and the headline
     moves, where an absent assessment would leave it at 100.
     """
@@ -265,7 +265,7 @@ def test_verified_only_resolutions_synthesize(status):
     ``false_positive`` record until a scan corroborates it, so the synthesis
     (which keys on ``is_failure`` across all three modes) counts it: without
     a denominator the detector is skipped in every channel and verified
-    reads a perfect 100 over unattested debt (S1). A *scan-corroborated*
+    reads a perfect 100 over unattested debt. A *scan-corroborated*
     resolution passes verified and synthesizes nothing — see
     ``test_scan_corroborated_resolution_does_not_synthesize`` in
     ``test_channel_correctness.py``.

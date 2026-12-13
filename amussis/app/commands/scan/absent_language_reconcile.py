@@ -122,7 +122,7 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
     present = frozenset(present_list)
     state_langs = languages_in_state(document)
     # A finder that raised proves nothing: that language is neither
-    # present nor absent, so no sweep runs for it (M2). Absence requires
+    # present nor absent, so no sweep runs for it. Absence requires
     # a finder that ran and found nothing.
     errored_langs = [
         lang_name
@@ -264,7 +264,7 @@ def _resolve_lang_absent_records(state: StateModel, lang_name: str) -> int:
     """Resolve OPEN records of a finder-empty language, per-record proved.
 
     Finder-emptiness at the language level is NOT evidence about any
-    individual record (M2): the finder may have missed the record's file
+    individual record: the finder may have missed the record's file
     because it sits outside the finder's glob, is gitignored or excluded,
     or because the finder could not look at all. A record therefore
     resolves ``lang_absent`` only when its OWN anchored file is

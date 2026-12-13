@@ -34,7 +34,7 @@ def auto_resolve_review_issues(
     stale pass) stamps the issue fixed with an unverified agent-import
     attestation and counts it in ``diff["auto_resolved"]``.
 
-    ``disposition="quarantined"`` (RV-P0-3/D-E) instead moves the issue to
+    ``disposition="quarantined"`` instead moves the issue to
     the ``quarantined`` status: no ``resolved_at``, no resolution
     attestation, no score credit. The issue is held for the operator
     (reopen, or confirm via ``--resolve-missing``) instead of being declared
@@ -52,7 +52,7 @@ def auto_resolve_review_issues(
     for issue_id, issue in work_items.items():
         if issue_id in new_ids:
             continue
-        # RV-P0-3: a quarantined row is still disposable — a later
+        # A quarantined row is still disposable — a later
         # --resolve-missing (or full-sweep+coverage) confirmation pass
         # transitions it quarantined -> fixed. The quarantine pass
         # itself only ever selects open rows (its rows are already held).

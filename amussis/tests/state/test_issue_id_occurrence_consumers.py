@@ -1,4 +1,4 @@
-"""#N-aware consumers (identity contract §7, I3).
+"""#N-aware consumers (identity contract §7).
 
 Covers the matcher name-segment extraction, the recovery positional
 parser, ``_ref_matches_fixed`` short-ref resolution, the display helper,

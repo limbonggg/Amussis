@@ -1,4 +1,4 @@
-"""Reduced detector coverage must not corroborate absence (B2).
+"""Reduced detector coverage must not corroborate absence.
 
 Each guard test names the wrong implementation it rejects so the block cannot
 be re-introduced by a plausible shortcut: putting reduced ids back into the

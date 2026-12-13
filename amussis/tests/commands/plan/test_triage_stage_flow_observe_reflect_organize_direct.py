@@ -353,7 +353,7 @@ def test_reflect_recurring_dimension_refuses_an_unaddressed_pattern() -> None:
 
 
 def test_reflect_rerecord_preserves_first_recorded_at(monkeypatch) -> None:
-    """E2E-D8: the organize ops window starts at the first reflect record of
+    """The organize ops window starts at the first reflect record of
     the cycle; re-recording reflect must carry that origin forward instead
     of resetting the window to the latest attempt."""
     plan = {

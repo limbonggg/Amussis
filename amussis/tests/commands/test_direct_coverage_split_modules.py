@@ -53,7 +53,7 @@ def test_detector_pass_rate_counts_failures_against_potential():
 
 
 def test_compute_score_bundle_reports_perfect_when_nothing_was_assessed():
-    """An empty inventory is the documented empty-pool rule: 100, not 0 (S3).
+    """An empty inventory is the documented empty-pool rule: 100, not 0.
 
     The bundle used to back-fill the subjective pool with twenty 0.0
     placeholders at full weight, capping any unreviewed project at the

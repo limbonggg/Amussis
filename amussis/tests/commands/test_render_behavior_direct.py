@@ -1,8 +1,8 @@
 """Behavioural tests for render helpers that printed nothing to the suite.
 
-Batch F (test integrity), finding F1/M1: ``write_status_query``,
-``_render_subjective_views_guide`` and ``render_area_workflow`` could each be
-replaced with ``return None`` and the whole suite stayed green, because the
+Previously, ``write_status_query``, ``_render_subjective_views_guide``
+and ``render_area_workflow`` could each be replaced with ``return None``
+and the whole suite stayed green, because the
 only references to them were ``assert callable(...)`` sanity checks.
 
 Every test here asserts on *content* — the payload a caller receives, or the

@@ -1,4 +1,4 @@
-"""Wiring reduced detector coverage into the scan merge guard (B2).
+"""Wiring reduced detector coverage into the scan merge guard.
 
 The helper and ``merge_scan_results`` are exercised with a fake language run so
 the test pins the value the scan passes to ``MergeScanOptions`` without a real

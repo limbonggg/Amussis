@@ -52,7 +52,7 @@ def plan_state_transaction(
         )
     except LockTimeoutError:
         # Exit 3 (blocked), not this wrapper's generic failure: the lock
-        # error is an ``OSError`` subclass, so name it first (C2).
+        # error is an ``OSError`` subclass, so name it first.
         raise
     except OSError as exc:
         raise CommandError(f"could not save plan/state transaction: {exc}") from exc

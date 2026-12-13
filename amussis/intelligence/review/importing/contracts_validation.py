@@ -27,7 +27,7 @@ def _normalized_non_empty_text(value: object) -> str | None:
 
 
 def _normalized_non_empty_text_list(value: object) -> list[str] | None:
-    # RV-P1-1: a bare string is a common single-entry shape (mirrors the
+    # A bare string is a common single-entry shape (mirrors the
     # judgment strengths leniency in assessments._clean_judgment). It is
     # normalized to a one-element list at this parse boundary instead of
     # refusing the whole payload; the sanitize step records the warning
@@ -406,7 +406,7 @@ def sanitize_review_issue_payloads(
             if field in item and not isinstance(item[field], str):
                 problems.append(f"{label}.{field} must be a string; dropped")
                 del item[field]
-        # RV-P1-1: normalize a bare-string evidence/related_files to a
+        # Normalize a bare-string evidence/related_files to a
         # one-element list. The parse boundary records the normalization
         # in _coverage_warnings (see parse.py) so it warns without
         # refusing the import; the validator normalizes identically.

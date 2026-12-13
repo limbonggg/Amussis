@@ -197,7 +197,7 @@ def _assessed_dimension_keys(state: StateModel) -> set[str]:
             continue
         if payload.get("reset_by") == "scan_reset_subjective":
             continue
-        # RV-P0-4: a provisional manual-override score expires at the
+        # A provisional manual-override score expires at the
         # next-but-one scan; resolving its coverage issue now would leave
         # the issue permanently "fixed" after the assessment evaporates
         # to placeholder. Provisional verdicts do not cover dimensions.

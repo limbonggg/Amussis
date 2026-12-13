@@ -1,6 +1,6 @@
 """Shared language-plugin registry accessor for cross-language contract tests.
 
-Batch F, finding F3/F-D: ``_full_langs()`` was defined twice — byte-identical
+``_full_langs()`` was defined twice — byte-identical
 bodies in ``test_lang_standardization.py`` and ``test_lang_test_layout.py`` —
 and iterated by eleven tests, none of which guarded against an empty result.
 Forcing the helper to ``[]`` produced ``14 passed, 1 skipped, 0 failed``: every

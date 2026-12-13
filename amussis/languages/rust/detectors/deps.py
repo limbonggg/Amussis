@@ -31,7 +31,7 @@ def build_dep_graph(
 
     Per file: one cached read, one strip + one mask shared by all three
     iterators, one ``describe_rust_file`` context and one dependency-alias
-    index reused for every `use` spec (PERF-P0-1/P0-2). Previously each
+    index reused for every `use` spec. Previously each
     iterator re-stripped the file and each spec rebuilt the alias-key tuple
     with a ``Path.resolve()`` per package.
     """

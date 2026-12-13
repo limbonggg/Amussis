@@ -264,7 +264,7 @@ def _zero_subjective_state() -> dict:
 
 
 def test_score_split_zero_subjective_is_blended_not_objective_only():
-    """An assessed-zero dimension is blended, at its D-C coverage share.
+    """An assessed-zero dimension is blended, at its coverage-scaled share.
 
     The fixture's naming row carries configured_weight 1.0 of the 123 total,
     so the measured split is 99% mechanical + 1% subjective — not the old

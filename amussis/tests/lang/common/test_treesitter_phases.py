@@ -124,7 +124,7 @@ def test_population_comes_from_the_analyzer_not_the_file_list(
 
 
 def test_dart_decline_publishes_no_unused_denominator(tmp_path):
-    """Dart is the live case: the analyzer declines, so the population is zero (S-F1).
+    """Dart is the live case: the analyzer declines, so the population is zero.
 
     ``DART_SPEC.import_query`` is non-empty, which is why ``all_treesitter_phases``
     registers the Unused imports phase for every Dart project; the analyzer then
@@ -173,7 +173,7 @@ class _EmptyTreeRoot:
 
 
 def test_unreadable_file_charges_no_smells_check(tmp_path, monkeypatch):
-    """A file the parse cache cannot read shrinks the denominator (S-F2).
+    """A file the parse cache cannot read shrinks the denominator.
 
     ``get_or_parse_tree`` returns ``None`` for an unreadable path, so both smell
     rules are silent for it. Silence was already reported as a coverage gap;

@@ -49,13 +49,13 @@ def _known_dimension_names(dimension_scores: dict) -> set[str]:
     dimensions. The mechanical ``DIMENSIONS`` registry is NOT unioned
     in: pre-assessment, ``dimension_scores`` is empty and every
     subjective focus name (the common case) would be refused against a
-    5-name mechanical list — exactly the false refusal F10 must avoid.
+    5-name mechanical list — exactly the false refusal this guard must avoid.
     """
     return {str(key).strip() for key in (dimension_scores or {}) if str(key).strip()}
 
 
 def _validate_focus_dimensions(briefing: dict, dimension_scores: dict) -> None:
-    """Refuse invented focus-dimension names (F10), listing valid keys.
+    """Refuse invented focus-dimension names, listing valid keys.
 
     Vacuous-accept when no dimensions are scored yet (empty registry)
     — mirrors the observe/confirm vacuity the lens verified as
@@ -401,7 +401,7 @@ def cmd_stage_strategize(
     progression_events = load_progression()
     strategist_input = collect_strategist_input(state, plan, progression_events=progression_events)
     briefing = _parse_briefing(report)
-    # F10: refuse invented focus-dimension names before they propagate
+    # Refuse invented focus-dimension names before they propagate
     # into every downstream prompt; valid keys are listed in the refusal.
     _validate_focus_dimensions(
         briefing,
@@ -409,7 +409,7 @@ def cmd_stage_strategize(
         or coerce_mapping(state.get("dimension_scores")),
     )
 
-    # F10: a replaced trend must be visible in the permanent summary, not
+    # A replaced trend must be visible in the permanent summary, not
     # only a yellow warning line an agent parser skips.
     replaced_trends: list[str] = []
     computed_score_trend = strategist_input.score_trajectory.trend

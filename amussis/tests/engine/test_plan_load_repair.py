@@ -502,7 +502,7 @@ def test_a_failing_salvage_still_yields_a_usable_plan(
 def test_non_string_id_entries_are_dropped_instead_of_crashing_the_load(
     tmp_path, capsys
 ) -> None:
-    """F1: one object in an id list used to kill every state command.
+    """One object in an id list used to kill every state command.
 
     Two readers hash these lists and both run outside the exception tuple:
     ``migrate_deferred_to_skipped`` does ``if issue_id in skipped`` on
@@ -581,7 +581,7 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
     plan = load_plan(path)
 
     assert plan["epic_triage_meta"]["triaged_ids"] == ["review::a.py::1"]
-    # Q7: the frozen scope is NOT repaired at load — corruption survives
+    # The frozen scope is NOT repaired at load — corruption survives
     # so the validated readers fail closed (TriageScopeCorrupt) instead
     # of silently widening triage over the whole live set.
     assert plan["epic_triage_meta"]["active_triage_issue_ids"] == [5]
@@ -613,7 +613,7 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
 def test_one_junk_skip_value_costs_one_entry_not_the_whole_plan(
     tmp_path, capsys
 ) -> None:
-    """F2: ``skipped`` was the only value map with no entry repair.
+    """``skipped`` was the only value map with no entry repair.
 
     ``validate_plan`` rejects a non-object skip value, and a rejected plan is
     discarded wholesale, so ``skipped: {"b": "junk"}`` used to cost the queue
@@ -645,7 +645,7 @@ def test_one_junk_skip_value_costs_one_entry_not_the_whole_plan(
     assert "skipped" not in _repair_notice_lines(err, tmp_path)
 
 def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> None:
-    """F7: a number in ``action_steps`` crashed every step renderer.
+    """A number in ``action_steps`` crashed every step renderer.
 
     ``print_step`` (``plan cluster show``) and the next/dashboard views call
     ``step.get(...)`` on each entry, so the entry is dropped at the load choke
@@ -680,7 +680,7 @@ def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> N
     assert "action_steps" not in _repair_notice_lines(err, tmp_path)
 
 def test_unreadable_version_field_does_not_kill_the_load(tmp_path, capsys) -> None:
-    """F8: the version is compared *before* normalisation.
+    """The version is compared *before* normalisation.
 
     ``version = data.get("version", 1)`` then ``version > PLAN_VERSION`` raised
     ``TypeError`` for a numeric string or ``null``, and ``TypeError`` is not in

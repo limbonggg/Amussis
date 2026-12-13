@@ -1,15 +1,15 @@
 """Score denominators must mean what the score and its docs say they mean.
 
-C3 — ``HOLISTIC_MULTIPLIER`` is a display/priority weight, never a score
+``HOLISTIC_MULTIPLIER`` is a display/priority weight, never a score
      weight. A detector's numerator is measured in that detector's denominator
      unit (one check, i.e. one file for the file-based detectors), and a
      holistic finding names no file, so no multiple of it can be divided by a
      pool sized in files.
-C5 — a subjective dimension's score is the imported assessment. Open review
+A subjective dimension's score is the imported assessment. Open review
      issues are disclosed as ``failing`` and never scored: the findings and the
      assessment come from the same review.
 
-(C4, the zone-adjusted ``layer_violation`` denominator, is a Python phase
+(The zone-adjusted ``layer_violation`` denominator is a Python phase
 behaviour and is tested beside the phase in
 ``amussis/tests/detectors/test_layer_violation_denominator.py``.)
 """
@@ -48,7 +48,7 @@ def _issues_dict(*issues: dict) -> dict:
     return {str(index): issue for index, issue in enumerate(issues)}
 
 class TestHolisticIsNotAScoreWeight:
-    """C3: the 10x weight ranks work; it is not a check in any pool."""
+    """The 10x weight ranks work; it is not a check in any pool."""
 
     def test_holistic_finding_scores_like_a_file_finding(self):
         """One holistic finding costs one capped file check, not ten.
@@ -112,7 +112,7 @@ def _subjective_entry(
     return results["Naming quality"]
 
 class TestSubjectiveScoreIsTheAssessment:
-    """C5: findings are the evidence behind the verdict, not a second score."""
+    """Findings are the evidence behind the verdict, not a second score."""
 
     def test_open_review_findings_are_disclosed_but_not_scored(self):
         """Five open findings do not move an 80/100 assessment."""

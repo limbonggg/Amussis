@@ -68,7 +68,7 @@ def _plan_with_cluster(members: list[str], name: str = "c") -> dict:
     return plan
 
 
-# --- Q18: backlog respawn loop (D-loop) -------------------------------------
+# --- Backlog respawn loop -------------------------------------
 
 
 def test_small_new_batch_after_completed_triage_defers_not_injects() -> None:
@@ -212,7 +212,7 @@ def test_backlog_never_reopens_already_resolved_ids(monkeypatch) -> None:
     assert captured["ids"] == ["i1"]
 
 
-# --- Q1: log-replay resurrection -------------------------------------------
+# --- Log-replay resurrection -------------------------------------------
 
 
 def test_superseded_member_not_resurrected_by_normalization() -> None:
@@ -260,7 +260,7 @@ def test_scan_supersede_writes_cluster_remove_and_reconcile_idempotent() -> None
     assert plan["superseded"] == snapshot["superseded"]
 
 
-# --- Q2: autofix routes through living-plan resolve ------------------------
+# --- Autofix routes through living-plan resolve ------------------------
 
 
 def test_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None:
@@ -303,7 +303,7 @@ def test_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None:
     assert resolve_entries
 
 
-# --- Q3: add_to_cluster guards skipped -------------------------------------
+# --- add_to_cluster guards skipped -------------------------------------
 
 
 def test_add_to_cluster_never_queues_skipped_issue() -> None:
@@ -317,7 +317,7 @@ def test_add_to_cluster_never_queues_skipped_issue() -> None:
     validate_plan(plan)  # must not raise
 
 
-# --- Q4: move_items skip semantics + promoted demotion ---------------------
+# --- move_items skip semantics + promoted demotion ---------------------
 
 
 def test_reorder_refuses_protected_skip_and_never_pops_it() -> None:
@@ -358,7 +358,7 @@ def test_move_cluster_skips_durable_members() -> None:
     assert plan["skipped"]["b"]["kind"] == "false_positive"
 
 
-# --- Q5: durable downgrade refusal + _supersede_id honors durable ----------
+# --- Durable downgrade refusal + _supersede_id honors durable ----------
 
 
 def test_reskip_refuses_durable_downgrade_without_force() -> None:
@@ -394,7 +394,7 @@ def test_scan_never_supersedes_durable_skip() -> None:
     assert plan["clusters"]["c"].get("execution_status") == "done"
 
 
-# --- Q6: unified resolved set + absent member -------------------------------
+# --- Unified resolved set + absent member -------------------------------
 
 
 def test_false_positive_completes_at_scan_boundary() -> None:
@@ -452,7 +452,7 @@ def test_zone_policy_member_completes_cluster() -> None:
     assert plan["clusters"]["c"]["execution_status"] == "done"
 
 
-# --- Q7: frozen scope corrupt / empty / overwrite ---------------------------
+# --- Frozen scope corrupt / empty / overwrite ---------------------------
 
 
 def test_corrupt_frozen_scope_fails_closed() -> None:
@@ -516,7 +516,7 @@ def test_empty_freeze_written_on_clean_tree_unifies_to_no_freeze() -> None:
     assert live_active_triage_issue_ids(plan, empty_state_doc) == set()
 
 
-# --- Q8: step completion ----------------------------------------------------
+# --- Step completion ----------------------------------------------------
 
 
 def _plan_with_step(refs: list[str]) -> dict:
@@ -538,7 +538,7 @@ def test_deferred_member_blocks_step_completion() -> None:
 
 
 def test_suffix_match_must_land_on_segment_boundary() -> None:
-    # Q8 tightening: suffix matching survives only at a ``::`` boundary.
+    # Tightening: suffix matching survives only at a ``::`` boundary.
     # ``c/a.py::x`` is a mid-segment substring of the fixed id — no match.
     plan = _plan_with_step(["c/a.py::x"])
     plan["execution_log"].append(
@@ -590,7 +590,7 @@ def test_wontfixed_resolve_does_not_complete_step() -> None:
     assert not plan["clusters"]["c"]["action_steps"][0].get("done")
 
 
-# --- Q9: cluster ops guard done; focus normalization; no hijack ------------
+# --- Cluster ops guard done; focus normalization; no hijack ------------
 
 
 def test_add_to_done_cluster_reactivates() -> None:
@@ -643,7 +643,7 @@ def test_clear_focus_when_all_members_skipped() -> None:
     assert plan["active_cluster"] is None
 
 
-# --- Q10: review-import prune authority ------------------------------------
+# --- Review-import prune authority ------------------------------------
 
 
 def test_import_prune_writes_superseded_and_respects_durable() -> None:
@@ -670,7 +670,7 @@ def test_import_prune_writes_superseded_and_respects_durable() -> None:
     validate_plan(plan)
 
 
-# --- Q11: user_modified propagation + membership sync ----------------------
+# --- user_modified propagation + membership sync ----------------------
 
 
 def test_add_merge_promote_user_modified() -> None:
@@ -728,7 +728,7 @@ def test_promoted_before_detector_loss_not_evicted() -> None:
     assert "m1" not in _evictable_auto_cluster_issue_ids(plan)
 
 
-# --- Q12: phase cleanup prunes promoted + focus ----------------------------
+# --- Phase cleanup prunes promoted + focus ----------------------------
 
 
 def test_phase_cleanup_prunes_promoted_and_focus() -> None:
@@ -747,7 +747,7 @@ def test_phase_cleanup_prunes_promoted_and_focus() -> None:
     assert plan["active_cluster"] is None
 
 
-# --- Q13: protection sanitation scope --------------------------------------
+# --- Protection sanitation scope --------------------------------------
 
 
 def test_protection_keeps_manual_membership_and_override_prose() -> None:
@@ -769,7 +769,7 @@ def test_protection_keeps_manual_membership_and_override_prose() -> None:
     }
     state = _state_with({"review::p": "triaged_out"})
     clear_protected_triage_artifacts(plan, state)
-    # Q13 contract: manual membership and user override prose survive;
+    # Manual membership and user override prose survive;
     # queue/promoted placement is stripped for every protected id (no
     # provenance is recorded for hand placement); auto membership strips.
     assert "review::p" in plan["clusters"]["manual"]["issue_ids"]
@@ -808,7 +808,7 @@ def test_protection_strips_automation_owned_placement() -> None:
     assert state["work_items"]["review::p"]["status"] == "open"
 
 
-# --- Q14: move_items duplicates + non-contiguous up/down -------------------
+# --- move_items duplicates + non-contiguous up/down -------------------
 
 
 def test_noncontiguous_up_shifts_one_slot_only() -> None:
@@ -836,7 +836,7 @@ def test_duplicate_queue_entry_collapsed_on_offset_move() -> None:
 
 
 def test_corrupt_freeze_survives_load_and_snapshot_degrades() -> None:
-    # Q7 load path: disk corruption must reach the validated readers
+    # Load path: disk corruption must reach the validated readers
     # (no silent repair to []), while display snapshots degrade.
     import json
 
@@ -930,7 +930,7 @@ def test_down_one_shifts_one_slot() -> None:
     assert plan["queue_order"] == ["a", "c", "b", "e", "d"]
 
 
-# --- Q15: epic audit record -------------------------------------------------
+# --- Epic audit record -------------------------------------------------
 
 
 def test_epic_wontfix_member_superseded_with_origin() -> None:
@@ -947,7 +947,7 @@ def test_epic_wontfix_member_superseded_with_origin() -> None:
     assert plan["superseded"]["epic-member"].get("origin_cluster") == "epic/one"
 
 
-# --- Q16: reactivation same scan as resurface -------------------------------
+# --- Reactivation same scan as resurface -------------------------------
 
 
 def test_resurfaced_member_reactivates_done_cluster_same_scan() -> None:
@@ -974,7 +974,7 @@ def test_supersede_skips_durable_skip_records_unchanged() -> None:
     assert "a" not in plan["skipped"]
 
 
-# --- Q17: frozen-scope protected divergence ---------------------------------
+# --- Frozen-scope protected divergence ---------------------------------
 
 
 def test_coverage_open_ids_excludes_protected() -> None:

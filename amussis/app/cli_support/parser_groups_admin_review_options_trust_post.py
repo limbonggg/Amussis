@@ -38,10 +38,10 @@ def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
         "--resolve-missing",
         action="store_true",
         help=(
-            "Opt in to the RV-P0-3 disposition: findings a covered "
-            "dimension's re-import no longer reports are stamped fixed "
-            "instead of quarantined. Without this flag they are held as "
-            "'quarantined' until reopened or confirmed."
+            "Stamp findings fixed when a covered dimension's re-import no "
+            "longer reports them, instead of quarantining them. Without "
+            "this flag they are held as 'quarantined' until reopened or "
+            "confirmed."
         ),
     )
     g_trust.add_argument(

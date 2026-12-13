@@ -100,7 +100,7 @@ class TestSubjectiveScoring:
         of the curated per-language review subset
         (``HOLISTIC_DIMENSIONS_BY_LANG``), and scoring must not filter an
         imported assessment against either list: the subjective pool is
-        exactly the assessed dimensions (M10).
+        exactly the assessed dimensions.
         """
         from amussis.engine._scoring.state_integration import recompute_stats
         from amussis.engine._state.schema import empty_state
@@ -233,7 +233,7 @@ class TestSubjectiveScoring:
         """One corrupt file must not cost the subjective share.
 
         With perfect mechanical coverage, a measured-zero verdict on the
-        weight-2 naming dimension costs only its D-C coverage-scaled share
+        weight-2 naming dimension costs only its coverage-scaled share
         (2/123 of the 75% budget, 100 -> 98.8), while a corrupt assessment —
         unmeasured — leaves the headline at the mechanical score, exactly
         as having no assessment does.

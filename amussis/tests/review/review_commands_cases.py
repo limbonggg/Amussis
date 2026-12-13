@@ -251,7 +251,7 @@ class TestCmdReviewPrepare:
             empty_state["subjective_assessments"]["naming_quality"]["provisional_override"]
             is True
         )
-        # RV-P0-4: provisional scores survive the follow-up scan and
+        # Provisional scores survive the follow-up scan and
         # expire at the second scan after import (scan_count + 2).
         assert (
             int(empty_state["subjective_assessments"]["naming_quality"]["provisional_until_scan"])
@@ -950,7 +950,7 @@ class TestAutoResolveOnReImport:
         }
         diff2 = import_holistic_issues(_as_review_payload(data2), state, "typescript")
         assert diff2["new"] == 1
-        # RV-P0-3: full sweep without joined coverage (or --resolve-missing)
+        # Full sweep without joined coverage (or --resolve-missing)
         # quarantines unreported covered findings instead of fixing them.
         assert diff2.get("quarantined") == 2
         assert diff2["auto_resolved"] == 0
@@ -1010,7 +1010,7 @@ class TestAutoResolveOnReImport:
         }
         diff2 = import_holistic_issues(_as_review_payload(data2), state, "typescript")
         assert diff2["new"] == 1
-        # RV-P0-3: the covered dimension's unreported finding quarantines;
+        # The covered dimension's unreported finding quarantines;
         # the uncovered dimension stays open (scope protection intact).
         assert diff2.get("quarantined") == 1
         assert diff2["auto_resolved"] == 0

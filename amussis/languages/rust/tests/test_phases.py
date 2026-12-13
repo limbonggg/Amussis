@@ -188,7 +188,7 @@ def test_feature_union_only_entries_file_at_lower_tier(tmp_path, monkeypatch):
 
 
 def test_pedantic_backlog_phase_publishes_no_potential(tmp_path, monkeypatch):
-    """D-B: backlog detector is zero-weight (no potential, tier 4)."""
+    """Backlog detector is zero-weight (no potential, tier 4)."""
     from amussis.base.registry import DETECTORS
     from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
     from amussis.languages.rust import phases as rust_phases

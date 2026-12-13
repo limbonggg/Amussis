@@ -887,7 +887,7 @@ class TestScoringIntegrity:
         assert loaded["scoring_integrity"]["unscored_detectors"] == {}
 
     def test_resolved_findings_do_not_count_as_unscored(self, tmp_path):
-        """A scan-corroborated ``fixed`` synthesizes nothing (S1 boundary).
+        """A scan-corroborated ``fixed`` synthesizes nothing.
 
         An *unverified* fixed is verified-channel debt and does synthesize
         (see ``test_verified_only_resolutions_synthesize``); a corroborated

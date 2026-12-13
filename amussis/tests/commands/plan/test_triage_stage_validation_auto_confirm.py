@@ -186,7 +186,7 @@ _ATTESTATION = (
 
 
 def test_auto_confirm_reflect_for_organize_treats_observe_auto_as_accounted() -> None:
-    """E2E-D1: reflect ledgers the genuine issue only; the observe-auto
+    """Reflect ledgers the genuine issue only; the observe-auto
     disposition in the unified map accounts for the exaggerated one, so the
     organize gate must not refuse correct reflect work (exit 3)."""
     plan = _observe_auto_plan()

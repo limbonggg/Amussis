@@ -85,7 +85,7 @@ class TestObjectiveOnlyTruthfulness:
 
         The fixture's subjective row carries no persisted configured weight,
         so it resolves to the 1.0 default: 1/123 of the 75% budget, i.e.
-        99% mechanical + 1% subjective under D-C — blended, not 25/75 and
+        99% mechanical + 1% subjective under coverage scaling — blended, not 25/75 and
         not objective-only.
         """
         state = _blended_state()

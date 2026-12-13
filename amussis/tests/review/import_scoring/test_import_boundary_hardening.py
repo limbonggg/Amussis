@@ -1,7 +1,7 @@
 """Import-boundary hardening pins from the adversarial import audit.
 
-Probes P3a/P3b/P10 (outside-project paths accepted and hashed), P4/Q4
-(unbounded text fields), and the ``/dev/zero`` FIFO/oversized hashing vector.
+Outside-project paths (accepted and hashed), unbounded text fields,
+and the ``/dev/zero`` FIFO/oversized hashing vector.
 Strict mode refuses the whole payload; ``--allow-partial`` drops
 non-contained path entries and truncates overlong text, each with a warning
 in ``_coverage_warnings`` -- the same contract ``dimension_coverage``

@@ -1,4 +1,4 @@
-"""SEC-S2/S3/S4 pins: cargo build warning, tool resolution, progression door现在的."""
+"""Scan-trust pins: cargo build warning, tool resolution, progression door."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _executable(path: Path, body: str = "exit 0\n") -> Path:
     return path
 
 
-# ---------------------------------------------------------------- S2
+# ---------------------------------------------------------------- Cargo build execution warning
 
 
 def test_preflight_warns_on_build_rs_and_proc_macro_and_cargo_config(
@@ -80,7 +80,7 @@ def test_trust_and_readme_document_cargo_build_execution() -> None:
         assert "cargo check" in lowered
 
 
-# ---------------------------------------------------------------- S3
+# ---------------------------------------------------------------- Tool resolution outside the scan root
 
 
 def test_resolve_command_argv_never_resolves_inside_scan_root(tmp_path: Path) -> None:
@@ -337,7 +337,7 @@ def test_source_gitignore_resolution_rejects_repo_binary(tmp_path: Path, monkeyp
     )
 
 
-# ---------------------------------------------------------------- S4
+# ---------------------------------------------------------------- Symlinked progression paths
 
 
 def test_append_refuses_symlinked_target(tmp_path: Path) -> None:

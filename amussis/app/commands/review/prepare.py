@@ -142,7 +142,7 @@ def do_prepare(
         safe_write_text(blind_path.with_suffix(".hmac"), digest + "\n")
         data["blind_packet_hmac"] = digest
     data["blind_packet_path"] = str(blind_path)
-    # RV-P2-2: session_baseline was stamped onto the packet by
+    # The session_baseline was stamped onto the packet by
     # packet/build.py during build_review_packet_payload; the printed
     # provenance template below exposes it for the import drift guard.
     write_query(data)

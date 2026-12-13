@@ -57,7 +57,7 @@ def resolve_command_argv(
 ) -> list[str]:
     """Return argv for subprocess.run without relying on shell=True.
 
-    SEC-S3: a bare ``argv[0]`` is resolved through
+    A bare ``argv[0]`` is resolved through
     :func:`amussis.base.exec_resolution.resolve_tool_path` against
     *scan_root* on every platform — never ``shutil.which``, which on
     Windows prepends the cwd (the scanned root) and lets a repo-shipped

@@ -102,7 +102,7 @@ def _aggregate(
             # the plain breakdown collapses every gate into one bucket; the
             # stage-qualified key keeps per-stage refusals distinguishable.
             blocked_by_stage_error_code[f"{stage}|{code}"] += 1
-            # F12: carry the gate's short message (first line) so the
+            # Carry the gate's short message (first line) so the
             # table can name the blocker without re-running the command.
             block = blocked_by_stage.setdefault(
                 stage, {"count": 0, "code": code, "message": ""}

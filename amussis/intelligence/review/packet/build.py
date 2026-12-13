@@ -191,7 +191,7 @@ def attach_session_baseline(
     state: StateModel,
     project_root: Any,
 ) -> None:
-    """Stamp ``session_baseline`` onto *packet* in place (RV-P2-2).
+    """Stamp ``session_baseline`` onto *packet* in place.
 
     Best-effort: baseline failure sets ``None`` and never raises —
     prepare must not fail because drift fingerprints could not be

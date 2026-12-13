@@ -296,7 +296,7 @@ def test_every_empty_potential_spelling_reaches_the_carry_path(potentials):
 def test_pool_fractions_signature_has_no_dead_weight_parameter():
     """No subjective average means no subjective pool; full coverage is 25/75.
 
-    D-C replaced the fixed split with coverage scaling: the subjective
+    Coverage scaling replaced the fixed split: the subjective
     share is ``0.75 * assessed_weight / 123``. With the default assessed
     weight of 0 there is no subjective pool (the historical empty-pool
     rule), with no mechanical weight the score is 100% subjective, and

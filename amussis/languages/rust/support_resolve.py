@@ -92,7 +92,7 @@ def resolve_use_spec(
     ``context``/``dependency_aliases`` let dep-graph building compute each
     file's context + alias index once and pass it in, instead of rebuilding
     the sorted alias-key tuple (with a `Path.resolve()` per package) on
-    every spec (PERF-P0-1).
+    every spec.
     """
     cleaned = _normalize_use_spec(spec)
     if not cleaned:

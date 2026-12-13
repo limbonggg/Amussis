@@ -885,7 +885,7 @@ def _capturing_update_services(plan: dict, logs: list) -> cluster_update_flow_mo
 
 
 def test_cluster_update_log_records_ops_for_add_step_and_step_done(capsys) -> None:
-    """Forensics-F2: the log detail must name the actual mutations, not just
+    """The log detail must name the actual mutations, not just
     the (usually null) description."""
     plan = {"clusters": {"alpha": {"issue_ids": [], "action_steps": [{"title": "one"}]}}}
     logs: list = []
@@ -918,7 +918,7 @@ def test_cluster_update_log_records_ops_for_add_step_and_step_done(capsys) -> No
 
 def test_cluster_update_log_marks_identical_update_unchanged(capsys) -> None:
     """Re-setting the same detail is logged as unchanged churn, and repeats
-    produce identical content hashes (Forensics-F2 anti-shallow evidence)."""
+    produce identical content hashes (anti-shallow evidence)."""
     plan = {
         "clusters": {
             "alpha": {

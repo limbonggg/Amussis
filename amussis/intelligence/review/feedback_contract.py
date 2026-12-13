@@ -25,7 +25,7 @@ def score_requires_dimension_issue(score: float) -> bool:
 def score_requires_explicit_feedback(score: float) -> bool:
     """Return True when score requires a issue or dimension-note evidence.
 
-    Threshold inclusivity is deliberate (RV-P2-1): ``100.0`` exactly is a
+    Threshold inclusivity is deliberate: ``100.0`` exactly is a
     perfect score and needs no feedback; anything below ``100`` does.
     """
     return float(score) < ASSESSMENT_FEEDBACK_THRESHOLD

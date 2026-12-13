@@ -155,7 +155,7 @@ class TestOtherOperatorScopedKeys:
     def test_repo_threshold_overrides_are_ignored_and_operator_wins(
         self, operator_file, tmp_path
     ):
-        """F5: a repo cannot set the thresholds that decide its own findings.
+        """A repo cannot set the thresholds that decide its own findings.
 
         Own project config, not the shared ``repo`` fixture: that fixture's
         exact refused set is pinned by

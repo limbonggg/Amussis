@@ -280,8 +280,8 @@ def _subjective_dimension_entry(
                 # every consumer of this row (the bundle aggregates, the
                 # materialized state) agrees it contributes nothing. Zeroing
                 # only in materialization left the bundle's headline capped
-                # at the mechanical fraction and mutated the bundle in place
-                # (S3). The configured weight still governs D-C coverage:
+                # at the mechanical fraction and mutated the bundle in place.
+                # The configured weight still governs coverage:
                 # ``subjective.pool_fraction`` reads the *assessed* rows'
                 # weights against the configured total, never placeholders.
                 "configured_weight": (

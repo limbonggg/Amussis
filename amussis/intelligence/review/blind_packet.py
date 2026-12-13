@@ -1,6 +1,6 @@
 """Blind-review packet construction shared by app runners and intelligence.
 
-Pure transform only. RV-P0-1/D-G: the blind packet is an **allowlist**
+Pure transform only. The blind packet is an **allowlist**
 transform — constructed from explicit safe sections — not a denylist.
 The old denylist dropped score keys at every depth but passed nested
 anchors verbatim: prior-reviewer ``dimension_contexts`` rationale text,
@@ -65,7 +65,7 @@ _BLIND_CONFIG_SCORE_HINT_KEYS = {
 
 _BLIND_PACKET_REFERENCE = "this blind packet"
 
-# RV-P0-1/D-G allowlist: the only top-level sections a blind packet may
+# Allowlist: the only top-level sections a blind packet may
 # carry. Anything else — narrative, score_snapshot, dimension_contexts,
 # historical_review_issues, prepared_packet_contract, next_command,
 # blind_packet_* provenance, or any future section — is excluded by
@@ -159,7 +159,7 @@ def split_retrospective_payload(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split *packet* into (blind-safe, retrospective-only) payloads.
 
-    RV-P0-1/D-G: retrospective history never enters a blind packet. Returns
+    Retrospective history never enters a blind packet. Returns
     the packet minus ``historical_review_issues`` and per-batch
     ``historical_issue_focus`` (the blind-safe half), and the extracted
     retrospective payload under ``"retrospective"``. The second half stays
@@ -235,7 +235,7 @@ def _strip_score_anchors(node: Any) -> Any:
 
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
-    """Return a blind-review packet built from the allowlist (RV-P0-1/D-G).
+    """Return a blind-review packet built from the allowlist.
 
     Construction is allowlist-first: only ``_BLIND_ALLOWED_ROOT_KEYS``
     sections ship, prior-verdict subsections are dropped
@@ -244,7 +244,7 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     runs defence-in-depth inside what remains. A future score-bearing
     section fails closed — unlisted means unshipped.
     """
-    # Retrospective history never enters a blind packet (D-G); the
+    # Retrospective history never enters a blind packet; the
     # separate-artifact split is exposed for callers that persist it.
     blind_safe, _retrospective = split_retrospective_payload(packet)
     blind = _strip_score_anchors(deepcopy(blind_safe))

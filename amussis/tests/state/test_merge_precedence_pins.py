@@ -26,7 +26,7 @@ def _add(state, issue_id, detector, *, file="src/a.py", lang="python", status="o
     return issue
 
 
-# --- M2: attested FIXED must not downgrade a verified auto_resolved record ---
+# --- Attested FIXED must not downgrade a verified auto_resolved record ---
 def test_attested_fixed_reattribution_preserves_verified_evidence():
     """Kills: dead ``reattribute_auto_resolved`` writing scan_verified=False."""
     state = empty_state()
@@ -47,7 +47,7 @@ def test_attested_fixed_reattribution_preserves_verified_evidence():
 
     assert resolved == [issue["id"]]
     assert issue["status"] == "fixed"
-    # Sentinel M2 trap: scoring gates `fixed` on scan_verified, not kind.
+    # Sentinel trap: scoring gates `fixed` on scan_verified, not kind.
     assert issue["resolution_attestation"]["scan_verified"] is True
     assert issue.get("resolution_kind") == "scan_absent"
     assert is_failure(issue, "verified_strict") is False
@@ -121,7 +121,7 @@ def test_batch_resolve_ids_reattributes_verified_auto_resolved():
     assert is_failure(issue, "verified_strict") is False
 
 
-# --- M1: clean-zero carryover intersected with current-scan evidence ---
+# --- Clean-zero carryover intersected with current-scan evidence ---
 def test_deregistered_detector_is_not_carried_over_without_declared_set():
     """Kills: previous-potentials keys confirming a globally deregistered
     detector once. The registry is global (``DetectorMeta`` has no lang), so
@@ -245,7 +245,7 @@ def test_label_keyed_unconfirmed_does_not_confirm_carryover():
     assert issue["status"] == "open"
 
 
-# --- M3: --force-resolve help names the confirmed-only semantics ---
+# --- --force-resolve help names the confirmed-only semantics ---
 def test_scan_force_resolve_help_is_confirmed_only():
     from amussis.app.cli_support.parser import create_parser
     from amussis.languages.framework import available_langs
@@ -262,7 +262,7 @@ def test_scan_force_resolve_help_is_confirmed_only():
     assert "confirmed" in help_text
 
 
-# --- M4: exclusion stamps clear suppression; second guard exempts import-only ---
+# --- Exclusion stamps clear suppression; second guard exempts import-only ---
 def test_scan_excluded_stamp_clears_suppression():
     """Kills: suppressed OPEN record keeping suppressed=True forever."""
     state = empty_state()
@@ -329,7 +329,7 @@ def test_force_resolve_second_guard_exempts_import_only_open():
     assert issue.get("resolution_kind") is None
 
 
-# --- M5: scope predicate + lang-less records ---
+# --- Scope predicate + lang-less records ---
 def test_root_file_out_of_scope_agrees_with_scoring_scope():
     """Kills: ``file="."`` scored in-scope but merge-stamped out-of-scope."""
     state = empty_state()
@@ -374,7 +374,7 @@ def test_langless_record_skipped_by_foreign_lang_scan():
 
 
 def test_langless_record_is_skipped_by_every_lang_scan():
-    """Honest M5 landing: ``DetectorMeta`` carries no lang, so no owning
+    """``DetectorMeta`` carries no lang, so no owning
     language can be derived for a lang-less record. A lang-scoped scan
     therefore skips it entirely (counted in ``skipped_other_lang``) instead
     of disappearance-processing it under whichever language ran first.
@@ -416,7 +416,7 @@ def test_explicit_lang_record_processed_by_own_lang_scan():
     assert issue.get("resolution_kind") == "scan_excluded"
 
 
-# --- M6: wontfix note preservation + visible corroboration ---
+# --- Wontfix note preservation + visible corroboration ---
 def test_wontfix_operator_note_preserved_on_corroboration():
     """Kills: boilerplate overwriting the operator's wontfix rationale."""
     state = empty_state()
@@ -457,7 +457,7 @@ def test_wontfix_reappearance_clears_scan_verified():
     assert issue["resolution_attestation"]["scan_verified"] is False
 
 
-# --- M7: backfill must not manufacture VERIFIED kinds from free text ---
+# --- Backfill must not manufacture VERIFIED kinds from free text ---
 def test_free_text_note_does_not_backfill_verified_kind():
     """Kills: operator prose merely containing a fragment exempting forever."""
     issue = _make_raw_issue(
@@ -493,7 +493,7 @@ def test_evidence_backed_backfill_still_recovers_kind():
     assert is_failure(issue, "verified_strict") is False
 
 
-# --- M10: semantic corrections scope test ---
+# --- Semantic corrections scope test ---
 @pytest.mark.parametrize("scan_path", [None, "", "."])
 def test_semantic_corrections_treat_none_empty_dot_as_full_scan(scan_path):
     """Kills: ``scan_path != "."`` treating None/"" as narrowed."""
@@ -542,7 +542,7 @@ def test_semantic_corrections_skip_langless_records_under_lang_scan():
     assert issue["status"] == "open"
 
 
-# --- M9: mixed-origin detector wall is record-granular ---
+# --- Mixed-origin detector wall is record-granular ---
 def test_mixed_origin_detector_scan_record_resolves_while_import_record_held():
     """Kills: detector-granular wall stranding scan-origin concern records."""
     state = empty_state()
@@ -593,7 +593,7 @@ def test_mixed_origin_wall_exemption_never_applies_on_import_merge():
     assert diff["auto_resolved"] == 0
 
 
-# --- P1-c(c): suppressed != scan_absent / zone_policy ---
+# --- Suppressed != scan_absent / zone_policy ---
 def test_suppressed_record_stays_suppressed_on_confirmed_absence():
     """Kills: scan_absent branch clearing suppression on a suppressed record.
 

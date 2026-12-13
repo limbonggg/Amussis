@@ -65,7 +65,7 @@ def _step_ref_sets(
             refs.add(detail["summary_hash"])
         if issue_id in resolved_refs:
             resolved_refs.update(refs)
-        # Q8: deferred/triaged-out members block step completion exactly
+        # Deferred/triaged-out members block step completion exactly
         # like open ones — only resolved statuses count as done. The
         # ``open_refs`` set is therefore really "blocking refs".
         if (
@@ -268,7 +268,7 @@ def _cluster_has_open_member(
     issues: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     if not isinstance(issues, dict):
         return False
-    # Focus retention follows incompletion, not openness (Q9): this
+    # Focus retention follows incompletion, not openness: this
     # runs mid-resolve-batch (``cluster_remaining > 0`` guard at the
     # call site), so any member that is not resolved — open, deferred,
     # or absent from state (absence blocks completion, matching the

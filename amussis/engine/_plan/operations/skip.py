@@ -39,7 +39,7 @@ def skip_items(
     Re-skipping an id that already carries a durable disposition
     (permanent / false_positive) with a lesser kind is a downgrade of a
     deliberate user judgment: refused with ``ValueError`` unless
-    ``allow_downgrade`` is set explicitly (Q5). Lateral durable re-skip
+    ``allow_downgrade`` is set explicitly. Lateral durable re-skip
     (wontfix ↔ false_positive) is allowed with the caller's own note /
     attestation gates (enforced at the command layer).
     """
@@ -84,7 +84,7 @@ def _is_durable_skip_kind(kind: str) -> bool:
 def _refuse_durable_downgrade(
     plan: PlanModel, issue_ids: list[str], new_kind: str
 ) -> None:
-    """Refuse silently downgrading a durable skip to a lesser kind (Q5)."""
+    """Refuse silently downgrading a durable skip to a lesser kind."""
     if _is_durable_skip_kind(new_kind):
         return
     skipped = coerce_mapping(plan["skipped"])

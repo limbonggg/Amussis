@@ -39,8 +39,8 @@ def compute_score_impact(
 
     The verified channel has no persisted detector payload (there is no
     ``verified_detectors`` anywhere), so a ``verified_strict_score`` estimate
-    would apply lenient weights to the verified base and overstate the gain
-    (S8). It refuses with the same 0.0 no-estimate answer until verified
+    would apply lenient weights to the verified base and overstate the gain.
+    It refuses with the same 0.0 no-estimate answer until verified
     detector payloads exist.
     """
     if score_key == "verified_strict_score":
@@ -65,7 +65,7 @@ def compute_score_impact(
         coerce_mapping(dim_data).get("strict_detectors"), dict
     ):
         return 0.0
-    # Opt out of the aggregate channel clamp (S2 residual): this simulation
+    # Opt out of the aggregate channel clamp: this simulation
     # deliberately mixes the current channel's score with a hypothetical
     # per-detector improvement, and clamping the simulated aggregate to the
     # channel below would erase the delta when the caller hands lenient
@@ -156,7 +156,7 @@ def channel_scoring_view(dimension_scores: dict, *, score_key: str) -> dict:
     ``verified_strict_score`` has no persisted detector payload, so this view
     keeps the lenient detectors (there is nothing truer to show) and
     :func:`compute_score_impact` refuses the verified estimate outright
-    (S8) rather than letting a caller mix lenient weights into it.
+    rather than letting a caller mix lenient weights into it.
     """
     want_strict = score_key == "strict"
     detectors_key = "strict_detectors" if want_strict else "detectors"

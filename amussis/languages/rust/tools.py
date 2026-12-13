@@ -54,7 +54,7 @@ from amussis.languages.rust.tools_messages import (
     parse_rustdoc_messages_with_failures,
 )
 
-# Scored clippy runs the project's own lint configuration (D-B): no forced
+# Scored clippy runs the project's own lint configuration: no forced
 # pedantic/cargo/restriction groups override `[lints]` intent. The forced
 # groups live in the zero-weight backlog run below.
 CLIPPY_WARNING_CMD = (
@@ -62,7 +62,7 @@ CLIPPY_WARNING_CMD = (
     "2>&1"
 )
 
-# Backlog run (D-B): force ONLY the pedantic/cargo/restriction groups by
+# Backlog run: force ONLY the pedantic/cargo/restriction groups by
 # first silencing every clippy lint (`-A clippy::all`), then re-warning the
 # groups. The scored run above keeps the project's own `[lints]` config
 # verbatim, so an operator `allow` there is never overridden on the scored

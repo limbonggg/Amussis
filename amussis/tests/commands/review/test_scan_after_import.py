@@ -110,7 +110,7 @@ def _install_stubs(monkeypatch, tmp_path: Path, runtime: SimpleNamespace):
 
 
 def test_scan_after_import_runs_followup_scan(tmp_path, monkeypatch):
-    """Kills M1: the documented flag must re-enter scan after the import.
+    """The documented flag must re-enter scan after the import.
 
     A clean ``cmd_review()`` return is CLI exit 0, so the command still exits
     0 once the promised rescan has been triggered.
@@ -135,7 +135,7 @@ def test_scan_after_import_runs_followup_scan(tmp_path, monkeypatch):
 
 
 def test_plain_import_without_flag_never_scans(tmp_path, monkeypatch):
-    """Kills M2: without ``--scan-after-import`` the import must not rescan."""
+    """Without ``--scan-after-import`` the import must not rescan."""
     runtime = _fake_runtime(tmp_path)
     _, scan_calls = _install_stubs(monkeypatch, tmp_path, runtime)
     args = _review_args(tmp_path)
@@ -146,7 +146,7 @@ def test_plain_import_without_flag_never_scans(tmp_path, monkeypatch):
 
 
 def test_dry_run_does_not_scan(tmp_path, monkeypatch):
-    """Kills M3: a dry-run import writes nothing, so there is no rescan.
+    """A dry-run import writes nothing, so there is no rescan.
 
     Same contract as ``do_import_run`` (``scan_after_import and not dry_run``).
     """
@@ -160,7 +160,7 @@ def test_dry_run_does_not_scan(tmp_path, monkeypatch):
 
 
 def test_failed_followup_scan_maps_to_exit_1_with_child_code(tmp_path, monkeypatch):
-    """Kills M4: a failing child scan surfaces as our exit 1, carrying the code.
+    """A failing child scan surfaces as our exit 1, carrying the code.
 
     The child's status must never become ours (the follow-up contract maps exit 1
     with ``details.child_exit_code``), and the failure must not be swallowed.
@@ -188,7 +188,7 @@ def test_failed_followup_scan_maps_to_exit_1_with_child_code(tmp_path, monkeypat
 
 
 def test_pending_badge_error_scans_before_being_raised(tmp_path, monkeypatch):
-    """Kills M5: a deferred badge failure must not skip the follow-up scan.
+    """A deferred badge failure must not skip the follow-up scan.
 
     ``do_import`` returns the badge-refresh failure instead of raising it; the
     sibling paths run the scan first ("the import's own side effects are done
@@ -216,7 +216,7 @@ def test_pending_badge_error_scans_before_being_raised(tmp_path, monkeypatch):
 
 
 def test_parser_accepts_scan_after_import_with_plain_import(tmp_path):
-    """Kills M6: the documented flag combination must keep parsing.
+    """The documented flag combination must keep parsing.
 
     Guards the CLI surface the docs promise (``--import`` + the batch-group
     ``--scan-after-import``) and the default (False) the code relies on.

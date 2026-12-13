@@ -1309,7 +1309,7 @@ def test_run_rustdoc_result_returns_error_for_unparsed_package_failure(tmp_path)
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="requires the Rust toolchain")
 def test_clippy_collects_diagnostics_from_dependents_after_dependency_warning(tmp_path):
-    # §3/D-B: unwrap_used is now forced only in the backlog run; the
+    # unwrap_used is now forced only in the backlog run; the
     # scored command respects project config (no forced groups), and
     # dependents' diagnostics still flow through the backlog parser.
     from amussis.languages.rust.tools import CLIPPY_BACKLOG_CMD

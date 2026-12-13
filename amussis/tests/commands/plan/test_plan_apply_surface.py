@@ -384,7 +384,7 @@ def test_apply_refuses_output_flag(tmp_path: Path) -> None:
     assert not target.exists()
 
 
-# --- defer parity: bulk guard (M7), state flip + unskip reopen (M9) -------
+# --- Defer parity: bulk guard, state flip + unskip reopen -------
 
 
 def test_bulk_defer_without_confirm_is_blocked_exit3_and_persists_nothing(

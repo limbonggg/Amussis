@@ -1056,7 +1056,7 @@ def test_packet_evidence_keeps_frozen_spelling_when_file_is_retargeted(tmp_path)
 
 
 def test_retargeted_read_and_frozen_expectation_do_not_overlap(tmp_path):
-    """End of the B1 chain: the retargeted read measures as zero coverage."""
+    """End of the chain: the retargeted read measures as zero coverage."""
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)
     real = project / "src" / "real.py"
@@ -1148,7 +1148,7 @@ def test_packet_evidence_double_slash_collapses_without_following_aliases(tmp_pa
 
 def test_bind_bogus_sha_is_identity_failed_but_absent_sha_is_not(tmp_path):
     """A supplied SHA naming no retained packet is a binding failure, while a
-    genuinely absent identity stays silent honest-unknown (E2E-D2)."""
+    genuinely absent identity stays silent honest-unknown."""
     _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
 
     bogus = bind_expected_evidence_to_reviewed_packet(
@@ -1176,7 +1176,7 @@ def test_bind_malformed_sha_is_identity_failed(tmp_path):
 
 
 def test_persist_unknown_expected_preserves_known_expectation():
-    """Additive-unknown must not clobber known-good (E2E-D2): an import whose
+    """Additive-unknown must not clobber known-good: an import whose
     join failed still updates files_read/timestamps, but the previously
     measured expectation survives."""
     state: dict = {

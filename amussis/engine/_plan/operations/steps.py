@@ -154,7 +154,7 @@ def step_summary(step: ActionStep) -> str:
 def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
     """Return IDs with a recorded fixed resolve, including legacy entries.
 
-    Legacy unification (Q8): a resolve entry with no detail, an empty
+    Legacy unification: a resolve entry with no detail, an empty
     detail dict, or detail without a ``status`` key is a legacy fixed
     record. An explicit non-fixed status (wontfix/false_positive/…) is
     never fixed evidence.
@@ -183,7 +183,7 @@ def _strip_occurrence(segment: str) -> str:
 
 
 def _ref_matches_fixed(ref: str, fixed_ids: set[str]) -> bool:
-    """Exact-id match, plus boundary-suffix match for short refs (Q8).
+    """Exact-id match, plus boundary-suffix match for short refs.
 
     A short ref (trailing id segment or summary hash) matches a fixed id
     only at a ``::`` boundary: ``gone1`` matches ``review::done::gone1``

@@ -162,7 +162,7 @@ class TestTriageCoverage:
         assert organized == 0
 
     def test_coverage_counts_skipped_issue_as_dispositioned(self):
-        """E2E-D9: an observe-auto-skipped issue is dispositioned, not
+        """An observe-auto-skipped issue is dispositioned, not
         'not yet in any cluster' — coverage must count plan skips."""
         plan = _plan_with_queue(
             "review::test.py::naming_issue",

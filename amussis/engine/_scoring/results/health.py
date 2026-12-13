@@ -21,7 +21,7 @@ from amussis.engine.contracts.review_dimensions.metadata import (
 # title-cased key ("High elegance" -> ``high_level_elegance``). A bare
 # ``dimension_weight(display)`` returns the 1.0 default for those rows, so
 # the subjective average underweighted elegance/contracts/abstraction by
-# using 1.0 instead of their configured weights (S9/D-C groundwork).
+# using 1.0 instead of their configured weights.
 _SUBJECTIVE_KEY_BY_DISPLAY = {
     display.lower(): key for key, display in DISPLAY_NAMES.items()
 }
@@ -291,7 +291,7 @@ def _pool_fractions(
     *,
     assessed_subjective_weight: float = 0.0,
 ) -> tuple[float, float]:
-    """Pool shares of the headline under D-C coverage scaling.
+    """Pool shares of the headline under coverage scaling.
 
     The subjective pool spends ``SUBJECTIVE_WEIGHT_FRACTION`` scaled by the
     assessed share of the configured subjective weight
@@ -325,7 +325,7 @@ def _channel_ceiling(
     already orders readable payloads; the cap only bites where a
     present-but-corrupt field resolved to the per-field 0.0 in the channel
     below while a higher channel kept a readable value, which would
-    otherwise invert the tuple (S2 residual). ``score`` itself has no
+    otherwise invert the tuple. ``score`` itself has no
     channel below it and is never capped.
     """
     if score_key == "verified_strict_score":
@@ -435,7 +435,7 @@ def compute_health_breakdown(
     """Return pool averages and weighted contribution breakdown for score transparency.
 
     ``_enforce_channel_ordering`` clamps a stricter channel's aggregate to
-    the channel below it (S2 residual). Score-impact simulation opts out:
+    the channel below it. Score-impact simulation opts out:
     it deliberately builds a mixed payload (one channel's score, another's
     hypothetical improvement) whose delta must stay visible, and clamping
     there would erase the very channel distinction the estimate reports.

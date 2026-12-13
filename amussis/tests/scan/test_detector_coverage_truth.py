@@ -166,7 +166,7 @@ def _raising_phase(detector_ids: tuple[str, ...]) -> DetectorPhase:
 
 
 def test_recorder_publishes_one_warning_for_reduced_and_none_for_full() -> None:
-    """Kills: recorder that only writes ``detector_coverage`` (F3 baseline)."""
+    """Kills: recorder that only writes ``detector_coverage``."""
     lang = _lang()
     _record_detector_coverage(lang, _record("smells", summary="reduced gap"))
     _record_detector_coverage(

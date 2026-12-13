@@ -177,7 +177,7 @@ def _prune_stale_review_ids_from_plan(
         return []
 
     stale_set = set(stale_ids)
-    # Q10/Q5: durable skips are inert — an import never supersedes,
+    # Durable skips are inert — an import never supersedes,
     # pops, or un-memberships them. But placement is not disposition:
     # a durable id sitting in ``queue_order``/``promoted_ids`` while
     # also in ``skipped`` violates the queue∩skipped invariant
@@ -251,7 +251,7 @@ def _prune_stale_review_ids_from_plan(
             cluster["description"] = refresh_generated_description(
                 description, len(cluster["issue_ids"])
             )
-        # A cluster emptied by this prune completes now (Q10b): the
+        # A cluster emptied by this prune completes now: the
         # scan's empty-completion must not be the only path that marks
         # it done while the import already removed its last member.
         if removed and not cluster["issue_ids"] and not cluster.get("auto"):
@@ -271,7 +271,7 @@ def _prune_stale_review_ids_from_plan(
 
 
 def _origin_cluster_of_import(plan: PlanModel, issue_id: str) -> str | None:
-    """Origin cluster for a pruned id, captured before stripping (Q10)."""
+    """Origin cluster for a pruned id, captured before stripping."""
     clusters = coerce_mapping(plan["clusters"])
     for name, cluster in clusters.items():
         if cluster.get("auto"):

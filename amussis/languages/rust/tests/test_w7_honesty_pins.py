@@ -1,9 +1,8 @@
-"""W7 coverage-honesty / extractor regression pins (fail-pre, pass-post).
+"""Coverage-honesty and extractor regression pins (fail-pre, pass-post).
 
-Run pre-fix (2026-12-12, worktree w7-rustdet @ fix/rust-coverage-honesty):
-Batch 1 — 6 failed (crate-root promotion, async attrs, masked inline,
-lifetime body, params, use-tree alias). Batch 2 pre-fix run recorded in
-the w7 report; every pin below failed before its fix and passes after.
+Every pin below failed before its fix and passes after. Pre-fix, the
+crate-root promotion, async attrs, masked inline, lifetime body, params,
+and use-tree alias cases all failed.
 """
 
 from __future__ import annotations

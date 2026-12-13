@@ -1,4 +1,4 @@
-"""C6 — the synthesized ``test_coverage`` denominator must share the numerator's unit.
+"""The synthesized ``test_coverage`` denominator must share the numerator's unit.
 
 ``test_coverage`` is both ``file_based`` and ``use_loc_weight``. The detector's
 real potential is ``round(sum(min(sqrt(loc), 50)) over scorable files)``
@@ -136,7 +136,7 @@ def test_loc_weight_denominator_prefers_detail_loc_over_persisted_weight():
 
 
 def test_runtime_entrypoint_with_zero_loc_weight_is_not_100_percent():
-    """The C6 serious bug: ``loc_weight: 0.0`` on a real LOC must not free-pass."""
+    """The serious bug: ``loc_weight: 0.0`` on a real LOC must not free-pass."""
     state = _scored(
         (_item("a", file="main.py", loc_weight=0.0, loc=400, kind="runtime_entrypoint_no_direct_tests"),)
     )
@@ -251,7 +251,7 @@ def test_all_zero_weight_findings_abstain_instead_of_perfect():
 
     A finding with no ``loc`` and ``loc_weight: 0.0`` contributes nothing to the
     numerator; synthesizing a positive denominator from it could only fabricate a
-    perfect score (the M12 dilution class). The honest read is *unscored*, so the
+    perfect score. The honest read is *unscored*, so the
     dimension stays absent rather than reporting 100.
     """
     state = _scored((_item("a", file="a.py", loc_weight=0.0, loc=None),))

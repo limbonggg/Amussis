@@ -31,7 +31,7 @@ from amussis.engine._plan.triage.prompt import collect_triage_input
 from amussis.engine.plan_state import load_plan, resolve_plan_load_status
 
 # ``active_triage_issue_ids`` is deliberately exempt from container
-# repair (Q7): corruption must survive load so the frozen-scope
+# repair: corruption must survive load so the frozen-scope
 # validator fails closed instead of silently widening triage.
 META_ID_LIST_KEYS = (
     "triaged_ids",
@@ -100,7 +100,7 @@ def test_every_meta_id_list_container_is_repaired(key) -> None:
 
 
 def test_frozen_scope_container_is_exempt_from_repair() -> None:
-    """Q7: a corrupt frozen scope survives ensure_container_types so the
+    """A corrupt frozen scope survives ensure_container_types so the
     validated readers can refuse fail-closed (no silent ``[]``)."""
     plan = {"epic_triage_meta": {"active_triage_issue_ids": "oops"}}
 

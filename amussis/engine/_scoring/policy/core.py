@@ -175,7 +175,7 @@ HOLISTIC_POTENTIAL = 10
 SUBJECTIVE_WEIGHT_FRACTION = 0.75
 MECHANICAL_WEIGHT_FRACTION = 1.0 - SUBJECTIVE_WEIGHT_FRACTION
 
-# D-C: the subjective pool only ever spends ``SUBJECTIVE_WEIGHT_FRACTION``
+# The subjective pool only ever spends ``SUBJECTIVE_WEIGHT_FRACTION``
 # scaled by the share of the configured subjective weight that was actually
 # assessed. The remainder renormalizes to the mechanical pool, so reviewing
 # one low-weight dimension nudges the headline instead of claiming the full
@@ -191,7 +191,7 @@ SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL = 123.0
 
 
 def subjective_pool_fraction(assessed_weight: float) -> float:
-    """The subjective fraction of the headline (D-C coverage scaling).
+    """The subjective fraction of the headline (coverage scaling).
 
     ``0.75 * assessed_weight / total_configured_weight``, clamped to
     ``[0, 0.75]`` so corrupt or overlay-inflated weights can never push the
