@@ -1,0 +1,141 @@
+
+Amussis Scan (rust)
+
+  Zones: production: 79, test: 17
+  [1/15] Structural analysis...
+         17 complexity-only files below threshold (< 50)
+         -> 39 structural issues
+  [2/15] Coupling + cycles + orphaned...
+         single-use: 6 found, 6 suppressed (50-200 LOC)
+         -> 0 coupling/structural issues total
+  [3/15] Rust API + cargo policy...
+         rust_error_boundary: 5 issues
+         rust_future_proofing: 96 issues
+         rust_async_locking: 10 issues
+  [4/15] cargo clippy...
+  [5/15] cargo check...
+  [6/15] cargo rustdoc...
+  [7/15] AST smells...
+  [8/15] Responsibility cohesion...
+         low-cohesion files: 1
+  [9/15] Signature analysis...
+         signature variance: 20
+  [10/15] Test coverage...
+         test coverage: 1 issues (1725 weighted coverage units)
+  [11/15] Code smells...
+         -> 24 smell issues
+  [12/15] Security...
+         security: 12 issues (79 files scanned)
+  [13/15] Subjective review...
+         subjective review: 20 issues (20 dimensions)
+  [14/15] Boilerplate duplication...
+         zones: 42 boilerplate clusters excluded
+         boilerplate duplication: 40 clusters
+  [15/15] Duplicates...
+         zones: 384 functions excluded (non-production)
+         38 clusters, 34 suppressed (both <10 LOC; near pass needs >=15 LOC)
+
+  Total: 949 issues
+  Plan: 20 subjective dimension(s) queued for review.
+  Scan complete
+  ──────────────────────────────────────────────────
+  +895 new
+  Scores: overall 86.4/100 (+86.4)  objective 86.4/100 (+86.4)  strict 86.4/100 (+86.4)  verified 86.4/100 (+86.4)
+  ⚠ 20 subjective dimensions are unassessed and excluded from the subjective pool. The score reflects mechanical detectors only. Run `amussis review --prepare` to assess.
+  Score guide:
+    overall  = 100% mechanical (lenient — ignores wontfix)
+    objective = mechanical detectors only (no subjective review)
+    strict   = like overall, but wontfix counts against you  <-- your north star
+    verified = strict, but only credits scan-verified fixes
+    this run: no subjective dimension assessed — the subjective pool is empty
+  Strict 86.4 (target: 95.0)
+  Workflow: 875 objective items remaining. Score is frozen until the objective queue is clear — `amussis next` starts with: Initial review of 20 unscored subjective dimensions.
+  * 784 issues hidden (showing 10/detector). Use `amussis show <detector>` to see all.
+  Scorecard dimensions (matches scorecard.png):
+  File health        ██████████░░░░░  69.9%  (strict  69.9%)
+  Code quality       ███████████░░░░  71.5%  (strict  71.5%)
+  Duplication        ███████████████  98.5%  (strict  98.5%)
+  Security           ██████████████░  96.2%  (strict  96.2%)
+  Test health        ███████████████  98.2%  (strict  98.2%)
+
+  Score recipe (objective-only):
+    overall = 100% mechanical
+    Mechanical pool average: 86.4%
+    Biggest weighted drags:
+      - Code quality: -6.81 pts (score 71.5%, 23.9% of mechanical pool)
+      - File health: -5.68 pts (score 69.9%, 18.9% of mechanical pool)
+      - Test health: -0.43 pts (score 98.2%, 23.9% of mechanical pool)
+      - Security: -0.36 pts (score 96.2%, 9.4% of mechanical pool)
+      - Duplication: -0.36 pts (score 98.5%, 23.9% of mechanical pool)
+
+  → ⚠ 12 security issues — review before other cleanup. First scan complete. 895 open issues; 5 dimensions affected.
+  Run `amussis next` for the highest-priority item.
+  Run `amussis plan` to see the updated living plan.
+  Run `amussis status` for the full dashboard.
+
+  → query.json updated
+  Scorecard → scorecard.png
+  💡 Ask the user if they'd like to add it to their README with:
+     <img src="scorecard.png" width="100%">
+     (disable: --no-badge | move: --badge-path <path>)
+────────────────────────────────────────────────────────────
+INSTRUCTIONS FOR LLM
+IMPORTANT: ALWAYS present ALL scores to the user after a scan.
+Show overall health (lenient + strict), ALL dimension scores,
+AND all subjective dimension scores in a markdown table.
+The goal is to maximize strict scores. Never skip the scores.
+Lifecycle: scan → review → workflow → triage (`amussis plan triage`) → execute via `amussis next`.
+
+LIVING PLAN ACTIVE: 20 ordered, 0 skipped.
+The plan is the single source of truth for work order.
+Use `amussis next` which respects the plan.
+Use `amussis plan` to view and update it.
+
+Overall score:   86.4/100
+Objective score: 86.4/100
+Strict score:    86.4/100
+Verified score:  86.4/100
+Score guide:
+  overall  = 100% mechanical (lenient — ignores wontfix)
+  objective = mechanical detectors only (no subjective review)
+  strict   = like overall, but wontfix counts against you  <-- your north star
+  verified = strict, but only credits scan-verified fixes
+  this run: no subjective dimension assessed — the subjective pool is empty
+
+| Dimension | Health | Strict | Issues | Tier | Action |
+|-----------|--------|--------|--------|------|--------|
+| Code quality |  71.5% |  71.5% | 668 | T3 | autofix |
+| Duplication |  98.5% |  98.5% | 44 | T3 | refactor |
+| File health |  69.9% |  69.9% | 34 | T3 | refactor |
+| Security |  96.2% |  96.2% | 12 | T4 | move |
+| Test health |  98.2% |  98.2% | 21 | T4 | autofix |
+
+Biggest score drags (fixing these dimensions has the most impact):
+  - Code quality: -6.81 pts (score 71.5%, 23.9% of mechanical pool)
+  - File health: -5.68 pts (score 69.9%, 18.9% of mechanical pool)
+  - Test health: -0.43 pts (score 98.2%, 23.9% of mechanical pool)
+  - Security: -0.36 pts (score 96.2%, 9.4% of mechanical pool)
+  - Duplication: -0.36 pts (score 98.5%, 23.9% of mechanical pool)
+
+Total issues: 895 | Open: 895 | Fixed: 0 | Wontfix: 0
+
+
+Follow the living plan: `amussis next` for your next execution task,
+`amussis backlog` for broader backlog discovery, and `amussis plan` for plan details.
+Current status: ⚠ 12 security issues — review before other cleanup. First scan complete. 895 open issues; 5 dimensions affected.
+Strategy: Work through actions in priority order. Rescan after each fix to track progress.
+Top action: `amussis next` — Initial review of 20 unscored subjective dimensions
+
+A scorecard image was saved to `scorecard.png`.
+Let the user know they can view it, and suggest adding it
+to their README: `<img src="scorecard.png" width="100%">`
+────────────────────────────────────────────────────────────
+
+  ┌──────────────────────────────────────────────────────────┐
+  │                                                          │
+  │  Hey — please follow the living plan. Run `amussis       │
+  │  next` for your next execution task. No need to reply,   │
+  │  just continue.                                          │
+  │                                                          │
+  └──────────────────────────────────────────────────────────┘
+

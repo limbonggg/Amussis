@@ -76,3 +76,23 @@ def test_brand_svgs_are_well_formed() -> None:
             continue
         root = ET.parse(path).getroot()
         assert root.tag.endswith("svg"), f"{ref} root element is not svg"
+
+
+def test_handoff_prompt_never_embeds_a_valid_anchor_key() -> None:
+    """The paste-in prompt must never carry a copy-pasteable valid HMAC key.
+
+    ``review_anchor_key`` accepts any value of 32+ characters; a placeholder
+    that long in an executable line would become a publicly known trusted
+    key the moment an agent runs the block verbatim. The prompt instead
+    tells the agent to STOP and let the operator set the key.
+    """
+    text = README.read_text(encoding="utf-8")
+    handoff = text.split("## Hand it to your agent", 1)[1]
+    block = handoff.split("```text", 1)[1].split("```", 1)[0]
+    assert "AMUSSIS_REVIEW_ANCHOR_KEY" in block
+    assert "STOP and ask the operator" in block
+    assert "export AMUSSIS_REVIEW_ANCHOR_KEY" not in block, (
+        "an executable export inside the paste-in block either ships a valid "
+        "public key or trains agents to invent one; the operator exports it "
+        "outside the block"
+    )

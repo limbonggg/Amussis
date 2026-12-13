@@ -1,0 +1,200 @@
+## Coverage Ledger
+- egress_policy_duplicated_validation -> cluster "policy-gate"
+- composition_options_duplicated_bags -> cluster "server-and-bin"
+- egress_proxy_bind_variant_explosion -> cluster "sandbox-egress"
+- sandbox_spec_invalid_combos_by_convention -> cluster "sandbox-egress"
+- bash_exec_helper_duplication -> cluster "tools-surface"
+- loop_config_duplicates_budget_caps -> cluster "kernel-loop"
+- spawned_server_mirrors_child_handle_api -> cluster "mcp-transport"
+- proxy_bridge_pairing_prose_quadruplicated -> cluster "mcp-transport"
+- alias_accessor_wrappers_in_model -> cluster "protocol-and-client"
+- one_line_forwarder_with_full_docstring -> cluster "mcp-transport"
+- compose_bridge_double_gate_check -> cluster "sandbox-egress"
+- agent_loop_six_param_ctor_and_stringly_start -> cluster "kernel-loop"
+- mcp_connect_family_inconsistent_ownership -> cluster "mcp-transport"
+- surface_events_next_name_collision_and_mixed_sync -> cluster "protocol-and-client"
+- cassette_load_panics_while_siblings_return_result -> cluster "support-crates"
+- bin_tui_run_string_error_breaks_taxonomy -> cluster "server-and-bin"
+- audit_entry_ignores_its_entry_parameter -> cluster "policy-gate"
+- childhandle_dual_error_types_and_reversed_pipes -> cluster "kernel-loop"
+- environment_sandbox_only_on_interactive_path -> cluster "kernel-loop"
+- surface_ctor_param_order_flip_and_raw_seq -> cluster "protocol-and-client"
+- http_surface_no_auth_caller_chooses_mode_origin_cwd -> cluster "server-and-bin"
+- subagent_gate_drops_attended_and_prompt_user_forwarding -> cluster "tools-surface"
+- dual_disconnected_grant_and_revocation_systems -> cluster "kernel-loop"
+- store_has_no_principal_boundary_session_id_is_sole_capability -> cluster "support-crates"
+- permission_vocabularies_duplicated_magic_strings_reserved_origins_live -> cluster "server-and-bin"
+- in_memory_store_violates_mandatory_redaction_contract -> cluster "support-crates"
+- mcp_http_transport_has_no_auth_configuration -> cluster "mcp-transport"
+- cached_prefix_len_carries_token_count -> cluster "kernel-loop"
+- subagent_gate_drops_attended_posture -> cluster "tools-surface"
+- egress_compilers_diverge_on_host_language -> cluster "policy-gate"
+- in_memory_store_skips_redaction_contract -> cluster "support-crates"
+- mixed_crate_root_export_conventions -> cluster "tools-surface"
+- tools_web_pub_mod_island -> cluster "tools-surface"
+- session_recall_tool_hidden_in_loadout -> cluster "tools-surface"
+- tool_args_struct_naming_drift -> cluster "tools-surface"
+- truncation_naming_semantics_drift -> cluster "tools-surface"
+- max_request_head_name_collision -> cluster "sandbox-egress"
+- kernel_hardcodes_concrete_tool_contracts -> cluster "kernel-loop"
+- policy_hardcodes_tools_canonical_shapes -> cluster "policy-gate"
+- duplicated_egress_authorization_pipeline -> cluster "sandbox-egress"
+- provider_contract_drift_documented -> cluster "provider-wire"
+- in_memory_store_skips_g4_redaction -> cluster "support-crates"
+- tools_depend_on_concrete_policy_crate -> cluster "tools-surface"
+- hub_modules_large_blast_radius -> cluster "kernel-loop"
+- duplicated_tool_aux_helpers -> cluster "tools-surface"
+- unused_direct_deps_bractea_tools -> cluster "tools-surface"
+- unused_uuid_test_support -> cluster "support-crates"
+- tower_test_only_in_bractea_server -> cluster "server-and-bin"
+- tokio_net_feature_test_only_bractea_tools -> cluster "tools-surface"
+- workspace_pins_without_default_features_off -> cluster "server-and-bin"
+- crate_local_pins_in_bractea_bin -> cluster "server-and-bin"
+- execute_turn_god_function -> cluster "kernel-loop"
+- agent_loop_file_mixes_concerns -> cluster "kernel-loop"
+- build_loop_with_broker_param_sprawl -> cluster "server-and-bin"
+- plugin_install_inline_in_main -> cluster "server-and-bin"
+- environment_proxy_env_duplication -> cluster "tools-surface"
+- duplicated_read_request_head -> cluster "sandbox-egress"
+- loopconfig_budgetcaps_duplicate_caps -> cluster "kernel-loop"
+- grep_silently_skips_unreadable_files -> cluster "tools-surface"
+- glob_missing_root_ok_and_walk_silent -> cluster "tools-surface"
+- mitm_errors_discarded_and_misclassified -> cluster "sandbox-egress"
+- stringified_error_variants_lose_source_chain -> cluster "sandbox-egress"
+- anthropic_decoder_defaults_mask_malformed_events -> cluster "provider-wire"
+- proxy_connection_errors_swallowed_without_diagnostics -> cluster "sandbox-egress"
+- bridge_relay_failures_invisible_and_listen_fallback -> cluster "sandbox-egress"
+- tool_schema_serialization_falls_back_to_null -> cluster "tools-surface"
+- sub_registry_panics_on_unknown_role -> cluster "tools-surface"
+- cassette_mixed_panic_string_io_errors -> cluster "support-crates"
+- agent_tool_absorbs_policy_orchestration_and_reporting -> cluster "tools-surface"
+- provider_public_surface_too_broad_and_inconsistent -> cluster "provider-wire"
+- resolved_settings_owned_by_transport_client -> cluster "provider-wire"
+- origin_taxonomy_reserved_variants_and_stale_task_doc -> cluster "protocol-and-client"
+- tool_outcome_misplaced_in_events_module -> cluster "protocol-and-client"
+- in_stream_failure_encoded_by_absent_end -> cluster "provider-wire"
+- proxy_routed_legacy_fragmented -> cluster "sandbox-egress"
+- grant_marker_dead_design_only_api -> cluster "kernel-loop"
+- provider_frozen_contract_workarounds -> cluster "provider-wire"
+- command_spec_timeout_overloaded -> cluster "kernel-loop"
+- mcp_config_straddles_stdio_http -> cluster "mcp-transport"
+- rustls_provider_duplicated_global_install -> cluster "provider-wire"
+- broker_registry_single_capture_identity -> cluster "support-crates"
+- print_mitm_ca_validated_after_side_effects -> cluster "server-and-bin"
+- agent_loop_reviewer_post_construction -> cluster "kernel-loop"
+- egress_proxy_two_phase_unix_arm -> cluster "sandbox-egress"
+- bridge_dispatch_pre_cli_env_ordering -> cluster "sandbox-egress"
+- mitm_bundle_threading_by_convention -> cluster "server-and-bin"
+- written_entry_hash_dead_store -> cluster "policy-gate"
+- async_notify_remind_no_await -> cluster "kernel-loop"
+- subdomain_match_len_gt_one_redundant -> cluster "policy-gate"
+- empty_entries_early_return_redundant -> cluster "policy-gate"
+- session_grants_passthrough_wrapper -> cluster "policy-gate"
+- execute_turn_monolith_gating_closure -> cluster "kernel-loop"
+- policy_decide_monolith -> cluster "policy-gate"
+- cli_main_build_loop_duplication -> cluster "server-and-bin"
+- tool_call_inline_ops_and_nested_closure -> cluster "tools-surface"
+- store_search_duplicated_query_scaffolding -> cluster "support-crates"
+- tool_args_revalidation_duplication -> cluster "tools-surface"
+- anthropic_on_sse_repeated_extraction -> cluster "provider-wire"
+- redaction_owner_split -> cluster "kernel-loop"
+- bash_exec_duplicated_tool_glue -> cluster "tools-surface"
+- sandbox_head_parsing_duplicated -> cluster "sandbox-egress"
+- egress_authorization_duplicated -> cluster "sandbox-egress"
+- provider_stream_failure_by_absence -> cluster "provider-wire"
+- loop_pseudo_tool_and_late_reviewer -> cluster "kernel-loop"
+- headless_display_lifecycle_hack -> cluster "server-and-bin"
+- gate_tool_shape_coupling -> cluster "policy-gate"
+- lockfile_invariant_bypassable -> cluster "policy-gate"
+- ultra_generic_ok_err_parse -> cluster "tools-surface"
+- terse_tok_abbreviation -> cluster "tools-surface"
+- stage_verb_overload_bwrap -> cluster "sandbox-egress"
+- generic_finish_degrade_attach_bwrap -> cluster "sandbox-egress"
+- kill_group_name_divergence -> cluster "tools-surface"
+- openai_casing_divergence -> skip "exaggerated-per-observe"
+- any_decoder_and_wire_provider_vague -> cluster "provider-wire"
+- of_suffix_accessor_pattern -> cluster "tools-surface"
+- handle_http_handle_socks_generic -> cluster "sandbox-egress"
+- presented_noun_for_credential_struct -> cluster "sandbox-egress"
+- lo_up_abbreviation -> skip "not-worth-it-trivial-rename"
+- is_false_serede_helper_opaque -> skip "not-worth-it-trivial-rename"
+- kernel_depends_on_sandbox_impl -> cluster "kernel-loop"
+- config_concept_split_three_crates -> cluster "support-crates"
+- tools_crate_flat_mixed_concerns -> cluster "tools-surface"
+- protocol_leaf_contains_behavioral_redact -> cluster "protocol-and-client"
+- tools_depends_on_policy_and_sandbox -> cluster "tools-surface"
+- self_oracle_cassette_t1_t2 -> cluster "server-and-bin"
+- real_chain_gate_never_composed_with_loop -> cluster "policy-gate"
+- bash_excluded_from_real_loop_e2e -> cluster "server-and-bin"
+- server_sse_edge_paths_untested -> cluster "server-and-bin"
+- bwrap_gated_tests_pass_unexecuted_locally -> cluster "sandbox-egress"
+- hand_rolled_tmpdirs_no_drop_cleanup -> cluster "server-and-bin"
+- policy_mode_stringly_typed -> cluster "protocol-and-client"
+- tool_args_value_not_typed -> cluster "kernel-loop"
+- op_string_dispatch_not_enum -> cluster "tools-surface"
+- money_f64_and_unsanitized_budget -> cluster "protocol-and-client"
+- scan_report_redundant_suspect_bool -> cluster "kernel-loop"
+- cached_prefix_len_is_token_count -> cluster "kernel-loop"
+- cwd_string_vs_pathbuf_split -> cluster "protocol-and-client"
+- eventseq_overflow_and_sentinel_leak -> cluster "protocol-and-client"
+- provenance_tool_id_string_not_toolcallid -> cluster "protocol-and-client"
+- mcp_config_url_command_pairing_by_convention -> cluster "mcp-transport"
+- seccomp_filter_len_truncation -> cluster "sandbox-egress"
+
+## Cluster Blueprint
+Cluster "kernel-loop" (all in crates/bractea-kernel/src/: agent loop, tool/policy/provider/store traits, environment seam). Largest files in the workspace; security reviews (prompt-boundary and grant posture) land here because the loop owns them.
+Cluster "tools-surface" (all in crates/bractea-tools/src/: tool implementations, loadout composition, LocalEnvironment). Biggest review cluster; several findings are the same duplicated helper families seen from different dimensions, consolidated into shared steps at enrich time.
+Cluster "sandbox-egress" (all in crates/bractea-sandbox/src/: proxy, MITM, bridge, bwrap, seccomp). Egress authorization duplication and silent-error findings concentrate here; treat as security-sensitive, changes need the sandbox test suite.
+Cluster "provider-wire" (all in crates/bractea-provider/src/: anthropic/openai wires, client pump, config). Frozen-contract drift (units, failure signalling) originates here and in the kernel traits.
+Cluster "policy-gate" (all in crates/bractea-policy/src/: gate chain, egress grants, lockfile, oracle). Host-language divergence with the sandbox layer is decided here jointly with sandbox-egress.
+Cluster "mcp-transport" (all in crates/bractea-mcp/src/: client, spawn, naming). Config-shape straddling stdio/http transports.
+Cluster "protocol-and-client" (crates/bractea-protocol/src/ plus crates/bractea-client/src/: wire types, events, redaction, surface model). Leaf-crate cohesion findings; small, mostly mechanical edits.
+Cluster "server-and-bin" (crates/bractea-server/src/, crates/bractea/src/main.rs, crates/bractea-tui/src/). Highest-severity single finding lives here (unauthenticated HTTP control surface); composition-root parameter sprawl also lands here.
+Cluster "support-crates" (crates/bractea-config/src/, crates/bractea-store/src/, crates/bractea-test-support/src/). Test-double fidelity (store redaction contract, cassette panics) plus broker registry.
+
+## Backlog Decisions
+- auto/clippy_warning-assigning_clones -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-cargo_common_metadata -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-cast_lossless -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-cast_possible_truncation -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-cast_possible_wrap -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-cast_precision_loss -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-default_trait_access -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-doc_markdown -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-expect_used -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-format_push_string -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-ignored_unit_patterns -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-items_after_statements -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-manual_let_else -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-map_unwrap_or -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-match_same_arms -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-match_wildcard_for_single_variants -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-missing_errors_doc -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-missing_fields_in_debug -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-missing_panics_doc -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-multiple_crate_versions -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-must_use_candidate -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-needless_continue -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-needless_pass_by_value -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-panic -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-redundant_closure_for_method_calls -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-return_self_not_must_use -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-semicolon_if_nothing_returned -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-similar_names -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-single_match_else -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-struct_excessive_bools -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-too_many_lines -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-uninlined_format_args -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-unnecessary_debug_formatting -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-unnecessary_literal_bound -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-unnecessary_wraps -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-unused_async -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/clippy_warning-used_underscore_binding -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/rustdoc_warning -> promote (mechanical detector backlog; executes after review clusters clear, many are autofixable)
+- auto/security-hardcoded_secret_value -> promote (security-shaped; verify during execution before cosmetic clusters)
+
+## Skip Decisions
+Three findings are skipped rather than clustered, per observe verdicts: two trivial-rename style findings whose churn exceeds comprehension value, and one casing finding whose impact was overstated. They remain tracked as temporary skips, not wontfix, so strict scoring still counts them honestly.
+
+## Recurring patterns
+Authorization consistency and cross-module architecture dominate severity: the same root causes (egress authorization implemented twice, tool-shape knowledge hardcoded across crates, redaction ownership split between loop/store/test-double) were independently found by multiple dimensions, which corroborates them and argues for fixing the shared root rather than each surface separately. Error consistency findings cluster in sandbox/tools error-swallowing paths. Elegance findings (high/mid/low) repeatedly cite the same oversized files (agent loop, policy lib, proxy, web tool), so file-size reduction is a cross-cutting execution theme rather than three separate efforts. Mechanical backlog (Code quality detectors, ~668 issues dominated by future-proofing and clippy classes) overlaps the same files; review clusters execute first because their fixes change the contracts the mechanical fixes must conform to.

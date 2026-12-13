@@ -1,0 +1,56 @@
+{
+  "dimension": "incomplete_migration",
+  "score": 88,
+  "assessments": {
+    "incomplete_migration": 88.0
+  },
+  "dimension_judgment": {
+    "incomplete_migration": {
+      "dimension_character": "Migrations are largely complete or intentionally bounded rather than drifting: the config split is documented as deliberate ownership (historical bractea-config crate name with a single broker module), the provider cached_tokens rename landed end-to-end with only a tested serde tape alias remaining, effective_annotations has one canonical kernel implementation with a thin documented delegator in bractea-policy, and the policy legacy text parse is live fail-safe input, not a retired shape. Remaining compat surface (MCP legacy initialize fallback, serde aliases) is external-protocol or stored-tape compatibility, which the rubric explicitly skips.",
+      "score_rationale": "88 sits above the 80 anchor ('old and new patterns coexisting, unclear which to follow') because completed renames actually removed their spellings and bounded compat is documented at the seam, but below 90 because one stale deprecated shim survives with a false justification (bwrap::stage claims outside callers pending rename, yet has zero). That single residue is isolated, not systemic dual-path confusion."
+    }
+  },
+  "dimension_notes": {
+    "incomplete_migration": {
+      "issues_preventing_higher_score": "The deprecated bwrap::stage shim (crates/bractea-sandbox/src/bwrap.rs:314-322) claims to be retained for outside call sites pending rename to argv_prefix, but workspace-wide grep shows zero callers — the rename is complete and the shim was never deleted. Removing it (and auditing for any other #[deprecated] symbols) is what would lift this into the 90s."
+    }
+  },
+  "files_read": [
+    "crates/bractea-client/src/model.rs",
+    "crates/bractea-config/src/lib.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-kernel/src/provider.rs",
+    "crates/bractea-kernel/src/store.rs",
+    "crates/bractea-mcp/src/lib.rs",
+    "crates/bractea-mcp/src/spawn.rs",
+    "crates/bractea-protocol/src/annotations.rs",
+    "crates/bractea-protocol/src/content.rs",
+    "crates/bractea-protocol/src/ids.rs",
+    "crates/bractea-protocol/src/sandbox.rs",
+    "crates/bractea-provider/src/lib.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-sandbox/src/lib.rs",
+    "crates/bractea-sandbox/src/seccomp.rs",
+    "crates/bractea-tools/src/loadout.rs",
+    "crates/bractea-sandbox/src/bwrap.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-protocol/src/events.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "incomplete_migration",
+      "identifier": "deprecated_bwrap_stage_shim_zero_callers",
+      "summary": "Deprecated bwrap::stage shim retained with zero callers; its 'pending rename' justification is stale",
+      "related_files": [
+        "crates/bractea-sandbox/src/bwrap.rs"
+      ],
+      "evidence": [
+        "crates/bractea-sandbox/src/bwrap.rs:314-322: #[deprecated(note = \"renamed to argv_prefix...\")] pub fn stage(spec) { argv_prefix(spec) } with doc 'retained for existing call sites outside this crate pending their rename to the precise name'",
+        "Workspace-wide grep for bwrap::stage / stage(spec call sites returns only the definition at bwrap.rs:320 — zero callers remain; the rename is complete but the shim was never removed"
+      ],
+      "suggestion": "Delete bwrap::stage and its deprecated note; all call sites already use argv_prefix. If external consumers are ever a concern, that belongs in a changelog, not a live deprecated alias in a pre-1.0 workspace crate.",
+      "confidence": "high"
+    }
+  ]
+}

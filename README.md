@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <sub>One self-sufficient skill document — loads natively in any agent harness, no installers</sub>
+  <sub>One self-sufficient skill document — `amussis skill install` places it where your harness loads skills</sub>
 </p>
 
 <hr>
@@ -156,10 +156,14 @@ uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussi
 
 ## Hand it to your agent
 
-Paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
+Before pasting, the operator (not the agent) chooses a review anchor secret of 32+ characters and exports it in the environment the agent harness inherits — `export AMUSSIS_REVIEW_ANCHOR_KEY="<the secret>"`. It is the HMAC key that makes review imports trusted; it must never appear in the repository, in chat, or in any paste. Then paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
 
 ```text
 Install Amussis (Python 3.11+) and use it to improve this codebase.
+
+If AMUSSIS_REVIEW_ANCHOR_KEY is unset or shorter than 32 characters in your
+environment, STOP and ask the operator to set it themselves — never invent,
+generate, or write down a key yourself.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 amussis skill install
@@ -169,19 +173,18 @@ First — before anything else — read the skill file that just landed
 bundled copy). It is the operating manual: workflow, gates, review protocol,
 and scoring rules. Everything below is a summary; the skill is authoritative.
 
-export AMUSSIS_REVIEW_ANCHOR_KEY="<the-operator-pastes-a-secret-32-plus-chars-here>"
-# operator env only, never committed; the operator sets it BEFORE the first scan/review
 printf '\n.amussis/\n' >> .gitignore
 git checkout -b amussis/code-health   # health work never lands directly on main
 amussis scan --path .
 
 Goal: the highest honest strict score (`amussis status` shows it; the default
-target is 85). Loop exactly as the skill describes: `amussis next`, do the one
-item it prints, run the resolve command it prints, then `amussis next` again.
+target is operator-configurable; 85 is the built-in default). Loop exactly as
+the skill describes: `amussis next`, do the one item it prints, run the
+resolve command it prints, then `amussis next` again.
 Do not skip or batch items, do not rescan mid-queue, and never self-initiate a
 review the queue did not offer. A resolve exiting 3 is a workflow gate to
 clear, not a blocker. Stop when `amussis next` reports no matching items and
-`amussis status` shows the strict score at or above the target; report genuine
+`amussis status --json` shows `strict_target.state` at or above; report genuine
 blockers instead of working around them.
 ```
 

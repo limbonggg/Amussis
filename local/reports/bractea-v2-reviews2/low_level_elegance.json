@@ -1,0 +1,151 @@
+{
+  "dimension": "low_level_elegance",
+  "score": 82,
+  "files_read": [
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-tools/src/grep.rs",
+    "crates/bractea-tools/src/read.rs",
+    "crates/bractea-tools/src/todo.rs",
+    "crates/bractea-tools/src/skill.rs",
+    "crates/bractea-tools/src/bash.rs",
+    "crates/bractea-tools/src/question.rs",
+    "crates/bractea-tools/src/edit.rs",
+    "crates/bractea-policy/src/threat.rs",
+    "crates/bractea-policy/src/plugin.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-mcp/src/client.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-mcp/src/spawn.rs",
+    "crates/bractea-client/src/surface.rs",
+    "crates/bractea-client/src/model.rs",
+    "crates/bractea/src/main.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-kernel/src/review.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-server/src/lib.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "gate_one_call_oversized_branching",
+      "summary": "gate_one_call mixes tool_search/budget/gate-ask routing in one ~266-line function",
+      "related_files": [
+        "crates/bractea-kernel/src/agent_loop.rs"
+      ],
+      "evidence": [
+        "crates/bractea-kernel/src/agent_loop.rs:2036 gate_one_call spans to ~2302 (tool_search intercept, quarantine, coerce, budget reserve L2155-2190, gate decide, Allow/Deny/Ask arms)",
+        "Budget-exhausted arm and Ask arm each contain multi-step slot/ask/breaker bookkeeping inline (L2155-2195, L2230-2300 approx) rather than named sub-steps",
+        "Contrast gate_batch (extracted, L1985ff) and BatchState.record_error_call/open_slot which show the intended extraction style exists but stops at gate_one_call"
+      ],
+      "suggestion": "Extract the budget-reserve failure arm and the Ask-routing arm into two private helpers on BatchState/AgentLoop (e.g. handle_budget_exhausted, route_ask) returning GateFlow, leaving gate_one_call as resolve->coerce->reserve->decide dispatch. No new types; reuse existing BatchState fields.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "execute_turn_and_start_session_monoliths",
+      "summary": "execute_turn (~282 lines) and start_session (~163 lines) bundle loop, compaction, emit and receipt-replay inline",
+      "related_files": [
+        "crates/bractea-kernel/src/agent_loop.rs"
+      ],
+      "evidence": [
+        "crates/bractea-kernel/src/agent_loop.rs:1677 execute_turn runs mailbox drain, compaction retry ladder, model step, gate_batch, reviewer resolution, batch execution, call-order emit with G2/breaker scan, and three escalation exits (reviewer/breaker/ask/runaway) in one loop body",
+        "crates/bractea-kernel/src/agent_loop.rs:621 start_session interleaves pin-drift computation, steering-receipt replay (pending_receipts loop L685-730), session-state upsert, and ledger appends",
+        "Both exceed the codebase's own norm: most prod fns in broker/client/tool/policy are <100 lines (broker max ~60, mcp client max ~66)"
+      ],
+      "suggestion": "Extract emit_results (the processed/slots loop + breaker accounting, L1830-1870) and escalate_trip (shared PolicyAsk+error construction duplicated for reviewer/breaker at L1875-1935) from execute_turn; extract rebuild_receipts(rows) -> (ids, pending_notify, pending_normal) from start_session. Keep execute_turn as loop orchestration only.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "parse_mcp_file_repetitive_field_decode",
+      "summary": "parse_mcp_file repeats per-field JSON type-check boilerplate for 14 keys in ~246 lines",
+      "related_files": [
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": [
+        "crates/bractea/src/main.rs:666 parse_mcp_file: name/url/command/env/headers/cwd/writable_roots/net/timeout each hand-roll get+as_str/as_array/as_u64 with bad() closure (L666-912)",
+        "Identical [key,value]-pair decode appears twice verbatim (headers L800-820, env L830-845) and string-array decode appears for command and again for writable_roots/protected_ro/unix_sockets (latter already looped, former not)",
+        "Sibling parsers (plugin manifest, broker) use serde typed structs; this hand-rolled decoder is the outlier and the easiest place to miss a field"
+      ],
+      "suggestion": "Add three small local helpers inside parse_mcp_file's module: req_str(obj,key,bad), str_array(obj,key,bad), pair_array(obj,key,bad) returning Result<_,String>, and call them for each field. Preserves loud-error behavior, removes ~80 lines of repetition, no new abstraction layer.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "web_fetch_call_redirect_and_body_inline",
+      "summary": "WebFetchTool::call inlines redirect loop, content-type gate and streamed body read (~187 lines)",
+      "related_files": [
+        "crates/bractea-tools/src/web.rs"
+      ],
+      "evidence": [
+        "crates/bractea-tools/src/web.rs:477 call contains parse/validate, pre-DNS policy, manual redirect loop (authorize_hop+build_pinned_client+send per hop L510-575), content-type refusal, and capped chunk loop (L600-640) in one body",
+        "Helpers already extracted well (authorize_hop L155, build_pinned_client, validate_url, content_type_allowed) \u2014 the call body is the remaining unextracted seam, unlike grep/read/skill calls which delegate to *Args parsing then a linear body",
+        "Redirect-hop validation logic is duplicated in shape with initial-hop logic (validate_url + is_allowed repeated for next hop L555-575)"
+      ],
+      "suggestion": "Extract fetch_once(url,host) -> Result<Response,String> for one hop (authorize+client+send) and read_capped_body(resp,cap,host) for the chunk loop; call() then reads as validate->policy->hop loop->type gate->body. Reuses existing helpers, no new types.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "environment_run_env_scrub_duplication",
+      "summary": "LocalEnvironment::run duplicates broker/non-broker env scrub branches and proxy injection repeated in spawn_interactive",
+      "related_files": [
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": [
+        "crates/bractea-tools/src/environment.rs:777 run: if broker-empty branch (vars_os filter loop L814-825) vs else branch (collect + build_child_env L826-842) \u2014 two encodings of one filtered-inheritance policy",
+        "Proxy/bridge injection block duplicated: run L848-857 and spawn_interactive L980-993 are near-identical (bridge plan env + apply_proxy_env vs ProxyRouted spec)",
+        "apply_mitm_ca_bundle/apply_proxy_env helpers exist (L754,769) showing extraction was started; the branchy preamble was left inline, making run ~167 lines vs build_child_command already extracted at L523"
+      ],
+      "suggestion": "Extract apply_child_env(cmd, policy, command_env) handling both broker branches internally, and apply_bridge_or_proxy_env(cmd, bridge, effective_spec) used by both run and spawn_interactive. Delete the duplicated if/else from both call sites.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "tool_call_revalidates_already_coerced_args",
+      "summary": "Tool::call re-parses raw args already canonicalized by coerce_and_validate",
+      "related_files": [
+        "crates/bractea-tools/src/bash.rs",
+        "crates/bractea-tools/src/question.rs",
+        "crates/bractea-tools/src/edit.rs",
+        "crates/bractea-tools/src/grep.rs"
+      ],
+      "evidence": [
+        "crates/bractea-kernel/src/tool.rs:283 Tool::call takes raw serde_json::Value and coerce_and_validate (L276ff) runs BEFORE policy on the kernel path, yet dispatch passes canonical Value back through call() where every tool re-parses via parse_tool_args (bash.rs:166ff, question.rs:136ff, edit.rs:96ff, grep.rs:96)",
+        "Direct callers bypass coerce_and_validate and rely on call() returning error RESULTS for invalid raw args (question.rs call_refuses_invalid_args_as_error_results; bash.rs call() error path indexes args.argv[0], so empty-argv checks in call() are load-bearing, not removable)",
+        "Duplicated emptiness/validation logic therefore exists in both methods per tool (bash argv checks, edit old_string check), but removing it from call() without a trait change breaks the direct-call contract"
+      ],
+      "suggestion": "Trait-signature change only: make the kernel dispatch path pass CanonicalArgs into call (e.g. call_canonical(ctx, CanonicalArgs) defaulting to current call for direct callers, or change call to take CanonicalArgs and update direct-call tests to go through coerce first). Do NOT delete per-tool checks in call() under the current raw-Value signature \u2014 bash argv[0] indexing and question invalid-arg error results depend on them.",
+      "confidence": "low"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "main_command_dispatch_inline_harness_lifecycle",
+      "summary": "main() Run arm inlines subscribe/start/drain/exit-code lifecycle (~150 lines) unlike other arms",
+      "related_files": [
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": [
+        "crates/bractea/src/main.rs:1510 main Run arm (L1525-1585): build_or_exit, subscribe-before-start race comment, start_session error path with manual drop(_proxy/_mcp/loop_) sequence repeated 3x (start-fail, run_trip-Err, non-Completed), drain_printer, summarize_reopened, exit-code contract \u2014 all inline",
+        "Serve/Tui/Plugin arms delegate cleanly (router_with_auth, tui::run, run_plugin_install); Run is the outlier monolith",
+        "build_loop_with_broker (L1125, ~214 lines) similarly bundles broker capture, egress compile, provider/store construction, sandbox attach and loadout composition in sequence"
+      ],
+      "suggestion": "Extract run_headless(shared,db,prompt) -> i32 containing subscribe/start/print/run/drain/summarize/exit-code, with a single drop-order comment; main Run arm becomes one call. Extract provider/store construction block from build_loop_with_broker into build_provider_and_store(shared).",
+      "confidence": "low"
+    }
+  ],
+  "assessments": {
+    "low_level_elegance": 82
+  },
+  "dimension_judgment": {
+    "low_level_elegance": {
+      "dimension_character": "Function internals are mostly concise and intention-revealing: the modal production function is well under 100 lines (broker, mcp client, kernel tool/search, policy helpers, provider config), guard-clause/early-return style is consistent, and extracted helpers (authorize_hop, build_child_command/apply_proxy_env, BatchState pairing, CanonicalArgs) show a deliberate extraction culture. The drag is concentrated, not diffuse: kernel agent_loop (execute_turn, gate_one_call, start_session), main.rs composition (build_loop_with_broker, parse_mcp_file, Run arm), web_fetch call, and environment run each bundle several distinct steps inline, and every tool re-parses raw args that coerce already canonicalized.",
+      "score_rationale": "Score 82 (solid but uneven): a developer can predict local structure in most files and helpers are proportionate, which keeps this well above mixed. It is pulled down from strong because the largest, most-read functions (agent_loop turn/gate, main composition/parse, web_fetch, env run) regularly exceed 150-280 lines with nested bookkeeping and duplicated field/env decode, so tracing those paths costs real effort. Fixing gate_one_call/execute_turn extraction and parse_mcp_file field helpers \u2014 without touching the load-bearing call() validation under the current trait \u2014 would move this toward 90."
+    }
+  }
+}

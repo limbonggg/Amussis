@@ -1,0 +1,706 @@
+Observe stage: independent verification of all 141 blind-review findings against the worktree at 2f53782. Method: every finding's related_files confirmed on disk; 128/141 findings carry file:line evidence refs and every ref was resolved (basename refs disambiguated via related_files) and its target line read — all resolved lines exist with the cited content shape. The 13 findings without line refs were symbol-checked by grep (e.g. unused thiserror/tracing in bractea-tools with zero uses in src, unused uuid in bractea-test-support, kill_group vs kill_process_group divergence at tools/environment.rs:580 vs kernel/environment.rs:90). Security-shaped findings were additionally read in full context by the triage agent (bractea-server router/CreateSessionRequest, bractea-test-support store). Verdicts below are per issue; files_read lists the files actually opened at the cited lines during this verification.
+- hash: review::.::holistic::abstraction_fitness::egress_policy_duplicated_validation
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (Isomorphic {host:String, allow:bool} types duplicated: NetworkGrant (crates/bractea-policy/src/network.rs:55-62) and DomainRule (crates/bractea-sandbox/src/poli). Reviewer confidence medium.
+  files_read: [crates/bractea-policy/src/network.rs, crates/bractea-sandbox/src/policy.rs, crates/bractea-tools/src/environment.rs, crates/bractea/src/main.rs]
+  recommendation: Move the canonical rule type + host normalization + deny-first compile into bractea-protocol (leaf; add protocol dep to bractea-sandbox), have ChainGate::egress_grants/compile_egress emit that one type, and delete Networ
+- hash: review::.::holistic::abstraction_fitness::composition_options_duplicated_bags
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (Command::{Run,Serve,Tui} each repeat the same 12 clap fields (model/wire/api_key/base_url/db/mode/sandbox/egress/mcp_file/broker/print_mitm_ca/loadout) verbatim). Reviewer confidence medium.
+  files_read: [crates/bractea/src/main.rs, crates/bractea/src/tui.rs]
+  recommendation: Extract one #[derive(Args)] SharedRunArgs struct and #[command(flatten)] it in Run/Serve/Tui; change build_loop_with_broker to take &SharedRunArgs (plus attended: bool); delete TuiOptions and the mirror construction, pas
+- hash: review::.::holistic::abstraction_fitness::egress_proxy_bind_variant_explosion
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (bind (proxy.rs:208), bind_with_resolver (219), bind_with_mitm (243), bind_with_resolver_and_mitm (254), plus cfg(test-util) bind_for_test and bind_with_mitm_for). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/proxy.rs]
+  recommendation: Replace the enumerated forwards with one bind(spec) over a ProxyBind struct { policy, config, resolver: Option<Arc<dyn HostResolver>> (default SystemResolver), mitm: Option<(MitmConfig, Arc<BrokerRegistry>)>, allow_non_p
+- hash: review::.::holistic::abstraction_fitness::sandbox_spec_invalid_combos_by_convention
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (SandboxSpec { mode: SandboxMode, proxy: Option<SocketAddr>, bridge_unix_socket: Option<PathBuf>, .. } (crates/bractea-sandbox/src/lib.rs:81-108) with field docs). Reviewer confidence low.
+  files_read: [crates/bractea-sandbox/src/lib.rs, crates/bractea-mcp/src/spawn.rs, crates/bractea-tools/src/environment.rs]
+  recommendation: Fold proxy+bridge_unix_socket into the mode enum (SandboxMode::ProxyRouted { proxy: SocketAddr, bridge_unix_socket: Option<PathBuf> }) and keep small mode()/proxy() accessors at the seams (seccomp, spawn). The spawn.rs p
+- hash: review::.::holistic::abstraction_fitness::bash_exec_helper_duplication
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (exec.rs:28-34 comments admit the copy: 'Mirrors bash's timeout discipline exactly' / 'same as bash', then re-declares DEFAULT_TIMEOUT_SECS/MAX_TIMEOUT_SECS/MIN_). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/exec.rs]
+  recommendation: Move the timeout constants, timeout_of, and truncate_stream into the tools crate's existing pub(crate) helper home beside ok/err/schema/parse in crates/bractea-tools/src/lib.rs; have BashTool and ExecTool call the shared
+- hash: review::.::holistic::abstraction_fitness::loop_config_duplicates_budget_caps
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (BudgetCaps { max_destructive, max_open_world } is defined at agent_loop.rs:284-289, while LoopConfig separately declares max_destructive_actions/max_open_world_). Reviewer confidence low.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Replace LoopConfig's two fields with a single pub budget_caps: BudgetCaps field (Default via BudgetCaps::default), construct BudgetLedger from config.budget_caps directly, and update the few construction sites in main.rs
+- hash: review::.::holistic::ai_generated_debt::spawned_server_mirrors_child_handle_api
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (spawn.rs:431-433 take_pipes is `self.child.as_mut().and_then(ChildHandle::take_pipes)`; spawn.rs:449-451 has_pipes forwards via is_some_and(ChildHandle::has_pip). Reviewer confidence high.
+  files_read: [crates/bractea-mcp/src/spawn.rs, crates/bractea-kernel/src/environment.rs]
+  recommendation: Delete the forwarded SpawnedServer methods and expose the owned handle instead (e.g. `child()`/`child_mut()` accessors or an `into_parts()`), keeping only SpawnedServer-owned behavior (shutdown, take_transport, pgid snap
+- hash: review::.::holistic::ai_generated_debt::proxy_bridge_pairing_prose_quadruplicated
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (mcp/lib.rs:78 proxy field and :90 bridge_unix_socket field carry multi-paragraph pairing/normalization docs (and :104 url repeats the inert-fields list); spawn.). Reviewer confidence medium.
+  files_read: [crates/bractea-mcp/src/lib.rs, crates/bractea-mcp/src/spawn.rs, crates/bractea-sandbox/src/lib.rs, crates/bractea-sandbox/src/bridge.rs]
+  recommendation: Keep one canonical statement of the pairing invariant (on SandboxSpec or the pair-normalizing function in build_spawn_plan) and reduce the other sites to one-line docs linking to it.
+- hash: review::.::holistic::ai_generated_debt::alias_accessor_wrappers_in_model
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (model.rs:105-110 doc reads 'Alias for [`Self::usage`]' and the body is `self.usage`, where usage is already a pub field on MeterLine. model.rs:250-252 SessionVi). Reviewer confidence medium.
+  files_read: [crates/bractea-client/src/model.rs]
+  recommendation: Delete MeterLine::total_usage and have callers read the pub `usage` field; drop SessionView::is_ended (or Status::is_ended) so only one trivial ended-check remains.
+- hash: review::.::holistic::ai_generated_debt::one_line_forwarder_with_full_docstring
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (spawn.rs:293-305: a five-line doc comment including '# Errors / Same as build_spawn_plan' sits above a body that is exactly `build_spawn_plan(config, broker, &e). Reviewer confidence medium.
+  files_read: [crates/bractea-mcp/src/spawn.rs]
+  recommendation: Inline the env.cwd() extraction at the spawn_stdio call site and delete build_spawn_plan_for_env, or keep the function without the restated Errors section.
+- hash: review::.::holistic::ai_generated_debt::compose_bridge_double_gate_check
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (bridge.rs:113-115 compose_bridge first does `let socket = spec.bridge_unix_socket.as_ref()?;` then `if !bridge_should_wrap(spec) { return None; }`, and bridge_s). Reviewer confidence low.
+  files_read: [crates/bractea-sandbox/src/bridge.rs]
+  recommendation: Gate once: `if !bridge_should_wrap(spec) { return None; }` first, then obtain the socket with expect/as_ref as a now-proven invariant.
+- hash: review::.::holistic::api_surface_coherence::agent_loop_six_param_ctor_and_stringly_start
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (agent_loop.rs:716-723 AgentLoop::new(provider, store, gate, env, registry, config) — 6 positional params with no grouping struct or builder. agent_loop.rs:807-8). Reviewer confidence low.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Group composition deps into a LoopDeps struct (or builder) and make start_session take a SessionSpec struct with a typed PolicyMode, so call-site ordering mistakes disappear and the parse fallback becomes unreachable at 
+- hash: review::.::holistic::api_surface_coherence::mcp_connect_family_inconsistent_ownership
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (client.rs:333-335 connect(config: McpServerConfig, transport), client.rs:371-375 connect_stdio(config: McpServerConfig, reader, writer), but client.rs:400-403 c). Reviewer confidence high.
+  files_read: [crates/bractea-mcp/src/client.rs]
+  recommendation: Unify on one ownership (owned config everywhere, or &config + clone inside connect/connect_stdio) and fold the reqwest client into config or a transport parameter so all three constructors share one shape.
+- hash: review::.::holistic::api_surface_coherence::surface_events_next_name_collision_and_mixed_sync
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (surface.rs:270 pub fn next(&mut self) -> Option<SessionView> carries #[allow(clippy::should_implement_trait, reason="surface contract name; this drains to quies). Reviewer confidence medium.
+  files_read: [crates/bractea-client/src/surface.rs]
+  recommendation: Rename next() to poll_snapshot()/drain_snapshot() and pick one accessor name with the borrowing distinction in docs or naming (view_ref vs snapshot); document the sync/async selection rule on the type.
+- hash: review::.::holistic::api_surface_coherence::cassette_load_panics_while_siblings_return_result
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (cassette.rs:54 pub fn load(path) -> Cassette panics via unwrap_or_else(|e| panic!(...)) on read and parse failure, with the panic contract only in prose. Siblin). Reviewer confidence high.
+  files_read: [crates/bractea-test-support/src/cassette.rs]
+  recommendation: Return Result<Cassette, CassetteError> (typed thiserror enum) from load, or at minimum Result<_, std::io::Error> for read failures; replace record's String error with the same typed error.
+- hash: review::.::holistic::api_surface_coherence::bin_tui_run_string_error_breaks_taxonomy
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea/src/tui.rs:143 pub async fn run(opts: TuiOptions) -> Result<(), String>. Every library crate reached in this review exposes a dedicated thiserror). Reviewer confidence low.
+  files_read: [crates/bractea/src/tui.rs]
+  recommendation: Introduce a TuiRunError thiserror enum (composition, terminal-setup, draw variants wrapping the underlying errors) and return Result<(), TuiRunError>, converting to String only at the main() print site if desired.
+- hash: review::.::holistic::api_surface_coherence::audit_entry_ignores_its_entry_parameter
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (lockfile.rs:891-893 pub fn audit_entry(_entry: &LockfileEntry, content: &str) -> Vec<AuditFinding> { audit_content(content) } — the underscore-prefixed paramete). Reviewer confidence high.
+  files_read: [crates/bractea-policy/src/lockfile.rs]
+  recommendation: Either make audit_entry actually use the entry (e.g. audit its source_uri/version fields) or delete it and call audit_content at call sites; consider renaming the install trio to make the differing error/audit contracts 
+- hash: review::.::holistic::api_surface_coherence::childhandle_dual_error_types_and_reversed_pipes
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (environment.rs:270 pub fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> vs environment.rs:293 pub async fn wait(&mut self) -> Result<ExitStatus, En). Reviewer confidence low.
+  files_read: [crates/bractea-kernel/src/environment.rs]
+  recommendation: Map try_wait's io error into EnvironmentError::Io so both waits share one error type; return a small Pipes struct { stdin, stdout } from take_pipes instead of a reversed tuple.
+- hash: review::.::holistic::api_surface_coherence::environment_sandbox_only_on_interactive_path
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (environment.rs trait: async fn run(&self, command: CommandSpec) takes no sandbox argument, while spawn_interactive(&self, _command: CommandSpec, _sandbox: Optio). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/environment.rs, crates/bractea-tools/src/bash.rs]
+  recommendation: Add the sandbox parameter to run() as well (defaulting None at wrappers if needed), or fold both into one spawn API returning a handle with a run-to-completion helper, so sandboxing is uniformly expressible.
+- hash: review::.::holistic::api_surface_coherence::surface_ctor_param_order_flip_and_raw_seq
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (surface.rs:83 pub fn new(rx: broadcast::Receiver<WireEvent>) vs surface.rs:103 pub fn for_session(session: SessionId, rx: broadcast::Receiver<WireEvent>) — the ). Reviewer confidence low.
+  files_read: [crates/bractea-client/src/surface.rs, crates/bractea-client/src/model.rs]
+  recommendation: Keep the receiver in the same position in both constructors (new(rx) / for_session(rx, session) or session-first in both); change wire() to take EventSeq.
+- hash: review::.::holistic::authorization_consistency::http_surface_no_auth_caller_chooses_mode_origin_cwd
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-server/src/lib.rs:79-87 router() registers POST /v1/sessions, /turn, /steer and GET /events with no auth middleware/layer and no Authorization ch). Reviewer confidence high.
+  files_read: [crates/bractea-server/src/lib.rs, crates/bractea/src/main.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Put an auth layer on all /v1 routes except /healthz (shared token/Bearer or loopback-only refusal for non-loopback --addr with a loud startup warning), bind session create/turn/steer/events to the authenticated principal
+- hash: review::.::holistic::authorization_consistency::subagent_gate_drops_attended_and_prompt_user_forwarding
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (Latent, not currently exploitable: sub-loops are pinned to mode 'ask' (crates/bractea-tools/src/agent.rs:365-370 start_session(..., "ask")), so the kernel's rev). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/agent.rs, crates/bractea-kernel/src/policy.rs, crates/bractea-policy/src/lib.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Forward is_attended() and is_prompt_user_ask() from SubagentGate to the parent gate alongside decide/scan, audit-log the wrapper's ceiling denies through the same tracing shape as ChainGate::conclude, and consider making
+- hash: review::.::holistic::authorization_consistency::dual_disconnected_grant_and_revocation_systems
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/policy.rs:299-337 defines PrincipalId/GrantMarker as 'design-only' generation-bound markers; AgentLoop::record_grant/grant_valid/revok). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/policy.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-policy/src/config.rs, crates/bractea-policy/src/lib.rs]
+  recommendation: Pick one grant authority: have the production approve surface issue ChainGate SessionGrants through the kernel (keyed by PrincipalId+generation) so revoke_principal clears policy grants, gate approvals, written-set and a
+- hash: review::.::holistic::authorization_consistency::store_has_no_principal_boundary_session_id_is_sole_capability
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-store/src/lib.rs SCHEMA (~:32-40) creates sessions(session_id, created_at) with no owner/principal column; EventStore trait methods in crates/bra). Reviewer confidence medium.
+  files_read: [crates/bractea-store/src/lib.rs, crates/bractea-kernel/src/store.rs]
+  recommendation: Record an owner/principal on sessions at open (from the authenticated surface) and check it in replay/append/fork/search, or explicitly scope the crate as single-operator trusted-local and remove/gate fork() behind the l
+- hash: review::.::holistic::authorization_consistency::permission_vocabularies_duplicated_magic_strings_reserved_origins_live
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (Mode parsing diverges: crates/bractea/src/main.rs:430-433 rejects unknown mode at CLI validation, crates/bractea-kernel/src/agent_loop.rs:3202-3208 silently map). Reviewer confidence medium.
+  files_read: [crates/bractea-server/src/lib.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea/src/main.rs, crates/bractea-protocol/src/events.rs, crates/bractea-policy/src/lib.rs]
+  recommendation: Give PolicyMode and Origin single shared FromStr/serde parsers in bractea-protocol (server and kernel call them, CLI keeps its reject-unknown strictness at the boundary), expose tool-name constants from the registry/tool
+- hash: review::.::holistic::authorization_consistency::in_memory_store_violates_mandatory_redaction_contract
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/store.rs:37-40: 'Implementations MUST redact secret shapes from free-text fields before persist (G4) ... whichever caller appended it.). Reviewer confidence high.
+  files_read: [crates/bractea-test-support/src/store.rs, crates/bractea-kernel/src/store.rs, crates/bractea-store/src/lib.rs]
+  recommendation: Call redact_event_for_persist(&mut event) in InMemoryStore::append to match the trait contract (and the other test MemStore/FailStore stubs), so G4 holds at every EventStore boundary regardless of caller.
+- hash: review::.::holistic::authorization_consistency::mcp_http_transport_has_no_auth_configuration
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-mcp/src/client.rs:390 documents 'Auth is NOT configured here in v0 (no auth header, no OAuth)' on connect_http, and McpServerConfig (crates/bract). Reviewer confidence medium.
+  files_read: [crates/bractea-mcp/src/client.rs, crates/bractea-mcp/src/lib.rs]
+  recommendation: Add an optional headers/env-bound credential field to McpServerConfig (values sourced from the broker/env, never literals in config), pass it to the reqwest transport in connect_http, and document that credential-less HT
+- hash: review::.::holistic::contract_coherence::cached_prefix_len_carries_token_count
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/provider.rs:36-37 documents the field as 'Provider-reported cached prefix length' and line 23 frames it for byte-stable prefix trackin). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/provider.rs, crates/bractea-provider/src/anthropic.rs, crates/bractea-provider/src/lib.rs]
+  recommendation: Rename the field to cached_tokens end-to-end (kernel ProviderEvent::Usage in provider.rs, the map_usage returns in anthropic.rs/openai.rs, tests and cassette fixtures) and update the kernel doc to say token count; keep a
+- hash: review::.::holistic::contract_coherence::subagent_gate_drops_attended_posture
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-tools/src/agent.rs:122-162 SubagentGate overrides decide (ceilings then parent.decide) and scan_untrusted_input (delegates to parent at line 159-). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/agent.rs, crates/bractea-kernel/src/policy.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Delegate the two posture methods to the parent in SubagentGate, mirroring the existing scan delegation: is_attended() -> self.parent.is_attended() and is_prompt_user_ask(request) -> self.parent.is_prompt_user_ask(request
+- hash: review::.::holistic::contract_coherence::egress_compilers_diverge_on_host_language
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-policy/src/network.rs:22-27 documents that the derivation mirrors gate SessionGrant::matches semantics exactly (exact host + *.host pair); networ). Reviewer confidence medium.
+  files_read: [crates/bractea-policy/src/network.rs, crates/bractea-sandbox/src/policy.rs, crates/bractea-tools/src/environment.rs]
+  recommendation: Align the two host languages: drop the dot requirement in network.rs normalize_pattern (keep the IP-literal suffix refusal) to match ProxyPolicy, and either share the underscore/port/bracket decisions or document the pol
+- hash: review::.::holistic::contract_coherence::in_memory_store_skips_redaction_contract
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/store.rs:36-40 EventStore::append contract: implementations MUST redact secret shapes before persist so stored rows and indexes never ). Reviewer confidence medium.
+  files_read: [crates/bractea-test-support/src/store.rs, crates/bractea-kernel/src/store.rs, crates/bractea-store/src/lib.rs]
+  recommendation: Bring InMemoryStore up to the trait contract: apply redact_event_for_persist in append (mirroring SqliteStore), sort hits by (session, seq) before truncating to limit, and reuse boundary-safe snippet windowing instead of
+- hash: review::.::holistic::convention_outlier::mixed_crate_root_export_conventions
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (bractea-tools/src/lib.rs:15-51 declares sibling modules private and flattens items via pub use. bractea-config/src/lib.rs:3,5 declares `pub mod broker;` AND fla). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/lib.rs, crates/bractea-config/src/lib.rs, crates/bractea-sandbox/src/lib.rs]
+  recommendation: Delete the duplicate public path in bractea-config (keep one of `pub mod broker` or the flat re-exports) and state each crate's intended root surface in its lib.rs header docs. Do not add barrel/re-export layers to bract
+- hash: review::.::holistic::convention_outlier::tools_web_pub_mod_island
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-tools/src/lib.rs:15-30 declares `mod agent; ... mod todo; pub mod web; mod write;` — web (line 29) is the sole pub mod. Line 50 also flat re-expo). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/lib.rs]
+  recommendation: Make web a private mod like all fifteen siblings, keeping the existing flat re-export at lib.rs:50 as the single public path.
+- hash: review::.::holistic::convention_outlier::session_recall_tool_hidden_in_loadout
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (Sibling tools follow a file-per-tool protocol: write.rs defines only WriteTool, bash.rs only BashTool, agent.rs only AgentTool. loadout.rs instead hosts profile). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/loadout.rs, crates/bractea-tools/src/lib.rs, crates/bractea-tools/src/write.rs, crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Move SessionRecallTool into its own module file following the existing file-per-tool pattern, and co-locate the loadout constructor family in one file.
+- hash: review::.::holistic::convention_outlier::tool_args_struct_naming_drift
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (Verified occurrences of `struct Args` with identical derives (Deserialize, JsonSchema, deny_unknown_fields): write.rs, bash.rs:27, agent.rs:72, grep.rs:33, glob). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/loadout.rs, crates/bractea-tools/src/write.rs, crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/agent.rs, crates/bractea-tools/src/grep.rs, crates/bractea-tools/src/glob.rs]
+  recommendation: Rename RecallArgs to Args to match sibling tool modules; it is file-private so the rename is contained.
+- hash: review::.::holistic::convention_outlier::truncation_naming_semantics_drift
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (bash.rs truncate_stream (bash.rs:64) compares text.len() (bytes) against MAX_STREAM_CHARS (bash.rs:23, 100_000) and appends a newline '[truncated: stream exceed). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/agent.rs, crates/bractea-tools/src/grep.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Rename/document so names match behavior: give the byte-based bash cap/helper a bytes-unit name (or document the cap as bytes at its definition), and give the two truncate_chars distinct names or document their different 
+- hash: review::.::holistic::convention_outlier::max_request_head_name_collision
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (proxy.rs:94 `const MAX_REQUEST_HEAD: usize = 8192;` vs mitm.rs:105 `const MAX_REQUEST_HEAD: usize = 16_384;`. A reader tracing the CONNECT head-size limit acros). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/proxy.rs, crates/bractea-sandbox/src/mitm.rs]
+  recommendation: Rename the caps to distinguish them (e.g. proxy-head vs mitm-head names) or document at each definition why the limits differ; do not introduce a shared constant abstraction for this fix.
+- hash: review::.::holistic::cross_module_architecture::kernel_hardcodes_concrete_tool_contracts
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (agent_loop.rs:3736-3744 current_todo_list matches name == "todo" and args op == "list"; agent_loop.rs:3772-3795 render_working_command matches "bash" argv token). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs, crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/exec.rs]
+  recommendation: Move tool-specific transcript projections behind kernel/protocol-owned declarations (e.g. a tool-declared digest/recitation hook or shared named constants for canonical arg keys), so the loop derives todo/working-command
+- hash: review::.::holistic::cross_module_architecture::policy_hardcodes_tools_canonical_shapes
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (policy/src/lib.rs:248 WRITE_TOOL_NAMES = [write, edit, apply_patch, patch], :253 EXEC_TOOL_NAMES = [bash, sh, shell, exec, run, terminal], :256-262 INTERPRETER_). Reviewer confidence high.
+  files_read: [crates/bractea-policy/src/lib.rs, crates/bractea-tools/src/bash.rs]
+  recommendation: Derive write/exec classification from kernel ToolAnnotations/effect on GateRequest rather than tool-name tables, and lift the canonical bash argv extraction into a shared kernel/protocol helper used by both the tool and 
+- hash: review::.::holistic::cross_module_architecture::duplicated_egress_authorization_pipeline
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (proxy.rs:615 authorize_target is a private async fn implementing policy allow, then resolution, then is_non_public_ip rejection (:637). web.rs:18-26 states post). Reviewer confidence high.
+  files_read: [crates/bractea-sandbox/src/proxy.rs, crates/bractea-tools/src/web.rs]
+  recommendation: Export a shared authorize helper from bractea-sandbox (e.g. pub async fn authorize_target(policy, resolver, host, port, allow_non_public)) and call it from both the proxy accept loops and web_fetch/build_egress_pinned_cl
+- hash: review::.::holistic::cross_module_architecture::provider_contract_drift_documented
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (provider/src/lib.rs:35-41 cached_prefix_len surfaces cached token counts, not byte lengths; :42-44 unknown models price at $0.0 in Usage.cost while ProviderInfo). Reviewer confidence high.
+  files_read: [crates/bractea-provider/src/lib.rs]
+  recommendation: Revise the kernel contract: rename/redefine cached_prefix_len as a token count, make usage cost optional or add a pricing-unknown signal, and add an explicit ProviderEvent failure variant so the loop stops relying on cha
+- hash: review::.::holistic::cross_module_architecture::in_memory_store_skips_g4_redaction
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (kernel/src/store.rs:33-40 trait doc: implementations MUST redact secret shapes before persist (redact_event_for_persist in bractea-protocol). store/src/lib.rs:2). Reviewer confidence high.
+  files_read: [crates/bractea-test-support/src/store.rs, crates/bractea-kernel/src/store.rs, crates/bractea-store/src/lib.rs]
+  recommendation: Apply bractea_protocol::redact_event_for_persist in InMemoryStore::append exactly as SqliteStore does, or explicitly narrow the trait contract to name which implementations must redact and rename the test double accordin
+- hash: review::.::holistic::cross_module_architecture::tools_depend_on_concrete_policy_crate
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (agent.rs:53 use bractea_policy::effective_annotations; used in SubagentGate to discount RemoteUntrusted claims. loadout.rs already carries the parent gate as Ar). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/agent.rs, crates/bractea-tools/src/loadout.rs, crates/bractea-policy/src/lib.rs]
+  recommendation: Move effective_annotations into bractea-kernel's policy contract (or make it a PolicyGate trait default method) so bractea-tools depends only on the kernel, matching the trait-based composition used everywhere else.
+- hash: review::.::holistic::cross_module_architecture::hub_modules_large_blast_radius
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: Line counts from the worktree: agent_loop.rs 6243 lines (loop dispatch, compaction digest/rungs, todo recitation, G4 redaction walkers at :3438-3496, budget led Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs, crates/bractea-policy/src/lib.rs, crates/bractea-kernel/src/tool.rs, crates/bractea-sandbox/src/proxy.rs, crates/bractea-tools/src/web.rs]
+  recommendation: Split agent_loop.rs into loop/compaction/redaction/review/budget submodules within bractea-kernel, split policy lib.rs chain vs oracle vs written-set state, and extract the shared egress authorization (see duplicated_egr
+- hash: review::.::holistic::cross_module_architecture::duplicated_tool_aux_helpers
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (bash.rs:19-23 DEFAULT/MAX/MIN_TIMEOUT_SECS=120/600/0.05 and :57-75 timeout_of/truncate_stream; exec.rs:28-32 and :58-65 repeat the identical constants and helpe). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/exec.rs, crates/bractea-tools/src/agent.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Hoist one timeout-clamp + truncation helper (parameterized by cap/marker) into bractea-tools lib.rs for bash/exec/agent, and reuse or share the kernel's truncate_chars shape instead of a fourth copy.
+- hash: review::.::holistic::dependency_health::unused_direct_deps_bractea_tools
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: crates/bractea-tools/Cargo.toml:25 thiserror.workspace = true and :26 tracing.workspace = true are normal dependencies Reviewer confidence high.
+  files_read: [crates/bractea-tools/Cargo.toml]
+  recommendation: Delete the thiserror and tracing lines from crates/bractea-tools/Cargo.toml; run cargo check -p bractea-tools to confirm nothing breaks. Add a CI cargo-udeps pass (or equivalent) so future unused direct deps fail loudly.
+- hash: review::.::holistic::dependency_health::unused_uuid_test_support
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: crates/bractea-test-support/Cargo.toml:19 uuid = { workspace = true, features = ["serde", "std"] } Reviewer confidence high.
+  files_read: [crates/bractea-test-support/Cargo.toml]
+  recommendation: Remove the uuid line from crates/bractea-test-support/Cargo.toml (the workspace pin stays for bractea-protocol/bractea-store which do use it).
+- hash: review::.::holistic::dependency_health::tower_test_only_in_bractea_server
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-server/Cargo.toml:16 tower = { workspace = true, features = ["util"] } under [dependencies]). Reviewer confidence high.
+  files_read: [crates/bractea-server/Cargo.toml, crates/bractea-server/tests/http.rs]
+  recommendation: Move the tower line from [dependencies] to [dev-dependencies] in crates/bractea-server/Cargo.toml so normal builds of the server crate do not compile the util feature unnecessarily.
+- hash: review::.::holistic::dependency_health::tokio_net_feature_test_only_bractea_tools
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-tools/Cargo.toml:21 tokio features include "net" with comment '"net": loopback stub servers in web_fetch tests'). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/Cargo.toml, crates/bractea-tools/src/web.rs]
+  recommendation: Drop "net" from the normal tokio features in crates/bractea-tools/Cargo.toml and add a [dev-dependencies] tokio entry with features = ["net"] for the stub server, mirroring the existing dev-dependency pattern in bractea-
+- hash: review::.::holistic::dependency_health::workspace_pins_without_default_features_off
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: Cargo.toml:4-5 states 'default-features = false everywhere; members add per-crate features', and most pins (serde :34, tokio :36, reqwest :39) follow it Reviewer confidence medium.
+  files_read: [Cargo.toml]
+  recommendation: Rewrite the seven bare-string pins as tables with default-features = false plus only the features actually used (verified per crate with cargo check), and add default-features = false to the rusqlite pin at Cargo.toml:42
+- hash: review::.::holistic::dependency_health::crate_local_pins_in_bractea_bin
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: crates/bractea/Cargo.toml:29 tracing-subscriber = "=0.3.23" is declared crate-locally instead of in [workspace.dependencies] (comment cites a 'tokio-rustls prec Reviewer confidence medium.
+  files_read: [crates/bractea/Cargo.toml, Cargo.toml]
+  recommendation: Promote tracing-subscriber into [workspace.dependencies] in Cargo.toml and reference it with workspace = true from crates/bractea; change the dev tokio-rustls to tokio-rustls.workspace = true so there is exactly one pin 
+- hash: review::.::holistic::design_coherence::execute_turn_god_function
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/agent_loop.rs:1843 execute_turn runs to line 2542 (next fn execute_batch at 2543), ~700 lines in one body). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Extract the inline gating loop in execute_turn into a named method (e.g. gate_batch) returning processed calls/pending slots, mirroring the existing resolve_pending_review/execute_batch extractions. No new abstraction la
+- hash: review::.::holistic::design_coherence::agent_loop_file_mixes_concerns
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/agent_loop.rs:205-487 defines LoopConfig, BudgetCaps, and BudgetLedger; 711-2997 is the AgentLoop impl; 2998-4041 then appends free fu). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Move the compaction/digest helpers and the redact/steering-receipt helpers into sibling modules in bractea-kernel (e.g. compaction.rs, redact.rs) and re-export nothing; agent_loop keeps only loop/budget/session types. Pu
+- hash: review::.::holistic::design_coherence::build_loop_with_broker_param_sprawl
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea/src/main.rs:1027-1043: #[allow(clippy::too_many_arguments)] on build_loop_with_broker with 13 parameters (model, api_key, base_url, db, wire, san). Reviewer confidence high.
+  files_read: [crates/bractea/src/main.rs]
+  recommendation: Introduce a single RunOptions/BuildLoopArgs struct mirroring TuiOptions, built once per command arm, and pass it to build_loop_with_broker. Removes the allow attribute and both 13-arg call sites.
+- hash: review::.::holistic::design_coherence::plugin_install_inline_in_main
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea/src/main.rs:1299-1593 main() spans ~295 lines across Run (1309), Serve (1407), Tui (1476), and Plugin (1512) arms). Reviewer confidence medium.
+  files_read: [crates/bractea/src/main.rs]
+  recommendation: Extract the Plugin arm body into fn run_plugin_install(path, source_uri, lockfile) -> i32/exit handling in main.rs, matching attach_sandbox/attach_mcp extraction style. No new module needed.
+- hash: review::.::holistic::design_coherence::environment_proxy_env_duplication
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-tools/src/environment.rs:797-816 in LocalEnvironment::run sets HTTP_PROXY/HTTPS_PROXY/http_proxy/https_proxy/ALL_PROXY/all_proxy/NO_PROXY/no_prox). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/environment.rs]
+  recommendation: Extract one fn apply_proxy_env(cmd: &mut Command, addr: &str) that sets the 8 vars (upper+lower case, NO_PROXY loopback list) and call it from all four sites. Optionally extract the shared bridge-plan/wrap preamble into 
+- hash: review::.::holistic::design_coherence::duplicated_read_request_head
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/proxy.rs:696-735 and crates/bractea-sandbox/src/mitm.rs:631-672 define the same async fn read_request_head: 1024-byte buffer/chunk, w). Reviewer confidence high.
+  files_read: [crates/bractea-sandbox/src/proxy.rs, crates/bractea-sandbox/src/mitm.rs]
+  recommendation: Keep one pub(crate) read_request_head in proxy.rs (or a small http_head helper in the same crate) parameterized by context label for error messages, and call it from mitm.rs. Deletes ~40 duplicated lines.
+- hash: review::.::holistic::design_coherence::loopconfig_budgetcaps_duplicate_caps
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/agent_loop.rs:225-228 LoopConfig carries max_destructive_actions/max_open_world_actions; 284-288 BudgetCaps carries the same pair as m). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Replace the two LoopConfig fields with a single budget_caps: BudgetCaps field (constructors using ..LoopConfig::default() in agent tool loadout keep working by setting budget_caps instead). Removes the rename conversion 
+- hash: review::.::holistic::error_consistency::grep_silently_skips_unreadable_files
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-tools/src/grep.rs:171 'Err(_) => continue' on metadata, :176 File::open failure continues, :182 line-read Err breaks the file scan; the skipped-n). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/grep.rs, crates/bractea-tools/src/globmatch.rs]
+  recommendation: Collect {path, io error} entries like the existing oversized-file notes and append them to the result text (and mark the outcome accordingly) whenever metadata/open/read fails; distinguish a read error from EOF instead o
+- hash: review::.::holistic::error_consistency::glob_missing_root_ok_and_walk_silent
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-tools/src/glob.rs:117-118 '!root.exists()' returns crate::ok('no paths match {pattern}') while crates/bractea-tools/src/grep.rs:114-115 returns c). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/glob.rs, crates/bractea-tools/src/grep.rs, crates/bractea-tools/src/globmatch.rs]
+  recommendation: Make sibling tools agree on missing-root handling (error result like grep) and extend walk_entries_capped to also return skipped/unreadable paths or an error count that glob and grep surface as result notes
+- hash: review::.::holistic::error_consistency::mitm_errors_discarded_and_misclassified
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/mitm.rs:186,189,201,203 map_err(|_| MitmError::InvalidCa(..)) discards the rustls PEM errors; :196 maps any CertifiedKey::from_der er). Reviewer confidence high.
+  files_read: [crates/bractea-sandbox/src/mitm.rs]
+  recommendation: Carry the underlying error as a #[source] field on InvalidCa/InvalidUpstreamRoots (messages already exclude key material) or add source-bearing variants, and only return CaKeyMismatch when keys_match actually fails after
+- hash: review::.::holistic::error_consistency::stringified_error_variants_lose_source_chain
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (SandboxError::BwrapUnavailable(String)/StageFailed{reason:String} at crates/bractea-sandbox/src/lib.rs:131-136 built via format! at crates/bractea-sandbox/src/b). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/lib.rs, crates/bractea-kernel/src/environment.rs, crates/bractea-provider/src/client.rs, crates/bractea-tools/src/environment.rs, crates/bractea-sandbox/src/bwrap.rs]
+  recommendation: Replace the String payloads with typed source fields (#[source] io::Error, #[from] serde_json::Error, boxed reqwest::Error) plus context fields for program/path/stage, keeping the current Display text
+- hash: review::.::holistic::error_consistency::anthropic_decoder_defaults_mask_malformed_events
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-provider/src/anthropic.rs:335-338 undecodable SSE data is warned and skipped without latching failed; :344 usage parse via .ok() silently drops i). Reviewer confidence medium.
+  files_read: [crates/bractea-provider/src/anthropic.rs, crates/bractea-provider/src/client.rs]
+  recommendation: Latch the failed state (or emit a failure) on undecodable data for known event types, invalid/missing block indices, and unparseable tool input; keep ignoring only genuinely unknown event types
+- hash: review::.::holistic::error_consistency::proxy_connection_errors_swallowed_without_diagnostics
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/proxy.rs:633 resolver Err and empty result both collapse to the source-less Copy TargetError::Unresolvable (:511-515); :542 and :599 ). Reviewer confidence high.
+  files_read: [crates/bractea-sandbox/src/proxy.rs]
+  recommendation: Log accept/dial/MITM/tunnel failures with host/peer context (tracing::warn!/error!), carry the resolver io::Error (or log it) before collapsing to Unresolvable, and attempt a 502 reply on MITM intercept failure before cl
+- hash: review::.::holistic::error_consistency::bridge_relay_failures_invisible_and_listen_fallback
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/bridge.rs:355 relay accept Err(_) sleeps unlogged; :374 UnixStream::connect failure returns silently, :377-387 try_clone failures ret). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/bridge.rs]
+  recommendation: Report relay connect/clone/copy failures on stderr (the channel run_from_env already uses via its fail() closure) and match on VarError: default only when NotPresent, fail with 127 on NotUnicode
+- hash: review::.::holistic::error_consistency::tool_schema_serialization_falls_back_to_null
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-tools/src/lib.rs:74-75 schema() does serde_json::to_value(schemars::schema_for!(T)).unwrap_or(serde_json::Value::Null) with no log or panic; ever). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/lib.rs]
+  recommendation: Fail loudly like the loadout catalog checks do (expect with a clear message) or surface the error at registry construction, since a schemars-derived schema failing to serialize is a code defect, not a runtime condition
+- hash: review::.::holistic::error_consistency::sub_registry_panics_on_unknown_role
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-tools/src/loadout.rs:295 'panic!(sub_registry: unknown role {other:?} (agent.rs validates first))' inside pub fn sub_registry(role: &str, ..); th). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/loadout.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Change sub_registry to return Result<ToolRegistry, ToolError/String> (or take a typed role enum) and migrate the agent.rs builder and loadout callers; keep panic at most for internal invariants with no caller-supplied in
+- hash: review::.::holistic::error_consistency::cassette_mixed_panic_string_io_errors
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-test-support/src/cassette.rs:42-44 record returns Result<CassetteTurn, String>; :54-63 load panics via unwrap_or_else(panic!) on missing/corrupt ). Reviewer confidence medium.
+  files_read: [crates/bractea-test-support/src/cassette.rs]
+  recommendation: Introduce a single CassetteError (thiserror, with #[source] io/serde errors) returned by load/save/record/replay_requests, and leave any panicking fail-closed behavior to the test-gate call site that invokes load
+- hash: review::.::holistic::high_level_elegance::agent_tool_absorbs_policy_orchestration_and_reporting
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: agent.rs is 1226 lines vs bash.rs 368 and edit.rs 316. It defines SubagentGate implementing PolicyGate with depth-1 and explore read-only ceilings, builds Agent Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/agent.rs, crates/bractea-tools/src/lib.rs]
+  recommendation: Move SubagentGate construction/policy ceilings to the policy or kernel composition layer, move sub-loop session execution behind an injected runner owned outside the tool, and keep agent.rs as argument coercion plus dele
+- hash: review::.::holistic::high_level_elegance::provider_public_surface_too_broad_and_inconsistent
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: provider lib.rs declares pub mod anthropic, openai, config, detect, pricing, retry, and sse, with only client and mapping private. anthropic.rs therefore makes  Reviewer confidence medium.
+  files_read: [crates/bractea-provider/src/lib.rs, crates/bractea-provider/src/anthropic.rs, crates/bractea-tools/src/lib.rs]
+  recommendation: Define one public-surface convention: keep wire/decoder modules pub(crate) behind curated re-exports in provider, and either make tools' web module private like its siblings or document an intentional exception.
+- hash: review::.::holistic::high_level_elegance::resolved_settings_owned_by_transport_client
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: config.rs owns ProviderProfile, PricingConfig-to-kernel conversion, validate_api_key, endpoint_url, and normalize_base_url. client.rs instead owns ProviderSetti Reviewer confidence medium.
+  files_read: [crates/bractea-provider/src/client.rs, crates/bractea-provider/src/config.rs]
+  recommendation: Move ProviderSettings and its resolution constructors into config.rs or a dedicated settings module, storing the resolved wire or documenting why callers must supply it separately to WireProvider.
+- hash: review::.::holistic::high_level_elegance::origin_taxonomy_reserved_variants_and_stale_task_doc
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: events.rs marks SkillActivation, Injection, CompactionSummary, Task, HookResult, and System as reserved/no-producer variants retained in the serde public enum.  Reviewer confidence high.
+  files_read: [crates/bractea-protocol/src/events.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Reconcile the contract: correct the Task documentation to match the implemented producer, and either land producers for reserved origins, hide them behind a wire mapping / non_exhaustive boundary, or explicitly version t
+- hash: review::.::holistic::high_level_elegance::tool_outcome_misplaced_in_events_module
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: content.rs defines Role, ContentBlock, and PromptMessage only. events.rs bundles Origin, Steering/SteeringKind, ToolOutcome { content: Vec<ContentBlock>, is_err Reviewer confidence medium.
+  files_read: [crates/bractea-protocol/src/events.rs, crates/bractea-protocol/src/content.rs, crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/edit.rs]
+  recommendation: Split events.rs by domain (ledger event kind, origin/steering, tool outcome) or move ToolOutcome to content.rs with a compatibility re-export from events during migration.
+- hash: review::.::holistic::high_level_elegance::in_stream_failure_encoded_by_absent_end
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: client.rs and provider lib.rs module docs state the pump sends ProviderEvent::End only when a decoder latched terminal completion and not failure; server failur Reviewer confidence medium.
+  files_read: [crates/bractea-provider/src/client.rs, crates/bractea-provider/src/anthropic.rs, crates/bractea-provider/src/lib.rs]
+  recommendation: Revise the kernel ProviderEvent contract to carry a terminal failure variant (or a typed stream-end reason) so the provider owns reporting failure and the loop owns retry policy, instead of absence-of-End as a cross-crat
+- hash: review::.::holistic::incomplete_migration::proxy_routed_legacy_fragmented
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/lib.rs:96-99 documents injecting the HOST proxy address as 'legacy cooperative posture' when the bridge is unarmed. crates/bractea-mc). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/lib.rs, crates/bractea-mcp/src/spawn.rs, crates/bractea-tools/src/environment.rs, crates/bractea-kernel/src/environment.rs]
+  recommendation: Finish the bridge migration at the contract layer: make spawn_interactive's docs (or SandboxSpec::validate) state that ProxyRouted+proxy requires an armed bridge and that proxy env must name BRIDGE_LISTEN_ADDR; move the 
+- hash: review::.::holistic::incomplete_migration::grant_marker_dead_design_only_api
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/policy.rs:303-305 'design-only markers for now: real invalidation (inference credentials, MCP tokens) lands with those surfaces', :329). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/policy.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-kernel/tests/agent_loop.rs]
+  recommendation: Either wire one real surface end-to-end (a gate/server stamps via record_grant and checks grant_valid before reusing credentials/tokens, with revoke_principal actually invalidating them) or delete/gate the S2 surface unt
+- hash: review::.::holistic::incomplete_migration::provider_frozen_contract_workarounds
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/provider.rs:23-37 defines ProviderEvent::Usage.cached_prefix_len documented as 'cached prefix length' for 'byte-stable tool ordering +). Reviewer confidence high.
+  files_read: [crates/bractea-provider/src/lib.rs, crates/bractea-kernel/src/provider.rs, crates/bractea-provider/src/anthropic.rs, crates/bractea-provider/src/openai.rs]
+  recommendation: Revise the kernel contract once: rename cached_prefix_len to cached_tokens (updating kernel/provider.rs:37 and both map_usage sites), make Usage.cost Option<CostLine> (or carry pricing: Option<...> on Usage), and add an 
+- hash: review::.::holistic::incomplete_migration::command_spec_timeout_overloaded
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/environment.rs:53 defines the single pub timeout: Duration on CommandSpec. The run() trait doc binds it (timeout kills the group), whi). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/environment.rs, crates/bractea-mcp/src/spawn.rs]
+  recommendation: Split the field by semantics: rename to run_timeout for the run-to-completion spec and use a separate call_timeout (or separate spec types) for interactive spawns, so a timeout value cannot silently change meaning when a
+- hash: review::.::holistic::incomplete_migration::mcp_config_straddles_stdio_http
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-mcp/src/lib.rs:33: 'v0 surface: the stdio transport ... by default; a url selects the streamable-HTTP transport behind the same config shape.' Li). Reviewer confidence medium.
+  files_read: [crates/bractea-mcp/src/lib.rs, crates/bractea-mcp/src/spawn.rs]
+  recommendation: Replace the straddling struct with an enum (McpServerConfig::Stdio{...} | Http{url, timeout}) so inert/ambiguous combinations are unrepresentable and the parse-time refusals can be deleted, and give AttachedServer::Http 
+- hash: review::.::holistic::initialization_coupling::rustls_provider_duplicated_global_install
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-provider/src/client.rs:195-204 ensure_ring_provider() does `let _ = rustls::crypto::ring::default_provider().install_default()`; crates/bractea-t). Reviewer confidence medium.
+  files_read: [crates/bractea-provider/src/client.rs, crates/bractea-tools/src/web.rs, crates/bractea-sandbox/src/mitm.rs]
+  recommendation: Centralize provider setup: either install the ring default once from a single shared helper invoked by the composition root before any client construction (deleting the web.rs duplicate and no longer ignoring the result 
+- hash: review::.::holistic::initialization_coupling::broker_registry_single_capture_identity
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-config/src/broker.rs:510-525 capture_seed(env_var, counter) hashes env name, enumeration counter, std::process::id() and SystemTime nanos; captur). Reviewer confidence high.
+  files_read: [crates/bractea-config/src/broker.rs, crates/bractea/src/main.rs]
+  recommendation: Tie dummy identity to an explicit composition-held seed/token: derive dummies from a per-session seed generated once and passed to both the env policy and the proxy, or assert Arc::ptr_eq of the registry at the two wirin
+- hash: review::.::holistic::initialization_coupling::print_mitm_ca_validated_after_side_effects
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea/src/main.rs:1050 validate_cli_enums checks only enum strings (wire/sandbox/loadout/mode); store is opened at 1098 (SqliteStore::open at crates/br). Reviewer confidence high.
+  files_read: [crates/bractea/src/main.rs, crates/bractea-store/src/lib.rs]
+  recommendation: Before opening the store, compute whether MITM will arm (sandbox == "proxy" && broker_arms_mitm(&broker)) and return the --print-mitm-ca error immediately when print_mitm_ca is set but MITM will not arm.
+- hash: review::.::holistic::initialization_coupling::agent_loop_reviewer_post_construction
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/agent_loop.rs:716-761 AgentLoop::new constructs LoopInner with reviewer: Mutex::new(None), and set_reviewer(&self, Option<Arc<dyn Revi). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs, crates/bractea/src/main.rs]
+  recommendation: Make reviewer a required constructor parameter of AgentLoop::new (Option<Arc<dyn Reviewer>> decided by the composition before construction) and delete set_reviewer, so loop completeness is established at construction.
+- hash: review::.::holistic::initialization_coupling::egress_proxy_two_phase_unix_arm
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/proxy.rs:187-199 EgressProxy carries accept_unix: Option<JoinHandle<()>> = None after bind; bind/bind_inner (207-330) binds listeners). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/proxy.rs, crates/bractea/src/main.rs, crates/bractea-sandbox/src/bridge.rs]
+  recommendation: Fold the unix endpoint into ProxyConfig (Option<PathBuf>) honored atomically inside bind_inner, or add a bind_with_bridge_endpoint constructor, deleting the post-bind arming phase from the composition.
+- hash: review::.::holistic::initialization_coupling::bridge_dispatch_pre_cli_env_ordering
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea/src/main.rs:1301-1307 main() must call bractea_sandbox::bridge::run_from_env() before Cli::parse(), with the comment that clap must never see mar). Reviewer confidence low.
+  files_read: [crates/bractea-sandbox/src/bridge.rs, crates/bractea/src/main.rs]
+  recommendation: Dispatch on the argv marker alone (args_os().nth(1) == BRIDGE_ARG) before any env check, inside one shared entrypoint helper every binary main calls first, keeping the env vars as bridge parameters rather than the activa
+- hash: review::.::holistic::initialization_coupling::mitm_bundle_threading_by_convention
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea/src/main.rs:614-635 the proxy arm mints the CA, writes the bundle, and only attaches it via env_policy.with_mitm_ca_bundle(bundle) on the LocalEn). Reviewer confidence low.
+  files_read: [crates/bractea/src/main.rs, crates/bractea-tools/src/environment.rs]
+  recommendation: Bundle env+proxy+CA as one concrete SandboxComposition struct (holding Arc<LocalEnvironment>) returned by attach_sandbox and required by attach_mcp/loadout wiring, so a bundle-less environment cannot be substituted at th
+- hash: review::.::holistic::logic_clarity::written_entry_hash_dead_store
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-policy/src/lib.rs:497-504 defines WrittenEntry { canonical, #[allow(dead_code)] hash: String } with comment 'matching reads only the path forms'). Reviewer confidence high.
+  files_read: [crates/bractea-policy/src/lib.rs]
+  recommendation: Remove the hash field from WrittenEntry and stop storing content_hash there (keep BuildConfirm for build-file hashes, which is read at 771-777/1272+). Drop the #[allow(dead_code)]. If audit parity later needs the hash, r
+- hash: review::.::holistic::logic_clarity::async_notify_remind_no_await
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/agent_loop.rs:1073-1089 notify() locks sessions, pushes payload, returns — no .await). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Either make steer/notify/remind synchronous (callers drop .await) or add a brief comment at each declaration stating async is deliberate API uniformity for future async store appends. Prefer sync if no async append is pl
+- hash: review::.::holistic::logic_clarity::subdomain_match_len_gt_one_redundant
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-policy/src/network.rs:189-194 pattern_matches is documented already-normalized for both pattern and query; its sole caller allows() (232) passes ). Reviewer confidence medium.
+  files_read: [crates/bractea-policy/src/network.rs]
+  recommendation: Drop `&& head.len() > 1` in crates/bractea-policy/src/network.rs:193 only, matching sandbox/policy.rs:144 under the same normalized-input precondition. Leave broker.rs:232 unchanged: matches_hostname is public without a 
+- hash: review::.::holistic::logic_clarity::empty_entries_early_return_redundant
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-policy/src/lib.rs:835-846 is_agent_written: `if entries.is_empty() { return false; }` then entries.iter().any(...) — any() on empty is already fa). Reviewer confidence low.
+  files_read: [crates/bractea-policy/src/lib.rs]
+  recommendation: Remove the three early returns; let any()/loop fall-through produce false/None. Keep the guard only if profiling shows candidate_path_forms canonicalization cost matters, and then comment it as a fast-path optimization r
+- hash: review::.::holistic::logic_clarity::session_grants_passthrough_wrapper
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-policy/src/lib.rs:970-972 fn session_grants(&self, session) -> Vec<SessionGrant> { self.grants_for(session) } — single-line body, no filtering/tr). Reviewer confidence low.
+  files_read: [crates/bractea-policy/src/lib.rs]
+  recommendation: Delete session_grants and call grants_for directly at 1275/1358 (or rename grants_for to session_grants if that name is preferred). One less indirection to trace.
+- hash: review::.::holistic::low_level_elegance::execute_turn_monolith_gating_closure
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/agent_loop.rs:1843-2541 execute_turn is ~700 lines containing the step loop, compaction retries, tool_search intercept, resolve/coerce). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Extract gate_one_call(raw, &coerce_ctx, &snap, &mut batch_state) -> GateAction and a single fail_batch(err, fill, &pending, &processed, &slots) helper used by both error paths; introduce a small BatchState struct owning 
+- hash: review::.::holistic::low_level_elegance::policy_decide_monolith
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-policy/src/lib.rs:1078-~1417 decide spans ~340 lines: a prelude deriving bash analysis/effective annotations/write_like and performing record_wri). Reviewer confidence medium.
+  files_read: [crates/bractea-policy/src/lib.rs]
+  recommendation: Extract private step helpers returning Option<PolicyDecision> (e.g. payload_ask_step, written_exec_step, build_confirm_step taking &GateRequest plus the precomputed analysis), an exact_scope(&exact_value) -> Vec<Scope> h
+- hash: review::.::holistic::low_level_elegance::cli_main_build_loop_duplication
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea/src/main.rs:1299-1587 main repeats let db = db.unwrap_or_else(|| "bractea.db".to_owned()) at 1324, 1422, and 1491, and repeats the build_loop_wit). Reviewer confidence medium.
+  files_read: [crates/bractea/src/main.rs]
+  recommendation: Extract fn default_db(Option<String>) -> String and an async build_or_exit(...) that returns the handles or diverges with exit(2), used by all three arms; table-drive provider construction as (env_var, default_base) pair
+- hash: review::.::holistic::low_level_elegance::tool_call_inline_ops_and_nested_closure
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (crates/bractea-tools/src/skill.rs:319-490 call is ~172 lines; the "list" arm defines a local struct Winner at line 330 inside the match arm and inlines merge/sh). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/skill.rs, crates/bractea-tools/src/read.rs]
+  recommendation: Extract per-op private fns in skill.rs (list_skills(roots) -> String, read_skill_body(path, cap) -> Result<...>) matching the file's existing helper style, replace ReadTool's nested on_segment closure with a small LineWi
+- hash: review::.::holistic::low_level_elegance::store_search_duplicated_query_scaffolding
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-store/src/lib.rs:450-522 search builds the same prepare -> query_map(params![...]) -> collect::<Result<Vec<_>, rusqlite::Error>>() -> map_err(sql). Reviewer confidence medium.
+  files_read: [crates/bractea-store/src/lib.rs]
+  recommendation: Extract fn run_search_query(conn, sql, session_str, pattern_or_phrase, limit) -> Result<Vec<(String, i64, String)>, StoreError> containing the shared prepare/query_map/collect pipeline; each branch then supplies only its
+- hash: review::.::holistic::low_level_elegance::tool_args_revalidation_duplication
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: crates/bractea-tools/src/grep.rs coerce_and_validate rejects empty pattern (79) and empty include (86), then call re-checks the identical conditions at 104 and  Reviewer confidence low.
+  files_read: [crates/bractea-tools/src/grep.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Give each affected tool a single validate_args(&Args) -> Result<(), String> used by both coerce_and_validate and call (or, if call is only reachable post-coercion, drop the call-side recheck); this keeps one authoritativ
+- hash: review::.::holistic::low_level_elegance::anthropic_on_sse_repeated_extraction
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-provider/src/anthropic.rs:327-481 on_sse is ~155 lines with a nested match for content_block_start and content_block_delta inside the top-level t). Reviewer confidence low.
+  files_read: [crates/bractea-provider/src/anthropic.rs]
+  recommendation: Extract fn stream_index(value: &Value) -> usize and a text_delta_event(block_or_delta: &Value) -> Vec<ProviderEvent> helper shared by both arms, and split content_block_start handling into its own on_block_start(&value) 
+- hash: review::.::holistic::mid_level_elegance::redaction_owner_split
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/store.rs:36-41 puts the obligation on implementations ('Implementations MUST redact secret shapes ... before persist'), but crates/bra). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/store.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-store/src/lib.rs, crates/bractea-test-support/src/store.rs]
+  recommendation: Pick one owner: delete the kernel-local copy and make redaction a single protocol-level function invoked exactly once (either in AgentLoop::append with the store trait dropping its MUST-redact clause, or in every EventSt
+- hash: review::.::holistic::mid_level_elegance::bash_exec_duplicated_tool_glue
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (timeout_of and truncate_stream are byte-identical in crates/bractea-tools/src/bash.rs:57-76 and crates/bractea-tools/src/exec.rs:58-77 (exec.rs header even says). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/exec.rs, crates/bractea-tools/src/agent.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Extract a shared crate-private module in bractea-tools (clamped_timeout, cap_stream with one defined unit, render_exit_record) used by both bash and exec; align the agent tool's cap helper with the same function.
+- hash: review::.::holistic::mid_level_elegance::sandbox_head_parsing_duplicated
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/proxy.rs:696 read_request_head and crates/bractea-sandbox/src/mitm.rs:631 read_request_head implement the same loop (scan for \r\n\r\). Reviewer confidence high.
+  files_read: [crates/bractea-sandbox/src/proxy.rs, crates/bractea-sandbox/src/mitm.rs]
+  recommendation: Hoist one pub(crate) read_request_head into a shared sandbox module (parameterize the error wording if needed) and call it from both proxy and MITM paths.
+- hash: review::.::holistic::mid_level_elegance::egress_authorization_duplicated
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/proxy.rs:615-642 authorize_target normalizes via policy::normalize_candidate, checks ProxyPolicy::is_allowed, resolves (IP literal sh). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/proxy.rs, crates/bractea-tools/src/web.rs]
+  recommendation: Promote authorize_target to a shared pub function in bractea-sandbox::proxy taking (policy, resolver, allow_non_public) and returning candidates plus a typed refusal; have web.rs map that refusal to its string form at th
+- hash: review::.::holistic::mid_level_elegance::provider_stream_failure_by_absence
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-provider/src/client.rs module doc (spawn_pump/open region, 206-330) states there is no in-stream error variant and premature close is the failure). Reviewer confidence high.
+  files_read: [crates/bractea-provider/src/client.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-test-support/src/provider.rs]
+  recommendation: Make the stream item Result<ProviderEvent, ProviderError> (or add a terminal Failed variant) so failure is explicit data, and add one kernel-side collect helper used by the step, compaction, and reviewer consumers; keep 
+- hash: review::.::holistic::mid_level_elegance::loop_pseudo_tool_and_late_reviewer
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (The Tool trait (tool.rs:161-198) defines one uniform seam (coerce_and_validate before policy, then call), but agent_loop.rs:1975-2073 intercepts raw.name == TOO). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/agent_loop.rs, crates/bractea-kernel/src/tool.rs, crates/bractea/src/main.rs]
+  recommendation: Pass the reviewer as a LoopConfig/constructor collaborator (removing set_reviewer), move ModelReviewer to the provider crate, and extract the gating/dispatch closure into a dedicated dispatcher collaborator so tool_searc
+- hash: review::.::holistic::mid_level_elegance::headless_display_lifecycle_hack
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-client/src/surface.rs:588-602 provides forward_views/SurfaceEvents as the fold seam for TUI drivers (and run_loop in crates/bractea-tui/src/lib.r). Reviewer confidence medium.
+  files_read: [crates/bractea/src/main.rs, crates/bractea-client/src/surface.rs, crates/bractea-tui/src/lib.rs]
+  recommendation: Guarantee a terminal broadcast (or explicit loop close) on every run_turn exit path so printers can end deterministically without timeout-abort, route the headless printer through the SurfaceEvents fold, and share one le
+- hash: review::.::holistic::mid_level_elegance::gate_tool_shape_coupling
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-policy/src/lib.rs:1077-1100 (ChainGate::decide) special-cases request.tool.eq_ignore_ascii_case('bash') and calls bash_analysis, backed by primar). Reviewer confidence medium.
+  files_read: [crates/bractea-policy/src/lib.rs, crates/bractea-kernel/src/tool.rs, crates/bractea-tools/src/bash.rs]
+  recommendation: Add a Tool trait hook (defaulting to today's primary_arg behavior, overridden by bash/exec) that produces the gate view from canonical args; have the loop attach it to GateRequest when building it after resolve/coerce, a
+- hash: review::.::holistic::mid_level_elegance::lockfile_invariant_bypassable
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (crates/bractea-policy/src/lockfile.rs:235-239 exposes `pub entries: Vec<LockfileEntry>`, so any holder can push invalid or duplicate entries directly, bypassing). Reviewer confidence high.
+  files_read: [crates/bractea-policy/src/lockfile.rs]
+  recommendation: Make entries private behind an entries() accessor, factor one validate_set() used by install/save/load, reuse plugin::valid_id (pub(crate)) instead of the copied charset, and remove or rename the unaudited install() so t
+- hash: review::.::holistic::naming_quality::ultra_generic_ok_err_parse
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (lib.rs:58 fn ok(text) -> ToolOutcome, :66 fn err(text) -> ToolOutcome, :74 fn schema<T>() -> Value (schemars-derived JSON Schema for one tool's args), :80 fn pa). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/lib.rs]
+  recommendation: Rename to success_outcome/error_outcome (aligning with kernel), tool_args_schema, and parse_tool_args; keep behavior identical.
+- hash: review::.::holistic::naming_quality::terse_tok_abbreviation
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (globmatch.rs:19 enum Tok, :26 tokenize() -> Vec<Tok>, :83 fn tok_matches(tok: &Tok, ch: char). Sibling types in the same file are spelled out (segment_match, ma). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/globmatch.rs]
+  recommendation: Rename Tok -> GlobToken and tok_matches -> token_matches.
+- hash: review::.::holistic::naming_quality::stage_verb_overload_bwrap
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (bwrap.rs:244 pub fn stage(spec) -> Result<Vec<OsString>> derives 'exact bwrap argv prefix' (doc at :211-242), while lib.rs uses stage 1/2/3 as the whole pipelin). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/bwrap.rs, crates/bractea-sandbox/src/lib.rs]
+  recommendation: Rename to argv_prefix or namespace_argv and stage_failed -> invalid_spec_error (or bwrap_stage_failed).
+- hash: review::.::holistic::naming_quality::generic_finish_degrade_attach_bwrap
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (bwrap.rs:436 fn finish(...) 'Probe program and, on success, assemble; on failure apply Require semantics', :466 fn degrade(...) Require-semantics fallback to ba). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/bwrap.rs]
+  recommendation: Rename to assemble_or_degrade (finish), apply_require_semantics (degrade), attach_seccomp_filter (attach).
+- hash: review::.::holistic::naming_quality::kill_group_name_divergence
+  verdict: genuine
+  verdict_reasoning: Verified by symbol/file inspection: environment.rs (tools):580 fn kill_group(pgid) -> bool; environment.rs (kernel):90/103 fn kill_process_group(pgid) -> bool (with cfg variants) and :317 pub fn k Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/environment.rs, crates/bractea-kernel/src/environment.rs]
+  recommendation: Standardise the free helper on kill_process_group in both crates; keep ChildHandle::kill_group only if documented as the method form, or alias consistently.
+- hash: review::.::holistic::naming_quality::openai_casing_divergence
+  verdict: exaggerated
+  verdict_reasoning: The casing divergence is real but Rust PascalCase convention (OpenAi) is defensible and every doc string remains intelligible; impact overstated at medium confidence. Evidence lines verified in crates/bractea-provider/src/client.rs, crates/bractea-provider/src/config.rs.
+  files_read: [crates/bractea-provider/src/client.rs, crates/bractea-provider/src/config.rs, crates/bractea-provider/src/anthropic.rs]
+  recommendation: Keep wire value openai_responses but consider OpenAI* identifiers only if project-wide convention changes; at minimum document the casing choice once. Low priority.
+- hash: review::.::holistic::naming_quality::any_decoder_and_wire_provider_vague
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (client.rs:145 struct WireProvider 'Shared core behind both public providers', :152 enum AnyDecoder { Anthropic(..), OpenAi(..) } 'both expose same two calls'. A). Reviewer confidence medium.
+  files_read: [crates/bractea-provider/src/client.rs]
+  recommendation: Rename AnyDecoder -> ProviderStreamDecoder (or EitherDecoder) and WireProvider -> SharedProviderCore.
+- hash: review::.::holistic::naming_quality::of_suffix_accessor_pattern
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (bash.rs:57 fn timeout_of(secs: Option<f64>) -> Duration actually parses+clamps to [0.05,600]; agent.rs:164 role_of(raw) -> Result<&'static str> validates explor). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/bash.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Rename to clamped_timeout, validated_role, validated_max_steps (or parse_* following parse_tool_search_args in kernel).
+- hash: review::.::holistic::naming_quality::handle_http_handle_socks_generic
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (proxy.rs:777 async fn handle_http, :867 async fn handle_socks drive the entire enforcement pipeline (parse, policy, resolve, dial, tunnel/intercept); neighbours). Reviewer confidence medium.
+  files_read: [crates/bractea-sandbox/src/proxy.rs]
+  recommendation: Rename to serve_http_connect / serve_socks5_connection (keeping socks_reply/respond_http).
+- hash: review::.::holistic::naming_quality::presented_noun_for_credential_struct
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (mitm.rs:721 struct Presented doc: 'Credentials as presented in the head, normalized for broker resolution: Authorization token, base64 decoding, X-Api-Key' with). Reviewer confidence low.
+  files_read: [crates/bractea-sandbox/src/mitm.rs]
+  recommendation: Rename to PresentedCredentials and presented_from -> presented_credentials_from (or credentials_from_head).
+- hash: review::.::holistic::naming_quality::lo_up_abbreviation
+  verdict: not-worth-it
+  verdict_reasoning: Technically accurate (low confidence in review) but the rename churns identifiers for negligible comprehension gain; evidence verified at cited lines in crates/bractea-sandbox/src/bridge.rs. Defer; revisit only if the file is touched for other reasons.
+  files_read: [crates/bractea-sandbox/src/bridge.rs]
+  recommendation: Rename to bring_loopback_up / bring_loopback_up_linux.
+- hash: review::.::holistic::naming_quality::is_false_serede_helper_opaque
+  verdict: not-worth-it
+  verdict_reasoning: Technically accurate (low confidence in review) but the rename churns identifiers for negligible comprehension gain; evidence verified at cited lines in crates/bractea-provider/src/anthropic.rs. Defer; revisit only if the file is touched for other reasons.
+  files_read: [crates/bractea-provider/src/anthropic.rs]
+  recommendation: Rename to is_false_for_skip_serialization or annotate field docs; very low priority.
+- hash: review::.::holistic::package_organization::kernel_depends_on_sandbox_impl
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/lib.rs:1-5 states bractea-kernel 'owns the six kernel traits (the seam every impl crate implements)' and 'Impl crates depend on THIS; ). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/lib.rs, crates/bractea-kernel/src/environment.rs, crates/bractea-sandbox/src/lib.rs, crates/bractea-tools/src/environment.rs]
+  recommendation: Move SandboxSpec, SandboxMode and SandboxError (plain data/error types, no I/O) into bractea-protocol or a small leaf types crate and have bractea-sandbox re-export them; kernel then depends only downward on the leaf, re
+- hash: review::.::holistic::package_organization::config_concept_split_three_crates
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-config/src/lib.rs:1-9 contains only `pub mod broker` (BrokerRegistry etc.) despite the crate name suggesting general typed configuration loading). Reviewer confidence medium.
+  files_read: [crates/bractea-config/src/lib.rs, crates/bractea-provider/src/config.rs, crates/bractea-policy/src/config.rs]
+  recommendation: Either rename bractea-config to bractea-broker (matching its sole broker.rs content) or consolidate the shared serde/profile-loading concern there; document in root Cargo/README which crate owns provider vs policy vs bro
+- hash: review::.::holistic::package_organization::tools_crate_flat_mixed_concerns
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-tools/src/lib.rs:15-30 declares 16 flat sibling modules (agent, bash, edit, environment, exec, glob, globmatch, grep, loadout, paths, question, r). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/lib.rs, crates/bractea-tools/src/agent.rs, crates/bractea-tools/src/environment.rs, crates/bractea-tools/src/loadout.rs]
+  recommendation: Split the flat src into purpose subfolders (tools/, env/, loadout.rs) or extract LocalEnvironment+ShellEnvironmentPolicy into their own crate (e.g. bractea-environment) implementing the kernel Environment trait, leaving 
+- hash: review::.::holistic::package_organization::protocol_leaf_contains_behavioral_redact
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-protocol/src/lib.rs:1-2 states 'Types only — no behavior, no I/O. Everything downstream depends on this.'). Reviewer confidence medium.
+  files_read: [crates/bractea-protocol/src/lib.rs, crates/bractea-protocol/src/redact.rs, crates/bractea-protocol/src/content.rs, crates/bractea-protocol/src/events.rs]
+  recommendation: Either update lib.rs to describe protocol as types plus persist-time redaction helpers, or move redact.rs into the store/kernel layer that applies it at append time so the leaf crate matches its stated types-only contrac
+- hash: review::.::holistic::package_organization::tools_depends_on_policy_and_sandbox
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-tools/src/agent.rs:53 `use bractea_policy::effective_annotations;` — policy decision logic imported by a tool file, despite lib.rs:13 'gate decid). Reviewer confidence medium.
+  files_read: [crates/bractea-tools/src/agent.rs, crates/bractea-tools/src/environment.rs, crates/bractea-tools/src/lib.rs]
+  recommendation: Keep pure tools (bash/edit/read/...) depending only on kernel+protocol; move SubagentGate to bractea-policy or the composition root and LocalEnvironment sandbox/broker wiring to an environment crate so tools no longer tr
+- hash: review::.::holistic::test_strategy::self_oracle_cassette_t1_t2
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (t1_deterministic_task.rs:333-348 phase 1 captures loop-composed requests, then Cassette::record builds the tape from those observed requests; :361-369 phase 2 r). Reviewer confidence high.
+  files_read: [crates/bractea/tests/t1_deterministic_task.rs, crates/bractea/tests/t2_deterministic_task.rs, crates/bractea-test-support/src/cassette.rs]
+  recommendation: Before recording, assert constant expected fragments on each captured request JSON (prior step tool-result text, fixed scripted call ids, offered tool names) so composition is pinned against expectations, not against its
+- hash: review::.::holistic::test_strategy::real_chain_gate_never_composed_with_loop
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (bractea-policy/src/lib.rs:599 pub struct ChainGate; :1077-1078 impl PolicyGate::decide — exercised by direct unit tests in the same file, but no evidence integr). Reviewer confidence medium.
+  files_read: [crates/bractea-policy/src/lib.rs, crates/bractea-kernel/tests/agent_loop.rs, crates/bractea/tests/t1_deterministic_task.rs, crates/bractea-server/tests/http.rs, crates/bractea/src/tui.rs]
+  recommendation: Add one integration test wiring ChainGate (default config, or a config with one managed deny / dangerous bash argv) as Arc<dyn PolicyGate> into AgentLoop with a scripted provider and a real tool, asserting the ledger Pol
+- hash: review::.::holistic::test_strategy::bash_excluded_from_real_loop_e2e
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (t1_deterministic_task.rs:17-20 verify leg is grep/read NOT bash because bash result text embeds measured duration:Nms; t2_deterministic_task.rs:20-23 same exclu). Reviewer confidence medium.
+  files_read: [crates/bractea/tests/t1_deterministic_task.rs, crates/bractea/tests/t2_deterministic_task.rs, crates/bractea-tools/src/bash.rs, crates/bractea-kernel/tests/agent_loop.rs]
+  recommendation: Add one scripted loop-level test step calling real bash (e.g. echo) and normalize the duration line out of the ToolResult text in the oracle before asserting success/output. Keep it outside the cassette-fingerprint T1/T2
+- hash: review::.::holistic::test_strategy::server_sse_edge_paths_untested
+  verdict: genuine
+  verdict_reasoning: Verified: 1 cited line reference(s) resolve to the described code (bractea-server/src/lib.rs:76 SSE_IDLE_TIMEOUT 30s; :253 event_stream; :282 Lagged -> stream ends; :286 skips foreign-session and seq<from events; :318 parse_fro). Reviewer confidence medium.
+  files_read: [crates/bractea-server/src/lib.rs, crates/bractea-server/tests/http.rs]
+  recommendation: Add oneshot tests for ?from=abc -> 400 and two interleaved sessions with from=N asserting only matching seq>=N frames are forwarded. Make the idle duration a single Duration parameter to event_stream (const at the call s
+- hash: review::.::holistic::test_strategy::bwrap_gated_tests_pass_unexecuted_locally
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (stages_integration.rs:182 gated() = !bwrap::available(); :230-274 three wrapped tests early-return after eprintln skipping: system bwrap unavailable). Reviewer confidence low.
+  files_read: [crates/bractea-sandbox/tests/stages_integration.rs, crates/bractea-sandbox/tests/egress_bridge.rs, crates/bractea-mcp/tests/spawn_stdio.rs]
+  recommendation: Keep the portable default, but add a strict opt-in: when an env var such as BRACTEA_REQUIRE_BWRAP is set, panic instead of returning in the gated branches, and mention that one line in the three test-file headers so a st
+- hash: review::.::holistic::test_strategy::hand_rolled_tmpdirs_no_drop_cleanup
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (t3_resume_after_crash.rs:14 tmpdir from SystemTime nanos with cleanup only at :143; t4_crash_matrix.rs:14/:141, t5_golden_replay.rs:13/:125, t6_cassette.rs:15/:). Reviewer confidence medium.
+  files_read: [crates/bractea/tests/t1_deterministic_task.rs, crates/bractea/tests/t3_resume_after_crash.rs, crates/bractea/tests/t4_crash_matrix.rs, crates/bractea/tests/t5_golden_replay.rs, crates/bractea/tests/t6_cassette.rs, crates/bractea-test-support/src/env.rs]
+  recommendation: Add a tiny TmpDir { path } guard with Drop removing the directory to bractea-test-support (env.rs) and use it in t1-t6, deleting the trailing cleanup lines; place the t6 absent-cassette path inside that guarded dir inste
+- hash: review::.::holistic::type_safety::policy_mode_stringly_typed
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/policy.rs:13-25 defines enum PolicyMode {Ask, Auto, Full} with no Serialize/Deserialize or as_str/from_str). Reviewer confidence high.
+  files_read: [crates/bractea-protocol/src/events.rs, crates/bractea-kernel/src/policy.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-client/src/model.rs, crates/bractea-server/src/lib.rs]
+  recommendation: Move PolicyMode into bractea-protocol (or add Serialize/Deserialize + as_str/parse to the kernel enum and re-export), type SessionStarted.policy_mode and create-session requests as PolicyMode, and reject unknown values a
+- hash: review::.::holistic::type_safety::tool_args_value_not_typed
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/tool.rs:165,193-197 Tool::schema/coerce_and_validate/call all use serde_json::Value for args; ToolSchema.input_schema is also bare Val). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/tool.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-tools/src/todo.rs, crates/bractea-tools/src/skill.rs, crates/bractea-tools/src/bash.rs]
+  recommendation: Introduce a typed canonical-args boundary without breaking the dynamic wire: e.g. make coerce_and_validate return a tool-specific typed struct erased only at the registry edge (Box<dyn Any> + downcast in call, or a valid
+- hash: review::.::holistic::type_safety::op_string_dispatch_not_enum
+  verdict: genuine
+  verdict_reasoning: Verified: 4 cited line reference(s) resolve to the described code (crates/bractea-tools/src/todo.rs:92-94 Args.op: String; validate() maps it to private enum Op (lines 109-122) but call() (lines 237-310) re-parses, re-validates). Reviewer confidence high.
+  files_read: [crates/bractea-tools/src/todo.rs, crates/bractea-tools/src/skill.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Type op as a serde Deserialize+JsonSchema enum on Args (#[serde(rename_all="snake_case")] enum TodoOp/SkillOp) so schemars emits the union and call() matches exhaustively; replace todo's expect()s with validate returning
+- hash: review::.::holistic::type_safety::money_f64_and_unsanitized_budget
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-protocol/src/usage.rs:14-17 CostLine { usd: f64 }; crates/bractea-kernel/src/provider.rs:55-66 Pricing fields all f64; agent_loop BudgetLedger.sp). Reviewer confidence medium.
+  files_read: [crates/bractea-protocol/src/usage.rs, crates/bractea-kernel/src/provider.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-provider/src/pricing.rs]
+  recommendation: Add a MicroUsd/i64-cents newtype for CostLine/Pricing/budget (or at minimum sanitize budget_usd in AgentLoop::new like compaction_trigger: non-finite or negative -> None with a loud log, and ignore non-finite record_spen
+- hash: review::.::holistic::type_safety::scan_report_redundant_suspect_bool
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/policy.rs:98-112 ScanReport { hits: Vec<ScanHit>, suspect: bool } with doc 'suspect is true iff there is at least one hit' — an invari). Reviewer confidence medium.
+  files_read: [crates/bractea-kernel/src/policy.rs, crates/bractea-policy/src/threat.rs, crates/bractea-tools/src/agent.rs]
+  recommendation: Make suspect a derived method (pub fn suspect(&self) -> bool { !self.hits.is_empty() }) and remove the field, or make fields private with a single constructor from Vec<ScanHit>. Update callers in agent_loop/threat/agent 
+- hash: review::.::holistic::type_safety::cached_prefix_len_is_token_count
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-kernel/src/provider.rs:23,32-38 doc: 'Usage carries cached_prefix_len (byte-stable tool ordering + prefix tracking)' on field cached_prefix_len: ). Reviewer confidence high.
+  files_read: [crates/bractea-kernel/src/provider.rs, crates/bractea-provider/src/lib.rs, crates/bractea-provider/src/anthropic.rs, crates/bractea-provider/src/openai.rs]
+  recommendation: Rename the kernel field to cached_tokens: Option<u64> (or split into cached_tokens + cached_prefix_bytes when a real byte source exists) and update anthropic/openai mapping + all constructors. Delete the lib.rs apology c
+- hash: review::.::holistic::type_safety::cwd_string_vs_pathbuf_split
+  verdict: genuine
+  verdict_reasoning: Verified: 5 cited line reference(s) resolve to the described code (crates/bractea-protocol/src/events.rs:108 SessionStarted.cwd: String; crates/bractea-server/src/lib.rs:98 CreateSessionRequest.cwd: String; crates/bractea-clien). Reviewer confidence medium.
+  files_read: [crates/bractea-protocol/src/events.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-kernel/src/tool.rs, crates/bractea-client/src/model.rs, crates/bractea-server/src/lib.rs]
+  recommendation: Type the session boundary as PathBuf (serde transparent) end-to-end — server request, start_session, SessionStarted (keep String only in the serialized ledger form via a custom serialize), SessionState, SessionMeta — and
+- hash: review::.::holistic::type_safety::eventseq_overflow_and_sentinel_leak
+  verdict: genuine
+  verdict_reasoning: Verified: 2 cited line reference(s) resolve to the described code (crates/bractea-protocol/src/ids.rs:56-58 pub fn next(self) -> Self { Self(self.0 + 1) } — unchecked u64 addition; doc (lines 38-46) defines 0 as reserved sentin). Reviewer confidence low.
+  files_read: [crates/bractea-protocol/src/ids.rs, crates/bractea-kernel/src/agent_loop.rs, crates/bractea-store/src/lib.rs]
+  recommendation: Make EventSeq::next() use checked_add and return Option<Self> (or saturate at MAX with a documented contract used by the store), replace EventSeq(0) literals with EventSeq::BEFORE_FIRST, and consider a private field with
+- hash: review::.::holistic::type_safety::provenance_tool_id_string_not_toolcallid
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-protocol/src/provenance.rs:38-41 Provenance { source: String, trust: TrustTier, tool_id: String } with doc 'correlates with the ledger's ToolCall). Reviewer confidence medium.
+  files_read: [crates/bractea-protocol/src/provenance.rs, crates/bractea-kernel/src/agent_loop.rs]
+  recommendation: Change Provenance.tool_id to ToolCallId and Provenance::new to take ToolCallId; update agent_loop call sites (drop .to_string()) and compaction-llm synthetic stamp to mint or carry a real ToolCallId. Keep source: String.
+- hash: review::.::holistic::type_safety::mcp_config_url_command_pairing_by_convention
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-mcp/src/lib.rs:48-104 McpServerConfig has pub command: Vec<String> and pub url: Option<String> with a long doc comment stating pairing is fail-cl). Reviewer confidence medium.
+  files_read: [crates/bractea-mcp/src/lib.rs, crates/bractea/src/main.rs]
+  recommendation: Split McpServerConfig transport into an enum (enum McpTransport { Stdio { command: Vec<String> }, Http { url: String } }) so invalid pairings are unrepresentable; replace main.rs expect() with a match.
+- hash: review::.::holistic::type_safety::seccomp_filter_len_truncation
+  verdict: genuine
+  verdict_reasoning: Verified: 3 cited line reference(s) resolve to the described code (crates/bractea-sandbox/src/seccomp.rs:472-475 install(): len: filter.len() as libc::c_ushort — silent truncation modulo 65536 if a future program exceeds u16::M). Reviewer confidence low.
+  files_read: [crates/bractea-sandbox/src/seccomp.rs]
+  recommendation: Check lengths at build/install: u16::try_from(filter.len()) mapped to io::Error(InvalidInput) instead of `as`, and make patch() return Result or assert the <256 bound once at program-build time with a named const. Keep t

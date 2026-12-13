@@ -1,0 +1,124 @@
+{
+  "dimension": "mid_level_elegance",
+  "score": 72,
+  "assessments": {
+    "mid_level_elegance": 72
+  },
+  "dimension_judgment": {
+    "mid_level_elegance": {
+      "dimension_character": "Core seams are strong: the kernel loop composes collaborators through frozen traits with typed LoopDeps/SessionSpec, one EventStore redaction owner, and one effective_annotations implementation. The friction is at satellite boundaries where the same translation (bash argv to gate view, env filtering, egress rules to ProxyPolicy, ring TLS config) is reimplemented or recompiled per consumer instead of handed off once.",
+      "score_rationale": "Score 72 (mixed): central handoffs are explicit and unsurprising, which pushes toward solid, but recurring duplicated translators at policy, spawn/environment, egress, and TLS seams mean a developer changing one boundary must hunt sibling copies. That repeated glue entropy pulls the dimension below the 80 solid-but-uneven anchor.",
+      "strengths": [
+        "Typed LoopDeps/SessionSpec handoffs in AgentLoop::new/start_session",
+        "Single canonical effective_annotations in bractea-kernel, delegated by bractea-policy",
+        "Shared authorize_target pipeline reused by proxy and web_fetch"
+      ]
+    }
+  },
+  "files_read": [
+    "crates/bractea-client/src/surface.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-kernel/src/budget.rs",
+    "crates/bractea-kernel/src/store.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-kernel/src/review.rs",
+    "crates/bractea-mcp/src/client.rs",
+    "crates/bractea-mcp/src/naming.rs",
+    "crates/bractea-mcp/src/spawn.rs",
+    "crates/bractea-provider/src/retry.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-store/src/lib.rs",
+    "crates/bractea-test-support/src/store.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-tools/src/bash.rs",
+    "crates/bractea-tools/src/exec.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-tools/src/loadout.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-policy/src/network.rs",
+    "crates/bractea-policy/src/threat.rs",
+    "crates/bractea-policy/src/lockfile.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-sandbox/src/seccomp.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-tui/src/lib.rs",
+    "crates/bractea/src/main.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "duplicated_gate_view_translation",
+      "summary": "Bash argv shape re-translated in BashTool, kernel and policy GateView::of",
+      "related_files": [
+        "crates/bractea-tools/src/bash.rs",
+        "crates/bractea-kernel/src/policy.rs",
+        "crates/bractea-kernel/src/tool.rs",
+        "crates/bractea-policy/src/lib.rs"
+      ],
+      "evidence": [
+        "crates/bractea-tools/src/bash.rs:72 BashTool::gate_view re-parses argv/env/cwd/text_command keys from canonical JSON",
+        "crates/bractea-kernel/src/policy.rs:153 and :185 generic_primary_arg plus GATE_PRIMARY_KEYS duplicate the priority-key list also at crates/bractea-policy/src/lib.rs:141 (PRIMARY_KEYS + primary_arg with argv join)",
+        "crates/bractea-policy/src/lib.rs:234-235 GateView::of declared branch still falls back to primary_arg(&request.args) instead of trusting the declared view",
+        "crates/bractea-policy/src/lib.rs:1670 ask_candidates re-derives primary via primary_arg(&request.args), ignoring any declared gate view",
+        "crates/bractea-policy/src/lib.rs:235/:244 GateView::of legacy branch re-parses argv_strings/bash_env_map/bash_cwd under a second private GateView type"
+      ],
+      "suggestion": "For the production loop path, make GateRequest construction require a GateView (constructor/builder) and delete bractea-policy's private GateView legacy re-parse plus its duplicate PRIMARY_KEYS; migrate the hand-built test GateRequests (gate_view: None) to builders using GateView::generic instead of deleting the fallback blind.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "duplicated_env_filter_and_proxy_translation",
+      "summary": "MCP spawn and LocalEnvironment duplicate env patterns, helper, proxy vars",
+      "related_files": [
+        "crates/bractea-mcp/src/spawn.rs",
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": [
+        "crates/bractea-mcp/src/spawn.rs:117 CREDENTIAL_NAME_PATTERNS=[\"key\",\"secret\",\"token\"], :320 filter_server_env, :343 inject_proxy_env, :362 contains_ascii_ci",
+        "crates/bractea-tools/src/environment.rs:121 DEFAULT_EXCLUDED_SUBSTRINGS identical list, :394 contains_ascii_ci duplicate, :754 apply_proxy_env same 8 proxy vars plus NO_PROXY list",
+        "crates/bractea-mcp/src/spawn.rs module docs state filtering precedence 'mirrors ShellEnvironmentPolicy' instead of sharing code"
+      ],
+      "suggestion": "Move the pattern list, contains_ascii_ci helper, and proxy-env pair list into one shared helper (kernel/config) used by both the MCP spawn plan and LocalEnvironment, parameterizing only the per-server broker semantics.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "egress_policy_recompiled_at_each_seam",
+      "summary": "CompiledEgress recompiled to ProxyPolicy at proxy, web_fetch, MCP clients",
+      "related_files": [
+        "crates/bractea/src/main.rs",
+        "crates/bractea-tools/src/environment.rs",
+        "crates/bractea-tools/src/web.rs",
+        "crates/bractea-tools/src/loadout.rs",
+        "crates/bractea-policy/src/network.rs"
+      ],
+      "evidence": [
+        "crates/bractea/src/main.rs:556-563 attach_sandbox maps compiled_egress.rules() to pairs via egress_rules_from_grants then ProxyPolicy::compile",
+        "crates/bractea-tools/src/environment.rs:617 egress_rules_from_grants is a clone-per-field map; crates/bractea-policy/src/network.rs:19 documents the field copy as placed where both crates are dependencies",
+        "crates/bractea-tools/src/web.rs:118 WebFetchTool::construct recompiles ProxyPolicy and :372 build_egress_pinned_client recompiles per client (used at crates/bractea/src/main.rs:1000 per MCP HTTP server); crates/bractea-tools/src/loadout.rs:212 passes deps.egress.clone() into WebFetchTool::new"
+      ],
+      "suggestion": "Compile-once opportunity: compile ProxyPolicy once at the composition root (the only place holding both crates) and pass the compiled policy (Arc) into the proxy bind, WebFetchTool, and build_egress_pinned_client, deleting the repeated pair mapping and per-consumer recompiles.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "duplicated_ring_tls_client_config",
+      "summary": "Ring TLS ClientConfig built separately in provider, web, sandbox crates",
+      "related_files": [
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-tools/src/web.rs",
+        "crates/bractea-sandbox/src/mitm.rs"
+      ],
+      "evidence": [
+        "crates/bractea-provider/src/client.rs:126 pub(crate) ring_client_config",
+        "crates/bractea-tools/src/web.rs:225 local fn ring_client_config; comment at :202-211 says kept local because this crate must not depend on the provider crate, building the same ring provider + platform verifier shape",
+        "crates/bractea-sandbox/src/mitm.rs:416 separate ring_provider helper"
+      ],
+      "suggestion": "Shared-helper opportunity: expose the ring client-config/provider construction from one small shared module (e.g. bractea-config or a tls helper) that provider, tools, and sandbox all consume.",
+      "confidence": "low"
+    }
+  ]
+}

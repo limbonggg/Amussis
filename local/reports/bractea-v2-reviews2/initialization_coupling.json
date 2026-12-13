@@ -1,0 +1,80 @@
+{
+  "dimension": "initialization_coupling",
+  "score": 88,
+  "assessments": {
+    "initialization_coupling": 88.0
+  },
+  "dimension_judgment": {
+    "initialization_coupling": {
+      "dimension_character": "Boot is an explicit composition root, not import-time magic: Rust modules have no import-time side effects, bridge dispatch runs before clap, tracing is initialized per surface command, enum/broker/egress/provider-key validation precedes store/proxy/CA side effects, and crypto uses explicit per-client ring providers with no production process-global install. The remaining coupling is latent rather than live: the fresh-seed BrokerRegistry::capture default relies on capture-once-and-share-Arc discipline, and one test still installs the global rustls provider.",
+      "score_rationale": "Score 88.0 reflects strong systemic hygiene (explicit composition in main.rs, per-client TLS providers in provider/web/mitm, the sole LazyLock reviewer-frame seed being deliberately per-process and order-independent, and per-spawn env reads rather than module-scope snapshots) weighed against two latent traps that would bite a developer following the obvious API: BrokerRegistry::capture/from_process_env mint a fresh CaptureSeed per call so a second capture silently breaks dummy substitution, and bractea-mcp/tests/http_client.rs:223 still calls install_default(). Issues are isolated, not structural, so this stays solid-but-uneven rather than mixed."
+    }
+  },
+  "dimension_notes": {
+    "initialization_coupling": {
+      "issues_preventing_higher_score": "Two latent init traps prevent a higher score: (1) BrokerRegistry::capture() (broker.rs:849) and from_process_env (:917) mint a fresh CaptureSeed per call, so the natural capture-per-consumer wiring silently mints mismatched dummies — single-capture safety depends on composition discipline (main.rs:1150 sharing one Arc) rather than the type system, with capture_id() (:927) available but unenforced; (2) crates/bractea-mcp/tests/http_client.rs:223 direct_client() still installs the process-global rustls default provider, the sole remaining install_default, contradicting the order-independent explicit-provider pattern used in production (provider client.rs:106-147, web.rs:198-230)."
+    }
+  },
+  "files_read": [
+    "crates/bractea/src/main.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-store/src/lib.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-policy/src/lockfile.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-provider/src/config.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-test-support/src/cassette.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-tools/src/skill.rs",
+    "crates/bractea-tools/src/paths.rs",
+    "crates/bractea-tools/src/lib.rs",
+    "crates/bractea-policy/src/plugin.rs",
+    "crates/bractea-mcp/tests/http_client.rs",
+    "crates/bractea-mcp/src/spawn.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "broker_capture_fresh_seed_default",
+      "summary": "BrokerRegistry::capture fresh seed per call breaks dummy substitution if captured per consumer",
+      "related_files": [
+        "crates/bractea-config/src/broker.rs",
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": [
+        "crates/bractea-config/src/broker.rs:849 capture() delegates to capture_with_seed(bindings, source, CaptureSeed::generate()) — every call mints different dummies (docs at :833-839 state this warns the caller must share one Arc or use capture_with_seed)",
+        "crates/bractea-config/src/broker.rs:927 capture_id() exists so a composition can assert equality, but nothing enforces it; BrokerRegistry::from_process_env (:917) has the same per-call fresh seed",
+        "crates/bractea/src/main.rs:246 capture_broker_registry_from uses BrokerRegistry::capture and :1150 captures once and shares the Arc<BrokerRegistry> into attach_sandbox and attach_mcp — correct today, but only by composition discipline, not by type"
+      ],
+      "suggestion": "Demote capture()/from_process_env to crate/test-only or require an explicit CaptureSeed argument in the public API (capture_with_seed already exists), so the single-capture discipline is enforced by construction rather than by doc comment. At minimum, have the composition assert capture_id equality where two registries meet.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "test_global_crypto_provider_install",
+      "summary": "Test installs process-global rustls provider, contradicting order-independent client rule",
+      "related_files": [
+        "crates/bractea-mcp/tests/http_client.rs",
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-tools/src/web.rs"
+      ],
+      "evidence": [
+        "crates/bractea-mcp/tests/http_client.rs:223 direct_client() calls rustls::crypto::ring::default_provider().install_default() before reqwest::Client::builder() — the only remaining install_default in the workspace (grep-verified)",
+        "crates/bractea-provider/src/client.rs:106-147 ring_client_config()/default_client() deliberately use tls_backend_preconfigured with an explicit per-client ring provider, with docs stating no global is touched so construction order cannot matter",
+        "crates/bractea-tools/src/web.rs:198-230 mirrors the same explicit-provider builder for web_fetch"
+      ],
+      "suggestion": "Replace the test's direct_client() with a tls_backend_preconfigured client built from an explicit ring ClientConfig (same shape as bractea-provider::client::default_client), deleting the process-global install so test binaries also stay order-independent.",
+      "confidence": "medium"
+    }
+  ]
+}

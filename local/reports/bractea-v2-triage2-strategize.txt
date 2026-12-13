@@ -1,0 +1,2802 @@
+You are a Big Picture Strategist.
+Analyze cross-cycle codebase health history and produce strategic guidance for the upcoming triage cycle.
+Repo root: /home/viclatez/Project/bractea-amussis-v2
+
+## Job
+- Read the structured history below.
+- Detect strategic mistakes that the per-stage triage flow cannot see on its own.
+- Focus on rework loops, score-neutral churn, dimension neglect, skip-heavy execution, and growing wontfix debt.
+- Produce valid JSON only. No prose outside the JSON object.
+
+## Score Trajectory
+```json
+{
+  "all_time_high": 86.4,
+  "best_scan_delta": -8.9,
+  "cycle_start_score": 86.4,
+  "strict_delta": -8.9,
+  "strict_scores": [
+    86.4,
+    77.5
+  ],
+  "trend": "declining",
+  "worst_scan_delta": -8.9
+}
+```
+
+## Structured History
+```json
+{
+  "backlog_by_dimension": {
+    "Code quality": 810,
+    "Duplication": 49,
+    "File health": 44,
+    "Security": 13,
+    "Test health": 23,
+    "unknown": 20
+  },
+  "cluster_names": [
+    "auto/clippy_warning-assigning_clones",
+    "auto/clippy_warning-cargo_common_metadata",
+    "auto/clippy_warning-cast_lossless",
+    "auto/clippy_warning-cast_possible_truncation",
+    "auto/clippy_warning-cast_possible_wrap",
+    "auto/clippy_warning-cast_precision_loss",
+    "auto/clippy_warning-doc_markdown",
+    "auto/clippy_warning-expect_used",
+    "auto/clippy_warning-format_push_string",
+    "auto/clippy_warning-items_after_statements",
+    "auto/clippy_warning-manual_let_else",
+    "auto/clippy_warning-map_unwrap_or",
+    "auto/clippy_warning-match_same_arms",
+    "auto/clippy_warning-missing_errors_doc",
+    "auto/clippy_warning-missing_panics_doc",
+    "auto/clippy_warning-multiple_crate_versions",
+    "auto/clippy_warning-must_use_candidate",
+    "auto/clippy_warning-needless_pass_by_value",
+    "auto/clippy_warning-redundant_closure_for_method_calls",
+    "auto/clippy_warning-single_match_else",
+    "auto/clippy_warning-struct_excessive_bools",
+    "auto/clippy_warning-too_many_lines",
+    "auto/clippy_warning-uninlined_format_args",
+    "auto/clippy_warning-unnecessary_literal_bound",
+    "auto/clippy_warning-unnecessary_wraps",
+    "auto/clippy_warning-used_underscore_binding",
+    "auto/rustdoc_warning",
+    "auto/security-hardcoded_secret_value",
+    "kernel-loop",
+    "mcp-transport",
+    "policy-gate",
+    "protocol-and-client",
+    "provider-wire",
+    "sandbox-egress",
+    "server-and-bin",
+    "support-crates",
+    "tools-surface"
+  ],
+  "commit_history": {
+    "committed_issue_count": 134,
+    "latest_note": "None",
+    "recent_cluster_names": [
+      "None"
+    ],
+    "recent_commits": 8,
+    "total_commits": 8
+  },
+  "completed_clusters": [
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 11,
+      "name": "auto/security-hardcoded_secret_value",
+      "thesis": "Fix 11 security (hardcoded_secret_value) issues"
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 17,
+      "name": "server-and-bin",
+      "thesis": "Server HTTP surface plus bin composition root (crates/bractea-server, crates/bractea/src, crates/bractea-tui). Contains the unauthenticated HTTP control-surface finding and composition parameter spraw"
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 21,
+      "name": "sandbox-egress",
+      "thesis": "Sandbox egress enforcement (crates/bractea-sandbox): proxy authorization pipeline, MITM, bridge, error visibility. Security-sensitive; run sandbox tests after changes."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 10,
+      "name": "support-crates",
+      "thesis": "Support crates (bractea-config broker, bractea-store, bractea-test-support): store redaction contract fidelity, cassette error handling, broker capture identity."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 12,
+      "name": "policy-gate",
+      "thesis": "Policy gate (crates/bractea-policy): ChainGate, egress NetworkGrant host language, lockfile audit/install surfaces, written-set tracking."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 22,
+      "name": "kernel-loop",
+      "thesis": "Kernel loop and seams (crates/bractea-kernel): agent loop, Tool/Policy/Provider/Store/Environment traits, stringly-typed modes, frozen Provider contract drift."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 28,
+      "name": "tools-surface",
+      "thesis": "Tool surface (crates/bractea-tools): bash/exec/edit/grep/glob/web/agent tools, loadout composition, LocalEnvironment error handling and duplicated helpers."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 10,
+      "name": "provider-wire",
+      "thesis": "Provider wires (crates/bractea-provider): Anthropic/OpenAI mapping, streaming pump failure signalling, settings ownership, usage accounting."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 7,
+      "name": "mcp-transport",
+      "thesis": "MCP transport (crates/bractea-mcp): stdio/HTTP config straddle, SpawnedServer forwarding surface, connect-family ownership consistency."
+    },
+    {
+      "completed_at": "2026-12-11T21:27:43+00:00",
+      "issue_count": 11,
+      "name": "protocol-and-client",
+      "thesis": "Protocol leaf and client surface (bractea-protocol, bractea-client): event/content types, redaction placement, SurfaceEvents API coherence."
+    }
+  ],
+  "current_dimension_scores": {
+    "AI generated debt": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 78.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "ai_generated_debt",
+          "failing": 5,
+          "pass_rate": 0.78,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.2
+        }
+      },
+      "failing": 5,
+      "score": 78.0,
+      "strict": 78.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 78.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "ai_generated_debt",
+          "failing": 5,
+          "pass_rate": 0.78,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.2
+        }
+      },
+      "strict_failing": 5,
+      "tier": 4,
+      "verified_strict_score": 78.0
+    },
+    "API coherence": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 70.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "api_surface_coherence",
+          "failing": 6,
+          "pass_rate": 0.7,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.0
+        }
+      },
+      "failing": 6,
+      "score": 70.0,
+      "strict": 70.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 70.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "api_surface_coherence",
+          "failing": 6,
+          "pass_rate": 0.7,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.0
+        }
+      },
+      "strict_failing": 6,
+      "tier": 4,
+      "verified_strict_score": 70.0
+    },
+    "Abstraction fit": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 79.0,
+          "components": [],
+          "configured_weight": 8.0,
+          "dimension_key": "abstraction_fitness",
+          "failing": 4,
+          "pass_rate": 0.79,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.1
+        }
+      },
+      "failing": 4,
+      "score": 79.0,
+      "strict": 79.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 79.0,
+          "components": [],
+          "configured_weight": 8.0,
+          "dimension_key": "abstraction_fitness",
+          "failing": 4,
+          "pass_rate": 0.79,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.1
+        }
+      },
+      "strict_failing": 4,
+      "tier": 4,
+      "verified_strict_score": 79.0
+    },
+    "Auth consistency": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 55.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "authorization_consistency",
+          "failing": 5,
+          "pass_rate": 0.55,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 4.5
+        }
+      },
+      "failing": 5,
+      "score": 55.0,
+      "strict": 55.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 55.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "authorization_consistency",
+          "failing": 5,
+          "pass_rate": 0.55,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 4.5
+        }
+      },
+      "strict_failing": 5,
+      "tier": 4,
+      "verified_strict_score": 55.0
+    },
+    "Code quality": {
+      "checks": 1768,
+      "detectors": {
+        "clippy_warning": {
+          "failing": 553,
+          "pass_rate": 0.4593575418994467,
+          "potential": 716,
+          "weighted_failures": 387.09999999999616
+        },
+        "flat_dirs": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 38,
+          "weighted_failures": 0.0
+        },
+        "orphaned": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "responsibility_cohesion": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_api_convention": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_async_locking": {
+          "failing": 10,
+          "pass_rate": 0.9186046511627907,
+          "potential": 86,
+          "weighted_failures": 7.000000000000001
+        },
+        "rust_drop_safety": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_error_boundary": {
+          "failing": 3,
+          "pass_rate": 0.9755813953488373,
+          "potential": 86,
+          "weighted_failures": 2.0999999999999996
+        },
+        "rust_feature_hygiene": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_future_proofing": {
+          "failing": 103,
+          "pass_rate": 0.16627906976744034,
+          "potential": 86,
+          "weighted_failures": 71.70000000000013
+        },
+        "rust_import_hygiene": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_unsafe_api": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "single_use": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "smells": {
+          "failing": 23,
+          "pass_rate": 0.8044117647058824,
+          "potential": 68,
+          "weighted_failures": 13.299999999999999
+        }
+      },
+      "failing": 692,
+      "score": 72.8,
+      "strict": 72.8,
+      "strict_detectors": {
+        "clippy_warning": {
+          "failing": 553,
+          "pass_rate": 0.4593575418994467,
+          "potential": 716,
+          "weighted_failures": 387.09999999999616
+        },
+        "flat_dirs": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 38,
+          "weighted_failures": 0.0
+        },
+        "orphaned": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "responsibility_cohesion": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_api_convention": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_async_locking": {
+          "failing": 10,
+          "pass_rate": 0.9186046511627907,
+          "potential": 86,
+          "weighted_failures": 7.000000000000001
+        },
+        "rust_drop_safety": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_error_boundary": {
+          "failing": 3,
+          "pass_rate": 0.9755813953488373,
+          "potential": 86,
+          "weighted_failures": 2.0999999999999996
+        },
+        "rust_feature_hygiene": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_future_proofing": {
+          "failing": 103,
+          "pass_rate": 0.16627906976744034,
+          "potential": 86,
+          "weighted_failures": 71.70000000000013
+        },
+        "rust_import_hygiene": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_unsafe_api": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "single_use": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "smells": {
+          "failing": 23,
+          "pass_rate": 0.8044117647058824,
+          "potential": 68,
+          "weighted_failures": 13.299999999999999
+        }
+      },
+      "strict_failing": 692,
+      "tier": 3,
+      "verified_strict_score": 72.8
+    },
+    "Contracts": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 88.0,
+          "components": [],
+          "configured_weight": 12.0,
+          "dimension_key": "contract_coherence",
+          "failing": 1,
+          "pass_rate": 0.88,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.2
+        }
+      },
+      "failing": 1,
+      "score": 88.0,
+      "strict": 88.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 88.0,
+          "components": [],
+          "configured_weight": 12.0,
+          "dimension_key": "contract_coherence",
+          "failing": 1,
+          "pass_rate": 0.88,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.2
+        }
+      },
+      "strict_failing": 1,
+      "tier": 4,
+      "verified_strict_score": 88.0
+    },
+    "Convention drift": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 80.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "convention_outlier",
+          "failing": 3,
+          "pass_rate": 0.8,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.0
+        }
+      },
+      "failing": 3,
+      "score": 80.0,
+      "strict": 80.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 80.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "convention_outlier",
+          "failing": 3,
+          "pass_rate": 0.8,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.0
+        }
+      },
+      "strict_failing": 3,
+      "tier": 4,
+      "verified_strict_score": 80.0
+    },
+    "Cross-module arch": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 63.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "cross_module_architecture",
+          "failing": 6,
+          "pass_rate": 0.63,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.7
+        }
+      },
+      "failing": 6,
+      "score": 63.0,
+      "strict": 63.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 63.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "cross_module_architecture",
+          "failing": 6,
+          "pass_rate": 0.63,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.7
+        }
+      },
+      "strict_failing": 6,
+      "tier": 4,
+      "verified_strict_score": 63.0
+    },
+    "Dep health": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 84.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "dependency_health",
+          "failing": 2,
+          "pass_rate": 0.84,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.6
+        }
+      },
+      "failing": 2,
+      "score": 84.0,
+      "strict": 84.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 84.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "dependency_health",
+          "failing": 2,
+          "pass_rate": 0.84,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.6
+        }
+      },
+      "strict_failing": 2,
+      "tier": 4,
+      "verified_strict_score": 84.0
+    },
+    "Design coherence": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 78.0,
+          "components": [],
+          "configured_weight": 10.0,
+          "dimension_key": "design_coherence",
+          "failing": 4,
+          "pass_rate": 0.78,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.2
+        }
+      },
+      "failing": 4,
+      "score": 78.0,
+      "strict": 78.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 78.0,
+          "components": [],
+          "configured_weight": 10.0,
+          "dimension_key": "design_coherence",
+          "failing": 4,
+          "pass_rate": 0.78,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.2
+        }
+      },
+      "strict_failing": 4,
+      "tier": 4,
+      "verified_strict_score": 78.0
+    },
+    "Duplication": {
+      "checks": 2321,
+      "detectors": {
+        "boilerplate_duplication": {
+          "failing": 45,
+          "pass_rate": 0.0454545454545461,
+          "potential": 33,
+          "weighted_failures": 31.49999999999998
+        },
+        "dupes": {
+          "failing": 4,
+          "pass_rate": 0.9985576923076922,
+          "potential": 2288,
+          "weighted_failures": 3.3
+        }
+      },
+      "failing": 49,
+      "score": 98.5,
+      "strict": 98.5,
+      "strict_detectors": {
+        "boilerplate_duplication": {
+          "failing": 45,
+          "pass_rate": 0.0454545454545461,
+          "potential": 33,
+          "weighted_failures": 31.49999999999998
+        },
+        "dupes": {
+          "failing": 4,
+          "pass_rate": 0.9985576923076922,
+          "potential": 2288,
+          "weighted_failures": 3.3
+        }
+      },
+      "strict_failing": 49,
+      "tier": 3,
+      "verified_strict_score": 98.5
+    },
+    "Error consistency": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 63.0,
+          "components": [],
+          "configured_weight": 3.0,
+          "dimension_key": "error_consistency",
+          "failing": 10,
+          "pass_rate": 0.63,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.7
+        }
+      },
+      "failing": 10,
+      "score": 63.0,
+      "strict": 63.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 63.0,
+          "components": [],
+          "configured_weight": 3.0,
+          "dimension_key": "error_consistency",
+          "failing": 10,
+          "pass_rate": 0.63,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.7
+        }
+      },
+      "strict_failing": 10,
+      "tier": 4,
+      "verified_strict_score": 63.0
+    },
+    "File health": {
+      "checks": 86,
+      "detectors": {
+        "structural": {
+          "failing": 38,
+          "pass_rate": 0.6906976744186049,
+          "potential": 86,
+          "weighted_failures": 26.599999999999984
+        }
+      },
+      "failing": 38,
+      "score": 69.1,
+      "strict": 69.1,
+      "strict_detectors": {
+        "structural": {
+          "failing": 38,
+          "pass_rate": 0.6906976744186049,
+          "potential": 86,
+          "weighted_failures": 26.599999999999984
+        }
+      },
+      "strict_failing": 38,
+      "tier": 3,
+      "verified_strict_score": 69.1
+    },
+    "High elegance": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 70.0,
+          "components": [],
+          "configured_weight": 22.0,
+          "dimension_key": "high_level_elegance",
+          "failing": 5,
+          "pass_rate": 0.7,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.0
+        }
+      },
+      "failing": 5,
+      "score": 70.0,
+      "strict": 70.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 70.0,
+          "components": [],
+          "configured_weight": 22.0,
+          "dimension_key": "high_level_elegance",
+          "failing": 5,
+          "pass_rate": 0.7,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.0
+        }
+      },
+      "strict_failing": 5,
+      "tier": 4,
+      "verified_strict_score": 70.0
+    },
+    "Init coupling": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 80.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "initialization_coupling",
+          "failing": 2,
+          "pass_rate": 0.8,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.0
+        }
+      },
+      "failing": 2,
+      "score": 80.0,
+      "strict": 80.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 80.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "initialization_coupling",
+          "failing": 2,
+          "pass_rate": 0.8,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.0
+        }
+      },
+      "strict_failing": 2,
+      "tier": 4,
+      "verified_strict_score": 80.0
+    },
+    "Logic clarity": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 88.0,
+          "components": [],
+          "configured_weight": 6.0,
+          "dimension_key": "logic_clarity",
+          "failing": 3,
+          "pass_rate": 0.88,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.2
+        }
+      },
+      "failing": 3,
+      "score": 88.0,
+      "strict": 88.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 88.0,
+          "components": [],
+          "configured_weight": 6.0,
+          "dimension_key": "logic_clarity",
+          "failing": 3,
+          "pass_rate": 0.88,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.2
+        }
+      },
+      "strict_failing": 3,
+      "tier": 4,
+      "verified_strict_score": 88.0
+    },
+    "Low elegance": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 74.0,
+          "components": [],
+          "configured_weight": 12.0,
+          "dimension_key": "low_level_elegance",
+          "failing": 7,
+          "pass_rate": 0.74,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.6
+        }
+      },
+      "failing": 7,
+      "score": 74.0,
+      "strict": 74.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 74.0,
+          "components": [],
+          "configured_weight": 12.0,
+          "dimension_key": "low_level_elegance",
+          "failing": 7,
+          "pass_rate": 0.74,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.6
+        }
+      },
+      "strict_failing": 7,
+      "tier": 4,
+      "verified_strict_score": 74.0
+    },
+    "Mid elegance": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 66.0,
+          "components": [],
+          "configured_weight": 22.0,
+          "dimension_key": "mid_level_elegance",
+          "failing": 5,
+          "pass_rate": 0.66,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.4
+        }
+      },
+      "failing": 5,
+      "score": 66.0,
+      "strict": 66.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 66.0,
+          "components": [],
+          "configured_weight": 22.0,
+          "dimension_key": "mid_level_elegance",
+          "failing": 5,
+          "pass_rate": 0.66,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.4
+        }
+      },
+      "strict_failing": 5,
+      "tier": 4,
+      "verified_strict_score": 66.0
+    },
+    "Naming quality": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 82.0,
+          "components": [],
+          "configured_weight": 2.0,
+          "dimension_key": "naming_quality",
+          "failing": 6,
+          "pass_rate": 0.82,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.8
+        }
+      },
+      "failing": 6,
+      "score": 82.0,
+      "strict": 82.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 82.0,
+          "components": [],
+          "configured_weight": 2.0,
+          "dimension_key": "naming_quality",
+          "failing": 6,
+          "pass_rate": 0.82,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.8
+        }
+      },
+      "strict_failing": 6,
+      "tier": 4,
+      "verified_strict_score": 82.0
+    },
+    "Security": {
+      "checks": 86,
+      "detectors": {
+        "security": {
+          "failing": 13,
+          "pass_rate": 0.9534883720930233,
+          "potential": 86,
+          "weighted_failures": 4.0
+        }
+      },
+      "failing": 13,
+      "score": 95.3,
+      "strict": 95.3,
+      "strict_detectors": {
+        "security": {
+          "failing": 13,
+          "pass_rate": 0.9534883720930233,
+          "potential": 86,
+          "weighted_failures": 4.0
+        }
+      },
+      "strict_failing": 13,
+      "tier": 4,
+      "verified_strict_score": 95.3
+    },
+    "Stale migration": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 70.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "incomplete_migration",
+          "failing": 1,
+          "pass_rate": 0.7,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.0
+        }
+      },
+      "failing": 1,
+      "score": 70.0,
+      "strict": 70.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 70.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "incomplete_migration",
+          "failing": 1,
+          "pass_rate": 0.7,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 3.0
+        }
+      },
+      "strict_failing": 1,
+      "tier": 4,
+      "verified_strict_score": 70.0
+    },
+    "Structure nav": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 76.0,
+          "components": [],
+          "configured_weight": 5.0,
+          "dimension_key": "package_organization",
+          "failing": 1,
+          "pass_rate": 0.76,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.4
+        }
+      },
+      "failing": 1,
+      "score": 76.0,
+      "strict": 76.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 76.0,
+          "components": [],
+          "configured_weight": 5.0,
+          "dimension_key": "package_organization",
+          "failing": 1,
+          "pass_rate": 0.76,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.4
+        }
+      },
+      "strict_failing": 1,
+      "tier": 4,
+      "verified_strict_score": 76.0
+    },
+    "Test health": {
+      "checks": 2065,
+      "detectors": {
+        "rust_doctest": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_thread_safety": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rustdoc_warning": {
+          "failing": 23,
+          "pass_rate": 0.30000000000000027,
+          "potential": 23,
+          "weighted_failures": 16.099999999999994
+        },
+        "test_coverage": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 1870,
+          "weighted_failures": 0
+        }
+      },
+      "failing": 23,
+      "score": 99.2,
+      "strict": 99.2,
+      "strict_detectors": {
+        "rust_doctest": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rust_thread_safety": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 86,
+          "weighted_failures": 0.0
+        },
+        "rustdoc_warning": {
+          "failing": 23,
+          "pass_rate": 0.30000000000000027,
+          "potential": 23,
+          "weighted_failures": 16.099999999999994
+        },
+        "test_coverage": {
+          "failing": 0,
+          "pass_rate": 1.0,
+          "potential": 1870,
+          "weighted_failures": 0
+        }
+      },
+      "strict_failing": 23,
+      "tier": 4,
+      "verified_strict_score": 99.2
+    },
+    "Test strategy": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 83.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "test_strategy",
+          "failing": 10,
+          "pass_rate": 0.83,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.7
+        }
+      },
+      "failing": 10,
+      "score": 83.0,
+      "strict": 83.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 83.0,
+          "components": [],
+          "configured_weight": 1.0,
+          "dimension_key": "test_strategy",
+          "failing": 10,
+          "pass_rate": 0.83,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 1.7
+        }
+      },
+      "strict_failing": 10,
+      "tier": 4,
+      "verified_strict_score": 83.0
+    },
+    "Type safety": {
+      "checks": 10,
+      "detectors": {
+        "subjective_assessment": {
+          "assessment_score": 74.0,
+          "components": [],
+          "configured_weight": 12.0,
+          "dimension_key": "type_safety",
+          "failing": 6,
+          "pass_rate": 0.74,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.6
+        }
+      },
+      "failing": 6,
+      "score": 74.0,
+      "strict": 74.0,
+      "strict_detectors": {
+        "subjective_assessment": {
+          "assessment_score": 74.0,
+          "components": [],
+          "configured_weight": 12.0,
+          "dimension_key": "type_safety",
+          "failing": 6,
+          "pass_rate": 0.74,
+          "placeholder": false,
+          "potential": 10,
+          "weighted_failures": 2.6
+        }
+      },
+      "strict_failing": 6,
+      "tier": 4,
+      "verified_strict_score": 74.0
+    }
+  },
+  "debt_trajectory": {
+    "current_wontfix": 1,
+    "trend": "stable",
+    "worst_dimension": "Code quality",
+    "worst_dimension_gap": 0.0
+  },
+  "deferred_count": 0,
+  "dimension_trajectories": {
+    "AI generated debt": {
+      "headroom": 22.0,
+      "name": "AI generated debt",
+      "recent_investment": 6,
+      "strict_scores": [
+        0.0,
+        78.0
+      ],
+      "trend": "improving"
+    },
+    "API coherence": {
+      "headroom": 30.0,
+      "name": "API coherence",
+      "recent_investment": 10,
+      "strict_scores": [
+        0.0,
+        70.0
+      ],
+      "trend": "improving"
+    },
+    "Abstraction fit": {
+      "headroom": 21.0,
+      "name": "Abstraction fit",
+      "recent_investment": 7,
+      "strict_scores": [
+        0.0,
+        79.0
+      ],
+      "trend": "improving"
+    },
+    "Auth consistency": {
+      "headroom": 45.0,
+      "name": "Auth consistency",
+      "recent_investment": 8,
+      "strict_scores": [
+        0.0,
+        55.0
+      ],
+      "trend": "improving"
+    },
+    "Code quality": {
+      "headroom": 27.2,
+      "name": "Code quality",
+      "recent_investment": 404,
+      "strict_scores": [
+        71.5,
+        72.8
+      ],
+      "trend": "improving"
+    },
+    "Contracts": {
+      "headroom": 12.0,
+      "name": "Contracts",
+      "recent_investment": 5,
+      "strict_scores": [
+        0.0,
+        88.0
+      ],
+      "trend": "improving"
+    },
+    "Convention drift": {
+      "headroom": 20.0,
+      "name": "Convention drift",
+      "recent_investment": 7,
+      "strict_scores": [
+        0.0,
+        80.0
+      ],
+      "trend": "improving"
+    },
+    "Cross-module arch": {
+      "headroom": 37.0,
+      "name": "Cross-module arch",
+      "recent_investment": 9,
+      "strict_scores": [
+        0.0,
+        63.0
+      ],
+      "trend": "improving"
+    },
+    "Dep health": {
+      "headroom": 16.0,
+      "name": "Dep health",
+      "recent_investment": 7,
+      "strict_scores": [
+        0.0,
+        84.0
+      ],
+      "trend": "improving"
+    },
+    "Design coherence": {
+      "headroom": 22.0,
+      "name": "Design coherence",
+      "recent_investment": 8,
+      "strict_scores": [
+        0.0,
+        78.0
+      ],
+      "trend": "improving"
+    },
+    "Duplication": {
+      "headroom": 1.5,
+      "name": "Duplication",
+      "recent_investment": 26,
+      "strict_scores": [
+        98.5,
+        98.5
+      ],
+      "trend": "stable"
+    },
+    "Error consistency": {
+      "headroom": 37.0,
+      "name": "Error consistency",
+      "recent_investment": 11,
+      "strict_scores": [
+        0.0,
+        63.0
+      ],
+      "trend": "improving"
+    },
+    "File health": {
+      "headroom": 30.9,
+      "name": "File health",
+      "recent_investment": 0,
+      "strict_scores": [
+        69.9,
+        69.1
+      ],
+      "trend": "declining"
+    },
+    "High elegance": {
+      "headroom": 30.0,
+      "name": "High elegance",
+      "recent_investment": 7,
+      "strict_scores": [
+        0.0,
+        70.0
+      ],
+      "trend": "improving"
+    },
+    "Init coupling": {
+      "headroom": 20.0,
+      "name": "Init coupling",
+      "recent_investment": 8,
+      "strict_scores": [
+        0.0,
+        80.0
+      ],
+      "trend": "improving"
+    },
+    "Logic clarity": {
+      "headroom": 12.0,
+      "name": "Logic clarity",
+      "recent_investment": 6,
+      "strict_scores": [
+        0.0,
+        88.0
+      ],
+      "trend": "improving"
+    },
+    "Low elegance": {
+      "headroom": 26.0,
+      "name": "Low elegance",
+      "recent_investment": 8,
+      "strict_scores": [
+        0.0,
+        74.0
+      ],
+      "trend": "improving"
+    },
+    "Mid elegance": {
+      "headroom": 34.0,
+      "name": "Mid elegance",
+      "recent_investment": 10,
+      "strict_scores": [
+        0.0,
+        66.0
+      ],
+      "trend": "improving"
+    },
+    "Naming quality": {
+      "headroom": 18.0,
+      "name": "Naming quality",
+      "recent_investment": 12,
+      "strict_scores": [
+        0.0,
+        82.0
+      ],
+      "trend": "improving"
+    },
+    "Security": {
+      "headroom": 4.7,
+      "name": "Security",
+      "recent_investment": 1,
+      "strict_scores": [
+        96.2,
+        95.3
+      ],
+      "trend": "declining"
+    },
+    "Stale migration": {
+      "headroom": 30.0,
+      "name": "Stale migration",
+      "recent_investment": 6,
+      "strict_scores": [
+        0.0,
+        70.0
+      ],
+      "trend": "improving"
+    },
+    "Structure nav": {
+      "headroom": 24.0,
+      "name": "Structure nav",
+      "recent_investment": 6,
+      "strict_scores": [
+        0.0,
+        76.0
+      ],
+      "trend": "improving"
+    },
+    "Test health": {
+      "headroom": 0.8,
+      "name": "Test health",
+      "recent_investment": 14,
+      "strict_scores": [
+        98.2,
+        99.2
+      ],
+      "trend": "improving"
+    },
+    "Test strategy": {
+      "headroom": 17.0,
+      "name": "Test strategy",
+      "recent_investment": 7,
+      "strict_scores": [
+        0.0,
+        83.0
+      ],
+      "trend": "improving"
+    },
+    "Type safety": {
+      "headroom": 26.0,
+      "name": "Type safety",
+      "recent_investment": 12,
+      "strict_scores": [
+        0.0,
+        74.0
+      ],
+      "trend": "improving"
+    }
+  },
+  "execution_patterns": {
+    "avg_cluster_size": 0.3,
+    "skip_rate": 0.063,
+    "total_done": 0,
+    "total_resolved": 134,
+    "total_skipped": 9
+  },
+  "file_churn": [
+    {
+      "current_open_count": 86,
+      "detectors": [
+        "review",
+        "subjective_review"
+      ],
+      "file": ".",
+      "resolved_count": 160
+    },
+    {
+      "current_open_count": 79,
+      "detectors": [
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-kernel/tests/agent_loop.rs",
+      "resolved_count": 36
+    },
+    {
+      "current_open_count": 60,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_async_locking",
+        "rust_future_proofing",
+        "rustdoc_warning",
+        "signature",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-kernel/src/agent_loop.rs",
+      "resolved_count": 36
+    },
+    {
+      "current_open_count": 40,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea/src/main.rs",
+      "resolved_count": 37
+    },
+    {
+      "current_open_count": 36,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-kernel/src/tool.rs",
+      "resolved_count": 24
+    },
+    {
+      "current_open_count": 31,
+      "detectors": [
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-tools/src/environment.rs",
+      "resolved_count": 27
+    },
+    {
+      "current_open_count": 27,
+      "detectors": [
+        "clippy_warning",
+        "dupes",
+        "rust_async_locking",
+        "rust_future_proofing",
+        "structural"
+      ],
+      "file": "crates/bractea-sandbox/src/proxy.rs",
+      "resolved_count": 15
+    },
+    {
+      "current_open_count": 20,
+      "detectors": [
+        "clippy_warning",
+        "rust_error_boundary",
+        "rust_future_proofing",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-tools/src/loadout.rs",
+      "resolved_count": 17
+    },
+    {
+      "current_open_count": 19,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_future_proofing",
+        "signature",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-provider/src/anthropic.rs",
+      "resolved_count": 12
+    },
+    {
+      "current_open_count": 14,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "rustdoc_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-mcp/src/spawn.rs",
+      "resolved_count": 11
+    },
+    {
+      "current_open_count": 17,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "rustdoc_warning",
+        "signature",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-sandbox/src/bridge.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 15,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_async_locking",
+        "rustdoc_warning",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-tools/src/agent.rs",
+      "resolved_count": 9
+    },
+    {
+      "current_open_count": 17,
+      "detectors": [
+        "clippy_warning",
+        "rustdoc_warning",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-tools/src/web.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 15,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "dupes",
+        "rust_future_proofing",
+        "rustdoc_warning"
+      ],
+      "file": "crates/bractea-kernel/src/environment.rs",
+      "resolved_count": 8
+    },
+    {
+      "current_open_count": 12,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-sandbox/src/mitm.rs",
+      "resolved_count": 11
+    },
+    {
+      "current_open_count": 9,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "dupes"
+      ],
+      "file": "crates/bractea-tools/src/bash.rs",
+      "resolved_count": 13
+    },
+    {
+      "current_open_count": 11,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-tools/src/todo.rs",
+      "resolved_count": 10
+    },
+    {
+      "current_open_count": 13,
+      "detectors": [
+        "clippy_warning",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-tools/src/skill.rs",
+      "resolved_count": 8
+    },
+    {
+      "current_open_count": 8,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_error_boundary",
+        "rust_future_proofing",
+        "signature",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-test-support/src/cassette.rs",
+      "resolved_count": 12
+    },
+    {
+      "current_open_count": 13,
+      "detectors": [
+        "clippy_warning",
+        "rustdoc_warning",
+        "signature",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-policy/src/lib.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 13,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "structural"
+      ],
+      "file": "crates/bractea-sandbox/src/seccomp.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 13,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-provider/src/openai.rs",
+      "resolved_count": 6
+    },
+    {
+      "current_open_count": 12,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-tools/src/glob.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 11,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_future_proofing",
+        "security",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-provider/src/client.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 13,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "rustdoc_warning",
+        "security",
+        "structural"
+      ],
+      "file": "crates/bractea-provider/src/config.rs",
+      "resolved_count": 5
+    },
+    {
+      "current_open_count": 11,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "rustdoc_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-sandbox/src/bwrap.rs",
+      "resolved_count": 7
+    },
+    {
+      "current_open_count": 10,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "smells"
+      ],
+      "file": "crates/bractea-tools/src/grep.rs",
+      "resolved_count": 8
+    },
+    {
+      "current_open_count": 11,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-policy/src/lockfile.rs",
+      "resolved_count": 6
+    },
+    {
+      "current_open_count": 13,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_future_proofing",
+        "signature",
+        "structural"
+      ],
+      "file": "crates/bractea-config/src/broker.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 10,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "rust_future_proofing",
+        "structural"
+      ],
+      "file": "crates/bractea-store/src/lib.rs",
+      "resolved_count": 5
+    },
+    {
+      "current_open_count": 11,
+      "detectors": [
+        "clippy_warning",
+        "smells"
+      ],
+      "file": "crates/bractea-provider/src/detect.rs",
+      "resolved_count": 4
+    },
+    {
+      "current_open_count": 7,
+      "detectors": [
+        "clippy_warning",
+        "smells"
+      ],
+      "file": "crates/bractea-tools/src/exec.rs",
+      "resolved_count": 8
+    },
+    {
+      "current_open_count": 7,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-test-support/src/store.rs",
+      "resolved_count": 6
+    },
+    {
+      "current_open_count": 7,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-tools/src/read.rs",
+      "resolved_count": 6
+    },
+    {
+      "current_open_count": 6,
+      "detectors": [
+        "clippy_warning",
+        "smells",
+        "structural",
+        "test_coverage"
+      ],
+      "file": "crates/bractea-server/src/lib.rs",
+      "resolved_count": 6
+    },
+    {
+      "current_open_count": 9,
+      "detectors": [
+        "responsibility_cohesion",
+        "rust_future_proofing",
+        "signature",
+        "structural"
+      ],
+      "file": "crates/bractea-kernel/src/policy.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 5,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "rustdoc_warning"
+      ],
+      "file": "crates/bractea-sandbox/src/lib.rs",
+      "resolved_count": 6
+    },
+    {
+      "current_open_count": 7,
+      "detectors": [
+        "clippy_warning",
+        "rust_async_locking",
+        "rust_error_boundary"
+      ],
+      "file": "crates/bractea-test-support/src/env.rs",
+      "resolved_count": 4
+    },
+    {
+      "current_open_count": 8,
+      "detectors": [
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-sandbox/tests/egress_bridge.rs",
+      "resolved_count": 3
+    },
+    {
+      "current_open_count": 5,
+      "detectors": [
+        "clippy_warning",
+        "signature",
+        "smells",
+        "structural"
+      ],
+      "file": "crates/bractea-client/src/surface.rs",
+      "resolved_count": 4
+    },
+    {
+      "current_open_count": 8,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning",
+        "smells"
+      ],
+      "file": "crates/bractea-tools/src/question.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 8,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-provider/src/retry.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 4,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing",
+        "rustdoc_warning"
+      ],
+      "file": "crates/bractea-mcp/src/lib.rs",
+      "resolved_count": 4
+    },
+    {
+      "current_open_count": 6,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing"
+      ],
+      "file": "crates/bractea-provider/src/pricing.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 4,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-sandbox/tests/stages_integration.rs",
+      "resolved_count": 3
+    },
+    {
+      "current_open_count": 4,
+      "detectors": [
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-tui/src/render.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 4,
+      "detectors": [
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-mcp/src/client.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 4,
+      "detectors": [
+        "clippy_warning",
+        "structural"
+      ],
+      "file": "crates/bractea-mcp/tests/spawn_stdio.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 3,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing"
+      ],
+      "file": "crates/bractea-protocol/src/events.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 4,
+      "detectors": [
+        "boilerplate_duplication",
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-tools/src/edit.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 3,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-provider/src/lib.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 3,
+      "detectors": [
+        "clippy_warning",
+        "rust_error_boundary",
+        "smells"
+      ],
+      "file": "crates/bractea-tools/src/lib.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 2,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea/tests/t3_resume_after_crash.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 2,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing"
+      ],
+      "file": "crates/bractea-protocol/src/provenance.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 2,
+      "detectors": [
+        "clippy_warning",
+        "smells"
+      ],
+      "file": "crates/bractea/src/tui.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 1,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea/tests/t4_crash_matrix.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 1,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea/tests/t5_golden_replay.rs",
+      "resolved_count": 2
+    },
+    {
+      "current_open_count": 1,
+      "detectors": [
+        "clippy_warning",
+        "rust_future_proofing"
+      ],
+      "file": "crates/bractea-provider/src/sse.rs",
+      "resolved_count": 1
+    },
+    {
+      "current_open_count": 1,
+      "detectors": [
+        "clippy_warning"
+      ],
+      "file": "crates/bractea-mcp/tests/client.rs",
+      "resolved_count": 1
+    }
+  ],
+  "open_issue_count": 1045,
+  "prioritized_ids": [
+    "review::.::holistic::abstraction_fitness::duplicated_process_teardown_helpers",
+    "review::.::holistic::abstraction_fitness::environment_trait_leaks_concrete_bundle_check",
+    "review::.::holistic::abstraction_fitness::parallel_primary_arg_extraction",
+    "review::.::holistic::abstraction_fitness::twin_egress_rule_types_tuple_glue",
+    "review::.::holistic::ai_generated_debt::doc_artifact_double_see",
+    "review::.::holistic::ai_generated_debt::duplicated_env_filter_and_proxy_injection",
+    "review::.::holistic::ai_generated_debt::loadout_one_line_delegating_wrapper",
+    "review::.::holistic::ai_generated_debt::loadout_restated_catalog_docs_drift",
+    "review::.::holistic::ai_generated_debt::zero_caller_trivial_accessors_sandbox",
+    "review::.::holistic::api_surface_coherence::agent_tool_positional_deps",
+    "review::.::holistic::api_surface_coherence::apply_profile_string_error",
+    "review::.::holistic::api_surface_coherence::bwrap_stage_deprecated_alias",
+    "review::.::holistic::api_surface_coherence::session_grant_matches_signature",
+    "review::.::holistic::api_surface_coherence::sub_registry_builder_string_error",
+    "review::.::holistic::api_surface_coherence::tui_run_error_string_payloads",
+    "review::.::holistic::authorization_consistency::composition_caveat_inverts_sensitive_guard_order",
+    "review::.::holistic::authorization_consistency::grant_issuance_apis_have_no_production_caller",
+    "review::.::holistic::authorization_consistency::origin_vocabulary_hand_parsed_at_server_boundary",
+    "review::.::holistic::authorization_consistency::shared_server_token_scope_and_dead_principal_api",
+    "review::.::holistic::authorization_consistency::subagent_ceiling_denies_skip_policy_tracing",
+    "review::.::holistic::contract_coherence::exec_tool_missing_gate_view",
+    "review::.::holistic::convention_outlier::exposure_override_sole_session_recall",
+    "review::.::holistic::convention_outlier::public_surface_undocumented_dual_paths",
+    "review::.::holistic::convention_outlier::spawn_teardown_helpers_duplicated",
+    "review::.::holistic::cross_module_architecture::canonical_keys_not_adopted_by_producers",
+    "review::.::holistic::cross_module_architecture::dead_bwrap_stage_shim",
+    "review::.::holistic::cross_module_architecture::duplicated_ring_tls_client_config",
+    "review::.::holistic::cross_module_architecture::egress_grant_mapping_split_three_crates",
+    "review::.::holistic::cross_module_architecture::kernel_hub_dual_surface_and_loop_god_module",
+    "review::.::holistic::cross_module_architecture::policy_legacy_tool_shape_parsing_beside_gate_view",
+    "review::.::holistic::dependency_health::rustls_platform_verifier_bypasses_workspace",
+    "review::.::holistic::dependency_health::toml_prod_dep_test_only",
+    "review::.::holistic::design_coherence::duplicated_process_group_kill_helpers",
+    "review::.::holistic::design_coherence::execute_turn_tail_escalation_duplication",
+    "review::.::holistic::design_coherence::registry_parallel_lookup_methods",
+    "review::.::holistic::design_coherence::resolve_pending_review_param_sprawl",
+    "review::.::holistic::error_consistency::environment_capture_read_errors_swallowed",
+    "review::.::holistic::error_consistency::glob_walk_error_detail_discarded",
+    "review::.::holistic::error_consistency::mitm_failure_after_200_silent_ok",
+    "review::.::holistic::error_consistency::provider_pre_stream_errors_stringified",
+    "review::.::holistic::error_consistency::proxy_target_error_collapses_resolver_cause",
+    "review::.::holistic::error_consistency::public_loadout_panic_vs_result_split",
+    "review::.::holistic::error_consistency::silent_cwd_fallback_inconsistent",
+    "review::.::holistic::error_consistency::spawn_io_errors_stringified_no_source",
+    "review::.::holistic::error_consistency::stream_failure_detail_not_propagated",
+    "review::.::holistic::error_consistency::tool_layer_string_error_flatness",
+    "review::.::holistic::high_level_elegance::agent_loop_ownership_concentration",
+    "review::.::holistic::high_level_elegance::compaction_module_owns_prompt_assembly",
+    "review::.::holistic::high_level_elegance::kernel_tool_module_bundles_four_concerns",
+    "review::.::holistic::high_level_elegance::local_environment_impl_inside_tools_crate",
+    "review::.::holistic::high_level_elegance::readme_stale_workspace_facts",
+    "review::.::holistic::incomplete_migration::deprecated_bwrap_stage_shim_zero_callers",
+    "review::.::holistic::initialization_coupling::broker_capture_fresh_seed_default",
+    "review::.::holistic::initialization_coupling::test_global_crypto_provider_install",
+    "review::.::holistic::logic_clarity::dead_restore_branch_take_pipes",
+    "review::.::holistic::logic_clarity::identical_match_arms_proxy_server_plugin",
+    "review::.::holistic::logic_clarity::unused_async_bind_unix_endpoint",
+    "review::.::holistic::low_level_elegance::environment_run_env_scrub_duplication",
+    "review::.::holistic::low_level_elegance::execute_turn_and_start_session_monoliths",
+    "review::.::holistic::low_level_elegance::gate_one_call_oversized_branching",
+    "review::.::holistic::low_level_elegance::main_command_dispatch_inline_harness_lifecycle",
+    "review::.::holistic::low_level_elegance::parse_mcp_file_repetitive_field_decode",
+    "review::.::holistic::low_level_elegance::tool_call_revalidates_already_coerced_args",
+    "review::.::holistic::low_level_elegance::web_fetch_call_redirect_and_body_inline",
+    "review::.::holistic::mid_level_elegance::duplicated_env_filter_and_proxy_translation",
+    "review::.::holistic::mid_level_elegance::duplicated_gate_view_translation",
+    "review::.::holistic::mid_level_elegance::duplicated_ring_tls_client_config",
+    "review::.::holistic::mid_level_elegance::egress_policy_recompiled_at_each_seam",
+    "review::.::holistic::naming_quality::agent_loop_do_compact_generic_prefix",
+    "review::.::holistic::naming_quality::bridge_run_generic_verb",
+    "review::.::holistic::naming_quality::deprecated_stage_alias_violates_vocabulary",
+    "review::.::holistic::naming_quality::provider_core_open_generic_verb",
+    "review::.::holistic::package_organization::flat_tools_overload",
+    "review::.::holistic::test_strategy::hand_rolled_tmpdirs_leak_on_failure_t1_t6",
+    "review::.::holistic::test_strategy::mcp_adapter_never_runs_through_agent_loop",
+    "review::.::holistic::test_strategy::real_bash_gate_view_never_validated",
+    "review::.::holistic::test_strategy::remaining_bwrap_gates_skip_silently",
+    "review::.::holistic::test_strategy::retry_after_wallclock_timing_test",
+    "review::.::holistic::test_strategy::sandbox_spec_pairing_invariant_no_direct_test",
+    "review::.::holistic::test_strategy::self_oracle_cassette_composition_t1_t2",
+    "review::.::holistic::type_safety::canonical_args_erased_before_call",
+    "review::.::holistic::type_safety::json_block_tool_wire_convention_untyped",
+    "review::.::holistic::type_safety::policy_mode_stringly_typed_in_protocol",
+    "review::.::holistic::type_safety::recorded_at_string_not_timestamp",
+    "review::.::holistic::type_safety::sandbox_crate_blanket_allows_unsafe",
+    "review::.::holistic::type_safety::sandbox_spec_invariant_not_in_type"
+  ],
+  "promoted_count": 0,
+  "recurring_patterns": {
+    "abstraction_fitness": {
+      "open": [
+        "review::.::holistic::abstraction_fitness::duplicated_process_teardown_helpers",
+        "review::.::holistic::abstraction_fitness::parallel_primary_arg_extraction",
+        "review::.::holistic::abstraction_fitness::environment_trait_leaks_concrete_bundle_check",
+        "review::.::holistic::abstraction_fitness::twin_egress_rule_types_tuple_glue"
+      ],
+      "resolved": [
+        "review::.::holistic::abstraction_fitness::egress_policy_duplicated_validation",
+        "review::.::holistic::abstraction_fitness::composition_options_duplicated_bags",
+        "review::.::holistic::abstraction_fitness::egress_proxy_bind_variant_explosion",
+        "review::.::holistic::abstraction_fitness::sandbox_spec_invalid_combos_by_convention",
+        "review::.::holistic::abstraction_fitness::bash_exec_helper_duplication",
+        "review::.::holistic::abstraction_fitness::loop_config_duplicates_budget_caps"
+      ]
+    },
+    "ai_generated_debt": {
+      "open": [
+        "review::.::holistic::ai_generated_debt::duplicated_env_filter_and_proxy_injection",
+        "review::.::holistic::ai_generated_debt::zero_caller_trivial_accessors_sandbox",
+        "review::.::holistic::ai_generated_debt::loadout_restated_catalog_docs_drift",
+        "review::.::holistic::ai_generated_debt::loadout_one_line_delegating_wrapper",
+        "review::.::holistic::ai_generated_debt::doc_artifact_double_see"
+      ],
+      "resolved": [
+        "review::.::holistic::ai_generated_debt::spawned_server_mirrors_child_handle_api",
+        "review::.::holistic::ai_generated_debt::proxy_bridge_pairing_prose_quadruplicated",
+        "review::.::holistic::ai_generated_debt::alias_accessor_wrappers_in_model",
+        "review::.::holistic::ai_generated_debt::one_line_forwarder_with_full_docstring",
+        "review::.::holistic::ai_generated_debt::compose_bridge_double_gate_check"
+      ]
+    },
+    "api_surface_coherence": {
+      "open": [
+        "review::.::holistic::api_surface_coherence::agent_tool_positional_deps",
+        "review::.::holistic::api_surface_coherence::sub_registry_builder_string_error",
+        "review::.::holistic::api_surface_coherence::tui_run_error_string_payloads",
+        "review::.::holistic::api_surface_coherence::session_grant_matches_signature",
+        "review::.::holistic::api_surface_coherence::bwrap_stage_deprecated_alias",
+        "review::.::holistic::api_surface_coherence::apply_profile_string_error"
+      ],
+      "resolved": [
+        "review::.::holistic::api_surface_coherence::agent_loop_six_param_ctor_and_stringly_start",
+        "review::.::holistic::api_surface_coherence::mcp_connect_family_inconsistent_ownership",
+        "review::.::holistic::api_surface_coherence::surface_events_next_name_collision_and_mixed_sync",
+        "review::.::holistic::api_surface_coherence::cassette_load_panics_while_siblings_return_result",
+        "review::.::holistic::api_surface_coherence::bin_tui_run_string_error_breaks_taxonomy",
+        "review::.::holistic::api_surface_coherence::audit_entry_ignores_its_entry_parameter",
+        "review::.::holistic::api_surface_coherence::childhandle_dual_error_types_and_reversed_pipes",
+        "review::.::holistic::api_surface_coherence::environment_sandbox_only_on_interactive_path",
+        "review::.::holistic::api_surface_coherence::surface_ctor_param_order_flip_and_raw_seq"
+      ]
+    },
+    "authorization_consistency": {
+      "open": [
+        "review::.::holistic::authorization_consistency::subagent_ceiling_denies_skip_policy_tracing",
+        "review::.::holistic::authorization_consistency::origin_vocabulary_hand_parsed_at_server_boundary",
+        "review::.::holistic::authorization_consistency::composition_caveat_inverts_sensitive_guard_order",
+        "review::.::holistic::authorization_consistency::grant_issuance_apis_have_no_production_caller",
+        "review::.::holistic::authorization_consistency::shared_server_token_scope_and_dead_principal_api"
+      ],
+      "resolved": [
+        "review::.::holistic::authorization_consistency::http_surface_no_auth_caller_chooses_mode_origin_cwd",
+        "review::.::holistic::authorization_consistency::subagent_gate_drops_attended_and_prompt_user_forwarding",
+        "review::.::holistic::authorization_consistency::dual_disconnected_grant_and_revocation_systems",
+        "review::.::holistic::authorization_consistency::store_has_no_principal_boundary_session_id_is_sole_capability",
+        "review::.::holistic::authorization_consistency::permission_vocabularies_duplicated_magic_strings_reserved_origins_live",
+        "review::.::holistic::authorization_consistency::in_memory_store_violates_mandatory_redaction_contract",
+        "review::.::holistic::authorization_consistency::mcp_http_transport_has_no_auth_configuration"
+      ]
+    },
+    "contract_coherence": {
+      "open": [
+        "review::.::holistic::contract_coherence::exec_tool_missing_gate_view"
+      ],
+      "resolved": [
+        "review::.::holistic::contract_coherence::cached_prefix_len_carries_token_count",
+        "review::.::holistic::contract_coherence::subagent_gate_drops_attended_posture",
+        "review::.::holistic::contract_coherence::egress_compilers_diverge_on_host_language",
+        "review::.::holistic::contract_coherence::in_memory_store_skips_redaction_contract"
+      ]
+    },
+    "convention_outlier": {
+      "open": [
+        "review::.::holistic::convention_outlier::public_surface_undocumented_dual_paths",
+        "review::.::holistic::convention_outlier::spawn_teardown_helpers_duplicated",
+        "review::.::holistic::convention_outlier::exposure_override_sole_session_recall"
+      ],
+      "resolved": [
+        "review::.::holistic::convention_outlier::mixed_crate_root_export_conventions",
+        "review::.::holistic::convention_outlier::tools_web_pub_mod_island",
+        "review::.::holistic::convention_outlier::session_recall_tool_hidden_in_loadout",
+        "review::.::holistic::convention_outlier::tool_args_struct_naming_drift",
+        "review::.::holistic::convention_outlier::truncation_naming_semantics_drift",
+        "review::.::holistic::convention_outlier::max_request_head_name_collision"
+      ]
+    },
+    "cross_module_architecture": {
+      "open": [
+        "review::.::holistic::cross_module_architecture::canonical_keys_not_adopted_by_producers",
+        "review::.::holistic::cross_module_architecture::policy_legacy_tool_shape_parsing_beside_gate_view",
+        "review::.::holistic::cross_module_architecture::egress_grant_mapping_split_three_crates",
+        "review::.::holistic::cross_module_architecture::duplicated_ring_tls_client_config",
+        "review::.::holistic::cross_module_architecture::dead_bwrap_stage_shim",
+        "review::.::holistic::cross_module_architecture::kernel_hub_dual_surface_and_loop_god_module"
+      ],
+      "resolved": [
+        "review::.::holistic::cross_module_architecture::kernel_hardcodes_concrete_tool_contracts",
+        "review::.::holistic::cross_module_architecture::policy_hardcodes_tools_canonical_shapes",
+        "review::.::holistic::cross_module_architecture::duplicated_egress_authorization_pipeline",
+        "review::.::holistic::cross_module_architecture::provider_contract_drift_documented",
+        "review::.::holistic::cross_module_architecture::in_memory_store_skips_g4_redaction",
+        "review::.::holistic::cross_module_architecture::tools_depend_on_concrete_policy_crate",
+        "review::.::holistic::cross_module_architecture::hub_modules_large_blast_radius",
+        "review::.::holistic::cross_module_architecture::duplicated_tool_aux_helpers"
+      ]
+    },
+    "dependency_health": {
+      "open": [
+        "review::.::holistic::dependency_health::toml_prod_dep_test_only",
+        "review::.::holistic::dependency_health::rustls_platform_verifier_bypasses_workspace"
+      ],
+      "resolved": [
+        "review::.::holistic::dependency_health::unused_direct_deps_bractea_tools",
+        "review::.::holistic::dependency_health::unused_uuid_test_support",
+        "review::.::holistic::dependency_health::tower_test_only_in_bractea_server",
+        "review::.::holistic::dependency_health::tokio_net_feature_test_only_bractea_tools",
+        "review::.::holistic::dependency_health::workspace_pins_without_default_features_off",
+        "review::.::holistic::dependency_health::crate_local_pins_in_bractea_bin"
+      ]
+    },
+    "design_coherence": {
+      "open": [
+        "review::.::holistic::design_coherence::resolve_pending_review_param_sprawl",
+        "review::.::holistic::design_coherence::execute_turn_tail_escalation_duplication",
+        "review::.::holistic::design_coherence::duplicated_process_group_kill_helpers",
+        "review::.::holistic::design_coherence::registry_parallel_lookup_methods"
+      ],
+      "resolved": [
+        "review::.::holistic::design_coherence::execute_turn_god_function",
+        "review::.::holistic::design_coherence::agent_loop_file_mixes_concerns",
+        "review::.::holistic::design_coherence::build_loop_with_broker_param_sprawl",
+        "review::.::holistic::design_coherence::plugin_install_inline_in_main",
+        "review::.::holistic::design_coherence::environment_proxy_env_duplication",
+        "review::.::holistic::design_coherence::duplicated_read_request_head",
+        "review::.::holistic::design_coherence::loopconfig_budgetcaps_duplicate_caps"
+      ]
+    },
+    "error_consistency": {
+      "open": [
+        "review::.::holistic::error_consistency::public_loadout_panic_vs_result_split",
+        "review::.::holistic::error_consistency::spawn_io_errors_stringified_no_source",
+        "review::.::holistic::error_consistency::provider_pre_stream_errors_stringified",
+        "review::.::holistic::error_consistency::stream_failure_detail_not_propagated",
+        "review::.::holistic::error_consistency::tool_layer_string_error_flatness",
+        "review::.::holistic::error_consistency::silent_cwd_fallback_inconsistent",
+        "review::.::holistic::error_consistency::glob_walk_error_detail_discarded",
+        "review::.::holistic::error_consistency::environment_capture_read_errors_swallowed",
+        "review::.::holistic::error_consistency::mitm_failure_after_200_silent_ok",
+        "review::.::holistic::error_consistency::proxy_target_error_collapses_resolver_cause"
+      ],
+      "resolved": [
+        "review::.::holistic::error_consistency::grep_silently_skips_unreadable_files",
+        "review::.::holistic::error_consistency::glob_missing_root_ok_and_walk_silent",
+        "review::.::holistic::error_consistency::mitm_errors_discarded_and_misclassified",
+        "review::.::holistic::error_consistency::stringified_error_variants_lose_source_chain",
+        "review::.::holistic::error_consistency::anthropic_decoder_defaults_mask_malformed_events",
+        "review::.::holistic::error_consistency::proxy_connection_errors_swallowed_without_diagnostics",
+        "review::.::holistic::error_consistency::bridge_relay_failures_invisible_and_listen_fallback",
+        "review::.::holistic::error_consistency::tool_schema_serialization_falls_back_to_null",
+        "review::.::holistic::error_consistency::sub_registry_panics_on_unknown_role",
+        "review::.::holistic::error_consistency::cassette_mixed_panic_string_io_errors"
+      ]
+    },
+    "high_level_elegance": {
+      "open": [
+        "review::.::holistic::high_level_elegance::agent_loop_ownership_concentration",
+        "review::.::holistic::high_level_elegance::compaction_module_owns_prompt_assembly",
+        "review::.::holistic::high_level_elegance::local_environment_impl_inside_tools_crate",
+        "review::.::holistic::high_level_elegance::kernel_tool_module_bundles_four_concerns",
+        "review::.::holistic::high_level_elegance::readme_stale_workspace_facts"
+      ],
+      "resolved": [
+        "review::.::holistic::high_level_elegance::agent_tool_absorbs_policy_orchestration_and_reporting",
+        "review::.::holistic::high_level_elegance::provider_public_surface_too_broad_and_inconsistent",
+        "review::.::holistic::high_level_elegance::resolved_settings_owned_by_transport_client",
+        "review::.::holistic::high_level_elegance::origin_taxonomy_reserved_variants_and_stale_task_doc",
+        "review::.::holistic::high_level_elegance::tool_outcome_misplaced_in_events_module",
+        "review::.::holistic::high_level_elegance::in_stream_failure_encoded_by_absent_end"
+      ]
+    },
+    "incomplete_migration": {
+      "open": [
+        "review::.::holistic::incomplete_migration::deprecated_bwrap_stage_shim_zero_callers"
+      ],
+      "resolved": [
+        "review::.::holistic::incomplete_migration::proxy_routed_legacy_fragmented",
+        "review::.::holistic::incomplete_migration::grant_marker_dead_design_only_api",
+        "review::.::holistic::incomplete_migration::provider_frozen_contract_workarounds",
+        "review::.::holistic::incomplete_migration::command_spec_timeout_overloaded",
+        "review::.::holistic::incomplete_migration::mcp_config_straddles_stdio_http"
+      ]
+    },
+    "initialization_coupling": {
+      "open": [
+        "review::.::holistic::initialization_coupling::broker_capture_fresh_seed_default",
+        "review::.::holistic::initialization_coupling::test_global_crypto_provider_install"
+      ],
+      "resolved": [
+        "review::.::holistic::initialization_coupling::rustls_provider_duplicated_global_install",
+        "review::.::holistic::initialization_coupling::broker_registry_single_capture_identity",
+        "review::.::holistic::initialization_coupling::print_mitm_ca_validated_after_side_effects",
+        "review::.::holistic::initialization_coupling::agent_loop_reviewer_post_construction",
+        "review::.::holistic::initialization_coupling::egress_proxy_two_phase_unix_arm",
+        "review::.::holistic::initialization_coupling::bridge_dispatch_pre_cli_env_ordering",
+        "review::.::holistic::initialization_coupling::mitm_bundle_threading_by_convention"
+      ]
+    },
+    "logic_clarity": {
+      "open": [
+        "review::.::holistic::logic_clarity::dead_restore_branch_take_pipes",
+        "review::.::holistic::logic_clarity::identical_match_arms_proxy_server_plugin",
+        "review::.::holistic::logic_clarity::unused_async_bind_unix_endpoint"
+      ],
+      "resolved": [
+        "review::.::holistic::logic_clarity::written_entry_hash_dead_store",
+        "review::.::holistic::logic_clarity::async_notify_remind_no_await",
+        "review::.::holistic::logic_clarity::subdomain_match_len_gt_one_redundant",
+        "review::.::holistic::logic_clarity::empty_entries_early_return_redundant",
+        "review::.::holistic::logic_clarity::session_grants_passthrough_wrapper"
+      ]
+    },
+    "low_level_elegance": {
+      "open": [
+        "review::.::holistic::low_level_elegance::gate_one_call_oversized_branching",
+        "review::.::holistic::low_level_elegance::execute_turn_and_start_session_monoliths",
+        "review::.::holistic::low_level_elegance::parse_mcp_file_repetitive_field_decode",
+        "review::.::holistic::low_level_elegance::web_fetch_call_redirect_and_body_inline",
+        "review::.::holistic::low_level_elegance::environment_run_env_scrub_duplication",
+        "review::.::holistic::low_level_elegance::tool_call_revalidates_already_coerced_args",
+        "review::.::holistic::low_level_elegance::main_command_dispatch_inline_harness_lifecycle"
+      ],
+      "resolved": [
+        "review::.::holistic::low_level_elegance::execute_turn_monolith_gating_closure",
+        "review::.::holistic::low_level_elegance::policy_decide_monolith",
+        "review::.::holistic::low_level_elegance::cli_main_build_loop_duplication",
+        "review::.::holistic::low_level_elegance::tool_call_inline_ops_and_nested_closure",
+        "review::.::holistic::low_level_elegance::store_search_duplicated_query_scaffolding",
+        "review::.::holistic::low_level_elegance::tool_args_revalidation_duplication",
+        "review::.::holistic::low_level_elegance::anthropic_on_sse_repeated_extraction"
+      ]
+    },
+    "mid_level_elegance": {
+      "open": [
+        "review::.::holistic::mid_level_elegance::duplicated_gate_view_translation",
+        "review::.::holistic::mid_level_elegance::duplicated_env_filter_and_proxy_translation",
+        "review::.::holistic::mid_level_elegance::egress_policy_recompiled_at_each_seam",
+        "review::.::holistic::mid_level_elegance::duplicated_ring_tls_client_config"
+      ],
+      "resolved": [
+        "review::.::holistic::mid_level_elegance::redaction_owner_split",
+        "review::.::holistic::mid_level_elegance::bash_exec_duplicated_tool_glue",
+        "review::.::holistic::mid_level_elegance::sandbox_head_parsing_duplicated",
+        "review::.::holistic::mid_level_elegance::egress_authorization_duplicated",
+        "review::.::holistic::mid_level_elegance::provider_stream_failure_by_absence",
+        "review::.::holistic::mid_level_elegance::loop_pseudo_tool_and_late_reviewer",
+        "review::.::holistic::mid_level_elegance::headless_display_lifecycle_hack",
+        "review::.::holistic::mid_level_elegance::gate_tool_shape_coupling",
+        "review::.::holistic::mid_level_elegance::lockfile_invariant_bypassable"
+      ]
+    },
+    "naming_quality": {
+      "open": [
+        "review::.::holistic::naming_quality::deprecated_stage_alias_violates_vocabulary",
+        "review::.::holistic::naming_quality::bridge_run_generic_verb",
+        "review::.::holistic::naming_quality::provider_core_open_generic_verb",
+        "review::.::holistic::naming_quality::agent_loop_do_compact_generic_prefix"
+      ],
+      "resolved": [
+        "review::.::holistic::naming_quality::ultra_generic_ok_err_parse",
+        "review::.::holistic::naming_quality::terse_tok_abbreviation",
+        "review::.::holistic::naming_quality::stage_verb_overload_bwrap",
+        "review::.::holistic::naming_quality::generic_finish_degrade_attach_bwrap",
+        "review::.::holistic::naming_quality::kill_group_name_divergence",
+        "review::.::holistic::naming_quality::any_decoder_and_wire_provider_vague",
+        "review::.::holistic::naming_quality::of_suffix_accessor_pattern",
+        "review::.::holistic::naming_quality::handle_http_handle_socks_generic",
+        "review::.::holistic::naming_quality::presented_noun_for_credential_struct",
+        "review::.::holistic::naming_quality::lo_up_abbreviation",
+        "review::.::holistic::naming_quality::is_false_serede_helper_opaque"
+      ]
+    },
+    "package_organization": {
+      "open": [
+        "review::.::holistic::package_organization::flat_tools_overload"
+      ],
+      "resolved": [
+        "review::.::holistic::package_organization::kernel_depends_on_sandbox_impl",
+        "review::.::holistic::package_organization::config_concept_split_three_crates",
+        "review::.::holistic::package_organization::tools_crate_flat_mixed_concerns",
+        "review::.::holistic::package_organization::protocol_leaf_contains_behavioral_redact",
+        "review::.::holistic::package_organization::tools_depends_on_policy_and_sandbox"
+      ]
+    },
+    "test_strategy": {
+      "open": [
+        "review::.::holistic::test_strategy::self_oracle_cassette_composition_t1_t2",
+        "review::.::holistic::test_strategy::real_bash_gate_view_never_validated",
+        "review::.::holistic::test_strategy::hand_rolled_tmpdirs_leak_on_failure_t1_t6",
+        "review::.::holistic::test_strategy::sandbox_spec_pairing_invariant_no_direct_test",
+        "review::.::holistic::test_strategy::remaining_bwrap_gates_skip_silently",
+        "review::.::holistic::test_strategy::retry_after_wallclock_timing_test",
+        "review::.::holistic::test_strategy::mcp_adapter_never_runs_through_agent_loop"
+      ],
+      "resolved": [
+        "review::.::holistic::test_strategy::self_oracle_cassette_t1_t2",
+        "review::.::holistic::test_strategy::real_chain_gate_never_composed_with_loop",
+        "review::.::holistic::test_strategy::bash_excluded_from_real_loop_e2e",
+        "review::.::holistic::test_strategy::server_sse_edge_paths_untested",
+        "review::.::holistic::test_strategy::bwrap_gated_tests_pass_unexecuted_locally",
+        "review::.::holistic::test_strategy::hand_rolled_tmpdirs_no_drop_cleanup"
+      ]
+    },
+    "type_safety": {
+      "open": [
+        "review::.::holistic::type_safety::canonical_args_erased_before_call",
+        "review::.::holistic::type_safety::policy_mode_stringly_typed_in_protocol",
+        "review::.::holistic::type_safety::recorded_at_string_not_timestamp",
+        "review::.::holistic::type_safety::sandbox_spec_invariant_not_in_type",
+        "review::.::holistic::type_safety::json_block_tool_wire_convention_untyped",
+        "review::.::holistic::type_safety::sandbox_crate_blanket_allows_unsafe"
+      ],
+      "resolved": [
+        "review::.::holistic::type_safety::policy_mode_stringly_typed",
+        "review::.::holistic::type_safety::tool_args_value_not_typed",
+        "review::.::holistic::type_safety::op_string_dispatch_not_enum",
+        "review::.::holistic::type_safety::money_f64_and_unsanitized_budget",
+        "review::.::holistic::type_safety::scan_report_redundant_suspect_bool",
+        "review::.::holistic::type_safety::cached_prefix_len_is_token_count",
+        "review::.::holistic::type_safety::cwd_string_vs_pathbuf_split",
+        "review::.::holistic::type_safety::eventseq_overflow_and_sentinel_leak",
+        "review::.::holistic::type_safety::provenance_tool_id_string_not_toolcallid",
+        "review::.::holistic::type_safety::mcp_config_url_command_pairing_by_convention",
+        "review::.::holistic::type_safety::seccomp_filter_len_truncation"
+      ]
+    }
+  },
+  "rework_loops": [
+    {
+      "affected_files": [
+        "Cargo.toml",
+        "crates/bractea-client/Cargo.toml",
+        "crates/bractea-client/src/model.rs",
+        "crates/bractea-client/src/surface.rs",
+        "crates/bractea-client/tests/fold.rs",
+        "crates/bractea-config/Cargo.toml",
+        "crates/bractea-config/src/broker.rs",
+        "crates/bractea-kernel/Cargo.toml",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-kernel/src/budget.rs"
+      ],
+      "dimension": "Code quality",
+      "new_open_count": 810,
+      "reopen_count": 0,
+      "resolved_count": 404
+    },
+    {
+      "affected_files": [
+        "crates/bractea-config/src/broker.rs",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-kernel/src/environment.rs",
+        "crates/bractea-provider/src/anthropic.rs",
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-sandbox/src/mitm.rs",
+        "crates/bractea-sandbox/src/policy.rs",
+        "crates/bractea-sandbox/src/proxy.rs",
+        "crates/bractea-store/src/lib.rs",
+        "crates/bractea-test-support/src/cassette.rs"
+      ],
+      "dimension": "Duplication",
+      "new_open_count": 49,
+      "reopen_count": 0,
+      "resolved_count": 26
+    },
+    {
+      "affected_files": [
+        "crates/bractea-client/src/lib.rs",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-kernel/src/compaction.rs",
+        "crates/bractea-kernel/src/environment.rs",
+        "crates/bractea-mcp/src/lib.rs",
+        "crates/bractea-mcp/src/spawn.rs",
+        "crates/bractea-policy/src/lib.rs",
+        "crates/bractea-policy/src/oracle.rs",
+        "crates/bractea-provider/src/config.rs",
+        "crates/bractea-sandbox/src/bridge.rs"
+      ],
+      "dimension": "Test health",
+      "new_open_count": 23,
+      "reopen_count": 0,
+      "resolved_count": 14
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Error consistency",
+      "new_open_count": 10,
+      "reopen_count": 0,
+      "resolved_count": 11
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Type safety",
+      "new_open_count": 6,
+      "reopen_count": 0,
+      "resolved_count": 12
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "API coherence",
+      "new_open_count": 6,
+      "reopen_count": 0,
+      "resolved_count": 10
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Naming quality",
+      "new_open_count": 4,
+      "reopen_count": 0,
+      "resolved_count": 12
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Cross-module arch",
+      "new_open_count": 6,
+      "reopen_count": 0,
+      "resolved_count": 9
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Low elegance",
+      "new_open_count": 7,
+      "reopen_count": 0,
+      "resolved_count": 8
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Mid elegance",
+      "new_open_count": 4,
+      "reopen_count": 0,
+      "resolved_count": 10
+    },
+    {
+      "affected_files": [
+        "crates/bractea-protocol/src/redact.rs",
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-provider/src/config.rs"
+      ],
+      "dimension": "Security",
+      "new_open_count": 13,
+      "reopen_count": 0,
+      "resolved_count": 1
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Test strategy",
+      "new_open_count": 7,
+      "reopen_count": 0,
+      "resolved_count": 7
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Auth consistency",
+      "new_open_count": 5,
+      "reopen_count": 0,
+      "resolved_count": 8
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Design coherence",
+      "new_open_count": 4,
+      "reopen_count": 0,
+      "resolved_count": 8
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "High elegance",
+      "new_open_count": 5,
+      "reopen_count": 0,
+      "resolved_count": 7
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "AI generated debt",
+      "new_open_count": 5,
+      "reopen_count": 0,
+      "resolved_count": 6
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Abstraction fit",
+      "new_open_count": 4,
+      "reopen_count": 0,
+      "resolved_count": 7
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Init coupling",
+      "new_open_count": 2,
+      "reopen_count": 1,
+      "resolved_count": 8
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Convention drift",
+      "new_open_count": 3,
+      "reopen_count": 0,
+      "resolved_count": 7
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Dep health",
+      "new_open_count": 2,
+      "reopen_count": 0,
+      "resolved_count": 7
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Logic clarity",
+      "new_open_count": 3,
+      "reopen_count": 0,
+      "resolved_count": 6
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Stale migration",
+      "new_open_count": 1,
+      "reopen_count": 0,
+      "resolved_count": 6
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Structure nav",
+      "new_open_count": 1,
+      "reopen_count": 0,
+      "resolved_count": 6
+    },
+    {
+      "affected_files": [
+        "."
+      ],
+      "dimension": "Contracts",
+      "new_open_count": 1,
+      "reopen_count": 0,
+      "resolved_count": 5
+    }
+  ],
+  "scan_count": 2,
+  "score_trajectory": {
+    "all_time_high": 86.4,
+    "best_scan_delta": -8.9,
+    "cycle_start_score": 86.4,
+    "strict_delta": -8.9,
+    "strict_scores": [
+      86.4,
+      77.5
+    ],
+    "trend": "declining",
+    "worst_scan_delta": -8.9
+  },
+  "skipped_by_reason": {
+    "permanent": 2,
+    "temporary": 4,
+    "triage_observe_auto": 1
+  }
+}
+```
+
+## Anti-Pattern Checklist
+- repeated refactoring of the same area
+- dimension stagnation despite investment
+- score-neutral churn
+- neglected high-headroom dimensions
+- growing wontfix debt
+- skip-heavy execution
+
+## Output Contract
+Return a JSON object with these keys:
+- `computed_at`: ISO timestamp
+- `lookback_scans`: integer
+- `focus_dimensions`: list of `{name, reason, headroom, trend}`
+- `avoid_areas`: list of `{name, reason, type}`
+- `rework_warnings`: list of `{dimension, resolved, new_open, files}`
+- `file_churn_hotspots`: list of `{file, count, detectors}`
+- `stagnant_dimensions`: list of strings
+- `debt_trend`: `"growing" | "stable" | "shrinking"`
+- `score_trend`: `"improving" | "stable" | "declining" | "recovering"` (recovering = improving but still below all-time high)
+- `momentum_dimensions`: list of strings
+- `executive_summary`: 2-3 paragraph big-picture briefing
+- `observe_guidance`: prose for observe
+- `reflect_guidance`: prose for reflect
+- `organize_guidance`: prose for organize
+- `sense_check_guidance`: prose for sense-check value judgment
+- `anti_patterns`: list of `{type, description, evidence}`
+- `strategic_issues` (optional): list of `{identifier, summary, priority, recommendation, dimensions_affected}`
+  - `identifier`: short kebab-case id (e.g., "rework-loop-naming")
+  - `summary`: one-line description of the strategic concern
+  - `priority`: `"critical" | "high" | "medium"`
+  - `recommendation`: concrete recommended action
+  - `dimensions_affected`: list of dimension name strings
+
+When you detect score regressions, rework loops, or strategic misalignment, create strategic_issues with concrete recommendations. These will become high-priority work items at the front of the execution queue.
+
+Observe guidance should emphasize where verification effort is likely to be wasted or missed.
+Reflect guidance should describe focus dimensions, avoid areas, and recurring-loop constraints.
+Organize guidance should describe priority ordering and areas to avoid churning again.
+Sense-check guidance should call out rework risks and value traps.
+
+## Validation Requirements
+- Output must be valid JSON matching the StrategistBriefing schema
+- executive_summary must be 100+ characters
+- observe_guidance, reflect_guidance, organize_guidance, sense_check_guidance must each be 50+ characters
+- focus_dimensions must list at least 1 dimension
+- score_trend must be one of: improving, stable, declining, recovering
+- debt_trend must be one of: growing, stable, shrinking
+

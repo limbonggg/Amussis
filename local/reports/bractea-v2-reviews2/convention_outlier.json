@@ -1,0 +1,106 @@
+{
+  "dimension": "convention_outlier",
+  "score": 82,
+  "assessments": {
+    "convention_outlier": 82.0
+  },
+  "dimension_judgment": {
+    "convention_outlier": {
+      "dimension_character": "Within bractea-tools the conventions are strong and trustworthy: one-file-one-tool, private Args structs, a shared parse_tool_args/tool_args_schema protocol, tool_helpers glue, and a documented flat crate-root surface (lib.rs:17-26) let a developer predict sibling structure. The drift is at crate and seam boundaries: three deliberately different public-surface styles across sibling crates (documented in bractea-tools, bractea-provider, bractea-config; silent in bractea-kernel and bractea-sandbox), and one spawn-teardown helper pair copy-pasted across the kernel/tools seam with its cfg(unix) fallback dropped. A developer learns most patterns once and can trust them inside a crate, but must re-check which public path and which helper copy applies at crate boundaries.",
+      "score_rationale": "82 matches the 80 anchor (solid but uneven: noticeable convention drift across major areas). It is held up by the uniform in-crate tool protocol and the three crates that document their surfaces; it is pulled down by the undocumented kernel/sandbox surface variance with dual public paths (pub mod plus flat re-export) and by the duplicated kill helpers whose tools copy silently diverges from the kernel original on non-unix. No naming-style islands were found inside crates — the defects are boundary variance, not chaos."
+    }
+  },
+  "dimension_notes": {
+    "convention_outlier": {
+      "issues_preventing_higher_score": "Undocumented public-surface variance in bractea-kernel/bractea-sandbox (pub mod plus flat re-export dual paths, unlike bractea-tools' single flat path) and the duplicated kill_process_group/kill_and_reap_detached pair across the kernel/tools seam with the cfg fallback dropped in the tools copy. Documenting each crate's canonical path at its lib.rs and sharing the teardown helpers from the kernel would lift this toward 90."
+    }
+  },
+  "files_read": [
+    "crates/bractea-tools/src/lib.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-tools/src/glob.rs",
+    "crates/bractea-tools/src/globmatch.rs",
+    "crates/bractea-tools/src/paths.rs",
+    "crates/bractea-tools/src/tool_helpers.rs",
+    "crates/bractea-tools/src/loadout.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-tools/src/session_recall.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-config/src/lib.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-provider/src/lib.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-provider/src/config.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-sandbox/src/lib.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-sandbox/src/bwrap.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-sandbox/src/policy.rs",
+    "crates/bractea-kernel/src/lib.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-test-support/src/lib.rs",
+    "crates/bractea-test-support/src/gate.rs",
+    "crates/bractea-test-support/src/cassette.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "convention_outlier",
+      "identifier": "public_surface_undocumented_dual_paths",
+      "summary": "Kernel/sandbox keep pub mod plus flat re-export dual paths with no lib.rs statement of which path is canonical, unlike tools/provider/config which document theirs",
+      "related_files": [
+        "crates/bractea-tools/src/lib.rs",
+        "crates/bractea-provider/src/lib.rs",
+        "crates/bractea-config/src/lib.rs",
+        "crates/bractea-kernel/src/lib.rs",
+        "crates/bractea-sandbox/src/lib.rs"
+      ],
+      "evidence": [
+        "bractea-tools lib.rs:17-26 documents private modules flattened at the crate root (exactly one public path, e.g. bractea_tools::BashTool) and names the sibling variance",
+        "bractea-provider lib.rs:31-39 documents its mixed tiers (pub(crate) wire modules at :65-73, pub mod config/detect/pricing at :67-71, private client/mapping — with flat re-exports for the public ones)",
+        "bractea-config lib.rs:8-22 documents broker ownership and keeps pub mod broker alongside flat re-exports at :38",
+        "bractea-kernel lib.rs:5-16 declares pub mod agent_loop/environment/policy/provider/store/tool PLUS pub(crate) mod budget/compaction/review/steering, then flat re-exports the pub-mod items (:18-41) — dual public paths (bractea_kernel::environment::Environment and bractea_kernel::Environment) with no surface statement; the pub(crate) mods are not re-exported",
+        "bractea-sandbox lib.rs:43-52 declares pub mod bridge/bwrap/mitm/policy/proxy/seccomp with only SandboxError/SandboxMode/SandboxSpec flattened — every other item reachable only via bractea_sandbox::<mod>::<item>, no surface statement",
+        "bractea-mcp lib.rs:1-22 does state its capability surface (pub mod client/naming/spawn), so the undocumented pair is kernel and sandbox specifically"
+      ],
+      "suggestion": "Add the same one-paragraph surface statement the other crates already use to bractea-kernel/src/lib.rs and bractea-sandbox/src/lib.rs, naming which public path is canonical (flat re-export vs module path) for dual-path crates. This is documentation of existing deliberate variance, not new modules, barrels, or unification.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "convention_outlier",
+      "identifier": "spawn_teardown_helpers_duplicated",
+      "summary": "kill_process_group and kill_and_reap_detached are copy-pasted between kernel and tools environments; the tools copy dropped the kernel's cfg(unix) fallback",
+      "related_files": [
+        "crates/bractea-kernel/src/environment.rs",
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": [
+        "crates/bractea-kernel/src/environment.rs:109-145 defines kill_process_group with #[cfg(unix)] and #[cfg(not(unix))] fallback (:122 returns false) plus kill_and_reap_detached",
+        "crates/bractea-tools/src/environment.rs:631-660 defines near-identical copies with NO cfg pair — its doc comment admits it: 'Mirrors the kernel's ChildHandle teardown helper'",
+        "Because the tools copy lacks the cfg(not(unix)) stub, on non-unix it would invoke Command::new(\"kill\") unconditionally, diverging from the kernel contract it mirrors",
+        "The sibling drain helpers also diverge in name and cap semantics with no cross-reference: kernel drain_stderr (rolling 64 KiB tail, environment.rs:146) vs tools drain (capped-prefix MAX_CAPTURE_BYTES, environment.rs:729)"
+      ],
+      "suggestion": "Promote kill_process_group/kill_and_reap_detached to pub helpers in bractea-kernel::environment (next to ChildHandle, their single owner; pub, not pub(crate), since bractea-tools is a different crate) and call them from bractea-tools, deleting the tools copies. This restores the cfg(unix) fallback on both paths and removes the self-described mirror.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "convention_outlier",
+      "identifier": "exposure_override_sole_session_recall",
+      "summary": "session_recall is the only bractea-tools tool overriding exposure(); siblings silently rely on the trait default Direct",
+      "related_files": [
+        "crates/bractea-tools/src/session_recall.rs",
+        "crates/bractea-kernel/src/tool.rs"
+      ],
+      "evidence": [
+        "grep 'fn exposure' over crates/bractea-tools/src/*.rs hits only session_recall.rs:73 (Exposure::Direct)",
+        "crates/bractea-kernel/src/tool.rs:250-252 default exposure() returns Exposure::Direct, so the override is behavior-identical — a developer reading the majority pattern learns 'tools don't declare exposure' and then meets one that does",
+        "loadout.rs module docs state session_recall keeps Direct registration alongside bash, yet the override exists anyway — the declaration reads as loadout documentation, not trait protocol"
+      ],
+      "suggestion": "Delete the redundant exposure() override in session_recall.rs (behavior unchanged, default Direct already applies). Fewer declarations, same semantics; the loadout docs already record the registration decision.",
+      "confidence": "low"
+    }
+  ]
+}

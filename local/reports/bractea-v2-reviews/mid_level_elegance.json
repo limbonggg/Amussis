@@ -1,0 +1,150 @@
+{
+  "dimension": "mid_level_elegance",
+  "score": 66,
+  "files_read": [
+    "crates/bractea-client/src/surface.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-kernel/src/store.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-mcp/src/client.rs",
+    "crates/bractea-mcp/src/naming.rs",
+    "crates/bractea-policy/src/lockfile.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-provider/src/retry.rs",
+    "crates/bractea-store/src/lib.rs",
+    "crates/bractea-test-support/src/store.rs",
+    "crates/bractea-test-support/src/provider.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-tools/src/bash.rs",
+    "crates/bractea-tools/src/exec.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-policy/src/network.rs",
+    "crates/bractea-policy/src/threat.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-sandbox/src/seccomp.rs",
+    "crates/bractea-tui/src/lib.rs",
+    "crates/bractea/src/main.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "redaction_owner_split",
+      "summary": "Persist-redaction has no single owner: kernel loop, protocol fn via SQLite store, and neither in the in-memory store",
+      "related_files": [
+        "crates/bractea-kernel/src/store.rs",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-store/src/lib.rs",
+        "crates/bractea-test-support/src/store.rs"
+      ],
+      "evidence": "crates/bractea-kernel/src/store.rs:36-41 puts the obligation on implementations ('Implementations MUST redact secret shapes ... before persist'), but crates/bractea-kernel/src/agent_loop.rs:1199-1204 already redacts via its own private redact_event_for_persist (agent_loop.rs:3486-3496, wildcard `_ => {}` so a new free-text EventKind variant is silently skipped by this pass), and crates/bractea-store/src/lib.rs:21,324-332 applies bractea_protocol::redact_event_for_persist again with a comment admitting the kernel pre-pass 'remains as a second pass'. crates/bractea-test-support/src/store.rs:33-48 (InMemoryStore::append) applies neither copy, so the test double violates the trait contract it implements, and its recorded_at is 'test-utc-{seq}' rather than the RFC 3339 UTC the LedgerRow doc promises — the same seam behaves differently in tests and production.",
+      "suggestion": "Pick one owner: delete the kernel-local copy and make redaction a single protocol-level function invoked exactly once (either in AgentLoop::append with the store trait dropping its MUST-redact clause, or in every EventStore impl via a shared helper). Make InMemoryStore call the same function and emit RFC 3339 timestamps, and add a direct-append secret test against InMemoryStore.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "bash_exec_duplicated_tool_glue",
+      "summary": "bash and exec copy-paste timeout clamping, stream capping, and ExitRecord-to-ToolOutcome rendering; the cap means bytes in one tool and chars in another",
+      "related_files": [
+        "crates/bractea-tools/src/bash.rs",
+        "crates/bractea-tools/src/exec.rs",
+        "crates/bractea-tools/src/agent.rs",
+        "crates/bractea-kernel/src/agent_loop.rs"
+      ],
+      "evidence": "timeout_of and truncate_stream are byte-identical in crates/bractea-tools/src/bash.rs:57-76 and crates/bractea-tools/src/exec.rs:58-77 (exec.rs header even says 'Mirrors bash's timeout discipline exactly' / 'same as bash'); the call() result-rendering blocks (timed-out line, status, duration, stdout/stderr sections, is_error) are likewise duplicated at bash.rs:138ff and exec.rs:207ff. truncate_stream measures text.len() (bytes) against MAX_STREAM_CHARS and labels the marker '100000 chars', while truncate_chars in crates/bractea-tools/src/agent.rs:192 and crates/bractea-kernel/src/agent_loop.rs:3934 counts chars with different markers — so the model-visible truncation contract at the tool boundary differs by tool for the same nominal cap, and any cap/policy change must be made in several places.",
+      "suggestion": "Extract a shared crate-private module in bractea-tools (clamped_timeout, cap_stream with one defined unit, render_exit_record) used by both bash and exec; align the agent tool's cap helper with the same function.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "sandbox_head_parsing_duplicated",
+      "summary": "proxy.rs and mitm.rs each carry their own near-identical read_request_head HTTP-head reader",
+      "related_files": [
+        "crates/bractea-sandbox/src/proxy.rs",
+        "crates/bractea-sandbox/src/mitm.rs"
+      ],
+      "evidence": "crates/bractea-sandbox/src/proxy.rs:696 read_request_head and crates/bractea-sandbox/src/mitm.rs:631 read_request_head implement the same loop (scan for \\r\\n\\r\\n, split leftover, MAX_REQUEST_HEAD check, HANDSHAKE_TIMEOUT read, UnexpectedEof on close) differing only in error-message strings ('CONNECT request head exceeds size limit' vs 'request head exceeds size limit'). These are the two ingress paths of the same egress interceptor (plain tunnel vs MITM), so a fix to head-size/timeout/EOF handling in one silently misses the other.",
+      "suggestion": "Hoist one pub(crate) read_request_head into a shared sandbox module (parameterize the error wording if needed) and call it from both proxy and MITM paths.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "egress_authorization_duplicated",
+      "summary": "Egress target authorization (normalize, policy, resolve, reject any non-public candidate) is implemented twice with different error types and orderings",
+      "related_files": [
+        "crates/bractea-sandbox/src/proxy.rs",
+        "crates/bractea-tools/src/web.rs"
+      ],
+      "evidence": "crates/bractea-sandbox/src/proxy.rs:615-642 authorize_target normalizes via policy::normalize_candidate, checks ProxyPolicy::is_allowed, resolves (IP literal shortcut, empty => Unresolvable), then rejects when ANY candidate is_non_public_ip, returning TargetError. crates/bractea-tools/src/web.rs:285-320 authorize_hop_candidates re-implements the same resolve/empty-refusal/any-non-public logic (with bare_host IP parsing and String errors), and build_egress_pinned_client (web.rs:345-362) re-orders the policy check around it using the un-normalized host from validate_url. Only the HostResolver trait is shared (web.rs:38); the authorization rules themselves live in two places, so tightening IP-class or normalization handling requires editing both, and the two surfaces report refusals in different vocabularies (proxy status vs model-visible string).",
+      "suggestion": "Promote authorize_target to a shared pub function in bractea-sandbox::proxy taking (policy, resolver, allow_non_public) and returning candidates plus a typed refusal; have web.rs map that refusal to its string form at the edge.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "provider_stream_failure_by_absence",
+      "summary": "Mid-stream provider failure is signaled by channel close without End, forcing every consumer to re-derive the same ended-flag protocol",
+      "related_files": [
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-test-support/src/provider.rs"
+      ],
+      "evidence": "crates/bractea-provider/src/client.rs module doc (spawn_pump/open region, 206-330) states there is no in-stream error variant and premature close is the failure signal; End is sent only when the decoder latched terminal completion. Each consumer re-implements the inference: agent_loop.rs call_model_step (~2735-2774: ended flag, retry once, then synthesize Transport('provider stream ended without End')), the compaction helper (~2976-2985), and ModelReviewer (agent_loop.rs:3149-3166, which also silently discards ToolUse/Usage events at 3159 so reviewer usage is never metered). The test seam compounds it: crates/bractea-test-support/src/provider.rs:62-76 from_events auto-appends End, so the common test constructor cannot express a truncated stream at all. Lifecycle propagation across the provider boundary is thus implicit and replicated three times.",
+      "suggestion": "Make the stream item Result<ProviderEvent, ProviderError> (or add a terminal Failed variant) so failure is explicit data, and add one kernel-side collect helper used by the step, compaction, and reviewer consumers; keep ScriptedProvider able to emit the failure explicitly.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "loop_pseudo_tool_and_late_reviewer",
+      "summary": "tool_search bypasses the Tool/GateRequest seam via a name intercept in the dispatch loop, and the reviewer is late-bound through a mutable slot instead of composition",
+      "related_files": [
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-kernel/src/tool.rs",
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": "The Tool trait (tool.rs:161-198) defines one uniform seam (coerce_and_validate before policy, then call), but agent_loop.rs:1975-2073 intercepts raw.name == TOOL_SEARCH_NAME before registry resolution, serving it 'WITHOUT a GateRequest' (comment at 1983-1989) with its own parse_tool_search_args (3373), error_outcome formatting, slot/breaker-projection plumbing (tool_search_slots, hit_bearing_slots, projected counters at 1931-1955) and registry.tool_search call — a parallel dispatch path any future loop-served capability must copy. Separately, LoopInner.reviewer is Mutex<Option<Arc<dyn Reviewer>>> (agent_loop.rs:696-709) set post-construction via set_reviewer (~768-785); the composition root in crates/bractea/src/main.rs:1187-1192 must remember the second call after AgentLoop::new, and ModelReviewer plus parse_review_verdict live inside agent_loop.rs:3097-3200 rather than with the provider/policy collaborators they compose.",
+      "suggestion": "Pass the reviewer as a LoopConfig/constructor collaborator (removing set_reviewer), move ModelReviewer to the provider crate, and extract the gating/dispatch closure into a dedicated dispatcher collaborator so tool_search interception (or its promotion to a real internal Tool) stops widening run_turn.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "headless_display_lifecycle_hack",
+      "summary": "Headless printing bypasses the SurfaceEvents fold seam and relies on drop-order plus a 5s abort because event-stream termination is not an explicit lifecycle signal",
+      "related_files": [
+        "crates/bractea/src/main.rs",
+        "crates/bractea-client/src/surface.rs",
+        "crates/bractea-tui/src/lib.rs"
+      ],
+      "evidence": "crates/bractea-client/src/surface.rs:588-602 provides forward_views/SurfaceEvents as the fold seam for TUI drivers (and run_loop in crates/bractea-tui/src/lib.rs:408-448 consumes SessionView snapshots over mpsc), but crates/bractea/src/main.rs:1209-1222 print_events subscribes to the raw broadcast itself, hand-rolling stop-at-SessionEnded, and drain_printer (main.rs:1238-1252) needs a 5-second timeout+abort backstop with the comment that callers must drop the loop first on the Err path because no terminal row may ever arrive. summarize() at main.rs:1249+ also re-aggregates the ledger (ToolCall count, ProviderUsage sums) by hand — the same aggregation agent.rs's summarize performs for subagent results. Termination and meter translation therefore happen ad hoc per surface instead of once at the loop/client boundary.",
+      "suggestion": "Guarantee a terminal broadcast (or explicit loop close) on every run_turn exit path so printers can end deterministically without timeout-abort, route the headless printer through the SurfaceEvents fold, and share one ledger-meter summarizer.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "gate_tool_shape_coupling",
+      "summary": "ChainGate re-parses tool-shaped JSON (bash argv/command forms) by tool name instead of receiving a tool-declared gate view",
+      "related_files": [
+        "crates/bractea-policy/src/lib.rs",
+        "crates/bractea-kernel/src/tool.rs",
+        "crates/bractea-tools/src/bash.rs"
+      ],
+      "evidence": "crates/bractea-policy/src/lib.rs:1077-1100 (ChainGate::decide) special-cases request.tool.eq_ignore_ascii_case('bash') and calls bash_analysis, backed by primary_arg (137), argv_strings (159), bash_env_map (177), bash_cwd (190) and legacy-{command} handling — i.e. the policy crate encodes the bash tool's argument shape, including a retired shape, while crates/bractea-tools/src/bash.rs:117-137 already canonicalizes argv/cwd/env/timeout in coerce_and_validate. The Tool trait (tool.rs:161-198) has a precedent default hook for provenance (server_id, 184-189) but none for the primary-arg/gate-view the gate actually needs, so changing a tool's arg shape silently desynchronizes the gate, and exec/other tools get generic primary_arg extraction only.",
+      "suggestion": "Add a Tool trait hook (defaulting to today's primary_arg behavior, overridden by bash/exec) that produces the gate view from canonical args; have the loop attach it to GateRequest when building it after resolve/coerce, and delete the bash-specific parsers from bractea-policy.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "lockfile_invariant_bypassable",
+      "summary": "Lockfile pin/dedup invariant is enforced in install/save/load loops but bypassable via the pub entries field, and the name charset duplicates plugin::valid_id under a manual sync comment",
+      "related_files": [
+        "crates/bractea-policy/src/lockfile.rs"
+      ],
+      "evidence": "crates/bractea-policy/src/lockfile.rs:235-239 exposes `pub entries: Vec<LockfileEntry>`, so any holder can push invalid or duplicate entries directly, bypassing install() (250-262: validate + Duplicate check) — save() (354-373) and load() (487-515) then each re-run their own copy of the same validate+seen_names loop, re-implemented a third time in LockfileEntry::new (84-98). validate_name (105-132) re-implements the plugin manifest id charset with the doc admitting it duplicates `plugin::valid_id` and must be kept in sync by hand. The audit obligation is likewise caller-side only: install() is documented 'caller audits separately' while install_audited (271-297) performs audit+hash-verify, so picking install() silently skips the audit with no type-level trace.",
+      "suggestion": "Make entries private behind an entries() accessor, factor one validate_set() used by install/save/load, reuse plugin::valid_id (pub(crate)) instead of the copied charset, and remove or rename the unaudited install() so the audit step is not an opt-in doc comment.",
+      "confidence": "high"
+    }
+  ]
+}

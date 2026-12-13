@@ -1,0 +1,116 @@
+{
+  "dimension": "low_level_elegance",
+  "score": 74,
+  "files_read": [
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea/src/main.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-tools/src/skill.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-tools/src/read.rs",
+    "crates/bractea-mcp/src/client.rs",
+    "crates/bractea-store/src/lib.rs",
+    "crates/bractea-tui/src/lib.rs",
+    "crates/bractea-policy/src/lockfile.rs",
+    "crates/bractea-tools/src/grep.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-tools/src/web.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "execute_turn_monolith_gating_closure",
+      "summary": "execute_turn spans ~700 lines with a closure-captured gating loop and duplicated error-fill rollback",
+      "related_files": ["crates/bractea-kernel/src/agent_loop.rs"],
+      "evidence": [
+        "crates/bractea-kernel/src/agent_loop.rs:1843-2541 execute_turn is ~700 lines containing the step loop, compaction retries, tool_search intercept, resolve/coerce/quarantine, budget reserve, gate match, reviewer resolution, emit/breaker accounting, and escalation",
+        "crates/bractea-kernel/src/agent_loop.rs:1930-1973 declares processed/slots/pending/pending_slots/tool_search_slots/hit_bearing_slots/ask/pending_review/projected_* and then runs the whole gating loop inside a closure (let gate_result = (|| ...) at 1973) capturing all of them mutably so mid-loop `?` failures can error-fill unpaired ledger rows",
+        "The append-ToolCall + processed.push + slots.push(error_outcome) sequence is hand-repeated for tool_search parse failure, unknown tool, quarantined tool, and coerce failure within the gating loop, with pairing-invariant comments needed at each site to keep ordering correct",
+        "The gate_result Err rollback (~2342-2364: release pending charges, zip processed/slots appending ToolResult, return Err) is duplicated near-verbatim for the reviewer-resolution Err path (~2385-2408), differing only in the fill string"
+      ],
+      "suggestion": "Extract gate_one_call(raw, &coerce_ctx, &snap, &mut batch_state) -> GateAction and a single fail_batch(err, fill, &pending, &processed, &slots) helper used by both error paths; introduce a small BatchState struct owning the append-ToolCall/process/push-slot sequence so the pairing invariant lives in one method instead of being re-established by hand at four sites. execute_turn then reads as loop -> gate batch -> dispatch -> emit.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "policy_decide_monolith",
+      "summary": "ChainGate::decide is a ~340-line numbered chain mixing write-recording side effects with 12 inline decision steps",
+      "related_files": ["crates/bractea-policy/src/lib.rs"],
+      "evidence": [
+        "crates/bractea-policy/src/lib.rs:1078-~1417 decide spans ~340 lines: a prelude deriving bash analysis/effective annotations/write_like and performing record_write side effects (1078-1125), followed by inline steps 1, 2, 3, 3b, 3c, 3d, 3e, 4a, 4b, 5, 6, 7, each ending in conclude(...)",
+        "crates/bractea-policy/src/lib.rs:1194, 1252, 1297 repeat the same vec![Scope { kind: ScopeKind::ArgvExact, pattern: exact_value.clone() }] construction for dangerous/payload/written-payload asks, while sibling steps use the ask_candidates helper",
+        "No individual step (payload ask, written-set exec ask, build-confirm) can be read or changed without traversing the whole chain and its shared prelude locals (primary, exact_value, analysis, effective, hiding)"
+      ],
+      "suggestion": "Extract private step helpers returning Option<PolicyDecision> (e.g. payload_ask_step, written_exec_step, build_confirm_step taking &GateRequest plus the precomputed analysis), an exact_scope(&exact_value) -> Vec<Scope> helper for the three ArgvExact sites, and a record_writes(request, &analysis) helper for the prelude side effects; leave decide as a thin sequencer that keeps the numbered ordering visible.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "cli_main_build_loop_duplication",
+      "summary": "main (~289 lines) repeats db-default and build-or-exit boilerplate per arm; build_loop_with_broker duplicates provider key/base construction over 13 params",
+      "related_files": ["crates/bractea/src/main.rs"],
+      "evidence": [
+        "crates/bractea/src/main.rs:1299-1587 main repeats let db = db.unwrap_or_else(|| \"bractea.db\".to_owned()) at 1324, 1422, and 1491, and repeats the build_loop_with_broker match -> eprintln!/exit(2) block in each Command arm",
+        "crates/bractea/src/main.rs Run arm repeats drop(_proxy); drop(_mcp); drop(loop_) at 1366, 1382, and 1401 across its error paths",
+        "crates/bractea/src/main.rs:1027-1203 build_loop_with_broker carries #[allow(clippy::too_many_arguments)] with 13 parameters and duplicates env-key/default-base construction for the anthropic (1072-1078) and openai (1084-1090) provider arms"
+      ],
+      "suggestion": "Extract fn default_db(Option<String>) -> String and an async build_or_exit(...) that returns the handles or diverges with exit(2), used by all three arms; table-drive provider construction as (env_var, default_base) pairs in one helper; group the 13 composition parameters into a struct following the existing McpComposition precedent used at the attach_mcp call site.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "tool_call_inline_ops_and_nested_closure",
+      "summary": "SkillTool::call inlines both ops (with a struct defined inside a match arm) and ReadTool::call streams via a nested closure capturing ~9 locals",
+      "related_files": ["crates/bractea-tools/src/skill.rs", "crates/bractea-tools/src/read.rs"],
+      "evidence": [
+        "crates/bractea-tools/src/skill.rs:319-490 call is ~172 lines; the \"list\" arm defines a local struct Winner at line 330 inside the match arm and inlines merge/shadow/render logic, and the \"read\" arm inlines its resolve loop and bounded body read, even though the same file already extracts scan/resolve_skill/first_description helpers",
+        "crates/bractea-tools/src/read.rs:91-222 call defines stream_result as a closure at line 122 containing a nested on_segment closure (123) that mutably captures selected/total/stored_bytes/byte_capped/current/current_truncated/last_stored/last_stored_complete/pending",
+        "The identical UTF-8 char-boundary backoff loop (while pops < 3 && from_utf8(&bytes).is_err() { bytes.pop() }) appears at crates/bractea-tools/src/read.rs:145 and crates/bractea-tools/src/skill.rs:454"
+      ],
+      "suggestion": "Extract per-op private fns in skill.rs (list_skills(roots) -> String, read_skill_body(path, cap) -> Result<...>) matching the file's existing helper style, replace ReadTool's nested on_segment closure with a small LineWindow struct with a feed() method, and share one truncate_utf8_tail(bytes, cap) helper in the tools crate for the duplicated pops<3 backoff.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "store_search_duplicated_query_scaffolding",
+      "summary": "SqliteStore::search repeats prepare/query_map/collect scaffolding in both the LIKE-fallback and FTS branches",
+      "related_files": ["crates/bractea-store/src/lib.rs"],
+      "evidence": [
+        "crates/bractea-store/src/lib.rs:450-522 search builds the same prepare -> query_map(params![...]) -> collect::<Result<Vec<_>, rusqlite::Error>>() -> map_err(sql_err) pipeline twice: once for the <3-char LIKE fallback branch and once for the FTS5 MATCH branch, differing only in SQL text and bound parameters"
+      ],
+      "suggestion": "Extract fn run_search_query(conn, sql, session_str, pattern_or_phrase, limit) -> Result<Vec<(String, i64, String)>, StoreError> containing the shared prepare/query_map/collect pipeline; each branch then supplies only its SQL and params.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "tool_args_revalidation_duplication",
+      "summary": "Tools re-check the same empty-argument conditions in both coerce_and_validate and call, with messages already diverging",
+      "related_files": ["crates/bractea-tools/src/grep.rs", "crates/bractea-tools/src/agent.rs"],
+      "evidence": [
+        "crates/bractea-tools/src/grep.rs coerce_and_validate rejects empty pattern (79) and empty include (86), then call re-checks the identical conditions at 104 and 110 returning the same messages",
+        "crates/bractea-tools/src/agent.rs coerce_and_validate rejects empty description (303) and empty prompt (308) separately, while call combines them into one check at 335 — the two copies have already drifted in shape"
+      ],
+      "suggestion": "Give each affected tool a single validate_args(&Args) -> Result<(), String> used by both coerce_and_validate and call (or, if call is only reachable post-coercion, drop the call-side recheck); this keeps one authoritative message per rule.",
+      "confidence": "low"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "anthropic_on_sse_repeated_extraction",
+      "summary": "AnthropicStreamDecoder::on_sse repeats stream-index extraction three times and duplicates text-delta mapping across nested match arms",
+      "related_files": ["crates/bractea-provider/src/anthropic.rs"],
+      "evidence": [
+        "crates/bractea-provider/src/anthropic.rs:327-481 on_sse is ~155 lines with a nested match for content_block_start and content_block_delta inside the top-level type match",
+        "crates/bractea-provider/src/anthropic.rs:354, 397, 430 repeat value.get(\"index\").and_then(Value::as_u64).unwrap_or(0) as usize verbatim",
+        "The \"text\" content_block_start arm and the \"text_delta\" arm both extract a text string and wrap it as ProviderEvent::TextDelta with the same empty-check shape"
+      ],
+      "suggestion": "Extract fn stream_index(value: &Value) -> usize and a text_delta_event(block_or_delta: &Value) -> Vec<ProviderEvent> helper shared by both arms, and split content_block_start handling into its own on_block_start(&value) method so on_sse stays a flat dispatcher.",
+      "confidence": "low"
+    }
+  ]
+}

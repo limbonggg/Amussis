@@ -1,0 +1,103 @@
+{
+  "dimension": "naming_quality",
+  "score": 88,
+  "assessments": {
+    "naming_quality": 88.0
+  },
+  "dimension_judgment": {
+    "naming_quality": {
+      "dimension_character": "Names are predominantly precise and predictive: derived/validated prefixes (validated_role, validated_max_steps, egress_rules_from_grants), source-split predicate pairs (allows/allows_inherited, filter/filter_inherited), and behaviour-specific sandbox/proxy names (bridge_should_wrap, compose_bridge, argv_prefix, serve_http_connect) let a developer predict behaviour without reading bodies, and boolean predicates (is_hard_denied_env_var, is_wildcard, matches_hostname) return booleans as named. The defects are isolated: a few generic entry-point verbs (run, open, do_) and one retained deprecated misnomer (bwrap::stage) that contradict the module's own precise vocabulary.",
+      "score_rationale": "88 sits just below the 90 anchor ('mostly precise; a few generic names require a second look'): the systemic precision, consistent abbreviation conventions (ctx, pgid, argv) and absence of name/behaviour mismatches push up, while the generic-verb entry points and the deprecated stage alias are the pockets that require a second look. Mixed-but-strong evidence: no misleading getX/isX defects found, so not lower; the surviving generic verbs keep it out of the 90s."
+    }
+  },
+  "dimension_notes": {
+    "naming_quality": {
+      "issues_preventing_higher_score": "Generic-verb entry points (bridge::run, SharedProviderCore::open, AgentLoop::do_compact) and the retained deprecated bwrap::stage alias: renaming these to behaviour-specific names matching their modules' vocabulary is what would lift naming into the 90+ band."
+    }
+  },
+  "files_read": [
+    "/home/viclatez/Project/bractea-amussis-v2/.amussis/reviewer-inputs2/naming_quality.json",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-tools/src/globmatch.rs",
+    "crates/bractea-tools/src/lib.rs",
+    "crates/bractea-tools/src/loadout.rs",
+    "crates/bractea-tools/src/paths.rs",
+    "crates/bractea-tools/src/session_recall.rs",
+    "crates/bractea-tools/src/tool_helpers.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-config/src/lib.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-provider/src/config.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-sandbox/src/bwrap.rs",
+    "crates/bractea-sandbox/src/lib.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-tools/src/glob.rs",
+    "crates/bractea-test-support/src/cassette.rs",
+    "crates/bractea-test-support/src/gate.rs",
+    "crates/bractea-sandbox/src/policy.rs",
+    "crates/bractea-tools/src/agent.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "naming_quality",
+      "identifier": "deprecated_stage_alias_violates_vocabulary",
+      "summary": "Deprecated bwrap::stage alias for argv_prefix has no in-workspace callers and misnames the argv prefix.",
+      "related_files": [
+        "crates/bractea-sandbox/src/bwrap.rs"
+      ],
+      "evidence": [
+        "crates/bractea-sandbox/src/bwrap.rs:320 pub fn stage(spec) -> argv_prefix(spec); :314-319 doc/deprecation: 'renamed to argv_prefix (names the derived bwrap argv prefix, not a pipeline stage)'",
+        "crates/bractea-sandbox/src/bwrap.rs:261 defines the precise name argv_prefix; rg '\\bstage\\s*\\(' over crates/ (rust) matches only the definition at :320 \u2014 zero in-workspace callers; STAGE const at :49 is the SandboxError stage label for this module"
+      ],
+      "suggestion": "Remove the deprecated bwrap::stage alias (no in-workspace callers to migrate) so argv_prefix is the only public name for the derived argv prefix; keep STAGE solely as the error-stage label.",
+      "confidence": "low"
+    },
+    {
+      "dimension": "naming_quality",
+      "identifier": "bridge_run_generic_verb",
+      "summary": "bridge::run hides loopback-up, bind, payload spawn and relay behind the generic verb 'run'.",
+      "related_files": [
+        "crates/bractea-sandbox/src/bridge.rs"
+      ],
+      "evidence": [
+        "crates/bractea-sandbox/src/bridge.rs:291 pub fn run(payload, unix_socket, listen); :298 bring_loopback_up() is its first step, followed by listener bind, payload spawn and relay accept loop in the same function",
+        "Sibling names in the same module are behaviour-specific: bridge_should_wrap :102, compose_bridge :111, extract_payload :150, bring_loopback_up :171"
+      ],
+      "suggestion": "Rename bridge::run to a bridge-specific verb such as run_bridge so the public entry point matches the module's precise vocabulary (sole external caller: crates/bractea-sandbox/tests/egress_bridge.rs:153).",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "naming_quality",
+      "identifier": "provider_core_open_generic_verb",
+      "summary": "SharedProviderCore::open hides the pre-stream retry loop behind the generic verb 'open'.",
+      "related_files": [
+        "crates/bractea-provider/src/client.rs"
+      ],
+      "evidence": [
+        "crates/bractea-provider/src/client.rs:199 async fn open(request) builds the body, POSTs, retries transport/status/empty-body failures within MAX_PRESTREAM_ATTEMPTS, then spawn_pump :266",
+        "Sibling helpers name their behaviour precisely: auth_builder :173, build_body :186, sleep_before_retry :257"
+      ],
+      "suggestion": "Rename SharedProviderCore::open to open_stream_with_prestream_retries (private fn, single impl) so the retry behaviour is visible at the call site.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "naming_quality",
+      "identifier": "agent_loop_do_compact_generic_prefix",
+      "summary": "do_compact's generic do_ prefix blurs it against summarize_compaction, the LLM compaction call it wraps.",
+      "related_files": [
+        "crates/bractea-kernel/src/agent_loop.rs"
+      ],
+      "evidence": [
+        "crates/bractea-kernel/src/agent_loop.rs:2642 async fn do_compact(session, factor) runs the whole compaction (replay, mechanical digest, optional LLM summary, CompactionDone append, usage-anchor clear)",
+        "crates/bractea-kernel/src/agent_loop.rs:2716 summarize_compaction is the single LLM summarization call do_compact wraps \u2014 the do_ prefix does not distinguish outer compaction from inner summarization"
+      ],
+      "suggestion": "Rename do_compact to compact_session so the outer compaction is distinguished from summarize_compaction at a glance.",
+      "confidence": "medium"
+    }
+  ]
+}

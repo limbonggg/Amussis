@@ -1,0 +1,115 @@
+{
+  "dimension": "ai_generated_debt",
+  "score": 78,
+  "assessments": {
+    "ai_generated_debt": 78.0
+  },
+  "dimension_judgment": {
+    "ai_generated_debt": {
+      "dimension_character": "Mostly purpose-driven code: cycle-1 boilerplate is genuinely gone (SpawnedServer no longer re-forwards ChildHandle, build_spawn_plan_for_env and MeterLine::total_usage deleted, compose_bridge gates once, pairing stated canonically in SandboxSpec::validate), comments overwhelmingly explain WHY (security invariants, netns mechanics), and there is no nosy entry/exit logging — bridge eprintln! fires only on relay failures. The surviving debt is concentrated, not pervasive: verbatim env-filter/proxy-injection copies in spawn.rs vs tools/environment.rs, zero-caller trivial accessors, and loadout catalog prose restated at six sites that has already drifted (seven vs six general tools).",
+      "score_rationale": "78 sits just below the 80 anchor ('regularly wades through defensive overengineering, restating comments, or formulaic patterns'): verified cycle-1 fixes, WHY-comments, and absence of debug spam push up toward 90, while the duplicated env/proxy boilerplate requiring hand-sync, dead accessor surface, and drifted restated loadout docs are recurring friction a developer hits in exactly the spawn/loadout paths they touch most. Mixed evidence is scored lower per contract, and the duplication is systemic enough (two crates, verbatim) to keep it out of the 80s."
+    }
+  },
+  "dimension_notes": {
+    "ai_generated_debt": {
+      "issues_preventing_higher_score": "Verbatim duplicated helpers (contains_ascii_ci, credential patterns, 8-var proxy injection) across bractea-mcp spawn.rs and bractea-tools environment.rs, zero-caller trivial accessors (SandboxSpec::mode/proxy_addr/bridge_socket, ReviewVerdict::is_allow, SessionView::current_turn), and loadout catalog prose restated at six sites with present drift (seven vs six) plus the one-line loadout() pass-through. Sharing the env/proxy helpers via bractea-kernel and collapsing loadout docs to one canonical site is what would lift this into the 80s."
+    }
+  },
+  "files_read": [
+    "/home/viclatez/Project/bractea-amussis-v2/.amussis/reviewer-inputs2/ai_generated_debt.json",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-client/src/model.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-config/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/environment.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/policy.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/provider.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/store.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-mcp/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-mcp/src/spawn.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-protocol/src/annotations.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-protocol/src/content.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-protocol/src/ids.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-protocol/src/sandbox.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-provider/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-sandbox/src/bridge.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-sandbox/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-sandbox/src/seccomp.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/loadout.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/environment.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "duplicated_env_filter_and_proxy_injection",
+      "summary": "Verbatim contains_ascii_ci, credential-pattern const, and 8-var proxy injection duplicated in spawn.rs and tools/environment.rs",
+      "related_files": [
+        "crates/bractea-mcp/src/spawn.rs",
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": [
+        "crates/bractea-mcp/src/spawn.rs:117 CREDENTIAL_NAME_PATTERNS=[key,secret,token] and :362 contains_ascii_ci byte-window impl are character-identical to crates/bractea-tools/src/environment.rs:121 DEFAULT_EXCLUDED_SUBSTRINGS and :394 contains_ascii_ci",
+        "crates/bractea-mcp/src/spawn.rs:341-359 inject_proxy_env builds HTTP_PROXY/HTTPS_PROXY/http_proxy/https_proxy/ALL_PROXY/all_proxy + NO_PROXY/no_proxy localhost,127.0.0.1,::1 via set_env_pair; crates/bractea-tools/src/environment.rs:749-762 apply_proxy_env sets the same 8 vars to the same values on a Command — two copies of the same list that must be kept in sync by hand (spawn.rs doc even says 'Mirrors LocalEnvironment's injection set exactly')"
+      ],
+      "suggestion": "Promote one shared helper to bractea-kernel (which already owns HARD_DENIED_ENV_VARS/is_hard_denied_env_var for exactly this reason): e.g. `pub const CREDENTIAL_NAME_PATTERNS`, `pub fn contains_ascii_ci`, and `pub fn proxy_env_pairs(addr) -> Vec<(String,String)>` (or a `apply_proxy_env(&[(String,String)], addr)`), then delete both local copies and have spawn.rs and tools/environment.rs call it. Net fewer lines, one place to change the var set.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "zero_caller_trivial_accessors_sandbox",
+      "summary": "SandboxSpec::mode/proxy_addr/bridge_socket and ReviewVerdict::is_allow and SessionView::current_turn have zero production callers",
+      "related_files": [
+        "crates/bractea-protocol/src/sandbox.rs",
+        "crates/bractea-kernel/src/policy.rs",
+        "crates/bractea-client/src/model.rs"
+      ],
+      "evidence": [
+        "crates/bractea-protocol/src/sandbox.rs:50 mode() returns &self.mode on a struct whose fields are all pub (lines 28-44); :59 proxy_addr() and :70 bridge_socket() re-check mode==ProxyRouted before returning the pub proxy/bridge_unix_socket fields. Workspace grep for .proxy_addr()/.bridge_socket()/spec.mode() finds zero callers (only unrelated permissions().mode()); all consumers read spec.proxy/spec.bridge_unix_socket/spec.mode directly (e.g. bwrap.rs:327, bridge_should_wrap)",
+        "crates/bractea-kernel/src/policy.rs:381 ReviewVerdict::is_allow() — grep for .is_allow() finds only policy.rs's own definition and an unrelated free fn in bractea-policy tests; agent_loop.rs:1353/1411 matches on ReviewVerdict::Allow/Deny directly",
+        "crates/bractea-client/src/model.rs:258 SessionView::current_turn() — grep for .current_turn finds zero callers (only a test fn named queue_runs_after_current_turn); callers use turns.last() directly"
+      ],
+      "suggestion": "Delete SandboxSpec::mode/proxy_addr/bridge_socket, ReviewVerdict::is_allow, and SessionView::current_turn. If the ProxyRouted gating in proxy_addr/bridge_socket is wanted as an invariant, enforce it in validate() (already canonical) rather than with dead accessors. No call sites to migrate.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "loadout_restated_catalog_docs_drift",
+      "summary": "Loadout catalog composition restated in module docs, coding/general_profile, loadout_with_store, loadout(), sub_registry and inline comment — already drifted (seven vs six)",
+      "related_files": [
+        "crates/bractea-tools/src/loadout.rs"
+      ],
+      "evidence": [
+        "crates/bractea-tools/src/loadout.rs module docs (lines 18-33), coding_profile doc (:86), general_profile doc (:104), loadout_with_store doc (:137-141), loadout() doc (:285-292), and sub_registry doc (:310-323) each restate the eager/deferred tool lists; loadout_with_store_and_env :203-205 repeats it again as an inline comment",
+        "Drift is present: module docs :24-28 say 'The P2-6 general tools (exec · web_fetch · web_search · question · todo · agent · skill)' (7) and :26 'register DEFERRED', while loadout() doc :288-290 lists six 'exec · web_fetch · web_search · question · todo · skill' plus conditional agent; the code at :211-217 registers six unconditionally + agent conditionally — a reader must reconcile three prose counts to learn the catalog",
+        "Same pattern in crates/bractea-sandbox/src/bridge.rs module doc (lines 1-40, 40 lines) vs bridge_should_wrap/compose_bridge/run docs (:87-110, :260-270) vs SandboxSpec::validate canonical text in crates/bractea-protocol/src/sandbox.rs:76-98: the ProxyRouted/bridge mechanism is narrated four times"
+      ],
+      "suggestion": "Keep ONE canonical catalog statement (the module docs) and reduce coding_profile/general_profile/loadout/loadout_with_store/sub_registry docs to one line each ('see module docs') plus their unique facts (panics/errors). Apply the same to bridge.rs: keep the mechanism narrative in validate() + module doc, shrink bridge_should_wrap/compose_bridge to one-liners. Deletes drift surface with no behavior change.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "loadout_one_line_delegating_wrapper",
+      "summary": "loadout() is a one-line forward to loadout_with_store(None) carrying a full restated catalog docstring",
+      "related_files": [
+        "crates/bractea-tools/src/loadout.rs"
+      ],
+      "evidence": [
+        "crates/bractea-tools/src/loadout.rs:293-295 pub fn loadout() { loadout_with_store(None) } with an 8-line docstring (:285-292) restating the catalog already stated at :137-141 and module docs",
+        "Callers are numerous (bractea/src/tui.rs, tests t1-t6, lib.rs tests) but all could call loadout_with_store(None) directly; the wrapper adds a second name for the same entry point with no added logic, defaulting, or validation"
+      ],
+      "suggestion": "Either delete loadout() and migrate callers to loadout_with_store(None), or keep it as a documented convenience alias with a one-line doc ('loadout_with_store(None); see module docs for the catalog'). Do not keep the restated catalog prose on a pass-through.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "doc_artifact_double_see",
+      "summary": "MeterLine::cost_usd doc contains editing artifact '(see (see [TurnUsage::cost_usd])' — copied prose with a duplicated parenthetical",
+      "related_files": [
+        "crates/bractea-client/src/model.rs"
+      ],
+      "evidence": [
+        "crates/bractea-client/src/model.rs:114-116: 'Priced spend total (`None` until a priced row folds; see (see [`TurnUsage::cost_usd`]).' — nested '(see (see' artifact, evidence the TurnUsage::cost_usd doc (:69-75) was pasted and half-adapted rather than written once and linked"
+      ],
+      "suggestion": "Fix to 'see [`TurnUsage::cost_usd`]' and drop the duplicated prose (keep only the MeterLine-specific fact: None until a priced row folds). One-line edit.",
+      "confidence": "high"
+    }
+  ]
+}

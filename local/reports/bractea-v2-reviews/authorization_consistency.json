@@ -1,0 +1,117 @@
+{
+  "dimension": "authorization_consistency",
+  "score": 55,
+  "files_read": [
+    "crates/bractea-store/src/lib.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-kernel/src/store.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-policy/src/config.rs",
+    "crates/bractea-server/src/lib.rs",
+    "crates/bractea-protocol/src/events.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-tools/src/loadout.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-tools/src/exec.rs",
+    "crates/bractea-mcp/src/client.rs",
+    "crates/bractea-test-support/src/store.rs",
+    "crates/bractea/src/main.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "http_surface_no_auth_caller_chooses_mode_origin_cwd",
+      "summary": "Unauthenticated HTTP routes let any reachable caller choose policy_mode, cwd, session id and trusted Origin, overriding the operator's serve composition",
+      "related_files": [
+        "crates/bractea-server/src/lib.rs",
+        "crates/bractea/src/main.rs",
+        "crates/bractea-kernel/src/agent_loop.rs"
+      ],
+      "evidence": "crates/bractea-server/src/lib.rs:79-87 router() registers POST /v1/sessions, /turn, /steer and GET /events with no auth middleware/layer and no Authorization check in any handler; CreateSessionRequest (same file ~94-101) takes caller-supplied model/provider/cwd/policy_mode/session and create_session passes them straight to AgentLoop::start_session. parse_origin (same file :341-358) accepts every Origin variant including 'user' and the protocol-reserved 'system'/'skill_activation'/'injection'/'hook_result' (crates/bractea-protocol/src/events.rs:24-50 documents those as RESERVED with no producer). AgentLoop::user_messages (crates/bractea-kernel/src/agent_loop.rs:1446-1459) treats TurnStarted Origin::User|Steering as human-authority text for the G9 reviewer, so an HTTP caller can mint trusted user messages. parse_policy_mode (agent_loop.rs:3202-3208) maps caller 'full'/'auto' verbatim, and start_session's same-process resume branch (~:904) overwrites an existing session's cwd and policy_mode. crates/bractea/src/main.rs:119-120 defaults --addr to 127.0.0.1:8080 but accepts any bind string (:1462 TcpListener::bind(&addr)) with no warning or token, while serve composition deliberately sets attended=false and a validated CLI --mode (:1443-1447 comment, :430-433 validate_cli_enums) that HTTP callers can simply override per session.",
+      "suggestion": "Put an auth layer on all /v1 routes except /healthz (shared token/Bearer or loopback-only refusal for non-loopback --addr with a loud startup warning), bind session create/turn/steer/events to the authenticated principal, ignore or clamp caller policy_mode/cwd to the operator's serve composition (reject mode escalation above the CLI mode), and restrict HTTP turn origin to 'user' (or a dedicated 'api' origin that user_messages never treats as human authority) instead of accepting reserved system/skill/injection origins.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "subagent_gate_drops_attended_and_prompt_user_forwarding",
+      "summary": "SubagentGate forwards decide/scan but not is_attended/is_prompt_user_ask — latent defense-in-depth gap: trait defaults (attended, non-PromptUser) replace the parent gate's inside subagent loops, currently masked by the child ask-mode floor and ChainGate::conclude",
+      "related_files": [
+        "crates/bractea-tools/src/agent.rs",
+        "crates/bractea-kernel/src/policy.rs",
+        "crates/bractea-policy/src/lib.rs",
+        "crates/bractea-kernel/src/agent_loop.rs"
+      ],
+      "evidence": "Latent, not currently exploitable: sub-loops are pinned to mode 'ask' (crates/bractea-tools/src/agent.rs:365-370 start_session(..., \"ask\")), so the kernel's reviewer_eligible branch requiring PolicyMode::Full (crates/bractea-kernel/src/agent_loop.rs:2297) can never fire for a child, and ChainGate::conclude already denies unattended/PromptUser asks inside decide() before the loop sees them. The inconsistency is that this protection is incidental rather than structural: crates/bractea-tools/src/agent.rs:122-162 SubagentGate overrides only decide() (depth-1 + explore ceilings, then parent.decide verbatim) and scan_untrusted_input(); it does not override is_attended() or is_prompt_user_ask(), despite the module doc (:17-41) claiming the parent gate is inherited verbatim. The trait defaults it falls back to are attended=true and PromptUser=false with clean scan (crates/bractea-kernel/src/policy.rs:119-145), verdicts opposite to production ChainGate which overrides all three (crates/bractea-policy/src/lib.rs:1435-1448 is_attended/is_prompt_user_ask). The kernel's ask branch relies on those two methods as defense-in-depth (crates/bractea-kernel/src/agent_loop.rs:2293-2324 prompt_user/attended routing, explicitly 'for gates that leak the ask through'), so for subagent turns a parent ChainGate's PromptUser classification and unattended posture are lost at the loop level; only ChainGate::conclude's own denial inside decide() currently masks this. Its two ceiling Deny returns (agent.rs:123-156) also bypass ChainGate::conclude's tracing audit log.",
+      "suggestion": "Forward is_attended() and is_prompt_user_ask() from SubagentGate to the parent gate alongside decide/scan, audit-log the wrapper's ceiling denies through the same tracing shape as ChainGate::conclude, and consider making the trait defaults fail-closed (attended=false, prompt-user=true for unknown gates) or required methods so the next wrapper cannot silently inherit permissive defaults. Priority is structural correctness — no live bypass today.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "dual_disconnected_grant_and_revocation_systems",
+      "summary": "Kernel PrincipalId/GrantMarker revocation and policy SessionGrants are two disconnected systems; revoking one never clears the other and neither is issued or persisted in production",
+      "related_files": [
+        "crates/bractea-kernel/src/policy.rs",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea-policy/src/config.rs",
+        "crates/bractea-policy/src/lib.rs"
+      ],
+      "evidence": "crates/bractea-kernel/src/policy.rs:299-337 defines PrincipalId/GrantMarker as 'design-only' generation-bound markers; AgentLoop::record_grant/grant_valid/revoke_principal (crates/bractea-kernel/src/agent_loop.rs:1114-1160) only manipulate in-memory SessionState grants and bump a generation, with the doc admitting 'no real tokens are invalidated yet'. Separately, crates/bractea-policy/src/config.rs:256-311 SessionGrant (session+tool+kind+pattern, incl. WholeTool/Prefix/Domain scopes) is what ChainGate::decide step 5 actually honors (crates/bractea-policy/src/lib.rs:1360-1373), stored in a RwLock<Vec> (:601) with its own grant()/revoke_session() (:641-683) that kernel revoke_principal never calls. Search of crates/ shows no production caller of record_grant, revoke_principal, ChainGate::grant or grant_scope (only tests), matching the build-confirm comment that 'No ask-answer channel exists in v0' (policy lib.rs ~1260s); both stores are memory-only while the ledger they authorize against is durable, so restart silently drops every grant with no ledger record.",
+      "suggestion": "Pick one grant authority: have the production approve surface issue ChainGate SessionGrants through the kernel (keyed by PrincipalId+generation) so revoke_principal clears policy grants, gate approvals, written-set and any credential bindings in one operation, and persist grants as ledger events rebuilt at start_session like steering receipts, or delete the unused kernel GrantMarker system until that wiring exists.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "store_has_no_principal_boundary_session_id_is_sole_capability",
+      "summary": "The durable store binds sessions to no owner/principal: any holder of a SessionId can append, replay, search across all sessions, and fork-copy another session verbatim",
+      "related_files": [
+        "crates/bractea-store/src/lib.rs",
+        "crates/bractea-kernel/src/store.rs"
+      ],
+      "evidence": "crates/bractea-store/src/lib.rs SCHEMA (~:32-40) creates sessions(session_id, created_at) with no owner/principal column; EventStore trait methods in crates/bractea-kernel/src/store.rs:34-48 take only SessionId, and SqliteStore implements open/append/replay/latest_seq/search with no caller identity check (append :332 redacts but does not authorize). search(session=None) scans every session (store lib.rs search impl ~:460-530, (?1 IS NULL OR session_id=?1)). The public fork() (store lib.rs:277-310) copies any source session's raw event_json byte-identically into a fresh session via INSERT...SELECT with no authorization or audit record, and it has no production caller beyond its own tests, i.e. an unaudited copy capability shipped as public API. Combined with the unauthenticated HTTP surface, possession of a (time-ordered UUIDv7) SessionId is the only credential for reading events and continuing a session.",
+      "suggestion": "Record an owner/principal on sessions at open (from the authenticated surface) and check it in replay/append/fork/search, or explicitly scope the crate as single-operator trusted-local and remove/gate fork() behind the loop with an audit ledger row; at minimum make cross-session search(None) and fork require an explicit capability parameter instead of being ambient.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "permission_vocabularies_duplicated_magic_strings_reserved_origins_live",
+      "summary": "Policy-mode and Origin vocabularies are hand-parsed in three places with different failure modes, tool names are magic literals, and reserved no-producer Origins are live on the wire",
+      "related_files": [
+        "crates/bractea-server/src/lib.rs",
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea/src/main.rs",
+        "crates/bractea-protocol/src/events.rs",
+        "crates/bractea-policy/src/lib.rs"
+      ],
+      "evidence": "Mode parsing diverges: crates/bractea/src/main.rs:430-433 rejects unknown mode at CLI validation, crates/bractea-kernel/src/agent_loop.rs:3202-3208 silently maps unknown to Ask, and crates/bractea-server/src/lib.rs passes the raw policy_mode string through unchecked. Origin wire names are serde-derived in crates/bractea-protocol/src/events.rs:22-24 (rename_all=snake_case) yet hand-duplicated in server parse_origin (:341-358), which also activates variants the protocol declares RESERVED/no-producer (events.rs:28-50 SkillActivation/Injection/CompactionSummary/HookResult/System), contradicting the 'a variant lands together with its producer' rule in the same file. Tool identity is stringly-typed throughout the gate: crates/bractea-policy/src/lib.rs special-cases eq_ignore_ascii_case(\"bash\") at :1009, :1081 and :1468 while EXEC_TOOL_NAMES/WRITE_TOOL_NAMES (:248-253) carry parallel literal lists, and crates/bractea-tools/src/agent.rs:124 compares request.tool == \"agent\" directly.",
+      "suggestion": "Give PolicyMode and Origin single shared FromStr/serde parsers in bractea-protocol (server and kernel call them, CLI keeps its reject-unknown strictness at the boundary), expose tool-name constants from the registry/tool definitions instead of literals in policy, and refuse reserved Origins at the HTTP boundary until their producers land.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "in_memory_store_violates_mandatory_redaction_contract",
+      "summary": "InMemoryStore::append stores events verbatim, violating the EventStore trait's MUST-redact contract that SqliteStore enforces",
+      "related_files": [
+        "crates/bractea-test-support/src/store.rs",
+        "crates/bractea-kernel/src/store.rs",
+        "crates/bractea-store/src/lib.rs"
+      ],
+      "evidence": "crates/bractea-kernel/src/store.rs:37-40: 'Implementations MUST redact secret shapes from free-text fields before persist (G4) ... whichever caller appended it.' crates/bractea-store/src/lib.rs:332 honors it (redact_event_for_persist in append, header docs :5-13 call the store pass authoritative). crates/bractea-test-support/src/store.rs:32-44 append() clones the event into LedgerRow with no redact_event_for_persist call, so any direct (non-AgentLoop) caller of the test store persists secret shapes and search() over serialized JSON returns them in snippets; the kernel pre-pass (agent_loop.rs:1203) masks this only for loop-driven writes. Parity is therefore caller-dependent across EventStore implementations.",
+      "suggestion": "Call redact_event_for_persist(&mut event) in InMemoryStore::append to match the trait contract (and the other test MemStore/FailStore stubs), so G4 holds at every EventStore boundary regardless of caller.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "mcp_http_transport_has_no_auth_configuration",
+      "summary": "Streamable-HTTP MCP connections send no auth header/OAuth and expose no credential config, unlike the provider transports",
+      "related_files": [
+        "crates/bractea-mcp/src/client.rs",
+        "crates/bractea-mcp/src/lib.rs"
+      ],
+      "evidence": "crates/bractea-mcp/src/client.rs:390 documents 'Auth is NOT configured here in v0 (no auth header, no OAuth)' on connect_http, and McpServerConfig (crates/bractea-mcp/src/lib.rs:48-104) carries command/url/timeout fields with no headers or credential field, while the harness's own provider composition requires and sends API keys (crates/bractea/src/main.rs provider arms ~:1075-1095, ANTHROPIC_API_KEY/OPENAI_API_KEY env or --api-key). Remote MCP tools are still gated locally by ChainGate (remote annotations discounted), so this is a trust-boundary inconsistency rather than a gate bypass: authenticated remote MCP servers simply cannot be used, pressuring operators toward unauthenticated endpoints.",
+      "suggestion": "Add an optional headers/env-bound credential field to McpServerConfig (values sourced from the broker/env, never literals in config), pass it to the reqwest transport in connect_http, and document that credential-less HTTP MCP endpoints are accepted only when the operator configures them that way.",
+      "confidence": "medium"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "dimension": "initialization_coupling",
+  "score": 80,
+  "files_read": [
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea/src/main.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-store/src/lib.rs",
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-policy/src/lib.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-tools/src/web.rs",
+    "crates/bractea-policy/src/lockfile.rs",
+    "crates/bractea-test-support/src/cassette.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-tools/src/loadout.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "rustls_provider_duplicated_global_install",
+      "summary": "The rustls crypto provider is installed via duplicated, error-ignored install_default calls in two crates, and the public with_client constructor accepts a pre-built reqwest Client that argument evaluation constructs before any install can run",
+      "related_files": [
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-tools/src/web.rs",
+        "crates/bractea-sandbox/src/mitm.rs"
+      ],
+      "evidence": "crates/bractea-provider/src/client.rs:195-204 ensure_ring_provider() does `let _ = rustls::crypto::ring::default_provider().install_default()`; crates/bractea-tools/src/web.rs:190-197 repeats the same independent install in client_builder(). All in-repo installers install ring, so the in-process provider is consistent today, but the ignored result means an embedder that installed a different provider first silently wins, and the comment at client.rs:199-201 admits a bare Client::new() evaluated as an argument panics before WireProvider::with_client's body can install — exactly the shape of the public AnthropicProvider/OpenAiProvider::with_client(client) constructors at client.rs:450-463. crates/bractea-sandbox/src/mitm.rs:379-381 shows the order-independent alternative already in tree: an explicit ring CryptoProvider passed per TLS config via builder_with_provider.",
+      "suggestion": "Centralize provider setup: either install the ring default once from a single shared helper invoked by the composition root before any client construction (deleting the web.rs duplicate and no longer ignoring the result silently), or preferably build each reqwest client with an explicit rustls ClientConfig carrying the ring provider via ClientBuilder::use_preconfigured_tls (present in the pinned reqwest 0.13.5), mirroring mitm.rs, and require with_client callers to build clients through that helper.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "broker_registry_single_capture_identity",
+      "summary": "Broker dummy identity depends on capturing the registry exactly once: capture_seed mixes counter, pid and wall-clock nanos, so two captures of the same bindings mint different dummies and MITM substitution silently never matches",
+      "related_files": [
+        "crates/bractea-config/src/broker.rs",
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": "crates/bractea-config/src/broker.rs:510-525 capture_seed(env_var, counter) hashes env name, enumeration counter, std::process::id() and SystemTime nanos; capture() at 776-782 mints each dummy from that per-capture seed, and from_process_env() at 796-800 is a second independent capture entry point. Nothing in the types ties the registry feeding child env (ShellEnvironmentPolicy::with_broker) to the registry given to EgressProxy::bind_with_mitm: main.rs captures once at 1051 and clones the same Arc into attach_sandbox at 1112 by convention only, and the module docs concede sharing the instance is what makes substitution match.",
+      "suggestion": "Tie dummy identity to an explicit composition-held seed/token: derive dummies from a per-session seed generated once and passed to both the env policy and the proxy, or assert Arc::ptr_eq of the registry at the two wiring points in a single composition constructor so a second capture fails loudly at startup instead of failing auth downstream.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "print_mitm_ca_validated_after_side_effects",
+      "summary": "--print-mitm-ca combination is validated only after store open, CA mint, temp bundle write and proxy binds, contradicting the composition's validate-before-side-effects contract",
+      "related_files": [
+        "crates/bractea/src/main.rs",
+        "crates/bractea-store/src/lib.rs"
+      ],
+      "evidence": "crates/bractea/src/main.rs:1050 validate_cli_enums checks only enum strings (wire/sandbox/loadout/mode); store is opened at 1098 (SqliteStore::open at crates/bractea-store/src/lib.rs:213-246 creates parent dirs, sets WAL, executes SCHEMA and migrates), attach_sandbox runs at 1112 whose proxy arm mints the MITM CA, writes the bundle file and binds the proxy (main.rs:614-635), the bridge unix endpoint is bound at 643-655, and only then is resolve_print_mitm_ca called at 1121, whose Err arm (396-408) rejects --print-mitm-ca without a minted CA. The build_loop_with_broker docs claim validation happens BEFORE any side effect including CA mint/print.",
+      "suggestion": "Before opening the store, compute whether MITM will arm (sandbox == \"proxy\" && broker_arms_mitm(&broker)) and return the --print-mitm-ca error immediately when print_mitm_ca is set but MITM will not arm.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "agent_loop_reviewer_post_construction",
+      "summary": "AgentLoop carries a post-construction, clone-shared mutable reviewer slot: new() leaves reviewer=None (fail-safe deny) and set_reviewer(&self) can replace or clear it on any clone at any time",
+      "related_files": [
+        "crates/bractea-kernel/src/agent_loop.rs",
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": "crates/bractea-kernel/src/agent_loop.rs:716-761 AgentLoop::new constructs LoopInner with reviewer: Mutex::new(None), and set_reviewer(&self, Option<Arc<dyn Reviewer>>) at 763-770 locks and overwrites that slot, clearable by passing None, shared by every clone of the loop. crates/bractea/src/main.rs:1199-1200 attaches it in a separate statement after construction. The None default fails closed (unattended Full asks deny-and-continue), so the defect is the two-phase init surface — a usable loop in an incomplete state and a runtime-swappable reviewer — rather than an unsafe default.",
+      "suggestion": "Make reviewer a required constructor parameter of AgentLoop::new (Option<Arc<dyn Reviewer>> decided by the composition before construction) and delete set_reviewer, so loop completeness is established at construction.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "egress_proxy_two_phase_unix_arm",
+      "summary": "EgressProxy::bind starts serving TCP accept loops immediately while the AF_UNIX bridge endpoint is a separate optional second phase (&mut self) the composition must remember to arm",
+      "related_files": [
+        "crates/bractea-sandbox/src/proxy.rs",
+        "crates/bractea/src/main.rs",
+        "crates/bractea-sandbox/src/bridge.rs"
+      ],
+      "evidence": "crates/bractea-sandbox/src/proxy.rs:187-199 EgressProxy carries accept_unix: Option<JoinHandle<()>> = None after bind; bind/bind_inner (207-330) binds listeners and spawns accept loops at construction, while bind_unix_endpoint(&mut self, path) at 414-465 is a distinct post-bind phase (second bind errors). crates/bractea/src/main.rs:637-672 performs the manual sequence bind -> process-global BRIDGE_SOCK_SEQ atomic at 643-645 -> bind_unix_endpoint -> assemble SandboxSpec{bridge_unix_socket}; crates/bractea-sandbox/src/bridge.rs:99-101 bridge_should_wrap is false until that spec field is set, so forgetting the phase yields a serving proxy with no bridge endpoint and ProxyRouted children failing later at spawn/MCP pairing instead of at bind time.",
+      "suggestion": "Fold the unix endpoint into ProxyConfig (Option<PathBuf>) honored atomically inside bind_inner, or add a bind_with_bridge_endpoint constructor, deleting the post-bind arming phase from the composition.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "bridge_dispatch_pre_cli_env_ordering",
+      "summary": "Bridge mode dispatch depends on a pre-CLI-parsing call keyed on ambient env vars: any entrypoint that parses args first feeds bridge argv to clap, and an inherited BRACTEA_SANDBOX_BRIDGE=1 in a normal process env diverts startup to the bridge",
+      "related_files": [
+        "crates/bractea-sandbox/src/bridge.rs",
+        "crates/bractea/src/main.rs"
+      ],
+      "evidence": "crates/bractea/src/main.rs:1301-1307 main() must call bractea_sandbox::bridge::run_from_env() before Cli::parse(), with the comment that clap must never see marker args; crates/bractea-sandbox/src/bridge.rs:404-431 run_from_env activates solely on env::var_os(BRIDGE_ENV)==\"1\" and then requires BRIDGE_SOCKET_ENV/BRIDGE_LISTEN_ENV and the argv BRIDGE_ARG \"--\" form (extract_payload at 140-153). The ordering requirement exists only as a comment convention at the single call site; there is no shared entrypoint shim enforcing it for future binaries/tests. Impact is bounded because the payload env trio is stripped before exec and malformed bridge envs fail closed with exit 127.",
+      "suggestion": "Dispatch on the argv marker alone (args_os().nth(1) == BRIDGE_ARG) before any env check, inside one shared entrypoint helper every binary main calls first, keeping the env vars as bridge parameters rather than the activation condition.",
+      "confidence": "low"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "mitm_bundle_threading_by_convention",
+      "summary": "MITM child trust depends on the composition threading the CA bundle path into the exact ShellEnvironmentPolicy instance behind every spawn path; the dyn Environment trait boundaries accept a different instance without the bundle",
+      "related_files": [
+        "crates/bractea/src/main.rs",
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": "crates/bractea/src/main.rs:614-635 the proxy arm mints the CA, writes the bundle, and only attaches it via env_policy.with_mitm_ca_bundle(bundle) on the LocalEnvironment built there; crates/bractea-tools/src/environment.rs:779-781 and 999-1001 force SSL_CERT_FILE only when self.env_policy.mitm_ca_bundle() is Some on that specific instance. attach_mcp and loadout_with_store_and_env both accept a separate Arc<dyn Environment> parameter (main.rs composition passes env.clone() by convention, and its own OWNERSHIP POINT doc warns a future Environment impl losing the bundle silently breaks MCP MITM trust), so wiring a second LocalEnvironment without with_mitm_ca_bundle type-checks and fails only as opaque TLS errors in MCP children.",
+      "suggestion": "Bundle env+proxy+CA as one concrete SandboxComposition struct (holding Arc<LocalEnvironment>) returned by attach_sandbox and required by attach_mcp/loadout wiring, so a bundle-less environment cannot be substituted at those seams.",
+      "confidence": "low"
+    }
+  ]
+}

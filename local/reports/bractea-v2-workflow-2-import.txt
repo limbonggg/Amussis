@@ -1,0 +1,121 @@
+=== workflow after review import ===
+Cycle 1 (open)
+  attempts=9 completions=9 median-gap=7.0s
+  stage                          attempts  done  retry-ratio
+  dev:workflow                          2     2  1.00
+  next                                  1     1  1.00
+  review                                4     4  1.00
+  scan                                  1     1  1.00
+  status                                1     1  1.00
+  bookkeeping: productive=0 bookkeeping=0 ratio=n/a
+
+Totals
+  attempts=9 completions=9 median-gap=7.0s
+  stage                          attempts  done  retry-ratio
+  dev:workflow                          2     2  1.00
+  next                                  1     1  1.00
+  review                                4     4  1.00
+  scan                                  1     1  1.00
+  status                                1     1  1.00
+  bookkeeping: productive=0 bookkeeping=0 ratio=n/a
+
+{
+  "cycles": [
+    {
+      "index": 1,
+      "complete": false,
+      "start": null,
+      "end": null,
+      "total_attempts": 10,
+      "total_completions": 10,
+      "attempts_by_stage": {
+        "dev:workflow": 3,
+        "next": 1,
+        "review": 4,
+        "scan": 1,
+        "status": 1
+      },
+      "completions_by_stage": {
+        "dev:workflow": 3,
+        "next": 1,
+        "review": 4,
+        "scan": 1,
+        "status": 1
+      },
+      "retry_ratio_by_stage": {
+        "dev:workflow": 1.0,
+        "next": 1.0,
+        "review": 1.0,
+        "scan": 1.0,
+        "status": 1.0
+      },
+      "outcomes": {
+        "success": 10
+      },
+      "blocked_by_error_code": {},
+      "blocked_by_stage_error_code": {},
+      "median_gap_seconds": 8.0,
+      "bookkeeping": {
+        "productive": 0,
+        "bookkeeping": 0,
+        "ratio": null,
+        "by_action": {
+          "auto_cluster": 1,
+          "review_import_sync": 1,
+          "seed_start_scores": 1,
+          "sync_communicate_score": 1,
+          "sync_create_plan": 1,
+          "sync_lifecycle_phase": 1,
+          "sync_subjective": 1,
+          "sync_triage": 1
+        }
+      }
+    }
+  ],
+  "totals": {
+    "total_attempts": 10,
+    "total_completions": 10,
+    "attempts_by_stage": {
+      "dev:workflow": 3,
+      "next": 1,
+      "review": 4,
+      "scan": 1,
+      "status": 1
+    },
+    "completions_by_stage": {
+      "dev:workflow": 3,
+      "next": 1,
+      "review": 4,
+      "scan": 1,
+      "status": 1
+    },
+    "retry_ratio_by_stage": {
+      "dev:workflow": 1.0,
+      "next": 1.0,
+      "review": 1.0,
+      "scan": 1.0,
+      "status": 1.0
+    },
+    "outcomes": {
+      "success": 10
+    },
+    "blocked_by_error_code": {},
+    "blocked_by_stage_error_code": {},
+    "median_gap_seconds": 8.0,
+    "bookkeeping": {
+      "productive": 0,
+      "bookkeeping": 0,
+      "ratio": null,
+      "by_action": {
+        "auto_cluster": 1,
+        "review_import_sync": 1,
+        "seed_start_scores": 1,
+        "sync_communicate_score": 1,
+        "sync_create_plan": 1,
+        "sync_lifecycle_phase": 1,
+        "sync_subjective": 1,
+        "sync_triage": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+  Assessment import mode: attested external (durable scores)
+  Assessment updates applied via attested external blind review: 20 dimension(s).
+  Reason: attested external blind subagent provenance
+
+  Plan updated: 141 new review work item(s) added to queue.
+    * [bash_exe] exec copies bash's timeout clamp and stream truncation verbatim (constants + two functions)
+    * [composit] 12 CLI flags repeated across Run/Serve/Tui variants, mirrored in TuiOptions, plus a 13-param build_loop_with_broker
+    * [egress_p] Egress grants are validated/matched twice (policy NetworkGrant vs sandbox DomainRule) with divergent host rules
+    * [egress_p] EgressProxy exposes 6 one-line bind constructors enumerating (resolver x mitm x allow_non_public) axes
+    * [loop_con] LoopConfig re-declares BudgetCaps' two fields under longer names and copies them into BudgetCaps at use
+    * [sandbox_] SandboxSpec mode+Option fields allow invalid combos; coherence is re-checked ad hoc by every consumer
+    * [alias_ac] MeterLine::total_usage is a self-described alias for a pub field, and SessionView::is_ended is a two-hop trivial forwarder
+    * [compose_] compose_bridge checks bridge arming twice: socket extraction, then bridge_should_wrap re-checks the same is_some plus mode
+    * [one_line] build_spawn_plan_for_env is a one-line delegation carrying a full docstring with an Errors section
+    * [proxy_br] The ProxyRouted proxy/bridge pairing and normalization invariant is restated at length in at least four places across four files instead of one canonical site
+    ... and 131 more
+  Plan updated: 20 covered subjective queue item(s) removed.
+
+  Review queue sync completed. Workflow follow-up may be front-loaded.
+
+  View execution queue:  amussis plan queue
+  View newest first:     amussis plan queue --sort recent
+  View broader backlog:  amussis backlog
+
+  NEXT STEP:
+    Run:    amussis next
+    Stage prompt: amussis plan triage --stage-prompt strategize
+    Manual dashboard: amussis plan triage
+  (Follow the queue in order.)
+  Plan: score checkpoint saved (strict: 77.4).
+  Plan: `workflow::create-plan` queued. Run `amussis next`.
+
+  Holistic review imported:
+  +141 new issues (review issues), 20 resolved, 0 reopened
+
+  Assessments: abstraction fitness 79.0, ai generated debt 78.0, api surface coherence 70.0, authorization consistency 55.0, contract coherence 88.0, +15 more
+
+  141 review work items open total
+  Run `amussis show review --status open` to see the work queue
+
+  Score (frozen at plan start): strict 77.4/100
+  Queue: 1 item (1 planning step · 1 planned)
+  Details: `amussis plan queue` · Skip: `amussis plan skip <id>`
+  The live score updates as imports and scans land; the final verified score is measured when the queue is clear and you run `amussis scan`.
+  Next command to improve subjective scores: `amussis show review --status open`
+  → query.json updated
+  Scorecard → scorecard.png
+  💡 Ask the user if they'd like to add it to their README with:
+     <img src="scorecard.png" width="100%">
+     (disable: AMUSSIS_NO_BADGE=true | move: AMUSSIS_BADGE_PATH=<path>)
+  Follow-up scan deferred until queued work is complete. Continue with `amussis next`.

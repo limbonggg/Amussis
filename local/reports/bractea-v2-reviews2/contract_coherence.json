@@ -1,0 +1,64 @@
+{
+  "dimension": "contract_coherence",
+  "score": 85,
+  "assessments": {
+    "contract_coherence": 85
+  },
+  "dimension_judgment": {
+    "dimension_character": "Contracts are largely trustworthy: provider terminal-event semantics (Failed vs End), cached_tokens naming, PolicyGate posture forwarding in SubagentGate, single canonical effective_annotations, and store-boundary redaction all match their documented signatures. The remaining friction is isolated rather than systemic — one shape-bearing tool (exec) still falls back to generic primary extraction. The broker wildcard dot requirement was judged a deliberate, tested stricter subset for credential substitution (bare-TLD *.com banned), not a contract defect.",
+    "score_rationale": "Score 85 (solid, upper end): systemic strengths push toward 90 (trait defaults documented, error/result taxonomy honored, delegate wrappers forward posture/revoke), but the exec gate_view gap is a real downstream contract break — an ArgvExact grant binds the artifact path only and silently covers any extra args — which prevents a higher score. Withdrawing the broker finding as a deliberate guard leaves this single high-confidence defect, supporting 85 rather than 84."
+  },
+  "files_read": [
+    "/home/viclatez/Project/bractea-amussis-v2/.amussis/reviewer-inputs2/contract_coherence.json",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/provider.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/policy.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/tool.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/store.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/environment.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-config/src/broker.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/network.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/threat.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/oracle.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/plugin.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/config.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-sandbox/src/policy.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/agent.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/bash.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/exec.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/web.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/question.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/todo.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/skill.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/grep.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/read.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/environment.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-mcp/src/client.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-provider/src/client.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-store/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-test-support/src/env.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "contract_coherence",
+      "identifier": "exec_tool_missing_gate_view",
+      "summary": "exec is shape-bearing (path+args) but declares no gate_view, so gate primary/scope binds path only and drops extra args",
+      "related_files": [
+        "crates/bractea-tools/src/exec.rs",
+        "crates/bractea-kernel/src/tool.rs",
+        "crates/bractea-kernel/src/policy.rs",
+        "crates/bractea-tools/src/bash.rs"
+      ],
+      "evidence": [
+        "tool.rs:263-270 gate_view doc: 'shape-bearing tools override it (e.g. bash declares its argv array, env and cwd)'; only bash.rs:72 overrides in tools/mcp",
+        "exec.rs coerce_and_validate emits {path, args, timeout_secs} (lines ~170-177) where args is the executed extra-argv tail; exec.rs has zero gate_view occurrences",
+        "kernel policy.rs GateView::generic + GATE_PRIMARY_KEYS picks 'path' (4th priority), so declared primary = artifact path only, args dropped",
+        "policy lib.rs GateView::of: declared.primary.or(primary_arg) and exact_value falls back to primary; generic argv=None so declared_analysis returns None",
+        "config.rs SessionGrant::matches ArgvExact compares exact_value == pattern: a grant approved for 'path' alone therefore also covers 'path' with ANY extra args, contradicting the exact-call ask promise (bash joins full argv incl. args into primary)",
+        "exec.rs call() executes resolve_argv(resolved, extra) (lines ~191-198) which prepends the shebang interpreter for shebang-only artifacts, so a declared argv of [path, ...args] would diverge from the actually executed argv"
+      ],
+      "suggestion": "Give ExecTool a gate_view that sets primary = canonical path joined with its extra args (path + ' ' + args.join(' '), no trailing space when args is empty), mirroring BashTool's joined-argv primary, so ArgvExact grants and ask display bind the full executed call. Do NOT declare argv = [path, ...args]: call() runs resolve_argv which prepends the shebang interpreter for shebang-only artifacts, so raw-path argv would lie about execution — leave argv=None (exec is Builtin Exec/destructive, so no oracle proof is needed) unless the declared argv is produced by the same resolve_argv logic. Add a ChainGate test pinning that an ArgvExact grant for one args tail does not cover a different tail.",
+      "confidence": "high"
+    }
+  ]
+}

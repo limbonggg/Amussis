@@ -1,0 +1,1130 @@
+[
+ {
+  "dimension": "abstraction_fitness",
+  "identifier": "egress_policy_duplicated_validation",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "abstraction_fitness",
+  "identifier": "composition_options_duplicated_bags",
+  "confidence": "medium",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "abstraction_fitness",
+  "identifier": "egress_proxy_bind_variant_explosion",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "abstraction_fitness",
+  "identifier": "sandbox_spec_invalid_combos_by_convention",
+  "confidence": "low",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "abstraction_fitness",
+  "identifier": "bash_exec_helper_duplication",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "abstraction_fitness",
+  "identifier": "loop_config_duplicates_budget_caps",
+  "confidence": "low",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "ai_generated_debt",
+  "identifier": "spawned_server_mirrors_child_handle_api",
+  "confidence": "high",
+  "refs": 7,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "ai_generated_debt",
+  "identifier": "proxy_bridge_pairing_prose_quadruplicated",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "ai_generated_debt",
+  "identifier": "alias_accessor_wrappers_in_model",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "ai_generated_debt",
+  "identifier": "one_line_forwarder_with_full_docstring",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "ai_generated_debt",
+  "identifier": "compose_bridge_double_gate_check",
+  "confidence": "low",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "agent_loop_six_param_ctor_and_stringly_start",
+  "confidence": "low",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "mcp_connect_family_inconsistent_ownership",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "surface_events_next_name_collision_and_mixed_sync",
+  "confidence": "medium",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "cassette_load_panics_while_siblings_return_result",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "bin_tui_run_string_error_breaks_taxonomy",
+  "confidence": "low",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "audit_entry_ignores_its_entry_parameter",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "childhandle_dual_error_types_and_reversed_pipes",
+  "confidence": "low",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "environment_sandbox_only_on_interactive_path",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "api_surface_coherence",
+  "identifier": "surface_ctor_param_order_flip_and_raw_seq",
+  "confidence": "low",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "http_surface_no_auth_caller_chooses_mode_origin_cwd",
+  "confidence": "high",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "subagent_gate_drops_attended_and_prompt_user_forwarding",
+  "confidence": "medium",
+  "refs": 7,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "dual_disconnected_grant_and_revocation_systems",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "store_has_no_principal_boundary_session_id_is_sole_capability",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "permission_vocabularies_duplicated_magic_strings_reserved_origins_live",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "in_memory_store_violates_mandatory_redaction_contract",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "authorization_consistency",
+  "identifier": "mcp_http_transport_has_no_auth_configuration",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "contract_coherence",
+  "identifier": "cached_prefix_len_carries_token_count",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "contract_coherence",
+  "identifier": "subagent_gate_drops_attended_posture",
+  "confidence": "high",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "contract_coherence",
+  "identifier": "egress_compilers_diverge_on_host_language",
+  "confidence": "medium",
+  "refs": 7,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "contract_coherence",
+  "identifier": "in_memory_store_skips_redaction_contract",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "convention_outlier",
+  "identifier": "mixed_crate_root_export_conventions",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "convention_outlier",
+  "identifier": "tools_web_pub_mod_island",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "convention_outlier",
+  "identifier": "session_recall_tool_hidden_in_loadout",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "convention_outlier",
+  "identifier": "tool_args_struct_naming_drift",
+  "confidence": "high",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "convention_outlier",
+  "identifier": "truncation_naming_semantics_drift",
+  "confidence": "medium",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "convention_outlier",
+  "identifier": "max_request_head_name_collision",
+  "confidence": "medium",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "kernel_hardcodes_concrete_tool_contracts",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "policy_hardcodes_tools_canonical_shapes",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "duplicated_egress_authorization_pipeline",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "provider_contract_drift_documented",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "in_memory_store_skips_g4_redaction",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "tools_depend_on_concrete_policy_crate",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "hub_modules_large_blast_radius",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "cross_module_architecture",
+  "identifier": "duplicated_tool_aux_helpers",
+  "confidence": "medium",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "dependency_health",
+  "identifier": "unused_direct_deps_bractea_tools",
+  "confidence": "high",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "dependency_health",
+  "identifier": "unused_uuid_test_support",
+  "confidence": "high",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "dependency_health",
+  "identifier": "tower_test_only_in_bractea_server",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "dependency_health",
+  "identifier": "tokio_net_feature_test_only_bractea_tools",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "dependency_health",
+  "identifier": "workspace_pins_without_default_features_off",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "dependency_health",
+  "identifier": "crate_local_pins_in_bractea_bin",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "execute_turn_god_function",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "agent_loop_file_mixes_concerns",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "build_loop_with_broker_param_sprawl",
+  "confidence": "high",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "plugin_install_inline_in_main",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "environment_proxy_env_duplication",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "duplicated_read_request_head",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "design_coherence",
+  "identifier": "loopconfig_budgetcaps_duplicate_caps",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "grep_silently_skips_unreadable_files",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "glob_missing_root_ok_and_walk_silent",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "mitm_errors_discarded_and_misclassified",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "stringified_error_variants_lose_source_chain",
+  "confidence": "medium",
+  "refs": 8,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "anthropic_decoder_defaults_mask_malformed_events",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "proxy_connection_errors_swallowed_without_diagnostics",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "bridge_relay_failures_invisible_and_listen_fallback",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "tool_schema_serialization_falls_back_to_null",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "sub_registry_panics_on_unknown_role",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "error_consistency",
+  "identifier": "cassette_mixed_panic_string_io_errors",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "high_level_elegance",
+  "identifier": "agent_tool_absorbs_policy_orchestration_and_reporting",
+  "confidence": "high",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "high_level_elegance",
+  "identifier": "provider_public_surface_too_broad_and_inconsistent",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "high_level_elegance",
+  "identifier": "resolved_settings_owned_by_transport_client",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "high_level_elegance",
+  "identifier": "origin_taxonomy_reserved_variants_and_stale_task_doc",
+  "confidence": "high",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "high_level_elegance",
+  "identifier": "tool_outcome_misplaced_in_events_module",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "high_level_elegance",
+  "identifier": "in_stream_failure_encoded_by_absent_end",
+  "confidence": "medium",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "incomplete_migration",
+  "identifier": "proxy_routed_legacy_fragmented",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "incomplete_migration",
+  "identifier": "grant_marker_dead_design_only_api",
+  "confidence": "high",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "incomplete_migration",
+  "identifier": "provider_frozen_contract_workarounds",
+  "confidence": "high",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "incomplete_migration",
+  "identifier": "command_spec_timeout_overloaded",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "incomplete_migration",
+  "identifier": "mcp_config_straddles_stdio_http",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "rustls_provider_duplicated_global_install",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "broker_registry_single_capture_identity",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "print_mitm_ca_validated_after_side_effects",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "agent_loop_reviewer_post_construction",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "egress_proxy_two_phase_unix_arm",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "bridge_dispatch_pre_cli_env_ordering",
+  "confidence": "low",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "initialization_coupling",
+  "identifier": "mitm_bundle_threading_by_convention",
+  "confidence": "low",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "logic_clarity",
+  "identifier": "written_entry_hash_dead_store",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "logic_clarity",
+  "identifier": "async_notify_remind_no_await",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "logic_clarity",
+  "identifier": "subdomain_match_len_gt_one_redundant",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "logic_clarity",
+  "identifier": "empty_entries_early_return_redundant",
+  "confidence": "low",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "logic_clarity",
+  "identifier": "session_grants_passthrough_wrapper",
+  "confidence": "low",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "execute_turn_monolith_gating_closure",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "policy_decide_monolith",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "cli_main_build_loop_duplication",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "tool_call_inline_ops_and_nested_closure",
+  "confidence": "medium",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "store_search_duplicated_query_scaffolding",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "tool_args_revalidation_duplication",
+  "confidence": "low",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "low_level_elegance",
+  "identifier": "anthropic_on_sse_repeated_extraction",
+  "confidence": "low",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "redaction_owner_split",
+  "confidence": "high",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "bash_exec_duplicated_tool_glue",
+  "confidence": "high",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "sandbox_head_parsing_duplicated",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "egress_authorization_duplicated",
+  "confidence": "medium",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "provider_stream_failure_by_absence",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "loop_pseudo_tool_and_late_reviewer",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "headless_display_lifecycle_hack",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "gate_tool_shape_coupling",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "mid_level_elegance",
+  "identifier": "lockfile_invariant_bypassable",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "ultra_generic_ok_err_parse",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "terse_tok_abbreviation",
+  "confidence": "high",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "stage_verb_overload_bwrap",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "generic_finish_degrade_attach_bwrap",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "kill_group_name_divergence",
+  "confidence": "high",
+  "refs": 0,
+  "ok": 0,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "openai_casing_divergence",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "any_decoder_and_wire_provider_vague",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "of_suffix_accessor_pattern",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "handle_http_handle_socks_generic",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "presented_noun_for_credential_struct",
+  "confidence": "low",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "lo_up_abbreviation",
+  "confidence": "low",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "naming_quality",
+  "identifier": "is_false_serede_helper_opaque",
+  "confidence": "low",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "package_organization",
+  "identifier": "kernel_depends_on_sandbox_impl",
+  "confidence": "high",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "package_organization",
+  "identifier": "config_concept_split_three_crates",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "package_organization",
+  "identifier": "tools_crate_flat_mixed_concerns",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "package_organization",
+  "identifier": "protocol_leaf_contains_behavioral_redact",
+  "confidence": "medium",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "package_organization",
+  "identifier": "tools_depends_on_policy_and_sandbox",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "test_strategy",
+  "identifier": "self_oracle_cassette_t1_t2",
+  "confidence": "high",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "test_strategy",
+  "identifier": "real_chain_gate_never_composed_with_loop",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "test_strategy",
+  "identifier": "bash_excluded_from_real_loop_e2e",
+  "confidence": "medium",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "test_strategy",
+  "identifier": "server_sse_edge_paths_untested",
+  "confidence": "medium",
+  "refs": 1,
+  "ok": 1,
+  "unresolved": 0
+ },
+ {
+  "dimension": "test_strategy",
+  "identifier": "bwrap_gated_tests_pass_unexecuted_locally",
+  "confidence": "low",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "test_strategy",
+  "identifier": "hand_rolled_tmpdirs_no_drop_cleanup",
+  "confidence": "medium",
+  "refs": 7,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "policy_mode_stringly_typed",
+  "confidence": "high",
+  "refs": 5,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "tool_args_value_not_typed",
+  "confidence": "medium",
+  "refs": 5,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "op_string_dispatch_not_enum",
+  "confidence": "high",
+  "refs": 4,
+  "ok": 4,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "money_f64_and_unsanitized_budget",
+  "confidence": "medium",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "scan_report_redundant_suspect_bool",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "cached_prefix_len_is_token_count",
+  "confidence": "high",
+  "refs": 6,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "cwd_string_vs_pathbuf_split",
+  "confidence": "medium",
+  "refs": 8,
+  "ok": 5,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "eventseq_overflow_and_sentinel_leak",
+  "confidence": "low",
+  "refs": 2,
+  "ok": 2,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "provenance_tool_id_string_not_toolcallid",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "mcp_config_url_command_pairing_by_convention",
+  "confidence": "medium",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ },
+ {
+  "dimension": "type_safety",
+  "identifier": "seccomp_filter_len_truncation",
+  "confidence": "low",
+  "refs": 3,
+  "ok": 3,
+  "unresolved": 0
+ }
+]

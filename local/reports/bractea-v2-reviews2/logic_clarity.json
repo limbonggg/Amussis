@@ -1,0 +1,81 @@
+{
+  "dimension": "logic_clarity",
+  "score": 84,
+  "assessments": {
+    "logic_clarity": 84.0
+  },
+  "dimension_judgment": {
+    "logic_clarity": {
+      "dimension_character": "Control flow is predominantly direct: guard clauses and let-else early returns dominate, and deep reads found no identical if/else branches, no if-true/else-false simplifications, and no dead code after return in production code. The remaining friction is isolated rather than systemic \u2014 one unreachable restore arm in kernel pipe handling, a few identical match arms that encode intentional defaults, and one pub async fn with no await \u2014 each forcing a reader to stop and verify intent that the code does not state.",
+      "score_rationale": "Score 84 (solid but uneven, toward the conservative end): the sampled core paths (gate dispatch, reviewer resolution, proxy authority handling, web/tool validation) trace without surprises and no rubric-grade identical/dead/always-true branch was found in the hot paths, which holds the score up. It is held below 90 because the defects that do exist sit in shared plumbing a developer must reason about (take_pipes, proxy/server/plugin dispatch), and this review deep-read prioritized ranges across ~48k lines of evidence files rather than exhaustively auditing every function, so the score is deliberately conservative rather than optimistic."
+    }
+  },
+  "files_read": [
+    "/home/viclatez/Project/bractea-amussis-v2/.amussis/reviewer-inputs2/logic_clarity.json",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-config/src/broker.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/agent_loop.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/environment.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-kernel/src/tool.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/oracle.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/plugin.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-policy/src/threat.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-provider/src/anthropic.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-provider/src/client.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-sandbox/src/proxy.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-sandbox/src/mitm.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-server/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/agent.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/environment.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/web.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tools/src/question.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-tui/src/lib.rs",
+    "/home/viclatez/Project/bractea-amussis-v2/crates/bractea-provider/src/openai.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "logic_clarity",
+      "identifier": "dead_restore_branch_take_pipes",
+      "summary": "take_pipes None-restore arm is unreachable after the is_none guard",
+      "related_files": [
+        "crates/bractea-kernel/src/environment.rs"
+      ],
+      "evidence": [
+        "crates/bractea-kernel/src/environment.rs:265-277 take_pipes guards `if self.stdout.is_none() || self.stdin.is_none() { return None }`, takes stdout with expect, then matches `self.stdin.take()`; the None arm restoring stdout cannot fire on &mut self with no intervening code that clears stdin"
+      ],
+      "suggestion": "Replace the match with a second expect (mirroring stdout) or a let-else, deleting the dead None arm: `let stdin = self.stdin.take().expect(\"stdin checked present above\"); Some(ChildPipes{stdin, stdout})`",
+      "confidence": "high"
+    },
+    {
+      "dimension": "logic_clarity",
+      "identifier": "identical_match_arms_proxy_server_plugin",
+      "summary": "Three match sites repeat identical arms for intentional defaults",
+      "related_files": [
+        "crates/bractea-sandbox/src/proxy.rs",
+        "crates/bractea-server/src/lib.rs",
+        "crates/bractea-policy/src/plugin.rs"
+      ],
+      "evidence": [
+        "crates/bractea-sandbox/src/proxy.rs:861-867 colon-count match: `0 => Some((authority.to_string(), DEFAULT_CONNECT_PORT))` and wildcard `_ => Some((authority.to_string(), DEFAULT_CONNECT_PORT))` (unbracketed IPv6) are identical; clippy match_same_arms",
+        "crates/bractea-server/src/lib.rs:350-351 `Ok(Err(RecvError::Lagged(_))) => return None` and `Ok(Err(RecvError::Closed)) => return None` are separate identical arms (timeout Err at :349 also returns None on the outer match)",
+        "crates/bractea-policy/src/plugin.rs:629-630 `None => PluginNetMode::Restricted` and `Some(\"restricted\") => PluginNetMode::Restricted` are identical"
+      ],
+      "suggestion": "Merge each pair: (1) proxy.rs \u2014 delete the `0` arm and let the wildcard arm handle both, moving the unbracketed-IPv6 comment onto the wildcard; (2) server \u2014 replace Lagged/Closed arms with single `Ok(Err(_)) => return None`; (3) plugin \u2014 replace with `None | Some(\"restricted\") => PluginNetMode::Restricted`",
+      "confidence": "low"
+    },
+    {
+      "dimension": "logic_clarity",
+      "identifier": "unused_async_bind_unix_endpoint",
+      "summary": "Minor: pub bind_unix_endpoint is async with no await in its body",
+      "related_files": [
+        "crates/bractea-sandbox/src/proxy.rs"
+      ],
+      "evidence": [
+        "crates/bractea-sandbox/src/proxy.rs:473 `pub async fn bind_unix_endpoint` body (:473-517) does only sync metadata/bind/spawn work with no .await (clippy unused_async); no trait mandates async \u2014 inherent impl",
+        "Callers await it at proxy.rs:284 and crates/bractea/src/main.rs:608 (pub API, so making it sync is a breaking change)"
+      ],
+      "suggestion": "At the next breaking-API opportunity make it sync and drop the .await at call sites; until then add #[allow(clippy::unused_async)] with a comment that the async shape is a retained pub-API contract",
+      "confidence": "low"
+    }
+  ]
+}

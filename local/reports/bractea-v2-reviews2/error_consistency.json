@@ -1,0 +1,154 @@
+{
+  "dimension": "error_consistency",
+  "score": 68,
+  "files_read": [
+    "crates/bractea-tools/src/environment.rs",
+    "crates/bractea-tools/src/globmatch.rs",
+    "crates/bractea-tools/src/lib.rs",
+    "crates/bractea-tools/src/loadout.rs",
+    "crates/bractea-tools/src/paths.rs",
+    "crates/bractea-tools/src/session_recall.rs",
+    "crates/bractea-tools/src/tool_helpers.rs",
+    "crates/bractea-config/src/broker.rs",
+    "crates/bractea-config/src/lib.rs",
+    "crates/bractea-provider/src/anthropic.rs",
+    "crates/bractea-provider/src/openai.rs",
+    "crates/bractea-provider/src/client.rs",
+    "crates/bractea-provider/src/config.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-sandbox/src/bwrap.rs",
+    "crates/bractea-sandbox/src/lib.rs",
+    "crates/bractea-sandbox/src/proxy.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-kernel/src/agent_loop.rs",
+    "crates/bractea-sandbox/src/mitm.rs",
+    "crates/bractea-tools/src/glob.rs",
+    "crates/bractea-test-support/src/cassette.rs",
+    "crates/bractea-test-support/src/gate.rs",
+    "crates/bractea-sandbox/src/policy.rs",
+    "crates/bractea-tools/src/agent.rs",
+    "crates/bractea-kernel/src/tool.rs",
+    "crates/bractea-kernel/src/provider.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "error_consistency",
+      "identifier": "public_loadout_panic_vs_result_split",
+      "summary": "Public loadout constructors split unpredictably between panic and Result, and the documented never-panic path panics on its success case: loadout_with_concrete_env validates the MITM bundle then delegates deps unmodified into loadout_with_store_and_env, whose assert requires mitm_ca_bundle.is_none() \u2014 so a correctly carried bundle panics instead of returning the registry; catalog expects are documented invariants but this delegation breaks the stated typed-never-panic contract.",
+      "related_files": [
+        "crates/bractea-tools/src/loadout.rs"
+      ],
+      "evidence": "loadout.rs:264-272 doc 'typed, never a panic' + Result<ToolRegistry,String>; 274-285 checks carried bundle; 286 delegates deps unmodified to loadout_with_store_and_env; 186-189 assert!(deps.mitm_ca_bundle.is_none()) fires when bundle is Some and correctly carried; contrast loadout.rs:149 cwd fallback, 201/221/246/250 expects, 334 sub_registry Result.",
+      "suggestion": "Clear/replace mitm_ca_bundle before delegating (it is already verified) or split the inner constructor; make all public loadout constructors return one typed error and reserve panics for internal invariants only.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "spawn_io_errors_stringified_no_source",
+      "summary": "EnvironmentError::Spawn/Io carry only String, so spawn/current_exe/wait io::Error sources are flattened with format! and lost for programmatic handling/logging distinction, unlike Sandbox variant which preserves SandboxError via #[from].",
+      "related_files": [
+        "crates/bractea-kernel/src/environment.rs",
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": "kernel environment.rs:87-97 Spawn(String)/Io(String) vs Sandbox(#[from]); tools environment.rs:583 Spawn(format! current_exe), 861/1000 Spawn(format! \"{prog}: {e}\"), 902 Io(format! \"wait: {e}\") \u2014 each drops the io::Error source/kind.",
+      "suggestion": "Carry #[source] io::Error (plus prog/context fields) in Spawn/Io variants so callers can inspect ErrorKind/source chain; keep message formatting in Display.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "provider_pre_stream_errors_stringified",
+      "summary": "ProviderError::Transport/Payload are bare Strings; pre-stream reqwest and serialization errors are to_string()/format!-flattened, losing source/kind and forcing string matching downstream, while sibling crates (Broker, Cassette, Proxy, Mitm, Sandbox) preserve #[source].",
+      "related_files": [
+        "crates/bractea-kernel/src/provider.rs",
+        "crates/bractea-provider/src/client.rs"
+      ],
+      "evidence": "kernel provider.rs:81-87 Transport(String)/Payload(String); client.rs:196 Payload(format! serialization), 218/254 Transport(e.to_string()), 383/385 Transport/Payload(format! HTTP).",
+      "suggestion": "Add structured variants or #[source] fields (status, retry_after, source error) to ProviderError instead of embedding formatted text in String payloads.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "stream_failure_detail_not_propagated",
+      "summary": "Provider pump collapses all decoder-latched failures to generic 'provider stream reported failure / ended without completion' Failed events; the detailed latch reason (undecodable SSE, bad tool input, unknown block) is only in tracing logs and never reaches the consumer/LoopError.",
+      "related_files": [
+        "crates/bractea-provider/src/client.rs",
+        "crates/bractea-provider/src/anthropic.rs",
+        "crates/bractea-provider/src/openai.rs"
+      ],
+      "evidence": "anthropic.rs:341 and openai.rs:349 latch_failed(detail) log-only, set bool; client.rs:322-338 constructs generic error strings from is_failed/is_completed booleans and sends ProviderEvent::Failed{error} - detail not stored/propagated for either decoder.",
+      "suggestion": "Store the latch detail (and kind) on the decoder and surface it verbatim in the Failed event so loop/store errors preserve context without log scraping.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "tool_layer_string_error_flatness",
+      "summary": "Tool validation/coercion boundary uses Result<_,String> and ToolError::{Validation,Coercion}(String) throughout (parse_tool_args, validated_*, sub_registry builder); structured causes (serde/io/policy compile) are format!-flattened even though kernel/core crates use typed thiserror enums with sources.",
+      "related_files": [
+        "crates/bractea-tools/src/lib.rs",
+        "crates/bractea-tools/src/agent.rs",
+        "crates/bractea-kernel/src/tool.rs"
+      ],
+      "evidence": "lib.rs:104 parse_tool_args -> Result<T,String> format!; agent.rs:73 SubRegistryBuilder Result<_,String>, 197/207/218 Result<_,String>; kernel tool.rs:144-149 ToolError Validation(String)/Coercion(String) no #[source].",
+      "suggestion": "Introduce typed tool-arg/build errors with #[source] for serde/io causes, or at minimum keep ToolError carrying source; align loadout/agent builder signatures to that type instead of String.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "silent_cwd_fallback_inconsistent",
+      "summary": "Three sites silently substitute PathBuf::from(\".\") when current_dir() fails (bash default cwd, loadout_with_store, paths resolve anchoring) with no log/error; a deleted cwd then mis-anchors tools unpredictably instead of failing loudly like glob's missing-root error outcome.",
+      "related_files": [
+        "crates/bractea-tools/src/paths.rs",
+        "crates/bractea-tools/src/loadout.rs"
+      ],
+      "evidence": "paths.rs:59 unwrap_or_else(|_| PathBuf::from(\".\")); loadout.rs:149 same pattern (also surfaced for bash.rs:45 via search). Contrast glob.rs missing root returns error_outcome.",
+      "suggestion": "Propagate current_dir error as typed/tool error outcome (or log at warn with context) instead of silent '.' fallback; share one helper.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "glob_walk_error_detail_discarded",
+      "summary": "globmatch walk discards the underlying read_dir/entry/file_type io errors (Err(_) arms) and surfaces only 'unreadable' notes; the module header still claims 'skipped silently' while callers now emit notes \u2014 failure kind/cause is irrecoverable for the model/user.",
+      "related_files": [
+        "crates/bractea-tools/src/globmatch.rs",
+        "crates/bractea-tools/src/glob.rs"
+      ],
+      "evidence": "globmatch.rs:15 header 'Unreadable directories are skipped silently'; 196/204/215 Err(_) => skipped.push(...); skipped_notes formats only '[skipped: {kind} {}: unreadable]' with no error.",
+      "suggestion": "Record (path, io error kind/message) in skipped entries and include it in notes (capped), and fix header to match actual surfacing.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "environment_capture_read_errors_swallowed",
+      "summary": "LocalEnvironment stdout/stderr drain tasks break on Err(_) identically to EOF with no log/record; a pipe read failure mid-run is indistinguishable from clean EOF in ExitRecord (partial output silently truncated).",
+      "related_files": [
+        "crates/bractea-tools/src/environment.rs"
+      ],
+      "evidence": "environment.rs:729-736 drain(): Ok(0)|Err(_) => break, no tracing/record; run() snapshots buffers into ExitRecord with no read-error flag (900-950).",
+      "suggestion": "Log read errors and/or flag them on ExitRecord (e.g. capture_truncated/read_error field) so silent data loss is distinguishable from EOF.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "mitm_failure_after_200_silent_ok",
+      "summary": "MITM intercept(): after sending HTTP 200, a client write failure returns Ok(()) (success) and upstream failures after 200 are only warn-logged by proxy caller; inconsistent with pre-200 502+Err contract \u2014 callers cannot tell a dead tunnel from a clean one via return type.",
+      "related_files": [
+        "crates/bractea-sandbox/src/mitm.rs",
+        "crates/bractea-sandbox/src/proxy.rs"
+      ],
+      "evidence": "mitm.rs:564 if write_all(HTTP_200).is_err() { return Ok(()) }; proxy.rs serve_http_connect logs intercept Err at warn and returns; pre-200 upstream TLS failure correctly 502+Err.",
+      "suggestion": "Return Err (io) uniformly for write/intercept failures after 200 as well; keep 502-only-before-200 behavior explicit in the type/docs.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "proxy_target_error_collapses_resolver_cause",
+      "summary": "TargetError::Unresolvable collapses resolver Err (with host/error logged) and empty-result into a unit variant; web_fetch/egress callers receiving Result<_,String> or TargetError cannot distinguish NXDOMAIN vs empty vs timeout without log scraping, unlike ProxyError/MitmError typed sources.",
+      "related_files": [
+        "crates/bractea-sandbox/src/proxy.rs"
+      ],
+      "evidence": "proxy.rs TargetError enum (Denied/BlockedIp(Ip)/Unresolvable unit); authorize_target logs resolver error then returns Unresolvable for both Err and Ok(empty); callers map to 502/0x04 uniformly.",
+      "suggestion": "Carry resolver source/kind in Unresolvable (e.g. Unresolvable{host, source}) and propagate to web_fetch error outcomes.",
+      "confidence": "low"
+    }
+  ]
+}

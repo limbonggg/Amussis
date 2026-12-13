@@ -1,0 +1,78 @@
+{
+  "dimension": "ai_generated_debt",
+  "score": 78,
+  "files_read": [
+    "crates/bractea-client/src/model.rs",
+    "crates/bractea-kernel/src/environment.rs",
+    "crates/bractea-kernel/src/policy.rs",
+    "crates/bractea-kernel/src/store.rs",
+    "crates/bractea-mcp/src/lib.rs",
+    "crates/bractea-mcp/src/spawn.rs",
+    "crates/bractea-protocol/src/annotations.rs",
+    "crates/bractea-provider/src/lib.rs",
+    "crates/bractea-sandbox/src/bridge.rs",
+    "crates/bractea-sandbox/src/lib.rs",
+    "crates/bractea-sandbox/src/seccomp.rs"
+  ],
+  "findings": [
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "spawned_server_mirrors_child_handle_api",
+      "summary": "SpawnedServer re-implements ChildHandle's pipe/wait/stderr API as one-line pass-through forwards with duplicated doc comments",
+      "related_files": [
+        "crates/bractea-mcp/src/spawn.rs",
+        "crates/bractea-kernel/src/environment.rs"
+      ],
+      "evidence": "spawn.rs:431-433 take_pipes is `self.child.as_mut().and_then(ChildHandle::take_pipes)`; spawn.rs:449-451 has_pipes forwards via is_some_and(ChildHandle::has_pipes); spawn.rs:456-460 close_pipes if-let forwards; spawn.rs:467+ try_wait match-forwards; spawn.rs:476-480 stderr_tail map_or_else forwards to ChildHandle::stderr_tail. The same methods live on ChildHandle at environment.rs:237 (take_pipes), 253 (has_pipes), 259 (close_pipes), 270 (try_wait), 330 (stderr_tail) with near-identical doc wording, plus field getters server_name/plan/call_timeout/shutdown_grace/pid at spawn.rs:393-422. Any ChildHandle API change must be mirrored in a second surface.",
+      "suggestion": "Delete the forwarded SpawnedServer methods and expose the owned handle instead (e.g. `child()`/`child_mut()` accessors or an `into_parts()`), keeping only SpawnedServer-owned behavior (shutdown, take_transport, pgid snapshot) on the wrapper.",
+      "confidence": "high"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "proxy_bridge_pairing_prose_quadruplicated",
+      "summary": "The ProxyRouted proxy/bridge pairing and normalization invariant is restated at length in at least four places across four files instead of one canonical site",
+      "related_files": [
+        "crates/bractea-mcp/src/lib.rs",
+        "crates/bractea-mcp/src/spawn.rs",
+        "crates/bractea-sandbox/src/lib.rs",
+        "crates/bractea-sandbox/src/bridge.rs"
+      ],
+      "evidence": "mcp/lib.rs:78 proxy field and :90 bridge_unix_socket field carry multi-paragraph pairing/normalization docs (and :104 url repeats the inert-fields list); spawn.rs:214 'Mode/proxy pairing is enforced HERE, fail-closed' and spawn.rs:237 'P2-12 enforced egress: ProxyRouted arms BOTH fields together' restate the same invariant inside build_spawn_plan; sandbox/lib.rs:56 ProxyRouted variant doc plus sandbox/lib.rs:99 proxy and :107 bridge_unix_socket field docs restate it a third time; bridge.rs module doc restates the arming/relay contract again. Semantics changes (normalization, arming) must be edited in every copy or the copies drift.",
+      "suggestion": "Keep one canonical statement of the pairing invariant (on SandboxSpec or the pair-normalizing function in build_spawn_plan) and reduce the other sites to one-line docs linking to it.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "alias_accessor_wrappers_in_model",
+      "summary": "MeterLine::total_usage is a self-described alias for a pub field, and SessionView::is_ended is a two-hop trivial forwarder",
+      "related_files": [
+        "crates/bractea-client/src/model.rs"
+      ],
+      "evidence": "model.rs:105-110 doc reads 'Alias for [`Self::usage`]' and the body is `self.usage`, where usage is already a pub field on MeterLine. model.rs:250-252 SessionView::is_ended body forwards to self.status.is_ended(), which at model.rs:184-186 is itself just `matches!(self, Self::Ended(_))` — two trivial wrapper hops for one pattern match.",
+      "suggestion": "Delete MeterLine::total_usage and have callers read the pub `usage` field; drop SessionView::is_ended (or Status::is_ended) so only one trivial ended-check remains.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "one_line_forwarder_with_full_docstring",
+      "summary": "build_spawn_plan_for_env is a one-line delegation carrying a full docstring with an Errors section",
+      "related_files": [
+        "crates/bractea-mcp/src/spawn.rs"
+      ],
+      "evidence": "spawn.rs:293-305: a five-line doc comment including '# Errors / Same as build_spawn_plan' sits above a body that is exactly `build_spawn_plan(config, broker, &env.cwd())`. The only added logic is extracting env.cwd(); the Errors section adds no information beyond the callee's docs.",
+      "suggestion": "Inline the env.cwd() extraction at the spawn_stdio call site and delete build_spawn_plan_for_env, or keep the function without the restated Errors section.",
+      "confidence": "medium"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "compose_bridge_double_gate_check",
+      "summary": "compose_bridge checks bridge arming twice: socket extraction, then bridge_should_wrap re-checks the same is_some plus mode",
+      "related_files": [
+        "crates/bractea-sandbox/src/bridge.rs"
+      ],
+      "evidence": "bridge.rs:113-115 compose_bridge first does `let socket = spec.bridge_unix_socket.as_ref()?;` then `if !bridge_should_wrap(spec) { return None; }`, and bridge_should_wrap (bridge.rs:100-102) itself checks `spec.mode == ProxyRouted && spec.bridge_unix_socket.is_some()` — the is_some half is tested twice and the mode half only after the socket work.",
+      "suggestion": "Gate once: `if !bridge_should_wrap(spec) { return None; }` first, then obtain the socket with expect/as_ref as a now-proven invariant.",
+      "confidence": "low"
+    }
+  ]
+}

@@ -112,8 +112,18 @@ def test_collect_file_churn_respects_since_window(tmp_path):
     assert collect_file_churn(repo, since_days=365) == {"src/old.py": 1}
 
 
-def test_collect_file_churn_times_out_to_empty(tmp_path):
+def test_collect_file_churn_times_out_to_empty(tmp_path, monkeypatch):
+    """A subprocess timeout degrades churn to empty, deterministically.
+
+    Never time-dependent: real 1ms budgets finish or don't depending on
+    host load, so the TimeoutExpired raise is simulated at the spawn.
+    """
     repo = _make_churn_repo(tmp_path)
+
+    def _boom(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=["git"], timeout=0.001)
+
+    monkeypatch.setattr("amussis.base.git_churn.subprocess.run", _boom)
 
     assert collect_file_churn(repo, timeout_s=0.001) == {}
 

@@ -13,13 +13,14 @@ def text_height(font) -> int:
     return ascent + descent
 
 
-def line_step(font) -> int:
+def line_step(font, pad: int | None = None) -> int:
     """Multi-line advance for ``font``: its height plus a small leading pad.
 
-    Every wrapped block must advance by this, never by a fixed scale()
-    constant — fixed constants overlap lines when the type scale grows.
+    Every wrapped block must advance by font-derived leading, never by a
+    fixed scale() constant — fixed constants overlap lines when the type
+    scale grows. ``pad`` defaults to the standard leading.
     """
-    return text_height(font) + scale(2)
+    return text_height(font) + (scale(2) if pad is None else pad)
 
 
 def _width(draw, text: str, font) -> float:
