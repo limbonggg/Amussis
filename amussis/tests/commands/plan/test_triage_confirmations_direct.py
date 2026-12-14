@@ -29,7 +29,8 @@ def test_validate_attestation_reflect_accepts_dimension_or_cluster_reference() -
     assert error is None
 
 
-def test_validate_attestation_enrich_accepts_executor_ready_work_product() -> None:
+def test_validate_attestation_enrich_rejects_keywords_without_cluster_name() -> None:
+    """Executor-ready keywords no longer substitute for naming a cluster."""
     error = confirmations_mod.validate_attestation(
         (
             "The planned steps are executor-ready with concrete file paths, "
@@ -39,4 +40,5 @@ def test_validate_attestation_enrich_accepts_executor_ready_work_product() -> No
         "enrich",
         cluster_names=["cluster-core"],
     )
-    assert error is None
+    assert error is not None
+    assert "cluster-core" in error

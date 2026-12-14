@@ -126,13 +126,11 @@ def strategy_valid_or_error(
     include_guidance: bool,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    if strategy.strip().lower() == "same":
-        return True
-    if len(strategy.strip()) >= 200:
+    if strategy.strip():
         return True
     emit(
         DecisionMessage(
-            text=f"  Strategy too short: {len(strategy.strip())} chars (minimum 200).",
+            text="  --strategy is required.",
             color="red",
         )
     )
@@ -159,11 +157,17 @@ def completion_clusters_valid(
 
 
 def required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
-    """Validate that the triage completion stages are present and confirmed."""
+    """Validate that the triage completion stages are present and confirmed.
+
+    Strategize is the exception: recorded suffices, mirroring its
+    ``StagePrerequisite`` (no ``require_confirmation``). Its confirmation
+    is an optional explicit attestation via ``--confirm strategize``;
+    recording the stage must not fabricate one.
+    """
     for required in TRIAGE_PRE_COMMIT_STAGE_NAMES:
         if required not in stages:
             return False, f"Stage {required} not recorded."
-        if not coerce_mapping(stages[required]).get("confirmed_at"):
+        if required != "strategize" and not coerce_mapping(stages[required]).get("confirmed_at"):
             return False, f"Stage {required} not confirmed."
     return True, ""
 
@@ -410,17 +414,9 @@ def confirm_note_valid(
     *,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    if not note:
+    if not note or not note.strip():
         emit(DecisionMessage(text="  --note is required for confirm-existing.", color="red"))
-        emit(DecisionMessage(text="  Explain why the existing plan is still valid (min 100 chars).", color="dim"))
-        return False
-    if len(note) < 100:
-        emit(
-            DecisionMessage(
-                text=f"  Note too short: {len(note)} chars (minimum 100).",
-                color="red",
-            )
-        )
+        emit(DecisionMessage(text="  Explain why the existing plan is still valid.", color="dim"))
         return False
     return True
 
@@ -455,19 +451,11 @@ def confirmed_text_or_error(
     confirmed: str | None,
     emit: Callable[[DecisionMessage], None],
     show_plan_summary_fn: Callable[[PlanModel, dict], None],
-    min_attestation_len: int,
 ) -> str | None:
-    if confirmed and len(confirmed.strip()) >= min_attestation_len:
+    if confirmed and confirmed.strip():
         return confirmed.strip()
     emit(DecisionMessage(text="  Current plan:", color="bold"))
     show_plan_summary_fn(plan, state)
-    if confirmed:
-        emit(
-            DecisionMessage(
-                text=f"\n  --confirmed text too short ({len(confirmed.strip())} chars, min {min_attestation_len}).",
-                color="red",
-            )
-        )
     emit(DecisionMessage(text='\n  Add --confirmed "I validate this plan..." to proceed.', color="dim"))
     return None
 

@@ -7,10 +7,7 @@ import argparse
 import pytest
 
 import amussis.app.commands.plan.triage.cmd as triage_mod
-from amussis.app.commands.plan.triage.confirmations.basic import (
-    MIN_ATTESTATION_LEN,
-    validate_attestation,
-)
+from amussis.app.commands.plan.triage.confirmations.basic import validate_attestation
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError
 from amussis.engine._plan.schema import empty_plan
@@ -186,32 +183,33 @@ class TestValidateAttestation:
         )
         assert err is None
 
-    def test_validate_organize_accepts_substantive_work_product_without_cluster_name(self):
-        """Organize can pass without an exact cluster name when the attestation describes the organized work."""
+    def test_validate_organize_rejects_keyword_salad_without_cluster_name(self):
+        """Describing the work in generic keywords no longer substitutes for naming a cluster."""
         err = validate_attestation(
             "I organized all review issues into clusters with clear priority ordering, action steps, and dependency decisions grounded in the code.",
             "organize",
             cluster_names=["fix-naming", "reduce-coupling"],
         )
-        assert err is None
+        assert err is not None
+        assert "cluster" in err.lower()
 
-    def test_validate_enrich_accepts_substantive_work_product_without_cluster_name(self):
-        """Enrich can pass without an exact cluster name when executor-ready details are described."""
+    def test_validate_enrich_rejects_keyword_salad_without_cluster_name(self):
+        """Executor-ready keywords no longer substitute for naming a cluster."""
         err = validate_attestation(
             "The planned steps are executor-ready with concrete file paths, issue refs, detailed instructions, and effort tags verified against the codebase.",
             "enrich",
             cluster_names=["fix-naming", "reduce-coupling"],
         )
-        assert err is None
+        assert err is not None
 
-    def test_validate_sense_check_accepts_substantive_work_product_without_cluster_name(self):
-        """Sense-check can pass without an exact cluster name when the verification work is explicit."""
+    def test_validate_sense_check_rejects_keyword_salad_without_cluster_name(self):
+        """Verification keywords no longer substitute for naming a cluster."""
         err = validate_attestation(
             "I verified content and structure, checked cross-cluster dependencies, and confirmed value decisions are safe and accurately recorded.",
             "sense-check",
             cluster_names=["fix-naming", "reduce-coupling"],
         )
-        assert err is None
+        assert err is not None
 
     def test_validate_no_data_passes(self):
         """When no dimensions/clusters provided, validation passes (nothing to check)."""
@@ -221,10 +219,6 @@ class TestValidateAttestation:
             dimensions=[],
         )
         assert err is None
-
-    def test_attestation_min_length_80(self):
-        """Verify MIN_ATTESTATION_LEN is 80."""
-        assert MIN_ATTESTATION_LEN == 80
 
     def test_validate_reflect_accepts_observe_dimension(self):
         """Observe-stage dimension (not recurring) passes for reflect attestation."""
@@ -253,7 +247,7 @@ class TestValidateAttestation:
 
 class TestConfirmObserveValidation:
     def test_confirm_observe_rejects_generic_attestation(self, monkeypatch, capsys):
-        """Attestation of 80+ chars that doesn't mention any dimension is rejected.
+        """Attestation that doesn't mention any dimension is rejected.
 
         The attestation is the argument being judged, so the diagnostic is a
         usage refusal (exit 2): it names the missing dimension on the
@@ -269,7 +263,6 @@ class TestConfirmObserveValidation:
         )
 
         attestation = "I have thoroughly reviewed all the issues in this codebase and considered every aspect of the analysis carefully"
-        assert len(attestation) >= 80
         args = _fake_args(confirm="observe", attestation=attestation)
         with pytest.raises(TriageValidationError) as excinfo:
             triage_mod.cmd_plan_triage(args)
@@ -286,15 +279,14 @@ class TestConfirmObserveValidation:
         assert saved == []
 
     def test_confirm_observe_accepts_specific_attestation(self, monkeypatch, capsys):
-        """Attestation of 80+ chars that mentions a dimension name is accepted."""
+        """Attestation that mentions a dimension name is accepted, however short."""
         plan = _plan_with_stages("observe")
         state = _state_with_issues("r1", "r2", "r3", dimension="naming")
         saved = []
 
         _patch_triage(monkeypatch, plan, state, save_plan_fn=lambda p, *a, **kw: saved.append(True))
 
-        attestation = "I reviewed the naming dimension issues and identified 3 root causes across the codebase test modules thoroughly"
-        assert len(attestation) >= 80
+        attestation = "reviewed naming"
         args = _fake_args(confirm="observe", attestation=attestation)
         triage_mod.cmd_plan_triage(args)
         out = capsys.readouterr().out

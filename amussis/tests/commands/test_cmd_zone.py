@@ -385,12 +385,12 @@ class TestZoneSetAttestationGate:
         assert fake_config["zone_overrides"] == {}
         assert "needs_rescan" not in fake_config
         assert not _operator_path(tmp_path).exists(), "a refusal must write nothing"
-        assert "requires --attest" in captured.err
-        assert "not gaming" in captured.err
+        assert "requires a non-empty --attest" in captured.err
 
-    def test_excluded_zone_with_a_vague_attestation_is_refused(
+    def test_excluded_zone_with_a_blank_attestation_is_refused(
         self, tmp_path, monkeypatch, capsys
     ):
+        """Presence-only gate: a blank --attest refuses; any real statement passes."""
         _project(tmp_path, monkeypatch)
         saved = []
         fake_config = {"zone_overrides": {}}
@@ -398,15 +398,14 @@ class TestZoneSetAttestationGate:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        args = _set_args(tmp_path, fake_config, attest="looks fine to me")
+        args = _set_args(tmp_path, fake_config, attest="   ")
         with pytest.raises(UsageError):
             zone_set(args)
 
         assert saved == []
         assert not _operator_path(tmp_path).exists(), "a refusal must write nothing"
         captured = capsys.readouterr()
-        assert "missing required keyword" in captured.err
-        assert "not gaming" in captured.err
+        assert "requires a non-empty --attest" in captured.err
 
     def test_excluded_zone_with_attestation_is_accepted(
         self, tmp_path, monkeypatch, capsys
@@ -472,8 +471,7 @@ class TestZoneSetAttestationGate:
         assert "needs_rescan" not in fake_config
         assert not _operator_path(tmp_path).exists(), "a refusal must write nothing"
         captured = capsys.readouterr()
-        assert "requires --attest" in captured.err
-        assert "not gaming" in captured.err
+        assert "requires a non-empty --attest" in captured.err
 
     def test_script_refusal_states_the_effect_it_buys(self, tmp_path, monkeypatch):
         """The message names the policy, not the old "excludes from scoring".
@@ -1180,7 +1178,7 @@ class TestZoneAdopt:
             zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}, attest=None))
 
         assert exc.value.exit_code == EXIT_USAGE
-        assert "requires --attest" in capsys.readouterr().err
+        assert "requires a non-empty --attest" in capsys.readouterr().err
         assert saved == []
         assert _operator_json(tmp_path)["zone_overrides"] == {"src/foo.ts": "test"}
         assert read_zone_overrides(

@@ -105,15 +105,13 @@ def _refuse_sense_check_problems(problems: list[str]) -> None:
     )
 
 
-def _require_report_length(report: str | None) -> bool:
-    """Require a substantive sense-check report, refusing on a thin one."""
-    if not report:
+def _require_report(report: str | None) -> bool:
+    """Require a sense-check report to be present."""
+    if not report or not report.strip():
         raise refuse_usage(
             "--report is required for --stage sense-check.\n"
             "  Describe what the content and structure subagents found and fixed."
         )
-    if len(report) < 100:
-        raise refuse_usage(f"Report too short: {len(report)} chars (minimum 100).")
     return True
 
 
@@ -196,7 +194,7 @@ def run_stage_sense_check(
 
     print(resolved_deps.colorize("  All enrich-level checks pass after sense-check.", "green"))
 
-    _require_report_length(report)
+    _require_report(report)
     assert report is not None
 
     blocking_ev, advisory_ev = _sense_check_evidence_failures(report, plan=plan, state=state)

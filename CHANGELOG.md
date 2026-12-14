@@ -294,6 +294,20 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **Attestation is an operator audit note, not a magic phrase.** `plan
+  resolve` / `plan skip` / triage confirmations no longer require the "I have
+  actually … not gaming" wording or minimum character counts. A non-empty
+  note describing the action is recorded verbatim; no command writes its own
+  attestation, including the previously self-fabricated strategize
+  confirmation. Meaningful structural validation is unchanged: required
+  fields stay non-empty, cluster/dimension references must exist, enrich
+  details must name a real path, and completion stays an explicit operator
+  action. Attestation text is an audit record, not machine-verified truth.
+- **Review imports no longer coerce fabricated findings.** Minimum issue
+  counts and same-dimension issue requirements tied to a score are removed,
+  so an honestly good repository can be reported without inventing defects.
+  Subjective judgment presence, provenance/HMAC, drift and contamination
+  checks, and payload well-formedness still apply.
 - **The strict-score target is operator-scoped.** The effective target no
   longer falls back to the `target_score` persisted in repo-writable
   `state.json` — a scanned repo could lower its own completion gate. It

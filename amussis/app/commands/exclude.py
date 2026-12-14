@@ -12,8 +12,6 @@ import argparse
 
 from amussis import state as state_mod  # noqa: F401
 from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
     record_attested_lever,
     show_attestation_requirement,
     validate_attestation,
@@ -37,7 +35,6 @@ from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.state_io import work_items_of
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 
 
 def _matching_open_issue_count(state, pattern: str) -> int:
@@ -61,18 +58,8 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     therefore takes the same anti-gaming attestation ``suppress`` does.
     """
     attestation: str = getattr(args, "attest", None) or ""
-    if not validate_attestation(
-        attestation,
-        required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-        any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-    ):
-        show_attestation_requirement(
-            "Exclude",
-            attestation,
-            ATTEST_EXAMPLE,
-            required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-            any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-        )
+    if not validate_attestation(attestation):
+        show_attestation_requirement("Exclude")
         raise UsageError("Exclude requires a valid attestation.")
 
     runtime = command_runtime(args)

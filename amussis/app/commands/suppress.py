@@ -9,8 +9,6 @@ from pathlib import Path
 
 from amussis import state as state_mod
 from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
     record_attested_lever,
     show_attestation_requirement,
     validate_attestation,
@@ -31,7 +29,6 @@ from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageErr
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.contracts.state_reads import last_scan_for_lang
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.state_ops import (
     issue_suppression_fingerprint,
     matched_ignore_pattern,
@@ -44,18 +41,8 @@ from amussis.state_io import get_state_file
 def cmd_suppress(args: argparse.Namespace) -> None:
     """Suppress issues matching a pattern."""
     attestation = getattr(args, "attest", None)
-    if not validate_attestation(
-        attestation,
-        required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-        any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-    ):
-        show_attestation_requirement(
-            "Suppress",
-            attestation,
-            ATTEST_EXAMPLE,
-            required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-            any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-        )
+    if not validate_attestation(attestation):
+        show_attestation_requirement("Suppress")
         raise UsageError("Suppress requires a valid attestation.")
 
     runtime = command_runtime(args)

@@ -293,7 +293,7 @@ def _resolve_confirm_existing_inputs(
     _run_refusing_gate(
         lambda: _confirm_strategy_valid(str(resolved_strategy)),
         refuse_usage,
-        "Cannot confirm existing: the strategy is too short.",
+        "Cannot confirm existing: --strategy is required.",
     )
     confirmed_text = _run_refusing_lookup(
         _confirmed_text_or_error,
@@ -432,7 +432,7 @@ def _cmd_triage_complete(
     _run_refusing_gate(
         lambda: _completion_strategy_valid(strategy),
         refuse_usage,
-        "Cannot complete: the strategy is too short.",
+        "Cannot complete: --strategy is required.",
     )
 
     _print_complete_summary(plan, stages)

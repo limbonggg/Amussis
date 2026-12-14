@@ -10,19 +10,11 @@ from typing import Any, TypedDict, cast
 
 from amussis.base.coercions import coerce_optional_str
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.output.terminal import format_name_list, safe_display
+from amussis.base.output.terminal import format_name_list
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import (
     load_dimensions_for_lang,
     scored_dimensions_for_lang,
-)
-from amussis.intelligence.review.feedback_contract import (
-    ASSESSMENT_FEEDBACK_THRESHOLD,
-    DIMENSION_NOTE_ISSUES_KEY,
-    LOW_SCORE_ISSUE_THRESHOLD,
-    score_requires_dimension_issue,
-    score_requires_explicit_feedback,
-    score_requires_higher_score_note,
 )
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
@@ -406,13 +398,6 @@ def resolve_override_context(
     return override, attest
 
 
-def _has_non_empty_strings(items: object) -> bool:
-    """Return True when ``items`` is a list with at least one non-empty string."""
-    return isinstance(items, list) and any(
-        isinstance(item, str) and item.strip() for item in items
-    )
-
-
 def _validate_holistic_issues_schema(
     issues_data: NormalizedReviewImportPayload,
     *,
@@ -453,50 +438,6 @@ def _validate_holistic_issues_schema(
                 )
             errors.append(message)
     return errors
-
-
-def _feedback_dimensions_from_issues(issues: object) -> set[str]:
-    """Return dimensions with explicit improvement guidance in issues payload.
-
-    Names are canonicalised exactly as ``store_assessments`` will canonicalise
-    the assessment keys, so ``naming-quality`` on an issue satisfies
-    ``naming_quality`` in ``assessments`` instead of being reported missing.
-    """
-    if not isinstance(issues, list):
-        return set()
-    dims: set[str] = set()
-    for entry in issues:
-        if not isinstance(entry, dict):
-            continue
-        dim = entry.get("dimension")
-        if not isinstance(dim, str) or not dim.strip():
-            continue
-        suggestion = entry.get("suggestion")
-        if isinstance(suggestion, str) and suggestion.strip():
-            dims.add(normalize_dimension_name(dim))
-    dims.discard("")
-    return dims
-
-
-def _feedback_dimensions_from_dimension_notes(dimension_notes: object) -> set[str]:
-    """Return dimensions with concrete review evidence in dimension_notes payload.
-
-    Keys are canonicalised for the same reason as
-    :func:`_feedback_dimensions_from_issues`.
-    """
-    if not isinstance(dimension_notes, dict):
-        return set()
-    dims: set[str] = set()
-    for dim, note in dimension_notes.items():
-        if not isinstance(dim, str) or not dim.strip():
-            continue
-        if not isinstance(note, dict):
-            continue
-        if not _has_non_empty_strings(note.get("evidence")):
-            continue
-        dims.add(normalize_dimension_name(dim))
-    dims.discard("")
-    return dims
 
 
 def _validate_assessment_scores(
@@ -586,43 +527,6 @@ def _validate_assessment_dimension_keys(
             "the key or use one of the listed dimensions."
         )
     return errors
-
-def _validate_assessment_feedback(
-    issues_data: NormalizedReviewImportPayload,
-) -> tuple[list[str], list[str]]:
-    """Return dimensions missing required feedback and required low-score issues.
-
-    Both sides of the comparison are canonicalised: the assessment key through
-    ``normalize_dimension_name`` and the feedback sources in their helpers. The
-    store writes normalised keys, so comparing raw spellings here would refuse
-    a payload the store would have accepted.
-    """
-    assessments = issues_data["assessments"]
-    if not assessments:
-        return [], []
-
-    issue_dims = _feedback_dimensions_from_issues(issues_data["issues"])
-    feedback_dims = set(issue_dims)
-    feedback_dims.update(
-        _feedback_dimensions_from_dimension_notes(issues_data["dimension_notes"])
-    )
-    missing_feedback: list[str] = []
-    missing_low_score_issues: list[str] = []
-    for dim_name, payload in assessments.items():
-        if not isinstance(dim_name, str) or not dim_name.strip():
-            continue
-        score = coerce_assessment_score(payload)
-        if score is None:
-            continue
-        canonical = normalize_dimension_name(dim_name)
-        if score_requires_dimension_issue(score) and canonical not in issue_dims:
-            missing_low_score_issues.append(
-                f"{safe_display(canonical)} ({score:.1f})"
-            )
-        if score_requires_explicit_feedback(score) and canonical not in feedback_dims:
-            missing_feedback.append(f"{safe_display(canonical)} ({score:.1f})")
-    return sorted(missing_feedback), sorted(missing_low_score_issues)
-
 
 def _load_import_json(import_file: str) -> tuple[object | None, list[str]]:
     """Read import file and parse JSON payload."""
@@ -760,110 +664,48 @@ def _judgment_dimensions_present(
     return present
 
 
-def _missing_higher_score_notes(
-    issues_data: NormalizedReviewImportPayload,
-) -> list[str]:
-    """Assessed dimensions above 85 lacking the preventing-higher note."""
-    notes = issues_data.get("dimension_notes")
-    noted: set[str] = set()
-    if isinstance(notes, dict):
-        for dim_name, entry in notes.items():
-            if not isinstance(dim_name, str) or not isinstance(entry, dict):
-                continue
-            note_text = entry.get(DIMENSION_NOTE_ISSUES_KEY)
-            validation = entry.get("validation")
-            if (
-                isinstance(note_text, str)
-                and note_text.strip()
-                or isinstance(validation, str)
-                and validation.strip()
-            ):
-                noted.add(normalize_dimension_name(dim_name))
-    noted.discard("")
-    missing: list[str] = []
-    for dim_name, payload in issues_data.get("assessments", {}).items():
-        if not isinstance(dim_name, str) or not dim_name.strip():
-            continue
-        score = coerce_assessment_score(payload)
-        if score is None:
-            continue
-        canonical = normalize_dimension_name(dim_name)
-        if score_requires_higher_score_note(score) and canonical not in noted:
-            missing.append(f"{safe_display(canonical)} ({score:.1f})")
-    return sorted(missing)
-
-
-def _validate_feedback_requirements(
+def _validate_trusted_judgment_presence(
     issues_data: NormalizedReviewImportPayload,
     *,
-    override_enabled: bool,
-    override_attest: str | None,
     trusted_mode: bool = False,
 ) -> list[str]:
-    """Validate feedback and low-score issue requirements.
+    """Require a judgment per assessed dimension in trusted modes.
 
-    In trusted/attested modes (durable scores), every assessed
-    dimension must carry a judgment and every score above 85 must carry
-    the ``issues_preventing_higher_score`` note — the system prompt
-    requires both, and a bare ``{dim: 100}`` payload previously sailed
-    through. Manual override keeps its attest-waiver (provisional
-    scores, operator vouching by hand).
+    This is the one verdict-presence check that survives: durable-score
+    modes need a ``dimension_judgment`` (strengths, dimension_character,
+    or score_rationale) for every assessed dimension, so a bare
+    ``{dim: 100}`` payload cannot sail through.
+
+    Score-contingent forced findings are deliberately absent. No score
+    band requires a same-dimension issue (previously <85), feedback
+    evidence (previously <100), or a preventing-higher-score note
+    (previously >85): those minimums pressured reviewers to invent
+    defects in a genuinely good dimension, and the manufactured findings
+    became queue work. Issues actually present are still
+    schema-validated by ``_validate_schema_requirements``.
     """
-    missing_feedback, missing_low_score_issues = _validate_assessment_feedback(issues_data)
-    # Errors accumulate: judgment, low-score, feedback and high-score-note
-    # failures are all reported together instead of the first one masking
-    # the specific pre-existing messages callers/tests pin.
-    errors: list[str] = []
-    if trusted_mode and issues_data.get("assessments"):
-        judged = _judgment_dimensions_present(issues_data)
-        missing_judgment = sorted(
-            {
-                normalize_dimension_name(str(dim))
-                for dim in issues_data["assessments"]
-                if isinstance(dim, str)
-                and dim.strip()
-                and coerce_assessment_score(issues_data["assessments"][dim]) is not None
-                and normalize_dimension_name(dim) not in judged
-            }
-            - {""}
-        )
-        if missing_judgment:
-            errors.append(
-                "trusted/attested assessments require a dimension_judgment "
-                "with non-empty strengths, dimension_character, or "
-                "score_rationale for every assessed dimension. "
-                f"Missing judgment: {format_name_list(missing_judgment, item_limit=0)}"
-            )
-    if missing_low_score_issues:
-        if override_enabled:
-            if not isinstance(override_attest, str) or not override_attest.strip():
-                return ["--manual-override requires --attest"]
-            return errors
-        errors.append(
-            f"assessments below {LOW_SCORE_ISSUE_THRESHOLD:.1f} must include at "
-            "least one issue for that same dimension with a concrete suggestion. "
-            f"Missing: {format_name_list(missing_low_score_issues, item_limit=0)}"
-        )
-    if missing_feedback:
-        if override_enabled:
-            if not isinstance(override_attest, str) or not override_attest.strip():
-                return ["--manual-override requires --attest"]
-            return errors
-        errors.append(
-            f"assessments below {ASSESSMENT_FEEDBACK_THRESHOLD:.1f} must include explicit feedback "
-            "(issue with same dimension and non-empty suggestion, or "
-            "dimension_notes evidence for that dimension). "
-            f"Missing: {format_name_list(missing_feedback, item_limit=0)}"
-        )
-    if trusted_mode and issues_data.get("assessments"):
-        missing_notes = _missing_higher_score_notes(issues_data)
-        if missing_notes:
-            errors.append(
-                "assessments above 85.0 must include a non-empty "
-                f"{DIMENSION_NOTE_ISSUES_KEY} note in dimension_notes for that "
-                f"dimension. Missing: {format_name_list(missing_notes, item_limit=0)}"
-            )
-    return errors
+    if not trusted_mode or not issues_data.get("assessments"):
+        return []
+    judged = _judgment_dimensions_present(issues_data)
+    missing_judgment = sorted(
+        {
+            normalize_dimension_name(str(dim))
+            for dim in issues_data["assessments"]
+            if isinstance(dim, str)
+            and dim.strip()
+            and coerce_assessment_score(issues_data["assessments"][dim]) is not None
+            and normalize_dimension_name(dim) not in judged
+        }
+        - {""}
+    )
+    if not missing_judgment:
+        return []
+    return [
+        "trusted/attested assessments require a dimension_judgment "
+        "with non-empty strengths, dimension_character, or "
+        "score_rationale for every assessed dimension. "
+        f"Missing judgment: {format_name_list(missing_judgment, item_limit=0)}"
+    ]
 
 
 def _validate_schema_requirements(
@@ -1084,27 +926,26 @@ def _parse_and_validate_import(
     if assessment_key_errors:
         return None, assessment_key_errors
 
-    # Judgment/high-score-note enforcement binds durable-score
-    # modes only (trusted_internal / attested_external /
-    # operator_attested). Manual override is provisional and keeps its
-    # attest waiver; issues-only imports carry no assessments to judge.
-    # Trusted derivation comes from the operator's resolved flags only —
-    # never from payload-carried ``_assessment_policy.mode``, which a
-    # payload can declare verbatim to spoof its way past enforcement.
+    # Judgment-presence enforcement binds durable-score modes only
+    # (trusted_internal / attested_external / operator_attested).
+    # Manual override is provisional (its non-empty --attest is enforced
+    # by the policy layer); issues-only imports carry no assessments to
+    # judge. Trusted derivation comes from the operator's resolved flags
+    # only -- never from payload-carried ``_assessment_policy.mode``,
+    # which a payload can declare verbatim to spoof its way past
+    # enforcement.
     _trusted_mode = bool(
         resolved_options.trusted_assessment_source
         or resolved_options.attested_external
         or resolved_options.operator_attested
     )
 
-    feedback_errors = _validate_feedback_requirements(
+    judgment_errors = _validate_trusted_judgment_presence(
         issues_data,
-        override_enabled=override_enabled,
-        override_attest=override_attest,
         trusted_mode=_trusted_mode,
     )
-    if feedback_errors:
-        return None, feedback_errors
+    if judgment_errors:
+        return None, judgment_errors
 
     schema_errors = _validate_schema_requirements(
         issues_data,

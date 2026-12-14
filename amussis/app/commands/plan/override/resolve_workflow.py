@@ -92,7 +92,7 @@ _STAGE_COACHING_VALUES: tuple[StageCoaching, ...] = (
     StageCoaching(
         headline="  You must analyze the findings before resolving this.",
         details=("  Start by examining themes, root causes, and contradictions:",),
-        footer=("  The report must be 100+ chars describing what you found.",),
+        footer=("  The report must describe what you found.",),
     ),
     StageCoaching(
         headline="  Observe is done. Now compare against previously completed work:",
@@ -209,10 +209,10 @@ def _handle_missing_triage_stages(
     if not missing:
         return None
     if force:
-        if not note or len(note.strip()) < 50:
+        if not note or not note.strip():
             print(
                 colorize(
-                    "  --force-resolve still requires --note (min 50 chars) explaining "
+                    "  --force-resolve still requires a non-empty --note explaining "
                     "why you're skipping triage.",
                     "red",
                 )

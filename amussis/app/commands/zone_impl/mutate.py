@@ -6,8 +6,6 @@ import argparse
 from typing import Any
 
 from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
     record_attested_lever,
     show_attestation_requirement,
 )
@@ -27,7 +25,6 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, EXIT_USAGE, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.zones import FINDING_REMOVING_ZONE_VALUES
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 
 from .common import (
     _VALID_ZONE_VALUES,
@@ -338,13 +335,7 @@ def zone_adopt(args: argparse.Namespace):
             )
         actual_gated = actual is not None and actual in FINDING_REMOVING_ZONE_VALUES
         if actual_gated and attestation is None:
-            show_attestation_requirement(
-                "Zone",
-                None,
-                ATTEST_EXAMPLE,
-                required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-                any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-            )
+            show_attestation_requirement("Zone")
             raise UsageError(
                 f"Could not adopt {key}: the global override changed to "
                 f"'{actual}' while this command was running, and adopting it "

@@ -208,7 +208,7 @@ def _require_cluster_update_activity(
     update_ops = deps.count_mutating_cluster_updates_since(plan, organize_ts)
     if update_ops != 0 or not triage_open_review_ids_from_state(plan, state):
         return True
-    if attestation and len(attestation.strip()) >= 40:
+    if attestation and attestation.strip():
         print(
             deps.colorize(
                 "  Note: 0 mutating cluster_update ops logged since organize. "
@@ -221,7 +221,7 @@ def _require_cluster_update_activity(
         "Cannot enrich: no mutating cluster_update operations logged since organize.\n"
         "  Enriching steps requires cluster updates that change step content.\n"
         '  e.g. amussis plan cluster update <name> --update-step N --detail "..."\n'
-        '  Override: pass --attestation "reason why no update ops" (40+ chars).'
+        '  Override: pass --attestation "reason why no update ops".'
     )
 
 

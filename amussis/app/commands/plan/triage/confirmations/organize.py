@@ -20,7 +20,7 @@ from amussis.engine.plan_triage import (
     clusters_with_directory_scatter,
     clusters_with_high_step_ratio,
 )
-from .basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic
+from .basic import validate_attestation_diagnostic
 from .shared import (
     StageConfirmationRequest,
     ensure_stage_is_confirmable,
@@ -190,8 +190,7 @@ def confirm_organize(
         request=StageConfirmationRequest(
             stage="organize",
             attestation=attestation,
-            min_attestation_len=MIN_ATTESTATION_LEN,
-            command_hint='amussis plan triage --confirm organize --attestation "This plan is correct..."',
+            command_hint='amussis plan triage --confirm organize --attestation "This plan correctly organizes <cluster>..."',
             validation_stage="organize",
             validate_attestation_fn=validate_attestation_diagnostic,
             validation_kwargs={"cluster_names": organize_clusters},

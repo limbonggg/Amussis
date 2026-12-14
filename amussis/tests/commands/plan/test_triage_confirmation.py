@@ -143,9 +143,16 @@ class TestConfirmObserve:
         assert "confirmed_at" not in plan["epic_triage_meta"]["triage_stages"]["observe"]
         assert saved == []
 
-    def test_confirm_observe_attestation_too_short(self, monkeypatch, capsys):
-        """Attestation shorter than MIN_ATTESTATION_LEN (80) is a usage refusal."""
+    def test_confirm_observe_attestation_without_dimension_reference(self, monkeypatch, capsys):
+        """Short attestation is still refused when it names no dimension.
+
+        Length is no longer gated; the dimension reference is. The refusal
+        is a usage error naming the missing reference, not a char count.
+        """
         plan = _plan_with_stages("observe")
+        plan["epic_triage_meta"]["triage_stages"]["observe"]["dimension_names"] = [
+            "abstraction_fitness"
+        ]
         state = _state_with_review_issues("r1", "r2")
         saved: list[bool] = []
 
@@ -159,9 +166,8 @@ class TestConfirmObserve:
             triage_mod.cmd_plan_triage(args)
         assert excinfo.value.exit_code == 2
         message = str(excinfo.value)
-        assert "Attestation too short (9 chars, min 80)." in message
-        assert "If satisfied, confirm:" in message
-        assert "If not, continue reviewing issues before reflecting." in message
+        assert "Attestation must reference at least one dimension" in message
+        assert "too short" not in message.lower()
 
         out = capsys.readouterr().out
         assert "OBSERVE" in out
@@ -361,7 +367,7 @@ class TestConfirmOrganize:
         assert excinfo.value.exit_code == 2
         message = str(excinfo.value)
         assert "If satisfied, confirm:" in message
-        assert 'amussis plan triage --confirm organize --attestation "This plan is correct..."' in message
+        assert 'amussis plan triage --confirm organize --attestation "This plan correctly organizes <cluster>..."' in message
         assert "If not, adjust clusters, priorities, or queue order before completing." in message
 
         out = capsys.readouterr().out

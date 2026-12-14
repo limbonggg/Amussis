@@ -375,8 +375,7 @@ def build_sense_check_value_prompt(
             f"- `{cli} show <issue-id-or-hash> --no-budget` to re-read the underlying finding\n"
             f"- `{cli} plan cluster update <name> --update-step N --detail \"...\" --effort small`\n"
             f'- `{cli} plan skip --permanent <pattern> --note "<why>"'
-            ' --attest "I have reviewed this triage skip against the code and I am not gaming the score'
-            ' by suppressing a real defect."`\n'
+            ' --attest "<attestation>"`\n'
             f"- `{cli} plan cluster delete <name>` if you skipped everything it contained\n"
         )
         parts.append(commands)

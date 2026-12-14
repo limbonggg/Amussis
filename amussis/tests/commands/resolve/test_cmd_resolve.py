@@ -15,14 +15,8 @@ import amussis.intelligence.narrative.core as narrative_mod
 import amussis.state as state_mod
 from amussis.app.commands.resolve.cmd import cmd_resolve
 from amussis.app.commands.suppress import cmd_suppress
-from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
-    _phrase_requirement_text,
-    validate_attestation,
-)
+from amussis.app.commands.helpers.attestation import validate_attestation
 from amussis.base.exception_sets import CommandError, UsageError
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 
 
 @pytest.fixture(autouse=True)
@@ -62,9 +56,7 @@ class TestCmdResolve:
             cmd_resolve(FakeArgs())
         assert exc_info.value.exit_code == 2
         err = capsys.readouterr().err
-        assert "Manual resolve requires --attest" in err
-        assert "Required keywords: 'I have actually' and 'not gaming'." in err
-        assert f'--attest "{ATTEST_EXAMPLE}"' in err
+        assert "Manual resolve requires a non-empty --attest" in err
 
     def test_fixed_with_incomplete_attestation_exits(self, monkeypatch, capsys):
         monkeypatch.setattr(resolve_mod, "state_path", lambda a: "/tmp/fake.json")
@@ -72,7 +64,7 @@ class TestCmdResolve:
         class FakeArgs:
             status = "fixed"
             note = "Refactored the module to use proper dependency injection patterns"
-            attest = "I fixed this for real."
+            attest = "   "
             patterns = ["test::a.ts::foo"]
             lang = None
             path = "."
@@ -81,9 +73,7 @@ class TestCmdResolve:
             cmd_resolve(FakeArgs())
         assert exc_info.value.exit_code == 2
         err = capsys.readouterr().err
-        assert "missing required keyword(s)" in err
-        assert "'i have actually'" in err
-        assert "'not gaming'" in err
+        assert "requires a non-empty --attest" in err
 
     def test_resolve_no_matches_exits_usage_error(self, monkeypatch, capsys):
         """A zero-match resolve is a usage error, not a silent success.
@@ -668,83 +658,15 @@ class TestCmdResolve:
 
 
 class TestCmdSuppress:
-    def test_attest_requirement_sentence_has_no_top_level_disjunction(self):
-        """Every " or " in the rendered rule must sit inside parentheses.
-
-        The renderer used to join a required phrase and an alternative group with
-        a bare " and ", producing "'not gaming' and 'i have actually' or
-        'reviewed'".  Read the way a reader reads it, that is
-        ('not gaming' AND 'i have actually') OR 'reviewed' -- so --attest
-        "reviewed" looks sufficient and the gate refuses it.  The renderer's own
-        docstring claimed the text can never ask for something the gate rejects;
-        this pin is what makes the claim checkable.
-        """
-        cases = [
-            (JUDGMENT_ATTESTATION_PHRASES, JUDGMENT_ATTESTATION_ALTERNATIVES),
-            (("i have actually", "not gaming"), None),
-            (("a", "b"), (("c", "d"), ("e", "f"))),
-            (("only",), None),
-        ]
-        for required, groups in cases:
-            sentence = _phrase_requirement_text(required, groups)
-            depth = 0
-            for i, char in enumerate(sentence):
-                if char == "(":
-                    depth += 1
-                elif char == ")":
-                    depth -= 1
-                    assert depth >= 0, f"unbalanced: {sentence!r}"
-                elif sentence.startswith(" or ", i):
-                    assert depth > 0, f"top-level disjunction: {sentence!r}"
-            assert depth == 0, f"unclosed group: {sentence!r}"
-
-        assert not validate_attestation(
-            "reviewed",
-            required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-            any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-        )
-        for phrase in ("i have actually", "reviewed"):
-            assert validate_attestation(
-                f"not gaming {phrase}",
-                required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-                any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-            )
-
-    def test_attestation_gate_refuses_a_statement_that_denies_the_act(self):
-        """Bare substring matching used to score a denial as its keyword.
-
-        ``unreviewed`` contains ``reviewed``; "not reviewed" contains
-        ``reviewed``; "i have actually reviewed nothing" contains "i have
-        actually". Each of those passed the gate and would be written to
-        the audit log as if the operator had attested the opposite. The
-        match is now word-bounded and a match is void inside a small
-        negation window on either side.
-        """
-        denied = [
-            "this is unreviewed and not gaming",
-            "i have not reviewed it, not gaming",
-            "never actually reviewed, not gaming",
-            "i have actually reviewed nothing, not gaming",
-            "without actually reviewing, not gaming",
-        ]
-        for attestation in denied:
-            assert not validate_attestation(
-                attestation,
-                required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-                any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-            ), f"denial satisfied the gate: {attestation!r}"
-
-        honest = [
-            "i have actually reviewed this and it is not gaming the score",
-            "not gaming: i have actually reviewed every flagged file",
-            "i have actually reviewed the diff, not just skimmed it, and this is not gaming",
-        ]
-        for attestation in honest:
-            assert validate_attestation(
-                attestation,
-                required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-                any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-            ), f"honest attestation refused: {attestation!r}"
+    def test_attestation_is_presence_only(self):
+        """Phrase matching was theater: any operator shown the error could
+        echo 'not gaming' back. The gate now requires only a non-empty
+        operator statement (recorded verbatim on the audit log)."""
+        assert not validate_attestation(None)
+        assert not validate_attestation("")
+        assert not validate_attestation("   ")
+        assert validate_attestation("reviewed the suppress decision")
+        assert validate_attestation("fixed it")
 
     def test_suppress_without_attestation_exits(self, monkeypatch, capsys):
         monkeypatch.setattr(resolve_mod, "state_path", lambda a: "/tmp/fake.json")
@@ -760,12 +682,7 @@ class TestCmdSuppress:
             cmd_suppress(FakeArgs())
         assert exc_info.value.exit_code == 2
         err = capsys.readouterr().err
-        assert "Suppress requires --attest" in err
-        assert (
-            f"Required keywords: {_phrase_requirement_text(JUDGMENT_ATTESTATION_PHRASES, JUDGMENT_ATTESTATION_ALTERNATIVES)}."
-            in err
-        )
-        assert f'--attest "{ATTEST_EXAMPLE}"' in err
+        assert "Suppress requires a non-empty --attest" in err
 
     def test_suppress_save_state_error_exits(self, monkeypatch, capsys, tmp_path):
         from amussis.app.commands.helpers.command_runtime import CommandRuntime

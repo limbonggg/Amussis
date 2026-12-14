@@ -125,7 +125,14 @@ def test_strategy_completion_survives_reload_and_no_longer_appears_in_queue(
     assert issue["note"] == NOTE
     assert issue["resolved_at"]
     assert issue["resolution_attestation"]["kind"] == "manual"
-    assert issue["resolution_attestation"]["text"] == ATTEST
+    # --confirm records the operator's note verbatim (no fabricated
+    # attestation sentence is synthesized); an explicit --attest is
+    # persisted exactly as supplied.
+    expected_attest = NOTE if confirm else ATTEST
+    assert issue["resolution_attestation"]["text"] == expected_attest
+    if confirm:
+        assert "I have actually" not in issue["resolution_attestation"]["text"]
+        assert "not gaming" not in issue["resolution_attestation"]["text"]
     plan = load_plan()
     assert STRATEGY not in plan["queue_order"]
     queue = build_work_queue(
@@ -149,11 +156,26 @@ def test_virtual_strategy_resolution_does_not_create_state_record(persisted_stra
 
 
 @pytest.mark.parametrize(
-    "invalid", [{"note": None}, {"note": "short"}, {"attest": None}]
+    "invalid",
+    [
+        {"note": None},
+        {"note": "   "},  # blank note: presence violation (a short note is valid now)
+        {"attest": None},
+        {"attest": "   "},
+    ],
 )
 def test_invalid_state_completion_cannot_partially_resolve_mixed_virtual_work(
     persisted_strategy, invalid
 ):
+    """Refusal must happen before either owner mutates (atomicity).
+
+    The invariant is structural: an invalid confirmation input (missing
+    or blank note/attestation) refuses the whole mixed virtual+persisted
+    completion, leaving state bytes and queue order untouched. The old
+    ``note="short"`` case only tripped the deleted 50-char quota --
+    theater, not an invariant -- so it is replaced by blank inputs,
+    which violate the surviving presence requirement.
+    """
     plan = load_plan()
     plan["queue_order"].insert(0, WORKFLOW)
     save_plan(plan)

@@ -7,8 +7,8 @@ the driver moves on to the next stage as if the gate had been cleared.  So
 every refusal in this package raises:
 
 * :class:`~amussis.base.exception_sets.TriageValidationError` (exit ``2``)
-  when the caller's *input* is the problem — a missing ``--report``, a report
-  or attestation that is too short, JSON that will not decode, evidence that
+  when the caller's *input* is the problem — a missing ``--report`` or
+  attestation, JSON that will not decode, evidence that
   cannot be parsed.  ``2`` means "fix the argument and retry".
 * :class:`~amussis.base.exception_sets.PlanGateBlockedError` (exit ``3``)
   when the input is fine and a *workflow gate* refused — the predecessor
@@ -19,9 +19,9 @@ every refusal in this package raises:
 The reason travels on the exception, so ``cli.py`` writes it to stderr and
 stdout keeps carrying only progress the caller asked for.
 
-Several shared helpers (``stages.rendering``, ``stages.flow_helpers``,
-``lifecycle``) still render their diagnostics straight to stdout.  Their
-contracts are consumed by the review runners, so they are not rewritten here;
+Several shared helpers (``stages.rendering``, ``lifecycle``) still render their
+diagnostics straight to stdout. Their contracts are consumed by the review
+runners, so they are not rewritten here;
 call sites in this package run them through :func:`captured_stdout` and put
 the captured text on the exception instead of letting it reach stdout.
 """

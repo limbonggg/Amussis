@@ -17,7 +17,6 @@ from amussis.app.commands.helpers.attestation import (
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
-from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_for_state
 from amussis.base.enums import Status
@@ -63,15 +62,11 @@ from .io import (
 logger = logging.getLogger(__name__)
 MutateResult = TypeVar("MutateResult")
 _BULK_SKIP_THRESHOLD = 5
-_TRIAGE_SKIP_ATTESTATION_PHRASES = ("not gaming",)
-_TRIAGE_SKIP_ATTESTATION_ALTERNATIVES = (("reviewed", "i have actually"),)
 _TRIAGE_SKIP_ATTEST_EXAMPLE = (
-    "I have reviewed this triage skip against the code and I am not gaming "
-    "the score by suppressing a real defect."
+    "Reviewed against the code: the detector is wrong about X because Y."
 )
-_TEMPORARY_SKIP_ATTESTATION_PHRASES = ("i have actually reflected", "not deferring")
 _TEMPORARY_SKIP_ATTEST_EXAMPLE = (
-    "I have actually reflected and I am not deferring this for lazy reasons."
+    "Deferring until the auth refactor lands; this needs that context."
 )
 
 
@@ -83,20 +78,19 @@ def _validate_skip_requirements(
 ) -> bool:
     if not skip_kind_requires_attestation(kind):
         return True
-    if not validate_attestation(
-        attestation,
-        required_phrases=_TRIAGE_SKIP_ATTESTATION_PHRASES,
-        any_of_phrases=_TRIAGE_SKIP_ATTESTATION_ALTERNATIVES,
-    ):
+    if not validate_attestation(attestation):
         show_attestation_requirement(
-            "Permanent skip" if kind == "permanent" else "False positive",
-            attestation,
-            _TRIAGE_SKIP_ATTEST_EXAMPLE,
-            required_phrases=_TRIAGE_SKIP_ATTESTATION_PHRASES,
-            any_of_phrases=_TRIAGE_SKIP_ATTESTATION_ALTERNATIVES,
+            "Permanent skip" if kind == "permanent" else "False positive"
+        )
+        print(
+            colorize(
+                f'  Example: --attest "{_TRIAGE_SKIP_ATTEST_EXAMPLE}"',
+                "yellow",
+            ),
+            file=sys.stderr,
         )
         return False
-    if skip_kind_requires_note(kind) and not note:
+    if skip_kind_requires_note(kind) and not (note and note.strip()):
         print(
             colorize(
                 "  --permanent requires --note to explain the decision.", "yellow"
@@ -143,7 +137,7 @@ def _validate_temporary_skip_confirmation(
     """
     if not confirm or kind != "temporary":
         return
-    if not reason:
+    if not reason or not reason.strip():
         raise CommandError(
             "--confirm on a temporary skip requires both --reason and --attest.\n"
             f'  --reason "why this is being deferred"\n'
@@ -152,32 +146,18 @@ def _validate_temporary_skip_confirmation(
             details={
                 "kind": kind,
                 "required_flags": ["--reason", "--attest"],
-                "attestation_phrases": list(_TEMPORARY_SKIP_ATTESTATION_PHRASES),
             },
         )
-    normalized_attest = " ".join((attestation or "").strip().lower().split())
-    occupied = frozenset(
-        index
-        for phrase in _TEMPORARY_SKIP_ATTESTATION_PHRASES
-        for start, end in keyword_match_spans(phrase, normalized_attest)
-        for index in range(start, end)
-    )
-    missing = [
-        phrase
-        for phrase in _TEMPORARY_SKIP_ATTESTATION_PHRASES
-        if not phrase_present(phrase, normalized_attest, occupied)
-    ]
-    if not missing:
+    if validate_attestation(attestation):
         return
     raise CommandError(
-        "Deferring items requires you to confirm you've thought this through. "
+        "Deferring items requires a non-empty --attest stating why this "
+        "deferral is right. "
         f'Add: --attest "{_TEMPORARY_SKIP_ATTEST_EXAMPLE}"',
         exit_code=EXIT_USAGE,
         details={
             "kind": kind,
             "required_flags": ["--attest"],
-            "missing_phrases": missing,
-            "attestation_phrases": list(_TEMPORARY_SKIP_ATTESTATION_PHRASES),
         },
     )
 

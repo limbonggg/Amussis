@@ -76,7 +76,7 @@ examples:
   amussis backlog --count 10          # top 10 backlog items
   amussis show src/components/Modal.tsx
   amussis plan resolve "unused::src/foo.tsx::React" \\
-    --note "removed import" --attest "I have actually ..."
+    --note "removed import" --attest "Removed the unused import."
   amussis review --import issues.json --scan-after-import
 """
 

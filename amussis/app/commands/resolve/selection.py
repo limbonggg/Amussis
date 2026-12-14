@@ -12,7 +12,6 @@ from amussis.app.commands.helpers.attestation import (
 )
 from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 
 
 @dataclass(frozen=True)
@@ -34,11 +33,7 @@ def _validate_resolve_inputs(args: argparse.Namespace, attestation: str | None) 
     if args.status == Status.OPEN:
         return
     if not validate_attestation(attestation):
-        show_attestation_requirement(
-            "Manual resolve",
-            attestation,
-            ATTEST_EXAMPLE,
-        )
+        show_attestation_requirement("Manual resolve")
         raise UsageError("Manual resolve requires a valid attestation.")
 
 

@@ -2,7 +2,7 @@
 
 The queue is one explicit cycle:
 
-`scan -> review -> workflow -> triage -> execute -> scan`
+`scan -> review -> plan start -> triage -> execute -> scan`
 
 ## Rules
 
@@ -10,9 +10,22 @@ The queue is one explicit cycle:
 - `review` covers two entry paths:
   - initial subjective assessment after a fresh scan
   - post-execution non-objective review work after objective execution drains
-- `workflow` covers post-review workflow items such as score communication,
-  score import, and plan creation.
-- `triage` follows workflow and exposes only triage stages.
+- `plan start` (the workflow/plan-creation step) covers post-review
+  workflow items such as score communication, score import, and plan
+  creation.
+- `triage` follows plan start and exposes only triage stages. Its stages
+  (strategize/observe/reflect/organize/enrich/sense-check, then commit
+  via `--complete`) are optional intermediate tools invoked as needed,
+  not a mandatory serialized ceremony: bulk `plan apply`, cluster
+  commands, and execution proceed without recording them. A stage you
+  do invoke enforces its prerequisites (strategize first; observe after
+  strategize; reflect after observe; organize after observe+reflect;
+  enrich after organize is confirmed; sense-check after enrich is
+  confirmed), and `--complete` still requires the recorded/confirmed
+  chain it folds (organize/enrich/sense-check may be auto-confirmed
+  inline by a non-empty `--complete --attestation` naming a cluster;
+  strategize need only be recorded; enrich auto-confirm additionally
+  requires no underspecified steps).
 - `execute` exposes only objective fix work and execution clusters — plus,
   always, judgment findings eligible for execution (see below).
 - Purely synthetic meta-items in `queue_order` (`workflow::`, `triage::`,
@@ -32,6 +45,10 @@ The queue is one explicit cycle:
   if no objective is queued and no substantive (non-synthetic) work
   is queued, every non-skipped objective is eligible; if no objective
   is queued but substantive work is, only judgment findings are eligible.
+- Queue-emptiness previews use the skipped-tolerant empty check
+  (`live_planned_queue_empty`): a queue holding only skipped work reads
+  as empty there, matching execution eligibility, so previews stay
+  consistent with execution and do not re-deadlock on a skipped-only queue.
 
 ## Quarantined Disposition (review import)
 
@@ -75,6 +92,13 @@ Scans and review imports may:
 
 They do not silently complete open queue-tracked issues just because a detector
 stopped reporting them in the latest scan.
+
+Attestations on these actions are audit records: a non-empty operator
+statement is recorded verbatim (triage confirms additionally check it
+names the relevant dimension/cluster); the tool does not verify the
+prose's truth, and no keyword or length quota applies. Genuine
+completion still requires the real fix plus a rescan — attestation
+text alone completes nothing.
 
 A bare observe verdict is pending, not a completion: a
 `false-positive`/`exaggerated` observe verdict records a pending

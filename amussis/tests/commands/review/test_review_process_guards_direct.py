@@ -169,7 +169,8 @@ def test_import_config_allows_clean_config_only_path(tmp_path):
     assert parsed["assessments"]["naming_quality"] == 95
 
 
-def test_import_attested_external_requires_attest_phrases(tmp_path, capsys):
+def test_import_attested_external_requires_nonempty_attest(tmp_path, capsys):
+    """A missing --attest refuses before provenance is even consulted."""
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 100},
@@ -182,11 +183,11 @@ def test_import_attested_external_requires_attest_phrases(tmp_path, capsys):
             str(issues_path),
             options=ImportParseOptions(
                 attested_external=True,
-                manual_attest="looks good",
+                manual_attest="",
             ),
         )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
-    assert "--attested-external requires --attest containing both" in err
+    assert "--attested-external requires a non-empty --attest" in err
     assert "Hint: rerun with the required attestation template" in err
     assert "review --validate-import" in err
 
@@ -262,9 +263,15 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monk
     assert policy["trusted"] is True
 
 
-def test_import_attested_external_rejects_negated_attestation(
+def test_import_attested_external_rejects_empty_attestation(
     tmp_path, capsys, monkeypatch
 ):
+    """Attested-external needs a non-empty operator --attest.
+
+    (The old negation-aware phrase matching -- refusing an attestation
+    that negated 'without awareness'/'unbiased' -- was phrase theater:
+    trust here comes from the blind-packet provenance, not the wording.)
+    """
     with anchored_blind_packet(tmp_path, monkeypatch) as (
         blind_packet,
         packet_hash,
@@ -296,14 +303,11 @@ def test_import_attested_external_rejects_negated_attestation(
                 str(issues_path),
                 options=ImportParseOptions(
                     attested_external=True,
-                    manual_attest=(
-                        "I validated this review was not completed without awareness "
-                        "of overall score and is not unbiased."
-                    ),
+                    manual_attest="   ",
                 ),
             )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
-    assert "--attested-external requires --attest containing both" in err
+    assert "--attested-external requires a non-empty --attest" in err
 
 
 def test_import_attested_external_accepts_any_harness_runner(
@@ -698,7 +702,13 @@ def test_import_trusted_internal_accepts_dimension_notes_feedback(tmp_path):
     assert policy["mode"] == "trusted_internal"
 
 
-def test_import_trusted_internal_rejects_sub100_without_feedback(tmp_path, capsys):
+def test_import_trusted_internal_accepts_sub100_without_feedback(tmp_path, capsys):
+    """A sub-100 score needs no forced feedback evidence.
+
+    Judgment presence (kept) is the verdict check; the old <100 feedback
+    minimum pressured reviewers to pad evidence notes for a dimension
+    they honestly scored 95 with zero findings.
+    """
     payload = {
         "issues": [],
         "assessments": {"naming_quality": 95},
@@ -712,19 +722,24 @@ def test_import_trusted_internal_rejects_sub100_without_feedback(tmp_path, capsy
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
 
-    with pytest.raises(ImportPayloadLoadError) as exc:
-        load_import_issues_data(
-            str(issues_path),
-            options=ImportParseOptions(
-                trusted_assessment_source=True,
-                trusted_assessment_label="internal batch import test",
-            ),
-        )
-    err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
-    assert "assessments below 100.0 must include explicit feedback" in err
+    parsed = load_import_issues_data(
+        str(issues_path),
+        options=ImportParseOptions(
+            trusted_assessment_source=True,
+            trusted_assessment_label="internal batch import test",
+        ),
+    )
+    assert parsed["assessments"]["naming_quality"] == 95
 
 
-def test_import_trusted_internal_rejects_low_score_without_issue(tmp_path, capsys):
+def test_import_trusted_internal_accepts_low_score_without_issue(tmp_path, capsys):
+    """A low score needs no forced same-dimension issue.
+
+    The old <85 minimum pressured reviewers to package a judgment into
+    a queue issue (with suggestion) even when the honest report is
+    notes + rationale. Issues actually present are still
+    schema-validated; none need be invented.
+    """
     payload = {
         "issues": [],
         "dimension_notes": {
@@ -746,16 +761,14 @@ def test_import_trusted_internal_rejects_low_score_without_issue(tmp_path, capsy
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
 
-    with pytest.raises(ImportPayloadLoadError) as exc:
-        load_import_issues_data(
-            str(issues_path),
-            options=ImportParseOptions(
-                trusted_assessment_source=True,
-                trusted_assessment_label="internal batch import test",
-            ),
-        )
-    err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
-    assert "assessments below 85.0 must include at least one issue" in err
+    parsed = load_import_issues_data(
+        str(issues_path),
+        options=ImportParseOptions(
+            trusted_assessment_source=True,
+            trusted_assessment_label="internal batch import test",
+        ),
+    )
+    assert parsed["assessments"]["naming_quality"] == 80
 
 
 def test_import_trusted_internal_accepts_low_score_with_issue(tmp_path):

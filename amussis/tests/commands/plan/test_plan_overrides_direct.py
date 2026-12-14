@@ -158,7 +158,9 @@ def test_override_resolve_cmd_confirm_allows_small_cluster(monkeypatch) -> None:
     assert len(delegated) == 1
     assert delegated[0].patterns == ["small"]
     assert delegated[0].status == "fixed"
-    assert delegated[0].attest.startswith("I have actually resolved the small cluster")
+    # --confirm records the operator's own note verbatim; the tool must
+    # not fabricate an attestation statement and validate its own text.
+    assert delegated[0].attest == "resolved the small cluster by applying the reviewed fix"
 
 
 def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog) -> None:
@@ -1053,7 +1055,7 @@ def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
     assert any(action == "workflow_blocked" for action, _ in logs)
 
 
-def test_resolve_workflow_patterns_force_resolve_requires_long_note(
+def test_resolve_workflow_patterns_force_resolve_requires_a_note(
     monkeypatch, capsys
 ) -> None:
     plan = {
@@ -1075,12 +1077,12 @@ def test_resolve_workflow_patterns_force_resolve_requires_long_note(
         args,
         synthetic_ids=[resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
         real_patterns=[],
-        note="too short",
+        note="",
     )
     out = capsys.readouterr().out
 
     assert outcome.status == "blocked"
-    assert "--force-resolve still requires --note (min 50 chars)" in out
+    assert "--force-resolve still requires a non-empty --note" in out
 
 
 def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
@@ -1272,7 +1274,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
             argparse.Namespace(
                 patterns=[resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
                 attest=None,
-                note="too short",
+                note=None,
                 confirm=False,
                 force_resolve=True,
                 state=None,
@@ -1312,7 +1314,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     out_scan = capsys.readouterr().out
 
     assert "triage not complete" in out_triage
-    assert "--force-resolve still requires --note (min 50 chars)" in out_short
+    assert "--force-resolve still requires a non-empty --note" in out_short
     assert "no scan has run this cycle" in out_scan
     assert resolve_calls == []
 
@@ -1617,13 +1619,20 @@ def test_override_misc_focus_and_scan_gate_paths(monkeypatch, capsys) -> None:
     assert "Scan gate: BLOCKED" in blocked.value.message
     assert capsys.readouterr().out == ""
 
-    with pytest.raises(UsageError) as short_note:
+    with pytest.raises(UsageError) as blank_note:
         override_misc_mod.cmd_plan_scan_gate(
-            argparse.Namespace(skip=True, note="too short")
+            argparse.Namespace(skip=True, note="   ")
         )
-    assert short_note.value.exit_code == 2
-    assert "requires --note with at least 50 chars" in short_note.value.message
+    assert blank_note.value.exit_code == 2
+    assert "requires --note explaining why" in blank_note.value.message
     assert capsys.readouterr().out == ""
+
+    override_misc_mod.cmd_plan_scan_gate(
+        argparse.Namespace(skip=True, note="too short")
+    )
+    out_short = capsys.readouterr().out
+    assert "marked as satisfied" in out_short
+    assert plan["scan_gate_skipped"] is True
 
     long_note = (
         "Skipping scan gate in this direct test because we are verifying "
@@ -2442,7 +2451,7 @@ def test_cmd_plan_skip_invalid_permanent_skip_exits_nonzero(monkeypatch) -> None
                 permanent=True,
                 false_positive=False,
                 note="Reviewed as intentional architecture debt with a concrete justification.",
-                attest="I reviewed this and will suppress it.",
+                attest=None,
                 confirm=False,
             )
         )
@@ -2450,25 +2459,27 @@ def test_cmd_plan_skip_invalid_permanent_skip_exits_nonzero(monkeypatch) -> None
     assert excinfo.value.exit_code == 2
 
 
-def test_validate_skip_requirements_accepts_review_attestation() -> None:
+def test_validate_skip_requirements_is_presence_only() -> None:
+    """Any non-empty attestation satisfies a permanent skip; blank refuses.
+
+    The old magic-phrase gate ('not gaming' + 'reviewed'/'i have
+    actually') was echoable theater -- the error message taught the
+    exact words. Presence is the whole check.
+    """
     assert override_skip_mod._validate_skip_requirements(
         kind="permanent",
-        attestation=(
-            "I have reviewed this triage skip against the code and I am not gaming "
-            "the score by suppressing a real defect."
-        ),
+        attestation="Reviewed against the code; detector is wrong here.",
         note="Reviewed and intentionally accepted for now.",
     )
-
-
-def test_validate_skip_requirements_accepts_i_have_actually_attestation() -> None:
-    assert override_skip_mod._validate_skip_requirements(
+    assert not override_skip_mod._validate_skip_requirements(
         kind="permanent",
-        attestation=(
-            "I have actually reviewed this triage skip against the code and I am "
-            "not gaming the score by suppressing a real defect."
-        ),
+        attestation=None,
         note="Reviewed and intentionally accepted for now.",
+    )
+    assert not override_skip_mod._validate_skip_requirements(
+        kind="false_positive",
+        attestation="   ",
+        note=None,
     )
 
 

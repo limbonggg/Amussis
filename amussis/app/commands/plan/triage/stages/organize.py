@@ -72,7 +72,7 @@ def _enforce_cluster_activity_for_organize(
     cluster_ops, min_ops = ops
     if cluster_ops >= min_ops:
         return
-    if attestation and len(attestation.strip()) >= 40:
+    if attestation and attestation.strip():
         print(
             colorize(
                 f"  Note: only {cluster_ops} cluster op(s) logged (expected {min_ops}+). "
@@ -87,7 +87,7 @@ def _enforce_cluster_activity_for_organize(
         f"  {min_ops - cluster_ops} more cluster operation(s) needed since reflect.\n"
         "  Cluster operations (create/add/update/remove) are logged automatically\n"
         "  when you use the CLI. Did you create clusters, add issues, and enrich them?\n"
-        '  Override: pass --attestation "reason why fewer ops are expected" (40+ chars).'
+        '  Override: pass --attestation "reason why fewer ops are expected".'
     )
 
 

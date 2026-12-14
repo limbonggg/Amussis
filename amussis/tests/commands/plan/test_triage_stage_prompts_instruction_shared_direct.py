@@ -58,8 +58,8 @@ def test_format_cli_reference_substitutes_cli_command() -> None:
     assert command_lines
     assert all(line.startswith("dx ") for line in command_lines)
     assert "amussis plan " not in rendered
-    assert "reviewed" in rendered
-    assert "not gaming" in rendered
+    assert "not gaming" not in rendered
+    assert 'dx plan skip --permanent <pattern> --note "<reason>" --attest "<attestation>"' in rendered
 
 
 def test_shared_stage_constants_cover_all_expected_stages() -> None:

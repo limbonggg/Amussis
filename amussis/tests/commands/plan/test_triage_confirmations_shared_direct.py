@@ -30,7 +30,7 @@ def test_ensure_stage_is_confirmable_accepts_unconfirmed_stage() -> None:
     assert shared_mod.ensure_stage_is_confirmable(stages, stage="observe") is True
 
 
-def test_finalize_stage_confirmation_rejects_short_attestation(capsys) -> None:
+def test_finalize_stage_confirmation_rejects_missing_attestation(capsys) -> None:
     logged: list[tuple] = []
     saved: list[dict] = []
     services = SimpleNamespace(
@@ -44,8 +44,7 @@ def test_finalize_stage_confirmation_rejects_short_attestation(capsys) -> None:
             stages=stages,
             request=shared_mod.StageConfirmationRequest(
                 stage="observe",
-                attestation="short",
-                min_attestation_len=10,
+                attestation="  ",
                 command_hint="amussis plan triage --confirm observe ...",
                 validation_stage="observe",
                 validate_attestation_fn=lambda *_a, **_k: None,
@@ -56,7 +55,6 @@ def test_finalize_stage_confirmation_rejects_short_attestation(capsys) -> None:
         )
     assert excinfo.value.exit_code == 2
     message = str(excinfo.value)
-    assert "Attestation too short (5 chars, min 10)." in message
     assert "If satisfied, confirm" in message
     assert "amussis plan triage --confirm observe ..." in message
     assert "Re-run observe first." in message
@@ -64,7 +62,6 @@ def test_finalize_stage_confirmation_rejects_short_attestation(capsys) -> None:
     assert logged == []
     assert saved == []
     out = capsys.readouterr().out
-    assert "Attestation too short" not in out
     assert "If satisfied, confirm" not in out
 
 
@@ -88,7 +85,6 @@ def test_finalize_stage_confirmation_sets_state_and_logs(monkeypatch, capsys) ->
         request=shared_mod.StageConfirmationRequest(
             stage="reflect",
             attestation="validated the reflect strategy and conflict resolution path",
-            min_attestation_len=10,
             command_hint="amussis plan triage --confirm reflect ...",
             validation_stage="reflect",
             validate_attestation_fn=lambda *_a, **_k: None,

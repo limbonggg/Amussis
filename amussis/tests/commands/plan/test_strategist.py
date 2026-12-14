@@ -44,7 +44,7 @@ def _plan_file(tmp_path: Path, plan: dict) -> Path:
     return plan_path
 
 
-def test_cmd_stage_strategize_persists_briefing_and_auto_confirms(
+def test_cmd_stage_strategize_persists_briefing_without_confirming(
     monkeypatch, capsys, tmp_path
 ) -> None:
     plan = empty_plan()
@@ -91,10 +91,10 @@ def test_cmd_stage_strategize_persists_briefing_and_auto_confirms(
     briefing = persisted["epic_triage_meta"]["strategist_briefing"]
     record = persisted["epic_triage_meta"]["triage_stages"]["strategize"]
     assert briefing["score_trend"] == "stable"
-    assert record["confirmed_at"]
-    assert record["confirmed_text"] == "auto-confirmed"
+    assert "confirmed_at" not in record
+    assert "confirmed_text" not in record
     assert events and events[0]["event_type"] == "strategist_complete"
-    assert "auto-confirmed" in capsys.readouterr().out
+    assert "auto-confirmed" not in capsys.readouterr().out
 
 
 def test_cmd_stage_strategize_forwards_auto_start_attestation(

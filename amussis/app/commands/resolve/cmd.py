@@ -9,10 +9,6 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
 from amussis.state_io import work_items_of
 import amussis.intelligence.narrative.core as narrative_mod
-from amussis.app.commands.helpers.attestation import (
-    show_note_length_requirement,
-    validate_note_length,
-)
 from amussis.app.commands.helpers.guardrails import require_triage_current_or_exit
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state_persistence import mutate_state_or_exit
@@ -52,13 +48,11 @@ from .selection import (
 
 
 def _validate_fixed_note(args: argparse.Namespace) -> bool:
+    """A ``fixed`` resolve needs a non-empty operator note (presence only)."""
     if args.status != Status.FIXED:
         return True
     note = getattr(args, "note", None)
-    if validate_note_length(note):
-        return True
-    show_note_length_requirement(note)
-    return False
+    return bool(isinstance(note, str) and note.strip())
 
 
 def _run_guards(

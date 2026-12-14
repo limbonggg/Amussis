@@ -1,11 +1,14 @@
-"""The strategize briefing gate must enforce the minimums it advertises.
+"""The strategize briefing gate enforces presence, not character counts.
 
-``--show-requirements`` and ``docs/SKILL.md`` document 100+ chars for
-``executive_summary`` and 50+ chars for each of the four ``*_guidance``
-fields. These tests pin the enforcement in ``_parse_briefing`` — a thin field
-is a raised ``TriageValidationError`` (exit 2, reason on stderr), not prose on
-stdout — and the rendered requirements text to the same constants so the two
-cannot drift.
+``--show-requirements`` documents which fields must be present and
+non-empty. These tests pin that enforcement in ``_parse_briefing`` — a
+missing or blank field is a raised ``TriageValidationError`` (exit 2,
+reason on stderr), not prose on stdout — and the rendered requirements
+text to the same field list so the two cannot drift.
+
+There are no length quotas: a 100-char filler summary used to pass while
+an honest short one was refused, which proved length was never evidence
+of a real briefing. Short non-empty fields are accepted.
 """
 
 from __future__ import annotations
@@ -18,8 +21,6 @@ from amussis.app.commands.plan.triage.stages import strategize
 from amussis.app.commands.plan.triage.prompts import stage_prompts_validation
 from amussis.base.exception_sets import TriageValidationError
 
-_EXEC_SUMMARY_MIN = 100
-_GUIDANCE_MIN = 50
 _GUIDANCE_FIELD_NAMES = (
     "observe_guidance",
     "reflect_guidance",
@@ -29,123 +30,83 @@ _GUIDANCE_FIELD_NAMES = (
 
 
 def _valid_briefing(**overrides) -> dict:
-    """A briefing sitting exactly at the documented minimums — valid."""
+    """A briefing with short but present fields — valid."""
     briefing = {
         "score_trend": "stable",
         "debt_trend": "stable",
-        "executive_summary": "e" * _EXEC_SUMMARY_MIN,
+        "executive_summary": "Short summary.",
         "focus_dimensions": [{"name": "naming"}],
     }
     for field in _GUIDANCE_FIELD_NAMES:
-        briefing[field] = "g" * _GUIDANCE_MIN
+        briefing[field] = "g"
     briefing.update(overrides)
     return briefing
 
 
-class TestParseBriefingMinimums:
-    def test_accepts_a_briefing_at_exactly_the_minimums(self) -> None:
+class TestParseBriefingPresence:
+    def test_accepts_short_non_empty_fields(self) -> None:
         briefing = strategize._parse_briefing(json.dumps(_valid_briefing()))
         assert isinstance(briefing, dict)
         assert briefing["score_trend"] == "stable"
 
-    def test_rejects_executive_summary_one_char_below_minimum(self, capsys) -> None:
+    def test_rejects_blank_executive_summary(self, capsys) -> None:
         with pytest.raises(TriageValidationError) as excinfo:
             strategize._parse_briefing(
-                json.dumps(
-                    _valid_briefing(executive_summary="e" * (_EXEC_SUMMARY_MIN - 1))
-                )
+                json.dumps(_valid_briefing(executive_summary="   "))
             )
         assert excinfo.value.exit_code == 2
-        assert (
-            f"executive_summary is {_EXEC_SUMMARY_MIN - 1} chars, needs {_EXEC_SUMMARY_MIN}+"
-            in str(excinfo.value)
-        )
+        assert "missing required fields: executive_summary" in str(excinfo.value)
         assert "executive_summary" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("field", _GUIDANCE_FIELD_NAMES)
-    def test_rejects_each_guidance_one_char_below_minimum(self, field, capsys) -> None:
+    def test_rejects_each_blank_guidance(self, field, capsys) -> None:
         with pytest.raises(TriageValidationError) as excinfo:
             strategize._parse_briefing(
-                json.dumps(_valid_briefing(**{field: "g" * (_GUIDANCE_MIN - 1)}))
+                json.dumps(_valid_briefing(**{field: ""}))
             )
         assert excinfo.value.exit_code == 2
-        assert f"{field} is {_GUIDANCE_MIN - 1} chars, needs {_GUIDANCE_MIN}+" in str(
-            excinfo.value
-        )
+        assert f"missing required fields: {field}" in str(excinfo.value)
         assert field not in capsys.readouterr().out
 
-    def test_rejects_a_thin_guidance_even_when_every_field_is_present(
-        self, capsys
-    ) -> None:
-        """The anti-gaming hole: a 1-char guidance must not satisfy the gate."""
-        with pytest.raises(TriageValidationError) as excinfo:
-            strategize._parse_briefing(
-                json.dumps(_valid_briefing(observe_guidance="x"))
-            )
-        assert excinfo.value.exit_code == 2
-        assert "observe_guidance is 1 chars, needs 50+" in str(excinfo.value)
-        assert "observe_guidance" not in capsys.readouterr().out
-
-    def test_rejection_message_names_every_short_field_and_its_minimum(
-        self, capsys
-    ) -> None:
-        """One refusal must name EVERY short field, with its own length and minimum."""
+    def test_rejection_message_names_every_blank_field(self, capsys) -> None:
+        """One refusal must name EVERY blank field."""
         with pytest.raises(TriageValidationError) as excinfo:
             strategize._parse_briefing(
                 json.dumps(
-                    _valid_briefing(
-                        executive_summary="e" * (_EXEC_SUMMARY_MIN - 1),
-                        observe_guidance="g" * (_GUIDANCE_MIN - 1),
-                    )
+                    _valid_briefing(executive_summary=" ", observe_guidance="")
                 )
             )
         assert excinfo.value.exit_code == 2
         message = str(excinfo.value)
         assert message == (
-            "Strategize briefing fields too short: "
-            f"executive_summary is {_EXEC_SUMMARY_MIN - 1} chars, needs {_EXEC_SUMMARY_MIN}+, "
-            f"observe_guidance is {_GUIDANCE_MIN - 1} chars, needs {_GUIDANCE_MIN}+"
+            "Strategize report missing required fields: "
+            "executive_summary, observe_guidance"
         )
-        assert "executive_summary" in message
-        assert "observe_guidance" in message
-        assert str(_EXEC_SUMMARY_MIN) in message
-        assert str(_GUIDANCE_MIN) in message
         assert message not in capsys.readouterr().out
 
 
-class TestGateConstants:
-    def test_minimums_live_in_named_constants_matching_the_contract(self) -> None:
-        assert strategize.MIN_EXECUTIVE_SUMMARY_LEN == _EXEC_SUMMARY_MIN
-        assert strategize.MIN_GUIDANCE_LEN == _GUIDANCE_MIN
-
-    def test_minimum_map_covers_exec_summary_and_all_four_guidance_fields(
-        self,
-    ) -> None:
+class TestGuidanceFields:
+    def test_guidance_fields_cover_all_four_guidance_fields(self) -> None:
         assert strategize.GUIDANCE_FIELDS == _GUIDANCE_FIELD_NAMES
-        assert strategize.MIN_FIELD_LENGTHS == {
-            "executive_summary": _EXEC_SUMMARY_MIN,
-            **{field: _GUIDANCE_MIN for field in _GUIDANCE_FIELD_NAMES},
-        }
 
 
 class TestRequirementsTextMatchesTheGate:
-    def test_every_guidance_field_is_listed_with_the_minimum(self) -> None:
+    def test_every_guidance_field_is_listed_as_present_and_non_empty(self) -> None:
         text = stage_prompts_validation.format_validation_requirements("strategize")
         for field in _GUIDANCE_FIELD_NAMES:
             assert field in text
-        assert f"must each be {_GUIDANCE_MIN}+ characters" in text
-        assert (
-            f"executive_summary must be {_EXEC_SUMMARY_MIN}+ characters" in text
-        )
+        assert "must each be present and non-empty" in text
+        assert "executive_summary must be present and non-empty" in text
+        assert "+ characters" not in text
 
-    def test_the_whole_block_is_derived_from_the_gate_constants(self) -> None:
+    def test_the_whole_block_matches_the_gate(self) -> None:
         """Pin the rendered block so text and gate cannot drift silently."""
         expected = (
             "## Validation Requirements\n"
             "- Output must be valid JSON matching the StrategistBriefing schema\n"
-            f"- executive_summary must be {strategize.MIN_EXECUTIVE_SUMMARY_LEN}+ characters\n"
+            "- executive_summary must be present and non-empty\n"
             f"- {', '.join(strategize.GUIDANCE_FIELDS)} must each be "
-            f"{strategize.MIN_GUIDANCE_LEN}+ characters\n"
+            "present and non-empty\n"
             "- focus_dimensions must list at least 1 dimension\n"
             f"- score_trend must be one of: "
             f"{', '.join(stage_prompts_validation._SCORE_TREND_VALUES)}\n"

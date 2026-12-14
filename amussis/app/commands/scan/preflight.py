@@ -121,10 +121,11 @@ def scan_queue_preflight(args: argparse.Namespace) -> None:
     """Validate the force-rescan attestation; a plain scan is never gated."""
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""
-        if not validate_attestation(attest, required_phrases=("i understand",)):
+        if not validate_attestation(attest):
             raise UsageError(
-                '--force-rescan requires --attest "I understand this ends '
-                "the current cycle early and resets the plan-start score\""
+                "--force-rescan requires a non-empty --attest stating that "
+                "you understand this ends the current cycle early and "
+                "resets the plan-start score"
             )
         print(
             colorize(

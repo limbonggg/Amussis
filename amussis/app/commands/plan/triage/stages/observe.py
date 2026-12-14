@@ -32,7 +32,6 @@ from amussis.engine.plan_triage import (
 )
 from ..display.primitives import print_cascade_clear_feedback
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
-from .flow_helpers import validate_stage_report_length
 from amussis.engine.plan_triage import record_observe_stage, resolve_reusable_report
 from .rendering import _print_observe_report_requirement
 
@@ -211,17 +210,6 @@ def _observe_stage_locked(
         return
 
     by_dim, dim_names = observe_dimension_breakdown(si)
-    length_ok, short_report = captured_stdout(
-        validate_stage_report_length,
-        report=report,
-        issue_count=issue_count,
-        guidance=(
-            "  Verify each issue with code evidence, record the verdicts you reached,"
-            " and cite the files you read."
-        ),
-    )
-    if not length_ok:
-        raise refuse_usage(short_report or "Report too short for the issue volume.")
 
     valid_ids = set(review_issues.keys())
     cited, evidence, cluster_verdicts, assessments = _parse_observe_evidence(

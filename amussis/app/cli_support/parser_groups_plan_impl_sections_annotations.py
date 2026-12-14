@@ -31,20 +31,18 @@ def _add_skip_subparsers(plan_sub) -> None:
         epilog="""\
 what each form requires:
   temporary (default)   nothing -- unless you pass --confirm, which turns the
-                        deferral into a declared one: it then needs --reason
-                        AND --attest containing both "I have actually
-                        reflected" and "not deferring".
-  --permanent           --note, and --attest containing "not gaming" plus
-                        either "I have reviewed" or "I have actually".
-  --false-positive      --attest, same phrases as --permanent.
+                        deferral into a declared one: it then needs a
+                        non-empty --reason AND a non-empty --attest.
+  --permanent           a non-empty --note and a non-empty --attest.
+  --false-positive      a non-empty --attest.
   more than 5 items     --confirm, whatever the form.
 
 examples:
   amussis plan skip "app.py" --reason "deferred to the next sprint"
   amussis plan skip "app.py" --confirm --reason "deferred to the next sprint" \\
-    --attest "I have actually reflected and I am not deferring this for lazy reasons."
+    --attest "Deferring until the auth refactor lands; this needs that context."
   amussis plan skip "util.py" --permanent --note "generated code, out of scope" \\
-    --attest "I have reviewed this triage skip against the code and I am not gaming the score."
+    --attest "Reviewed against the code: this file is generated."
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -78,10 +76,9 @@ examples:
     p_skip.add_argument(
         "--attest", type=str, default=None,
         help=(
-            "Attestation. Required for --permanent and --false-positive "
-            '("not gaming" + "I have reviewed"/"I have actually"), and for a '
-            "temporary skip that passes --confirm "
-            '("I have actually reflected" + "not deferring").'
+            "Attestation: a non-empty statement of what you did. Required "
+            "for --permanent and --false-positive, and for a temporary "
+            "skip that passes --confirm."
         ),
     )
     p_skip.add_argument(
@@ -152,9 +149,9 @@ def _add_resolve_subparser(plan_sub) -> None:
         epilog="""\
 examples:
   amussis plan resolve "unused::src/foo.tsx::React" \\
-    --attest "I have actually removed the import and I am not gaming the score."
+    --note "removed the unused import" --attest "Removed the unused React import."
   amussis plan resolve security --note "patched XSS" \\
-    --attest "I have actually ..."  """,
+    --attest "Escaped the reflected input in the handler."  """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_resolve.add_argument(
@@ -169,15 +166,15 @@ examples:
         type=str,
         default=None,
         help=(
-            "Required anti-gaming attestation. Must include BOTH keywords "
-            "'I have actually' and 'not gaming'."
+            "Required attestation: a non-empty statement of what you did, "
+            "or --confirm with --note (the note is recorded)."
         ),
     )
     p_resolve.add_argument(
         "--confirm",
         action="store_true",
         default=False,
-        help="Auto-generate attestation from --note (requires --note)",
+        help="Record the --note as the attestation (requires a non-empty --note)",
     )
     p_resolve.add_argument(
         "--force-resolve",

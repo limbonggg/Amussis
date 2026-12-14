@@ -122,7 +122,7 @@ def _reflect_instructions(mode: PromptMode = "self_record") -> str:
     tail = """\
 When done, run:
 ```
-amussis plan triage --stage reflect --report "<your strategy with cluster blueprint>" --attestation "<80+ chars mentioning dimensions or recurring patterns>"
+amussis plan triage --stage reflect --report "<your strategy with cluster blueprint>" --attestation "<attestation mentioning dimensions or recurring patterns>"
 ```
 """
     if mode == "output_only":
@@ -241,10 +241,10 @@ def _organize_instructions(mode: PromptMode = "self_record") -> str:
         "(issue hash doesn't match, file proximity doesn't hold), adjust and document why."
     )
     process_block = """\
-2. **False-positive and exaggerated issues are pending (observe-auto).** Re-verify each with an explicit skip now: `amussis plan skip --false-positive <pattern> --attest "I have reviewed this triage skip against the code and I am not gaming the score by suppressing a real defect."` If reflect skipped additional issues (over-engineering/not-worth-it),
+2. **False-positive and exaggerated issues are pending (observe-auto).** Re-verify each with an explicit skip now: `amussis plan skip --false-positive <pattern> --attest "<attestation>"` If reflect skipped additional issues (over-engineering/not-worth-it),
    skip those now:
    ```
-   amussis plan skip --permanent <pattern> --note "<reason from reflect>" --attest "I have reviewed this triage skip against the code and I am not gaming the score by suppressing a real defect."
+   amussis plan skip --permanent <pattern> --note "<reason from reflect>" --attest "<attestation>"
    ```
 3. Create clusters as specified in the blueprint:
    `amussis plan cluster create <name> --description "..."`
@@ -262,7 +262,7 @@ def _organize_instructions(mode: PromptMode = "self_record") -> str:
     tail = """\
 When done, run:
 ```
-amussis plan triage --stage organize --report "<summary of priorities and organization>" --attestation "<80+ chars mentioning cluster names or the organized work>"
+amussis plan triage --stage organize --report "<summary of priorities and organization>" --attestation "<attestation mentioning cluster names>"
 ```
 """
     if mode == "output_only":
@@ -338,7 +338,7 @@ def _enrich_instructions(mode: PromptMode = "self_record") -> str:
     tail = """\
 When done, run:
 ```
-amussis plan triage --stage enrich --report "<enrichment summary>" --attestation "<80+ chars mentioning cluster names or the executor-ready work>"
+amussis plan triage --stage enrich --report "<enrichment summary>" --attestation "<attestation mentioning cluster names>"
 ```
 """
     if mode == "output_only":
@@ -373,7 +373,7 @@ strategy from old triage runs unless you find a concrete mismatch you need to ex
 
 ### Requirements (ALL BLOCKING — confirmation will reject if not met)
 
-1. Every in-scope step MUST have `--detail` with 80+ chars INCLUDING at least one file path (src/... or supabase/...)
+1. Every in-scope step MUST have `--detail` naming at least one file path (src/... or supabase/...)
 2. Every in-scope step MUST have `--issue-refs` linking it to specific review issue hash(es)
 3. Every in-scope step MUST have `--effort` tag (trivial/small/medium/large) — set INDIVIDUALLY, not bulk
 4. File paths in detail MUST exist on disk (validator checks this)
@@ -454,7 +454,7 @@ Use these commands aggressively:
 - `amussis plan cluster show <name>` to inspect cluster members and steps
 - `amussis show <issue-id-or-hash> --no-budget` to re-read the underlying finding
 - `amussis plan cluster update <name> --description "..." --update-step N --detail "..." --effort small`
-- `amussis plan skip --permanent <pattern> --note "<why>" --attest "I have reviewed this triage skip against the code and I am not gaming the score by suppressing a real defect."`
+- `amussis plan skip --permanent <pattern> --note "<why>" --attest "<attestation>"`
 - `amussis plan cluster delete <name>` if you skipped everything it contained
 """
     tail = """\

@@ -84,15 +84,9 @@ _REQUIRED_STRING_FIELDS = (
     "sense_check_guidance",
 )
 
-MIN_EXECUTIVE_SUMMARY_LEN = 100
-MIN_GUIDANCE_LEN = 50
 GUIDANCE_FIELDS = tuple(
     field for field in _REQUIRED_STRING_FIELDS if field.endswith("_guidance")
 )
-MIN_FIELD_LENGTHS = {
-    "executive_summary": MIN_EXECUTIVE_SUMMARY_LEN,
-    **{field: MIN_GUIDANCE_LEN for field in GUIDANCE_FIELDS},
-}
 
 
 def _parse_briefing(report: str) -> dict:
@@ -116,13 +110,6 @@ def _parse_briefing(report: str) -> dict:
     ]
     if missing:
         raise refuse_usage(f"Strategize report missing required fields: {', '.join(missing)}")
-    too_short = []
-    for field, minimum in MIN_FIELD_LENGTHS.items():
-        length = len(briefing[field].strip())
-        if length < minimum:
-            too_short.append(f"{field} is {length} chars, needs {minimum}+")
-    if too_short:
-        raise refuse_usage(f"Strategize briefing fields too short: {', '.join(too_short)}")
     focus_dimensions = briefing.get("focus_dimensions")
     if not isinstance(focus_dimensions, list) or not focus_dimensions:
         raise refuse_usage("Strategize report must include at least one focus_dimensions entry.")
@@ -456,7 +443,7 @@ def cmd_stage_strategize(
         plan=commit.plan,
         briefing=briefing,
     )
-    print(colorize("  Strategize stage recorded and auto-confirmed.", "green"))
+    print(colorize("  Strategize stage recorded.", "green"))
     for replaced in replaced_trends:
         print(colorize(f"  Trend override: your value was replaced — {replaced}.", "yellow"))
     print(colorize(f"  Score trend: {briefing.get('score_trend', 'stable')}", "dim"))
@@ -495,8 +482,5 @@ def cmd_stage_strategize(
 
 __all__ = [
     "GUIDANCE_FIELDS",
-    "MIN_EXECUTIVE_SUMMARY_LEN",
-    "MIN_FIELD_LENGTHS",
-    "MIN_GUIDANCE_LEN",
     "cmd_stage_strategize",
 ]

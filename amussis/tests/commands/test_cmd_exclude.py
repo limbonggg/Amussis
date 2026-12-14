@@ -134,8 +134,7 @@ def test_cmd_exclude_requires_an_attestation(monkeypatch, tmp_path, capsys):
     captured = capsys.readouterr()
     assert saved == []
     assert "exclude" not in config
-    assert "requires --attest" in captured.err
-    assert "not gaming" in captured.err
+    assert "requires a non-empty --attest" in captured.err
     assert not (tmp_path / "operator.json").exists()
 
 

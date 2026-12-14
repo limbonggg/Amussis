@@ -521,7 +521,7 @@ class TestC8ColorizeStream:
         assert seen["stream"] is sys.stderr
 
         seen.clear()
-        attestation.show_attestation_requirement("Plan resolve", None, "ex")
+        attestation.show_attestation_requirement("Plan resolve")
         assert seen["stream"] is sys.stderr
 
     def test_query_warning_gates_on_stderr(self, monkeypatch):

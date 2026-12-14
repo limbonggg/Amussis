@@ -35,7 +35,7 @@ def plan_fixture(scope=()):
                 "action_steps": [
                     {
                         "title": "Verify current evidence",
-                        "detail": "Verify the current workflow evidence and preserve all completed historical work without manufacturing new source requirements.",
+                        "detail": "Verify the current workflow evidence in amussis/engine/_plan/triage/validation/enrich_checks.py and preserve all completed historical work without manufacturing new source requirements.",
                         "issue_refs": ["strategy::current"],
                         "effort": "small",
                     }

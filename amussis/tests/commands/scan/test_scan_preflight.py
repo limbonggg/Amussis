@@ -129,11 +129,17 @@ def test_force_rescan_without_attest_exits():
 
 
 def test_force_rescan_with_wrong_attest_exits():
-    """--force-rescan with wrong attestation text is rejected as bad input."""
-    args = SimpleNamespace(profile=None, force_rescan=True, attest="wrong text")
+    """Presence-only: a blank attestation is rejected; any statement passes.
+
+    The old "i understand" magic-phrase requirement is gone -- the
+    operator's own words are recorded, echoing a phrase proved nothing.
+    """
+    args = SimpleNamespace(profile=None, force_rescan=True, attest="   ")
     with pytest.raises(UsageError) as exc_info:
         scan_queue_preflight(args)
     assert exc_info.value.exit_code == 2
+    args = SimpleNamespace(profile=None, force_rescan=True, attest="wrong text")
+    assert scan_queue_preflight(args) is None
 
 
 def test_force_rescan_with_valid_attest_passes(capsys):

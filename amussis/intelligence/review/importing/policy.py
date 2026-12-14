@@ -11,7 +11,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal, TypeGuard
 
-from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
     AssessmentProvenanceModel,
@@ -34,9 +33,8 @@ BLIND_PROVENANCE_KIND = "blind_review_batch_import"
 # Runner names are self-reported metadata; trust comes from the blind-packet
 # HMAC/SHA-256, blind=true, and the attestation, so any harness token passes.
 _RUNNER_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-ATTESTED_EXTERNAL_REQUIRED_PHRASES = ("without awareness", "unbiased")
 ATTESTED_EXTERNAL_ATTEST_EXAMPLE = (
-    "I validated this review was completed without awareness of overall score and is unbiased."
+    "This review was completed without seeing prior scores."
 )
 ASSESSMENT_MODE_LABELS = {
     "none": "issues-only (no assessments in payload)",
@@ -243,28 +241,15 @@ def _assessment_provenance_status(
 def validate_attested_external_attestation(attest: str | None) -> str | None:
     """Validate and normalize attestation text for attested external imports.
 
-    Matches the required phrases with the shared negation-aware matcher:
-    bare substrings accepted a statement that negates them ("not ...
-    without awareness ... not unbiased"), which then trusted the import as
-    attested external. Return normalization, the phrase list, and the
-    caller's error wording are unchanged.
+    Presence only: a non-empty operator statement, returned stripped.
+    Mandatory magic phrases ("without awareness", "unbiased") proved
+    nothing -- any caller could echo them -- while the actual trust in
+    this mode comes from blind-packet provenance (SHA-256/HMAC), drift
+    and contamination checks, which are unchanged.
     """
     if not isinstance(attest, str) or not attest.strip():
         return None
-    text = attest.strip()
-    lowered = " ".join(text.lower().split())
-    occupied = frozenset(
-        index
-        for phrase in ATTESTED_EXTERNAL_REQUIRED_PHRASES
-        for start, end in keyword_match_spans(phrase, lowered)
-        for index in range(start, end)
-    )
-    if all(
-        phrase_present(phrase, lowered, occupied)
-        for phrase in ATTESTED_EXTERNAL_REQUIRED_PHRASES
-    ):
-        return text
-    return None
+    return attest.strip()
 
 
 def _session_baseline_drift_errors(
@@ -318,8 +303,8 @@ def _retrospective_contamination_errors(
     """Refuse attested-external when the reviewed packet carried history.
 
     Retrospective history is prior verdicts. A blind attestation
-    ("without awareness ... unbiased") cannot hold for a packet that
-    carried it. The flag is derived from the retained packet's
+    cannot hold for a packet that carried it. The flag is derived
+    from the retained packet's
     ``prepared_packet_contract.retrospective`` (stamped by prepare into
     the full packet the import door resolves server-side) — never from
     a payload-self-declared boolean, which a contaminated submission
@@ -380,15 +365,9 @@ def apply_assessment_import_policy(
     # below would otherwise let a missing or junk --attest sail through as
     # issues-only, degrading the flag the operator set into decoration.
     if attested_external and validate_attested_external_attestation(attested_attest) is None:
-        return None, [
-            "--attested-external requires --attest containing both "
-            "'without awareness' and 'unbiased'"
-        ]
+        return None, ["--attested-external requires a non-empty --attest"]
     if operator_attested and validate_attested_external_attestation(operator_attest) is None:
-        return None, [
-            "--operator-attested requires --attest containing both "
-            "'without awareness' and 'unbiased'"
-        ]
+        return None, ["--operator-attested requires a non-empty --attest"]
     if manual_override and not (isinstance(manual_attest, str) and manual_attest.strip()):
         return None, ["--manual-override requires --attest"]
 
@@ -465,10 +444,7 @@ def _apply_attested_external_policy(
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
     normalized_attest = validate_attested_external_attestation(attested_attest)
     if normalized_attest is None:
-        return None, [
-            "--attested-external requires --attest containing both "
-            "'without awareness' and 'unbiased'"
-        ]
+        return None, ["--attested-external requires a non-empty --attest"]
     if provenance_status.trusted is not True:
         return None, [
             "--attested-external requires valid blind packet provenance "
@@ -493,10 +469,7 @@ def _apply_operator_attested_policy(
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
     normalized_attest = validate_attested_external_attestation(operator_attest)
     if normalized_attest is None:
-        return None, [
-            "--operator-attested requires --attest containing both "
-            "'without awareness' and 'unbiased'"
-        ]
+        return None, ["--operator-attested requires a non-empty --attest"]
     provenance_reason = provenance_status.reason.strip() or "untrusted provenance"
     operator_policy = replace(
         policy,

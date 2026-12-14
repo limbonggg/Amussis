@@ -112,13 +112,14 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     assert completion_policy_mod._resolve_completion_strategy("keep", meta={}) == "keep"
     assert completion_policy_mod._resolve_completion_strategy(None, meta={}) is None
     assert completion_policy_mod._completion_strategy_valid("same") is True
-    assert completion_policy_mod._completion_strategy_valid("x" * 220) is True
-    assert completion_policy_mod._completion_strategy_valid("too short") is False
+    assert completion_policy_mod._completion_strategy_valid("do the things") is True
+    assert completion_policy_mod._completion_strategy_valid("") is False
 
     assert completion_policy_mod._require_prior_strategy_for_confirm({"strategy_summary": "ok"}) is True
     assert completion_policy_mod._require_prior_strategy_for_confirm({}) is False
     assert completion_policy_mod._confirm_note_valid("x" * 100) is True
-    assert completion_policy_mod._confirm_note_valid("short") is False
+    assert completion_policy_mod._confirm_note_valid("short") is True
+    assert completion_policy_mod._confirm_note_valid("  ") is False
 
     assert (
         completion_policy_mod._resolve_confirm_existing_strategy(
@@ -137,7 +138,8 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
         == "same"
     )
     assert completion_policy_mod._confirm_strategy_valid("x" * 220) is True
-    assert completion_policy_mod._confirm_strategy_valid("short") is False
+    assert completion_policy_mod._confirm_strategy_valid("short") is True
+    assert completion_policy_mod._confirm_strategy_valid("") is False
 
     monkeypatch.setattr(
         completion_decisions_mod,
@@ -153,7 +155,7 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     assert completion_policy_mod._note_cites_new_issues_or_error("no citation", si) is False
 
     out = capsys.readouterr().out
-    assert "Strategy too short" in out
+    assert "--strategy is required." in out
 
 
 @pytest.mark.parametrize(
@@ -321,17 +323,15 @@ def test_enrich_rendering_validates_report_diagnostics(capsys) -> None:
     assert "Summarize the enrichment work you did:" in message
     assert "--report is required" not in capsys.readouterr().out
 
+    assert enrich_rendering_mod._enrich_report_or_error("x" * 99) == "x" * 99
+
     with pytest.raises(TriageValidationError) as excinfo:
-        enrich_rendering_mod._enrich_report_or_error("x" * 99)
+        enrich_rendering_mod._enrich_report_or_error("   ")
 
     assert excinfo.value.exit_code == 2
     message = str(excinfo.value)
-    assert "Report too short: 99 chars (minimum 100)." in message
-    assert "Explain what enrichment you did and why steps are executor-ready." in message
-    assert "Report too short" not in capsys.readouterr().out
-
-    report = "x" * 100
-    assert enrich_rendering_mod._enrich_report_or_error(report) == report
+    assert "--report is required for --stage enrich." in message
+    assert "--report is required" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -645,7 +645,7 @@ def test_confirm_organize_passes_state_to_enrichment_gate(monkeypatch, capsys) -
     assert captured["state"] is state
     assert excinfo.value.exit_code == 2
     assert (
-        'amussis plan triage --confirm organize --attestation "This plan is correct..."'
+        'amussis plan triage --confirm organize --attestation "This plan correctly organizes <cluster>..."'
         in str(excinfo.value)
     )
     assert "--confirm organize" not in capsys.readouterr().out

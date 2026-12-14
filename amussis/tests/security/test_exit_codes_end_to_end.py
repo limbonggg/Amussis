@@ -241,12 +241,12 @@ def test_exit_2_unattested_scope_levers(tmp_path: Path) -> None:
 
     excluded = _run_cli(tmp_path, root, "exclude", "vendor/**")
     assert excluded.returncode == 2, excluded.stdout + excluded.stderr
-    assert "Exclude requires --attest" in excluded.stderr
+    assert "Exclude requires a non-empty --attest" in excluded.stderr
     assert excluded.stdout == ""
 
     rezoned = _run_cli(tmp_path, root, "zone", "set", "src/sample.py", "test")
     assert rezoned.returncode == 2, rezoned.stdout + rezoned.stderr
-    assert "requires --attest" in rezoned.stderr
+    assert "requires a non-empty --attest" in rezoned.stderr
     assert rezoned.stdout == ""
 
 
@@ -348,7 +348,7 @@ def test_exit_2_command_usage_error(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 2, result.stdout + result.stderr
-    assert "Note does not meet the minimum length." in result.stderr
+    assert "--attest is required" in result.stderr
 
 @pytest.mark.parametrize(
     ("label", "argv", "expected_fragment"),
@@ -371,12 +371,12 @@ def test_exit_2_command_usage_error(tmp_path: Path) -> None:
         (
             "suppress without an attestation",
             ["suppress", "unused"],
-            "Suppress requires --attest",
+            "Suppress requires a non-empty --attest",
         ),
         (
             "force-rescan without the attestation",
             ["scan", "--force-rescan"],
-            "--force-rescan requires --attest",
+            "--force-rescan requires a non-empty --attest",
         ),
         (
             "plan resolve of an unknown synthetic id",

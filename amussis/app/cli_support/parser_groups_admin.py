@@ -5,12 +5,6 @@ from __future__ import annotations
 import argparse
 import logging
 
-from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
-    attestation_requirement_help,
-)
-
 from .arg_types import positive_int
 from .output_options import add_output_options
 from .parser_groups_admin_review import _add_review_parser  # noqa: F401 (re-export)
@@ -72,9 +66,6 @@ def _add_move_parser(sub) -> None:
 
 
 def _add_zone_parser(sub) -> None:
-    from amussis.engine.work_queue import (  # noqa: PLC0415
-        ATTEST_EXAMPLE,
-    )
     from amussis.engine.contracts.zones import (  # noqa: PLC0415
         FINDING_REMOVING_ZONE_VALUES,
     )
@@ -117,16 +108,10 @@ def _add_zone_parser(sub) -> None:
         parents=[zone_target_sub],
     )
     attest_help = (
-        "Anti-gaming attestation. Required when the zone removes findings "
+        "Attestation required when the zone removes findings "
         "from any detector or excludes the file from scoring ("
         + ", ".join(sorted(FINDING_REMOVING_ZONE_VALUES))
-        + "). "
-        + attestation_requirement_help(
-            JUDGMENT_ATTESTATION_PHRASES,
-            JUDGMENT_ATTESTATION_ALTERNATIVES,
-        )
-        + " Example: "
-        + f'--attest "{ATTEST_EXAMPLE}"'
+        + "). A non-empty statement of what you did, recorded on the audit log."
     )
     z_set = zone_sub.add_parser(
         "set",
@@ -196,10 +181,6 @@ def _add_config_parser(sub) -> None:
         ATTESTED_OPERATOR_LEVER_KEYS,
         MIGRATION_REFUSED_KEYS,
     )
-    from amussis.engine.work_queue import (  # noqa: PLC0415
-        ATTEST_EXAMPLE,
-    )
-
     p_config = sub.add_parser("config", help="Show/set/unset project configuration")
     config_sub = p_config.add_subparsers(dest="config_action")
     config_sub.add_parser("show", help="Show all config values")
@@ -211,14 +192,11 @@ def _add_config_parser(sub) -> None:
         type=str,
         default=None,
         help=(
-            "Anti-gaming attestation. Required when KEY is an operator scope "
+            "Attestation required when KEY is an operator scope "
             "lever ("
             + ", ".join(sorted(ATTESTED_OPERATOR_LEVER_KEYS))
             + "), each of which applies to every project this user scans. "
-            + attestation_requirement_help(
-                JUDGMENT_ATTESTATION_PHRASES, JUDGMENT_ATTESTATION_ALTERNATIVES
-            )
-            + f' Example: --attest "{ATTEST_EXAMPLE}"'
+            "A non-empty statement of what you did, recorded on the audit log."
         ),
     )
     c_set.add_argument(

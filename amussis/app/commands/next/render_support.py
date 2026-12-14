@@ -152,7 +152,7 @@ def cluster_action_commands(cluster_name: str) -> dict[str, str]:
     return {
         "resolve_all": (
             f'amussis plan resolve "{cluster_name}" '
-            '--note "<what you did (min 50 chars)>" --confirm'
+            '--note "<what you did>" --confirm'
         ),
         "drill_in": f"amussis next --cluster {cluster_name} --count 10",
         "focus": f"amussis plan focus {cluster_name}",

@@ -266,8 +266,7 @@ def build_import_scores_item(
         },
         primary_command=(
             f"amussis review --import {quoted_import_file} --attested-external "
-            '--attest "I validated this review was completed without awareness '
-            'of overall score and is unbiased."'
+            '--attest "This review was completed without seeing prior scores."'
         ),
     )
 
@@ -380,13 +379,13 @@ def build_deferred_disposition_item(plan: PlanModel) -> WorkflowActionItem | Non
     wontfix_cmd = (
         'amussis plan skip --permanent "*" '
         '--note "<why this deferred work should stay wontfix>" '
-        '--attest "I have actually reviewed these deferred items and I am not gaming the score by skipping them permanently." '
+        '--attest "Reviewed these deferred items; they should stay wontfix." '
         "--confirm"
     )
     subset_wontfix_cmd = (
         "amussis plan skip --permanent <cluster-or-id> "
         '--note "<why this deferred work should stay wontfix>" '
-        '--attest "I have actually reviewed these deferred items and I am not gaming the score by skipping them permanently."'
+        '--attest "Reviewed these deferred items; they should stay wontfix."'
     )
 
     item = _workflow_action_item(

@@ -454,11 +454,7 @@ def steps_with_vague_detail(plan: PlanModel, repo_root: Path) -> list[tuple[str,
     for name, cluster in _manual_clusters_with_issues(plan):
         for i, step in enumerate(_cluster_steps(cluster)):
             detail = step.get("detail", "")
-            if not detail:
-                results.append((name, i + 1, step.get("title", "(no title)")))
-                continue
-            has_path = bool(_detail_paths(detail))
-            if len(detail) < 80 and not has_path:
+            if not detail or not _detail_paths(detail):
                 results.append((name, i + 1, step.get("title", "(no title)")))
     return results
 

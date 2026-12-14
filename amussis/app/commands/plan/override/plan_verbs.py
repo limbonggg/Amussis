@@ -333,10 +333,8 @@ def _scan_gate_locked(args: argparse.Namespace) -> None:
         print(colorize("  Scan already ran this cycle — no skip needed.", "green"))
         return
 
-    if not note or len(note.strip()) < 50:
-        raise UsageError(
-            "--skip requires --note with at least 50 chars explaining why."
-        )
+    if not note or not note.strip():
+        raise UsageError("--skip requires --note explaining why.")
 
     plan["scan_gate_skipped"] = True
     append_log_entry(
