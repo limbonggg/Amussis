@@ -482,7 +482,7 @@ def test_resolve_workflow_patterns_resolves_skipped_only_synthetic(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -532,7 +532,7 @@ def test_resolve_workflow_patterns_resolves_promoted_only_synthetic(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -579,7 +579,7 @@ def test_resolve_workflow_patterns_resolves_cluster_member_synthetic(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -679,7 +679,7 @@ def test_resolve_workflow_patterns_resolves_recorded_unconfirmed_triage_stage(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -734,8 +734,8 @@ def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
-        "live_planned_queue_empty",
-        lambda _plan: calls.append("queue_empty") or True,
+        "queue_boundary_ready",
+        lambda *_a, **_k: calls.append("boundary_ready") or True,
     )
     monkeypatch.setattr(
         resolve_workflow_mod, "state_path", lambda _args: Path("state.json")
@@ -816,7 +816,7 @@ def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -867,7 +867,7 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -993,7 +993,7 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
     )
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: False
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False
     )
 
     args = argparse.Namespace(
@@ -1164,7 +1164,7 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
         lambda *_a, **_k: None,
     )
     monkeypatch.setattr(
-        resolve_workflow_mod, "live_planned_queue_empty", lambda _plan: True
+        resolve_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: True
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -1217,6 +1217,154 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
         96.0,
         True,
     ) in seen
+
+
+def test_resolve_workflow_reconciles_when_remaining_queued_id_is_closed(
+    monkeypatch, tmp_path
+) -> None:
+    """A queued id already closed in state must not hold the drain gate.
+
+    Resolving the workflow item drains the served queue even though a
+    closed record still sits in ``queue_order``: reconcile runs, the
+    create-plan sentinel is set, and the execution drain is appended.
+    """
+    plan = {
+        "queue_order": [
+            resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID,
+            "unused::a",
+        ],
+        "epic_triage_meta": {
+            "triage_stages": {},
+            "last_completed_at": "2026-03-09T00:00:00+00:00",
+        },
+        "scan_count_at_plan_start": 9,
+    }
+    closed_issue = {
+        "id": "unused::a",
+        "detector": "unused",
+        "status": "fixed",
+        "file": "src/a.py",
+        "tier": 1,
+        "confidence": "high",
+        "summary": "unused::a",
+        "detail": {},
+    }
+    state_data = {
+        "scan_count": 10,
+        "subjective_integrity": {"target_score": 96.0},
+        "issues": {"unused::a": closed_issue},
+    }
+    seen: list[object] = []
+
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
+    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        resolve_workflow_mod, "state_path", lambda _args: tmp_path / "state.json"
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod.state_mod, "load_state", lambda _path: state_data
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod, "append_log_entry", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod, "has_open_review_issues", lambda *_a, **_k: True
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "target_strict_for_state",
+        lambda state, config=None: 96.0,
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "reconcile_plan",
+        lambda _plan, _state, *, target_strict, **_k: seen.append(
+            ("reconcile", list(_plan.get("queue_order", [])))
+        ),
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "maybe_append_execution_drain",
+        lambda *_a, **_k: seen.append("drain"),
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "maybe_append_entered_planning",
+        lambda *_a, **_k: seen.append("planning"),
+    )
+
+    args = argparse.Namespace(
+        force_resolve=False, state=None, lang=None, path=".", exclude=None
+    )
+    outcome = resolve_workflow_mod.resolve_workflow_patterns(
+        args,
+        synthetic_ids=[resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
+        real_patterns=[],
+        note="done",
+    )
+
+    assert outcome.status == "handled"
+    assert ("reconcile", ["unused::a"]) in seen
+    assert plan["refresh_state"]["workflow_plan_just_resolved"] is True
+    assert "drain" in seen
+
+
+def test_resolve_workflow_holds_drain_for_absent_id_with_unreadable_sibling(
+    monkeypatch, tmp_path
+) -> None:
+    """An absent queued id beside an unreadable sibling state stays held."""
+    (tmp_path / "state-rust.json").write_text("not json", encoding="utf-8")
+    plan = {
+        "queue_order": [
+            resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID,
+            "unused::foreign",
+        ],
+        "epic_triage_meta": {
+            "triage_stages": {},
+            "last_completed_at": "2026-03-09T00:00:00+00:00",
+        },
+        "scan_count_at_plan_start": 9,
+    }
+    state_data = {"scan_count": 10, "issues": {}}
+    seen: list[object] = []
+
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
+    monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        resolve_workflow_mod, "state_path", lambda _args: tmp_path / "state.json"
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod.state_mod, "load_state", lambda _path: state_data
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod, "append_log_entry", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "reconcile_plan",
+        lambda *_a, **_k: seen.append("reconcile"),
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "maybe_append_execution_drain",
+        lambda *_a, **_k: seen.append("drain"),
+    )
+
+    args = argparse.Namespace(
+        force_resolve=False, state=None, lang=None, path=".", exclude=None
+    )
+    outcome = resolve_workflow_mod.resolve_workflow_patterns(
+        args,
+        synthetic_ids=[resolve_workflow_mod.WORKFLOW_CREATE_PLAN_ID],
+        real_patterns=[],
+        note="done",
+    )
+
+    assert outcome.status == "handled"
+    assert seen == []
+    assert "workflow_plan_just_resolved" not in plan.get("refresh_state", {})
 
 
 def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -> None:

@@ -7,6 +7,7 @@ filesystem access.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.coercions import (
@@ -23,7 +24,7 @@ from amussis.engine.contracts.state_reads import scan_count_for_lang, work_items
 PROGRESSION_VERSION = 1
 
 
-def _scores_snapshot(state: dict[str, Any]) -> dict[str, Any]:
+def _scores_snapshot(state: Mapping[str, Any]) -> dict[str, Any]:
     """Extract ProgressionScores from state.
 
     The measured snapshot, not the raw stored tuple: a scan measured only

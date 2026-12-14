@@ -51,6 +51,8 @@ from amussis.engine._work_queue.review_scope import (
 from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
 from amussis.engine._work_queue.snapshot_partitions import (
     has_executable_objective_work,
+    queue_boundary_ready,
+    served_queued_items,
 )
 from amussis.engine._work_queue.synthetic import build_subjective_items
 from amussis.engine._work_queue.synthetic_workflow import (
@@ -92,6 +94,8 @@ __all__ = [
     "fixer_matches_issue",
     "group_queue_items",
     "has_executable_objective_work",
+    "queue_boundary_ready",
+    "served_queued_items",
     "is_auto_fix_item",
     "is_subjective_queue_item",
     "item_temporal",

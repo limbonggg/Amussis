@@ -44,7 +44,7 @@ from amussis.engine._plan.sync.pipeline import (
 )
 from amussis.engine._plan.sync.workflow import clear_score_communicated_sentinel
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
-from amussis.engine.work_queue import has_executable_objective_work
+from amussis.engine.work_queue import has_executable_objective_work, queue_boundary_ready
 
 
 def _issue(issue_id: str, detector: str = "unused") -> dict:
@@ -723,6 +723,38 @@ def test_pipeline_fallback_scan_runs_on_reset_boundary_without_unscored() -> Non
             ),
             LIFECYCLE_PHASE_REVIEW_INITIAL,
         ),
+        (
+            # Queued but suppressed: alive in state, never served.
+            lambda: (
+                {
+                    "queue_order": ["unused::a"],
+                    "plan_start_scores": {"strict": 80.0},
+                },
+                {
+                    "issues": {
+                        "unused::a": {**_issue("unused::a"), "suppressed": True},
+                    },
+                },
+            ),
+            LIFECYCLE_PHASE_SCAN,
+        ),
+        (
+            # Queued but outside the state's scan path: the snapshot
+            # universe is path-scoped, so the queued id is unserved.
+            lambda: (
+                {
+                    "queue_order": ["unused::a"],
+                    "plan_start_scores": {"strict": 80.0},
+                },
+                {
+                    "issues": {
+                        "unused::a": {**_issue("unused::a"), "file": "other/b.py"},
+                    },
+                    "scan_path": "src",
+                },
+            ),
+            LIFECYCLE_PHASE_SCAN,
+        ),
     ],
 )
 def test_phase_derivation_equivalence_matrix(build_case, expected_phase) -> None:
@@ -733,6 +765,168 @@ def test_phase_derivation_equivalence_matrix(build_case, expected_phase) -> None
 
     assert result.lifecycle_phase == expected_phase
     assert snapshot.phase == expected_phase
+
+
+@pytest.mark.parametrize("status", ["fixed", "wontfix", "false_positive"])
+def test_queued_closed_id_does_not_hold_execute_phase(status: str) -> None:
+    """A queued id the snapshot cannot serve must not persist execute.
+
+    Queue membership alone made the pipeline derive execute for closed
+    state records while the snapshot derived scan for the same plan.
+    """
+    issue = _issue("unused::a")
+    issue["status"] = status
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {"issues": {"unused::a": issue}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
+    assert plan["refresh_state"]["lifecycle_phase"] == "plan"
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+
+
+def test_queued_suppressed_open_id_does_not_hold_execute_phase() -> None:
+    issue = _issue("unused::a")
+    issue["suppressed"] = True
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {"issues": {"unused::a": issue}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+
+
+def test_queued_absent_id_does_not_hold_execute_phase() -> None:
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::ghost"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state: dict = {"issues": {}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+
+
+def test_mixed_queued_closed_and_open_ids_stay_execute() -> None:
+    """Live queued work still owns execute alongside a closed queue entry."""
+    closed = _issue("unused::a")
+    closed["status"] = "fixed"
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a", "unused::b"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {
+        "issues": {
+            "unused::a": closed,
+            "unused::b": _issue("unused::b"),
+        }
+    }
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert [item["id"] for item in snapshot.execution_items] == ["unused::b"]
+
+
+def _queued_plan(issue_id: str):
+    plan = empty_plan()
+    plan["queue_order"] = [issue_id]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    return plan
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda iss: iss.update(status="fixed"),
+        lambda iss: iss.update(status="wontfix"),
+        lambda iss: iss.update(suppressed=True),
+    ],
+)
+def test_boundary_ready_when_only_queued_id_is_unserved(mutate) -> None:
+    """Unserved queued ids must not defer the boundary forever.
+
+    Structural supersession prunes closed ids, but suppressed-open ids
+    survive it; plan-only emptiness would defer every later scan.
+    """
+    issue = _issue("unused::a")
+    mutate(issue)
+    state = {"issues": {"unused::a": issue}}
+
+    assert queue_boundary_ready(state, _queued_plan("unused::a")) is True
+
+
+def test_boundary_not_ready_while_queued_work_is_served() -> None:
+    state = {"issues": {"unused::a": _issue("unused::a")}}
+
+    assert queue_boundary_ready(state, _queued_plan("unused::a")) is False
+
+
+def test_boundary_ready_when_queued_id_outside_scan_path() -> None:
+    issue = _issue("unused::a")
+    issue["file"] = "other/b.py"
+    state = {"issues": {"unused::a": issue}, "scan_path": "src"}
+
+    assert queue_boundary_ready(state, _queued_plan("unused::a")) is True
+
+
+def test_boundary_not_ready_for_foreign_or_unreadable_absent_ids() -> None:
+    """Absent ids owned elsewhere (or possibly owned) fail closed."""
+    plan = _queued_plan("unused::foreign")
+    state: dict = {"issues": {}}
+
+    assert queue_boundary_ready(state, plan) is True
+    assert (
+        queue_boundary_ready(state, plan, other_state_ids={"unused::foreign"})
+        is False
+    )
+    assert queue_boundary_ready(state, plan, has_unreadable_sibling=True) is False
+
+
+def test_boundary_not_ready_for_protected_queued_review() -> None:
+    """Held review work stays mid-cycle: queued protected ids are served."""
+    plan = _queued_plan("review::held")
+    plan["epic_triage_meta"] = {"protected_review_issue_ids": ["review::held"]}
+    state = {"issues": {"review::held": _issue("review::held", detector="review")}}
+
+    assert queue_boundary_ready(state, plan) is False
+
+
+def test_boundary_ready_for_suppressed_canonical_request_only() -> None:
+    """A suppressing profile hides persisted requests from every lane."""
+    request = _unassessed_request()
+    plan = _queued_plan(request["id"])
+    state = {
+        "issues": {request["id"]: request},
+        "work_items": {request["id"]: dict(request)},
+        "scan_metadata": {"python": {"profile": "objective"}},
+    }
+
+    assert queue_boundary_ready(state, plan) is True
+
+
+def test_reconcile_boundary_pipeline_fires_for_suppressed_queue() -> None:
+    """The boundary block runs when the only queued id is unserved."""
+    issue = _issue("unused::a")
+    issue["suppressed"] = True
+    plan = _queued_plan("unused::a")
+    state = {"issues": {"unused::a": issue}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+
+    assert result.communicate_score is not None or result.create_plan is not None
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
 
 
 def test_auto_cluster_issues_is_noop_mid_cycle() -> None:

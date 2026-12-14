@@ -7,16 +7,12 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from amussis.engine.plan_state import PlanModel
 from amussis import state as state_mod
 from amussis.app.commands.helpers.state import state_path
-from amussis.engine.plan_triage import (
-    has_open_review_issues,
-)
 from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
-    WORKFLOW_CREATE_PLAN_ID,
+    WORKFLOW_CREATE_PLAN_ID, PlanModel,
     load_plan,
     plan_lock,
     save_plan,
@@ -25,26 +21,25 @@ from amussis.engine.plan_ops import (
     WORKFLOW_GATE_IDS,
     append_log_entry,
     blocked_triage_stages,
+    collect_known_issue_ids,
     current_lifecycle_phase,
     ensure_triage_queue,
     expand_synthetic_patterns,
     finalize_workflow_resolution,
-    live_planned_queue_empty,
     missing_triage_stages,
     reconcile_plan,
     required_triage_stages,
     resolvable_synthetic_ids, lifecycle_scan_count, scan_gate_status,
     triage_gate_stage_order,
 )
-from amussis.state_ops import (
-    maybe_append_entered_planning,
-    maybe_append_execution_drain,
-)
+from amussis.state_ops import maybe_append_entered_planning, maybe_append_execution_drain
 from amussis.engine.plan_triage import (
     TRIAGE_STAGE_NAMES,
+    has_open_review_issues,
     triage_manual_stage_command,
     triage_stage_prompt_command,
 )
+from amussis.engine.work_queue import queue_boundary_ready
 
 from .resolve_helpers import preflight_real_patterns
 from ..save_transaction import PlanSaveTransaction
@@ -349,10 +344,15 @@ def _reconcile_if_queue_drained(
     save: PlanSaveTransaction,
 ) -> None:
     """Advance postflight when resolving a workflow item drains the live queue."""
-    if not live_planned_queue_empty(plan):
-        return
     resolved_state_path = state_path(args)
     state_data = state_mod.load_state(resolved_state_path)
+    known_ids, unreadable_sibling = collect_known_issue_ids(
+        resolved_state_path, state_data
+    )
+    if not queue_boundary_ready(
+        state_data, plan, other_state_ids=known_ids, has_unreadable_sibling=unreadable_sibling
+    ):
+        return
     if WORKFLOW_CREATE_PLAN_ID in synthetic_ids and has_open_review_issues(
         state=state_data, plan=plan
     ):

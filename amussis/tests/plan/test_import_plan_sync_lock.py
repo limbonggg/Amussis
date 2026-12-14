@@ -44,7 +44,7 @@ def _patch_import_sync(
 ) -> None:
     """Stub everything around the load/mutate/save window under test."""
     monkeypatch.setattr(plan_sync_mod, "plan_path_for_state", lambda _path: plan_path)
-    monkeypatch.setattr(plan_sync_mod, "live_planned_queue_empty", lambda _plan: False)
+    monkeypatch.setattr(plan_sync_mod, "queue_boundary_ready", lambda *_a, **_k: False)
     monkeypatch.setattr(
         plan_sync_mod,
         "sync_import_scores_needed",

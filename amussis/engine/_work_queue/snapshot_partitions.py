@@ -20,6 +20,10 @@ from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine.contracts.issues import (
     counts_toward_objective_backlog, is_assessment_request, is_review_work_item,
 )
+from amussis.engine._work_queue.execution_merge import (
+    _executable_review_issue_items, _merge_execution_candidates,
+    _review_board_active,
+)
 from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
     review_blockers, scored_dimensions,
@@ -122,122 +126,6 @@ def _queued_work_ids(plan: PlanModel | None) -> set[str]:
     }
 
 
-def _review_board_active(
-    plan: PlanModel | None,
-    state: StateModel | None,
-    executable_review_ids: set[str],
-) -> bool:
-    """Whether a completed, current triage board owns execution.
-
-    Shared by the snapshot merge and the pipeline helper so it cannot drift.
-    """
-    if not executable_review_ids:
-        return False
-    meta = coerce_mapping((plan or {}).get("epic_triage_meta"))
-    if not meta.get("last_completed_at"):
-        return False
-    if not isinstance(plan, dict) or not isinstance(state, dict):
-        return True
-    triage = build_triage_snapshot(plan, state)
-    return (
-        triage.triage_has_run
-        and not triage.has_triage_in_queue
-        and not triage.is_triage_stale
-    )
-
-
-def _merge_execution_candidates(
-    *,
-    all_issue_items: list[WorkQueueItem],
-    explicit_objective_items: list[WorkQueueItem],
-    plan: PlanModel | None,
-    state: StateModel | None,
-    review_issue_ids: set[str],
-    assessment_request_ids: set[str],
-    executable_review_ids: set[str] | None = None,
-) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
-    """Merge queue-owned execution items with objective defaults.
-
-    Queued synthetic review units are added by non-execute phases in
-    ``build_queue_snapshot``; persisted execute keeps its historical gate.
-    """
-    explicit_queue_ids = _live_planned_queue_ids(plan)
-    triaged_ids = set(
-        (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
-    )
-    review_ids = executable_review_ids or set()
-    review_board_active = _review_board_active(
-        plan, state, executable_review_ids or set()
-    )
-
-    def _allowed_while_review_active(item_id: str) -> bool:
-        """Triage owns execution: only the board and triaged objectives run."""
-        return item_id in review_ids or item_id in triaged_ids
-
-    queued_non_review_items = [
-        item
-        for item in all_issue_items
-        if item.get("id", "") in explicit_queue_ids
-        and item.get("id", "") not in assessment_request_ids
-        and not (
-            review_board_active
-            and not _allowed_while_review_active(item.get("id", ""))
-        )
-    ]
-
-    if review_board_active:
-        explicit_objective_items = [
-            item
-            for item in explicit_objective_items
-            if _allowed_while_review_active(item.get("id", ""))
-        ]
-
-    execution_candidates: list[WorkQueueItem] = []
-    seen_execution_ids: set[str] = set()
-    for item in [*explicit_objective_items, *queued_non_review_items]:
-        item_id = str(item.get("id", ""))
-        if not item_id or item_id in seen_execution_ids:
-            continue
-        seen_execution_ids.add(item_id)
-        execution_candidates.append(item)
-
-    anchored_execution_items = [
-        item
-        for item in execution_candidates
-        if item.get("id", "") in explicit_queue_ids
-    ]
-    return execution_candidates, anchored_execution_items
-
-
-def _executable_review_issue_items(
-    plan: PlanModel | None,
-    state: StateModel,
-    review_issue_items: list[WorkQueueItem],
-) -> list[WorkQueueItem]:
-    """Return review findings the execution surface may serve.
-
-    Unlisted findings stay hidden until triage is current; an explicitly
-    queued finding is always shown — the queue is the source of truth.
-    """
-    if not review_issue_items or not isinstance(plan, dict):
-        return review_issue_items
-
-    triage_snapshot = build_triage_snapshot(plan, state)
-    triage_is_current = not (
-        triage_snapshot.has_triage_in_queue
-        or triage_snapshot.is_triage_stale
-        or not triage_snapshot.triage_has_run
-    )
-    if triage_is_current:
-        return review_issue_items
-    queued_ids = _live_planned_queue_ids(plan)
-    return [
-        item
-        for item in review_issue_items
-        if str(item.get("id", "")) in queued_ids
-    ]
-
-
 def has_executable_objective_work(
     state: StateModel, plan: PlanModel | None
 ) -> bool:
@@ -280,6 +168,72 @@ def has_executable_objective_work(
     if isinstance(plan, dict) and not _live_planned_queue_ids(plan):
         executable_ids -= _all_cluster_issue_ids(plan)
     return bool(executable_ids)
+
+
+def served_queued_items(
+    state: StateModel, plan: PlanModel | None
+) -> list[WorkQueueItem]:
+    """Live queued items present in the snapshot's servable universe.
+
+    Same input the snapshot partitions build from: open items at the
+    state's scan path with the live queue forced. Queued ids whose
+    records are closed, suppressed, zone-skipped, or outside the scan
+    path are absent, as are persisted assessment requests under a
+    suppressing profile (presentation-only there). Membership alone
+    does not mean the snapshot's execute lane serves the item; callers
+    that need execution specifically filter assessment requests out.
+    """
+    queued_ids = _live_planned_queue_ids(plan)
+    if not queued_ids:
+        return []
+    suppressed = subjective_synthesis_suppressed(state)
+    return [
+        item
+        for item in build_issue_items(
+            state,
+            scan_path=scan_path_of(state),
+            status_filter="open",
+            scope=None,
+            chronic=False,
+            forced_ids=queued_ids,
+        )
+        if str(item.get("id", "")) in queued_ids
+        and not (suppressed and is_assessment_request(item))
+    ]
+
+
+def queue_boundary_ready(
+    state: StateModel,
+    plan: PlanModel | None,
+    *,
+    other_state_ids: set[str] | None = None,
+    has_unreadable_sibling: bool = False,
+) -> bool:
+    """Whether no served work remains in the live queue (cycle boundary).
+
+    A queued id absent from *state* may be live work owned by a sibling
+    language state: it stays substantive when named in
+    ``other_state_ids`` or when a sibling state is unreadable (fail
+    closed). Ids present in *state* but unserved (closed, suppressed,
+    out of scope) never hold the boundary.
+    """
+    if served_queued_items(state, plan):
+        return False
+    queued_ids = _live_planned_queue_ids(plan)
+    if not queued_ids:
+        return True
+    present_ids = set(
+        (
+            coerce_mapping(state.get("work_items"))
+            or coerce_mapping(state.get("issues"))
+        ).keys()
+    )
+    foreign_ids = other_state_ids or set()
+    return not any(
+        issue_id not in present_ids
+        and (issue_id in foreign_ids or has_unreadable_sibling)
+        for issue_id in queued_ids
+    )
 
 
 def _subjective_partitions(

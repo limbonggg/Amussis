@@ -116,7 +116,7 @@ def test_plan_resolve_allows_unblocked_triage_stage(monkeypatch, capsys):
     plan = _plan_with_triage_stages("observe")
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
-    monkeypatch.setattr(override_workflow_mod, "live_planned_queue_empty", lambda _plan: False)
+    monkeypatch.setattr(override_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False)
 
     saved_plans = []
     monkeypatch.setattr(override_workflow_mod, "save_plan", lambda p, *a, **kw: saved_plans.append(p))
@@ -134,7 +134,7 @@ def test_plan_resolve_force_resolve_overrides_block(monkeypatch, capsys):
     plan = _plan_with_triage_stages()
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
-    monkeypatch.setattr(override_workflow_mod, "live_planned_queue_empty", lambda _plan: False)
+    monkeypatch.setattr(override_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False)
 
     saved_plans = []
     monkeypatch.setattr(override_workflow_mod, "save_plan", lambda p, *a, **kw: saved_plans.append(p))
@@ -152,7 +152,7 @@ def test_plan_resolve_observe_requires_strategize(monkeypatch, capsys):
     plan = _plan_with_triage_stages()
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
-    monkeypatch.setattr(override_workflow_mod, "live_planned_queue_empty", lambda _plan: False)
+    monkeypatch.setattr(override_workflow_mod, "queue_boundary_ready", lambda *_a, **_k: False)
 
     saved_plans = []
     monkeypatch.setattr(override_workflow_mod, "save_plan", lambda p, *a, **kw: saved_plans.append(p))

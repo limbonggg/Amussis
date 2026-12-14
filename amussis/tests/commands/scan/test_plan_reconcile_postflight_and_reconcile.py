@@ -980,6 +980,10 @@ class TestBoundaryDeferral:
                 "last_deferred_scan": None,
             },
         }
+        # Served queued work keeps this a mid-queue scan for the peek.
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
+        }
         plan = _plan_with_work()
         self._write_plan(tmp_path, plan)
         runtime = _boundary_runtime(tmp_path, state)
@@ -1769,14 +1773,16 @@ class TestBoundaryDeferral:
         assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
         assert issue["id"] in self._read_plan(tmp_path)["queue_order"]
 
-    def test_drain_flip_resurface_lags_one_scan_by_fold_design(
+    def test_state_aware_peek_resurfaces_skip_on_drain_scan(
         self, tmp_path, monkeypatch
     ):
-        """Resurfacing reads the peek fold inside structural reconcile.
+        """The peek predicts the drain for an unserved queued id.
 
-        On a drain flip the corrected fold would meet the threshold, but
-        resurfacing already ran with the peek-stamped fold: the skip
-        resurfaces on the next boundary scan instead.
+        The only queued id is absent from state, so the state-aware peek
+        already stamps this scan as a boundary scan: resurfacing reads
+        the boundary fold inside structural reconcile and the
+        threshold-exact skip resurfaces on this scan. The resurfaced
+        open work keeps the frozen baseline in place.
         """
         plan = _plan_with_work()
         plan["skipped"] = {
@@ -1816,11 +1822,19 @@ class TestBoundaryDeferral:
         merge_scan_results(runtime, [], {}, None)
 
         saved = self._read_plan(tmp_path)
-        # Boundary fired (drain): baseline cleared, fold corrected...
-        assert saved["plan_start_scores"] == {}
-        # ...but the threshold-exact skip did not resurface this scan.
-        assert "issue-2" in saved.get("skipped", {})
-        assert _lang_entry(runtime.state)["deferred_scans_since_boundary"] == 0
+        # The threshold-exact skip resurfaced on this scan...
+        assert "issue-2" not in saved.get("skipped", {})
+        # ...and its open status keeps the frozen baseline unrevealed.
+        assert saved["plan_start_scores"] == {
+            "strict": 70.0,
+            "overall": 75.0,
+            "objective": 72.0,
+            "verified": 68.0,
+        }
+        # Resurfacing re-queues issue-2, so the post-structural verdict
+        # defers and the correction restamps the deferred fold (the
+        # pre-scan deferred count, since this scan did not cross).
+        assert _lang_entry(runtime.state)["deferred_scans_since_boundary"] == 1
 
     def test_deferred_scans_do_not_reattribute_cycle_activity(
         self, tmp_path, monkeypatch
@@ -2024,6 +2038,10 @@ class TestBoundaryDeferral:
 
     def test_scan_history_rows_carry_no_measure_stamp(self, tmp_path, monkeypatch):
         state = _assessed_state()
+        # Served queued work keeps this a mid-queue scan for the peek.
+        state["work_items"] = {
+            "orphaned::mod.py::helper": _make_issue(status="open")
+        }
         self._write_plan(tmp_path, _plan_with_work())
         runtime = _boundary_runtime(tmp_path, state)
         _stub_merge_io(monkeypatch, runtime)

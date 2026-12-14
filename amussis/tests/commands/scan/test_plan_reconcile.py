@@ -775,7 +775,23 @@ class TestReconcilePlanPostScanProgression:
         progression_file = tmp_path / "progression.jsonl"
         plan = empty_plan()
         plan["queue_order"] = ["unused::dead-import"]
-        runtime = _runtime(state=_make_state(strict_score=74.5))
+        # A served queued id keeps this scan mid-cycle; an absent queued
+        # id would be unserved and the boundary would cross.
+        live_issue = {
+            "id": "unused::dead-import",
+            "detector": "unused",
+            "status": "open",
+            "file": "src/app.py",
+            "tier": 1,
+            "confidence": "high",
+            "summary": "unused::dead-import",
+            "detail": {},
+        }
+        runtime = _runtime(
+            state=_make_state(
+                issues={"unused::dead-import": live_issue}, strict_score=74.5
+            )
+        )
 
         monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
@@ -910,3 +926,101 @@ class TestPersistStateOnlyAfterStatusSync:
 
         calls = self._run(monkeypatch, tmp_path, sync)
         assert calls == [1]
+
+
+class TestPeekScanDeferred:
+    """The pre-merge peek keys on served queue work, not raw queue_order."""
+
+    @staticmethod
+    def _peek_runtime(tmp_path: Path, payload: dict, *, with_state: bool = True):
+        plan = empty_plan()
+        plan["queue_order"] = payload.get("queue_order", [])
+        plan["plan_start_scores"] = {"strict": 80.0}
+        (tmp_path / "plan.json").write_text(json.dumps(plan))
+        runtime = SimpleNamespace(
+            force_rescan=False,
+            state_path=tmp_path / "state.json",
+        )
+        if with_state:
+            runtime.state = payload["state"]
+        return runtime
+
+    @staticmethod
+    def _issue(**overrides) -> dict:
+        issue = {
+            "id": "unused::a",
+            "detector": "unused",
+            "status": "open",
+            "file": "src/app.py",
+            "tier": 1,
+            "confidence": "high",
+            "summary": "unused::a",
+            "detail": {},
+        }
+        issue.update(overrides)
+        return issue
+
+    def test_queued_fixed_id_crosses_boundary(self, tmp_path: Path) -> None:
+        issue = self._issue(status="fixed")
+        runtime = self._peek_runtime(
+            tmp_path,
+            {"queue_order": ["unused::a"], "state": {"issues": {"unused::a": issue}}},
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is False
+
+    def test_queued_suppressed_id_crosses_boundary(self, tmp_path: Path) -> None:
+        issue = self._issue(suppressed=True)
+        runtime = self._peek_runtime(
+            tmp_path,
+            {"queue_order": ["unused::a"], "state": {"issues": {"unused::a": issue}}},
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is False
+
+    def test_queued_open_id_still_defers(self, tmp_path: Path) -> None:
+        issue = self._issue()
+        runtime = self._peek_runtime(
+            tmp_path,
+            {"queue_order": ["unused::a"], "state": {"issues": {"unused::a": issue}}},
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is True
+
+    def test_plan_read_failure_fails_closed_deferred(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        def fail_load(_path):
+            raise ValueError("synthetic unreadable plan")
+
+        monkeypatch.setattr(reconcile_mod, "load_plan", fail_load)
+        runtime = self._peek_runtime(
+            tmp_path, {"queue_order": [], "state": {"issues": {}}}
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is True
+
+    def test_without_runtime_state_is_deferred_with_queued_work(
+        self, tmp_path: Path
+    ) -> None:
+        """An unavailable state fails closed even with queued work listed."""
+        runtime = self._peek_runtime(
+            tmp_path, {"queue_order": ["unused::a"]}, with_state=False
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is True
+
+    def test_without_runtime_state_is_deferred_even_when_queue_empty(
+        self, tmp_path: Path
+    ) -> None:
+        """An unavailable state cannot prove the boundary, even drained."""
+        runtime = self._peek_runtime(
+            tmp_path, {"queue_order": []}, with_state=False
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is True
+
+    def test_unreadable_sibling_holds_boundary_for_absent_queued_id(
+        self, tmp_path: Path
+    ) -> None:
+        """An absent queued id beside an unreadable sibling stays deferred."""
+        (tmp_path / "state-rust.json").write_text("not json", encoding="utf-8")
+        runtime = self._peek_runtime(
+            tmp_path,
+            {"queue_order": ["unused::foreign"], "state": {"issues": {}}},
+        )
+        assert reconcile_mod.peek_scan_deferred(runtime) is True

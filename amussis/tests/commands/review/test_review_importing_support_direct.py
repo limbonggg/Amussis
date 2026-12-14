@@ -66,8 +66,8 @@ def _patch_basic_plan_sync_runtime(
     monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
     monkeypatch.setattr(
         plan_sync_mod,
-        "live_planned_queue_empty",
-        lambda _plan: True,
+        "queue_boundary_ready",
+        lambda *_a, **_k: True,
     )
     monkeypatch.setattr(
         plan_sync_mod,
@@ -361,8 +361,8 @@ def test_sync_plan_after_import_emits_plan_checkpoint_when_subjective_review_cle
     )
     monkeypatch.setattr(
         plan_sync_mod,
-        "live_planned_queue_empty",
-        lambda _plan: True,
+        "queue_boundary_ready",
+        lambda *_a, **_k: True,
     )
     monkeypatch.setattr(
         plan_sync_mod,
@@ -457,8 +457,8 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_boundary_not_
     )
     monkeypatch.setattr(
         plan_sync_mod,
-        "live_planned_queue_empty",
-        lambda _plan: False,
+        "queue_boundary_ready",
+        lambda *_a, **_k: False,
     )
     monkeypatch.setattr(
         plan_sync_mod,
@@ -515,8 +515,8 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_already_resol
     )
     monkeypatch.setattr(
         plan_sync_mod,
-        "live_planned_queue_empty",
-        lambda _plan: True,
+        "queue_boundary_ready",
+        lambda *_a, **_k: True,
     )
     monkeypatch.setattr(
         plan_sync_mod,
@@ -725,7 +725,7 @@ def test_sync_plan_after_import_keeps_workflow_before_triage(monkeypatch) -> Non
             triage=plan_constants_mod.QueueSyncResult(injected=["triage::observe"]),
         )
     monkeypatch.setattr(plan_sync_mod, "reconcile_plan", fake_reconcile)
-    monkeypatch.setattr(plan_sync_mod, "live_planned_queue_empty", lambda _plan: True)
+    monkeypatch.setattr(plan_sync_mod, "queue_boundary_ready", lambda *_a, **_k: True)
     monkeypatch.setattr(
         plan_sync_mod,
         "append_log_entry",
@@ -747,6 +747,89 @@ def test_sync_plan_after_import_keeps_workflow_before_triage(monkeypatch) -> Non
     action, detail = entries[-1]
     assert action == "review_import_sync"
     assert detail["workflow_injected_ids"] == ["workflow::create-plan"]
+
+
+def _import_sync_entry_mocks(monkeypatch, plan, seen):
+    monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
+    monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
+    monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "sync_plan_after_review_import",
+        lambda _plan, _state, inject_triage=False: SimpleNamespace(
+            new_ids={"review::x"},
+            added_to_queue=["review::x"],
+            stale_pruned_from_queue=[],
+            triage_injected=False,
+            triage_injected_ids=[],
+            triage_deferred=False,
+        ),
+    )
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "sync_import_scores_needed",
+        lambda _plan, _state, assessment_mode, **_kwargs: _no_changes(),
+    )
+
+    def _reconcile(_plan, _state, target_strict, **_kwargs):
+        seen.append("reconcile")
+        _plan["queue_order"].append("workflow::create-plan")
+        return plan_sync_mod.ReconcileResult()
+
+    monkeypatch.setattr(plan_sync_mod, "reconcile_plan", _reconcile)
+    monkeypatch.setattr(plan_sync_mod, "append_log_entry", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        plan_sync_mod, "maybe_append_entered_planning", lambda *_a, **_k: None
+    )
+
+
+def test_sync_plan_after_import_reconciles_when_queued_id_is_closed(monkeypatch) -> None:
+    """A closed queued record must not hold the pre-import boundary gate.
+
+    The queue still lists ``unused::a`` but state already marks it
+    fixed, so the import reconciles and the workflow item lands.
+    """
+    plan = {"queue_order": ["unused::a"]}
+    seen: list[str] = []
+    _import_sync_entry_mocks(monkeypatch, plan, seen)
+    closed_issue = {
+        "id": "unused::a",
+        "detector": "unused",
+        "status": "fixed",
+        "file": "src/a.py",
+        "tier": 1,
+        "confidence": "high",
+        "summary": "unused::a",
+        "detail": {},
+    }
+
+    plan_sync_mod.sync_plan_after_import(
+        state={"issues": {"unused::a": closed_issue}},
+        diff={"new": 1, "reopened": 0},
+        assessment_mode="issues_only",
+    )
+
+    assert seen == ["reconcile"]
+    assert "workflow::create-plan" in plan["queue_order"]
+
+
+def test_sync_plan_after_import_holds_boundary_for_unreadable_sibling(
+    monkeypatch, tmp_path
+) -> None:
+    """An absent queued id beside an unreadable sibling state stays held."""
+    (tmp_path / "state-rust.json").write_text("not json", encoding="utf-8")
+    plan = {"queue_order": ["unused::foreign"]}
+    seen: list[str] = []
+    _import_sync_entry_mocks(monkeypatch, plan, seen)
+
+    plan_sync_mod.sync_plan_after_import(
+        state={"issues": {}},
+        diff={"new": 1, "reopened": 0},
+        assessment_mode="issues_only",
+        request=_sync_request(state_file=tmp_path / "state.json"),
+    )
+
+    assert seen == []
 
 
 def test_sync_plan_after_import_reuses_plan_aware_policy(monkeypatch) -> None:
@@ -1028,7 +1111,7 @@ def test_sync_plan_after_import_imported_ids_do_not_starve_workflow_triage(
     monkeypatch.setattr(
         plan_sync_mod, "append_progression_event", lambda *_a, **_k: None
     )
-    # Deliberately NOT mocked: live_planned_queue_empty,
+    # Deliberately NOT mocked: queue_boundary_ready,
     # sync_plan_after_review_import, and reconcile_plan all run for real.
 
     outcome = plan_sync_mod.sync_plan_after_import(
@@ -1136,7 +1219,7 @@ def test_sync_plan_after_import_skips_mid_cycle_reconcile_for_assessment_only_im
         lambda _plan, _state, target_strict, **_kwargs: reconcile_calls.append((_plan, _state, target_strict))
         or plan_sync_mod.ReconcileResult(),
     )
-    monkeypatch.setattr(plan_sync_mod, "live_planned_queue_empty", lambda _plan: False)
+    monkeypatch.setattr(plan_sync_mod, "queue_boundary_ready", lambda *_a, **_k: False)
     monkeypatch.setattr(
         plan_sync_mod,
         "append_log_entry",

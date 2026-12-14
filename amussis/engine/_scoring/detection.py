@@ -41,7 +41,7 @@ _FILE_CAP_MID = 1.5
 _FILE_CAP_LOW = 1.0
 
 
-def merge_potentials(potentials_by_lang: dict[str, dict[str, int]]) -> dict[str, int]:
+def merge_potentials(potentials_by_lang: Mapping[str, object]) -> dict[str, int]:
     """Sum headline potentials across languages per detector.
 
     ``potentials`` is persisted input, so a per-detector index can be a legacy

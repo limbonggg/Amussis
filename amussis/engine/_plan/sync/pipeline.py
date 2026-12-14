@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -44,6 +43,7 @@ from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
+from amussis.engine._plan.sync.pipeline_result import ReconcileResult
 from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.sync.workflow import (
     sync_communicate_score_needed,
@@ -59,51 +59,6 @@ _SCAN_PHASE_WORKFLOW_IDS = {WORKFLOW_DEFERRED_DISPOSITION_ID, WORKFLOW_RUN_SCAN_
 _POSTFLIGHT_WORKFLOW_IDS = (PRE_REVIEW_WORKFLOW_IDS - _SCAN_PHASE_WORKFLOW_IDS) | {
     WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_COMMUNICATE_SCORE_ID, WORKFLOW_CREATE_PLAN_ID
 }
-
-
-@dataclass
-class ReconcileResult:
-    """Mutation summary for one boundary-triggered reconcile pass."""
-
-    subjective: QueueSyncResult | None = None
-    auto_cluster_changes: int = 0
-    communicate_score: QueueSyncResult | None = None
-    create_plan: QueueSyncResult | None = None
-    triage: QueueSyncResult | None = None
-    lifecycle_phase: str = ""
-    lifecycle_phase_changed: bool = False
-    queue_entries_pruned: list[str] | None = None
-    phase_cleanup_pruned: list[str] | None = None
-    checkpoint_plan_start: dict | None = None
-    checkpoint_prev_start: dict | None = None
-    protected_triage_flipped: list[str] = field(default_factory=list)
-
-    @property
-    def dirty(self) -> bool:
-        return any(
-            (
-                self.subjective is not None and bool(self.subjective.changes),
-                self.auto_cluster_changes > 0,
-                self.communicate_score is not None and bool(self.communicate_score.changes),
-                self.create_plan is not None and bool(self.create_plan.changes),
-                self.triage is not None
-                and bool(
-                    self.triage.changes or getattr(self.triage, "deferred", False)
-                ),
-                self.lifecycle_phase_changed,
-                bool(self.queue_entries_pruned) or bool(self.phase_cleanup_pruned),
-                bool(self.protected_triage_flipped),
-            )
-        )
-
-    @property
-    def workflow_injected_ids(self) -> list[str]:
-        injected: list[str] = []
-        for result in (self.communicate_score, self.create_plan):
-            if result is None:
-                continue
-            injected.extend(list(result.injected))
-        return injected
 
 
 def _current_scores(state: StateModel) -> ScoreSnapshot:
@@ -210,7 +165,17 @@ def _resolve_reconcile_display_phase(
             and not is_assessment_request(issue)
         ):
             promoted_execution_ids.add(issue_id)
-    has_real_work = bool(execution_ids)
+    # Queue membership alone is not execution work: a queued id the
+    # snapshot universe cannot serve (closed, suppressed, zone-skipped,
+    # or outside the scan path) must not hold the persisted phase in
+    # execute while the snapshot derives scan. Assessment requests are
+    # review-lane work, never execute-lane work.
+    from amussis.engine.work_queue import served_queued_items
+
+    has_real_work = any(
+        not is_assessment_request(item)
+        for item in served_queued_items(state, plan)
+    )
     if suppressed and not has_real_work:
         # Fresh mechanical work is not queued yet; mirror the snapshot,
         # which serves executable objectives regardless of queue_order.
@@ -524,7 +489,17 @@ def reconcile_plan(
         if result.subjective.changes:
             _log_gate_changes(plan, "sync_subjective", {"changes": True})
 
-    at_queue_boundary = live_planned_queue_empty(policy_plan) or force_rescan
+    from amussis.engine.work_queue import queue_boundary_ready
+
+    at_queue_boundary = (
+        queue_boundary_ready(
+            state,
+            policy_plan,
+            other_state_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        )
+        or force_rescan
+    )
     if at_queue_boundary:
         result.auto_cluster_changes = int(
             auto_cluster_issues(
