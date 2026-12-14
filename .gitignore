@@ -62,3 +62,7 @@ dev/website/
 
 .amussis-scanlab/
 local/
+
+# Internal research and report artifacts
+/reports/
+/AUDIT-2026-12-14.md
