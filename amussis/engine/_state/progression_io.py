@@ -124,7 +124,7 @@ def append_progression_event(
         nofollow = getattr(os, "O_NOFOLLOW", 0)
         if nofollow:
             flags |= nofollow
-        fd = os.open(str(target), flags)
+        fd = os.open(str(target), flags, 0o600)
         try:
             size = os.fstat(fd).st_size
             if size > 0:
