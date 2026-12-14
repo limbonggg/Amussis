@@ -22,11 +22,7 @@ from amussis.base.output.write_result import write_text_result
 from amussis.base.rounding import display_score
 from amussis.state_scoring import score_snapshot
 
-D3_CDN_URL = "https://d3js.org/d3.v7.min.js"
-
-
 __all__ = [
-    "D3_CDN_URL",
     "TreeTextOptions",
     "generate_tree_text",
     "generate_visualization",
@@ -74,7 +70,6 @@ def generate_visualization(
             return "N/A"
 
         replacements = {
-            "__D3_CDN_URL__": D3_CDN_URL,
             "__TREE_DATA__": tree_json,
             "__TOTAL_FILES__": str(total_files),
             "__TOTAL_LOC__": f"{total_loc:,}",

@@ -26,6 +26,7 @@
   #breadcrumb span:hover { text-decoration: underline; }
 
   #chart { width: 100vw; height: calc(100vh - 85px); }
+  #chart svg { display: block; }
 
   #tooltip { position: fixed; pointer-events: none; background: #1c2128; border: 1px solid #30363d;
              border-radius: 6px; padding: 10px 14px; font-size: 12px; line-height: 1.5;
@@ -56,47 +57,150 @@
   </div>
 </div>
 <div id="breadcrumb"><span data-depth="0">src</span></div>
-<div id="chart"></div>
+<div id="chart"><svg id="treemap"></svg></div>
 <div id="tooltip"></div>
 
-<script src="__D3_CDN_URL__"></script>
 <script>
 const data = __TREE_DATA__;
 const chartEl = document.getElementById('chart');
+const svg = document.getElementById('treemap');
+const SVGNS = svg.namespaceURI;
 const tooltip = document.getElementById('tooltip');
 const breadcrumbEl = document.getElementById('breadcrumb');
 function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 const colorSelect = document.getElementById('colorMode');
 
-// Color scales
-const cruftScale = d3.scaleSequential(d3.interpolateRdYlGn).domain([10, 0]);
-const couplingScale = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, 40]);
-const locScale = d3.scaleSequential(d3.interpolateBlues).domain([0, 800]);
+function el(name, attrs, parent) {
+  const n = document.createElementNS(SVGNS, name);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+
+// Color scales (multi-stop interpolation, same domains as before)
+function hexRgb(hex) {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+function scale(palette, t) {
+  t = Math.max(0, Math.min(1, t));
+  const pos = t * (palette.length - 1);
+  const i = Math.min(Math.floor(pos), palette.length - 2);
+  const f = pos - i;
+  const a = hexRgb(palette[i]), b = hexRgb(palette[i + 1]);
+  return 'rgb(' + a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(',') + ')';
+}
+const RD_YL_GN = ['#a50026', '#d73027', '#f46d43', '#fdae61', '#fee090', '#ffffbf',
+                  '#d9ef8b', '#a6d854', '#66bd63', '#1a9850', '#006837'];
+const YL_OR_RD = ['#ffffcc', '#ffeda0', '#fed976', '#feb24c', '#fd8d3c',
+                  '#fc4e2a', '#e31a1c', '#bd0026', '#800026'];
+const BLUES = ['#f7fbff', '#deebf7', '#c6dbef', '#9ecae1', '#6baed6',
+               '#4292c6', '#2171b5', '#08519c', '#08306b'];
 
 let colorMode = 'issues';
 
 function getColor(d) {
   if (!d.data.loc) return '#21262d';
   const dd = d.data;
-  if (colorMode === 'issues') return cruftScale(Math.min(dd.issues_open || 0, 10));
-  if (colorMode === 'coupling') return couplingScale(Math.min((dd.fan_in||0) + (dd.fan_out||0), 40));
-  if (colorMode === 'loc') return locScale(Math.min(dd.loc||0, 800));
+  if (colorMode === 'issues') return scale(RD_YL_GN, 1 - Math.min(dd.issues_open || 0, 10) / 10);
+  if (colorMode === 'coupling') return scale(YL_OR_RD, Math.min((dd.fan_in || 0) + (dd.fan_out || 0), 40) / 40);
+  if (colorMode === 'loc') return scale(BLUES, Math.min(dd.loc || 0, 800) / 800);
   return '#21262d';
 }
 
 function isLightBg(color) {
-  const c = d3.color(color);
-  return c ? (c.r * 0.299 + c.g * 0.587 + c.b * 0.114) > 140 : false;
+  const m = color.match(/\d+/g);
+  if (!m || m.length < 3) return false;
+  return (m[0] * 0.299 + m[1] * 0.587 + m[2] * 0.114) > 140;
 }
 
-// Build D3 hierarchy
-const root = d3.hierarchy(data)
-  .sum(d => d.loc || 0)
-  .sort((a, b) => (b.value || 0) - (a.value || 0));
+// Build hierarchy: value is summed LOC, children sorted descending by value
+function build(nodeData, parent) {
+  const node = { data: nodeData, parent: parent, children: null, value: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
+  if (nodeData.children && nodeData.children.length) {
+    node.children = nodeData.children.map(c => build(c, node));
+    node.value = node.children.reduce((s, c) => s + c.value, 0);
+    node.children.sort((a, b) => b.value - a.value);
+  } else {
+    node.value = nodeData.loc || 0;
+  }
+  return node;
+}
+const root = build(data, null);
 
 let currentFocus = root;
 
-const svg = d3.select('#chart').append('svg');
+function ancestors(node) {
+  const a = [];
+  for (let n = node; n; n = n.parent) a.push(n);
+  return a.reverse();
+}
+function leaves(node) {
+  if (!node.children) return [node];
+  let out = [];
+  node.children.forEach(c => { out = out.concat(leaves(c)); });
+  return out;
+}
+
+// Squarified treemap layout
+function worstRatio(row, side) {
+  let s = 0, mx = 0, mn = Infinity;
+  row.forEach(it => { s += it.v; mx = Math.max(mx, it.v); mn = Math.min(mn, it.v); });
+  return Math.max(side * side * mx / (s * s), s * s / (side * side * mn));
+}
+function layoutRow(row, rect) {
+  const w = rect.x1 - rect.x0, h = rect.y1 - rect.y0;
+  const sum = row.reduce((s, it) => s + it.v, 0);
+  if (w >= h) {
+    const strip = sum / h;
+    let y = rect.y0;
+    row.forEach(it => {
+      const hh = it.v / strip;
+      it.node.x0 = rect.x0; it.node.x1 = rect.x0 + strip;
+      it.node.y0 = y; it.node.y1 = y + hh; y += hh;
+    });
+    rect.x0 += strip;
+  } else {
+    const strip = sum / w;
+    let x = rect.x0;
+    row.forEach(it => {
+      const ww = it.v / strip;
+      it.node.x0 = x; it.node.x1 = x + ww;
+      it.node.y0 = rect.y0; it.node.y1 = rect.y0 + strip; x += ww;
+    });
+    rect.y0 += strip;
+  }
+}
+function squarify(children, x0, y0, x1, y1, total) {
+  const area = (x1 - x0) * (y1 - y0);
+  children.forEach(c => { c.x0 = c.x1 = x0; c.y0 = c.y1 = y0; });
+  if (area <= 0 || total <= 0) return;
+  const items = children.filter(c => c.value > 0).map(c => ({ node: c, v: c.value / total * area }));
+  const rect = { x0: x0, y0: y0, x1: x1, y1: y1 };
+  let row = [];
+  items.forEach(it => {
+    const side = Math.min(rect.x1 - rect.x0, rect.y1 - rect.y0);
+    if (side <= 0) { row = []; return; }
+    if (!row.length || worstRatio(row, side) >= worstRatio(row.concat([it]), side)) {
+      row.push(it);
+    } else {
+      layoutRow(row, rect);
+      row = [it];
+    }
+  });
+  if (row.length) layoutRow(row, rect);
+}
+function layout(node, x0, y0, x1, y1) {
+  node.x0 = x0; node.y0 = y0; node.x1 = x1; node.y1 = y1;
+  if (!node.children || !node.children.length) return;
+  const padTop = node === currentFocus ? 0 : 18;
+  const ix0 = x0 + 2, iy0 = y0 + padTop, ix1 = x1 - 2, iy1 = y1 - 2;
+  squarify(node.children, ix0, iy0, ix1, iy1, node.value);
+  node.children.forEach(c => {
+    const cx0 = Math.min(c.x0 + 0.5, c.x1), cx1 = Math.max(c.x1 - 0.5, c.x0);
+    const cy0 = Math.min(c.y0 + 0.5, c.y1), cy1 = Math.max(c.y1 - 0.5, c.y0);
+    layout(c, cx0, cy0, cx1, cy1);
+  });
+}
 
 function getSize() {
   return [chartEl.clientWidth, chartEl.clientHeight];
@@ -104,30 +208,23 @@ function getSize() {
 
 function render(focus) {
   currentFocus = focus;
-  const [W, H] = getSize();
-  svg.attr('width', W).attr('height', H);
+  const size = getSize();
+  const W = size[0], H = size[1];
+  svg.setAttribute('width', W);
+  svg.setAttribute('height', H);
+  layout(focus, 0, 0, W, H);
 
-  // Layout this subtree
-  d3.treemap()
-    .size([W, H])
-    .paddingTop(d => d === focus ? 0 : 18)
-    .paddingRight(2).paddingBottom(2).paddingLeft(2)
-    .paddingInner(1)
-    .round(true)(focus);
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
 
-  svg.selectAll('*').remove();
-
-  // Breadcrumb
-  const ancestors = focus.ancestors().reverse();
-  breadcrumbEl.innerHTML = ancestors.map((a, i) =>
-    i < ancestors.length - 1
+  const anc = ancestors(focus);
+  breadcrumbEl.innerHTML = anc.map((a, i) =>
+    i < anc.length - 1
       ? `<span data-depth="${i}">${esc(a.data.name)}</span>`
       : `<strong>${esc(a.data.name)}</strong>`
   ).join(' / ');
 
   if (!focus.children) return;
 
-  // Render each immediate child
   focus.children.forEach(child => {
     if (child.children) {
       renderDir(child);
@@ -142,37 +239,32 @@ function renderDir(dir) {
   const h = dir.y1 - dir.y0;
   if (w < 3 || h < 3) return;
 
-  const g = svg.append('g');
+  const g = el('g', {}, svg);
 
-  // Directory background
-  g.append('rect')
-    .attr('x', dir.x0).attr('y', dir.y0)
-    .attr('width', w).attr('height', h)
-    .attr('fill', '#161b22')
-    .attr('stroke', '#30363d').attr('stroke-width', 0.5)
-    .attr('rx', 2)
-    .style('cursor', 'pointer')
-    .on('click', () => render(dir))
-    .on('mouseenter', e => showDirTooltip(e, dir))
-    .on('mousemove', moveTooltip)
-    .on('mouseleave', hideTooltip);
+  const rect = el('rect', {
+    x: dir.x0, y: dir.y0, width: w, height: h,
+    fill: '#161b22', stroke: '#30363d', 'stroke-width': 0.5, rx: 2
+  }, g);
+  rect.style.cursor = 'pointer';
+  rect.addEventListener('click', () => render(dir));
+  rect.addEventListener('mouseenter', e => showDirTooltip(e, dir));
+  rect.addEventListener('mousemove', moveTooltip);
+  rect.addEventListener('mouseleave', hideTooltip);
 
-  // Directory label
   if (w > 30) {
     const maxChars = Math.floor((w - 8) / 7);
     const label = dir.data.name.length > maxChars
       ? dir.data.name.slice(0, maxChars - 1) + '…'
       : dir.data.name;
-    g.append('text')
-      .attr('x', dir.x0 + 4).attr('y', dir.y0 + 13)
-      .attr('fill', '#8b949e').attr('font-size', '11px').attr('font-weight', 500)
-      .style('pointer-events', 'none')
-      .text(label + '/');
+    const t = el('text', {
+      x: dir.x0 + 4, y: dir.y0 + 13,
+      fill: '#8b949e', 'font-size': '11px', 'font-weight': 500
+    }, g);
+    t.style.pointerEvents = 'none';
+    t.textContent = label + '/';
   }
 
-  // Render all leaf descendants
-  const leaves = dir.descendants().filter(d => !d.children);
-  leaves.forEach(leaf => renderLeaf(g, leaf));
+  leaves(dir).forEach(leaf => renderLeaf(g, leaf));
 }
 
 function renderLeaf(parent, d) {
@@ -181,29 +273,27 @@ function renderLeaf(parent, d) {
   if (w < 2 || h < 2) return;
 
   const color = getColor(d);
-  parent.append('rect')
-    .attr('x', d.x0).attr('y', d.y0)
-    .attr('width', w).attr('height', h)
-    .attr('fill', color)
-    .attr('stroke', '#0d1117').attr('stroke-width', 0.5)
-    .attr('rx', 1)
-    .style('cursor', 'pointer')
-    .on('click', e => { e.stopPropagation(); })
-    .on('mouseenter', e => showFileTooltip(e, d))
-    .on('mousemove', moveTooltip)
-    .on('mouseleave', hideTooltip);
+  const rect = el('rect', {
+    x: d.x0, y: d.y0, width: w, height: h,
+    fill: color, stroke: '#0d1117', 'stroke-width': 0.5, rx: 1
+  }, parent);
+  rect.style.cursor = 'pointer';
+  rect.addEventListener('click', e => { e.stopPropagation(); });
+  rect.addEventListener('mouseenter', e => showFileTooltip(e, d));
+  rect.addEventListener('mousemove', moveTooltip);
+  rect.addEventListener('mouseleave', hideTooltip);
 
-  // File name label
   if (w > 30 && h > 14) {
     const name = d.data.name.replace(/\.(tsx?|jsx?)$/, '');
     const maxChars = Math.floor((w - 6) / 6);
     const label = name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name;
-    parent.append('text')
-      .attr('x', d.x0 + 3).attr('y', d.y0 + 11)
-      .attr('fill', isLightBg(color) ? '#0d1117' : '#e6edf3')
-      .attr('font-size', '10px').attr('font-weight', 600)
-      .style('pointer-events', 'none')
-      .text(label);
+    const t = el('text', {
+      x: d.x0 + 3, y: d.y0 + 11,
+      fill: isLightBg(color) ? '#0d1117' : '#e6edf3',
+      'font-size': '10px', 'font-weight': 600
+    }, parent);
+    t.style.pointerEvents = 'none';
+    t.textContent = label;
   }
 }
 
@@ -211,16 +301,16 @@ function renderLeaf(parent, d) {
 function showFileTooltip(event, d) {
   const dd = d.data;
   let html = `<div class="tt-path">${esc(dd.path || dd.name)}</div><div class="tt-stats">`;
-  html += `<strong>${(dd.loc||0).toLocaleString()}</strong> LOC`;
-  html += ` · Fan-in: <strong>${dd.fan_in||0}</strong> · Fan-out: <strong>${dd.fan_out||0}</strong>`;
+  html += `<strong>${(dd.loc || 0).toLocaleString()}</strong> LOC`;
+  html += ` · Fan-in: <strong>${dd.fan_in || 0}</strong> · Fan-out: <strong>${dd.fan_out || 0}</strong>`;
   if (dd.issues_open > 0)
     html += ` · <strong style="color:#f0883e">${dd.issues_open} issues</strong>`;
   html += `</div>`;
   if (dd.issue_summaries && dd.issue_summaries.length) {
     html += `<div class="tt-issues">`;
-    dd.issue_summaries.slice(0,5).forEach(s => { html += `<div class="tt-issue">• ${esc(s)}</div>`; });
+    dd.issue_summaries.slice(0, 5).forEach(s => { html += `<div class="tt-issue">• ${esc(s)}</div>`; });
     if (dd.issue_summaries.length > 5)
-      html += `<div class="tt-issue">… +${dd.issue_summaries.length-5} more</div>`;
+      html += `<div class="tt-issue">… +${dd.issue_summaries.length - 5} more</div>`;
     html += `</div>`;
   }
   tooltip.innerHTML = html;
@@ -229,12 +319,12 @@ function showFileTooltip(event, d) {
 }
 
 function showDirTooltip(event, d) {
-  const leaves = d.leaves();
-  const loc = d3.sum(leaves, l => l.data.loc || 0);
-  const issues = d3.sum(leaves, l => l.data.issues_open || 0);
-  const path = d.ancestors().reverse().map(a => a.data.name).join('/');
+  const dirLeaves = leaves(d);
+  const loc = dirLeaves.reduce((s, l) => s + (l.data.loc || 0), 0);
+  const issues = dirLeaves.reduce((s, l) => s + (l.data.issues_open || 0), 0);
+  const path = ancestors(d).map(a => a.data.name).join('/');
   let html = `<div class="tt-path">${esc(path)}/</div><div class="tt-stats">`;
-  html += `<strong>${leaves.length}</strong> files · <strong>${loc.toLocaleString()}</strong> LOC`;
+  html += `<strong>${dirLeaves.length}</strong> files · <strong>${loc.toLocaleString()}</strong> LOC`;
   if (issues > 0) html += ` · <strong style="color:#f0883e">${issues} issues</strong>`;
   html += `</div>`;
   tooltip.innerHTML = html;
@@ -257,8 +347,8 @@ breadcrumbEl.addEventListener('click', e => {
   const span = e.target.closest('span[data-depth]');
   if (!span) return;
   const depth = parseInt(span.dataset.depth);
-  const ancestors = currentFocus.ancestors().reverse();
-  if (depth < ancestors.length) render(ancestors[depth]);
+  const anc = ancestors(currentFocus);
+  if (depth < anc.length) render(anc[depth]);
 });
 
 // Color mode

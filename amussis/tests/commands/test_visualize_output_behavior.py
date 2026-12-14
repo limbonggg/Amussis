@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,18 +11,54 @@ import pytest
 from amussis.app.commands.viz import cmd_tree, cmd_viz
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.output._viz_cmd_context import load_cmd_context
-from amussis.app.output.visualize import (
-    D3_CDN_URL,
-    generate_visualization,
-)
+from amussis.app.output.visualize import generate_visualization
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.contract import OutputResult
 
 
-class TestConstants:
-    def test_d3_cdn_url_is_https(self):
-        assert D3_CDN_URL.startswith("https://")
-        assert "d3" in D3_CDN_URL
+class TestOfflineTreemap:
+    """The generated treemap must render offline with no remote script."""
+
+    def _generate(self, monkeypatch, tmp_path):
+        files = [
+            {"path": "pkg/alpha.py", "abs_path": str(tmp_path / "pkg/alpha.py"), "loc": 120},
+            {"path": "pkg/beta.py", "abs_path": str(tmp_path / "pkg/beta.py"), "loc": 80},
+            {"path": "top.py", "abs_path": str(tmp_path / "top.py"), "loc": 40},
+        ]
+        monkeypatch.setattr(
+            "amussis.app.output.visualize._collect_file_data",
+            lambda _path, _lang=None: files,
+        )
+        monkeypatch.setattr(
+            "amussis.app.output.visualize._build_dep_graph_for_path",
+            lambda _path, _lang=None: {},
+        )
+        html, result = generate_visualization(tmp_path, state={}, output=None, lang=None)
+        assert result.ok is True
+        return html
+
+    def test_no_remote_script_or_cdn_reference(self, monkeypatch, tmp_path):
+        html = self._generate(monkeypatch, tmp_path)
+        assert not re.search(r"<script\b[^>]*\bsrc\s*=", html, re.IGNORECASE)
+        assert not re.search(r"<script\b[^>]*https?://", html, re.IGNORECASE)
+        assert "d3js.org" not in html.lower()
+        assert "__D3_CDN_URL__" not in html
+
+    def test_still_embeds_treemap_data_and_render_markers(self, monkeypatch, tmp_path):
+        html = self._generate(monkeypatch, tmp_path)
+        assert '"alpha.py"' in html
+        assert '"beta.py"' in html
+        assert '"pkg"' in html
+        assert "__TREE_DATA__" not in html
+        markers = (
+            'id="chart"',
+            'id="treemap"',
+            'id="tooltip"',
+            'id="breadcrumb"',
+            'id="colorMode"',
+        )
+        for marker in markers:
+            assert marker in html
 
 
 class TestLoadCmdContext:
