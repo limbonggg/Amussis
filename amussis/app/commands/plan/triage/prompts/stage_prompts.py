@@ -229,7 +229,7 @@ def _format_disposition_table(
     """Format the unified disposition map for downstream stages.
 
     Partitions issues into:
-    - Auto-skipped by observe (false-positive/exaggerated)
+    - Pending observe-auto (false-positive/exaggerated)
     - Genuine issues requiring disposition
     - Actionability-flagged issues (over-engineering/not-worth-it)
     """
@@ -258,7 +258,7 @@ def _format_disposition_table(
     lines = ["### Issue Disposition Summary\n"]
 
     if auto_skipped:
-        lines.append(f"**Auto-skipped by observe ({len(auto_skipped)} issues)** — no action needed:\n")
+        lines.append(f"**Pending observe-auto ({len(auto_skipped)} issues)** — re-verify with an explicit skip at organize before completion:\n")
         lines.append(fence_lines(_table_rows(auto_skipped), origin="observe_dispositions"))
         lines.append("")
 

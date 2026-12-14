@@ -220,7 +220,8 @@ def test_triage_observe_auto_no_attestation():
 
 
 def test_triage_observe_auto_state_status():
-    assert skip_kind_state_status("triage_observe_auto") == "false_positive"
+    """Observe-auto is pending, not completing: no state status."""
+    assert skip_kind_state_status("triage_observe_auto") is None
 
 
 class TestOrganizeDispositionValidation:

@@ -189,15 +189,17 @@ def undispositioned_triage_issue_ids(plan: PlanModel, state: StateModel | None =
         covered_ids.update(_cluster_issue_ids(cluster))
 
     skipped = coerce_mapping(plan.get("skipped"))
-    covered_ids.update(issue_id for issue_id in skipped if isinstance(issue_id, str))
+    # A triage_observe_auto entry is pending, not coverage: a bare observe
+    # verdict must leave the issue undispositioned until re-verified.
+    covered_ids.update(
+        issue_id
+        for issue_id, entry in skipped.items()
+        if isinstance(issue_id, str)
+        and not (isinstance(entry, dict) and entry.get("kind") == "triage_observe_auto")
+    )
 
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     covered_ids.update(_normalized_issue_id_list(meta.get("dismissed_ids")))
-
-    dispositions = coerce_mapping(meta.get("issue_dispositions"))
-    for issue_id, disposition in dispositions.items():
-        if disposition.get("decision_source") == "observe_auto" and issue_id in skipped:
-            covered_ids.add(issue_id)
 
     return sorted(issue_id for issue_id in target_ids if issue_id not in covered_ids)
 
@@ -205,17 +207,22 @@ def undispositioned_triage_issue_ids(plan: PlanModel, state: StateModel | None =
 def dispositioned_skip_ids(plan: PlanModel) -> set[str]:
     """Issue IDs with a final skip decision in the plan's ``skipped`` map.
 
-    Mirrors ``organize_policy._build_actual_disposition_index``: a
-    ``kind == "temporary"`` entry is a deferral, not a disposition, and
-    does not count as skipped. Every other entry (including non-dict
-    legacy values) is a final skip. Single source for completion
-    coverage and the display surfaces that list unclustered issues.
+    Pending kinds do not count as skipped: a ``kind == "temporary"``
+    entry is a deferral, and a ``kind == "triage_observe_auto"`` entry is
+    a bare observe verdict awaiting re-verification (explicit operator
+    false-positive/permanent skip or clustering). Every other entry
+    (including non-dict legacy values) is a final skip. Single source
+    for completion coverage and the display surfaces that list
+    unclustered issues.
     """
     return {
         issue_id
         for issue_id, entry in coerce_mapping(plan.get("skipped")).items()
         if isinstance(issue_id, str)
-        and not (isinstance(entry, dict) and entry.get("kind") == "temporary")
+        and not (
+            isinstance(entry, dict)
+            and entry.get("kind") in ("temporary", "triage_observe_auto")
+        )
     }
 
 
@@ -226,11 +233,9 @@ def triage_coverage(
     """Return (organized, total, clusters) for review issues in triage.
 
     Organized means dispositioned: clustered or finally skipped
-    (non-temporary ``skipped`` entry; see ``dispositioned_skip_ids``).
-    An observe-auto-skipped or reflect-skipped issue has an explicit
-    decision and must not read as ``not yet in any cluster`` at
-    completion, while a merely deferred issue still counts
-    as outstanding.
+    (see ``dispositioned_skip_ids``). A merely deferred issue and a
+    pending observe-auto-skipped issue (bare observe verdict, not yet
+    re-verified) still count as outstanding at completion.
     """
     clusters = coerce_mapping(plan.get("clusters"))
     all_cluster_ids: set[str] = set()

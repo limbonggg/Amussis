@@ -142,8 +142,7 @@ says "here's what we should DO about it, and here's what we should NOT do, and h
 a per-issue verdict (genuine/false-positive/exaggerated/over-engineering/not-worth-it) with reasoning. Use
 these verdicts as authoritative — do not second-guess observe unless you have specific evidence.
 
-**Important: Issues with verdict `false-positive` or `exaggerated` have already been auto-skipped
-by observe confirmation.** They are NOT in your issue set and do NOT need ledger entries.
+**Important: Issues with verdict `false-positive` or `exaggerated` are pending (observe-auto).** They are NOT in your issue set and do NOT need ledger entries; organize must re-verify each with an explicit skip (or cluster it) before completion.
 
 For issues with verdict `over-engineering` or `not-worth-it`: observe flagged these as
 questionable, but YOU decide. If you agree they're not worth fixing, skip them. If you disagree
@@ -242,8 +241,7 @@ def _organize_instructions(mode: PromptMode = "self_record") -> str:
         "(issue hash doesn't match, file proximity doesn't hold), adjust and document why."
     )
     process_block = """\
-2. **False-positive and exaggerated issues have already been auto-skipped** by observe confirmation.
-   You do NOT need to skip them manually. If reflect skipped additional issues (over-engineering/not-worth-it),
+2. **False-positive and exaggerated issues are pending (observe-auto).** Re-verify each with an explicit skip now: `amussis plan skip --false-positive <pattern> --attest "I have reviewed this triage skip against the code and I am not gaming the score by suppressing a real defect."` If reflect skipped additional issues (over-engineering/not-worth-it),
    skip those now:
    ```
    amussis plan skip --permanent <pattern> --note "<reason from reflect>" --attest "I have reviewed this triage skip against the code and I am not gaming the score by suppressing a real defect."
@@ -277,8 +275,7 @@ amussis plan triage --stage organize --report "<summary of priorities and organi
             "and document why."
         )
         process_block = """\
-2. **False-positive and exaggerated issues have already been auto-skipped** by observe confirmation.
-   If reflect skipped additional issues (over-engineering/not-worth-it), include those skip decisions.
+2. **False-positive and exaggerated issues are pending (observe-auto).** Re-verify each with an explicit skip decision in the report; orchestrator executes `plan skip --false-positive` before completion. If reflect skipped additional issues (over-engineering/not-worth-it), include those skip decisions.
 3. Define the clusters exactly as they should be created.
 4. Assign every kept issue to a cluster.
 5. Execute ALL backlog decisions from reflect's `## Backlog Decisions` section (promote/skip/supersede).
@@ -309,7 +306,7 @@ decisions, something went wrong in reflect — the strategy should already be de
 ### Quality gates (the confirmation will check these)
 
 Before recording, verify:
-- [ ] Every issue that reflect marked as skip has been skipped (false-positive/exaggerated are already auto-skipped)
+- [ ] Every issue that reflect marked as skip has been skipped, and every pending observe-auto issue has been re-verified with an explicit skip (or clustered)
 - [ ] No cluster where the total fix effort exceeds the problem severity (KISS: prefer
       simple code with a known smell over complex code with a hidden abstraction)
 - [ ] Every cluster name describes an area or specific change, not a problem type

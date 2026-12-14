@@ -43,13 +43,19 @@ def skip_kind_requires_note(kind: str) -> bool:
 
 
 def skip_kind_state_status(kind: str) -> str | None:
-    """Return corresponding state status, if any."""
+    """Return corresponding state status, if any.
+
+    ``triage_observe_auto`` deliberately maps to ``None``: it is a
+    pending plan record written from a single observe verdict, not a
+    completing false_positive. It gains a state disposition only via an
+    explicit operator ``false_positive`` skip (or detector evidence on a
+    later scan), so no reader may treat it as durable or resolved.
+    """
     return {
         "permanent": Status.WONTFIX,
         "false_positive": Status.FALSE_POSITIVE,
         "temporary": Status.DEFERRED,
         "triaged_out": Status.TRIAGED_OUT,
-        "triage_observe_auto": Status.FALSE_POSITIVE,
     }.get(kind)
 
 

@@ -50,7 +50,9 @@ def test_skip_policy_maps_and_requirements():
     assert skip_kind_needs_state_reopen("triaged_out") is True
     assert skip_kind_needs_state_reopen("triage_observe_auto") is True
 
-    assert skip_kind_state_status("triage_observe_auto") == "false_positive"
+    # Observe-auto is pending only: a bare observe verdict must not map
+    # to a completing state status (explicit false_positive does).
+    assert skip_kind_state_status("triage_observe_auto") is None
     assert skip_kind_requires_attestation("triage_observe_auto") is False
     assert skip_kind_requires_note("triage_observe_auto") is False
 

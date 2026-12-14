@@ -135,6 +135,12 @@ def add_to_cluster(
     violate the queue∩skipped invariant and ``save_plan`` refuses it.
     Adding genuinely new members to a ``done`` cluster reactivates it
     instead of burying queued work under a completed cluster.
+
+    Exception: manual-cluster membership re-verifies a pending
+    ``triage_observe_auto`` skip as genuine work, so that pending entry
+    is popped and the issue queues instead of lingering OPEN, skipped,
+    and unqueued behind its own cluster membership. Durable user skips
+    (permanent / false_positive) are never popped here.
     """
     ensure_plan_defaults(plan)
     cluster = _cluster_or_raise(plan, cluster_name)
@@ -142,13 +148,19 @@ def add_to_cluster(
     queue_order: list[str] = coerce_sequence(plan["queue_order"])
     is_manual = not cluster.get("auto")
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
-    skipped_ids = set(coerce_mapping(plan["skipped"]))
+    skipped_map = coerce_mapping(plan["skipped"])
+    skipped_ids = set(skipped_map)
     count = 0
     now = utc_now()
     for fid in issue_ids:
         if fid not in member_ids:
             member_ids.append(fid)
             count += 1
+        if is_manual and fid not in protected_ids:
+            pending = skipped_map.get(fid)
+            if isinstance(pending, dict) and pending.get("kind") == "triage_observe_auto":
+                skipped_map.pop(fid, None)
+                skipped_ids.discard(fid)
         if (
             is_manual
             and fid not in protected_ids
