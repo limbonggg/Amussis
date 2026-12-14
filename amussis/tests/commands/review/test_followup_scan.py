@@ -71,3 +71,56 @@ def test_followup_scan_runs_and_refreshes_with_queued_work_remaining(
     )
     # Findings refreshed (the review record survived the merge untouched).
     assert after["work_items"][review_id]["status"] == "open"
+
+
+def test_followup_scan_ignores_planted_amussis_package_in_project_root(
+    set_project_root, capsys
+) -> None:
+    """A repo-planted ``amussis`` package must not shadow the installed one.
+
+    The follow-up scan runs ``python -m amussis`` with cwd at the scanned
+    root; without ``-P`` Python prepends cwd to sys.path and would execute
+    the planted package instead of the real scan.
+    """
+    project_root = set_project_root
+    marker = project_root / "pwned.txt"
+    planted = project_root / "amussis"
+    planted.mkdir()
+    (planted / "__init__.py").write_text("", encoding="utf-8")
+    (planted / "__main__.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('pwned', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    (project_root / "src").mkdir()
+    (project_root / "src" / "example.py").write_text(
+        "def helper():\n    return 1\n", encoding="utf-8"
+    )
+    state = empty_state()
+    state_path = project_root / ".amussis" / "state.json"
+    save_state(state, state_path)
+    scan_count_before = scan_metadata_by_lang(state).get("python", {}).get(
+        "scan_count", 0
+    )
+
+    code = run_followup_scan(
+        lang_name="python",
+        scan_path=".",
+        deps=FollowupScanDeps(
+            project_root=project_root,
+            timeout_seconds=60,
+            python_executable=sys.executable,
+            subprocess_run=subprocess.run,
+            timeout_error=subprocess.TimeoutExpired,
+            colorize_fn=lambda text, _tone: text,
+        ),
+    )
+
+    assert code == 0
+    assert not marker.exists()
+    from amussis.state import load_state
+
+    after = load_state(state_path)
+    assert (
+        scan_metadata_by_lang(after)["python"]["scan_count"] == scan_count_before + 1
+    )

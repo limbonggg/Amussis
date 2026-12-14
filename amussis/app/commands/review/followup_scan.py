@@ -41,6 +41,7 @@ def run_followup_scan(
     """Run an eligible follow-up scan."""
     scan_cmd = [
         deps.python_executable,
+        "-P",
         "-m",
         "amussis",
         "--lang",
