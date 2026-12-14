@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 import json
 from pathlib import Path
@@ -10,6 +11,11 @@ import pytest
 
 from amussis.intelligence.review import DIMENSION_PROMPTS
 from amussis.languages import available_langs, get_lang
+from amussis.languages._framework.generic_support import capabilities
+from amussis.languages._framework.generic_support.capabilities import (
+    capability_report,
+    tool_phase_labels,
+)
 from amussis.tests.lang_contracts import full_langs
 
 TOP_LEVEL_MODULES = (
@@ -165,14 +171,93 @@ def test_map_test_to_source_resolves_the_production_file(
     assert Path(resolved).resolve() == production.resolve()
 
 
+def _may_have_no_detect_commands(cfg) -> bool:
+    """A plugin that declares no tools may register no detect commands.
+
+    ``tool_phase_labels`` is ``None`` for plugins that never declared a
+    tool table (full plugins) and ``()`` for a generic plugin registered
+    with ``tools=[]``; only the latter may have an empty detect table.
+    A plugin that declares tools must still provide detect commands.
+    """
+    return tool_phase_labels(cfg) == ()
+
+
+def _assert_detect_command_contract(lang: str, cfg) -> None:
+    if not _may_have_no_detect_commands(cfg):
+        assert cfg.detect_commands, f"{lang} has no detect commands"
+    for key in cfg.detect_commands:
+        assert key == key.lower(), (
+            f"{lang} detect command key must be lowercase: {key}"
+        )
+        assert "-" not in key, (
+            f"{lang} detect command key must use underscore: {key}"
+        )
+
+
+@pytest.fixture
+def _restore_probe_capability_registries():
+    """Restore tool-label/spec registries probe registrations write to."""
+    labels = dict(capabilities._TOOL_LABELS)
+    owners = dict(capabilities._SPEC_OWNERS)
+    yield
+    capabilities._TOOL_LABELS.clear()
+    capabilities._TOOL_LABELS.update(labels)
+    capabilities._SPEC_OWNERS.clear()
+    capabilities._SPEC_OWNERS.update(owners)
+
+
 def test_detect_command_keys_use_canonical_snake_case():
     for lang in available_langs():
         cfg = get_lang(lang)
-        assert cfg.detect_commands, f"{lang} has no detect commands"
-        for key in cfg.detect_commands:
-            assert key == key.lower(), (
-                f"{lang} detect command key must be lowercase: {key}"
-            )
-            assert "-" not in key, (
-                f"{lang} detect command key must use underscore: {key}"
-            )
+        _assert_detect_command_contract(lang, cfg)
+
+
+@pytest.mark.usefixtures(
+    "clean_generic_registry", "_restore_probe_capability_registries"
+)
+def test_toolless_generic_probe_registers_without_detect_commands():
+    """``tools=[]`` is valid: discovery-only, with linting honestly missing."""
+    from amussis.languages._framework.generic_support.core import generic_lang
+
+    cfg = generic_lang(
+        "probetool_less", extensions=[".probe"], tools=[], depth="minimal"
+    )
+
+    assert cfg.detect_commands == {}
+    assert tool_phase_labels(cfg) == ()
+    assert _may_have_no_detect_commands(cfg)
+    report = capability_report(cfg)
+    assert report is not None
+    assert "linting" in report[1]
+
+
+@pytest.mark.usefixtures(
+    "clean_generic_registry", "_restore_probe_capability_registries"
+)
+def test_generic_probe_with_tools_still_requires_detect_commands():
+    """Counter-case: declaring tools keeps the non-empty requirement."""
+    from amussis.languages._framework.generic_support.core import generic_lang
+
+    cfg = generic_lang(
+        "probe_with_tools",
+        extensions=[".probe2"],
+        tools=[
+            {
+                "label": "probelint",
+                "cmd": "true .",
+                "fmt": "gnu",
+                "id": "probe_lint",
+                "tier": 2,
+            }
+        ],
+        depth="minimal",
+    )
+
+    assert cfg.detect_commands
+    assert tool_phase_labels(cfg) == ("probelint",)
+    assert not _may_have_no_detect_commands(cfg)
+    bad = copy.copy(cfg)
+    bad.detect_commands = {}
+    with pytest.raises(AssertionError, match="has no detect commands"):
+        _assert_detect_command_contract(cfg.name, bad)
+    assert cfg.detect_commands

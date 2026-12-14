@@ -35,6 +35,14 @@ def test_validate_lang_contract_accepts_valid_minimum():
     assert "deps" in cfg.detect_commands
 
 
+def test_validate_lang_contract_accepts_tool_less_config_without_detect_commands():
+    """Tool-less plugins register no detect commands; that is valid."""
+    cfg = _good_config()
+    cfg.detect_commands = {}
+    result = validate_lang_contract("dummy", cfg)
+    assert result is None
+
+
 def test_validate_lang_contract_rejects_non_snake_case_command_key():
     cfg = _good_config()
     cfg.detect_commands = {"single-use": lambda _a: None}

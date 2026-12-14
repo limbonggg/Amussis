@@ -48,7 +48,7 @@ These are single-file plugins (~20-40 lines) that call `generic_tool_lang()` wit
 | Erlang | `erlang/` | dialyzer | functions, imports |
 | OCaml | `ocaml/` | ocaml compiler | functions, modules, imports |
 | F# | `fsharp/` | dotnet build | functions, imports |
-| Julia | `julia/` | JuliaFormatter | functions, imports |
+| Julia | `julia/` | — (tree-sitter only) | functions, imports |
 | SCSS | `scss/` | stylelint | — (linter only) |
 
 Example: `ruby/__init__.py` — wraps rubocop and tree-sitter import/function support as a generic plugin.

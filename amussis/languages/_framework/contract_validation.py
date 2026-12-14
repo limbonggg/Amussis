@@ -55,9 +55,13 @@ def _validate_phases(cfg: LangConfig) -> list[str]:
 def _validate_detect_commands(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
     raw_commands = cast(object, cfg.detect_commands)
-    if not isinstance(raw_commands, dict) or not raw_commands:
-        errors.append("detect_commands must be a non-empty dict")
+    if not isinstance(raw_commands, dict):
+        errors.append("detect_commands must be a dict")
         return errors
+    # An empty dict is valid: a tool-less plugin (one declaring no tools,
+    # e.g. because its only candidate tool would mutate user source)
+    # registers no detect commands, and capability reporting surfaces the
+    # missing linting surface instead.
 
     for key, fn in raw_commands.items():
         if not isinstance(key, str) or not key.strip():
