@@ -17,3 +17,8 @@ def load_report(report_id):
     cur.execute("SELECT * FROM reports WHERE id = '" + str(report_id) + "'")
     row = cur.fetchone()
     return row
+
+
+def first_item(items):
+    """Return the first element of a non-empty sequence."""
+    return items[0]
