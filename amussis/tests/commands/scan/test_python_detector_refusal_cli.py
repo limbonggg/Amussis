@@ -38,6 +38,7 @@ from pathlib import Path
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.contracts.issues import make_issue
+from amussis.engine.state_api import potential_value
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.persistence import load_state, save_state
 from amussis.engine._state.schema import empty_state
@@ -337,7 +338,7 @@ def test_scan_without_unused_linter_records_gap_and_keeps_open_findings(
 
     potentials = payload["potentials"]["python"]
     assert "unused" not in potentials
-    assert potentials["smells"] == 1
+    assert potential_value(potentials["smells"]) == 1
 
     assert payload["diff"]["auto_resolved"] == 0
     issue = load_state(state_path)["work_items"][issue_id]
@@ -388,12 +389,12 @@ def test_scan_with_ruff_smells_refused_keeps_custom_potential_and_open_findings(
     assert "pip install ruff" in record["remediation"]
 
     potentials = payload["potentials"]["python"]
-    assert potentials["smells"] == 1
+    assert potential_value(potentials["smells"]) == 1
 
     coverage = payload["scan_coverage"]["python"]
     unused_record = coverage["detectors"].get("unused")
     assert unused_record is None or unused_record["status"] == "full"
-    assert potentials["unused"] == 1
+    assert potential_value(potentials["unused"]) == 1
     assert not [
         entry
         for entry in coverage["warnings"]

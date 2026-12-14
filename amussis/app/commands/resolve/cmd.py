@@ -21,7 +21,13 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize
-from amussis.state_ops import coerce_assessment_score
+from amussis.engine.state_api import (
+    FORBIDDEN_CALLER_EVIDENCE_FIELDS,
+    coerce_assessment_score,
+    normalize_operator_verdict,
+    normalize_resolution_status,
+    normalize_verdict_reason,
+)
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,
@@ -45,6 +51,44 @@ from .selection import (
     _previous_score_snapshot,
     _validate_resolve_inputs,
 )
+
+
+def _validate_verdict_inputs(args: argparse.Namespace) -> None:
+    """Fail closed on caller-stamped evidence and untyped verdicts.
+
+    A namespace carrying reconciliation-only fields is an injection
+    attempt, not input. When the typed verdict pair is present both
+    halves must be exact tokens (normalized in place so every later
+    reader sees canonical values); otherwise the legacy ``status``
+    still passes the one state-boundary normalization, which rejects
+    merger-owned and unrecognized statuses before any state loads.
+    """
+    injected = sorted(
+        field
+        for field in FORBIDDEN_CALLER_EVIDENCE_FIELDS
+        if getattr(args, field, None) is not None
+    )
+    if injected:
+        raise UsageError(
+            "Caller-supplied reconciliation evidence is not accepted: "
+            + ", ".join(injected)
+            + ". Only a covering scan may write those fields."
+        )
+    verdict_raw = getattr(args, "verdict", None)
+    reason_raw = getattr(args, "verdict_reason", None)
+    try:
+        if verdict_raw is not None or reason_raw is not None:
+            verdict = normalize_operator_verdict(verdict_raw)
+            reason = normalize_verdict_reason(reason_raw)
+            args.verdict = verdict
+            args.verdict_reason = reason
+            args.status = verdict
+        else:
+            args.status = normalize_resolution_status(
+                getattr(args, "status", Status.FIXED)
+            )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
 
 
 def _validate_fixed_note(args: argparse.Namespace) -> bool:
@@ -184,6 +228,7 @@ def cmd_resolve(args: argparse.Namespace) -> None:
     synthetic half already saved the plan in this invocation; the living-plan
     save then joins that transaction instead of rotating ``.bak`` again.
     """
+    _validate_verdict_inputs(args)
     attestation = getattr(args, "attest", None)
     _validate_resolve_inputs(args, attestation)
     if not _validate_fixed_note(args):

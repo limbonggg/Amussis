@@ -5,6 +5,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from amussis.base.config import ConfigView
+from amussis.base.rounding import display_score_int
 
 import pytest
 
@@ -159,8 +160,8 @@ def test_first_scan_outputs_and_baseline_use_existing_skip_disposition(
         result.prev_verified,
     )
     output = capsys.readouterr().out
-    assert f"overall {expected_snapshot.overall:.1f}/100" in output
-    assert f"strict {expected_snapshot.strict:.1f}/100" in output
+    assert f"overall {display_score_int(expected_snapshot.overall)}/100" in output
+    assert f"strict {display_score_int(expected_snapshot.strict)}/100" in output
 
 
 def test_midcycle_scan_preserves_frozen_baseline_but_saves_live_scores(scan_fixture):

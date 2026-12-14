@@ -157,19 +157,20 @@ def _mark_stale_on_mechanical_change(
         payload["stale_since"] = now
 
 
-def _snapshot_potentials(state: StateModel) -> dict[str, dict[str, int]]:
+def _snapshot_potentials(state: StateModel) -> dict[str, Any]:
     """Copy the per-language denominator maps before the merge rewrites them.
 
     ``_merge_scan_inputs`` replaces ``state["potentials"][lang]`` wholesale, so
-    the "before" side of the attribution diff has to be copied first. Only one
-    level of nesting is copied because the merge replaces inner dicts rather
-    than mutating them.
+    the "before" side of the attribution diff has to be copied first. The copy
+    is deep: two-slot records nest a ``scoped`` mapping, and a shallow copy
+    would let a later write through the live record corrupt the
+    before-attribution state.
     """
     raw = state.get("potentials")
     if not isinstance(raw, dict):
         return {}
     return {
-        str(lang): dict(payload)
+        str(lang): copy.deepcopy(payload)
         for lang, payload in raw.items()
         if isinstance(payload, dict)
     }
@@ -210,6 +211,7 @@ class MergeScanOptions:
     record_scan: bool = True
     import_merge: bool = False
     deferred: bool = False
+    scan_profile: str | None = None
 
 
 def merge_scan(
@@ -246,6 +248,20 @@ def merge_scan(
         state.get("objective_score") if resolved_options.record_scan else None
     )
     now = utc_now()
+    # Confirmed-vs-ineligible is decided from this scan's options before any
+    # record is written: a detector the scan could not confirm (reduced
+    # coverage or a crashed phase) may only land scoped evidence, never a
+    # complete headline. The disposition machinery below recomputes its own
+    # confirmed set from the merged inventory; this set gates only the
+    # potential records.
+    _record_ineligible = frozenset(
+        resolved_options.unconfirmed_detectors
+    ) | frozenset(resolved_options.unexecuted_detectors)
+    _record_confirmed = (
+        set(resolved_options.potentials) - _record_ineligible
+        if resolved_options.potentials is not None
+        else set()
+    )
     if resolved_options.record_scan:
         _record_scan_metadata(
             state,
@@ -254,16 +270,25 @@ def merge_scan(
             include_slow=resolved_options.include_slow,
             scan_path=resolved_options.scan_path,
             deferred=resolved_options.deferred,
+            scan_profile=resolved_options.scan_profile,
+            declared_detectors=resolved_options.declared_detectors,
         )
     _new_scope = resolved_options.scan_path
+    _is_partial_scan = isinstance(_new_scope, str) and _new_scope not in ("", ".")
     _merge_scan_inputs(
         state,
         lang=resolved_options.lang,
         potentials=resolved_options.potentials,
         merge_potentials=resolved_options.merge_potentials,
         codebase_metrics=resolved_options.codebase_metrics,
-        partial_scan=isinstance(_new_scope, str)
-        and _new_scope not in ("", "."),
+        partial_scan=_is_partial_scan,
+        unconfirmed_detectors=(
+            frozenset(resolved_options.potentials) - frozenset(_record_confirmed)
+            if resolved_options.potentials is not None
+            else _record_ineligible
+        ),
+        scan_time=now,
+        scope=_new_scope if _is_partial_scan else "project",
     )
 
     existing = state["work_items"]

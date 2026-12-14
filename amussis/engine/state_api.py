@@ -56,7 +56,13 @@ from amussis.engine.contracts.state_types import (
     StateModel,
 )
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
-from amussis.engine._state.resolution import coerce_assessment_score
+from amussis.engine._state.resolution import (
+    FORBIDDEN_CALLER_EVIDENCE_FIELDS,
+    coerce_assessment_score,
+    normalize_operator_verdict,
+    normalize_resolution_status,
+    normalize_verdict_reason,
+)
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,
@@ -77,10 +83,12 @@ from amussis.engine._scoring.results.core import (
     get_dimension_for_detector,
 )
 from amussis.engine._scoring.results.health import compute_health_score
-from amussis.engine._scoring.detection import merge_potentials
+from amussis.engine._scoring.detection import merge_potentials, potential_value
+from amussis.engine._scoring.potential_records import build_score_evidence
 
 __all__ = [
     "AssessmentImportAuditEntry",
+    "FORBIDDEN_CALLER_EVIDENCE_FIELDS",
     "HOLISTIC_POTENTIAL",
     "Issue",
     "MergeScanOptions",
@@ -88,6 +96,7 @@ __all__ = [
     "ScanDiff",
     "ScoreSnapshot",
     "StateModel",
+    "build_score_evidence",
     "coerce_assessment_score",
     "compute_health_score",
     "compute_score_impact",
@@ -105,7 +114,11 @@ __all__ = [
     "merge_group_representative",
     "merge_potentials",
     "merge_scan",
+    "normalize_operator_verdict",
+    "normalize_resolution_status",
+    "normalize_verdict_reason",
     "path_scoped_issues",
+    "potential_value",
     "scan_metrics_available",
     "utc_now",
     "work_items_of",

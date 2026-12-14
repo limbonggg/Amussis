@@ -231,7 +231,7 @@ class TestCmdNextOutput:
 
         cmd_next(_args())
         out = capsys.readouterr().out
-        assert "North star: strict 84.0/100 → target 85.0 (+1.0 needed)" in out
+        assert "North star: strict 84/100 → target 85.0 (+1.0 needed)" in out
         assert "Subjective:" in out
         assert "below target" in out
         assert "show subjective" in out
@@ -283,7 +283,7 @@ class TestCmdNextOutput:
 
         cmd_next(_args())
         out = capsys.readouterr().out
-        assert "North star: strict 80.0/100 → target 85.0 (+5.0 needed)" in out
+        assert "North star: strict 80/100 → target 85.0 (+5.0 needed)" in out
         assert "Subjective:" in out
         assert "1 assessment request needs review" in out
         assert "show subjective" in out
@@ -431,7 +431,7 @@ class TestCmdNextOutput:
 
         cmd_next(_args())
         out = capsys.readouterr().out
-        assert "North star: strict 96.0/100 → target 97.0 (+1.0 needed)" in out
+        assert "North star: strict 96/100 → target 97.0 (+1.0 needed)" in out
         assert "Subjective:" in out
         assert "below target" in out
         assert "show subjective" in out

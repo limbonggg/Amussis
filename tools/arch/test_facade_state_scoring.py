@@ -28,6 +28,8 @@ def test_state_scoring_rule_contract_is_pinned() -> None:
     are the root ``state*.py`` compatibility facades plus, for engine-internal
     consumers, the engine-local ``amussis.engine.state_api`` door — added so
     L4 modules stop paying the root-edge budget for intra-engine access.
+    ``amussis.engine.potential_api`` is the corresponding narrow scoring-write
+    port, without a path back through state merge modules.
     Pinning the rule shape keeps a future edit from silently dropping a facade
     or sanctioning a private target as exempt.
     """
@@ -48,6 +50,7 @@ def test_state_scoring_rule_contract_is_pinned() -> None:
     assert set(by_name["scoring"]["facades"]) == {
         "amussis.state_scoring",
         "amussis.engine.state_api",
+        "amussis.engine.potential_api",
     }
     assert not by_name["scoring"].get("exempt")
 

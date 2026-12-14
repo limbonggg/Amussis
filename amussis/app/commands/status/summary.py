@@ -5,7 +5,7 @@ from __future__ import annotations
 from amussis.app.commands.helpers.by_language import reduced_coverage_message
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
-from amussis.base.rounding import display_score
+from amussis.base.rounding import display_score, display_score_int
 from amussis.engine.contracts.state_reads import (
     last_scan_for_lang,
     scan_count_total,
@@ -36,16 +36,13 @@ def score_summary_lines(
         and strict_score is not None
         and verified_strict_score is not None
     ):
-        overall_shown = display_score(overall_score)
-        objective_shown = display_score(objective_score)
         strict_shown = display_score(strict_score)
-        verified_shown = display_score(verified_strict_score)
         lines: list[tuple[str, str]] = [
             (
-                f"\n  Scores: overall {overall_shown:.1f}/100 · "
-                f"objective {objective_shown:.1f}/100 · "
-                f"strict {strict_shown:.1f}/100 · "
-                f"verified {verified_shown:.1f}/100",
+                f"\n  Scores: strict {display_score_int(strict_score)}/100 · "
+                f"overall {display_score_int(overall_score)}/100 · "
+                f"objective {display_score_int(objective_score)}/100 · "
+                f"verified {display_score_int(verified_strict_score)}/100",
                 "bold",
             ),
             (

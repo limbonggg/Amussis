@@ -1,0 +1,521 @@
+"""Score-contract provenance: mean-bound dimensions and potential records.
+
+Golden pins for the two-slot potential record (complete headline + scoped
+evidence), arithmetic-mean dimension scoring, honest evidence (measured
+checks ``M`` / coverage ``K``), and strict-first integer leading display.
+Every test here constructs its inputs in memory; no scan runs.
+"""
+
+from __future__ import annotations
+
+import copy
+
+from amussis.engine._scoring.detection import (
+    build_score_evidence,
+    complete_detector_ids,
+    merge_potentials,
+    normalize_potential_record,
+    potential_value,
+)
+from amussis.engine._scoring.results.core import compute_dimension_scores
+from amussis.engine._scoring.results.health import compute_health_breakdown
+from amussis.engine._scoring.state_integration import (
+    _synthesize_denominators,
+    recompute_stats,
+)
+from amussis.engine._state.id_migration import (
+    fold_v4_scan_scalars,
+    normalize_lang_scan_entry,
+)
+from amussis.engine._state.merge import (
+    MergeScanOptions,
+    _snapshot_potentials,
+    merge_scan,
+)
+from amussis.engine._state.schema import empty_state, migrate_state_version
+
+
+def _check_issue(idx: int, detector: str, *, confidence: str = "high") -> dict:
+    return {
+        "id": f"{detector}-{idx}",
+        "detector": detector,
+        "file": f"src/{detector}{idx}.py",
+        "status": "open",
+        "confidence": confidence,
+        "tier": 3,
+        "summary": "x",
+        "zone": "production",
+    }
+
+
+def _issues(*items: dict) -> dict:
+    return {item["id"]: item for item in items}
+
+
+def _record(value: int, *, complete: bool = True, scoped: dict | None = None) -> dict:
+    return {
+        "value": value,
+        "unit": "check",
+        "scope": "project" if complete else "src/sub",
+        "scan": "2026-01-01T00:00:00+00:00",
+        "complete": complete,
+        "scoped": scoped,
+    }
+
+
+# --- mean-bound dimension scoring -------------------------------------
+
+
+def test_tiny_detector_cannot_be_swamped_by_a_huge_clean_one():
+    issues = _issues(
+        _check_issue(0, "naming"),
+        _check_issue(1, "naming"),
+    )
+    scores = compute_dimension_scores(issues, {"unused": 10000, "naming": 2})
+    # Per-detector pass rates 1.0 and 0.0 mean to 50.0; pooling raw units
+    # would hide the tiny detector's collapse behind the huge one's volume.
+    assert scores["Code quality"]["score"] == 50.0
+    assert scores["Code quality"]["checks"] == 10002
+
+
+def test_heavily_defective_huge_detector_drops_the_dimension():
+    issues = _issues(
+        *(_check_issue(i, "unused") for i in range(500)),
+        _check_issue(0, "naming"),
+        _check_issue(1, "naming"),
+    )
+    scores = compute_dimension_scores(issues, {"unused": 10000, "naming": 2})
+    # 0.95 and 0.0 pass rates mean to 47.5 -- far below a pooled 95%.
+    assert scores["Code quality"]["score"] == 47.5
+
+
+def test_fully_clean_dimension_may_score_100():
+    scores = compute_dimension_scores({}, {"unused": 10, "naming": 10})
+    assert scores["Code quality"]["score"] == 100.0
+
+
+def test_tiny_sample_keeps_min_sample_dampening():
+    dims = {
+        "Code quality": {
+            "score": 50.0,
+            "checks": 20,
+            "tier": 4,
+            "detectors": {"unused": {"potential": 20}},
+        }
+    }
+    entry = compute_health_breakdown(dims)["entries"][0]
+    assert entry["sample_factor"] == 0.1
+    assert entry["effective_weight"] == entry["configured_weight"] * 0.1
+
+
+def test_unknown_evidence_dimension_gets_no_pool_weight():
+    dims = {
+        "Code quality": {"score": 50.0, "checks": 400, "detectors": {"unused": {"potential": 400}}},
+        "File health": {"score": 100.0, "detectors": {}},
+    }
+    breakdown = compute_health_breakdown(dims)
+    by_name = {entry["name"]: entry for entry in breakdown["entries"]}
+    unknown = by_name["File health"]
+    assert unknown["checks"] is None
+    assert unknown["effective_weight"] == 0.0
+    assert unknown["status"] == "evidence_missing"
+    # The measured dimension alone decides the headline; missing evidence
+    # must not pull it up to a fabricated perfect pool.
+    assert breakdown["overall_score"] == 50.0
+
+
+def test_measured_zero_is_distinct_from_unknown_evidence():
+    dims = {
+        "File health": {
+            "score": 100.0,
+            "checks": 0,
+            "detectors": {"structural": {"potential": 0}},
+        }
+    }
+    entry = compute_health_breakdown(dims)["entries"][0]
+    assert entry["checks"] == 0.0
+    assert entry["status"] == "measured_zero"
+    assert entry["effective_weight"] == 0.0
+
+
+# --- potential records: merge/readers ---------------------------------
+
+
+def test_merge_potentials_reads_records_nested_and_flat():
+    nested = {
+        "python": {"unused": _record(10), "naming": _record(4, complete=False)},
+        "rust": {"unused": _record(5), "logs": 3},
+    }
+    assert merge_potentials(nested) == {"unused": 15, "naming": 4, "logs": 3}
+    flat = {"unused": _record(7), "naming": 2}
+    assert merge_potentials(flat) == {"unused": 7, "naming": 2}
+
+
+def test_merge_potentials_preserves_zero_and_skips_unreadable_records():
+    assert merge_potentials({"python": {"unused": _record(0)}}) == {"unused": 0}
+    assert merge_potentials({"python": {"unused": {"value": "x"}}}) == {}
+    assert merge_potentials({"python": {"unused": "4"}}) == {"unused": 4}
+
+
+def test_potential_value_and_completion_read_the_headline_only():
+    scoped = {"value": 99, "unit": "check", "scope": "src/sub", "scan": "t"}
+    record = _record(24, scoped=scoped)
+    assert potential_value(record) == 24
+    assert potential_value(24) == 24
+    assert potential_value({"value": "x"}) == 0
+    assert complete_detector_ids({"python": {"unused": record}}) == {"unused"}
+    incomplete = _record(24, complete=False)
+    assert complete_detector_ids({"python": {"unused": incomplete}}) == set()
+    assert complete_detector_ids({"python": {"unused": 24}}) == set()
+
+
+def test_normalize_potential_record_wraps_legacy_ints_incompletely():
+    assert normalize_potential_record(9) == {
+        "value": 9,
+        "unit": "unknown",
+        "scope": "unknown",
+        "scan": None,
+        "complete": False,
+        "scoped": None,
+    }
+    record = _record(3, complete=False, scoped={"value": 1, "unit": "check", "scope": "s", "scan": None})
+    assert normalize_potential_record(copy.deepcopy(record)) == record
+
+
+def test_attribution_potentials_read_records_flat_and_nested():
+    from amussis.engine._scoring.attribution_diff import _potentials
+
+    assert _potentials({"unused": _record(7)}) == {"unused": 7}
+    assert _potentials({"python": {"unused": _record(7), "naming": 2}}) == {
+        "unused": 7,
+        "naming": 2,
+    }
+
+
+def test_potential_snapshot_cannot_be_mutated_through_state():
+    scoped = {"value": 4, "unit": "check", "scope": "src/sub", "scan": "t0"}
+    state = empty_state()
+    state["potentials"] = {"python": {"unused": _record(24, scoped=scoped)}}
+    snapshot = _snapshot_potentials(state)  # type: ignore[arg-type]
+    state["potentials"]["python"]["unused"]["scoped"]["value"] = 999
+    state["potentials"]["python"]["unused"]["value"] = 999
+    assert snapshot["python"]["unused"]["value"] == 24
+    assert snapshot["python"]["unused"]["scoped"]["value"] == 4
+
+
+# --- schema v6 migration + declared/coverage ---------------------------
+
+
+def test_v6_migration_wraps_legacy_ints_as_incomplete_records():
+    state = {"version": 5, "potentials": {"python": {"unused": 10}}}
+    migrate_state_version(state)  # type: ignore[arg-type]
+    assert state["version"] == 6
+    assert state["potentials"] == {
+        "python": {
+            "unused": {
+                "value": 10,
+                "unit": "unknown",
+                "scope": "unknown",
+                "scan": None,
+                "complete": False,
+                "scoped": None,
+            }
+        }
+    }
+
+
+def test_v6_migration_keeps_existing_records():
+    record = _record(10)
+    state = {"version": 5, "potentials": {"python": {"unused": copy.deepcopy(record)}}}
+    migrate_state_version(state)  # type: ignore[arg-type]
+    assert state["potentials"]["python"]["unused"] == record
+
+
+def test_normalize_keeps_declared_detectors_and_profile():
+    entry = normalize_lang_scan_entry(
+        {
+            "scan_count": 2,
+            "declared_detectors": ["naming", "unused", "naming", 3, ""],
+            "scan_profile": "FULL",
+        }
+    )
+    assert entry["declared_detectors"] == ["naming", "unused"]
+    assert entry["scan_profile"] == "full"
+
+
+def test_fold_preserves_declared_and_fabricates_nothing():
+    state = {
+        "lang": "python",
+        "last_scan": "2026-01-01T00:00:00+00:00",
+        "scan_metadata": {
+            "python": {
+                "scan_path": None,
+                "last_scan": None,
+                "scan_count": 0,
+                "declared_detectors": ["unused"],
+            }
+        },
+    }
+    fold_v4_scan_scalars(state)
+    assert state["scan_metadata"]["python"]["declared_detectors"] == ["unused"]
+
+    bare = {"lang": "python", "last_scan": "2026-01-01T00:00:00+00:00", "scan_metadata": {}}
+    fold_v4_scan_scalars(bare)
+    assert "declared_detectors" not in bare["scan_metadata"]["python"]
+
+
+def test_score_evidence_measures_only_complete_headlines():
+    potentials = {
+        "python": {
+            "unused": _record(10),
+            "naming": _record(0),  # measured zero counts as coverage
+            "logs": _record(4, complete=False),
+        }
+    }
+    evidence = build_score_evidence(potentials, {"python": ["unused", "naming", "logs"]})
+    assert evidence["measured_checks"] == 10
+    assert evidence["by_language"]["python"]["coverage"] == 2 / 3
+    assert evidence["by_language"]["python"]["measured_detectors"] == ["naming", "unused"]
+    assert evidence["incomplete_detectors"] == ["logs"]
+
+
+def test_score_evidence_excludes_scoring_excluded_pseudo_detectors():
+    """Complete pseudo-detector records never inflate M or coverage.
+
+    ``review`` carries a constant potential after import and
+    ``stale_wontfix`` publishes zero every scan, so both can hold complete
+    records; they are scoring-excluded pseudo-detectors, not mechanical
+    measurements. Their records stay visible in the payload for
+    inspection, but M, the measured/incomplete lists and K count only
+    mechanical detectors. An ordinary complete measured zero still
+    counts as measured coverage.
+    """
+    potentials = {
+        "python": {
+            "smells": _record(24),
+            "dupes": _record(0),
+            "logs": _record(10, complete=False),
+            "review": _record(100),
+            "stale_wontfix": _record(0),
+            "concerns": _record(5),
+            "subjective_review": _record(7),
+        }
+    }
+    declared = {"python": ["smells", "dupes", "logs", "review"]}
+    evidence = build_score_evidence(potentials, declared)
+    assert evidence["measured_checks"] == 24
+    assert evidence["measured_detectors"] == ["dupes", "smells"]
+    assert evidence["incomplete_detectors"] == ["logs"]
+    assert evidence["coverage"] == 2 / 3
+    by_lang = evidence["by_language"]["python"]
+    assert by_lang["measured_checks"] == 24
+    assert by_lang["declared_detectors"] == ["dupes", "logs", "smells"]
+    # Underlying records are untouched and still inspectable.
+    assert by_lang["records"]["review"]["value"] == 100
+    assert by_lang["records"]["review"]["complete"] is True
+    assert complete_detector_ids(potentials) == {"dupes", "smells"}
+
+
+def test_attribution_denominator_movements_skip_excluded_pseudo_detectors():
+    """Attribution must not name movements the score never had.
+
+    ``_failing_counts`` already excludes scoring-excluded detectors for
+    exactly this reason; the denominator side must match, or a ``review``
+    constant growing 10→100 reads as score movement it never caused.
+    """
+    from amussis.engine._scoring.attribution import compute_score_attribution
+
+    result = compute_score_attribution(
+        {},
+        {},
+        {"python": {"review": 10, "stale_wontfix": 0}},
+        {"python": {"review": 100, "stale_wontfix": 5, "smells": 24}},
+    )
+    assert set(result.denominator_movement) == {"smells"}
+    assert result.denominator_movement["smells"].after == 24
+
+
+def test_score_evidence_without_declared_set_claims_no_coverage():
+    evidence = build_score_evidence({"python": {"unused": _record(10)}})
+    assert evidence["measured_checks"] == 10
+    assert evidence["coverage"] is None
+    assert evidence["by_language"]["python"]["coverage"] is None
+
+
+# --- merge record writes (golden partial/unconfirmed) ------------------
+
+
+def _smells_issue(idx: int) -> dict:
+    return {
+        "id": f"out-{idx}",
+        "file": f"src/out{idx}.py",
+        "detector": "smells",
+        "status": "open",
+        "confidence": "high",
+        "tier": 3,
+        "summary": "x",
+        "zone": "production",
+    }
+
+
+def _merged_state(extra_options: dict | None = None) -> dict:
+    state = empty_state()
+    findings = [_smells_issue(i) for i in range(20)]
+    merge_scan(
+        state,
+        findings,
+        MergeScanOptions(lang="python", scan_path=".", potentials={"smells": 24}),
+    )
+    assert state["strict_score"] == 16.7
+    if extra_options is not None:
+        merge_scan(state, [], MergeScanOptions(lang="python", **extra_options))
+    return state
+
+
+def test_full_then_partial_keeps_headline_and_records_scoped():
+    state = _merged_state({"scan_path": "src/sub", "potentials": {"smells": 4}})
+    record = state["potentials"]["python"]["smells"]
+    assert record["value"] == 24
+    assert record["complete"] is True
+    assert record["scoped"]["value"] == 4
+    assert state["strict_score"] == 16.7
+
+
+def test_full_then_unconfirmed_keeps_headline_and_records_scoped():
+    state = _merged_state(
+        {
+            "scan_path": ".",
+            "potentials": {"smells": 10},
+            "unconfirmed_detectors": frozenset({"smells"}),
+        }
+    )
+    record = state["potentials"]["python"]["smells"]
+    assert record["value"] == 24
+    assert record["complete"] is True
+    assert record["scoped"]["value"] == 10
+
+
+def test_partial_only_has_no_complete_headline():
+    state = empty_state()
+    merge_scan(
+        state,
+        [_smells_issue(0)],
+        MergeScanOptions(lang="python", scan_path="src/sub", potentials={"smells": 4}),
+    )
+    record = state["potentials"]["python"]["smells"]
+    assert record["complete"] is False
+    assert record["scoped"]["value"] == 4
+    assert state["scoring_integrity"]["degraded"] is True
+
+
+def test_unconfirmed_only_has_no_complete_coverage():
+    state = empty_state()
+    merge_scan(
+        state,
+        [_smells_issue(0)],
+        MergeScanOptions(
+            lang="python",
+            scan_path=".",
+            potentials={"smells": 10},
+            unconfirmed_detectors=frozenset({"smells"}),
+        ),
+    )
+    evidence = build_score_evidence(state["potentials"], {"python": ["smells"]})
+    assert evidence["measured_checks"] == 0
+    assert evidence["by_language"]["python"]["coverage"] == 0.0
+
+
+# --- synthesis eligibility ----------------------------------------------
+
+
+def test_only_complete_headlines_prevent_synthesis_marking():
+    issues = _issues(_check_issue(0, "unused"), _check_issue(1, "unused"))
+    merged, synthesized = _synthesize_denominators(
+        {"unused": 10}, issues, eligible_detectors=frozenset()
+    )
+    # Incomplete value stays in the payload for sample computations...
+    assert merged == {"unused": 10}
+    # ...but cannot prevent the degraded/synthesized marking.
+    assert synthesized == {"unused": 10}
+
+    merged, synthesized = _synthesize_denominators(
+        {"unused": 10}, issues, eligible_detectors=frozenset({"unused"})
+    )
+    assert merged == {"unused": 10}
+    assert synthesized == {}
+
+
+def test_incomplete_record_state_is_degraded_complete_is_not():
+    def scored(potential_entry: object) -> dict:
+        state = empty_state()
+        state["potentials"] = {"python": {"unused": potential_entry}}
+        state["work_items"] = _issues(_check_issue(0, "unused"))
+        recompute_stats(state)
+        return state
+
+    incomplete = scored(_record(10, complete=False))
+    assert incomplete["scoring_integrity"]["degraded"] is True
+    assert incomplete["score_evidence"]["measured_checks"] == 0
+
+    complete = scored(_record(10))
+    assert complete["scoring_integrity"]["degraded"] is False
+    assert complete["score_evidence"]["measured_checks"] == 10
+
+
+# --- strict-first integer leading display --------------------------------
+
+
+def test_status_lead_line_is_strict_first_integer():
+    from amussis.app.commands.status.summary import score_summary_lines
+
+    lines = score_summary_lines(
+        overall_score=99.9,
+        objective_score=98.4,
+        strict_score=99.9,
+        verified_strict_score=99.9,
+    )
+    assert lines[0][0].startswith("\n  Scores: strict 99/100")
+    assert "99.9" not in lines[0][0]
+
+    exact = score_summary_lines(
+        overall_score=100.0,
+        objective_score=100.0,
+        strict_score=100.0,
+        verified_strict_score=100.0,
+    )
+    assert "strict 100/100" in exact[0][0]
+
+
+def test_next_north_star_shows_integer_strict(capsys):
+    import amussis.app.commands.next.render_nudges as nudges
+
+    nudges._render_north_star(strict_score=99.9, target_strict_score=100.0)
+    out = capsys.readouterr().out
+    assert "strict 99/100" in out
+    assert "99.9" not in out
+    # The gap itself stays on the one-decimal display value: 99.9 is
+    # truthfully 0.1 below a 100 target even though the lead reads 99.
+    assert "+0.1 needed" in out
+
+
+def test_scorecard_channels_are_strict_first_integer():
+    from PIL import Image, ImageDraw
+
+    from amussis.app.output.scorecard_parts import draw as draw_mod
+    from amussis.state_score_snapshot import ScoreSnapshot
+
+    assert draw_mod._CHANNEL_SPECS[0][0] == "Strict"
+    image = Image.new("RGB", (8, 8))
+    measure = ImageDraw.Draw(image)
+    scores = ScoreSnapshot(overall=88.8, objective=80.0, strict=99.9, verified=77.7)
+    channels, _geometry = draw_mod._layout_summary(
+        measure, draw_mod._fonts(), scores, top=0
+    )
+    assert [channel["label"] for channel in channels] == [
+        "Strict",
+        "Overall",
+        "Verified strict",
+    ]
+    assert channels[0]["value"] == 99.9
+    assert channels[0]["text"] == "99%"
+    assert channels[1]["text"] == "88%"

@@ -17,7 +17,7 @@ from amussis.app.commands.helpers.rendering import (
 )
 from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.rounding import display_score
+from amussis.base.rounding import display_score, display_score_int
 from amussis.state_ops import is_review_defect_work_item
 from amussis.engine.scorecard.projection import (
     scorecard_subjective_entries,
@@ -426,7 +426,7 @@ def show_empty_queue(
         delta_str = f" ({delta})" if delta else ""
         print(colorize("\n  Queue cleared!", "green"))
         print(colorize(
-            f"  Frozen plan-start: strict {frozen_shown:.1f} → Live estimate: strict {live_shown:.1f}{delta_str}",
+            f"  Frozen plan-start: strict {display_score_int(frozen_shown)} → Live estimate: strict {display_score_int(live_shown)}{delta_str}",
             "cyan",
         ))
         print(colorize(
@@ -436,7 +436,7 @@ def show_empty_queue(
         return True
 
     suffix = (
-        f" Strict score: {display_score(float(strict)):.1f}/100"
+        f" Strict score: {display_score_int(float(strict))}/100"
         if strict is not None
         else ""
     )

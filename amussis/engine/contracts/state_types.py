@@ -68,6 +68,33 @@ class ScanMetadataModel(TypedDict, total=False):
     measure_only_scans_since_baseline: int
 
 
+class ScopedPotential(TypedDict, total=False):
+    """Last ineligible evidence for one detector (partial/unconfirmed scan)."""
+
+    value: int
+    unit: str
+    scope: str
+    scan: str | None
+
+
+class PotentialRecord(TypedDict, total=False):
+    """Two-slot persisted potential for one detector (schema v6).
+
+    The headline slot is a complete measurement only when ``complete`` is
+    ``True`` (a full confirmed scan over project scope); ``value`` then
+    counts as measured evidence. ``scoped`` holds the last ineligible
+    measurement (narrowed or unconfirmed scan) without letting it replace
+    the headline. Legacy integer indexes wrap as incomplete headlines.
+    """
+
+    value: int
+    unit: str
+    scope: str
+    scan: str | None
+    complete: bool
+    scoped: ScopedPotential | None
+
+
 class LangScanMetadata(TypedDict, total=False):
     """One language's scan ledger inside ``scan_metadata[lang]`` (schema v5)."""
 
@@ -76,6 +103,8 @@ class LangScanMetadata(TypedDict, total=False):
     scan_count: int
     deferred_scans_since_boundary: int
     last_deferred_scan: str | None
+    scan_profile: str
+    declared_detectors: list[str]
 
 
 class ScoringIntegrity(TypedDict, total=False):
@@ -143,11 +172,12 @@ class StatePayload(TypedDict, total=False):
     tool_hash: str
     tool_version: str
     scan_completeness: dict[str, str]
-    potentials: dict[str, dict[str, int]]
+    potentials: dict[str, dict[str, int | PotentialRecord]]
     codebase_metrics: dict[str, dict[str, Any]]
     scan_coverage: dict[str, ScanCoverageRecord]
     score_confidence: ScoreConfidenceModel
     scoring_integrity: ScoringIntegrity
+    score_evidence: dict[str, Any]
     scan_history: list[ScanHistoryEntry]
     lang_capabilities: dict[str, LangCapability]
     zone_distribution: dict[str, int]
@@ -188,11 +218,12 @@ class StateModel(TypedDict, total=False):
     tool_hash: str
     tool_version: str
     scan_completeness: dict[str, str]
-    potentials: dict[str, dict[str, int]]
+    potentials: dict[str, dict[str, int | PotentialRecord]]
     codebase_metrics: dict[str, dict[str, Any]]
     scan_coverage: dict[str, ScanCoverageRecord]
     score_confidence: ScoreConfidenceModel
     scoring_integrity: ScoringIntegrity
+    score_evidence: dict[str, Any]
     scan_history: list[ScanHistoryEntry]
     lang_capabilities: dict[str, LangCapability]
     zone_distribution: dict[str, int]
@@ -263,7 +294,9 @@ __all__ = [
     "IgnoreIntegrityModel",
     "SCAN_METADATA_RESERVED_KEYS",
     "LangScanMetadata",
+    "PotentialRecord",
     "ScanMetadataModel",
+    "ScopedPotential",
     "ScoringIntegrity",
     "StateModel",
     "StatePayload",

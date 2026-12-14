@@ -3,7 +3,7 @@
 Filtering, merging, noise budgets, progression events, recovery and scan-scope
 helpers live here, so callers never reach into ``amussis.engine._state``
 directly.  Schema and persistence belong to ``amussis.state_io``; score reads
-belong to ``amussis.state_score_snapshot``.  The public surface is the 49 names
+belong to ``amussis.state_score_snapshot``.  The public surface is the 51 names
 in ``__all__``; ``work_items_of`` and ``recompute_stats`` stay importable only
 for the engine's single ``_plan`` state adapter.
 """

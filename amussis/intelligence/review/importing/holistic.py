@@ -19,6 +19,7 @@ from amussis.engine.state_api import (
     HOLISTIC_POTENTIAL,
     MergeScanOptions,
     merge_scan,
+    potential_value,
 )
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
@@ -195,16 +196,19 @@ def import_holistic_issues(
             )
 
     potentials = ensure_lang_potentials(state, lang_name)
-    existing_review = potentials.get("review", 0)
+    # Persisted indexes may be v6 records; every comparison/max here reads
+    # the headline through ``potential_value`` (never the raw mapping).
+    existing_review = potential_value(potentials.get("review"))
     potentials["review"] = max(existing_review, HOLISTIC_POTENTIAL)
 
     concern_count = sum(1 for issue in review_issues if issue.get("detector") == "concerns")
     if concern_count:
-        potentials["concerns"] = max(potentials.get("concerns", 0), concern_count)
+        potentials["concerns"] = max(potential_value(potentials.get("concerns")), concern_count)
 
-    merge_potentials_dict: dict[str, int] = {"review": potentials.get("review", 0)}
-    if potentials.get("concerns", 0) > 0:
-        merge_potentials_dict["concerns"] = potentials["concerns"]
+    merge_potentials_dict: dict[str, int] = {"review": potential_value(potentials.get("review"))}
+    concerns_value = potential_value(potentials.get("concerns"))
+    if concerns_value > 0:
+        merge_potentials_dict["concerns"] = concerns_value
 
     # Quarantine lifecycle: a quarantined finding that a later import
     # reports again reopens. The merge engine reopens fixed/auto-resolved

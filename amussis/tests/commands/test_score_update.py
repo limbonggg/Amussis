@@ -41,10 +41,10 @@ def test_print_score_update_shows_all_four_scores(capsys: object) -> None:
     assert "objective" in out
     assert "strict" in out
     assert "verified" in out
-    assert "70.0/100" in out
-    assert "65.0/100" in out
-    assert "60.0/100" in out
-    assert "55.0/100" in out
+    assert "Scores: strict 60/100" in out
+    assert "overall 70/100" in out
+    assert "objective 65/100" in out
+    assert "verified 55/100" in out
 
 
 def test_print_score_update_shows_positive_delta(capsys: object) -> None:
@@ -94,8 +94,8 @@ def test_score_update_never_shows_an_imperfect_score_as_perfect(capsys: object) 
     )
 
     out = capsys.readouterr().out  # type: ignore[attr-defined]
-    assert "100.0/100" not in out
-    assert "99.9/100" in out
+    assert "100/100" not in out
+    assert "strict 99/100" in out
     assert "Strict 99.9 (target: 100.0)" in out
     assert "(+0.0)" not in out
     assert "(-0.0)" not in out

@@ -57,6 +57,18 @@ def _item(item_id: str, **overrides) -> dict:
     return base
 
 
+def _complete_potential(value: int) -> dict:
+    """A complete v6 headline record (eligible measured evidence)."""
+    return {
+        "value": value,
+        "unit": "check",
+        "scope": "project",
+        "scan": "2026-01-01T00:00:00+00:00",
+        "complete": True,
+        "scoped": None,
+    }
+
+
 def _write(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload))
 
@@ -828,7 +840,7 @@ class TestScoringIntegrity:
     def test_detector_with_findings_and_no_denominator_is_scored(self, tmp_path):
         """Before: the failure vanished and the score stayed at 100."""
         state = self._state_with(
-            {"python": {"unused_import": 10}},
+            {"python": {"unused_import": _complete_potential(10)}},
             {
                 "a": _item("a", detector="unused_import"),
                 "b": _item("b", detector="mystery_detector"),
@@ -876,8 +888,14 @@ class TestScoringIntegrity:
         assert loaded["scoring_integrity"]["degraded"] is True
 
     def test_healthy_scan_is_not_flagged_degraded(self, tmp_path):
+        """A complete headline record is a measured denominator: not degraded.
+
+        Only a complete record prevents the degraded/synthesized marking
+        (schema v6 eligibility); a legacy integer would arrive incomplete
+        and the same findings would flag the scan degraded.
+        """
         state = self._state_with(
-            {"python": {"unused_import": 10}},
+            {"python": {"unused_import": _complete_potential(10)}},
             {"a": _item("a", detector="unused_import")},
         )
         save_state(state, tmp_path / "state.json")
@@ -910,11 +928,18 @@ class TestScoringIntegrity:
 
         assert load_state(tmp_path / "state.json")["scoring_integrity"]["degraded"] is False
 
-    def test_suppressed_findings_do_not_count_as_unscored(self, tmp_path):
+    def test_suppressed_strict_charged_findings_without_denominator_count_as_unscored(self, tmp_path):
+        """Suppressed strict debt still needs a denominator (suppression-aware
+        synthesis): a suppressed finding on a detector with no potential at
+        all synthesizes one and flags the scan degraded — suppression hides
+        the finding from the queue, not from the strict channels.
+        """
         state = self._state_with(
             {"python": {"unused_import": 10}},
             {"b": _item("b", detector="mystery_detector", suppressed=True)},
         )
         save_state(state, tmp_path / "state.json")
 
-        assert load_state(tmp_path / "state.json")["scoring_integrity"]["degraded"] is False
+        integrity = load_state(tmp_path / "state.json")["scoring_integrity"]
+        assert integrity["degraded"] is True
+        assert integrity["unscored_detectors"] == {"mystery_detector": 1}

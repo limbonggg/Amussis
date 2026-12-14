@@ -678,12 +678,12 @@ class TestScorecardRendering:
         texts = _texts(recorder)
         for label in ("Overall", "Strict", "Verified strict"):
             assert label in texts
-        for value in ("91.4%", "84.2%", "68.8%"):
+        for value in ("91%", "84%", "68%"):
             assert value in texts
         for label, value in (
-            ("Overall", "91.4%"),
-            ("Strict", "84.2%"),
-            ("Verified strict", "68.8%"),
+            ("Overall", "91%"),
+            ("Strict", "84%"),
+            ("Verified strict", "68%"),
         ):
             label_call = next(
                 call for call in recorder.text_calls if call["text"] == label
@@ -696,7 +696,7 @@ class TestScorecardRendering:
         hero_calls = [
             call
             for call in recorder.text_calls
-            if call["text"] in ("91.4%", "84.2%", "68.8%")
+            if call["text"] in ("91%", "84%", "68%")
         ]
         assert len(hero_calls) == 3
         assert len({id(call["font"]) for call in hero_calls}) == 1
@@ -810,7 +810,7 @@ class TestScorecardRendering:
         assert nonpaper > 1000
 
         texts = _texts(recorder)
-        for value in ("91.4%", "84.2%", "68.8%", "n/a"):
+        for value in ("91%", "84%", "68%", "n/a"):
             assert value in texts
         assert any("Operational ownership" in text for text in texts)
         _assert_text_within_image(recorder, image_size)

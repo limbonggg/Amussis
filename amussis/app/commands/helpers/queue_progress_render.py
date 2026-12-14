@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from amussis.base.rounding import display_score_int
+
 
 def format_plan_delta(live: float, frozen: float) -> str:
     """Format plan-start vs live delta, or '' if below threshold."""
@@ -60,16 +62,16 @@ def format_queue_block(
 
     if frozen_score is not None:
         delta_str = format_plan_delta(live_score, frozen_score) if live_score is not None else ""
-        if delta_str:
+        if delta_str and live_score is not None:
             lines.append(
                 (
-                    f"  Score: strict {live_score:.1f}/100 (plan start: {frozen_score:.1f}, {delta_str})",
+                    f"  Score: strict {display_score_int(live_score)}/100 (plan start: {display_score_int(frozen_score)}, {delta_str})",
                     "cyan",
                 )
             )
         else:
             lines.append(
-                (f"  Score (frozen at plan start): strict {frozen_score:.1f}/100", "cyan")
+                (f"  Score (frozen at plan start): strict {display_score_int(frozen_score)}/100", "cyan")
             )
 
     lines.append((f"  {format_queue_headline(breakdown)}", "bold"))

@@ -112,6 +112,11 @@ def _potentials(potentials: object) -> dict[str, int]:
         raw = merge_potentials(dict(raw))
     merged: dict[str, int] = {}
     for detector, count in raw.items():
+        # Mirror ``_failing_counts``: scoring-excluded pseudo-detectors
+        # never reach a dimension score, so their potentials must not
+        # surface as denominator movements either.
+        if is_scoring_excluded_detector(detector):
+            continue
         number = coerce_number(count)
         if number is None or number <= 0:
             continue
@@ -180,7 +185,7 @@ def _classify(
         before = before_items.get(issue_id)
         detector = _detector_of(after)
         if before is None:
-            if not after.get("suppressed"):
+            if mode != "lenient" or not after.get("suppressed"):
                 new_findings += 1
             continue
 
@@ -241,12 +246,13 @@ def _scores_as_failure(item: Mapping[str, Any], mode: ScoreMode) -> bool:
     """Whether the score counts this item as a failing finding.
 
     The same rules the scoring bundle applies before a finding can reach a
-    dimension: suppressed findings, scoring-excluded detectors and
-    zone-excluded findings never count, and the status decision is
-    ``is_failure`` and nothing else. One predicate for every count in this
-    module keeps a scope bucket from naming findings the score never charged.
+    dimension: suppressed findings are excluded only in lenient mode, while
+    scoring-excluded detectors and zone-excluded findings never count, and
+    the status decision is ``is_failure`` and nothing else. One predicate
+    for every count in this module keeps a scope bucket from naming findings
+    the score never charged.
     """
-    if item.get("suppressed"):
+    if mode == "lenient" and item.get("suppressed"):
         return False
     detector = _detector_of(item)
     if is_scoring_excluded_detector(detector):
@@ -262,9 +268,9 @@ def _failing_counts(
 ) -> dict[str, int]:
     """Failing findings per detector, over the population the score counts.
 
-    Suppressed findings, zone-excluded findings and scoring-excluded detectors
-    never reach a dimension score, so counting them here would name movements
-    the score did not have.
+    Suppressed findings count only outside lenient mode; zone-excluded
+    findings and scoring-excluded detectors never reach a dimension score,
+    so counting them here would name movements the score did not have.
     """
     counts: dict[str, int] = {}
     for item in items.values():

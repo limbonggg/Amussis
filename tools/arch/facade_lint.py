@@ -24,7 +24,8 @@ Rules:
                 state_scoring,state_score_snapshot}
                 private pkg   amussis.engine._state
                 -> KEEP and enforce
-  scoring     : public facade amussis.state_scoring
+  scoring     : public facades amussis.state_scoring,
+                amussis.engine.{state_api,potential_api}
                 private pkg   amussis.engine._scoring
                 -> KEEP and enforce
   framework   : public facade amussis.languages.framework
@@ -98,7 +99,11 @@ RULES: list[dict[str, object]] = [
     {
         "name": "scoring",
         "private": "amussis.engine._scoring",
-        "facades": ["amussis.state_scoring", "amussis.engine.state_api"],
+        "facades": [
+            "amussis.state_scoring",
+            "amussis.engine.state_api",
+            "amussis.engine.potential_api",
+        ],
     },
     {
         "name": "framework",

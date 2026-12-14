@@ -203,7 +203,7 @@ not real.
 | `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli and engine-internal callers route through the facades; the single pinned pair is `_state.recovery` → skip-policy (cycle-safe) | 2 bypass pairs |
 | `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot`, `engine.state_api` | enforced, may only shrink; nothing exempt | 14 bypass pairs |
-| `engine._scoring` | `state_scoring`, `engine.state_api` | enforced, may only shrink; nothing exempt | 25 bypass pairs |
+| `engine._scoring` | `state_scoring`, `engine.state_api`, `engine.potential_api` | enforced, may only shrink; nothing exempt | 25 bypass pairs |
 | `languages._framework` | `languages.framework` | enforced, may only shrink; the 31 L3 plugin packages are **exempt** (they build on the framework by design); app/engine/intelligence route fully through the facade | **0 bypass pairs** |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;

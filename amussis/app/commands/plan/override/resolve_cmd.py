@@ -39,7 +39,48 @@ from .resolve_helpers import (
 
 from .resolve_workflow import resolve_workflow_patterns
 
+from amussis.engine.state_api import (
+    FORBIDDEN_CALLER_EVIDENCE_FIELDS,
+    normalize_operator_verdict,
+    normalize_verdict_reason,
+)
+
 logger = logging.getLogger(__name__)
+
+
+def _validate_typed_verdict(
+    args: argparse.Namespace,
+) -> tuple[str | None, str | None]:
+    """Validate the typed ``--verdict``/``--verdict-reason`` pair.
+
+    Returns ``(None, None)`` for the legacy untyped invocation (plan
+    resolve has always meant ``fixed`` there). Once either flag is
+    present both must be exact: the verdict normalizes through the one
+    state-boundary helper and the reason must be the corroboration
+    token. Caller-stamped reconciliation evidence fields on the
+    namespace are rejected outright — they are injection, not input.
+    """
+    injected = sorted(
+        field
+        for field in FORBIDDEN_CALLER_EVIDENCE_FIELDS
+        if getattr(args, field, None) is not None
+    )
+    if injected:
+        raise UsageError(
+            "  Caller-supplied reconciliation evidence is not accepted: "
+            + ", ".join(injected)
+            + ". Only a covering scan may write those fields."
+        )
+    verdict_raw = getattr(args, "verdict", None)
+    reason_raw = getattr(args, "verdict_reason", None)
+    if verdict_raw is None and reason_raw is None:
+        return None, None
+    try:
+        verdict = normalize_operator_verdict(verdict_raw)
+        reason = normalize_verdict_reason(reason_raw)
+    except ValueError as exc:
+        raise UsageError(f"  {exc}") from exc
+    return verdict, reason
 
 
 def _replay_prose_best_effort(text: str) -> None:
@@ -129,6 +170,7 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     patterns: list[str] = getattr(args, "patterns", [])
     attestation: str | None = getattr(args, "attest", None)
     note: str | None = getattr(args, "note", None)
+    verdict, verdict_reason = _validate_typed_verdict(args)
 
     if getattr(args, "confirm", False):
         if not note or not note.strip():
@@ -149,12 +191,23 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     synthetic_ids, real_patterns = split_synthetic_patterns(patterns, state=strategy_state)
     _refuse_retired_subjective_ids(real_patterns)
 
+    if verdict == "false_positive" and synthetic_ids:
+        raise UsageError(
+            "  --verdict false_positive applies to real findings, not "
+            "synthetic workflow items. Resolve the finding id, or use "
+            "`plan skip --false-positive` for a durable skip."
+        )
+
     if real_patterns or not synthetic_ids:
         if not note or not note.strip():
             raise UsageError("  --note is required to describe what you did.")
         if not validate_attestation(attestation):
             show_attestation_requirement("Plan resolve")
-            raise UsageError("  --attest is required to resolve as fixed.")
+            raise UsageError(
+                "  --attest is required to resolve as "
+                + (verdict or "fixed")
+                + "."
+            )
 
     save_once = None
     if synthetic_ids:
@@ -199,7 +252,9 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         plan = None
 
     resolve_args = argparse.Namespace(
-        status="fixed",
+        status=verdict or "fixed",
+        verdict=verdict,
+        verdict_reason=verdict_reason,
         patterns=patterns,
         note=note,
         attest=attestation,

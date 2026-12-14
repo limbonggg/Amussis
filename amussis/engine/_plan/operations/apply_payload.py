@@ -64,9 +64,24 @@ from amussis.engine._plan.triage.protection import (
 )
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine.contracts.state_types import StateModel
+from amussis.engine.state_api import FORBIDDEN_CALLER_EVIDENCE_FIELDS
 
 APPLY_PAYLOAD_SCHEMA_VERSION = 1
 APPLY_ACTIONS = ("cluster", "defer", "queue")
+
+# Completes nothing: verdict/status/evidence fields smuggle a completion
+# past resolve/skip — rejected as shape violations, never materialized.
+FORBIDDEN_PAYLOAD_FIELDS = frozenset(
+    FORBIDDEN_CALLER_EVIDENCE_FIELDS | {"verdict", "verdict_reason", "status"}
+)
+
+
+def _forbidden_violations(where: str, mapping: Mapping[str, Any]) -> list[str]:
+    return [
+        f"{where}.{field} is not accepted: plan apply completes nothing; use `plan resolve --verdict <fixed|false_positive> --verdict-reason strict-is-corroborated` or `plan skip --false-positive`."
+        for field in sorted(mapping.keys() & FORBIDDEN_PAYLOAD_FIELDS)
+    ]
+
 
 _RESERVED_CLUSTER_PREFIXES = ("auto/", "epic/")
 
@@ -92,6 +107,8 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
             f"schema_version must be {APPLY_PAYLOAD_SCHEMA_VERSION}, got {version!r}"
         )
 
+    violations += _forbidden_violations("payload", payload)
+
     actions = payload.get("actions")
     if not isinstance(actions, list):
         violations.append("actions must be a list of action objects")
@@ -108,13 +125,14 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
                 f"{where}.action is unknown: {action!r} "
                 f"(expected one of {list(APPLY_ACTIONS)})"
             )
+        violations += _forbidden_violations(where, entry)
         _validate_ids(entry, where, violations)
         if action == "cluster":
             _validate_cluster_fields(entry, where, violations)
         elif action == "queue":
             if entry.get("position") != "top":
                 violations.append(
-                    f"{where}.position must be \"top\", got {entry.get('position')!r}"
+                    f'{where}.position must be "top", got {entry.get("position")!r}'
                 )
         elif action == "defer":
             _validate_optional_string(entry, "note", where, violations)
@@ -122,15 +140,12 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
             _validate_optional_string(entry, "attestation", where, violations)
             if "confirm" in entry and not isinstance(entry["confirm"], bool):
                 violations.append(
-                    f"{where}.confirm must be a boolean, "
-                    f"got {entry['confirm']!r}"
+                    f"{where}.confirm must be a boolean, got {entry['confirm']!r}"
                 )
     return violations
 
 
-def _validate_ids(
-    entry: dict[str, Any], where: str, violations: list[str]
-) -> None:
+def _validate_ids(entry: dict[str, Any], where: str, violations: list[str]) -> None:
     ids = entry.get("ids")
     if not isinstance(ids, list) or not ids:
         violations.append(f"{where}.ids must be a non-empty list of plan ids")
@@ -138,8 +153,7 @@ def _validate_ids(
     for position, issue_id in enumerate(ids):
         if not isinstance(issue_id, str) or not issue_id.strip():
             violations.append(
-                f"{where}.ids[{position}] must be a non-empty string, "
-                f"got {issue_id!r}"
+                f"{where}.ids[{position}] must be a non-empty string, got {issue_id!r}"
             )
 
 
@@ -159,9 +173,7 @@ def _validate_optional_string(
     violations: list[str],
 ) -> None:
     if field in entry and not isinstance(entry[field], str):
-        violations.append(
-            f"{where}.{field} must be a string, got {entry[field]!r}"
-        )
+        violations.append(f"{where}.{field} must be a string, got {entry[field]!r}")
 
 
 def _known_plan_ids(plan: PlanModel) -> set[str]:
@@ -193,9 +205,7 @@ def _targeted_ids(actions: list[dict[str, Any]]) -> list[str]:
     return targeted
 
 
-def _refuse_unmaterializable(
-    plan: PlanModel, actions: list[dict[str, Any]]
-) -> None:
+def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> None:
     """Resolve every targeted id before anything is mutated.
 
     Unknown ids are usage errors; synthetic ids and protected review
@@ -204,11 +214,11 @@ def _refuse_unmaterializable(
     payload behind (the enclosing transaction discards it either way).
     """
     targeted = _targeted_ids(actions)
-    unknown = [issue_id for issue_id in targeted if issue_id not in _known_plan_ids(plan)]
+    unknown = [
+        issue_id for issue_id in targeted if issue_id not in _known_plan_ids(plan)
+    ]
     if unknown:
-        raise UsageError(
-            "Unknown plan id(s) in apply payload: " + ", ".join(unknown)
-        )
+        raise UsageError("Unknown plan id(s) in apply payload: " + ", ".join(unknown))
 
     synthetic = [issue_id for issue_id in targeted if is_synthetic_id(issue_id)]
     if synthetic:
@@ -250,9 +260,11 @@ def _refuse_unmaterializable(
             continue
         for issue_id in cast(list[str], entry["ids"]):
             skip_entry = coerce_mapping(skipped_map.get(issue_id))
-            if skip_kind_state_status(
-                str(skip_entry.get("kind", ""))
-            ) in ("wontfix", "false_positive") and issue_id not in durable:
+            if (
+                skip_kind_state_status(str(skip_entry.get("kind", "")))
+                in ("wontfix", "false_positive")
+                and issue_id not in durable
+            ):
                 durable.append(issue_id)
     if durable:
         raise PlanGateBlockedError(
@@ -371,9 +383,7 @@ def apply_plan_payload(
         )
     violations = validate_apply_payload(payload)
     if violations:
-        raise UsageError(
-            "Invalid apply payload: " + "; ".join(violations)
-        )
+        raise UsageError("Invalid apply payload: " + "; ".join(violations))
 
     actions = cast(list[dict[str, Any]], payload["actions"])
     _refuse_unmaterializable(plan, actions)
@@ -475,6 +485,7 @@ def payload_schema_document() -> dict[str, Any]:
             },
         },
         "exit_codes": {"malformed": 2, "blocked": 3},
+        "forbidden_fields": sorted(FORBIDDEN_PAYLOAD_FIELDS),
     }
 
 

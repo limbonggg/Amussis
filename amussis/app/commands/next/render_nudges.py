@@ -18,7 +18,7 @@ from amussis.base.enums import Status
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
-from amussis.base.rounding import display_score
+from amussis.base.rounding import display_score, display_score_int
 from amussis.base.output.agent_guidance import (
     SUBJECTIVE_REVIEW_GUIDANCE,
     print_agent_guidance,
@@ -127,19 +127,21 @@ def _render_north_star(
 ) -> None:
     if strict_score is None:
         return
+    # The gap stays on the one-decimal display value (the truthful distance
+    # to target); only the lead numeral formats as the integer.
     strict_shown = display_score(float(strict_score))
     gap = round(float(target_strict_score) - strict_shown, 1)
     if gap > 0:
         print(
             colorize(
-                f"\n  North star: strict {strict_shown:.1f}/100 → target {target_strict_score:.1f} (+{gap:.1f} needed)",
+                f"\n  North star: strict {display_score_int(strict_shown)}/100 → target {target_strict_score:.1f} (+{gap:.1f} needed)",
                 "cyan",
             )
         )
         return
     print(
         colorize(
-            f"\n  North star: strict {strict_shown:.1f}/100 meets target {target_strict_score:.1f}",
+            f"\n  North star: strict {display_score_int(strict_shown)}/100 meets target {target_strict_score:.1f}",
             "green",
         )
     )

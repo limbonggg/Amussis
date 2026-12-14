@@ -6,7 +6,7 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base import config as config_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize, format_score_delta
-from amussis.base.rounding import display_delta, display_score
+from amussis.base.rounding import display_delta, display_score, display_score_int
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 
@@ -42,16 +42,12 @@ def print_score_update(
     strict_s, strict_c = format_score_delta(new.strict, prev.strict)
     verified_s, verified_c = format_score_delta(new.verified, prev.verified)
 
-    overall_shown = display_score(new.overall)
-    objective_shown = display_score(new.objective)
-    strict_shown = display_score(new.strict)
-    verified_shown = display_score(new.verified)
     print(
         f"\n  {label}: "
-        + colorize(f"overall {overall_shown:.1f}/100{overall_s}", overall_c)
-        + colorize(f"  objective {objective_shown:.1f}/100{objective_s}", objective_c)
-        + colorize(f"  strict {strict_shown:.1f}/100{strict_s}", strict_c)
-        + colorize(f"  verified {verified_shown:.1f}/100{verified_s}", verified_c)
+        + colorize(f"strict {display_score_int(new.strict)}/100{strict_s}", strict_c)
+        + colorize(f"  overall {display_score_int(new.overall)}/100{overall_s}", overall_c)
+        + colorize(f"  objective {display_score_int(new.objective)}/100{objective_s}", objective_c)
+        + colorize(f"  verified {display_score_int(new.verified)}/100{verified_s}", verified_c)
     )
 
     if display_delta(new.strict, prev.strict) < 0:

@@ -253,11 +253,11 @@ def test_agent_score_lines_never_print_a_fabricated_100(capsys):
         verified_strict_score=99.95,
     )
     out = capsys.readouterr().out
-    assert "Overall score:   99.9/100" in out
-    assert "Objective score: 100.0/100" in out
-    assert "Strict score:    99.9/100" in out
-    assert "Verified score:  99.9/100" in out
-    assert "100.0/100" == out.split("Objective score: ")[1].split("\n")[0]
+    assert "Strict score:    99/100" in out
+    assert "Overall score:   99/100" in out
+    assert "Objective score: 100/100" in out
+    assert "Verified score:  99/100" in out
+    assert "100/100" == out.split("Objective score: ")[1].split("\n")[0]
 
 
 def test_agent_drag_summary_rounds_score_but_not_estimates(

@@ -25,7 +25,7 @@ def test_count_issues_tracks_status_and_tiers():
     assert by_tier[3]["auto_resolved"] == 1
 
 
-def test_update_objective_health_verified_strict_penalizes_manual_fixed():
+def test_update_objective_health_strict_penalizes_manual_fixed():
     from amussis.intelligence.review.dimensions.holistic import DIMENSIONS
 
     state = {
@@ -44,8 +44,9 @@ def test_update_objective_health_verified_strict_penalizes_manual_fixed():
     }
 
     scoring_mod._update_objective_health(state, issues)
-    assert state["strict_score"] == 100.0
-    assert state["verified_strict_score"] < state["strict_score"]
+    assert state["strict_score"] < 100.0
+    assert state["verified_strict_score"] == state["strict_score"]
+    assert state["overall_score"] == 100.0
 
 
 def _scored_dimensions(state: dict) -> set[str]:

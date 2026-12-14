@@ -166,5 +166,6 @@ def test_print_score_section_ignores_sparkline_failures(
     )
 
     out = capsys.readouterr().out
-    assert "Scores: overall 90.0/100" in out
+    assert "Scores: strict 85/100" in out
+    assert "overall 90/100" in out
     assert _sparkline_lines(out) == []

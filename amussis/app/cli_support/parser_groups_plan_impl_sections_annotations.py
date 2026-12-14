@@ -143,6 +143,9 @@ def _add_resolve_subparser(plan_sub) -> None:
         "resolve",
         help=(
             "Mark issues as fixed (shows score movement + next step). "
+            "With --verdict fixed/false_positive the verdict is typed and "
+            "requires --verdict-reason strict-is-corroborated; either way "
+            "strict credit waits for a covering scan. "
             "All-or-nothing: if any pattern matches a protected review item, "
             "the whole batch is refused."
         ),
@@ -151,12 +154,39 @@ examples:
   amussis plan resolve "unused::src/foo.tsx::React" \\
     --note "removed the unused import" --attest "Removed the unused React import."
   amussis plan resolve security --note "patched XSS" \\
-    --attest "Escaped the reflected input in the handler."  """,
+    --attest "Escaped the reflected input in the handler."
+  amussis plan resolve "unused::src/foo.tsx::React" --verdict fixed \\
+    --verdict-reason strict-is-corroborated \\
+    --note "removed the unused import" --attest "Removed the unused React import."
+  amussis plan resolve "unused::src/foo.tsx::React" --verdict false_positive \\
+    --verdict-reason strict_is_corroborated \\
+    --note "not a real finding" --attest "Read the call sites; nothing to fix."  """,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_resolve.add_argument(
         "patterns", nargs="+", metavar="PATTERN",
         help="Issue ID(s), detector, file path, glob, or cluster name",
+    )
+    p_resolve.add_argument(
+        "--verdict",
+        type=str,
+        default=None,
+        help=(
+            "Typed operator verdict: fixed or false_positive "
+            "(false-positive accepted). Requires --verdict-reason."
+        ),
+    )
+    p_resolve.add_argument(
+        "--verdict-reason",
+        "--reason",
+        dest="verdict_reason",
+        type=str,
+        default=None,
+        help=(
+            "Required with --verdict: the exact token "
+            "strict-is-corroborated (strict_is_corroborated accepted). "
+            "Records that strict credit waits for a covering scan."
+        ),
     )
     p_resolve.add_argument(
         "--note", type=str, default=None, help="Explanation of the fix"

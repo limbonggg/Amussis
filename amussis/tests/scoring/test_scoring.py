@@ -699,7 +699,7 @@ class TestComputeScoreBundle:
         assert auto_resolved.verified_strict_dimension_scores["Code quality"]["score"] == 90.0
         assert auto_resolved_by_kind.strict_dimension_scores["Code quality"]["score"] == 100.0
         assert auto_resolved_by_kind.verified_strict_dimension_scores["Code quality"]["score"] == 100.0
-        assert false_positive.strict_dimension_scores["Code quality"]["score"] == 100.0
+        assert false_positive.strict_dimension_scores["Code quality"]["score"] == 90.0
         assert false_positive.verified_strict_dimension_scores["Code quality"]["score"] == 90.0
         assert corroborated.verified_strict_dimension_scores["Code quality"]["score"] == 100.0
 
@@ -712,7 +712,7 @@ class TestComputeScoreBundle:
         bundle = compute_score_bundle(issues, {"unused": 10})
 
         assert bundle.dimension_scores["Code quality"]["score"] == 90.0
-        assert bundle.strict_dimension_scores["Code quality"]["score"] == 80.0
+        assert bundle.strict_dimension_scores["Code quality"]["score"] == 70.0
         assert bundle.verified_strict_dimension_scores["Code quality"]["score"] == 70.0
 
         assert bundle.objective_score == 90.0

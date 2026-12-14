@@ -214,7 +214,18 @@ SUBJECTIVE_CHECKS = 10
 
 FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
     "lenient": frozenset({Status.OPEN, Status.QUARANTINED, Status.DEFERRED, Status.TRIAGED_OUT}),
-    "strict": frozenset({Status.OPEN, Status.QUARANTINED, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "strict": frozenset(
+        {
+            Status.OPEN,
+            Status.QUARANTINED,
+            Status.WONTFIX,
+            Status.AUTO_RESOLVED,
+            Status.FIXED,
+            Status.FALSE_POSITIVE,
+            Status.DEFERRED,
+            Status.TRIAGED_OUT,
+        }
+    ),
     "verified_strict": frozenset(
         {
             Status.OPEN,
@@ -249,10 +260,10 @@ def is_failure(issue: Mapping[str, Any], mode: ScoreMode) -> bool:
       established directly (file gone, lang absent, zone policy, attested
       exclusion, or a confirmed detector ran over the file and no longer
       reports the finding); an unconfirmed disappearance is charged.
-    * ``fixed``/``false_positive`` pass `verified_strict` only when
-      ``resolution_attestation.scan_verified`` says a scan that covered the
-      file confirmed the disposition. Unverified manual resolutions are what
-      this channel exists to surface.
+    * ``fixed``/``false_positive`` pass `strict` and `verified_strict`
+      only when ``resolution_attestation.scan_verified`` says a scan that
+      covered the file confirmed the disposition. Unverified manual
+      resolutions are charged by both strict channels.
     """
     status = issue.get("status", Status.OPEN)
     if status not in FAILURE_STATUSES_BY_MODE[mode]:

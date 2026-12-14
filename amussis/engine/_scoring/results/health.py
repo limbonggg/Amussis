@@ -131,18 +131,9 @@ def _dimension_checks(data: dict) -> float | None:
     """Return a dimension's check count, recovering it from detector potentials.
 
     A dimension's ``checks`` is exactly the sum of its detector potentials
-    (``results/core.py``).  Callers that rebuild a dimension payload with only
-    ``score``/``tier``/``detectors`` therefore still describe a full sample;
-    reading the missing field as zero silently dropped the dimension's effective
-    weight to 0.0 and made every ``compute_score_impact`` estimate read 0.0.
-
-    ``None`` means *unknown*: neither the field nor any detector potential
-    records a sample size.  That is a different fact from ``0.0`` ("measured,
-    and the sample was empty") and the two must not share an encoding.  An
-    unknown count read as zero made the dimension weightless, which left a
-    non-empty pool with no weight at all and let ``_pool_average`` answer its
-    empty-pool default of ``100.0``: a carried 40% dimension then produced a
-    perfect headline with nothing on screen to explain it.
+    (``results/core.py``), so a payload rebuilt with only
+    ``score``/``tier``/``detectors`` still describes its sample. ``None``
+    means *unknown*, unlike ``0.0`` (measured, empty) — see ``_mechanical_row``.
     """
     checks = coerce_number(data.get("checks"))
     if checks is not None and checks >= 0:
@@ -164,13 +155,21 @@ def _dimension_checks(data: dict) -> float | None:
 def _mechanical_row(name: str, score: float, data: dict) -> _DimensionRow:
     checks = _dimension_checks(data)
     configured = max(0.0, _mechanical_dimension_weight(name))
+    status: str | None = None
     if checks is None:
+        # No evidence volume at all: missing data must not earn the full
+        # pool weight a measured clean dimension earns. The row contributes
+        # nothing and says why; if every mechanical weight vanishes the
+        # pool guard answers 100 with this status on the record.
         sample_factor: float | None = None
-        effective = configured
+        effective = 0.0
+        status = "evidence_missing"
     else:
         sample_factor = min(1.0, checks / MIN_SAMPLE) if checks > 0 else 0.0
         effective = configured * sample_factor
-    return {
+        if checks == 0:
+            status = "measured_zero"
+    row: _DimensionRow = {
         "name": str(name),
         "score": score,
         "checks": checks,
@@ -178,6 +177,9 @@ def _mechanical_row(name: str, score: float, data: dict) -> _DimensionRow:
         "configured_weight": configured,
         "effective_weight": effective,
     }
+    if status is not None:
+        row["status"] = status
+    return row
 
 
 def _dimension_carried_forward(data: dict) -> bool:
@@ -185,9 +187,8 @@ def _dimension_carried_forward(data: dict) -> bool:
 
     ``state_integration._carried_forward_dimension`` writes the boolean and the
     ``"carried_forward"`` status token together; either one present means this
-    scan did not measure the dimension. Reading both keeps a sparse payload
-    that kept only half of the pair disclosed, and a measured dimension —
-    which carries neither — stays unmarked. The token is spelled here, not
+    scan did not measure the dimension, so reading both keeps a sparse payload
+    that kept only half the pair disclosed. The token is spelled here, not
     imported: the writer imports this module's package, so the dependency
     cannot run the other way.
     """
@@ -204,14 +205,13 @@ def _fallback_score(data: dict, score_key: str) -> object:
     verified aggregate exceeded the strict one it is supposed to sit under.
     A missing verified value therefore resolves to the strict value, and a
     missing strict value to the lenient one. When both neighbours are
-    missing the chain reaches the lenient value directly, but the strict
-    channel resolves to that same lenient value, so the two aggregates
-    still agree (equal, never inverted). ``score_key="score"`` has nothing
-    below it and keeps its own default.
+    missing the chain reaches the lenient value directly, so the two
+    aggregates still agree (equal, never inverted). ``score_key="score"``
+    has nothing below it and keeps its own default.
 
     Only *missing* keys fall back: a present-but-corrupt field resolves
-    through ``coerce_percent`` to the per-field absent default 0.0 in its
-    own channel. ``_categorize_dimension_row`` then clamps the row to the
+    through ``coerce_percent`` to the absent default 0.0 in its own
+    channel. ``_categorize_dimension_row`` then clamps the row to the
     channel below (verified rows to the strict-resolved value, strict rows
     to the lenient value), so per-dimension nesting holds even beside a
     corrupt neighbour — and the breakdown entries, which carry the clamped
@@ -260,7 +260,8 @@ def _categorize_dimension_row(
     else:
         pool, row = "mechanical", _mechanical_row(name, score, data)
     row["carried_forward"] = _dimension_carried_forward(data)
-    if row["carried_forward"]:
+    # ``evidence_missing`` outranks the carried label (boolean still discloses).
+    if row["carried_forward"] and row.get("status") != "evidence_missing":
         row["status"] = "carried_forward"
     return pool, row
 
@@ -297,9 +298,8 @@ def _pool_fractions(
     assessed share of the configured subjective weight
     (:func:`subjective_pool_fraction`); the remainder renormalizes to the
     mechanical pool. With no assessed weight there is no subjective pool
-    (100% mechanical), and with no mechanical weight the score is 100%
-    subjective regardless of coverage. Assessing every configured
-    dimension restores the full 25/75 split exactly.
+    (100% mechanical), and with no mechanical weight it is 100% subjective.
+    Assessing every configured dimension restores the full 25/75 split.
     """
     if subjective_avg is None or assessed_subjective_weight <= 0:
         return 1.0, 0.0

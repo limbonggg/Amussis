@@ -49,6 +49,7 @@ COVERAGE_KEYS = ("scan_coverage", "score_confidence")
 PLAIN_DETAIL_KEYS = (
     "dimension_scores",
     "score_breakdown",
+    "score_evidence",
     "scorecard_dimensions",
     "subjective_measures",
     "potentials",
@@ -297,6 +298,11 @@ def test_both_json_forms_expose_the_same_overall_score(monkeypatch, capsys, tmp_
     assert plain["overall_score"] == 80.0
     assert by_language["overall_score"] == 80.0
     assert plain["strict_score"] == by_language["strict_score"] == 70.0
+    # Evidence detail is single-form only: the plain form carries the
+    # computed whole-document evidence, the by-language form keeps the
+    # envelope's empty default (its rows own per-language detail).
+    assert plain["score_evidence"]["measured_checks"] >= 0
+    assert by_language["score_evidence"] is None
 
 
 def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> None:

@@ -51,6 +51,7 @@ def _try_expand_cluster(
     issue_ids = coerce_sequence(cluster.get("issue_ids"))
     if cluster and issue_ids:
         return list(issue_ids)
+    return None
 
 
 def _pattern_matches_nothing(
@@ -187,6 +188,7 @@ def _resolve_all_patterns(
                     reattribute_auto_resolved=(
                         args.status == Status.FIXED and bool(attestation)
                     ),
+                    verdict_reason=getattr(args, "verdict_reason", None),
                 )
                 all_resolved.extend(resolved)
             continue
@@ -200,6 +202,7 @@ def _resolve_all_patterns(
             args.note,
             attestation=attestation,
             reattribute_auto_resolved=args.status == Status.FIXED and bool(attestation),
+            verdict_reason=getattr(args, "verdict_reason", None),
         )
         all_resolved.extend(resolved)
 

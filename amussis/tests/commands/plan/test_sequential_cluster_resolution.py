@@ -39,6 +39,12 @@ def _seed_project(root, *, previous_status="open"):
         state["work_items"][issue["id"]] = issue
     if previous_status is None:
         del state["work_items"][first]
+    elif previous_status == "auto_resolved":
+        # Merger-owned: seed the record directly, the way reconciliation
+        # writes it — the public resolve door forbids caller-origin
+        # ``auto_resolved``.
+        state["work_items"][first]["status"] = "auto_resolved"
+        state["work_items"][first]["resolved_at"] = "2026-03-01T00:00:00+00:00"
     elif previous_status not in {"open", "temporary"}:
         state_mod.resolve_issues(state, first, previous_status, note="Previously resolved with evidence.")
 

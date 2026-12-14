@@ -7,7 +7,7 @@ Design contract for the redesigned report:
   square-cornered — no panels, no zebra striping, no rounded pills.
 * Three typographic levels: hero score numerals (INK), body, and small
   labels. Everything is sentence case -- there is no all-caps level.
-* The summary band is an equal-weight triptych (Overall / Strict / Verified
+* The summary band is an equal-weight triptych (Strict / Overall / Verified
   strict), identical numeral size, with one visualization per channel: a
   square 0-100 threshold track carrying the score's own 70 and 90 cutoffs,
   plus a one-line plain-language definition of what that channel counts.
@@ -37,6 +37,7 @@ from amussis.app.output.scorecard_parts.theme import (
     scale,
     score_color,
 )
+from amussis.base.rounding import display_score_int
 from amussis.state_score_snapshot import ScoreSnapshot
 
 _REPORT_WIDTH = scale(780)
@@ -47,8 +48,8 @@ _BAR_HEIGHT = scale(12)
 _TICKS = (70, 90)
 
 _CHANNEL_SPECS = (
-    ("Overall", "every open issue counts; the lenient default"),
     ("Strict", "issues marked won't fix still count as debt"),
+    ("Overall", "every open issue counts; the lenient default"),
     ("Verified strict", "only scan-confirmed fixes are credited"),
 )
 
@@ -60,8 +61,7 @@ _SECTION_NOTE = (
 _UNMEASURED_NOTE = "No scan measurement yet — run a scan to measure these scores."
 
 _FOOTER_SCALE = (
-    "bars run 0–100; 70 is the passing line, 90 is excellent; "
-    "n/a marks unmeasured scores."
+    "bars run 0–100; 70 is the passing line, 90 is excellent; " "n/a marks unmeasured scores."
 )
 _NOTE_MEASURE = scale(345)
 
@@ -220,7 +220,7 @@ def _layout_summary(
     definition_y = bar_y + _BAR_HEIGHT + scale(12)
 
     columns = _channel_columns()
-    values = (scores.overall, scores.strict, scores.verified)
+    values = (scores.strict, scores.overall, scores.verified)
     channels = []
     max_definition_lines = 1
     for (_label, note), value, (x, width) in zip(
@@ -234,7 +234,7 @@ def _layout_summary(
             {
                 "label": _label,
                 "value": value,
-                "text": "N/A" if value is None else f"{value:.1f}%",
+                "text": "N/A" if value is None else f"{display_score_int(value)}%",
                 "x": x,
                 "width": width,
                 "definition_lines": definition_lines,

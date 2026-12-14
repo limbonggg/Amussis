@@ -324,13 +324,23 @@ def update_living_plan_after_resolve(
             if state is not None:
                 _restore_resolved_cluster_members(plan, all_resolved)
                 _move_resolved_cluster_members_to_end(plan, all_resolved)
+            log_detail: dict[str, object] = {
+                "status": args.status,
+                "attestation": attestation,
+            }
+            verdict = getattr(args, "verdict", None)
+            if verdict is not None:
+                log_detail["verdict"] = verdict
+            verdict_reason = getattr(args, "verdict_reason", None)
+            if verdict_reason is not None:
+                log_detail["verdict_reason"] = verdict_reason
             append_log_entry(
                 plan,
                 "resolve",
                 issue_ids=all_resolved,
                 actor="user",
                 note=getattr(args, "note", None),
-                detail={"status": args.status, "attestation": attestation},
+                detail=log_detail,
             )
             if args.status == Status.FIXED:
                 resolved_refs, open_refs = _step_ref_sets(state, all_resolved)

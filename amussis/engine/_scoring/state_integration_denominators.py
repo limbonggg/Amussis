@@ -7,6 +7,7 @@ computed from. Pure functions of the findings and state they are handed."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Set as AbstractSet
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.detection import (
@@ -30,13 +31,13 @@ from amussis.engine.state_lang import resolve_state_lang
 
 logger = logging.getLogger(__name__)
 
-# ``verified_strict`` is included so a detector whose only counted findings
-# are unverified ``fixed``/``false_positive`` records still gets a
-# denominator: those records are exactly the debt the verified channel
-# charges, and without a denominator the detector is skipped in every
-# channel, so verified read a perfect 100 with no integrity warning.
+# ``strict``/``verified_strict`` are included so a detector whose only
+# counted findings are unverified ``fixed``/``false_positive`` records
+# still gets a denominator: those records are exactly the debt the strict
+# channels charge, and without a denominator the detector is skipped in
+# every channel, so strict read a perfect 100 with no integrity warning.
 # The exemptions inside ``is_failure`` still apply, so a scan-corroborated
-# resolution (which passes verified) never synthesizes one.
+# resolution (which passes both strict channels) never synthesizes one.
 _SYNTHESIS_MODES: tuple[ScoreMode, ...] = (
     "lenient",
     "strict",
@@ -107,13 +108,14 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
     Returns ``{detector: (finding_count, distinct_file_count)}``.
 
     A finding is counted when it fails in *any* scored mode. ``strict`` counts
-    ``wontfix`` and ``auto_resolved`` as failures, so keying on
+    ``wontfix``, ``auto_resolved`` and unverified
+    ``fixed``/``false_positive`` as failures, so keying on
     ``resolved_statuses()`` alone dropped wontfix-only detectors from the
     synthesis entirely: their failures scored nothing and the strict score rose
-    as findings were wontfixed. ``verified_strict`` additionally counts
-    ``fixed``/``false_positive`` until a scan corroborates them, so an
-    unverified-resolution-only detector is synthesized too; a
-    scan-corroborated resolution passes verified and is not counted.
+    as findings were wontfixed. A suppressed finding is counted only when a
+    strict channel charges it (suppressed open/wontfix/unverified-fixed
+    debt); a scan-corroborated suppressed resolution passes every channel
+    and is not counted.
 
     Zone policy is the detector's own: the same ``excluded_zones`` filter that
     ``detection._file_based_failures_by_mode`` applies to the numerator is
@@ -128,8 +130,6 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
     findings: dict[str, int] = {}
     files: dict[str, set[str]] = {}
     for issue in issues.values():
-        if issue.get("suppressed"):
-            continue
         detector = issue.get("detector")
         if not isinstance(detector, str) or not detector:
             continue
@@ -163,7 +163,7 @@ def _loc_weight_denominator(detector: str, issues: dict) -> int | None:
         return None
     weight_by_file: dict[str, float] = {}
     for issue in _iter_scoring_candidates(
-        detector, issues, policy.excluded_zones
+        detector, issues, policy.excluded_zones, mode="strict"
     ):
         if not any(is_failure(issue, mode) for mode in _SYNTHESIS_MODES):
             continue
@@ -181,6 +181,8 @@ def _loc_weight_denominator(detector: str, issues: dict) -> int | None:
 def _synthesize_denominators(
     merged: dict[str, int],
     issues: dict,
+    *,
+    eligible_detectors: AbstractSet[str] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Give a detector with findings but no denominator a conservative one.
 
@@ -240,7 +242,15 @@ def _synthesize_denominators(
     for detector, (finding_count, file_count) in _active_findings_by_detector(
         issues
     ).items():
-        if merged.get(detector, 0) > 0:
+        current = merged.get(detector, 0)
+        # Eligibility: only a complete headline record (the caller passes
+        # ``eligible_detectors`` from the persisted records) prevents the
+        # degraded marking. ``None`` keeps the legacy pure-helper rule —
+        # any positive plain-int potential prevents synthesis — so direct
+        # callers with integer maps behave exactly as before.
+        if current > 0 and (
+            eligible_detectors is None or detector in eligible_detectors
+        ):
             continue
         policy = detector_policy(detector)
         if policy.use_loc_weight:
@@ -249,6 +259,13 @@ def _synthesize_denominators(
                 continue
         else:
             denominator = file_count if policy.file_based else finding_count
+        if current > 0:
+            # Incomplete headline: its value remains the payload denominator
+            # for sample computations, but it is not truthful measured
+            # evidence, so the detector is still recorded as synthesized
+            # (degraded) with the denominator actually in use.
+            synthesized[detector] = current
+            continue
         merged[detector] = denominator
         synthesized[detector] = denominator
     return merged, synthesized

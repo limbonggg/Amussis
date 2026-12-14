@@ -13,6 +13,7 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.base.tooling import compute_tool_hash, current_tool_version
+from amussis.engine.potential_api import updated_potential_record
 from amussis.engine.contracts.state_types import (
     SCAN_METADATA_RESERVED_KEYS,
     ScanDiff,
@@ -31,6 +32,8 @@ def _record_scan_metadata(
     include_slow: bool,
     scan_path: str | None,
     deferred: bool = False,
+    scan_profile: str | None = None,
+    declared_detectors: frozenset[str] | None = None,
 ) -> None:
     """Advance one language's scan ledger for a completed real scan.
 
@@ -101,6 +104,28 @@ def _record_scan_metadata(
         entry["last_scan"] = now
         entry["deferred_scans_since_boundary"] = 0
         entry["last_deferred_scan"] = None
+        # The effective profile is lifecycle presentation state: only a
+        # boundary scan stamps it, so a deferred scan leaves the profile
+        # governing the current cycle untouched.
+        if isinstance(scan_profile, str) and scan_profile.strip().lower() in {
+            "objective",
+            "full",
+            "ci",
+        }:
+            entry["scan_profile"] = scan_profile.strip().lower()
+            entry.pop("profile", None)
+        # The declared phase set is boundary-scan evidence too: only a
+        # boundary scan restamps it, so a deferred scan cannot shrink the
+        # coverage denominator mid-cycle. ``None`` (direct callers) keeps
+        # whatever a previous boundary scan recorded.
+        if declared_detectors is not None:
+            entry["declared_detectors"] = sorted(
+                {
+                    item.strip()
+                    for item in declared_detectors
+                    if isinstance(item, str) and item.strip()
+                }
+            )
         metadata.pop("last_measurement_scan", None)
         metadata.pop("measure_only_scans_since_baseline", None)
         # The "unknown" bucket holds only pre-migration deferred history;
@@ -122,32 +147,40 @@ def _merge_scan_inputs(
     merge_potentials: bool,
     codebase_metrics: dict | None,
     partial_scan: bool = False,
+    unconfirmed_detectors: frozenset[str] = frozenset(),
+    scan_time: str | None = None,
+    scope: str | None = None,
 ) -> None:
     if potentials is not None and lang:
         all_potentials = state.setdefault("potentials", {})
         previous = all_potentials.get(lang)
-        if partial_scan and isinstance(previous, dict):
-            # A partial scan refreshed only its scope, but the headline now
-            # scores the full known-open inventory (carried findings still
-            # count). Replacing the denominators with this scope's counts
-            # would divide full-inventory debt by sub-scope checks and clamp
-            # every carried detector to 0% -- the mirror image of the
-            # scope-washing inflation this prevents. Keep the widest known
-            # denominator per detector until a full-scope scan re-measures
-            # it; detectors the partial scan did not report keep theirs.
-            preserved: dict[str, int] = {}
-            for detector in set(previous) | set(potentials):
-                preserved[detector] = max(
-                    coerce_non_negative_int(previous.get(detector), default=0),
-                    coerce_non_negative_int(potentials.get(detector), default=0),
-                )
-            all_potentials[lang] = preserved
-        elif merge_potentials and isinstance(previous, dict):
-            merged = dict(previous)
-            merged.update(potentials)
-            all_potentials[lang] = merged
-        else:
-            all_potentials[lang] = dict(potentials)
+        previous_map: dict[str, object] = (
+            dict(previous) if isinstance(previous, dict) else {}
+        )
+        # Replace mode drops detectors this scan did not report; merge and
+        # partial modes keep their records untouched. A partial scan
+        # refreshed only its scope, but the headline scores the full
+        # known-open inventory, so its writes are scoped evidence only and
+        # the widest known headline denominators stand until a full-scope
+        # scan re-measures them (the scope-washing inflation guard). An
+        # unconfirmed detector's write is scoped evidence for the same
+        # reason, whatever the scan's scope.
+        updated: dict[str, Any] = (
+            {} if not merge_potentials and not partial_scan else dict(previous_map)
+        )
+        effective_scope = scope or ("partial" if partial_scan else "project")
+        for detector, raw_count in potentials.items():
+            updated[detector] = updated_potential_record(
+                previous_map.get(detector),
+                raw_count,
+                detector=detector,
+                eligible=(
+                    detector not in unconfirmed_detectors and not partial_scan
+                ),
+                scope=effective_scope,
+                scan=scan_time,
+            )
+        all_potentials[lang] = updated
 
     if codebase_metrics is not None and lang:
         state.setdefault("codebase_metrics", {})[lang] = dict(codebase_metrics)

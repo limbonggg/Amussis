@@ -25,6 +25,17 @@ def display_score(value: float) -> float:
         return IMPERFECT_DISPLAY_FLOOR
     return rounded
 
+def display_score_int(value: float) -> int:
+    """The leading integer a score displays as: ``int(display_score(value))``.
+
+    Truncation happens only after the one-decimal display rounding, so a
+    raw 99.96 displays 99 (its displayed form is 99.9) and only an exact
+    100 displays 100. Renderers must use this helper rather than truncating
+    a raw float themselves, which would split 99.96's two readings.
+    """
+    return int(display_score(value))
+
+
 def display_delta(value: float, previous: float | None) -> float:
     """Return the score change a reader sees, from the *displayed* values.
 
@@ -39,4 +50,4 @@ def display_delta(value: float, previous: float | None) -> float:
         return 0.0
     return round(display_score(value) - display_score(previous), 1)
 
-__all__ = ["IMPERFECT_DISPLAY_FLOOR", "display_delta", "display_score"]
+__all__ = ["IMPERFECT_DISPLAY_FLOOR", "display_delta", "display_score", "display_score_int"]

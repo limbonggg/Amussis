@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.engine._scoring.detection import potential_value
 from amussis.engine._scoring.policy.core import (
     DETECTOR_SCORING_POLICIES,
     DIMENSIONS,
@@ -53,7 +54,7 @@ def compute_score_impact(
     if target_dim is None or target_dim.name not in dimension_scores:
         return 0.0
 
-    potential = potentials.get(detector, 0)
+    potential = potential_value(potentials.get(detector))
     if potential <= 0:
         return 0.0
 
@@ -89,8 +90,9 @@ def compute_score_impact(
     avg_weight = old_weighted / max(1.0, sample)
     new_weighted = max(0.0, old_weighted - issues_to_fix * avg_weight)
 
-    total_potential = 0.0
-    total_new_weighted_failures = 0.0
+    # The dimension score is the mean of bounded per-detector pass rates,
+    # so the estimate moves that mean — never a pooled raw-unit ratio.
+    pass_rates: list[float] = []
     for det in target_dim.detectors:
         det_values = detectors.get(det)
         if not det_values:
@@ -99,21 +101,15 @@ def compute_score_impact(
         det_weighted = coerce_number(coerce_mapping(det_values).get("weighted_failures"))
         if det_potential is None or det_weighted is None:
             return 0.0
-        total_potential += det_potential
         if det == detector:
-            total_new_weighted_failures += new_weighted
-        else:
-            total_new_weighted_failures += det_weighted
-    if total_potential <= 0:
+            det_weighted = new_weighted
+        if det_potential <= 0:
+            continue
+        pass_rates.append(max(0.0, (det_potential - det_weighted) / det_potential))
+    if not pass_rates:
         return 0.0
 
-    new_dim_score = (
-        max(
-            0.0,
-            (total_potential - total_new_weighted_failures) / total_potential,
-        )
-        * 100
-    )
+    new_dim_score = (sum(pass_rates) / len(pass_rates)) * 100
 
     simulated = {name: dict(data) for name, data in dimension_scores.items()}
     simulated[target_dim.name] = {**dim_data, score_key: display_score(new_dim_score)}

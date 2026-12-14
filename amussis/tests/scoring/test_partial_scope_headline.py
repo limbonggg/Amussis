@@ -76,7 +76,10 @@ def test_partial_rescan_merge_preserves_headline_and_denominators() -> None:
 
     assert state["strict_score"] == 16.7
     assert state["overall_score"] == 16.7
-    assert state["potentials"] == {"python": {"smells": 24}}
+    record = state["potentials"]["python"]["smells"]
+    assert record["value"] == 24
+    assert record["complete"] is True
+    assert record["scoped"]["value"] == 4
     assert scan_path_of(state) == "src/sub"
     still_open = [
         issue for issue in state["work_items"].values() if issue["status"] == "open"
@@ -99,11 +102,15 @@ def test_full_rescan_remeasures_denominators() -> None:
             lang="python", scan_path="src/sub", potentials={"smells": 4}
         ),
     )
-    assert state["potentials"] == {"python": {"smells": 24}}
+    record = state["potentials"]["python"]["smells"]
+    assert record["value"] == 24
+    assert record["complete"] is True
 
     merge_scan(
         state,
         [],
         MergeScanOptions(lang="python", scan_path=".", potentials={"smells": 10}),
     )
-    assert state["potentials"] == {"python": {"smells": 10}}
+    record = state["potentials"]["python"]["smells"]
+    assert record["value"] == 10
+    assert record["complete"] is True
