@@ -360,6 +360,37 @@ def _saved_plan_load_status(state_path: Path) -> PlanLoadStatus:
         )
 
 
+def _try_load_backup(state_path: Path) -> StateModel | None:
+    """Load, normalise, and validate ``state.json.bak``; None when unusable.
+
+    Shared by both recovery arms so a backup faces the same genuine checks
+    the primary just failed -- never a bare JSON parse.
+    """
+    backup = backup_path(state_path)
+    if not backup.exists():
+        return None
+    try:
+        backup_data = _load_json(backup)
+        if _declared_version(backup_data) > CURRENT_VERSION:
+            return _load_forward_incompatible(backup_data, backup)
+        return _normalize_loaded_state(backup_data, source_file=backup)
+    except JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError) as backup_ex:
+        _log_best_effort(
+            logging.WARNING,
+            f"Backup state load failed from {backup}: {type(backup_ex).__name__}",
+        )
+        return None
+
+
+def _is_failed_forward_fresh(state: StateModel) -> bool:
+    """True only for _load_forward_incompatible's failed-normalize fresh
+    return: flagged empty_state at CURRENT_VERSION. A genuine future
+    payload keeps its declared future version, so valid forward loads pass."""
+    return state.get("_forward_incompatible") is True and (
+        state.get("version") == CURRENT_VERSION and not state.get("work_items")
+    )
+
+
 def load_state(path: Path | None = None) -> StateModel:
     """Load state from disk, repairing what can be repaired.
 
@@ -371,9 +402,13 @@ def load_state(path: Path | None = None) -> StateModel:
     2. a newer-than-supported version loads read-only instead of being silently
        downgraded and then written back
     3. default, migrate, repair, validate — a document that only needs repair is
-       repaired and reported, with a pre-repair copy preserved
-    4. only a document that cannot be parsed at all yields ``empty_state()``, and
-       the original is quarantined rather than overwritten
+       repaired and reported, with a pre-repair copy preserved; a document
+       that parses but fails migration/invariants falls back to the backup
+       through the same checks before any fresh start, its defective bytes
+       preserved under a quarantine name
+    4. only a document that cannot be parsed at all (and no usable backup)
+       yields ``empty_state()``, and the original is quarantined rather
+       than overwritten
     """
     state_path = path or _default_state_file()
     consolidated = state_consolidation.consolidate_on_load(
@@ -398,29 +433,13 @@ def load_state(path: Path | None = None) -> StateModel:
         data = _load_json(state_path)
     except JSON_PARSE_EXCEPTIONS as ex:
         backup = backup_path(state_path)
-        normalized_backup: StateModel | None = None
         if backup.exists():
             _log_best_effort(
                 logging.WARNING,
                 f"Primary state load failed for {state_path};"
                 f" attempting backup {backup}: {type(ex).__name__}",
             )
-            try:
-                backup_data = _load_json(backup)
-                if _declared_version(backup_data) > CURRENT_VERSION:
-                    normalized_backup = _load_forward_incompatible(
-                        backup_data, backup
-                    )
-                else:
-                    normalized_backup = _normalize_loaded_state(
-                        backup_data, source_file=backup
-                    )
-            except (JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError)) as backup_ex:
-                _log_best_effort(
-                    logging.WARNING,
-                    f"Backup state load failed from {backup} after corruption"
-                    f" in {state_path}: {type(backup_ex).__name__}",
-                )
+        normalized_backup = _try_load_backup(state_path)
 
         if normalized_backup is not None:
             quarantine = _quarantine_copy(state_path)
@@ -475,7 +494,30 @@ def load_state(path: Path | None = None) -> StateModel:
     try:
         normalized = _normalize_loaded_state(data, source_file=state_path)
         return _reconstruct_from_saved_plan_if_available(state_path, normalized)
-    except (ValueError, TypeError, AttributeError) as normalize_ex:
+    except (ValueError, TypeError, AttributeError, KeyError) as normalize_ex:
+        normalized_backup = _try_load_backup(state_path)
+        if normalized_backup is not None and _is_failed_forward_fresh(normalized_backup):
+            normalized_backup = None  # flagged-fresh substitute, not a recovery
+        if normalized_backup is not None:
+            quarantine = _quarantine_copy(state_path)
+            preserved = (
+                f"; defective copy preserved at {quarantine}"
+                if quarantine is not None
+                else ""
+            )
+            _log_best_effort(
+                logging.WARNING,
+                f"Recovered state from backup {backup_path(state_path)} after"
+                f" invariant failure at {state_path}: {type(normalize_ex).__name__}",
+            )
+            _stderr_best_effort(
+                f"  ⚠ State invariants invalid ({type(normalize_ex).__name__}),"
+                f" loaded from backup{preserved}."
+            )
+            return _reconstruct_from_saved_plan_if_available(
+                state_path,
+                normalized_backup,
+            )
         _log_best_effort(
             logging.ERROR,
             f"State invariants invalid for {state_path}; quarantining and"

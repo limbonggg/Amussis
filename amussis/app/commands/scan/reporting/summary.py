@@ -12,7 +12,7 @@ from amussis.app.commands.helpers.score_update import (
     print_strict_target_nudge,
 )
 from amussis.base.output.terminal import format_score_delta
-from amussis.base.rounding import display_score
+from amussis.base.rounding import display_score, display_score_int
 from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.scan.reporting.agent_context import is_agent_environment
 from amussis.app.commands.scan.reporting.attribution import show_score_attribution
@@ -75,8 +75,8 @@ def _show_score_reveal(
     bar = "=" * 50
     print(colorize(f"  {bar}", "cyan"))
     print(colorize("  SCORE UPDATE — Queue cycle complete!", "bold"))
-    print(colorize(f"  Plan-start: strict {old_strict:.1f}/100", "dim"))
-    print(colorize(f"  Updated:    strict {new_strict:.1f}/100{delta_str}", "cyan"))
+    print(colorize(f"  Plan-start: strict {display_score_int(old_strict)}/100", "dim"))
+    print(colorize(f"  Updated:    strict {display_score_int(new_strict)}/100{delta_str}", "cyan"))
     if target_strict is not None:
         target_gap = round(target_strict - new_strict, 1)
         if target_gap > 0:
@@ -111,9 +111,11 @@ def show_diff_summary(diff: dict[str, Any]) -> None:
         )
         print(
             colorize(
-                "    ↳ Rerun a full scan with the tool available; if the code is "
-                "already fixed, `scan --force-resolve` or `plan resolve` retires "
-                "the finding.",
+                "    ↳ Rerun a full scan with the tool available. "
+                "`scan --force-resolve` does not bypass unconfirmed detector "
+                "coverage: the finding stays OPEN until a confirmed detector "
+                "runs and its absence is observed. If the detector confirms "
+                "on rerun, the absence auto-resolves it as usual.",
                 "dim",
             )
         )
@@ -351,19 +353,19 @@ def _print_score_quartet(
     print(
         "  Scores: "
         + colorize(
-            f"overall {display_score(new.overall):.1f}/100{overall_delta_str}",
-            overall_color,
-        )
-        + colorize(
-            f"  objective {display_score(new.objective):.1f}/100{objective_delta_str}",
-            objective_color,
-        )
-        + colorize(
-            f"  strict {display_score(new.strict):.1f}/100{strict_delta_str}",
+            f"strict {display_score_int(new.strict)}/100{strict_delta_str}",
             strict_color,
         )
         + colorize(
-            f"  verified {display_score(new.verified):.1f}/100{verified_delta_str}",
+            f"  overall {display_score_int(new.overall)}/100{overall_delta_str}",
+            overall_color,
+        )
+        + colorize(
+            f"  objective {display_score_int(new.objective)}/100{objective_delta_str}",
+            objective_color,
+        )
+        + colorize(
+            f"  verified {display_score_int(new.verified)}/100{verified_delta_str}",
             verified_color,
         )
     )

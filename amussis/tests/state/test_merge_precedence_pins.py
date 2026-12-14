@@ -650,3 +650,287 @@ def test_suppressed_record_stays_suppressed_on_zone_policy(tmp_path):
     assert record.get("suppressed") is True
     assert record.get("suppression_pattern") == "live.py"
     assert record.get("resolution_kind") is None
+
+
+# --- Stranded scan_excluded recovery ---
+_STRANDED_AT = "2026-01-01T00:00:00+00:00"
+
+
+def _stranded(issue_id="i1", detector="smells", *, file="src/app.py", lang="python", **extra):
+    record = {
+        "id": issue_id,
+        "detector": detector,
+        "file": file,
+        "status": "auto_resolved",
+        "resolution_kind": "scan_excluded",
+        "tier": 1,
+        "confidence": 1.0,
+        "summary": "s",
+        "detail": {},
+        "lang": lang,
+        "origin": "scan",
+        "kind": "mechanical_defect",
+        "resolved_at": _STRANDED_AT,
+        "note": "Auto-resolved: file excluded from scan scope (scan-time exclude, not attested)",
+    }
+    record.update(extra)
+    return {issue_id: record}
+
+
+def _verify_stranded(existing, tmp_path, **overrides):
+    kwargs = {
+        "lang": "python",
+        "scan_path": None,
+        "project_root": str(tmp_path),
+        "confirmed_detectors": {"smells"},
+    }
+    kwargs.update(overrides)
+    suspects = kwargs.pop("suspects", set())
+    return verify_disappeared(existing, set(), set(suspects), NOW, **kwargs)
+
+
+def test_stranded_promotes_scan_absent_when_unexcluded_and_confirmed(tmp_path):
+    """Kills: AUTO_RESOLVED excluded forever even after the fix lands and a
+    confirmed detector observes the absence on the now-included file."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded()
+
+    resolved, _, _, _ = _verify_stranded(existing, tmp_path)
+
+    record = existing["i1"]
+    assert resolved == 1
+    assert record["resolution_kind"] == "scan_absent"
+    assert record["resolved_at"] == NOW
+    assert is_failure(record, "strict") is False
+
+
+def test_stranded_promotes_file_deleted_on_import_merge(tmp_path):
+    """Kills: blanket import-merge block on the deletion probe -- tree
+    evidence promotes on import merges too (non-import-only records)."""
+    existing = _stranded(detector="dupes", file="gone.py")
+
+    resolved, _, _, _ = _verify_stranded(
+        existing, tmp_path, suspects={"dupes"}, confirmed_detectors=set(), import_merge=True
+    )
+
+    assert resolved == 1
+    assert existing["i1"]["resolution_kind"] == "file_deleted"
+
+
+def test_stranded_import_merge_never_promotes_scan_absent(tmp_path):
+    """Kills: scan absence claimed by an import merge -- that evidence is
+    the scan door's to give, even with a confirmed detector."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded()
+
+    resolved, _, _, _ = _verify_stranded(existing, tmp_path, import_merge=True)
+
+    assert resolved == 0
+    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+
+
+def test_stranded_stays_charged_when_coverage_unconfirmed(tmp_path):
+    """Kills: absence inferred from a suspect/unconfirmed detector --
+    coverage that never ran proves nothing, debt survives."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded()
+
+    resolved, _, _, _ = _verify_stranded(
+        existing, tmp_path, suspects={"smells"}, confirmed_detectors=set()
+    )
+
+    assert resolved == 0
+    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+
+
+def test_stranded_stays_while_still_excluded(tmp_path):
+    """Kills: promotion while the current scan still excludes the file --
+    no un-exclusion, no recovery (attestation remains the operator door)."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded()
+
+    resolved, _, _, _ = _verify_stranded(existing, tmp_path, exclude=("src/*",))
+
+    assert resolved == 0
+    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+
+
+def test_stranded_zone_policy_flips_kind_without_counting(tmp_path):
+    """Kills: zone arm demanding detector confirmation or counting the flip
+    as newly resolved -- operator policy reclassifies in place."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
+    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    existing = _stranded(file="live.py")
+
+    resolved, _, _, changed = _verify_stranded(
+        existing, tmp_path, zone_map=zone_map, confirmed_detectors=set()
+    )
+
+    record = existing["i1"]
+    assert resolved == 0
+    assert changed == set()
+    assert record["resolution_kind"] == "zone_policy"
+    assert record["resolved_at"] == _STRANDED_AT
+    assert "zone policy now skips" in record["note"]
+
+
+def test_stranded_zone_policy_blocked_when_suppressed(tmp_path):
+    """Kills: zone flip clearing a suppression it must respect."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
+    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    existing = _stranded(
+        file="live.py", suppressed=True, suppressed_at=NOW, suppression_pattern="live.py"
+    )
+
+    resolved, _, _, _ = _verify_stranded(
+        existing, tmp_path, zone_map=zone_map, confirmed_detectors=set()
+    )
+
+    record = existing["i1"]
+    assert resolved == 0
+    assert record["resolution_kind"] == "scan_excluded"
+    assert record.get("suppressed") is True
+
+
+def test_stranded_zone_policy_blocked_while_still_excluded(tmp_path):
+    """Kills: zone flip on a file the current scan still excludes."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
+    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    existing = _stranded(file="live.py")
+
+    resolved, _, _, _ = _verify_stranded(
+        existing,
+        tmp_path,
+        zone_map=zone_map,
+        confirmed_detectors=set(),
+        exclude=("live.py",),
+    )
+
+    assert resolved == 0
+    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+
+
+def test_stranded_deletion_outranks_zone_policy(tmp_path):
+    """Kills: zone arm running before the deletion probe -- a gone file
+    resolves as file_deleted even when zone policy would also skip it."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    zone_map = FileZoneMap(["gone.py"], [], overrides={"gone.py": "config"})
+    existing = _stranded(detector="dupes", file="gone.py")
+
+    resolved, _, _, _ = _verify_stranded(
+        existing, tmp_path, zone_map=zone_map, confirmed_detectors=set()
+    )
+
+    assert resolved == 1
+    assert existing["i1"]["resolution_kind"] == "file_deleted"
+
+
+def test_stranded_other_lang_record_not_promoted(tmp_path):
+    """Kills: lang gate bypassed by the recovery arm -- another language's
+    record is not this scan's to promote."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded(lang="rust")
+
+    resolved, skipped, _, _ = _verify_stranded(existing, tmp_path)
+
+    assert resolved == 0
+    assert skipped == 1
+    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+
+
+def test_stranded_import_only_record_not_promoted(tmp_path):
+    """Kills: import-only records promoted by scan evidence -- their door
+    owns the disposition even when the file is gone."""
+    existing = _stranded(detector="dupes", file="gone.py", origin="review_import")
+
+    resolved, _, _, _ = _verify_stranded(existing, tmp_path, confirmed_detectors=set())
+
+    assert resolved == 0
+    assert existing["i1"]["resolution_kind"] == "scan_excluded"
+
+
+def test_other_auto_resolved_kinds_not_admitted(tmp_path):
+    """Kills: carve-out widened to every AUTO_RESOLVED kind -- only
+    scan_excluded re-enters the pass; verified kinds stay untouched."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded(resolution_kind="scan_absent")
+
+    resolved, _, _, _ = _verify_stranded(existing, tmp_path)
+
+    assert resolved == 0
+    assert existing["i1"]["resolution_kind"] == "scan_absent"
+    assert existing["i1"]["resolved_at"] == _STRANDED_AT
+
+
+def test_stranded_recovers_via_merge_scan(tmp_path):
+    """End to end: a stranded record fixed while excluded leaves strict
+    debt on the next ordinary merge once unexcluded and confirmed."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    state = empty_state()
+    _add(
+        state, "smells::src/app.py::x", "smells", file="src/app.py",
+        status="auto_resolved", resolution_kind="scan_excluded",
+        resolved_at=_STRANDED_AT,
+    )
+
+    diff = merge_scan(
+        state, [],
+        MergeScanOptions(
+            lang="python", potentials={"smells": 1}, project_root=str(tmp_path)
+        ),
+    )
+
+    record = state["work_items"]["smells::src/app.py::x"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "scan_absent"
+    assert is_failure(record, "strict") is False
+
+
+def test_stranded_stays_when_suppressed_despite_confirmed(tmp_path):
+    """Kills: scan_absent clearing a live suppression on a stranded record."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    existing = _stranded(
+        suppressed=True, suppressed_at=NOW, suppression_pattern="src/*"
+    )
+
+    resolved, _, _, _ = _verify_stranded(existing, tmp_path)
+
+    record = existing["i1"]
+    assert resolved == 0
+    assert record["resolution_kind"] == "scan_excluded"
+    assert record.get("suppressed") is True
+    assert not (record.get("resolution_attestation") or {}).get("scan_verified")
+
+
+def test_stranded_stays_outside_narrowed_scan_path(tmp_path):
+    """Kills: absence inferred from a scan that never covered the file --
+    the narrowed-scope guard holds the record stranded, unverified."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "other").mkdir()
+    existing = _stranded()
+
+    resolved, _, out_of_scope, _ = _verify_stranded(
+        existing, tmp_path, scan_path="other"
+    )
+
+    record = existing["i1"]
+    assert resolved == 0
+    assert out_of_scope == 0
+    assert record["resolution_kind"] == "scan_excluded"
+    assert not (record.get("resolution_attestation") or {}).get("scan_verified")

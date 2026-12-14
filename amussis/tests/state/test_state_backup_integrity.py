@@ -275,3 +275,154 @@ def test_parses_as_json_object_refuses_deeply_nested_bytes() -> None:
     """
     assert parses_as_json_object(b"[" * 200_000 + b"]" * 200_000) is False
     assert parses_as_json_object(b"{}") is True
+
+
+def test_invariant_invalid_primary_recovers_from_valid_backup(tmp_path: Path) -> None:
+    """Valid JSON failing migration/invariants (``version=-1`` has no
+    migration path) must try the backup through the same load checks
+    before starting fresh, preserving the defective primary's bytes."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    backup.write_text(json.dumps(good))
+    defective = {"version": -1, "work_items": {"b": _item("b")}}
+    path.write_text(json.dumps(defective))
+
+    state = load_state(path)
+
+    assert set(state["work_items"]) == {"a"}
+    assert json.loads(backup.read_text()) == good
+    quarantined = _quarantined(tmp_path)
+    assert quarantined and json.loads(quarantined[0].read_text()) == defective
+
+
+def test_invariant_invalid_primary_and_backup_start_fresh(tmp_path: Path) -> None:
+    """An invariant-invalid backup (unnormalised language key) is unusable,
+    not fatal: load falls through to fresh state, primary preserved."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    backup.write_text(
+        json.dumps(
+            {
+                "version": CURRENT_VERSION,
+                "work_items": {},
+                "scan_metadata": {"source": "scan", "Python": {"scan_count": 1}},
+            }
+        )
+    )
+    defective = {"version": -1, "work_items": {"b": _item("b")}}
+    path.write_text(json.dumps(defective))
+
+    state = load_state(path)
+
+    assert state["work_items"] == {}
+    quarantined = _quarantined(tmp_path)
+    assert quarantined and json.loads(quarantined[0].read_text()) == defective
+
+
+def test_primary_normalize_keyerror_recovers_from_backup(tmp_path: Path, monkeypatch) -> None:
+    """A ``KeyError`` escaping primary normalisation takes the same backup
+    recovery as a ``ValueError`` instead of crashing the load."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    backup.write_text(json.dumps(good))
+    path.write_text(json.dumps(good))
+    original = state_persistence._normalize_loaded_state
+
+    def _raise_for_primary(data, *, source_file=None):
+        if source_file == path:
+            raise KeyError("version")
+        return original(data, source_file=source_file)
+
+    monkeypatch.setattr(state_persistence, "_normalize_loaded_state", _raise_for_primary)
+
+    state = load_state(path)
+
+    assert set(state["work_items"]) == {"a"}
+
+
+def test_backup_normalize_keyerror_falls_through_to_fresh(tmp_path: Path, monkeypatch) -> None:
+    """A backup whose normalisation raises ``KeyError`` is unusable, not
+    fatal: load falls through to fresh state, defective primary preserved."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    backup.write_text(json.dumps(_good_state()))
+    defective = {"version": -1, "work_items": {"b": _item("b")}}
+    path.write_text(json.dumps(defective))
+    original = state_persistence._normalize_loaded_state
+
+    def _raise_for_backup(data, *, source_file=None):
+        if source_file == backup:
+            raise KeyError("work_items")
+        return original(data, source_file=source_file)
+
+    monkeypatch.setattr(state_persistence, "_normalize_loaded_state", _raise_for_backup)
+
+    state = load_state(path)
+
+    assert state["work_items"] == {}
+    quarantined = _quarantined(tmp_path)
+    assert quarantined and json.loads(quarantined[0].read_text()) == defective
+
+
+def test_forward_backup_after_invalid_primary_loads_read_only(tmp_path: Path) -> None:
+    """A newer-than-supported backup recovers read-only through the same
+    forward-incompatible door a forward primary takes; the defective
+    primary is preserved, never overwritten."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    backup.write_text(
+        json.dumps(
+            {"version": CURRENT_VERSION + 9, "work_items": {"a": _item("a")}}
+        )
+    )
+    defective = {"version": -1, "work_items": {"b": _item("b")}}
+    path.write_text(json.dumps(defective))
+
+    state = load_state(path)
+
+    assert state.get("_forward_incompatible") is True
+    assert set(state["work_items"]) == {"a"}
+    assert json.loads(path.read_text()) == defective
+    quarantined = _quarantined(tmp_path)
+    assert quarantined and json.loads(quarantined[0].read_text()) == defective
+
+
+def test_failed_forward_backup_falls_through_to_plan_reconstruction(tmp_path: Path, monkeypatch) -> None:
+    """An invariant-invalid primary whose future backup fails even the
+    light forward normalize must decline that flagged-fresh substitute and
+    take the intended fallthrough: defective primary quarantined-preserved,
+    then saved-plan reconstruction -- not a flagged empty state that skips
+    the plan. A genuine future backup still loads read-only (pin above)."""
+    from amussis.engine._plan import persistence as plan_persistence
+
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    future_version = CURRENT_VERSION + 9
+    backup.write_text(
+        json.dumps({"version": future_version, "work_items": {"a": _item("a")}})
+    )
+    defective = {"version": -1, "work_items": {"b": _item("b")}}
+    path.write_text(json.dumps(defective))
+
+    plan = plan_persistence.document.empty_plan()
+    plan["queue_order"] = ["review::src/foo.ts::abcd1234"]
+    plan_persistence.save_plan(plan, tmp_path / "plan.json")
+
+    original_ensure = state_persistence.ensure_state_defaults
+
+    def _fail_future(data, **kwargs):
+        if isinstance(data, dict) and data.get("version") == future_version:
+            raise ValueError("cannot default this payload")
+        return original_ensure(data, **kwargs)
+
+    monkeypatch.setattr(state_persistence, "ensure_state_defaults", _fail_future)
+
+    state = load_state(path)
+
+    assert not state.get("_forward_incompatible")
+    assert "review::src/foo.ts::abcd1234" in state["work_items"]
+    assert json.loads(path.read_text()) == defective
+    quarantined = _quarantined(tmp_path)
+    assert quarantined and json.loads(quarantined[0].read_text()) == defective

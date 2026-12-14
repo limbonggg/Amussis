@@ -31,16 +31,9 @@ _ATTESTED_STATUSES = (Status.FIXED, Status.FALSE_POSITIVE)
 _LEGACY_OUT_OF_SCOPE_TEXT = "Still absent in current scan scope"
 
 class _ExclusionSet:
-    """A fixed exclusion-pattern tuple compiled once for a whole merge pass.
-
-    ``matches_exclusion`` re-normalises its pattern argument on every call, so
-    a merge checking ``issues × patterns`` repeated the same string work for
-    every issue even though the patterns never change during the pass. The
-    normalisation happens once here (lazily, so invalid patterns fail at the
-    same first-match point as before); matching mirrors ``matches_exclusion``
-    branch for branch and the behaviour tests compare the two over a matrix
-    of paths and patterns.
-    """
+    """Exclusion patterns compiled once per pass (lazily, so invalid
+    patterns fail at the same first-match point as ``matches_exclusion``,
+    whose branches this mirrors)."""
 
     __slots__ = ("_raw", "_compiled")
 
@@ -138,14 +131,9 @@ def _mark_scan_verified(
     note: str,
     attestation_text: str,
 ) -> bool:
-    """Record detector corroboration and return whether it adds new evidence.
-
-    A wontfix record keeps the operator's rationale in ``note``:
-    the corroboration boilerplate must not clobber it. The evidence is still
-    recorded on the attestation, where every consumer can read it; no
-    ``resolution_kind`` is stamped for wontfix because scoring charges it in
-    every mode and no consumer reads a verified kind for that status.
-    """
+    """Record corroboration; return whether it is new evidence. A wontfix
+    keeps its operator ``note`` (evidence lands on the attestation) and
+    earns no ``resolution_kind`` -- scoring charges it in every mode."""
     issue["suppressed"] = False
     issue["suppressed_at"] = None
     issue["suppression_pattern"] = None
@@ -174,15 +162,9 @@ def _mark_out_of_scope_absence(
     note: str,
     scan_path: str,
 ) -> bool:
-    """Record that a narrowed scan never covered this finding, without verifying it.
-
-    Absence from a scan that did not read the file says nothing about the
-    finding: setting `scan_verified` here would let a `scan --path subdir`
-    certify every disposition whose file lives outside ``subdir``. The
-    observation is recorded as `resolution_kind: scan_out_of_scope` (only when
-    no real corroboration exists to keep) and memoized on the attestation so
-    repeating the same scan stays idempotent.
-    """
+    """Record a narrowed scan's non-coverage without verifying: absence
+    from a scan that never read the file proves nothing. Memoised on the
+    attestation so repeating the scan stays idempotent."""
     issue["suppressed"] = False
     issue["suppressed_at"] = None
     issue["suppression_pattern"] = None
@@ -375,33 +357,20 @@ def _exclusion_resolution_note(attested: bool) -> str:
 
 
 def _stamp_excluded_resolution(previous: dict, *, attested: bool, now: str) -> None:
-    """Resolve an excluded record, feeding the scan_excluded -> excluded chain.
-
-    An attested ``amussis exclude`` stamps ``excluded`` (strict exempts the
-    record); a scan-time exclude stamps ``scan_excluded`` so a later
-    attestation can still promote it (see ``_attest_stranded_scan_exclusions``).
-    """
+    """Stamp ``excluded`` when attested, else ``scan_excluded`` (which a
+    later attestation can still promote)."""
     previous["status"] = Status.AUTO_RESOLVED
     previous["resolved_at"] = now
     previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
     previous["note"] = _exclusion_resolution_note(attested)
-    # The record left the open population: suppression state must not
-    # contradict the resolution.
     previous["suppressed"] = False
     previous["suppressed_at"] = None
     previous["suppression_pattern"] = None
 
 
 def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[str, ...]) -> int:
-    """Promote stranded ``scan_excluded`` records the operator has attested.
-
-    A record stranded by a scan-time ``--exclude`` keeps failing strict
-    ``until the operator attests`` (``amussis exclude`` with the same
-    pattern). When the attested pattern now covers the record's file, flip
-    only the kind and note: the record stays ``auto_resolved`` — no
-    reopening, no re-resolved count — but strict exempts it from here on.
-    Returns the number of records promoted.
-    """
+    """Flip kind/note on stranded ``scan_excluded`` records an attested
+    pattern now covers: stays ``auto_resolved``, uncounted, strict-exempt."""
     if not attested_excludes:
         return 0
     attested_matcher = _ExclusionSet(attested_excludes)
@@ -443,23 +412,15 @@ def verify_disappeared(
     Returns (resolved_count, skipped_other_lang, resolved_out_of_scope, changed_detectors).
     Also promotes stranded ``scan_excluded`` records whose file the attested
     exclusion now covers (see ``_attest_stranded_scan_exclusions``); those do
-    not count toward ``resolved_count``. Queue-tracked work stays
-    user-controlled unless the detector is known to
-    have run in the current scan or the source file no longer exists.
+    not count toward ``resolved_count``. Stranded ``scan_excluded`` records
+    the scan no longer excludes recover through the OPEN gates in order --
+    deletion probe, narrowed-scope guard, suspect wall, zone policy (kind
+    flip only, uncounted), scan absence -- and otherwise stay stranded.
     Precedence is operator disposition > tree evidence > absence inference:
-    an excluded mechanical record is stamped by the exclusion branch (feeding
-    the ``scan_excluded`` -> ``excluded`` attestation chain) while
-    import-origin records stay with the import door and fall through to the
-    deletion probe, a deleted file's record resolves as ``file_deleted``
-    before the suspect wall and before narrowed-scope/zone-policy
-    dispositions, and only records whose file still exists fall through to the
-    suspect guard. A scan merge probes
-    every origin; an import merge (``import_merge``) leaves review records to
-    the import door's own disposition. A suppressed open record is never
-    zone/scan_absent-resolved; manually resolved items can be scan-verified
-    when absent from a detector confirmed to have run — only for files the
-    scan actually covered. A narrowed ``scan_path`` that excludes the file
-    records ``scan_out_of_scope`` instead and never sets ``scan_verified``.
+    exclusion stamps first, deletion before the wall/scope/zone branches,
+    an import merge leaves review records to the import door, a suppressed
+    open record is never zone/scan_absent-resolved, and a narrowed
+    ``scan_path`` records ``scan_out_of_scope``, never ``scan_verified``.
     """
     resolved = skipped_other_lang = resolved_out_of_scope = 0
     resolved_detectors: set[str] = set()
@@ -467,11 +428,7 @@ def verify_disappeared(
     _backfill_resolution_kinds(existing)
     _attest_stranded_scan_exclusions(existing, attested_excludes)
 
-    # The pattern tuples are fixed for the whole pass, so they are compiled
-    # once here instead of re-normalising every pattern per issue. File
-    # existence probes repeat whenever several findings share a file; the
-    # cache is scoped to this single pass, so a file created or deleted
-    # between merges is always re-probed.
+    # Patterns compile once per pass; existence probes memoise within it.
     exclusions = _ExclusionSet(exclude)
     attested_exclusions = _ExclusionSet(attested_excludes)
     existence_cache: dict[str, bool] = {}
@@ -489,20 +446,20 @@ def verify_disappeared(
         if semantic_correction_ids and issue_id in semantic_correction_ids:
             continue
         previous_status = previous.get("status")
-        if issue_id in current_ids or previous_status not in (
-            Status.OPEN,
-            Status.WONTFIX,
-            Status.FIXED,
-            Status.FALSE_POSITIVE,
+        stranded_scan_excluded = (
+            previous_status == Status.AUTO_RESOLVED
+            and previous.get("resolution_kind") == "scan_excluded"
+        )
+        if issue_id in current_ids or (
+            previous_status
+            not in (Status.OPEN, Status.WONTFIX, Status.FIXED, Status.FALSE_POSITIVE)
+            and not stranded_scan_excluded
         ):
             continue
 
-        # Lang scoping is total: a record naming another
-        # language — or no language at all — is not this scan's to
-        # disappearance-process. ``DetectorMeta`` carries no lang, so no
-        # owning language can be derived for a lang-less record; assigning
-        # one from the detector would be a guess dressed as evidence.
-        # Lang-less records are processed only by lang-less merges.
+        # Lang scoping is total: another language's -- or a lang-less --
+        # record is not this scan's to disappearance-process (DetectorMeta
+        # carries no lang to derive an owner from).
         if lang and previous.get("lang") != lang:
             skipped_other_lang += 1
             continue
@@ -510,19 +467,80 @@ def verify_disappeared(
         previous_file = coerce_text(previous.get("file"))
         detector_text = coerce_text(previous.get("detector"))
         detector_key = detector_text or "unknown"
+        # Stranded ``scan_excluded`` recovery, after the lang gate: direct
+        # evidence only, in OPEN order (deletion, scope, wall, zone,
+        # absence). Import-only or still-excluded records stay stranded;
+        # like OPEN, the deletion probe still runs on an import merge,
+        # while scan absence remains scan-door evidence only.
+        if stranded_scan_excluded:
+            if (
+                is_import_only_work_item(previous)
+                or exclusions.matches(previous_file)
+            ):
+                continue
+            if (
+                project_root
+                and previous_file
+                and previous_file != "."
+                and not file_still_exists(previous_file)
+            ):
+                previous["status"] = Status.AUTO_RESOLVED
+                previous["resolved_at"] = now
+                previous["resolution_kind"] = "file_deleted"
+                previous["note"] = "Auto-resolved: source file no longer exists"
+                resolved_detectors.add(detector_key)
+                resolved += 1
+                continue
+            if (
+                scan_path
+                and scan_path != "."
+                and previous_file != "."
+                and previous_file != scan_path
+                and not previous_file.startswith(scan_path.rstrip("/") + "/")
+            ):
+                continue
+            if detector_key in suspect_detectors and not (
+                not import_merge
+                and not is_import_only_work_item(previous)
+                and confirmed_detectors is not None
+                and detector_key in confirmed_detectors
+            ):
+                continue
+            if (
+                zone_map
+                and previous_file
+                and not previous.get("suppressed")
+                and should_skip_issue(zone_map, previous_file, detector_text)
+            ):
+                previous["resolution_kind"] = "zone_policy"
+                previous["note"] = f"Auto-resolved: zone policy now skips {detector_text} for this file"
+                previous["suppressed"] = False
+                previous["suppressed_at"] = None
+                previous["suppression_pattern"] = None
+                continue
+            if (
+                not import_merge
+                and detector_text
+                and not previous.get("suppressed")
+                and confirmed_detectors is not None
+                and detector_text in confirmed_detectors
+            ):
+                previous["status"] = Status.AUTO_RESOLVED
+                previous["resolved_at"] = now
+                previous["resolution_kind"] = _SCAN_ABSENT_KIND
+                previous["note"] = "Auto-resolved: absent from latest detector output"
+                previous["suppressed"] = False
+                previous["suppressed_at"] = None
+                previous["suppression_pattern"] = None
+                resolved_detectors.add(detector_key)
+                resolved += 1
+            continue
 
-        # Operator disposition outranks everything for mechanical records: an
-        # excluded file is out of scan scope, so its finding's lifecycle
-        # belongs to the exclusion narrative — ``scan_excluded`` (strict still
-        # charges it) until an attested ``amussis exclude`` promotes it to
-        # ``excluded``. Claiming such a record as ``file_deleted`` would
-        # permanently break that promotion chain:
-        # ``_attest_stranded_scan_exclusions`` promotes only ``scan_excluded``.
-        #
-        # Import-origin records are exempt: their disposition belongs to the
-        # import door, and a scan-time exclusion must not auto-resolve
-        # user-held review work. They fall through to the deletion probe (a
-        # scan merge still resolves a gone file) and the suspect guard.
+        # Operator disposition outranks everything for mechanical records:
+        # an excluded file stamps ``scan_excluded`` (strict still charges)
+        # until an attested ``amussis exclude`` promotes it to ``excluded``;
+        # claiming it ``file_deleted`` would break that chain. Import-origin
+        # records are exempt and fall through to the deletion probe/wall.
         open_mechanical = previous_status == Status.OPEN and not is_import_only_work_item(previous)
         excluded = exclusions.matches(previous_file) if open_mechanical else None
         if open_mechanical and excluded:
@@ -532,28 +550,13 @@ def verify_disappeared(
             resolved += 1
             continue
 
-        # Deletion evidence follows the operator-exclusion stamp (mechanical
-        # records only) and precedes the suspect wall. The suspect guard blocks
-        # *absence inference* — a detector that did not run proves nothing by
-        # staying silent. An os.path.exists probe is not absence inference: it
-        # is a tree fact checkable without reading any code, and a file that no
-        # longer exists cannot yield its finding again. Skipped slow phases
-        # (``--skip-slow``) and phases that crashed without a coverage record
-        # must not turn a deleted file's finding into an unmarked permanent
-        # open record.
-        #
-        # Deletion also outranks the narrowed-scope and zone-policy
-        # dispositions below: a gone file is out of every scope, and a zone
-        # policy about where live code belongs is moot once the file is gone.
-        # Exclusion is different — it is an operator disposition with its own
-        # promotion chain, which is why it runs first.
-        #
-        # Import merges leave review records alone: their disposition belongs
-        # to the import door (``preserve_open_issue_ids``,
-        # ``auto_resolve_review_issues``, stale-holistic bookkeeping), so an
-        # import never resolves user-held review work through this probe. A
-        # scan merge probes every origin: a file that no longer exists cannot
-        # yield its finding again for any detector.
+        # Deletion precedes the suspect wall: the wall blocks *absence
+        # inference* (a detector that did not run proves nothing), but an
+        # existence probe is a tree fact -- a gone file cannot yield its
+        # finding again, and skipped/crashed phases must not strand it.
+        # Deletion also outranks scope/zone dispositions; exclusion runs
+        # first (its own promotion chain). Import merges leave review
+        # records to the import door; a scan probes every origin.
         if (
             previous_status == Status.OPEN
             and project_root
@@ -573,16 +576,10 @@ def verify_disappeared(
                 resolved += 1
                 continue
 
-        # The suspect wall is detector-granular but exemptions are
-        # record-granular: a mixed-origin detector (``concerns``)
-        # is seeded suspect by its import-origin records, yet its
-        # scan-origin records carry their own confirmation. Lift the wall
-        # per record when the record is not import-only and a confirmed
-        # detector ran this scan; import-only records stay behind the wall.
-        # Never on an import merge: the import door publishes ``concerns``
-        # potentials, but an import must not absence-resolve anything —
-        # that is the scan door's evidence to give (deletion-probe
-        # precedent above).
+        # Suspect exemptions are record-granular: a mixed-origin detector
+        # seeded suspect by import records lifts per record when this
+        # record is not import-only and its detector confirmed -- never on
+        # an import merge (absence evidence is the scan door's to give).
         if detector_key in suspect_detectors and not (
             not import_merge
             and not is_import_only_work_item(previous)
@@ -599,9 +596,7 @@ def verify_disappeared(
 
         if scan_path and scan_path != ".":
             prefix = scan_path.rstrip("/") + "/"
-            # ``file == "."`` reads in-scope here exactly as scoring's
-            # ``issue_in_scan_scope`` reads it: one predicate,
-            # two consumers, no divergence.
+            # ``file == "."`` is in-scope, as in scoring's scope predicate.
             if (
                 previous_file != "."
                 and not previous_file.startswith(prefix)
@@ -619,17 +614,12 @@ def verify_disappeared(
                         resolved_out_of_scope += 1
                 continue
 
-        # Non-open records (and the force-resolve case) still reach the
-        # exclusion guard here, after the narrowed-scope branch has had its
-        # chance to attest ``scan_out_of_scope``. An excluded file must never
-        # collect ``_mark_scan_verified`` evidence from a scan that skipped it.
+        # Non-open records still reach the exclusion guard, after scope:
+        # an excluded file never collects scan-verified evidence.
         if excluded is None:
             excluded = exclusions.matches(previous_file)
-        # The import-only OPEN exemption carried from the early guard
-        #: a scan-time exclusion must not auto-resolve
-        # user-held review work, even under --force-resolve — and the
-        # record stays held open here rather than falling through to
-        # absence inference below.
+        # Import-only OPEN stays held open here (early-guard exemption),
+        # even under --force-resolve.
         if excluded:
             if previous_status == Status.OPEN and is_import_only_work_item(previous):
                 continue
