@@ -8,19 +8,19 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 47 -->
+<!-- amussis-skill-version: 48 -->
 
 # Amussis
 
 ## 1. Your Job
 
-Maximise the **strict score** honestly. Your main cycle: **scan → plan → execute → rescan**. Follow the scan output's **INSTRUCTIONS FOR AGENTS** — don't substitute your own analysis.
+Maximise the **strict score** honestly. Your main cycle: **scan → review → plan start → triage → execute → scan**. Follow the scan output's **INSTRUCTIONS FOR AGENTS** — don't substitute your own analysis.
 
 **Don't be lazy.** Do large refactors and small detailed fixes with equal energy. If it takes touching 20 files, touch 20 files. If it's a one-line change, make it. No task is too big or too small — fix things properly, not minimally.
 
 ## 2. The Workflow
 
-Three phases, repeated as a cycle.
+Three phases, repeated as a cycle: scan + review, then plan start (with triage as needed), then execute — back to scan.
 
 ### Monorepos and multi-project directories
 
@@ -60,9 +60,9 @@ amussis review --prepare                # writes a blind packet (score anchors s
 amussis review --import issues.json --scan-after-import
 ```
 
-### Phase 2: Plan — triage, then shape the queue
+### Phase 2: Plan — plan start and triage, then shape the queue
 
-After reviews, triage and plan creation appear in the execution queue surfaced by `next`.
+After reviews, plan creation (plan start) and any triage stages appear in the execution queue surfaced by `next`. The triage stages below are optional intermediate tools — invoke only the ones you need; bulk `plan apply`, cluster commands, and plain `next` execution all proceed without recording stages.
 
 **Bulk organization — use `plan apply`.** When you are clustering, deferring, and queueing many items at once as an agent, compose ONE payload and apply it; do not walk the single-item commands one by one:
 
@@ -72,48 +72,53 @@ amussis plan apply payload.json --dry-run    # preview; persists nothing
 amussis plan apply payload.json              # materialize atomically
 ```
 
-Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold — the phrase attestation is not required here), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: the reconcile it runs may regenerate auto-clusters, inject workflow synthetic items, prune stale queue entries, and flip protected triage artifacts, but completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
+Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: the reconcile it runs may regenerate auto-clusters, inject workflow synthetic items, prune stale queue entries, and flip protected triage artifacts, but completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
 
-**Interactive triage — the staged ceremony.** For human-paced triage, use the stage chain: **strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` (the commit step). `next` shows the current step; `--show-requirements` prints every stage's gates:
+**Interactive triage — optional stages.** The triage stages (**strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` as the commit step) are intermediate tools you may invoke as needed for human-paced triage; they are not a mandatory ceremony on every cycle. `next` shows the current step when triage stages are queued; `--show-requirements` prints every stage's gates:
 
 ```bash
 amussis next                                        # shows the next execution workflow step
 amussis plan triage --show-requirements             # per-stage validation gates
 
-# Record the stages in order. Strategize takes a JSON briefing and auto-confirms
-# on record; the five later stages each need --confirm with an 80+ char attestation.
-# Every stage report is longer than the one-liners it replaces: run
+# Optional: record a stage only when you invoke it. A stage you invoke must
+# satisfy its prerequisites (strategize first; observe after strategize;
+# reflect after observe; organize after observe+reflect; enrich after
+# organize is confirmed; sense-check after enrich is confirmed). Strategize
+# records the JSON briefing (every string field non-empty; focus_dimensions
+# names 1+ scored dimensions); recording it does not fabricate a confirmation.
+# The five later stages each need --confirm with a non-empty attestation
+# naming a dimension/cluster (see below). Run
 # `amussis plan triage --stage-prompt <stage>` first and follow its template.
-amussis plan triage --stage-prompt strategize   # JSON briefing contract (executive_summary 100+ chars; each *_guidance 50+ chars; focus_dimensions 1+ entries naming scored dimensions)
+amussis plan triage --stage-prompt strategize   # JSON briefing contract (every string field non-empty; focus_dimensions 1+ entries naming scored dimensions)
 # For a subagent that must NOT record: hand it an analysis-only prompt (output-only mode: the subagent returns a report, you record + confirm it yourself) instead of the default --stage-prompt, which gives the subagent the CLI to record its own stage.
-amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<100+ chars of big-picture analysis>","observe_guidance":"<50+ chars>","reflect_guidance":"<50+ chars>","organize_guidance":"<50+ chars>","sense_check_guidance":"<50+ chars>","focus_dimensions":[{"name":"<dimension>"}]}'
+amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<big-picture analysis>","observe_guidance":"<guidance>","reflect_guidance":"<guidance>","organize_guidance":"<guidance>","sense_check_guidance":"<guidance>","focus_dimensions":[{"name":"<dimension>"}]}'
 amussis plan triage --stage-prompt observe      # REQUIRED block per issue: - hash: <full issue ID> / verdict: / verdict_reasoning: / files_read: / recommendation:
-amussis plan triage --stage observe --report-file observe.txt   # 100+ chars (50+ when 3 or fewer issues); cite 10% of issue IDs or 5, whichever is smaller, in that block
-amussis plan triage --confirm observe --attestation "<80+ chars naming a dimension>"
+amussis plan triage --stage observe --report-file observe.txt   # cite at least 10% of issue IDs or 5, whichever is smaller, in that block
+amussis plan triage --confirm observe --attestation "<statement naming a dimension>"
 amussis plan triage --stage-prompt reflect      # REQUIRED `## Coverage Ledger` — every open review issue exactly once: - <issue-id> -> cluster "<name>" or -> skip "<reason>"
 amussis plan triage --stage reflect --report-file reflect.txt
-amussis plan triage --confirm reflect --attestation "<80+ chars naming a dimension or cluster>"
+amussis plan triage --confirm reflect --attestation "<statement naming a dimension or cluster>"
 amussis plan triage --stage-prompt organize     # blueprint contract: what to create, skip, promote and depend on
-amussis plan triage --stage organize --report-file organize.txt   # after clustering (commands below): 100+ chars (50+ when 3 or fewer issues), naming the clusters created
-amussis plan triage --confirm organize --attestation "<80+ chars naming a cluster>"
+amussis plan triage --stage organize --report-file organize.txt   # after clustering (commands below): name the clusters created
+amussis plan triage --confirm organize --attestation "<statement naming a cluster>"
 amussis plan triage --stage-prompt enrich       # every step needs --detail, --issue-refs and --effort via `plan cluster update --add-step/--update-step`
 amussis plan triage --stage enrich --report-file enrich.txt      # after enriching every step; a mutating cluster update since organize is required
-amussis plan triage --confirm enrich --attestation "<80+ chars naming a cluster>"
+amussis plan triage --confirm enrich --attestation "<statement naming a cluster>"
 amussis plan triage --stage-prompt sense-check  # REQUIRED `## Decision Ledger` — one `- <target> -> keep|tighten|skip` line per live queue target, plus real file paths
-amussis plan triage --stage sense-check --report-file sense-check.txt   # 100+ chars; enrich must already be confirmed
-amussis plan triage --confirm sense-check --attestation "<80+ chars naming a cluster, or describing the verification>"
-amussis plan triage --complete --strategy "same"   # or a strategy summary of 200+ chars describing order, clusters and verification
+amussis plan triage --stage sense-check --report-file sense-check.txt   # enrich must already be confirmed
+amussis plan triage --confirm sense-check --attestation "<statement naming a cluster>"
+amussis plan triage --complete --strategy "same"   # or a required strategy summary describing order, clusters and verification
 ```
 
-Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimension; reflect must name a dimension or cluster; organize/enrich must name a cluster; sense-check must name a cluster or describe the verification); the completion strategy **200+ chars** or the literal `same`. `--complete --attestation "<80+ chars naming a cluster>"` can auto-confirm organize/enrich/sense-check if you skipped their `--confirm` steps. `--stage-prompt <stage>` prints the full prompt for a stage — copy its template exactly; a one-line summary fails every stage gate.
+Attestations are an audit record, not machine-trusted proof: each `--confirm` (and `--complete --attestation`) needs a **non-empty** statement, recorded verbatim — the tool checks only that it names the right thing (observe: a dimension; reflect: a dimension or cluster; organize/enrich/sense-check: a cluster), never that the prose is true. Keyword/phrase matching and character-count minimums were removed by design (denial-phrase parsing included): echoing an error message proved nothing, so no length or keyword quota applies anywhere. Genuine completion still requires the real fix plus a rescan — attestation text alone verifies nothing and completes nothing. The completion strategy is **required** — a non-empty summary or the literal `same`. `--complete --attestation "<statement naming a cluster>"` can auto-confirm organize/enrich/sense-check if you recorded those stages but skipped their `--confirm` steps (enrich auto-confirm additionally requires no underspecified steps). `--stage-prompt <stage>` prints the full prompt for a stage — follow its template; there is no length gate on reports (see below).
 
-Stage-report minimums differ by stage: observe/reflect/organize need **100+ chars** (50+ when 3 or fewer issues are in scope; sense-check always needs 100+). Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time. Enrich detail is refused when it is **under 80 chars AND names no file path** (`src/...` or `supabase/...`); a short detail with a path passes that vagueness check, but every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
+Stage reports are simply required (non-empty where a report is taken); there is no character-count gate. Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time, and observe confirmation requires citing at least 10% of issue IDs or 5, whichever is smaller (at least 1 when issues exist). Enrich detail is refused when it **names no file path** (`src/...` or `supabase/...`, empty detail included); every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
 A `false-positive`/`exaggerated` observe verdict is pending only (`triage_observe_auto`): it does not complete the issue, flip its state to `false_positive`, or satisfy triage coverage. Re-verify each at organize with an explicit operator skip — `amussis plan skip --false-positive <pat> --attest "…"` (or `--permanent` where appropriate) — or cluster it, which re-queues it as genuine work (clustering is the re-verification).
 
-Triage is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for the next stage, and the stage commands above record and confirm what you produced. There is no automated stage runner — `plan apply` above is not one: it materializes bulk organization only and completes no triage stage.
+Triage, when invoked, is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for that stage, and the stage commands above record and confirm what you produced. There is no automated stage runner — `plan apply` above is not one: it materializes bulk organization only and completes no triage stage, which is exactly why the stages remain optional tools rather than a gate on planning or execution.
 
-Then shape the queue. **The plan shapes most of what `next` gives you** — `next` is the execution queue, not the full backlog — but judgment findings are executable-by-default and reach `next` even when never queued (unless skipped): a judgment detector (`needs_judgment` or tier >= 4, excluding `auto_queue` detectors, for which queue membership is the execution signal) never needs queue membership to serve, and purely synthetic meta-items in `queue_order` (`workflow::`/`triage::`/`subjective::`/`strategy::` gates that are not themselves objective findings) are planning steps, not execution ownership, so they never gate objective findings out. (If a synthetic-prefixed ID is itself queued as an objective finding, the queued-objective branch applies instead: eligible objectives are the queued ones plus judgment findings.) Don't skip this step.
+Then shape the queue. **The plan shapes most of what `next` gives you** — `next` is the execution queue, not the full backlog — but judgment findings are executable-by-default and reach `next` even when never queued (unless skipped): a judgment detector (`needs_judgment` or tier >= 4, excluding `auto_queue` detectors, for which queue membership is the execution signal) never needs queue membership to serve, and purely synthetic meta-items in `queue_order` (`workflow::`/`triage::`/`subjective::`/`strategy::` gates that are not themselves objective findings) are planning steps, not execution ownership, so they never gate objective findings out. (If a synthetic-prefixed ID is itself queued as an objective finding, the queued-objective branch applies instead: eligible objectives are the queued ones plus judgment findings.) Queue-emptiness previews use the skipped-tolerant empty check (`live_planned_queue_empty`): a queue holding only skipped work reads as empty there, matching execution eligibility, so previews stay consistent with execution and don't re-deadlock on a skipped-only queue. Don't skip this step.
 
 ```bash
 amussis plan                          # see the living plan details
@@ -160,7 +165,7 @@ If `next` suggests an auto-fixer, run `amussis autofix <fixer> --dry-run` to pre
 A `plan resolve` that exits **3** was refused by a gate, not completed: triage is
 unfinished, no scan has run this cycle, a cluster guard or a protected review
 item blocked it. Read the printed gate, clear it, then run the resolve again.
-Exit **2** means the invocation itself was wrong (short note, unknown pattern);
+Exit **2** means the invocation itself was wrong (missing note/attestation, unknown pattern);
 exit **0** is the only code that means the item was resolved.
 
 **Working a cluster out of queue order:** if the item `next` surfaces is not the
@@ -174,8 +179,8 @@ fully guarded. Use focus when you intend to work that cluster to completion.
 (or the named item) to the front of the persisted queue order — use reorder when
 the plan's priority itself was wrong, since it rewrites the queue for everyone.
 If triage is stale and a gate refuses with exit 3, the one bypass spelling
-everywhere is `amussis plan resolve <pat> --force-resolve --note "<reason (min 50 chars)>" --confirm`
-— `--confirm` synthesizes the required attestation from the note. There is no
+everywhere is `amussis plan resolve <pat> --force-resolve --note "<reason>" --confirm`
+— `--confirm` records your own non-empty note as the attestation audit record (or an explicit non-empty `--attest` if supplied); the tool never fabricates attestation prose, and no length or keyword requirement applies. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.) There is no
 `--attest`-only bypass: it fails the plan-resolve attestation check before the
 gate runs.
 
@@ -352,7 +357,7 @@ amussis show <pattern>                         # filter by file/detector/ID
 amussis show '*' --status open --no-budget     # all open findings (bypasses the noise budget)
 amussis export --format sarif --output findings.sarif # SARIF 2.1.0 for code-scanning integrations
 amussis plan skip --permanent "<id>" --note "reason" --attest "..." # accept debt
-amussis exclude <path> --attest "I reviewed <path>; not gaming the score"  # exclude a directory from scanning
+amussis exclude <path> --attest "Reviewed <path>; excluding it because <reason>"  # exclude a directory from scanning
 amussis config show                            # show all config including excludes
 amussis config set test_roots 'apps/*/__tests__/**' # additional test-zone globs outside the scan path; coverage is static mapping and never runs tests
 amussis scan --path . --reset-subjective       # reset subjective baseline to 0
