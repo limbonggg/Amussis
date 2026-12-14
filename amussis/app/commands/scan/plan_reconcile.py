@@ -72,8 +72,9 @@ def peek_scan_deferred(runtime: Any) -> bool:
 
     A plain scan whose queue still holds substantive work defers every
     lifecycle tick: its ``scan_count`` increment folds out of
-    ``lifecycle_scan_count`` and provisional expiry waits for the boundary
-    scan. ``--force-rescan`` always crosses the boundary. The plan read runs
+    ``lifecycle_scan_count``. (Provisional expiry is not a lifecycle
+    tick: it runs on every genuine scan regardless of this verdict.)
+    ``--force-rescan`` always crosses the boundary. The plan read runs
     under the plan lock (the state lock is already held by the merge
     mutator, preserving the state -> plan order); any failure to read the
     plan fails closed — deferred — so a degraded read can never fire
@@ -162,8 +163,9 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
     the boundary pipeline, the seed/postflight ticks, and the
     force-rescan carry-forward (announced early, since that verdict is
     known upfront) — reads the corrected count. History rows need no
-    correction: merges append them either way. Expiry stays peek-bound
-    (it runs pre-merge; the next boundary scan picks it up).
+    correction: merges append them either way. Provisional expiry needs
+    no correction either: it runs pre-merge on every genuine scan,
+    independently of the peek verdict.
     """
     peeked = getattr(runtime, "deferred_scan", None)
     if peeked is None or bool(peeked) != bool(boundary_crossed):

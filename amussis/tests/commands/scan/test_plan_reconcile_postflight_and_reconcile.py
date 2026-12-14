@@ -951,9 +951,13 @@ class TestBoundaryDeferral:
             is None
         )
 
-    def test_mid_queue_scan_via_merge_defers_provisional_expiry(
+    def test_mid_queue_scan_via_merge_expires_provisional(
         self, tmp_path, monkeypatch
     ):
+        # Migrated (D-04): this pinned the defective boundary-only expiry —
+        # a never-empty queue made provisional credit permanent. Expiry is
+        # integrity, so a deferred scan still expires it; the lifecycle
+        # scan_count fold (asserted below) is unchanged.
         state = _assessed_state()
         state["subjective_assessments"]["design_coherence"] = {
             "score": 90.0,
@@ -961,6 +965,17 @@ class TestBoundaryDeferral:
             "assessed_at": "2026-01-01T00:00:00Z",
             "provisional_override": True,
             "provisional_until_scan": 2,
+        }
+        # Pre-merge count 1: this scan is index 2, so the stamp is due.
+        state["scan_count"] = 0
+        state["scan_metadata"] = {
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+            },
         }
         plan = _plan_with_work()
         self._write_plan(tmp_path, plan)
@@ -973,8 +988,10 @@ class TestBoundaryDeferral:
         merge_scan_results(runtime, [], {}, None)
 
         payload = runtime.state["subjective_assessments"]["design_coherence"]
-        assert payload["score"] == 90.0
-        assert runtime.expired_provisional_keys == []
+        assert runtime.deferred_scan is True
+        assert payload["score"] == 0.0
+        assert "provisional_until_scan" not in payload
+        assert runtime.expired_provisional_keys == ["design_coherence"]
         lifecycle, deferred = _lifecycle_counts(runtime.state)
         assert lifecycle == 1
         assert deferred == 1
@@ -1050,6 +1067,64 @@ class TestBoundaryDeferral:
         payload = runtime.state["subjective_assessments"]["design_coherence"]
         assert payload["score"] == 0.0
         assert runtime.expired_provisional_keys == ["design_coherence"]
+
+    def test_malformed_provisional_stamp_fails_closed(self):
+        # A present-but-malformed provisional_until_scan (non-int, bool, or
+        # zero) must expire, never exempt: the old guard skipped every
+        # non-int stamp forever. A payload with no stamp and no provisional
+        # flag is an ordinary assessment and must survive untouched.
+        state = _assessed_state()
+        state["scan_metadata"] = {
+            "python": {"scan_count": 1, "scan_path": ".", "last_scan": "2026-01-01T00:00:00Z"}
+        }
+
+        def _provisional(stamp: object) -> dict:
+            return {
+                "score": 90.0,
+                "source": "manual_override",
+                "assessed_at": "2026-01-01T00:00:00Z",
+                "provisional_override": True,
+                "provisional_until_scan": stamp,
+            }
+
+        state["subjective_assessments"] = {
+            "string_stamp": _provisional("2"),
+            "none_stamp": _provisional(None),
+            "float_stamp": _provisional(2.0),
+            "bool_stamp": _provisional(True),
+            "zero_stamp": _provisional(0),
+            "flag_without_stamp": {
+                "score": 90.0,
+                "source": "manual_override",
+                "assessed_at": "2026-01-01T00:00:00Z",
+                "provisional_override": True,
+            },
+            "future_stamp": _provisional(99),
+            "plain": {
+                "score": 80.0,
+                "source": "holistic",
+                "assessed_at": "2026-01-01T00:00:00Z",
+            },
+        }
+
+        expired = workflow_reporting._expire_provisional_overrides(
+            state, now="2026-01-02T00:00:00Z"
+        )
+
+        assert expired == [
+            "bool_stamp",
+            "flag_without_stamp",
+            "float_stamp",
+            "none_stamp",
+            "string_stamp",
+            "zero_stamp",
+        ]
+        for key in expired:
+            payload = state["subjective_assessments"][key]
+            assert payload["score"] == 0.0
+            assert "provisional_until_scan" not in payload
+        assert state["subjective_assessments"]["future_stamp"]["score"] == 90.0
+        assert state["subjective_assessments"]["plain"]["score"] == 80.0
 
     def test_mid_queue_scan_still_runs_structural_reconciliation(
         self, tmp_path, monkeypatch
