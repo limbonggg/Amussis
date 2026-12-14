@@ -67,6 +67,12 @@ bypasses the scan queue gate.
 A subjective review can be requested directly with `review --prepare` on any
 profile; it remains genuine imported review work, not a prerequisite for the
 mechanical queue. Mechanical-first presentation does not erase review data.
+Changing the presentation profile therefore does not rewrite detector
+expectations or rescan provenance. Requests already synthesized in `full`
+retain their canonical identity when hidden by `objective`; they are not counted
+as findings resolved by the profile switch. A separately deferred scan, when
+present, is cleared by an actual scan rather than by changing presentation
+alone. Use `--profile full` only to see and work the review placeholders.
 In particular, an operator-requested `plan triage` remains available, while
 automatic mid-cycle triage deferral/escalation is not bypassed by that manual
 request.

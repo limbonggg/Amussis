@@ -167,11 +167,12 @@ should not scan until you trust it. There is no implicit sandbox.
 ## Scoped tool-execution consent
 
 `--untrusted-project` enables a separate, restrictive execution mode. Without
-this flag, existing trusted-project behavior and its preflight warnings remain
-unchanged. The flag deliberately does not silently opt a normal scan out of
-language detectors: every external tool must have an accurate capability
-declaration. Missing or invalid declarations fail closed; an empty tuple means
-an intentionally inert tool, not a missing declaration.
+this flag, familiar trusted-tool execution and its preflight warnings remain
+available. Shared execution and metadata-safety bounds apply in either mode.
+The flag deliberately does not silently opt a normal scan out of language
+detectors: every external tool must have an accurate capability declaration.
+Missing or invalid declarations fail closed; an empty tuple means an
+intentionally inert tool, not a missing declaration.
 
 Grant only the capability classes needed by a particular invocation, with a
 repeatable `--allow-tool-execution` flag:
@@ -204,7 +205,11 @@ result is explicitly reduced coverage (or a fixer refusal with its remedy), not
 complete empty output that looks clean. A review follow-up child scan receives
 only the consent already established by its operator-parent, both through
 sanitized environment and explicit child arguments; it never grants additional
-capabilities from repository data.
+capabilities from repository data. Operator consent environment variables are
+also inherited by other children in that process tree; an explicitly permitted
+third-party tool that invokes Amussis again inherits the same grants. They do
+not expand the original permissions and are never persisted, so grant only the
+minimum needed for that invocation.
 
 This is not a sandbox and does not prove a tool safe. It is an operator gate
 around identified execution surfaces. In particular, a permitted build is
@@ -230,7 +235,33 @@ stdin does not create an exception to bounded execution. File-based fixer
 operations resolve scan-root containment before reading or writing requested
 paths and reject escapes. These controls reduce accidental host impact; they
 do not turn untrusted code into trusted code or replace meaningful operator
-review.
+review. Timing, output caps and process-group cleanup are operational bounds,
+not an OS sandbox: explicitly permitted project code can detach its own
+processes, consume host resources, and act outside the scanner's controls.
+A per-call timeout is optional when neither a call deadline nor the configured
+scan deadline is supplied.
+
+## Read-only Git observations
+
+Repository discovery and history reads use bounded argv invocations with the
+project-controlled `core.fsmonitor` extension disabled and hook execution routed
+to `/dev/null`. Supported read-only probes are `rev-parse`, `log --name-only`,
+`check-ignore`, `ls-files`, and narrowly scoped `config --get` display. They
+also override `core.attributesFile=/dev/null` to prevent repository
+configuration from selecting a global attribute source.
+
+Amussis deliberately does **not** run `git status`. That command can read
+`.git/info/attributes`, whose clean/smudge filters may run repository-selected
+commands; `--attr-source` does not override that file. Consequently
+`has_uncommitted` can be `None` (not measured), rather than `True` or `False`,
+and a stored review baseline compares HEAD when available but carries no
+working-tree status hash. These metadata observations are advisory only: an
+unmeasured status is not a clean status and is not itself a trust signal.
+Autofix prints a general checkpoint reminder instead of executing a status
+probe. Branch, repository root, commit history and recorded commit identifiers
+remain observable through the other bounded reads. These safeguards concern
+repository-provided configuration; operator configuration and trusted
+executables outside the tree are not a sandboxed adversary.
 
 ## Review packets
 

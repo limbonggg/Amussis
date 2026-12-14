@@ -27,10 +27,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   Invalid or missing declarations fail closed; scoped child review scans
   preserve the parent's existing consent without consulting scanned-project
   configuration.
-- External tool execution has a shared bounded runner with per-stream output
-  caps, explicit truncation flags, timeout process-tree termination, and a
-  shared scan deadline configurable via `AMUSSIS_SCAN_TIMEOUT_SECONDS`.
-  Truncated/time-limited results are tool failures, not clean zero findings.
+- Production subprocesses, including Git metadata probes, share bounded
+  execution with per-stream output caps, explicit truncation flags, timeout
+  process-tree termination and a shared scan deadline configurable via
+  `AMUSSIS_SCAN_TIMEOUT_SECONDS`. Truncated/time-limited results are tool
+  failures, not clean zero findings. Operational deadlines do not sandbox
+  explicitly permitted arbitrary project code.
 - `amussis plan apply PAYLOAD_FILE` bulk-organizes the plan from one JSON
   payload (`cluster` / `defer` / `queue` actions, `schema_version` 1):
   the payload is validated whole before anything is written, then
@@ -86,6 +88,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   keep quoted shell-metacharacter data as literal `-c` arguments instead of
   routing through `cmd.exe`; Windows tokenization preserves paths and
   single-quoted payloads, while unquoted shell operators keep shell routing.
+- **Tool-consent refusals keep the operator's exact remedy.** Ruff, pyflakes,
+  jscpd and Bandit preserve reduced coverage with the verbatim
+  `--allow-tool-execution ...` policy message instead of generic installation
+  advice; refusal occurs before a probe or spawn and is not cached as complete.
 - **Mechanical dimensions no longer pool different denominator units.**
   Each detector produces a bounded weighted pass-rate from its potential and
   failures; the dimension is the global mean of those rates. A zero-potential
@@ -225,6 +231,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Operator-config containment revalidates its memoised repository root via
   a git fingerprint (including ancestor repositories), so a directory
   repurposed in-process cannot serve a stale answer.
+- Read-only Git metadata discovery no longer runs `git status`: its
+  `info/attributes` filter path could execute a repository-selected command.
+  Working-tree cleanliness is explicitly `None`/not measured, review baselines
+  retain HEAD but omit a fictitious status hash, and autofix emits a general
+  checkpoint reminder. Branch, root and commit observations remain available.
 - A locally installed `jscpd` is version-probed once and warns when its
   major/minor differs from the pinned npx version (the binary used does
   not change).
@@ -266,6 +277,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
   excludes them — the displayed aggregate now matches the score math
   instead of diverging whenever the three components differ.
 
+- A first-ever narrowed scan is visibly scoped rather than presented as a
+  complete, unqualified 100/100. Incomplete-only potentials abstain from the
+  mechanical pool, and seeded zero placeholders on unmeasured state are kept
+  off current-score surfaces. Review coverage fallback intersects claimed files
+  with expected evidence instead of counting unrelated files. Repository
+  coverage refusals name the capability-remedy, and jscpd's automatic npx
+  fallback requires the operator-only `allow_jscpd_npx` consent (denied by
+  default). False-positive detector/recheck semantics stay distinct from
+  plan-level triage skips; a repeated detection is not proof that a
+  false-positive resolution was verified.
 - **Deferred-scan stamp correction runs before any pipeline reader.** The
   deferred/lifecycle stamp flip previously ran after the boundary pipeline
   had already consumed the pre-flip scan count, so exactly the scans where

@@ -67,6 +67,32 @@ one. Raw denominators from file-based, check-based, and loc-weighted detectors a
 never pooled into one incommensurable ratio. Confidence weights inside each
 numerator stay exactly as before: high=1.0, medium/absent=0.7, low=0.3.
 
+All participating detectors vote equally within their dimension. Potential does
+**not** weight the mean: weighting it again would pool incompatible denominator
+units, which is the defect this formula replaces. For example:
+
+| Detector | Potential | Weighted failures | Pass rate |
+| --- | ---: | ---: | ---: |
+| Small measurement | 1 | 0 | 100% |
+| Large measurement | 10,000 | 2 | 99.98% |
+| **Dimension mean** | — | — | **99.99%** |
+
+A detector only participates after it publishes usable evidence (normally a
+positive potential); an absent detector is not assigned a fictitious 100. The
+downside of equal votes is explicit: a thin detector can matter as much as a
+large one, and adding or removing a participating detector changes the mean
+without any source edit. That is a change in measurement membership, not evidence
+that the same code improved or regressed.
+
+This is a normalized detector pass rate, **not a defect-density measure** and not
+a global findings-per-file or findings-per-KLOC count. One finding affects its
+detector's rate once (with its confidence weight); there is no additional
+product-wide penalty per finding. Large nearly-clean pass rates can therefore
+coexist with many open issues. The strict target is a participation-sensitive
+quality signal, not cross-project defect-density comparability; use open counts
+and detector detail alongside it. Deriving a defect-density or severity model
+requires separate evidence rather than silently restoring pooled denominators.
+
 Detectors are grouped into dimensions based on what they measure:
 
 | Dimension | Pool weight | Detectors |
@@ -302,7 +328,16 @@ Amussis tracks three score variants:
 
 - **Lenient (default):** `open`, `deferred`, and `triaged_out` issues count as failures. Issues you mark as `wontfix`, `fixed`, `false_positive`, or `auto_resolved` do not penalize the score.
 - **Strict:** `wontfix` issues also count as failures, in addition to everything in lenient -- so do `auto_resolved`, `fixed`, and `false_positive` unless the scan established that resolution directly. This reveals the "true debt" you have accepted: a self-reported fix is not independent evidence.
-- **Verified:** charges the same unsupported resolutions as strict and credits the same scan-established resolutions. Both channels are retained, and both may reflect cached values until the next full recomputation; after that recomputation they apply the same confirmation rules.
+- **Verified:** charges the same unsupported resolutions as strict and credits the same scan-established resolutions. Both channels are retained, and both may reflect cached values until the next full recomputation; after that recomputation they apply the same confirmation rules. Their values therefore legitimately coincide under the current predicates; a repeated detection of a disputed finding does not certify that it was a false positive.
+
+A durable plan-level false-positive disposition controls whether the canonical
+item is served by triage; it is not rewritten by the next matching detection
+and never aliases that detection into proof of resolution. Consequently the
+triage projection can omit the item while strict still charges its unsupported
+resolution. That divergence is intentional: a caller-attested exclusion or a
+correction to the detector addresses a genuinely spurious finding, whereas
+self-labelling a still-reported finding `false_positive` is not independent
+evidence that its detector stopped finding it.
 
 A `fixed` or `false_positive` record stops counting against strict and verified only after a scan whose scope covered the file ran the detector and did not re-report the finding. The unit of evidence is the detector over the scan scope that contains the path -- the merge does not, by itself, prove the file was read, which is why a detector the repository's own tool configuration silences corroborates nothing meaningful. The merge records ordinary corroboration as `resolution_kind: scan_corroborated` together with `resolution_attestation.scan_verified: true`. There is one other way the flag is set: a full scan that re-reports a finding as a detector semantic correction (the detector itself now says the finding was wrong) stamps `scan_verified: true` with `resolution_kind` left null, because there is no absence to name, and records `resolution_attestation.kind: detector_semantic_correction` with the rule and evidence. That `kind` is how to tell the two apart in a state file: `scan_corroborated` means the detector ran and stayed silent, `detector_semantic_correction` means it spoke. A resolution observed by a narrowed scan (`amussis scan --path src/core`) that never looked at the file is stamped `scan_out_of_scope` instead: the item is still accounted for and leaves the active queue, but it is not evidence and earns nothing. That distinction is the point -- otherwise one `--path` run would certify every disposition whose file happened to live outside the directory it read, and the channel named "verified" would be the easiest one to launder.
 
