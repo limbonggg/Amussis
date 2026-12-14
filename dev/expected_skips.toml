@@ -670,7 +670,10 @@ reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so 
 nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[420-atomic_write_bytes]"
 platform = "win32"
 reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
-
+[[skip]]
+nodeid = "amussis.tests.state.test_progression.TestAppendAndLoad.test_append_creates_file_owner_only"
+platform = "win32"
+reason = "The regression asserts owner-only POSIX creation mode bits, which Windows does not implement."
 [[skip]]
 nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[493-safe_write_text]"
 platform = "win32"
