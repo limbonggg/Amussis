@@ -24,12 +24,6 @@ from amussis.app.cli_support.output_options import add_json_flag, add_output_opt
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 from amussis.app.cli_support.target_path_help import SKILL_PATH_HELP, TARGET_PATH_HELP
 from amussis.base.enums import issue_status_tokens
-from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
-    attestation_requirement_help,
-)
-
 _STATUS_CHOICES = sorted(issue_status_tokens(include_all=True))
 
 __all__ = [
@@ -385,10 +379,6 @@ file-level locations.""",
 
 
 def _add_suppress_parser(sub) -> None:
-    from amussis.engine.work_queue import (  # noqa: PLC0415
-        ATTEST_EXAMPLE,
-    )
-
     p_suppress = sub.add_parser(
         "suppress", help="Permanently silence issues matching a pattern (false positives / accepted debt)"
     )
@@ -404,23 +394,14 @@ def _add_suppress_parser(sub) -> None:
         type=str,
         default=None,
         help=(
-            "Required anti-gaming attestation. "
-            + attestation_requirement_help(
-                JUDGMENT_ATTESTATION_PHRASES,
-                JUDGMENT_ATTESTATION_ALTERNATIVES,
-            )
-            + " Example: "
-            + f'--attest "{ATTEST_EXAMPLE}"'
+            "Required attestation: a non-empty statement of what you did "
+            "and why this is right, recorded on the audit log."
         ),
     )
     p_suppress.add_argument("--state", type=str, default=None, help="Path to state file")
 
 
 def _add_exclude_parser(sub) -> None:
-    from amussis.engine.work_queue import (  # noqa: PLC0415
-        ATTEST_EXAMPLE,
-    )
-
     p_exclude = sub.add_parser(
         "exclude", help="Exclude paths from scanning entirely"
     )
@@ -430,13 +411,8 @@ def _add_exclude_parser(sub) -> None:
         type=str,
         default=None,
         help=(
-            "Required anti-gaming attestation. "
-            + attestation_requirement_help(
-                JUDGMENT_ATTESTATION_PHRASES,
-                JUDGMENT_ATTESTATION_ALTERNATIVES,
-            )
-            + " Example: "
-            + f'--attest "{ATTEST_EXAMPLE}"'
+            "Required attestation: a non-empty statement of what you did "
+            "and why this is right, recorded on the audit log."
         ),
     )
 

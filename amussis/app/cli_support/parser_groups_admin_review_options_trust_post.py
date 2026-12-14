@@ -50,9 +50,8 @@ def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
         default=None,
         help=(
             "Required with --manual-override, --attested-external or "
-            "--operator-attested. "
-            "For attested and operator-attested imports include both phrases "
-            "'without awareness' and 'unbiased'."
+            "--operator-attested: a non-empty statement of what you did, "
+            "recorded with the import."
         ),
     )
 

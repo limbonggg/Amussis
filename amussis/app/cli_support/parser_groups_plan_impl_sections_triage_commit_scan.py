@@ -8,9 +8,6 @@ from .arg_types import non_negative_int
 
 
 def _add_triage_subparser(plan_sub) -> None:
-    from amussis.app.commands.plan.triage.confirmations.basic import (  # noqa: PLC0415
-        MIN_ATTESTATION_LEN,
-    )
     from amussis.engine.plan_triage import (  # noqa: PLC0415
         TRIAGE_PRE_COMMIT_STAGE_NAMES,
     )
@@ -76,10 +73,7 @@ examples:
         "--attestation",
         type=str,
         default=None,
-        help=(
-            "Attestation text confirming stage review "
-            f"(min {MIN_ATTESTATION_LEN} chars, used with --confirm)"
-        ),
+        help="Attestation text confirming stage review (used with --confirm)",
     )
     p_triage.add_argument(
         "--confirmed",
@@ -159,7 +153,7 @@ examples:
     )
     p_sg.add_argument(
         "--note", type=str, default=None,
-        help="Explanation for skipping (required with --skip, min 50 chars)",
+        help="Explanation for skipping (required with --skip)",
     )
 
 
