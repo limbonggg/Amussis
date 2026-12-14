@@ -635,6 +635,26 @@ nodeid = "amussis.tests.security.test_operator_scope.TestTrustDecision.test_fifo
 platform = "win32"
 reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific plugin-file shape."
 
+[[skip]]
+nodeid = "amussis.tests.base.test_exec_resolution.TestRunBounded.test_timeout_kills_child_process"
+platform = "win32"
+reason = "POSIX process-group kill: the timeout fixture needs POSIX process-group termination to exercise the child-tree contract."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_exec_resolution.TestRunBounded.test_stdin_timeout_kills_tree_after_delivering_input"
+platform = "win32"
+reason = "POSIX process-group kill: the timed stdin fixture starts a POSIX child tree before termination."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_review_coordinator.test_repo_local_git_is_never_executed"
+platform = "win32"
+reason = "The planted git executable is a POSIX shell script; the override probe runs on POSIX only."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_tool_runner_diagnostics.test_backslash_spelled_interpreter_is_not_direct_on_posix"
+platform = "win32"
+reason = "The backslash-spelled path must remain a non-interpreter on POSIX; this path-identity assertion is POSIX-specific."
+
 # --- windows-shebang ---
 
 [[skip]]
