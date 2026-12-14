@@ -21,7 +21,7 @@ from amussis.base.output.terminal import (
     format_percent_cell,
     safe_display,
 )
-from amussis.base.rounding import display_delta, display_score
+from amussis.base.rounding import display_delta, display_score, display_score_int
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
@@ -82,15 +82,15 @@ def _print_score_lines(
     dim_scores: dict[str, Any] | None = None,
 ) -> None:
     lines: list[str] = []
-    if overall_score is not None:
-        lines.append(f"Overall score:   {display_score(overall_score):.1f}/100")
-    if objective_score is not None:
-        lines.append(f"Objective score: {display_score(objective_score):.1f}/100")
     if strict_score is not None:
-        lines.append(f"Strict score:    {display_score(strict_score):.1f}/100")
+        lines.append(f"Strict score:    {display_score_int(strict_score)}/100")
+    if overall_score is not None:
+        lines.append(f"Overall score:   {display_score_int(overall_score)}/100")
+    if objective_score is not None:
+        lines.append(f"Objective score: {display_score_int(objective_score)}/100")
     if verified_strict_score is not None:
         lines.append(
-            f"Verified score:  {display_score(verified_strict_score):.1f}/100"
+            f"Verified score:  {display_score_int(verified_strict_score)}/100"
         )
     if lines:
         print("\n".join(lines))
