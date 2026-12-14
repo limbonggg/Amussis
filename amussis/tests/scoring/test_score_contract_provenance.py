@@ -464,6 +464,392 @@ def test_incomplete_record_state_is_degraded_complete_is_not():
     assert complete["score_evidence"]["measured_checks"] == 10
 
 
+# --- incomplete headlines never certify a clean headline -------------------
+
+
+def test_first_narrowed_clean_scan_abstains_from_the_headline():
+    """A clean subtree measured first is not a project-wide 100.
+
+    Regression: the first-ever scan narrowed to ``src/cleanzone`` recorded
+    only incomplete headlines, yet every score surface read an unqualified
+    100/100 with 100.0% dimension rows, because clean incomplete potentials
+    voted a perfect pass rate at full weight.
+    """
+    from amussis.state_score_snapshot import (
+        incomplete_scope_qualification,
+        measured_score_snapshot,
+    )
+
+    state = empty_state()
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            scan_path="src/cleanzone",
+            potentials={"unused": 10, "naming": 8, "logs": 8},
+        ),
+    )
+
+    record = state["potentials"]["python"]["unused"]
+    assert record["complete"] is False
+    assert record["scope"] == "src/cleanzone"
+    assert not state.get("dimension_scores")
+    # The stored placeholder is never the manufactured perfect score.
+    assert state["strict_score"] != 100.0
+    assert state["overall_score"] != 100.0
+    # Every display-grade reader abstains instead of certifying 100.
+    assert measured_score_snapshot(state) == (None, None, None, None)
+    evidence = state["score_evidence"]
+    assert evidence["measured_checks"] == 0
+    assert evidence["incomplete_detectors"] == ["logs", "naming", "unused"]
+    qualification = incomplete_scope_qualification(state)
+    assert qualification is not None
+    assert "src/cleanzone" in qualification
+
+
+def test_first_narrowed_dirty_scan_charges_findings_as_partial_scope():
+    """Counted findings against a scoped denominator still charge — marked.
+
+    The scoped potential stays the denominator (the partial measurement is
+    preserved), synthesis marks the basis degraded, and the dimension
+    payload, the health breakdown, the scorecard projection and the
+    terminal dimension entry all state the partial scope.
+    """
+    from amussis.app.output.dimensions import (
+        _scorecard_entry_suffix,
+        scorecard_dimension_entries,
+    )
+    from amussis.engine.scorecard.projection import scorecard_dimensions_payload
+
+    state = empty_state()
+    issue = _check_issue(0, "unused")
+    issue["file"] = "src/cleanzone/a.py"
+    merge_scan(
+        state,
+        [issue],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+
+    assert state["strict_score"] == 90.0
+    assert state["strict_score"] < 100.0
+    assert state["scoring_integrity"]["degraded"] is True
+
+    code_quality = state["dimension_scores"]["Code quality"]
+    assert code_quality["score"] == 90.0
+    assert code_quality["partial_scope"] is True
+    assert code_quality["partial_detectors"] == ["unused"]
+    assert code_quality["partial_scopes"] == ["src/cleanzone"]
+
+    entry = next(
+        e
+        for e in compute_health_breakdown(state["dimension_scores"])["entries"]
+        if e["name"] == "Code quality"
+    )
+    assert entry["partial_scope"] is True
+    assert entry["status"] == "partial_scope"
+
+    rows = {
+        row["name"]: row
+        for row in scorecard_dimensions_payload(
+            state, dim_scores=state["dimension_scores"]
+        )
+    }
+    assert rows["Code quality"]["partial_scope"] is True
+    assert rows["Code quality"]["partial_detectors"] == ["unused"]
+    assert rows["Code quality"]["partial_scopes"] == ["src/cleanzone"]
+
+    entries = {
+        e["name"]: e
+        for e in scorecard_dimension_entries(
+            state, dim_scores=state["dimension_scores"]
+        )
+    }
+    assert entries["Code quality"]["partial_scope"] is True
+    assert "partial scope: src/cleanzone" in _scorecard_entry_suffix(
+        entries["Code quality"]
+    )
+
+
+def test_status_dimension_table_tags_a_partial_scope_row(capsys):
+    from amussis.app.commands.status.render_dimensions import (
+        render_objective_dimensions,
+    )
+
+    state = empty_state()
+    issue = _check_issue(0, "unused")
+    issue["file"] = "src/cleanzone/a.py"
+    merge_scan(
+        state,
+        [issue],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+
+    render_objective_dimensions(state["dimension_scores"], lowest_name=None, bar_len=15, state=state)
+    out = capsys.readouterr().out
+    assert "Code quality" in out
+    assert "[partial scope: src/cleanzone]" in out
+
+
+def test_dirty_partial_headline_is_flagged_on_plan_and_by_language_surfaces():
+    """A numeric-but-partial headline is qualified everywhere it is consumed.
+
+    The dirty narrowed-first state publishes strict 90.0; the plan header,
+    the plan dimension rows, the by-language row/aggregate JSON and the
+    frozen cycle baseline must each say the basis is partial instead of
+    presenting 90.0 as a complete project measurement.
+    """
+    from amussis.app.commands.helpers.by_language import (
+        language_score_row,
+        whole_document_aggregate,
+    )
+    from amussis.app.commands.scan.plan_reconcile_scores import (
+        _seed_plan_start_scores,
+    )
+    from amussis.engine.planning.render import _plan_dimension_table, _plan_header
+
+    state = empty_state()
+    issue = _check_issue(0, "unused")
+    issue["file"] = "src/cleanzone/a.py"
+    merge_scan(
+        state,
+        [issue],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+    assert state["strict_score"] == 90.0
+
+    header = "\n".join(_plan_header(state, state.get("stats", {})))
+    assert "Partial scope" in header
+    assert "src/cleanzone" in header
+
+    table = "\n".join(_plan_dimension_table(state))
+    assert "(partial scope)" in table
+
+    row = language_score_row("python", state)
+    assert row["partial_scope"] is True
+    assert "src/cleanzone" in str(row["scope_qualification"])
+
+    aggregate = whole_document_aggregate(state, [row])
+    assert aggregate is not None
+    assert aggregate["strict_score"] == 90.0
+    assert aggregate["partial_scope"] is True
+    assert "src/cleanzone" in str(aggregate["scope_qualification"])
+
+    plan: dict[str, object] = {}
+    assert _seed_plan_start_scores(plan, state) is True
+    seeded = plan["plan_start_scores"]
+    assert isinstance(seeded, dict)
+    assert seeded["strict"] == 90.0
+    assert seeded["partial_scope"] is True
+    assert "src/cleanzone" in str(seeded["scope_qualification"])
+
+
+def test_resolve_query_payload_abstains_on_incomplete_only_state(monkeypatch):
+    """Resolve does not re-measure; its query payload must not assert stored.
+
+    Regression: ``_write_resolve_query_entry`` read the raw stored tuple, so
+    resolving on a narrowed-first state re-published the seeded score into
+    query.json after scan/status had abstained. Prev fields stay raw.
+    """
+    from amussis.app.commands.resolve.apply import _write_resolve_query_entry
+    from amussis.app.commands.resolve.selection import ResolveQueryContext
+
+    captured: dict[str, object] = {}
+
+    def _capture(payload, *, context):
+        captured.update(payload)
+
+    monkeypatch.setattr(
+        "amussis.app.commands.resolve.apply._write_query_best_effort", _capture
+    )
+
+    merge_scan(
+        state := empty_state(),
+        [],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+    context = ResolveQueryContext(
+        patterns=["x"],
+        status="fixed",
+        resolved=[],
+        next_command="amussis next",
+        prev_overall=80.0,
+        prev_objective=79.0,
+        prev_strict=78.0,
+        prev_verified=77.0,
+        attestation="t",
+        narrative={},
+        state=state,
+    )
+    _write_resolve_query_entry(context)
+
+    assert captured["overall_score"] is None
+    assert captured["strict_score"] is None
+    assert captured["verified_strict_score"] is None
+    assert captured["prev_overall_score"] == 80.0
+    assert captured["prev_strict_score"] == 78.0
+
+
+def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
+    """A partial baseline keeps its caveat once the current score is complete.
+
+    The baseline number and delta arithmetic are unchanged (90.0 → 100),
+    but the human frozen-delta displays must still say the start was scoped;
+    the qualification also survives serialization of the seeded dict.
+    """
+    import json
+    from types import SimpleNamespace
+
+    from amussis.app.commands.helpers.queue_progress import (
+        plan_start_qualification,
+        print_objective_drained_banner,
+    )
+    from amussis.app.commands.helpers.queue_progress_render import format_queue_block
+    from amussis.app.commands.scan.plan_reconcile_scores import (
+        _seed_plan_start_scores,
+    )
+    from amussis.app.commands.scan.reporting.summary import _show_score_reveal
+    from amussis.state_score_snapshot import ScoreSnapshot
+
+    state = empty_state()
+    issue = _check_issue(0, "unused")
+    issue["file"] = "src/cleanzone/a.py"
+    merge_scan(
+        state,
+        [issue],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+    plan: dict[str, object] = {}
+    assert _seed_plan_start_scores(plan, state) is True
+
+    # Serialised qualification survives a JSON round-trip of the plan dict.
+    round_tripped = json.loads(json.dumps(plan))
+    qualification = plan_start_qualification(round_tripped)
+    assert qualification is not None
+    assert "src/cleanzone" in qualification
+
+    # Score-reveal (queue cycle complete) against a now-complete current.
+    reveal_state = dict(state)
+    reveal_state["_plan_start_scores_for_reveal"] = dict(
+        round_tripped["plan_start_scores"]  # type: ignore[arg-type]
+    )
+    _show_score_reveal(reveal_state, ScoreSnapshot(100.0, 100.0, 100.0, 100.0))  # type: ignore[arg-type]
+    out = capsys.readouterr().out
+    assert "Plan-start baseline partial scope" in out
+    assert "src/cleanzone" in out
+    assert "(+10.0)" in out  # arithmetic unchanged: 90.0 -> 100
+
+    breakdown = SimpleNamespace(
+        focus_cluster=None,
+        display_total=3,
+        display_plan_ordered=0,
+        workflow=0,
+        subjective=1,
+        skipped=0,
+        plan_ordered=0,
+    )
+    block = format_queue_block(
+        breakdown,
+        frozen_score=90.0,
+        live_score=100.0,
+        frozen_qualification=qualification,
+    )
+    assert any("Plan-start baseline partial scope" in text for text, _ in block)
+
+    print_objective_drained_banner(
+        90.0, 1, breakdown, frozen_qualification=qualification
+    )
+    out = capsys.readouterr().out
+    assert "partial-scope baseline" in out
+    assert "src/cleanzone" in out
+
+    # The next-command frozen nudge path carries the same qualification.
+    from amussis.app.commands.helpers.queue_progress import QueueBreakdown
+    from amussis.app.commands.next.render_nudges import _render_frozen_queue_status
+
+    rendered = _render_frozen_queue_status(
+        strict_score=100.0,
+        plan_start_strict=90.0,
+        breakdown=QueueBreakdown(queue_total=3, subjective=1),
+        plan_start_qualification=qualification,
+    )
+    assert rendered is True
+    out = capsys.readouterr().out
+    assert "Plan-start baseline partial scope" in out
+    assert "src/cleanzone" in out
+
+
+def test_complete_clean_scan_stays_perfect_and_unmarked():
+    from amussis.state_score_snapshot import (
+        incomplete_scope_qualification,
+        measured_score_snapshot,
+    )
+
+    state = empty_state()
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python", scan_path=".", potentials={"unused": 10, "naming": 8}
+        ),
+    )
+
+    assert state["strict_score"] == 100.0
+    assert measured_score_snapshot(state).strict == 100.0
+    code_quality = state["dimension_scores"]["Code quality"]
+    assert code_quality["score"] == 100.0
+    assert "partial_scope" not in code_quality
+    assert incomplete_scope_qualification(state) is None
+
+
+def test_incomplete_sibling_entry_cannot_hide_behind_a_complete_language():
+    """Eligibility is per entry, not per bare detector name.
+
+    A complete python headline must not bless the incomplete rust entry of
+    the same detector: dirty, the pair charges degraded and partial; clean,
+    the incomplete entry abstains and only the complete value counts.
+    """
+    def scored(issues: dict) -> dict:
+        state = empty_state()
+        state["potentials"] = {
+            "python": {"unused": _record(10)},
+            "rust": {
+                "unused": {**_record(100, complete=False), "scope": "src/rs"}
+            },
+        }
+        state["work_items"] = issues
+        state["last_scan"] = "2026-01-01T00:00:00+00:00"
+        state["scan_metadata"] = {"source": "scan"}
+        recompute_stats(state)
+        return state
+
+    dirty_issue = _check_issue(0, "unused")
+    dirty_issue["file"] = "src/rs/a.rs"
+    dirty = scored({dirty_issue["id"]: dirty_issue})
+    code_quality = dirty["dimension_scores"]["Code quality"]
+    # Both entries feed while the detector carries a counted finding...
+    assert code_quality["checks"] == 110
+    # ...but the incomplete share is disclosed, not blessed complete.
+    assert dirty["scoring_integrity"]["degraded"] is True
+    assert code_quality["partial_scope"] is True
+    assert code_quality["partial_scopes"] == ["src/rs"]
+
+    clean = scored({})
+    clean_quality = clean["dimension_scores"]["Code quality"]
+    assert clean_quality["checks"] == 10
+    assert "partial_scope" not in clean_quality
+
+
 # --- strict-first integer leading display --------------------------------
 
 

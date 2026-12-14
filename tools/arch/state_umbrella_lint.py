@@ -57,7 +57,13 @@ CANONICAL_DOORS = (
 # growth (see the ``state_ops`` / ``state_score_snapshot`` module docstrings).
 STEALTH_EXCEPTIONS: dict[str, frozenset[str]] = {
     "amussis.state_ops": frozenset({"recompute_stats", "work_items_of"}),
-    "amussis.state_score_snapshot": frozenset({"scan_metrics_available"}),
+    "amussis.state_score_snapshot": frozenset(
+        {
+            "incomplete_only_detector_scopes",
+            "only_incomplete_potentials",
+            "scan_metrics_available",
+        }
+    ),
 }
 
 

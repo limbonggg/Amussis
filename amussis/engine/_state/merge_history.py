@@ -251,14 +251,29 @@ def _history_score_row(data: dict) -> dict[str, float | None]:
 
 
 def _scan_score_snapshot(state: StateModel) -> dict[str, object]:
-    """Copy canonical score fields into one scan-history snapshot."""
+    """Copy canonical score fields into one scan-history snapshot.
+
+    The measured snapshot, not the raw stored tuple: a scan measured only
+    by incomplete potentials appends a row whose scores are None (what
+    ``_history_score_row`` and the trajectory consumers already skip),
+    never the seeded numeric placeholder a fresh state carries. Genuinely
+    measured scores (including dirty partial-scope measurements) keep
+    their numbers.
+
+    Read through ``progression_events._scores_snapshot`` — the same-layer
+    door that already owns the measured read — rather than a new
+    engine→root import edge here.
+    """
+    from amussis.engine._state.progression_events import _scores_snapshot
+
+    scores = _scores_snapshot(state)
     stats = coerce_mapping(state.get("stats"))
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     return {
-        "strict_score": state.get("strict_score"),
-        "verified_strict_score": state.get("verified_strict_score"),
-        "objective_score": state.get("objective_score"),
-        "overall_score": state.get("overall_score"),
+        "strict_score": scores["strict"],
+        "verified_strict_score": scores["verified_strict"],
+        "objective_score": scores["objective"],
+        "overall_score": scores["overall"],
         "open": coerce_non_negative_int(stats.get("open"), default=0),
         "subjective_integrity": _subjective_integrity_snapshot(
             state.get("subjective_integrity")

@@ -61,6 +61,10 @@ def _state(
     for f in issues_list or []:
         issues[f["id"]] = f
     return {
+        # A plan header is rendered from a scanned state; the measured
+        # snapshot abstains without scan evidence, by design.
+        "last_scan": "2026-01-01T00:00:00+00:00",
+        "scan_metadata": {"source": "scan"},
         "overall_score": overall_score,
         "objective_score": objective_score,
         "strict_score": strict_score,

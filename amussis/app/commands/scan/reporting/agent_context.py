@@ -25,6 +25,10 @@ from amussis.base.rounding import display_delta, display_score, display_score_in
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
+from amussis.state_score_snapshot import (
+    incomplete_scope_qualification,
+    measured_score_snapshot,
+)
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 from amussis.engine.scorecard import projection as scorecard_projection_mod
@@ -68,8 +72,15 @@ def _agent_instructions_suppressed() -> bool:
 
 
 def _load_scores(state: StateModel) -> state_mod.ScoreSnapshot:
-    """Load all four canonical scores from state."""
-    return state_mod.score_snapshot(state)
+    """Load all four canonical scores from state.
+
+    The measured snapshot, not the raw stored tuple: a state whose only
+    measurement is incomplete potentials carries seeded placeholders, and
+    printing those as scores would certify a scoped scan as a clean
+    project (or a zero). Unmeasured channels abstain here and are simply
+    not printed as score lines.
+    """
+    return measured_score_snapshot(state)
 
 
 def _print_score_lines(
@@ -146,6 +157,21 @@ def _dimension_table_row(name: str, data: dict[str, Any], *, action: str) -> str
     strict = coerce_number(data.get("strict", score))
     issues = format_count_cell(data.get("failing"))
     tier = data.get("tier", "")
+    if data.get("partial_scope"):
+        raw_scopes = data.get("partial_scopes")
+        scopes = [
+            scope
+            for scope in (raw_scopes if isinstance(raw_scopes, (list, tuple)) else ())
+            if isinstance(scope, str)
+            and scope
+            and scope not in ("unknown", "project")
+        ]
+        tag = (
+            f"[partial scope: {', '.join(safe_display(s, limit=0) for s in scopes)}]"
+            if scopes
+            else "[incomplete measurement]"
+        )
+        action = f"{action} {tag}"
     return (
         f"| {safe_display(name, limit=0)} | {format_percent_cell(score)} | "
         f"{format_percent_cell(strict)} | {issues} | "
@@ -312,6 +338,9 @@ def print_llm_summary(
     scores = _load_scores(state)
 
     if _llm_summary_empty(scores, dim_scores):
+        qualification = incomplete_scope_qualification(state)
+        if qualification:
+            print(f"Scores unavailable. Partial scope: {qualification}.")
         return
 
     _print_llm_header()

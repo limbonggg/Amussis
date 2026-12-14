@@ -24,10 +24,17 @@ PROGRESSION_VERSION = 1
 
 
 def _scores_snapshot(state: dict[str, Any]) -> dict[str, Any]:
-    """Extract ProgressionScores from state."""
-    from amussis.state_score_snapshot import score_snapshot
+    """Extract ProgressionScores from state.
 
-    snap = score_snapshot(state)
+    The measured snapshot, not the raw stored tuple: a scan measured only
+    by incomplete potentials must be recorded as unavailable (None), never
+    as the seeded numeric placeholder a fresh state carries. Genuinely
+    measured scores (including dirty partial-scope measurements) keep
+    their numbers.
+    """
+    from amussis.state_score_snapshot import measured_score_snapshot
+
+    snap = measured_score_snapshot(state)
     return {
         "overall": snap.overall,
         "objective": snap.objective,

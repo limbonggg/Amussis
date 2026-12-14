@@ -107,6 +107,7 @@ def _render_frozen_queue_status(
     strict_score: float | None,
     plan_start_strict: float | None,
     breakdown: QueueBreakdown | None,
+    plan_start_qualification: str | None = None,
 ) -> bool:
     """Render frozen-score status. Returns True if score was rendered as frozen."""
     mode = score_display_mode(breakdown, plan_start_strict)
@@ -116,6 +117,7 @@ def _render_frozen_queue_status(
         breakdown,
         frozen_strict=plan_start_strict,
         live_score=strict_score,
+        frozen_qualification=plan_start_qualification,
     )
     return True
 
@@ -235,6 +237,7 @@ def render_followup_nudges(
     target_strict_score: float,
     queue_total: int = 0,
     plan_start_strict: float | None = None,
+    plan_start_qualification: str | None = None,
     breakdown: QueueBreakdown | None = None,
 ) -> None:
     subjective_threshold = target_strict_score
@@ -251,6 +254,7 @@ def render_followup_nudges(
         strict_score=strict_score,
         plan_start_strict=plan_start_strict,
         breakdown=breakdown,
+        plan_start_qualification=plan_start_qualification,
     )
     if not rendered_frozen:
         _render_north_star(

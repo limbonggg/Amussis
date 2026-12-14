@@ -45,3 +45,69 @@ def test_a_malformed_attribution_is_dropped_on_load() -> None:
 
     assert state["scan_history"][0]["score_attribution"] is None
     assert ("scan_history[0]", "score_attribution") in report.fields_fixed
+
+
+def test_narrowed_first_scan_history_records_no_measured_scores() -> None:
+    """An incomplete-only first scan must not persist the seeded 0 scores.
+
+    ``empty_state`` seeds numeric 0 placeholders; the history/progression
+    writers now record the measured snapshot, so an unmeasured scan reads
+    None (unavailable) while a dirty partial measurement keeps its number.
+    """
+    from amussis.engine._state.merge import MergeScanOptions, merge_scan
+    from amussis.engine._state.progression_events import (
+        build_plan_checkpoint_event,
+    )
+
+    def _checkpoint_scores(state: dict) -> dict:
+        event = build_plan_checkpoint_event(
+            state=state,
+            plan={},
+            phase_before="scan",
+            phase_after="scan",
+            trigger="scan",
+            source_command="scan",
+        )
+        return event["payload"]["scores"]
+
+    clean = empty_state()
+    merge_scan(
+        clean,
+        [],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+    latest = clean["scan_history"][-1]
+    assert latest["overall_score"] is None
+    assert latest["objective_score"] is None
+    assert latest["strict_score"] is None
+    assert latest["verified_strict_score"] is None
+    assert _checkpoint_scores(clean) == {
+        "overall": None,
+        "objective": None,
+        "strict": None,
+        "verified_strict": None,
+    }
+
+    dirty = empty_state()
+    merge_scan(
+        dirty,
+        [
+            {
+                "id": "i1",
+                "file": "src/cleanzone/a.py",
+                "detector": "unused",
+                "status": "open",
+                "confidence": "high",
+                "tier": 1,
+                "summary": "x",
+                "zone": "production",
+            }
+        ],
+        MergeScanOptions(
+            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+        ),
+    )
+    assert dirty["scan_history"][-1]["strict_score"] == 90.0
+    assert _checkpoint_scores(dirty)["strict"] == 90.0

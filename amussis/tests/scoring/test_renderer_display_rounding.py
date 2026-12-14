@@ -336,6 +336,9 @@ def test_plan_header_rounds_the_headline_scores():
     header = "\n".join(
         _plan_header(
             {
+                # Scan evidence: the header reads the measured snapshot.
+                "last_scan": "2026-01-01T00:00:00+00:00",
+                "scan_metadata": {"source": "scan"},
                 "overall_score": 99.96,
                 "objective_score": 100.0,
                 "strict_score": 99.9,
@@ -350,7 +353,16 @@ def test_plan_header_rounds_the_headline_scores():
 
 
 def test_plan_header_fallback_line_rounds():
-    header = "\n".join(_plan_header({"overall_score": 99.96}, {}))
+    header = "\n".join(
+        _plan_header(
+            {
+                "last_scan": "2026-01-01T00:00:00+00:00",
+                "scan_metadata": {"source": "scan"},
+                "overall_score": 99.96,
+            },
+            {},
+        )
+    )
     assert "**Score: 99.9/100**" in header
 
 

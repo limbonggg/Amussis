@@ -24,7 +24,7 @@ from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
 from amussis.engine.contracts.state_reads import scan_path_of
-from amussis.state_scoring import score_snapshot
+from amussis.state_scoring import measured_score_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,11 @@ def build_scan_query_payload(
     noise: ScanNoiseSnapshot,
 ) -> ScanQueryPayload:
     """Build the canonical query payload persisted after a scan."""
-    scores = score_snapshot(state)
+    # The measured snapshot, not the raw stored tuple: query.json is a
+    # machine document, and on a scan measured only by incomplete
+    # potentials the stored aggregates are placeholders the terminal
+    # already refused to claim.
+    scores = measured_score_snapshot(state)
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     open_scope = (
@@ -71,6 +75,10 @@ def build_scan_query_payload(
         "score_breakdown": (
             dict(compute_health_breakdown(dim_scores)) if dim_scores else None
         ),
+        # Same evidence dialect as ``status --json``: when the scores above
+        # are null because only incomplete potentials were measured, this
+        # says why without re-deriving ``complete: false`` from potentials.
+        "score_evidence": coerce_optional_mapping(state.get("score_evidence")),
         "subjective_integrity": coerce_optional_mapping(state.get("subjective_integrity")),
         "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
         "potentials": coerce_optional_mapping(state.get("potentials")),

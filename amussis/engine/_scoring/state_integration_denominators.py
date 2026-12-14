@@ -183,6 +183,7 @@ def _synthesize_denominators(
     issues: dict,
     *,
     eligible_detectors: AbstractSet[str] | None = None,
+    active_findings: dict[str, tuple[int, int]] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Give a detector with findings but no denominator a conservative one.
 
@@ -239,9 +240,12 @@ def _synthesize_denominators(
     """
 
     synthesized: dict[str, int] = {}
-    for detector, (finding_count, file_count) in _active_findings_by_detector(
-        issues
-    ).items():
+    findings = (
+        active_findings
+        if active_findings is not None
+        else _active_findings_by_detector(issues)
+    )
+    for detector, (finding_count, file_count) in findings.items():
         current = merged.get(detector, 0)
         # Eligibility: only a complete headline record (the caller passes
         # ``eligible_detectors`` from the persisted records) prevents the

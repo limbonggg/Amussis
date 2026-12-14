@@ -31,11 +31,11 @@ from amussis.engine.contracts.state_reads import (
     scan_metadata_by_lang,
 )
 from amussis.languages.framework import available_langs, get_lang
+from amussis.state_score_snapshot import incomplete_scope_qualification
 from amussis.state_scoring import (
     ScoreSnapshot,
     measured_score_snapshot,
     recompute_stats,
-    score_snapshot,
 )
 
 logger = logging.getLogger(__name__)
@@ -227,7 +227,12 @@ def _lang_score_snapshot(
             logger, f"derive per-language score for '{lang_name}'", exc
         )
         return None
-    return score_snapshot(subset)
+    # The measured snapshot, not the raw stored tuple: a language slice
+    # measured only by incomplete potentials recomputes to no dimension
+    # rows and the copied whole-document aggregates, and reading those
+    # back would publish the whole-document (or seeded) numbers as this
+    # language's row. The measured snapshot abstains there instead.
+    return measured_score_snapshot(subset)
 
 
 def language_score_row(
@@ -254,12 +259,23 @@ def language_score_row(
     )
     coverage = coerce_optional_mapping(state.get("scan_coverage")) or {}
     lang_coverage = coverage.get(lang_name)
+    # Machine-readable scope honesty: a language measured only by incomplete
+    # potentials abstains above (None) and says why here; a dirty partial
+    # slice publishes numbers flagged partial instead of clean.
+    lang_potentials = coerce_mapping(
+        coerce_mapping(state.get("potentials")).get(lang_name)
+    )
+    qualification = incomplete_scope_qualification(
+        {"potentials": {lang_name: lang_potentials}}  # type: ignore[arg-type]
+    )
     return {
         "language": lang_name,
         "overall_score": scores.overall if scores else None,
         "objective_score": scores.objective if scores else None,
         "strict_score": scores.strict if scores else None,
         "verified_strict_score": scores.verified if scores else None,
+        "partial_scope": qualification is not None,
+        "scope_qualification": qualification,
         "open": sum(
             1 for record in records.values() if record.get("status") == Status.OPEN
         ),
@@ -305,6 +321,16 @@ def whole_document_aggregate(
         return None
     scores = measured_score_snapshot(state)  # type: ignore[arg-type]
     stats = coerce_mapping(state.get("stats"))
+    qualification = incomplete_scope_qualification(state)  # type: ignore[arg-type]
+    partial_dims = sorted(
+        str(name)
+        for name, data in coerce_mapping(state.get("dimension_scores")).items()
+        if isinstance(data, dict) and data.get("partial_scope")
+    )
+    if qualification is None and partial_dims:
+        qualification = (
+            ", ".join(partial_dims) + " measured on incomplete potentials"
+        )
     return {
         "method": "whole_document",
         "language_count": scanned,
@@ -312,6 +338,8 @@ def whole_document_aggregate(
         "objective_score": scores.objective,
         "strict_score": scores.strict,
         "verified_strict_score": scores.verified,
+        "partial_scope": qualification is not None,
+        "scope_qualification": qualification,
         "open": coerce_count(stats.get("open")),
     }
 

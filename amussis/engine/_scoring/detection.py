@@ -11,9 +11,13 @@ from amussis.engine._scoring.potential_records import (
     _potential_number,
     build_score_evidence,
     complete_detector_ids,
+    incomplete_entry_scopes,
+    incomplete_only_detector_scopes,
     is_complete_potential,
     normalize_potential_record,
+    only_incomplete_potentials,
     potential_value,
+    scorable_potentials,
 )
 
 from amussis.base.coercions import coerce_mapping, coerce_number
@@ -320,8 +324,12 @@ __all__ = [
     "complete_detector_ids",
     "detector_pass_rate",
     "detector_stats_by_mode",
+    "incomplete_entry_scopes",
+    "incomplete_only_detector_scopes",
     "is_complete_potential",
     "merge_potentials",
     "normalize_potential_record",
+    "only_incomplete_potentials",
     "potential_value",
+    "scorable_potentials",
 ]

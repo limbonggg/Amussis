@@ -19,7 +19,7 @@ def test_print_score_section_frozen_mode_uses_frozen_renderer(monkeypatch) -> No
     monkeypatch.setattr(
         flow_mod,
         "print_frozen_score_with_queue_context",
-        lambda _breakdown, frozen_strict, live_score: frozen_calls.append((frozen_strict, live_score)),
+        lambda _breakdown, frozen_strict, live_score, frozen_qualification=None: frozen_calls.append((frozen_strict, live_score)),
     )
 
     result = flow_mod.print_score_section(

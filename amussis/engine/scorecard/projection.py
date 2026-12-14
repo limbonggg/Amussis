@@ -233,6 +233,28 @@ def scorecard_dimensions_payload(
             sub = subjective_by_name[name]
             entry["placeholder"] = bool(sub.get("placeholder"))
             entry["cli_keys"] = list(sub.get("cli_keys", []))
+        if data.get("partial_scope"):
+            entry["partial_scope"] = True
+            partial_detectors: object = data.get("partial_detectors")
+            partial_scopes: object = data.get("partial_scopes")
+            entry["partial_detectors"] = [
+                str(d)
+                for d in (
+                    partial_detectors
+                    if isinstance(partial_detectors, (list, tuple))
+                    else ()
+                )
+                if isinstance(d, str) and d
+            ]
+            entry["partial_scopes"] = [
+                str(s)
+                for s in (
+                    partial_scopes
+                    if isinstance(partial_scopes, (list, tuple))
+                    else ()
+                )
+                if isinstance(s, str) and s
+            ]
         payload.append(entry)
     return payload
 

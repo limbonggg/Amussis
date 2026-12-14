@@ -12,6 +12,7 @@ from amussis.engine.contracts.state_reads import (
     scan_path_of,
 )
 from amussis.state_ops import open_scope_breakdown
+from amussis.state_score_snapshot import incomplete_scope_qualification
 from amussis.state_io import work_items_of
 from amussis.state_io import (
     scan_metrics_available,
@@ -180,6 +181,44 @@ def print_scan_completeness(state: dict) -> None:
     reduced_message = reduced_coverage_message(state.get("scan_coverage"))
     if reduced_message:
         print(colorize(f"  * {safe_display(reduced_message, limit=0)}", "yellow"))
+    partial = _partial_scope_line(state)
+    if partial:
+        print(colorize(f"  * {safe_display(partial, limit=0)}", "yellow"))
+
+
+def _partial_scope_line(state: dict) -> str | None:
+    """Headline caveat for dimensions fed by incomplete potentials.
+
+    Dimension rows carry their own partial tag; this line qualifies the
+    aggregate score lines above them, so a scoped-only measurement cannot
+    read as a project-wide headline even where no row happens to be shown.
+    A state measured only incompletely gets the snapshot's scope note
+    instead: there are no dimension rows to tag.
+    """
+    qualification = incomplete_scope_qualification(state)
+    if qualification:
+        return f"Partial scope: {qualification}"
+    names: list[str] = []
+    scopes: set[str] = set()
+    for name, data in coerce_mapping(state.get("dimension_scores")).items():
+        if not isinstance(data, dict) or not data.get("partial_scope"):
+            continue
+        names.append(str(name))
+        raw = data.get("partial_scopes")
+        if isinstance(raw, (list, tuple)):
+            scopes.update(
+                scope
+                for scope in raw
+                if isinstance(scope, str)
+                and scope
+                and scope not in ("unknown", "project")
+            )
+    if not names:
+        return None
+    head = f"Partial scope: {', '.join(names)}"
+    if scopes:
+        head += f" measured on {', '.join(sorted(scopes))} only"
+    return head + " (incomplete potentials)"
 
 
 def print_open_scope_breakdown(state: dict) -> None:

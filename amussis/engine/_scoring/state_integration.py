@@ -19,8 +19,10 @@ from amussis.engine._scoring.detection import (
     build_score_evidence,
     complete_detector_ids,
     detector_stats_by_mode,
+    incomplete_entry_scopes,
     merge_potentials,
     potential_value,
+    scorable_potentials,
 )
 from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._scoring.results.core import compute_score_bundle
@@ -37,6 +39,7 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _carried_forward_dimension as _carried_forward_dimension,
     _carried_score as _carried_score,
     _carry_prior_mechanical_dimensions,
+    _mark_partial_scope_dimensions,
     _materialize_dimension_scores,
     _measured_subjective_dimensions,
 )
@@ -279,10 +282,34 @@ def _update_objective_health(
         if not is_scoring_excluded_detector(detector)
     }
 
+    # Incomplete headlines never certify a clean pass: an incomplete entry
+    # (a narrowed first scan, an unconfirmed detector, a legacy wrap)
+    # contributes its scoped denominator only while its detector carries
+    # counted findings, where synthesis below marks the basis degraded.
+    # Clean, it abstains from the vote entirely instead of voting a
+    # subtree's perfect pass rate into a project headline — per entry, so
+    # a complete headline in one language neither inflates from nor
+    # blesses an incomplete sibling in another.
+    active_findings = _active_findings_by_detector(issues)
+    incomplete_scopes = incomplete_entry_scopes(pots)
+    if incomplete_scopes:
+        merged = {
+            detector: count
+            for detector, count in merge_potentials(
+                scorable_potentials(
+                    pots,
+                    detectors_with_findings=set(active_findings),
+                )
+            ).items()
+            if not is_scoring_excluded_detector(detector)
+        }
+
+    merged_before_synthesis = set(merged)
     merged, unscored_detectors = _synthesize_denominators(
         merged,
         issues,
-        eligible_detectors=complete_detector_ids(pots),
+        eligible_detectors=complete_detector_ids(pots) - set(incomplete_scopes),
+        active_findings=active_findings,
     )
     evidence["synthesized_detectors"] = sorted(unscored_detectors)
     state["scoring_integrity"] = {
@@ -325,6 +352,20 @@ def _update_objective_health(
         allowed_subjective_dimensions=allowed_dimensions,
     )
     _materialize_dimension_scores(state, bundle)
+    # Stamp only a genuinely incomplete basis: a kept incomplete headline,
+    # or a denominator synthesis inserted. A plain legacy int the synthesis
+    # marking also names keeps its measured status — it is not a record
+    # whose incompleteness disqualifies it here.
+    _mark_partial_scope_dimensions(
+        state,
+        {
+            detector
+            for detector in unscored_detectors
+            if detector in incomplete_scopes
+            or detector not in merged_before_synthesis
+        },
+        incomplete_scopes,
+    )
 
 def recompute_stats(
     state: StateModel,

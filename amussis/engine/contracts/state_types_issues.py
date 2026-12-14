@@ -45,6 +45,9 @@ class DimensionScore(TypedDict, total=False):
     failing: int
     tier: int
     carried_forward: bool
+    partial_scope: bool
+    partial_detectors: list[str]
+    partial_scopes: list[str]
     status: str
     detectors: dict[str, Any]
     strict_failing: int

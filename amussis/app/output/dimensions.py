@@ -88,6 +88,19 @@ def scorecard_dimension_entries(
         carried_forward = bool(
             not is_subjective and data.get("carried_forward")
         )
+        partial_scope = bool(
+            not is_subjective and data.get("partial_scope")
+        )
+        partial_detectors = (
+            [str(d) for d in data.get("partial_detectors") or []]
+            if isinstance(data.get("partial_detectors"), (list, tuple))
+            else []
+        )
+        partial_scopes = (
+            [str(s) for s in data.get("partial_scopes") or []]
+            if isinstance(data.get("partial_scopes"), (list, tuple))
+            else []
+        )
         dim_key = str(subjective_meta.get("dimension_key", "")) if subjective_meta else ""
         stale = bool(subjective_meta.get("stale")) if subjective_meta else False
         cli_keys = (
@@ -108,6 +121,9 @@ def scorecard_dimension_entries(
                 "dimension_key": dim_key,
                 "not_scanned": not_scanned,
                 "carried_forward": carried_forward,
+                "partial_scope": partial_scope,
+                "partial_detectors": partial_detectors,
+                "partial_scopes": partial_scopes,
                 "cli_keys": cli_keys,
                 "components": (
                     list(subjective_meta.get("components", []))
@@ -185,6 +201,16 @@ def _scorecard_entry_suffix(entry: dict) -> str:
     """
     if entry.get("carried_forward"):
         return colorize("  ⟲ prior scan", "dim")
+    if entry.get("partial_scope"):
+        scopes = [
+            str(scope)
+            for scope in entry.get("partial_scopes") or ()
+            if scope and scope != "unknown" and scope != "project"
+        ]
+        if scopes:
+            joined = ", ".join(safe_display(scope, limit=0) for scope in scopes)
+            return colorize(f"  [partial scope: {joined}]", "yellow")
+        return colorize("  [incomplete measurement]", "yellow")
     parts: list[str] = []
     components = entry.get("components")
     if isinstance(components, list) and components:

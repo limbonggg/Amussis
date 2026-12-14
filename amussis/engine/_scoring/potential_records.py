@@ -11,7 +11,7 @@ per-detector pass-rate arithmetic.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Set as AbstractSet
 from typing import cast
 
 from amussis.base.coercions import coerce_mapping, coerce_number
@@ -139,6 +139,128 @@ def _index_by_language(
             grouped.setdefault("project", {})[str(key)] = value
         elif isinstance(value, Mapping):
             grouped[str(key)] = dict(value)
+    return grouped
+
+
+def _is_incomplete_potential(value: object) -> bool:
+    """Whether *value* is a readable headline that is not complete evidence."""
+    return (
+        _is_potential_record(value)
+        and not is_complete_potential(value)
+        and _potential_number(value) is not None
+    )
+
+
+def incomplete_only_detector_scopes(
+    potentials: Mapping[str, object],
+) -> dict[str, list[str]]:
+    """Detectors measured only by incomplete headlines, with their scopes.
+
+    A detector qualifies when it has at least one readable entry and every
+    readable entry (across languages, flat or nested) is an incomplete
+    two-slot record. A plain int or numeric string is a legacy readable
+    measurement rather than a record, so it disqualifies the detector, as
+    does a complete record in any language. Scoring-excluded
+    pseudo-detectors never qualify: they are not headline evidence either
+    way. Scopes are the distinct recorded headline scopes, sorted.
+    """
+    scopes_by_detector: dict[str, list[str]] = {}
+    disqualified: set[str] = set()
+    for detector, index in _potential_entries(potentials):
+        if is_scoring_excluded_detector(detector):
+            continue
+        if _potential_number(index) is None:
+            continue
+        if _is_incomplete_potential(index):
+            if detector in disqualified:
+                continue
+            record = normalize_potential_record(index)
+            scopes = scopes_by_detector.setdefault(detector, [])
+            scope = str(record["scope"])
+            if scope not in scopes:
+                scopes.append(scope)
+        else:
+            disqualified.add(detector)
+            scopes_by_detector.pop(detector, None)
+    return {
+        detector: sorted(scopes)
+        for detector, scopes in sorted(scopes_by_detector.items())
+        if detector not in disqualified
+    }
+
+
+def only_incomplete_potentials(potentials: Mapping[str, object]) -> bool:
+    """Whether every readable non-excluded potential is an incomplete record.
+
+    ``True`` only when at least one such potential exists: a state with no
+    potentials at all has measured nothing, which is a different fact from
+    "measured only incompletely", and callers abstain on the former through
+    their own empty-paths.
+    """
+    incomplete = incomplete_only_detector_scopes(potentials)
+    if not incomplete:
+        return False
+    for detector, index in _potential_entries(potentials):
+        if is_scoring_excluded_detector(detector):
+            continue
+        if _potential_number(index) is None:
+            continue
+        if detector not in incomplete:
+            return False
+    return True
+
+
+def incomplete_entry_scopes(
+    potentials: Mapping[str, object],
+) -> dict[str, list[str]]:
+    """Scopes of every incomplete headline entry, per detector.
+
+    Unlike :func:`incomplete_only_detector_scopes`, a complete entry in
+    another language does not disqualify the detector: this names the
+    incomplete share of a mixed measurement, which is what a degraded
+    marking must see through. Scoring-excluded pseudo-detectors are
+    skipped, as in every other evidence read here.
+    """
+    scopes_by_detector: dict[str, list[str]] = {}
+    for detector, index in _potential_entries(potentials):
+        if is_scoring_excluded_detector(detector):
+            continue
+        if not _is_incomplete_potential(index):
+            continue
+        scopes = scopes_by_detector.setdefault(detector, [])
+        scope = str(normalize_potential_record(index)["scope"])
+        if scope not in scopes:
+            scopes.append(scope)
+    return {
+        detector: sorted(scopes)
+        for detector, scopes in sorted(scopes_by_detector.items())
+    }
+
+
+def scorable_potentials(
+    potentials: Mapping[str, object],
+    *,
+    detectors_with_findings: AbstractSet[str],
+) -> dict[str, dict[str, object]]:
+    """Per-language potentials with clean incomplete entries removed.
+
+    An incomplete record contributes its headline only while its detector
+    carries counted findings (the caller names those detectors); a clean
+    incomplete entry abstains whatever language it sits in, so a complete
+    record in one language can neither be inflated by nor bless an
+    incomplete sibling in another. Complete records, plain legacy values
+    and unreadable entries pass through untouched — the merge decides
+    what a readable number is. The result is grouped per language, the
+    shape ``merge_potentials`` sums.
+    """
+    grouped: dict[str, dict[str, object]] = {}
+    for lang, entries in _index_by_language(potentials).items():
+        kept: dict[str, object] = {}
+        for detector, index in entries.items():
+            if _is_incomplete_potential(index) and detector not in detectors_with_findings:
+                continue
+            kept[str(detector)] = index
+        grouped[str(lang)] = kept
     return grouped
 
 
@@ -313,8 +435,12 @@ def updated_potential_record(
 __all__ = [
     "build_score_evidence",
     "complete_detector_ids",
+    "incomplete_entry_scopes",
+    "incomplete_only_detector_scopes",
     "is_complete_potential",
     "normalize_potential_record",
+    "only_incomplete_potentials",
     "potential_value",
+    "scorable_potentials",
     "updated_potential_record",
 ]

@@ -10,7 +10,7 @@ from amussis.base.enums import Status
 if TYPE_CHECKING:
     from amussis.engine.work_queue import QueueSnapshot
 
-from amussis.app.commands.helpers.queue_progress import format_plan_delta
+from amussis.app.commands.helpers.queue_progress import format_partial_baseline_note, format_plan_delta
 from amussis.app.commands.helpers.rendering import (
     CLUSTER_TYPE_LABELS,
     ClusterTypeLabels,
@@ -19,9 +19,7 @@ from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score, display_score_int
 from amussis.state_ops import is_review_defect_work_item
-from amussis.engine.scorecard.projection import (
-    scorecard_subjective_entries,
-)
+from amussis.engine.scorecard.projection import scorecard_subjective_entries
 from amussis.engine.work_queue import group_queue_items, is_auto_fix_item, item_temporal, temporal_label
 from amussis.intelligence.integrity import subjective_review_open_breakdown
 
@@ -352,6 +350,7 @@ def show_empty_queue(
     strict: float | None,
     *,
     plan_start_strict: float | None = None,
+    plan_start_qualification: str | None = None,
     target_strict: float | None = None,
     scope: str | None = None,
     cluster: str | None = None,
@@ -429,6 +428,11 @@ def show_empty_queue(
             f"  Frozen plan-start: strict {display_score_int(frozen_shown)} → Live estimate: strict {display_score_int(live_shown)}{delta_str}",
             "cyan",
         ))
+        if plan_start_qualification:
+            print(colorize(
+                format_partial_baseline_note(plan_start_qualification),
+                "yellow",
+            ))
         print(colorize(
             "  Run `amussis scan` now to finalize and reveal your updated score.",
             "dim",

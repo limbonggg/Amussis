@@ -6,6 +6,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from amussis.engine.contracts.state_reads import scan_metrics_available
+from amussis.engine.potential_api import (
+    incomplete_only_detector_scopes,
+    only_incomplete_potentials,
+)
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,
@@ -38,7 +42,58 @@ def measured_score_snapshot(state: Mapping[str, Any]) -> ScoreSnapshot:
     """
     if not scan_metrics_available(state):
         return ScoreSnapshot(None, None, None, None)
+    if _only_incomplete_measurement(state):
+        return ScoreSnapshot(None, None, None, None)
     return score_snapshot(state)
+
+
+def _only_incomplete_measurement(state: Mapping[str, Any]) -> bool:
+    """Whether the headline rests on incomplete potentials alone.
+
+    A first-ever narrowed scan records only incomplete headlines and (after
+    the scoring feed abstains on their clean votes) no dimension rows, so
+    the stored aggregates are still the seeded placeholder the snapshot
+    exists to keep off display surfaces. Carried or measured dimension
+    rows are a real, already-qualified measurement and stay readable.
+    """
+    from amussis.base.coercions import coerce_mapping
+
+    if coerce_mapping(state.get("dimension_scores")):
+        return False
+    return only_incomplete_potentials(coerce_mapping(state.get("potentials")))
+
+
+def incomplete_scope_qualification(state: Mapping[str, Any]) -> str | None:
+    """Visible scope note for a state measured only by incomplete headlines.
+
+    Names the recorded scopes when they are paths, so a narrowed scan says
+    what it actually measured; an unconfirmed/project scope or an unknown
+    one only proves the measurement was incomplete, and the note says
+    exactly that and no more.
+    """
+    from amussis.base.coercions import coerce_mapping
+
+    potentials = coerce_mapping(state.get("potentials"))
+    if not only_incomplete_potentials(potentials):
+        return None
+    scopes = sorted(
+        {
+            scope
+            for detector_scopes in incomplete_only_detector_scopes(
+                potentials
+            ).values()
+            for scope in detector_scopes
+            if scope and scope != "unknown"
+        }
+    )
+    named = [scope for scope in scopes if scope != "project"]
+    if named:
+        joined = ", ".join(named)
+        return (
+            f"only a scoped scan of {joined} has been measured — "
+            "no complete project scan yet"
+        )
+    return "no complete project measurement yet (incomplete potentials only)"
 
 
 __all__ = [
@@ -47,6 +102,7 @@ __all__ = [
     "get_overall_score",
     "get_strict_score",
     "get_verified_strict_score",
+    "incomplete_scope_qualification",
     "measured_score_snapshot",
     "score_snapshot",
     "suppression_metrics",

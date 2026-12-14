@@ -43,11 +43,25 @@ def format_queue_headline(breakdown) -> str:
     return label
 
 
+def format_partial_baseline_note(qualification: str) -> str:
+    """One-line caveat for a frozen baseline measured on a partial basis.
+
+    The baseline number and the start-vs-current arithmetic stay as seeded;
+    this only stops a scoped baseline from reading as a full-project start
+    once the current score is measured completely.
+    """
+    return (
+        f"  Plan-start baseline partial scope: {qualification} — delta is"
+        " against a scoped measurement, not a full-project baseline."
+    )
+
+
 def format_queue_block(
     breakdown,
     *,
     frozen_score: float | None = None,
     live_score: float | None = None,
+    frozen_qualification: str | None = None,
 ) -> list[tuple[str, str]]:
     """Full queue block: focus banner + queue line + contextual hints."""
     lines: list[tuple[str, str]] = []
@@ -73,6 +87,8 @@ def format_queue_block(
             lines.append(
                 (f"  Score (frozen at plan start): strict {display_score_int(frozen_score)}/100", "cyan")
             )
+        if frozen_qualification:
+            lines.append((format_partial_baseline_note(frozen_qualification), "yellow"))
 
     lines.append((f"  {format_queue_headline(breakdown)}", "bold"))
 
@@ -123,4 +139,9 @@ def format_queue_block(
     return lines
 
 
-__all__ = ["format_plan_delta", "format_queue_block", "format_queue_headline"]
+__all__ = [
+    "format_partial_baseline_note",
+    "format_plan_delta",
+    "format_queue_block",
+    "format_queue_headline",
+]

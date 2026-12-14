@@ -13,6 +13,7 @@ from amussis.app.commands.helpers.query import (
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.state_ops import match_issues
+from amussis.state_score_snapshot import measured_score_snapshot
 from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
@@ -217,7 +218,10 @@ def _resolve_all_patterns(
 
 
 def _write_resolve_query_entry(context: ResolveQueryContext) -> None:
-    scores = state_mod.score_snapshot(context.state)
+    # Measured for the persisted payload: resolve mutates records but does
+    # not re-measure, so stored placeholders on an incomplete-only state
+    # must not be re-asserted into query.json. Prev fields stay raw.
+    scores = measured_score_snapshot(context.state)
     _write_query_best_effort(
         {
             "command": "resolve",

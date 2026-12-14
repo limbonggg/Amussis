@@ -30,6 +30,7 @@ class ScanQueryPayload(TypedDict, total=False):
     warnings: list[str]
     dimension_scores: dict[str, object] | None
     score_breakdown: dict[str, object] | None
+    score_evidence: dict[str, object] | None
     subjective_integrity: dict[str, object] | None
     score_confidence: dict[str, object] | None
     potentials: dict[str, object] | None

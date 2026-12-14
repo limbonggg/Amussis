@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
+from amussis.app.commands.helpers.queue_progress import plan_start_qualification
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.review.importing.flags import imported_assessment_keys
 from amussis.base.coercions import coerce_mapping
@@ -225,8 +226,10 @@ def _print_auto_resolved_workflow_message(plan: dict, result: ReconcileResult) -
     if not result.communicate_score or not result.communicate_score.auto_resolved:
         return
     strict = (coerce_mapping(plan.get("plan_start_scores"))).get("strict")
+    qualification = plan_start_qualification(plan)
     if isinstance(strict, (int, float)):
-        message = f"  Plan: score checkpoint saved (strict: {strict:.1f})."
+        suffix = f"; partial-scope baseline: {qualification}" if qualification else ""
+        message = f"  Plan: score checkpoint saved (strict: {strict:.1f}{suffix})."
     else:
         message = "  Plan: score checkpoint saved."
     print(colorize(message, "dim"))
