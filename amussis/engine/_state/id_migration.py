@@ -1,8 +1,7 @@
 """State v3 -> v4 id re-key (identity contract §6).
 
 Extracted from ``schema.py`` so the grandfathered ladder module does
-not grow: the rename rule, the state-side reference rewrite, and the
-content migration step live here; ``schema.py`` owns the ladder.
+not grow; ``schema.py`` owns the ladder.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_number
+from amussis.engine._state.potential_migration import migrate_v5_to_v6
 from amussis.engine.contracts.state_types import SCAN_METADATA_RESERVED_KEYS
 from amussis.engine.state_lang import resolve_state_lang
 
@@ -293,6 +293,9 @@ _SCAN_ENTRY_FIELDS = (
     "scan_count",
     "deferred_scans_since_boundary",
     "last_deferred_scan",
+    "scan_profile",
+    "profile",
+    "declared_detectors",
 )
 
 
@@ -310,7 +313,7 @@ def _entry_count(value: object) -> int:
 def normalize_lang_scan_entry(raw: object) -> dict[str, Any]:
     """Coerce one per-language scan-metadata mapping to the v5 entry shape."""
     source = raw if isinstance(raw, dict) else {}
-    return {
+    entry: dict[str, Any] = {
         "scan_path": _entry_text(source.get("scan_path")),
         "last_scan": _entry_text(source.get("last_scan")),
         "scan_count": _entry_count(source.get("scan_count")),
@@ -319,6 +322,32 @@ def normalize_lang_scan_entry(raw: object) -> dict[str, Any]:
         ),
         "last_deferred_scan": _entry_text(source.get("last_deferred_scan")),
     }
+    # The scan profile is presentation state recorded by boundary scans.
+    # Preserve a readable value under either spelling; absent or unreadable
+    # stays absent so legacy entries keep their exact shape.
+    scan_profile = _entry_text(source.get("scan_profile")) or _entry_text(
+        source.get("profile")
+    )
+    if scan_profile is not None and scan_profile.strip().lower() in {
+        "objective",
+        "full",
+        "ci",
+    }:
+        entry["scan_profile" if "scan_profile" in source else "profile"] = (
+            scan_profile.strip().lower()
+        )
+    # Declared detectors: present lists normalize sorted-unique; an absent
+    # key stays absent (no coverage denominator may be fabricated).
+    raw_declared = source.get("declared_detectors")
+    if isinstance(raw_declared, (list, tuple, set, frozenset)):
+        entry["declared_detectors"] = sorted(
+            {
+                item.strip()
+                for item in raw_declared
+                if isinstance(item, str) and item.strip()
+            }
+        )
+    return entry
 
 
 def _entry_is_default(entry: dict[str, Any]) -> bool:
@@ -334,12 +363,10 @@ def _entry_is_default(entry: dict[str, Any]) -> bool:
 def fold_v4_scan_scalars(state: dict[str, Any]) -> None:
     """Fold v4 scalar scan fields into ``scan_metadata[lang]`` in place.
 
-    The v4 document carried ``last_scan``/``scan_count``/``scan_path`` at the
-    top level and the deferred counters at the top of ``scan_metadata``; v5
-    keys all five per language. The language is the document's own
-    (:func:`resolve_state_lang`, then a stamped ``lang`` key, then
-    ``"unknown"``). Idempotent: a v5 document has no top-level scalars and
-    passes through unchanged; an all-default fold creates no entry.
+    The v4 document carried the scan fields at the top level; v5 keys them
+    per language (the document's own language, then ``"unknown"``).
+    Idempotent: a v5 document passes through unchanged and an all-default
+    fold creates no entry.
     """
     metadata = state.get("scan_metadata")
     has_scalars = any(
@@ -383,7 +410,12 @@ def fold_v4_scan_scalars(state: dict[str, Any]) -> None:
     if isinstance(existing, dict):
         entry = normalize_lang_scan_entry(existing)
         for field_name in _SCAN_ENTRY_FIELDS:
-            if field_name in present_fields or field_name not in existing:
+            if field_name in present_fields:
+                if field_name in folded:
+                    entry[field_name] = folded[field_name]
+                else:
+                    entry.pop(field_name, None)
+            elif field_name not in existing and field_name in folded:
                 entry[field_name] = folded[field_name]
     else:
         entry = folded
@@ -416,9 +448,21 @@ def validate_lang_scan_entries(metadata: object) -> None:
                     raise ValueError(
                         f"state.scan_metadata[{key}].{field_name} must be a non-negative int"
                     )
-        for field_name in ("scan_path", "last_scan", "last_deferred_scan"):
+        for field_name in (
+            "scan_path",
+            "last_scan",
+            "last_deferred_scan",
+            "scan_profile",
+            "profile",
+        ):
             if field_name in entry and entry[field_name] is not None and not isinstance(entry[field_name], str):
                 raise ValueError(f"state.scan_metadata[{key}].{field_name} must be a string or null")
+        if "declared_detectors" in entry:
+            declared = entry["declared_detectors"]
+            if not isinstance(declared, list) or not all(
+                isinstance(item, str) for item in declared
+            ):
+                raise ValueError(f"state.scan_metadata[{key}].declared_detectors must be a list of strings")
 
 
 def normalize_v5_scan_metadata(state: dict[str, Any]) -> None:
@@ -447,6 +491,7 @@ __all__ = [
     "fold_v4_scan_scalars",
     "migrate_v3_to_v4",
     "migrate_v4_to_v5",
+    "migrate_v5_to_v6",
     "normalize_lang_scan_entry",
     "normalize_v5_scan_metadata",
     "pre_v4_id_rename_map",

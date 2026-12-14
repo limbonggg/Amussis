@@ -150,12 +150,15 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
     wrote must match truth before the boundary pipeline or the
     seed/postflight ticks in ``sync_cycle_meta`` read the folded count,
     so this runs immediately after the verdict: a truth-boundary scan
-    clears the entry's deferred markers, pops the flat legacy keys and
-    advances the entry's ``last_scan``; a truth-deferred scan restores
-    the pre-scan fold (from the runtime's ``state_baseline`` snapshot)
-    and freezes the entry's ``last_scan``. Both flips also mirror the
-    writer's ``unknown``-bucket absorb (boundary zeroes its deferred
-    counter; deferred restores the baseline count) — live other-lang
+    clears the entry's deferred markers, pops the flat legacy keys,
+    advances the entry's ``last_scan`` and stamps the governing
+    profile/declared set the deferred merge withheld; a truth-deferred
+    scan restores the pre-scan fold (from the runtime's
+    ``state_baseline`` snapshot), freezes the entry's ``last_scan`` and
+    restores the predecessor's governing profile/declared stamps.
+    Both flips also mirror the writer's ``unknown``-bucket absorb
+    (boundary zeroes its deferred counter; deferred restores the baseline
+    count) — live other-lang
     counters stay untouched. Structural reconciliation runs before the
     verdict by necessity: its readers (skip resurfacing) consume the
     peek-stamped fold before this correction can run, so a drain-flip
@@ -195,6 +198,27 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
             entry["last_scan"] = now_ts
         for legacy_key in _LEGACY_STAMP_KEYS:
             metadata.pop(legacy_key, None)
+        # The peeked-deferred merge withheld the boundary stamps: write
+        # this scan's governing profile/declared set exactly as the
+        # boundary writer would, so the predecessor boundary's stamps do
+        # not keep governing a cycle this scan actually opened.
+        profile = getattr(runtime, "profile", None)
+        if isinstance(profile, str) and profile.strip().lower() in {
+            "objective",
+            "full",
+            "ci",
+        }:
+            entry["scan_profile"] = profile.strip().lower()
+            entry.pop("profile", None)
+        declared = getattr(runtime, "declared_detectors", None)
+        if declared is not None:
+            entry["declared_detectors"] = sorted(
+                {
+                    item.strip()
+                    for item in declared
+                    if isinstance(item, str) and item.strip()
+                }
+            )
         if key != "unknown":
             unknown_entry = entries.get("unknown")
             if unknown_entry is not None:
@@ -219,6 +243,14 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
         if isinstance(now_ts, str):
             entry["last_deferred_scan"] = now_ts
         entry["last_scan"] = prev_entry.get("last_scan")
+        # The peeked-boundary merge stamped this scan's profile/declared;
+        # truth-deferred means the predecessor boundary's govern, so
+        # restore them (or their absence) from the baseline snapshot.
+        for stamp_key in ("scan_profile", "profile", "declared_detectors"):
+            if stamp_key in prev_entry:
+                entry[stamp_key] = prev_entry[stamp_key]
+            else:
+                entry.pop(stamp_key, None)
         if key != "unknown":
             unknown_entry = entries.get("unknown")
             prev_unknown = prev_meta.get("unknown") if isinstance(prev_meta, dict) else None

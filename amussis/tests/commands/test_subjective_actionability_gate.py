@@ -99,7 +99,8 @@ class TestRenderDimensionLegend:
         status_render._render_dimension_legend(entries, objective_backlog=0)
         out = capsys.readouterr().out
         assert "[stale]" not in out
-        assert "Health = open penalized" in out
+        assert "Health = lenient penalized" in out
+        assert "Strict = unsupported resolutions penalized" in out
 
     def test_multiple_stale_command_shown_when_clear(self, monkeypatch, capsys):
         monkeypatch.setattr(status_render, "colorize", lambda text, _s: text)

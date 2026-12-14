@@ -53,10 +53,10 @@ def test_print_score_section_phase_transition_renders_live_scores(capsys, monkey
 
     out = capsys.readouterr().out
     assert result == breakdown
-    assert "Scores: overall 90.0/100" in out
-    assert "objective 95.0/100" in out
-    assert "strict 85.0/100" in out
-    assert "verified 84.0/100" in out
+    assert "Scores: strict 85/100" in out
+    assert "overall 90/100" in out
+    assert "objective 95/100" in out
+    assert "verified 84/100" in out
     assert "Queue: 2 items" in out
     assert "Objective queue complete (plan-start was 80.0)." in out
     assert "subjective + workflow items remain" in out

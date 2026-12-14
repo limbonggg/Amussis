@@ -10,6 +10,7 @@ changed state.
 from __future__ import annotations
 
 import argparse
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,6 +20,7 @@ from amussis.engine._plan.operations.workflow_resolution import (
     resolvable_synthetic_ids,
     split_synthetic_patterns,
 )
+from amussis.engine._work_queue.inputs import gather_subjective_items
 from amussis.engine._work_queue.synthetic import build_subjective_items
 from amussis.state import empty_state
 
@@ -57,6 +59,56 @@ def test_queue_build_omits_synthetic_subjective_dimension_rows() -> None:
     assert all(
         item["id"] == "subjective_review::.::naming_quality" for item in items
     )
+
+
+def _objective_marker(state: dict) -> dict:
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {"scan_profile": "objective", "last_scan": "2026-01-03T00:00:00+00:00"},
+    }
+    return state
+
+
+def test_objective_profile_suppresses_synthesized_subjective_items() -> None:
+    state = _objective_marker(_assessed_state())
+    assert build_subjective_items(state, {}, threshold=95.0) == []
+
+
+def test_objective_profile_suppresses_persisted_requests_and_all_queue_callers() -> None:
+    state = _objective_marker(_assessed_state())
+    request = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "file": ".",
+        "tier": 4,
+        "confidence": "low",
+        "status": "open",
+        "kind": "issue",
+        "summary": "Naming quality needs review",
+        "detail": {"dimension": "naming_quality", "reason": "unassessed"},
+    }
+    issues = {request["id"]: request}
+    assert build_subjective_items(state, issues, threshold=95.0) == []
+    opts = SimpleNamespace(
+        include_subjective=True,
+        status="open",
+        chronic=False,
+        scope=None,
+        context=None,
+        plan=None,
+        scan_path=None,
+    )
+    state["work_items"] = issues
+    assert gather_subjective_items(state, opts, threshold=95.0) == []
+    # The snapshot partitions must not re-present the persisted request
+    # through the assessment-request lane either.
+    from amussis.engine._work_queue.snapshot import build_queue_snapshot
+
+    snapshot = build_queue_snapshot(state, plan=None)
+    assert snapshot.all_initial_review_items == ()
+    assert snapshot.all_postflight_assessment_items == ()
+    # Suppression is presentation only: the persisted request is not deleted.
+    assert state["work_items"][request["id"]]["status"] == "open"
 
 
 def test_synthetic_split_never_routes_subjective_ids_to_workflow_resolution() -> None:

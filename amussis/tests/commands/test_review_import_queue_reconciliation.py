@@ -30,6 +30,10 @@ from pathlib import Path
 from amussis.base.registry import DETECTORS
 from amussis.engine._plan.schema import is_judgment_detector
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
+from amussis.engine.contracts.state_reads import (
+    scan_profile_of,
+    subjective_synthesis_suppressed,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -209,17 +213,25 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
         and entry["detectors"]["subjective_assessment"].get("placeholder") is True
     }
 
+    # Pin the default: an unflagged scan records the objective profile,
+    # which suppresses subjective synthesis. The initial-review lane
+    # does not block real mechanical work, so the phase is ``execute``
+    # and still-placeholder dimensions serve nothing — even though
+    # their placeholder score entries remain in state. (The explicit
+    # ``--profile full`` lifecycle is exercised by the variant test at
+    # the end of this file.)
+    assert scan_profile_of(state) == "objective"
+    assert subjective_synthesis_suppressed(state)
+    assert placeholder_dims
     snapshot = build_queue_snapshot(state, plan=plan)
-    assert snapshot.phase == "review_initial"
+    assert snapshot.phase == "execute"
     # Workflow markers are plan-level actions, not servable work items.
-    # Canonical requests for still-placeholder dimensions serve
-    # alongside queued rows; dimensions are not queue rows anymore.
+    # Dimensions are not queue rows, and under the objective profile
+    # their canonical requests are not presented at all.
     non_workflow_queue = {
         item_id for item_id in queue_order if not item_id.startswith("workflow::")
     }
-    served_canonical = {
-        f"subjective_review::.::{dim}" for dim in placeholder_dims
-    }
+    served_canonical: set[str] = set()
     execution_ids = {item["id"] for item in snapshot.execution_items}
     # Unqueued judgment findings are executable-by-default and
     # serve alongside queued rows (orphaned needs_judgment; test_coverage
@@ -424,7 +436,83 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
             assert ids <= execution_ids | backlog_ids, (
                 f"{detector} findings lost: {sorted(ids - execution_ids - backlog_ids)}"
             )
+        elif is_judgment_detector(detector):
+            # Judgment findings (orphaned, test_coverage) are
+            # executable-by-default under the objective profile: they
+            # serve in execution without ever entering queue_order.
+            assert ids <= execution_ids, (
+                f"judgment detector {detector} findings lost: {sorted(ids - execution_ids)}"
+            )
+            assert not (ids & set(plan["queue_order"])), (
+                f"judgment detector {detector} findings must not be "
+                f"auto-queued: {sorted(ids & set(plan['queue_order']))}"
+            )
         else:
             assert ids <= backlog_ids, (
                 f"{detector} findings lost: {sorted(ids - backlog_ids)}"
             )
+
+
+def test_explicit_full_profile_keeps_review_initial_lifecycle(
+    tmp_path: Path,
+) -> None:
+    """Explicit ``--profile full`` keeps the review lifecycle alive.
+
+    Counterpart to the default-objective test above: with full
+    synthesis on, the same one-batch import leaves the snapshot in
+    ``review_initial`` and canonical assessment requests for the
+    still-placeholder dimensions serve alongside queued work.
+    """
+    root = tmp_path / "project-full"
+    for relative, content in _FIXTURE_SOURCES.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    _checked(root, tmp_path, "scan", "--profile", "full")
+    _checked(root, tmp_path, "review", "--prepare")
+
+    dimension = _batch_dimension(root)
+    (root / "issues.json").write_text(
+        json.dumps(_payload(dimension)), encoding="utf-8"
+    )
+    _checked(root, tmp_path, "review", "--import", "issues.json")
+
+    plan = json.loads(
+        (root / ".amussis" / "plan.json").read_text(encoding="utf-8")
+    )
+    state = json.loads(
+        (root / ".amussis" / "state.json").read_text(encoding="utf-8")
+    )
+    assert scan_profile_of(state) == "full"
+    assert not subjective_synthesis_suppressed(state)
+
+    placeholder_dims = {
+        str(entry["detectors"]["subjective_assessment"]["dimension_key"])
+        for entry in state["dimension_scores"].values()
+        if isinstance(entry, dict)
+        and isinstance(entry.get("detectors"), dict)
+        and isinstance(entry["detectors"].get("subjective_assessment"), dict)
+        and entry["detectors"]["subjective_assessment"].get("placeholder") is True
+    }
+    assert placeholder_dims
+
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert snapshot.phase == "review_initial"
+    execution_ids = {item["id"] for item in snapshot.execution_items}
+    canonical_ids = {
+        f"subjective_review::.::{dim}" for dim in placeholder_dims
+    }
+    assert canonical_ids <= execution_ids
+    non_workflow_queue = {
+        item_id
+        for item_id in plan["queue_order"]
+        if not item_id.startswith("workflow::")
+    }
+    judgment_ids = {
+        item_id
+        for item_id, item in state["work_items"].items()
+        if item.get("status") == "open"
+        and is_judgment_detector(str(item.get("detector", "")))
+    }
+    assert execution_ids == non_workflow_queue | canonical_ids | judgment_ids

@@ -49,6 +49,9 @@ from amussis.engine._work_queue.review_scope import (
     scored_dimensions,
 )
 from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
+from amussis.engine._work_queue.snapshot_partitions import (
+    has_executable_objective_work,
+)
 from amussis.engine._work_queue.synthetic import build_subjective_items
 from amussis.engine._work_queue.synthetic_workflow import (
     build_deferred_disposition_item,
@@ -88,6 +91,7 @@ __all__ = [
     "filter_cluster_focus",
     "fixer_matches_issue",
     "group_queue_items",
+    "has_executable_objective_work",
     "is_auto_fix_item",
     "is_subjective_queue_item",
     "item_temporal",

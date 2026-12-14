@@ -179,7 +179,9 @@ class TestApplyPersistedExclusions:
 
 
 class TestCliSmokeBaseline:
-    def test_smoke_fixture_scan_and_followup_commands(self, tmp_path, monkeypatch):
+    def test_smoke_fixture_scan_and_followup_commands(
+        self, tmp_path, monkeypatch, capsys
+    ):
         """Run a real scan over the checked-in fixture, then parse follow-ups.
 
         The fixture is the only end-to-end baseline in the suite. Copy it into
@@ -201,6 +203,7 @@ class TestCliSmokeBaseline:
                 "--lang",
                 "python",
                 "--path",
+
                 "src",
                 "--state",
                 ".amussis/state.json",
@@ -216,7 +219,14 @@ class TestCliSmokeBaseline:
         assert scan_count_total(state) == 1
         assert scan_path_of(state) == "src"
         assert state["stats"]["total"] == len(work_items)
-        assert work_items
+        # Legitimate zero work, explained rather than bare ``{}``: the
+        # fixture is mechanically clean and the default objective
+        # profile synthesizes no subjective placeholders, so the scan
+        # contract is an empty work set with complete scores below.
+        # The executed ``next --format json`` follow-up at the end of
+        # this test pins the contract-shaped zero-work document.
+        assert work_items == {}
+        assert state["stats"]["total"] == 0
         assert state["dimension_scores"]
         assert 0.0 <= state["overall_score"] <= 100.0
         assert 0.0 <= state["strict_score"] <= 100.0
@@ -249,3 +259,24 @@ class TestCliSmokeBaseline:
         )
         assert review_args.command == "review"
         assert review_args.prepare is True
+
+        # Execute the follow-up for real (not parser-only): zero work
+        # still yields the contract-shaped JSON document, never a bare
+        # ``{}``. The queue total mirrors the served items exactly.
+        capsys.readouterr()
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["amussis", "next", "--format", "json", "--state", str(state_file)],
+        )
+        cli_main()
+        captured = capsys.readouterr().out
+        payload = json.loads(captured[captured.index("{") :])
+        assert payload["command"] == "next"
+        assert isinstance(payload["items"], list)
+        assert payload["queue"]["total"] == len(payload["items"])
+        assert payload["queue"]["total"] >= 1
+        assert all(
+            isinstance(item.get("id"), str) and item["id"] for item in payload["items"]
+        )
+        assert all("detector" in item for item in payload["items"])

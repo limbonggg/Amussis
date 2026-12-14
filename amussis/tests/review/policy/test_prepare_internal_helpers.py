@@ -10,7 +10,9 @@ from amussis.intelligence.review._prepare.helpers import (
 def test_holistic_workflow_has_expected_steps():
     assert len(HOLISTIC_WORKFLOW) >= 5
     assert any("review --import" in step for step in HOLISTIC_WORKFLOW)
-    assert any("explore the codebase freely" in step for step in HOLISTIC_WORKFLOW)
+    assert any("explore its scope" in step for step in HOLISTIC_WORKFLOW)
+    assert any("evaluate EVERY dimension" in step for step in HOLISTIC_WORKFLOW)
+
     assert not any("read the listed files" in step for step in HOLISTIC_WORKFLOW)
 
 

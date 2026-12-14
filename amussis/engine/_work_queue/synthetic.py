@@ -40,6 +40,7 @@ from amussis.engine._work_queue.synthetic_workflow import (
     build_score_checkpoint_item,
 )
 from amussis.engine._work_queue.types import WorkQueueItem, WorkflowStageItem
+from amussis.engine.contracts.state_reads import subjective_synthesis_suppressed
 from amussis.engine.plan_triage import (
     TRIAGE_IDS,
     TRIAGE_STAGE_DEPENDENCIES,
@@ -256,6 +257,12 @@ def build_subjective_items(
     case synthesis stays silent. ``initial_review`` marks unscored
     dimensions.
     """
+    # Objective/CI presentation suppresses subjective synthesis in the
+    # builder itself, so every caller (including queue flows that force
+    # subjective items on) gets no placeholders. Persisted requests stay
+    # in state untouched; they are simply not presented.
+    if subjective_synthesis_suppressed(state):
+        return []
     from amussis.engine.plan_triage import (
         current_stale_ids,
         current_under_target_ids,

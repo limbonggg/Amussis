@@ -78,7 +78,7 @@ def _init_template(
         "            file_finder=_find_files,\n"
         "            large_threshold=500,\n"
         "            complexity_threshold=15,\n"
-        '            default_scan_profile="full",\n'
+        '            default_scan_profile="objective",\n'
         f"            detect_markers={marker_repr},\n"
         '            external_test_dirs=["tests", "test"],\n'
         f"            test_file_extensions={ext_repr},\n"

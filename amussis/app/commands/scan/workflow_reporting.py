@@ -317,6 +317,7 @@ class ScanRuntime:
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
     force_rescan: bool = False
     deferred_scan: bool | None = None  # None until peek decides
+    declared_detectors: frozenset[str] | None = None
     scan_diff: dict[str, object] | None = None
     prev_dim_scores: dict[str, object] | None = None
     prev_last_scan: str | None = None
@@ -503,6 +504,7 @@ def merge_scan_results(
             include_slow=runtime.effective_include_slow,
             profile=runtime.profile,
         )
+        runtime.declared_detectors = declared_detectors
 
         runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
 
@@ -530,7 +532,7 @@ def merge_scan_results(
                 include_slow=runtime.effective_include_slow,
                 ignore=runtime.settings.ignore,
                 subjective_integrity_target=target_score,
-                deferred=runtime.deferred_scan,
+                deferred=runtime.deferred_scan, scan_profile=runtime.profile,
                 project_root=str(get_project_root()),
                 zone_map=runtime.lang.zone_map if runtime.lang else None,
                 semantic_corrections=(
@@ -549,8 +551,7 @@ def merge_scan_results(
             runtime.state_path,
             subjective_integrity_target=target_score,
             # ``merge_scan`` just recomputed stats/score; the only mutation
-            # since (``mark_stale_holistic``) writes a human note, which does
-            # not feed scoring.
+            # since (``mark_stale_holistic``) writes a human note, not scoring.
             stats_fresh=True,
         )
         _persist_detector_cache(runtime)

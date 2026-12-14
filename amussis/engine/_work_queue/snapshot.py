@@ -9,7 +9,10 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
 from amussis.engine.contracts.issues import counts_toward_objective_backlog
-from amussis.engine.contracts.state_reads import scan_path_of
+from amussis.engine.contracts.state_reads import (
+    scan_path_of,
+    subjective_synthesis_suppressed,
+)
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.snapshot_partitions import (
@@ -67,6 +70,7 @@ def _phase_for_snapshot(
     postflight_workflow_items: list[WorkQueueItem],
     triage_items: list[WorkQueueItem],
     reassessment_blockers: list[WorkQueueItem] | None = None,
+    subjective_suppressed: bool = False,
 ) -> str:
     from amussis.engine.plan_ops import (
         current_lifecycle_phase,
@@ -86,8 +90,16 @@ def _phase_for_snapshot(
     persisted_phase = None
     if isinstance(plan, dict) and isinstance(plan.get("refresh_state"), dict):
         persisted_phase = plan["refresh_state"].get("lifecycle_phase")
+    if subjective_suppressed:
+        # Subjective lanes never outrank mechanical work under an
+        # objective/CI profile, whatever phase was persisted before.
+        initial_review_items = []
+        postflight_assessment_items = []
     suppress_postflight_signals = has_execution and (
-        persisted_phase == "execute" or raw_phase == "execute" or raw_phase is None
+        subjective_suppressed
+        or persisted_phase == "execute"
+        or raw_phase == "execute"
+        or raw_phase is None
     )
     prefer_scan = raw_phase == "execute" and not has_execution
     if suppress_postflight_signals:
@@ -360,6 +372,7 @@ def build_queue_snapshot(
         postflight_workflow_items=p.postflight_workflow_items,
         triage_items=p.triage_items,
         reassessment_blockers=p.reassessment_blockers,
+        subjective_suppressed=subjective_synthesis_suppressed(state),
     )
     execution_items = _execution_items_for_phase(
         phase,

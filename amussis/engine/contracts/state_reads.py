@@ -234,6 +234,57 @@ def last_scan_for_lang(state: Mapping[str, Any], lang: str | None = None) -> str
     return max(stamps, default="")
 
 
+_SCAN_PROFILES = frozenset({"objective", "full", "ci"})
+
+
+def _entry_scan_profile(entry: Mapping[str, Any]) -> str | None:
+    for key in ("scan_profile", "profile"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip().lower() in _SCAN_PROFILES:
+            return value.strip().lower()
+    return None
+
+
+def scan_profile_of(state: Mapping[str, Any], lang: str | None = None) -> str | None:
+    """Resolve the effective scan profile recorded in scan metadata.
+
+    The candidate entry is chosen from ``scan_metadata`` itself: an
+    explicit language entry wins, then the singleton entry, then the
+    entry with the latest ``last_scan``. A tie for latest, or an
+    absent/unreadable profile, reads as ``None`` — callers treat that
+    as the legacy full presentation. No language signal outside
+    ``scan_metadata`` is consulted.
+    """
+    entries = scan_metadata_by_lang(state)
+    if not entries:
+        return None
+    key = _lang_key(lang)
+    if key and key in entries:
+        return _entry_scan_profile(entries[key])
+    if len(entries) == 1:
+        return _entry_scan_profile(next(iter(entries.values())))
+    latest_stamp = max(
+        str(entry.get("last_scan") or "") for entry in entries.values()
+    )
+    if not latest_stamp:
+        return None
+    latest = [
+        entry
+        for entry in entries.values()
+        if str(entry.get("last_scan") or "") == latest_stamp
+    ]
+    if len(latest) != 1:
+        return None
+    return _entry_scan_profile(latest[0])
+
+
+def subjective_synthesis_suppressed(
+    state: Mapping[str, Any], lang: str | None = None
+) -> bool:
+    """Whether subjective-review synthesis is suppressed for this state."""
+    return scan_profile_of(state, lang) in {"objective", "ci"}
+
+
 def scan_source(state: Mapping[str, Any]) -> str:
     """Return the normalized source that backs the current runtime state."""
     metadata = state.get("scan_metadata")
@@ -295,7 +346,9 @@ __all__ = [
     "scan_metadata_by_lang",
     "scan_metadata",
     "scan_metrics_available",
+    "scan_profile_of",
     "scan_reconstructed_issue_count",
     "scan_source",
+    "subjective_synthesis_suppressed",
     "work_items_of",
 ]

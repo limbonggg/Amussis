@@ -108,7 +108,8 @@ def test_queue_progress_render_helpers() -> None:
     assert "2 planned" in headline
     assert "1 skipped" in headline
     block = queue_render_mod.format_queue_block(breakdown, frozen_score=79.0, live_score=80.0)
-    assert any("strict 80.0/100" in line and "+1.0" in line for line, _tone in block)
+    assert any("strict 80/100" in line and "+1.0" in line for line, _tone in block)
+
 
 
 def test_cluster_action_commands_are_parseable_semantic_fields() -> None:

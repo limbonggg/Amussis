@@ -42,7 +42,7 @@ def test_init_template_registers_language_and_defaults():
     assert "get_area=get_area" in init_py
     assert "large_threshold=500" in init_py
     assert "complexity_threshold=15" in init_py
-    assert "default_scan_profile=\"full\"" in init_py
+    assert "default_scan_profile=\"objective\"" in init_py
     assert "def register() -> None:" in init_py
     assert "def register_hooks() -> None:" in init_py
     assert "Config = SwiftConfig" in init_py

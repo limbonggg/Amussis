@@ -16,7 +16,10 @@ from amussis.base.config import ConfigView
 from amussis.engine._plan.operations.workflow_resolution import scan_gate_status
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
-from amussis.engine.contracts.state_reads import scan_metadata_by_lang
+from amussis.engine.contracts.state_reads import (
+    scan_metadata_by_lang,
+    scan_profile_of,
+)
 from amussis.engine._state.merge_history import _record_scan_metadata
 from amussis.engine._state.progression import load_progression
 from amussis.engine._state.schema import empty_state
@@ -1470,6 +1473,116 @@ class TestBoundaryDeferral:
         assert _lang_entry(runtime.state, "rust")["deferred_scans_since_boundary"] == 1
         assert lifecycle_scan_count(runtime.state) == 2
 
+    def test_drain_flip_stamps_governing_profile_and_declared_set(
+        self, tmp_path, monkeypatch
+    ):
+        """Peek-deferred merge withheld the boundary stamps; correction writes them.
+
+        The drain flip means this scan *is* the boundary, so the profile
+        and declared detector set it carries (objective profile, empty
+        declared set from the fake language) must replace the predecessor
+        boundary's full/old_det stamps, not leave them governing.
+        """
+        plan = _plan_with_work()
+        self._write_plan(tmp_path, plan)
+        state = _assessed_state()
+        state.pop("scan_count", None)
+        state.pop("last_scan", None)
+        state["scan_metadata"] = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 0,
+                "last_deferred_scan": None,
+                "scan_profile": "full",
+                "declared_detectors": ["old_det"],
+            },
+        }
+        runtime = _boundary_runtime(tmp_path, state)
+        runtime.profile = "objective"
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        entry = _lang_entry(runtime.state)
+        assert entry["deferred_scans_since_boundary"] == 0
+        assert entry["scan_profile"] == "objective"
+        assert entry["declared_detectors"] == []
+        assert scan_profile_of(runtime.state, "python") == "objective"
+
+    def test_resurface_flip_restores_governing_profile_and_declared_set(
+        self, tmp_path, monkeypatch
+    ):
+        """Peek-boundary merge stamped this scan; truth-deferred restores governing stamps.
+
+        The resurface flip means this scan is mid-queue, so the objective
+        profile and empty declared set the peeked-boundary merge wrote
+        must not govern: the predecessor boundary's full/old_det stamps
+        are restored from the baseline snapshot.
+        """
+        plan = empty_plan()
+        plan["queue_order"] = []
+        plan["plan_start_scores"] = {
+            "strict": 70.0,
+            "overall": 75.0,
+            "objective": 72.0,
+            "verified": 68.0,
+        }
+        plan["skipped"] = {
+            "issue-1": {
+                "issue_id": "issue-1",
+                "kind": "temporary",
+                "reason": None,
+                "note": None,
+                "attestation": None,
+                "created_at": "2026-01-01T00:00:00Z",
+                "review_after": 2,
+                "skipped_at_scan": 0,
+            }
+        }
+        self._write_plan(tmp_path, plan)
+        state = _assessed_state()
+        state.pop("scan_count", None)
+        state.pop("last_scan", None)
+        state["work_items"] = {"issue-1": _make_issue(status="open")}
+        prev_meta = {
+            "source": "scan",
+            "python": {
+                "scan_path": ".",
+                "last_scan": "2026-01-01T00:00:00Z",
+                "scan_count": 1,
+                "deferred_scans_since_boundary": 1,
+                "last_deferred_scan": "2025-12-15T00:00:00Z",
+                "scan_profile": "full",
+                "declared_detectors": ["old_det"],
+            },
+            "last_measurement_scan": "2025-12-01T00:00:00Z",
+            "measure_only_scans_since_baseline": 1,
+        }
+        state["scan_metadata"] = json.loads(json.dumps(prev_meta))
+        runtime = _boundary_runtime(tmp_path, state)
+        runtime.profile = "objective"
+        runtime.state_baseline = {"scan_metadata": json.loads(json.dumps(prev_meta))}
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+
+        merge_scan_results(runtime, [], {}, None)
+
+        entry = _lang_entry(runtime.state)
+        assert entry["deferred_scans_since_boundary"] == 2
+        assert entry["scan_profile"] == "full"
+        assert entry["declared_detectors"] == ["old_det"]
+        assert scan_profile_of(runtime.state, "python") == "full"
+
     def test_correction_never_stamps_unknown_bucket_as_scanned_lang(self):
         """Sole-entry fallback must not treat the unknown bucket as python's.
 
@@ -1499,6 +1612,52 @@ class TestBoundaryDeferral:
 
         assert runtime.deferred_scan is True
         assert _lang_entry(runtime.state, "unknown")["deferred_scans_since_boundary"] == 1
+
+    def test_resurface_flip_restores_legacy_profile_spelling(self):
+        """Baseline entries using only the legacy ``profile`` key restore verbatim.
+
+        The peeked-boundary merge stamped ``scan_profile``; on a resurface
+        flip the correction must pop it and restore the predecessor's
+        ``profile`` spelling (and declared set) so the governing profile
+        reads exactly as the baseline wrote it.
+        """
+        from types import SimpleNamespace
+
+        prev_entry = {
+            "scan_path": ".",
+            "last_scan": "2026-01-01T00:00:00Z",
+            "scan_count": 1,
+            "deferred_scans_since_boundary": 1,
+            "last_deferred_scan": "2025-12-15T00:00:00Z",
+            "profile": "full",
+            "declared_detectors": ["old_det"],
+        }
+        entry = dict(prev_entry)
+        entry["scan_profile"] = "objective"
+        entry.pop("profile", None)
+        entry["declared_detectors"] = []
+        entry["last_scan"] = "2026-02-01T00:00:00Z"
+        entry["deferred_scans_since_boundary"] = 0
+        entry["last_deferred_scan"] = None
+        runtime = SimpleNamespace(
+            state={"scan_metadata": {"source": "scan", "python": entry}},
+            lang=SimpleNamespace(name="python"),
+            deferred_scan=False,
+            profile="objective",
+            declared_detectors=frozenset(),
+            state_baseline={
+                "scan_metadata": {"source": "scan", "python": dict(prev_entry)}
+            },
+        )
+
+        reconcile_mod._correct_deferred_stamps(runtime, boundary_crossed=False)
+
+        assert entry.get("profile") == "full"
+        assert "scan_profile" not in entry
+        assert entry["declared_detectors"] == ["old_det"]
+        assert entry["deferred_scans_since_boundary"] == 2
+        assert entry["last_scan"] == "2026-01-01T00:00:00Z"
+        assert scan_profile_of(runtime.state, "python") == "full"
 
     def test_drain_flip_corrected_stamps_reach_disk(self, tmp_path, monkeypatch):
         """Unstubbed merge path: corrected stamps persist in state.json."""
