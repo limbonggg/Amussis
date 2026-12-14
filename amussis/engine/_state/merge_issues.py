@@ -872,22 +872,22 @@ def upsert_issues(
             previous_status = previous["status"]
             previous["reopen_count"] = previous.get("reopen_count", 0) + 1
             previous["last_reopened_at"] = now
+            reopened_count += 1
+            if previous_status == Status.FALSE_POSITIVE and issue_id in canonical_false_positive_ids:
+                # Canonical FP keeps status; re-detection revokes verification.
+                attestation = previous.get("resolution_attestation")
+                if isinstance(attestation, dict) and attestation.get("scan_verified"):
+                    attestation["scan_verified"] = False
+                    attestation.pop("scan_verified_at", None)
+                    attestation.pop("scan_verification_text", None)
+                continue
             previous.pop("resolution_attestation", None)
             previous.update(
-                status=Status.OPEN,
-                resolved_at=None,
-                resolution_kind=None,
-                note=(
-                    f"Reopened (×{previous['reopen_count']}) "
-                    f"— reappeared in scan (was {previous_status})"
-                ),
+                status=Status.OPEN, resolved_at=None, resolution_kind=None,
+                note=f"Reopened (×{previous['reopen_count']}) "
+                f"— reappeared in scan (was {previous_status})",
             )
-            reopened_count += 1
-            if (
-                previous_status != Status.FALSE_POSITIVE
-                or issue_id not in canonical_false_positive_ids
-            ):
-                changed_detectors.add(detector)
+            changed_detectors.add(detector)
 
     if deferred_merges:
         # Every payload entry has landed, so each deferred duplicate's

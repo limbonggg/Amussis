@@ -110,6 +110,44 @@ def test_active_canonical_false_positive_stays_fresh_and_reopen_count_retained(
         )
 
 
+def test_canonical_false_positive_reappearance_revokes_verification_until_absence(
+    run_app_merge,
+):
+    state, plan, current, run = run_app_merge
+    issue = state["work_items"][current["id"]]
+    issue["resolution_attestation"] = {
+        "kind": "manual",
+        "text": "Reviewed fixture",
+        "attested_at": "2026-01-01T09:00:00+00:00",
+        "scan_verified": True,
+        "scan_verified_at": "2026-01-01T10:00:00+00:00",
+        "scan_verification_text": "Absent from detector output in latest scan",
+    }
+    result = run([current])
+    assert result.diff["reopened"] == 1
+    # Status agreement: canonical disposition keeps the record resolved
+    # at save and final, matching the queue exclusion.
+    assert issue["status"] == "false_positive"
+    # Evidence honesty: the detector re-reported the finding, so the
+    # absence corroboration is revoked (operator attestation kept);
+    # strict charges the now-unverified FP until a confirmed absence
+    # re-verifies it.
+    attestation = issue["resolution_attestation"]
+    assert attestation["scan_verified"] is False
+    assert "scan_verified_at" not in attestation
+    assert "scan_verification_text" not in attestation
+    assert attestation["kind"] == "manual"
+    assert state["strict_score"] == 90.0
+    assert not state["subjective_assessments"]["design_coherence"].get(
+        "needs_review_refresh"
+    )
+    run([])
+    assert issue["status"] == "false_positive"
+    assert issue["resolution_attestation"]["scan_verified"] is True
+    assert state["strict_score"] == pytest.approx(99.4)
+    assert state["subjective_assessments"]["design_coherence"]["needs_review_refresh"]
+
+
 def test_direct_merge_without_app_policy_keeps_reopening_semantics(run_app_merge):
     state, plan, current, run = run_app_merge
     result = merge_scan(state, [current], MergeScanOptions(potentials={"orphaned": 10}))
@@ -188,6 +226,9 @@ def test_absence_after_same_second_reappearance_still_adds_evidence(run_app_merg
         "scan_verification_text": "Absent from detector output in latest scan",
     }
     run([current])
+    # Raw false-positive reappearance revokes the old verification
+    # (status stays false_positive under the canonical disposition).
+    assert issue["status"] == "false_positive"
     assert not issue.get("resolution_attestation", {}).get("scan_verified")
     assert not state["subjective_assessments"]["design_coherence"].get(
         "needs_review_refresh"
@@ -207,7 +248,7 @@ def test_explicit_false_positive_does_not_expire_like_temporary_skip(run_app_mer
     )
 
 
-def test_raw_reopen_is_still_present_before_canonical_reconciliation(
+def test_canonical_reappearance_never_leaves_open_at_save(
     run_app_merge, monkeypatch
 ):
     state, plan, current, run = run_app_merge
@@ -218,7 +259,7 @@ def test_raw_reopen_is_still_present_before_canonical_reconciliation(
         lambda state, *args, **kwargs: saved.append(deepcopy(state)),
     )
     run([current])
-    assert saved[0]["work_items"][current["id"]]["status"] == "open"
+    assert saved[0]["work_items"][current["id"]]["status"] == "false_positive"
     assert saved[0]["work_items"][current["id"]]["reopen_count"] == 1
     assert state["work_items"][current["id"]]["status"] == "false_positive"
     assert not state["subjective_assessments"]["design_coherence"].get(
