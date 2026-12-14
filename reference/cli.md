@@ -52,6 +52,25 @@ transition. `--force-rescan --attest "…"` is the attested cycle reset:
 it ends the current cycle early, fires the boundary immediately, and
 resets the plan-start score.
 
+### Scan profiles
+
+`scan --profile {objective,full,ci}` selects the queue and coverage shape.
+The default invocation (omitting `--profile`) is `objective`: mechanical
+findings are executable without initial-review/workflow/triage placeholders.
+`objective` preserves the full mechanical detector set except optional slow
+phases (`--skip-slow`); it does
+not skip detectors merely because subjective review was not requested.
+`full` additionally synthesizes subjective-review placeholders on queue
+pages. `ci` applies objective presentation with slow phases disabled and
+bypasses the scan queue gate.
+
+A subjective review can be requested directly with `review --prepare` on any
+profile; it remains genuine imported review work, not a prerequisite for the
+mechanical queue. Mechanical-first presentation does not erase review data.
+In particular, an operator-requested `plan triage` remains available, while
+automatic mid-cycle triage deferral/escalation is not bypassed by that manual
+request.
+
 ## Output and exit codes
 
 ### Diagnostics and stdout
@@ -111,6 +130,15 @@ a clean payload — that is what lets `next --format json` emit nothing but its
 JSON even while refusing. (`plan resolve` additionally prints the remedy on stdout
 because its gate guidance is prose the human reads, not a machine payload.)
 
+For `plan resolve`, an explicit `--verdict fixed|false_positive` requires
+`--verdict-reason strict-is-corroborated` (alias `--reason`; the exact
+snake-case spelling is also accepted). The change alone earns no
+strict/verified credit: a covering scan must corroborate it. `auto_resolved`,
+`file_deleted`, and `duplicate_of` names are reconciliation outcomes, not
+free user-completion flags; malformed or unrecognized reasons are rejected
+as input errors. Bulk `plan apply` rejects completion actions and verdict
+fields; a corroboration reason cannot turn it into a completion door.
+
 `plan apply` splits the same way: a malformed payload (bad
 `schema_version`, unknown action or id, missing field) is exit `2` with
 every violation named, while a well-formed payload refused by a gate
@@ -138,6 +166,7 @@ triage artifacts, but completion authority stays with
 | `plan schema` | The version-1 `plan apply` payload contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`); `--output FILE` writes it to a file instead of stdout |
 | `plan apply` | The applied-action summary (count applied, per-action counts); `--dry-run` adds `dry_run: true` and persists nothing |
 | `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
+| `status --json` score evidence | `score_evidence` reports complete measured checks `M` and verified detector coverage `K` as a 0–1 ratio. Missing declarations leave it `null`; partial/unconfirmed results never claim complete coverage |
 | `show --output FILE` | JSON issue detail written to a file |
 | `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |
 | `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |

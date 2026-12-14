@@ -10,6 +10,27 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `scan --profile {objective,full,ci}` makes the queue shape explicit.
+  The default invocation (omitting the flag) is `objective`: mechanical
+  findings are executable without synthesized subjective-review/workflow/triage
+  placeholders, while
+  preserving the full mechanical detector set subject to `--skip-slow`.
+  `full` retains placeholders; `ci` disables slow phases and bypasses the
+  scan queue gate. `review --prepare` remains independently available.
+- `status --json` now exposes `score_evidence`: the complete measured checks
+  and verified detector coverage, including per-language/incomplete-detector
+  provenance. A partial or unconfirmed result remains scoped evidence; it
+  cannot silently replace a confirmed complete denominator.
+- `--untrusted-project` plus repeatable
+  `--allow-tool-execution {reads_project_config,executes_project_tool,executes_project_build,network,cli}`
+  provide per-invocation, operator-only consent for external tool execution.
+  Invalid or missing declarations fail closed; scoped child review scans
+  preserve the parent's existing consent without consulting scanned-project
+  configuration.
+- External tool execution has a shared bounded runner with per-stream output
+  caps, explicit truncation flags, timeout process-tree termination, and a
+  shared scan deadline configurable via `AMUSSIS_SCAN_TIMEOUT_SECONDS`.
+  Truncated/time-limited results are tool failures, not clean zero findings.
 - `amussis plan apply PAYLOAD_FILE` bulk-organizes the plan from one JSON
   payload (`cluster` / `defer` / `queue` actions, `schema_version` 1):
   the payload is validated whole before anything is written, then
@@ -59,6 +80,20 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Mechanical dimensions no longer pool different denominator units.**
+  Each detector produces a bounded weighted pass-rate from its potential and
+  failures; the dimension is the global mean of those rates. A zero-potential
+  detector contributes no pseudo-measurement instead of being diluted by
+  unrelated file or function counts. Partial detector runs are recorded as
+  incomplete rather than used to select a favorable confirmed denominator.
+- **Self-reported fixed/false-positive resolutions stay charged until
+  corroborated.** Strict and verified both preserve that charge until the
+  reconciler establishes coverage and resolution evidence; a free-text
+  operator verdict alone does not remove the finding's cost. `plan resolve
+  --verdict fixed|false_positive --verdict-reason strict-is-corroborated`
+  supports the explicit typed form; `--verdict-reason` is required with
+  `--verdict`, normalizes snake-case spellings, and never fabricates scan
+  evidence. Bulk `plan apply` rejects completing verdict fields.
 - **The follow-up review scan can no longer execute a repo-planted package.**
   The post-import scan re-enters `python -m amussis` with the project root as
   its working directory; without `-P` that directory lands on `sys.path`, so a

@@ -43,9 +43,12 @@ budget, because there is no measured split to report.
 
 Within each pool, dimensions are averaged using their own configured weights (see
 below), each scaled by how much evidence backs it. A dimension where no checks ran
-contributes nothing to its pool; a dimension whose sample size is unknown is carried
-at full weight rather than dropped, because dropping it would leave the pool
-weightless and make an empty-pool default stand in for a real measurement.
+contributes nothing to its pool and is marked `measured_zero`. A dimension whose
+sample size is unknown also receives no effective weight but is marked
+`evidence_missing`, never counted as measured evidence or coverage. If every
+mechanical weight vanishes, the aggregate keeps its guarded 100 fallback *with the
+missing-evidence status on the record*; that is an explicit unknown/empty-pool
+fallback, not complete evidence coverage and not the same as a measured clean zero.
 Within the subjective pool, weights apply **among assessed dimensions**: the
 pool average renormalizes over the dimensions that carry a verdict, so one
 assessed dimension is 100% of its pool average — but under the coverage
@@ -54,9 +57,15 @@ a single "nudge" dimension from claiming the whole subjective budget.
 
 ## Mechanical dimensions
 
-Mechanical dimensions are scored by automated detectors. Each detector scans your codebase and counts a **potential** (total checks performed) and **failures** (issues found). The dimension score is:
+Mechanical dimensions are scored by automated detectors. Each detector counts a **potential** (total checks performed) and **failures** (issues found) in its own unit. Score each detector separately, then average the detector rates:
 
-    dimension_score = ((potential - weighted_failures) / potential) * 100
+    detector_pass_rate = max(0, (potential - weighted_failures) / potential)
+    dimension_score = mean(detector_pass_rate for participating detectors) * 100
+
+This keeps a small detector with many failures visible beside a huge nearly-clean
+one. Raw denominators from file-based, check-based, and loc-weighted detectors are
+never pooled into one incommensurable ratio. Confidence weights inside each
+numerator stay exactly as before: high=1.0, medium/absent=0.7, low=0.3.
 
 Detectors are grouped into dimensions based on what they measure:
 
@@ -69,6 +78,23 @@ Detectors are grouped into dimensions based on what they measure:
 | **Security** | 1.0 | cycles, security |
 
 **Note:** Not every detector listed above will fire in every project. Detectors are language-specific -- Rust detectors only run on Rust codebases, React/Next.js detectors only on TypeScript projects with those frameworks, etc. Only detectors with a non-zero potential (i.e., they found something to check) contribute to a dimension's score. The one exception is a detector that reports findings but publishes no potential: instead of contributing nothing, it is scored against a synthesized denominator (see "When a detector reports findings but no denominator" below).
+
+### Measured evidence and provenance
+
+Each language's persisted potential has a **complete headline** and a separate
+**scoped** slot. A complete headline records a confirmed full-scope measurement:
+`{value, unit, scope, scan, complete: true}`. The scoped slot records the latest
+narrowed or unconfirmed measurement; it never replaces a complete headline and
+never qualifies as full coverage. Legacy integer potentials migrate as incomplete
+data, so old denominators are not grandfathered as complete coverage.
+
+`amussis status --json` exposes this as `score_evidence`: `measured_checks` sums only
+eligible complete headlines, while `coverage` is the proportion of declared
+detectors with complete headlines. Partial, scoped, and unconfirmed measurements
+do not increase coverage; absent declaration data leaves coverage `null` (`n/a`
+when displayed). A complete measured-zero detector does count as measured
+coverage. `by_language`, `measured_detectors`, and `incomplete_detectors` make the
+qualification inspectable without interpreting the headline score as provenance.
 
 ### Sample dampening
 
@@ -275,10 +301,10 @@ headline omits the dimension clause; one dimension reads in the singular.
 Amussis tracks three score variants:
 
 - **Lenient (default):** `open`, `deferred`, and `triaged_out` issues count as failures. Issues you mark as `wontfix`, `fixed`, `false_positive`, or `auto_resolved` do not penalize the score.
-- **Strict:** `wontfix` issues also count as failures, in addition to everything in lenient -- and so does `auto_resolved`, unless the scan established that resolution directly. This reveals the "true debt" you have accepted.
-- **Verified:** everything strict charges -- including `auto_resolved` -- plus `fixed` and `false_positive` until a scan corroborates them, minus every resolution the merge established directly. This is the "nothing was taken on trust" channel: it charges a person's label exactly as long as no independent check covering the path has confirmed it.
+- **Strict:** `wontfix` issues also count as failures, in addition to everything in lenient -- so do `auto_resolved`, `fixed`, and `false_positive` unless the scan established that resolution directly. This reveals the "true debt" you have accepted: a self-reported fix is not independent evidence.
+- **Verified:** charges the same unsupported resolutions as strict and credits the same scan-established resolutions. Both channels are retained, and both may reflect cached values until the next full recomputation; after that recomputation they apply the same confirmation rules.
 
-A `fixed` or `false_positive` record stops counting against verified only after a scan whose scope covered the file ran the detector and did not re-report the finding. The unit of evidence is the detector over the scan scope that contains the path -- the merge does not, by itself, prove the file was read, which is why a detector the repository's own tool configuration silences corroborates nothing meaningful. The merge records ordinary corroboration as `resolution_kind: scan_corroborated` together with `resolution_attestation.scan_verified: true`. There is one other way the flag is set: a full scan that re-reports a finding as a detector semantic correction (the detector itself now says the finding was wrong) stamps `scan_verified: true` with `resolution_kind` left null, because there is no absence to name, and records `resolution_attestation.kind: detector_semantic_correction` with the rule and evidence. That `kind` is how to tell the two apart in a state file: `scan_corroborated` means the detector ran and stayed silent, `detector_semantic_correction` means it spoke. A resolution observed by a narrowed scan (`amussis scan --path src/core`) that never looked at the file is stamped `scan_out_of_scope` instead: the item is still accounted for and leaves the active queue, but it is not evidence and earns nothing. That distinction is the point -- otherwise one `--path` run would certify every disposition whose file happened to live outside the directory it read, and the channel named "verified" would be the easiest one to launder.
+A `fixed` or `false_positive` record stops counting against strict and verified only after a scan whose scope covered the file ran the detector and did not re-report the finding. The unit of evidence is the detector over the scan scope that contains the path -- the merge does not, by itself, prove the file was read, which is why a detector the repository's own tool configuration silences corroborates nothing meaningful. The merge records ordinary corroboration as `resolution_kind: scan_corroborated` together with `resolution_attestation.scan_verified: true`. There is one other way the flag is set: a full scan that re-reports a finding as a detector semantic correction (the detector itself now says the finding was wrong) stamps `scan_verified: true` with `resolution_kind` left null, because there is no absence to name, and records `resolution_attestation.kind: detector_semantic_correction` with the rule and evidence. That `kind` is how to tell the two apart in a state file: `scan_corroborated` means the detector ran and stayed silent, `detector_semantic_correction` means it spoke. A resolution observed by a narrowed scan (`amussis scan --path src/core`) that never looked at the file is stamped `scan_out_of_scope` instead: the item is still accounted for and leaves the active queue, but it is not evidence and earns nothing. That distinction is the point -- otherwise one `--path` run would certify every disposition whose file happened to live outside the directory it read, and the channel named "verified" would be the easiest one to launder.
 
 `auto_resolved` means a finding stopped appearing without anyone attesting a fix, and strict refuses to take that on trust. Five resolutions are not inferences: the merge checked each one against a fact it can see, and none of them leaves anything a person could fix and attest, so they do not count against strict. The merge stamps the fact on the finding as `resolution_kind`:
 
@@ -345,11 +371,22 @@ The substitute is a lower bound on the checks that ran, counted in the detector'
 
 Because the checks that ran are never fewer than the findings they produced, the pass rate that comes out can only sit below the true one: it is pessimistic, never flattering. It is not automatically 0% -- the numerator is confidence-weighted (1.0 high, 0.7 medium and the same for an absent confidence, 0.3 low), so N findings of weight w score `1 - mean(w)`: 0% only when every finding is high-confidence. The guarantee that holds for every class is the one that matters: a detector with counted findings can never report a perfect 100.
 
-"Counted finding" is the same test the numerator uses. The finding has to fail in lenient, strict, or verified-strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted, and neither is a scan-corroborated `fixed` (which passes verified) -- it must not be suppressed, it must sit in a zone that detector scores, and its detector must not be one of the deliberately-unscored ones. An unverified `fixed`/`false_positive` *is* counted: it is exactly the unattested debt the verified channel charges, so a detector whose only findings are unverified manual resolutions still gets a denominator and verified can never read a perfect 100 over it. (The denominator *unit* is unchanged — findings, files, or loc weight of the counted records.)
+"Counted finding" is the same test the numerator uses. The finding has to fail in lenient, strict, or verified-strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted, and neither is a scan-corroborated `fixed` (which passes verified) -- it must sit in a zone that detector scores, and its detector must not be one of the deliberately-unscored ones. Suppression removes a finding only from lenient; strict and verified still charge it until the scan establishes a resolution. An unverified `fixed`/`false_positive` *is* counted, including when suppressed: it is exactly the unattested debt the verified channel charges, so a detector whose only findings are unverified manual resolutions still gets a denominator and verified can never read a perfect 100 over it. (The denominator *unit* is unchanged — findings, files, or loc weight of the counted records.)
 
-### Partial scans keep the widest denominator
+### Partial and unconfirmed scans cannot replace a complete denominator
 
-A scan of a subdirectory (`scan --path <subdir>`) refreshes only its scope, but the headline always scores the full known inventory. Replacing denominators with the sub-scope counts would divide full-inventory debt by sub-scope checks and clamp carried detectors to 0%. So on a partial merge each detector's potential becomes the **maximum** of the previous and the newly reported value; denominators only shrink again on a full-scope scan, which re-measures them wholesale. Repeated narrowed scans therefore never shrink a denominator: a finding in scope is read against the widest denominator the detector has ever published, until a full scan re-measures it.
+A scan of a subdirectory (`scan --path <subdir>`) refreshes its scope, while the
+headline continues scoring the full known inventory against the last complete
+measurement. A partial result is kept separately in `scoped` with its own value,
+unit, scope, and timestamp; it never replaces a complete headline or manufactures
+a denominator by taking a maximum. Repeating narrowed scans cannot inflate the
+expanded state into a claim that the whole project was measured.
+
+The same containment applies when a full run publishes a potential but the
+detector is unconfirmed: that result is scoped evidence, not a complete headline.
+With no complete headline, the detector follows the degraded/synthesized policy;
+with a prior complete headline, that headline remains eligible until a later
+confirmed full run replaces it. Denominator age is explicit in the `scan` field.
 
 What the reader sees is the `Score Integrity` block the scan report prints (`show_post_scan_analysis` -> `show_score_integrity`; `status` does not print it): a warning naming up to three of the affected detectors ("N detectors reported findings without a scan denominator", with "+K more" past three) and a dim line saying their scores use a synthesized denominator and should be treated as a lower bound. The same fact is persisted as `state["scoring_integrity"]`:
 
