@@ -112,7 +112,9 @@ _BRIDGE = textwrap.dedent(
             [],
             _python_file_count(path),
             "neither ruff nor pyflakes could run, so unused symbols were "
-            "never checked (install ruff or pyflakes)",
+            "never checked (install ruff: pip install ruff, or pyflakes: "
+            "pip install pyflakes; verify with `ruff check --select "
+            "F401,F841 .` or `python -m pyflakes .`, then rerun the scan)",
         )
 
 

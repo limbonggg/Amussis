@@ -38,8 +38,8 @@ from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exec_resolution import build_child_env
-from amussis.base.tool_execution_policy import tool_execution_refusal
+from amussis.base.process_runner import run_bounded
+from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
@@ -68,7 +68,7 @@ _BANDIT_IMPACT_TEXT = (
     "unsafe deserialization, and risky SQL/subprocess patterns."
 )
 
-BanditRunState = Literal["ok", "missing_tool", "timeout", "error", "parse_error"]
+BanditRunState = Literal["ok", "missing_tool", "timeout", "error", "parse_error", "refused"]
 
 # Config-isolated for consent (owned --ini stub reads no project config),
 # but the -P module launcher can resolve project-venv-installed code.
@@ -89,71 +89,53 @@ class BanditRunStatus:
         if self.state == "ok":
             return None
 
+        detail = f" ({self.detail})" if self.detail else ""
+
+        def record(confidence, summary, remediation, reason, impact=_BANDIT_IMPACT_TEXT):
+            return DetectorCoverageStatus(
+                detector="security", status="reduced", confidence=confidence,
+                summary=summary, impact=impact, remediation=remediation,
+                tool=self.tool, reason=reason,
+            )
+
+        # Refused precedes partial: a batch-refused run keeps prior entries
+        # (partial=True) but its coverage still names consent, not execution.
+        if self.state == "refused":
+            return record(
+                0.0,
+                "bandit was refused under --untrusted-project consent — "
+                "Python-specific security checks were not run and no "
+                "Python inputs were measured.",
+                self.detail
+                or "Rerun with --allow-tool-execution executes_project_tool "
+                "to allow bandit in --untrusted-project mode.",
+                TOOL_EXECUTION_REFUSED_KIND,
+            )
         if self.state == "missing_tool":
-            return DetectorCoverageStatus(
-                detector="security",
-                status="reduced",
-                confidence=0.6,
-                summary="bandit is not installed — Python-specific security checks were skipped.",
-                impact=_BANDIT_IMPACT_TEXT,
-                remediation="Install Bandit: pip install bandit",
-                tool=self.tool,
-                reason="missing_dependency",
+            return record(
+                0.6, "bandit is not installed — Python-specific security checks were skipped.",
+                "Install Bandit: pip install bandit", "missing_dependency",
             )
-
         if self.partial:
-            detail = f" ({self.detail})" if self.detail else ""
-            return DetectorCoverageStatus(
-                detector="security",
-                status="reduced",
-                confidence=0.8,
-                summary=(
-                    "bandit produced partial results"
-                    f"{detail} — some Python files were not scanned."
-                ),
-                impact=(
-                    "Some Python files were not scanned; shell injection, unsafe "
-                    "deserialization, and risky SQL/subprocess patterns in those "
-                    "files can be missed."
-                ),
-                remediation="Rerun scan or run `bandit -r -f json --quiet <path>` manually.",
-                tool=self.tool,
-                reason="execution_error",
+            return record(
+                0.8, f"bandit produced partial results{detail} — some Python files were not scanned.",
+                "Rerun scan or run `bandit -r -f json --quiet <path>` manually.", "execution_error",
+                impact="Some Python files were not scanned; shell injection, unsafe "
+                "deserialization, and risky SQL/subprocess patterns in those files can be missed.",
             )
-
         if self.state == "timeout":
-            return DetectorCoverageStatus(
-                detector="security",
-                status="reduced",
-                confidence=0.75,
-                summary="bandit timed out — Python-specific security checks were skipped this scan.",
-                impact=_BANDIT_IMPACT_TEXT,
-                remediation="Rerun scan or run `bandit -r -f json --quiet <path>` manually.",
-                tool=self.tool,
-                reason="timeout",
+            return record(
+                0.75, "bandit timed out — Python-specific security checks were skipped this scan.",
+                "Rerun scan or run `bandit -r -f json --quiet <path>` manually.", "timeout",
             )
-
         if self.state == "parse_error":
-            return DetectorCoverageStatus(
-                detector="security",
-                status="reduced",
-                confidence=0.75,
-                summary="bandit output could not be parsed — Python-specific security checks were skipped this scan.",
-                impact=_BANDIT_IMPACT_TEXT,
-                remediation="Update/reinstall Bandit and rerun scan.",
-                tool=self.tool,
-                reason="parse_error",
+            return record(
+                0.75, f"bandit output could not be parsed — Python-specific security checks were skipped this scan{detail}.",
+                "Update/reinstall Bandit and rerun scan.", "parse_error",
             )
-
-        return DetectorCoverageStatus(
-            detector="security",
-            status="reduced",
-            confidence=0.75,
-            summary="bandit failed to execute — Python-specific security checks were skipped this scan.",
-            impact=_BANDIT_IMPACT_TEXT,
-            remediation="Verify Bandit is runnable and rerun scan.",
-            tool=self.tool,
-            reason="execution_error",
+        return record(
+            0.75, "bandit failed to execute — Python-specific security checks were skipped this scan.",
+            "Verify Bandit is runnable and rerun scan.", "execution_error",
         )
 
 
@@ -386,17 +368,17 @@ def _run_bandit(
     if (refusal := tool_execution_refusal(BANDIT_CAPABILITIES)) is not None:
         with contextlib.suppress(OSError):
             owned_ini.unlink()
-        return BanditScanResult(entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=refusal))
+        return BanditScanResult(entries=[], files_scanned=0, status=BanditRunStatus(state="refused", detail=refusal))
     try:
         try:
-            result = subprocess.run(
+            result = run_bounded(
                 cmd,
                 capture_output=True,
                 text=True,
                 cwd=get_project_root(),
                 timeout=timeout,
-                env=build_child_env(),
-            )  # nosec B603
+                scan_root=get_project_root(),
+            )
         finally:
             with contextlib.suppress(OSError):
                 owned_ini.unlink()
@@ -415,6 +397,14 @@ def _run_bandit(
         return BanditScanResult(
             entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=str(exc))
         )
+
+    if (
+        getattr(result, "output_truncated", False) is True
+        or getattr(result, "stderr_truncated", False) is True
+        or getattr(result, "truncated", False) is True
+    ):
+        truncated = "bandit output exceeded the capture cap and was truncated; its findings are incomplete"
+        return BanditScanResult([], 0, BanditRunStatus(state="parse_error", detail=truncated))
 
     returncode = getattr(result, "returncode", 0)
     fatal_returncode = isinstance(returncode, int) and returncode > 1
@@ -632,12 +622,17 @@ def _detect_discovered_targets(
             entries_by_name.setdefault(f"{entry.get('file','')}::{entry.get('name','')}::{int(_dl.get('line') or 0)}", entry)
         if result.status.state != "ok":
             detail = result.status.detail or result.status.state
+            # A consent refusal keeps its detail verbatim: the coverage
+            # remediation must remain the exact policy message naming the
+            # --allow-tool-execution flag, with no batch prefix in front.
+            if result.status.state != "refused":
+                detail = f"batch {batch_number}/{len(batches)}: {detail}"
             return BanditScanResult(
                 list(entries_by_name.values()),
                 files_scanned,
                 BanditRunStatus(
                     state=result.status.state,
-                    detail=f"batch {batch_number}/{len(batches)}: {detail}",
+                    detail=detail,
                     partial=result.status.partial
                     or bool(entries_by_name or files_scanned),
                 ),

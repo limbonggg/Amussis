@@ -30,7 +30,10 @@ from amussis.base.discovery.source import (
 )
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.detectors import jscpd_adapter
-from amussis.engine.detectors.jscpd_adapter import _jscpd_ignore_arg, detect_with_jscpd
+from amussis.engine.detectors.jscpd_adapter import (
+    _jscpd_ignore_arg,
+    detect_with_jscpd_result,
+)
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.detectors.unused import detect_unused
 
@@ -45,8 +48,8 @@ needs_ruff = pytest.mark.skipif(not _RUFF_AVAILABLE, reason="ruff not installed"
 # not on bare PATH presence: an npx shim on PATH wins the old
 # check but refuses to run from this module's import context on Windows,
 # and a repo-root npx is refused by design. Resolution is the contract
-# the real-run tests exercise; when it fails the adapter returns None
-# and the reduced-coverage contract applies instead.
+# the real-run tests exercise; when it fails the adapter reports no
+# entries and the reduced-coverage contract applies instead.
 try:
     from amussis.base.config.operator import operator_scope_overrides as _op_overrides
     from amussis.base.exec_resolution import resolve_tool_path as _resolve_tool
@@ -311,7 +314,7 @@ def test_jscpd_command_threads_no_gitignore_in_git_tree(
     _build_js_project(git_repo)
     captured = _capture_jscpd_cmd(monkeypatch)
 
-    assert detect_with_jscpd(git_repo) == []
+    assert detect_with_jscpd_result(git_repo).entries == []
 
     cmd = captured["cmd"]
     assert "--no-gitignore" in cmd
@@ -330,7 +333,7 @@ def test_jscpd_command_unchanged_outside_git(
     captured = _capture_jscpd_cmd(monkeypatch)
 
     with _scope(tmp_path):
-        assert detect_with_jscpd(tmp_path) == []
+        assert detect_with_jscpd_result(tmp_path).entries == []
 
     cmd = captured["cmd"]
     assert "--no-gitignore" not in cmd
@@ -344,7 +347,7 @@ def test_jscpd_real_run_excludes_ignored_keeps_tracked_matching(
     _build_js_project(git_repo)
 
     with _jscpd_diagnostics(monkeypatch) as diag:
-        entries = detect_with_jscpd(git_repo)
+        entries = detect_with_jscpd_result(git_repo).entries
     print("DIAG report:", diag.get("report", "<none>")[:1500])
     print("DIAG stderr:", diag.get("stderr", "")[:500])
     print("DIAG exception:", diag.get("exception", "<none>")[:1000])
@@ -392,7 +395,7 @@ def test_jscpd_real_run_keeps_tracked_same_suffix_collisions(
     _git(git_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init")
 
     with _jscpd_diagnostics(monkeypatch) as diag:
-        entries = detect_with_jscpd(git_repo)
+        entries = detect_with_jscpd_result(git_repo).entries
     print("DIAG report:", diag.get("report", "<none>")[:1500])
     print("DIAG stderr:", diag.get("stderr", "")[:500])
     print("DIAG exception:", diag.get("exception", "<none>")[:1000])

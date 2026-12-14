@@ -396,7 +396,7 @@ def test_build_dep_graph_uses_roslyn_payload_when_available(tmp_path, monkeypatc
 
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run",
+        "amussis.languages.csharp.detectors.deps.run_bounded",
         lambda *args, **kwargs: _Proc(),
     )
 
@@ -427,7 +427,7 @@ def test_build_dep_graph_roslyn_invokes_subprocess_without_shell(tmp_path, monke
 
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+        "amussis.languages.csharp.detectors.deps.run_bounded", _fake_run
     )
 
     build_dep_graph(tmp_path)
@@ -462,7 +462,7 @@ def test_build_dep_graph_prefers_explicit_roslyn_cmd_over_env(tmp_path, monkeypa
 
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "env-roslyn --json")
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+        "amussis.languages.csharp.detectors.deps.run_bounded", _fake_run
     )
 
     build_dep_graph(tmp_path, roslyn_cmd="explicit-roslyn --json")
@@ -489,7 +489,7 @@ def test_build_dep_graph_falls_back_when_roslyn_command_fails(tmp_path, monkeypa
 
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run",
+        "amussis.languages.csharp.detectors.deps.run_bounded",
         lambda *args, **kwargs: _ProcFail(),
     )
 
@@ -521,7 +521,7 @@ def test_build_dep_graph_uses_fallback_when_roslyn_payload_too_large(
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
     monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_MAX_OUTPUT_BYTES", "128")
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run",
+        "amussis.languages.csharp.detectors.deps.run_bounded",
         lambda *args, **kwargs: _ProcLarge(),
     )
 
@@ -611,7 +611,7 @@ def test_untrusted_roslyn_cli_refused_before_spawn(tmp_path, monkeypatch, allowe
         return _roslyn_proc()
 
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+        "amussis.languages.csharp.detectors.deps.run_bounded", _fake_run
     )
     runtime = RuntimeContext(
         project_root=tmp_path,
@@ -645,7 +645,7 @@ def test_untrusted_roslyn_allowed_invokes_existing_runner(tmp_path, monkeypatch)
         return _Proc()
 
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+        "amussis.languages.csharp.detectors.deps.run_bounded", _fake_run
     )
     monkeypatch.delenv("AMUSSIS_CSHARP_ROSLYN_CMD", raising=False)
     runtime = RuntimeContext(

@@ -16,6 +16,7 @@ from amussis.engine.contracts.zones import COMMON_ZONE_RULES, FileZoneMap
 from amussis.languages.python.phases_quality import phase_layer_violation
 
 _WHICH = "amussis.languages.python.detectors.import_linter_adapter.shutil.which"
+_RUN_BOUNDED = "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
 
 _BROKEN_LAYERS = "Broken contract 'Layers':\n    foo.engine imports foo.ui\n"
 
@@ -50,7 +51,7 @@ def test_non_production_files_do_not_inflate_the_pool(tmp_path):
     lang = _lang(files, FileZoneMap(list(files), COMMON_ZONE_RULES))
 
     with patch(_WHICH, return_value="/usr/bin/lint-imports"), patch(
-        "subprocess.run", return_value=_completed(1, _BROKEN_LAYERS)
+        _RUN_BOUNDED, return_value=_completed(1, _BROKEN_LAYERS)
     ):
         issues, signals = phase_layer_violation(tmp_path, lang)
 
@@ -64,7 +65,7 @@ def test_all_production_repo_keeps_the_raw_count(tmp_path):
     lang = _lang(files, FileZoneMap(list(files), COMMON_ZONE_RULES))
 
     with patch(_WHICH, return_value="/usr/bin/lint-imports"), patch(
-        "subprocess.run", return_value=_completed(0, "All contracts kept.\n")
+        _RUN_BOUNDED, return_value=_completed(0, "All contracts kept.\n")
     ):
         _, signals = phase_layer_violation(tmp_path, lang)
 
@@ -83,7 +84,7 @@ def test_missing_zone_map_still_reports_the_file_count(tmp_path):
     )
 
     with patch(_WHICH, return_value="/usr/bin/lint-imports"), patch(
-        "subprocess.run", return_value=_completed(0, "All contracts kept.\n")
+        _RUN_BOUNDED, return_value=_completed(0, "All contracts kept.\n")
     ):
         _, signals = phase_layer_violation(tmp_path, lang)
 

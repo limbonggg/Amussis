@@ -12,7 +12,7 @@ import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
 from amussis.base.exception_sets import CommandError
-from amussis.base.exec_resolution import shim_command_line
+from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
     TS6192_RE,
@@ -138,7 +138,7 @@ class TestDenoFallback:
             return _Result()
 
         monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: npx_path)
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
         tsconfig = tmp_path / "tsconfig.amussis.json"
         result = ts_unused_mod._run_tsc_unused_check(tmp_path, tsconfig)
 
@@ -205,16 +205,16 @@ class TestDenoFallback:
             picked = ts_unused_mod._local_tsc_candidate(tmp_path)
         assert picked == bin_dir / "tsc"
 
-    def test_run_tsc_unused_check_wraps_cmd_shim_on_windows(
+    def test_run_tsc_unused_check_passes_cmd_shim_as_direct_argv(
         self, tmp_path, monkeypatch
     ):
-        """npx.CMD/tsc.CMD reach the tsc spawn as one raw cmd.exe string.
+        """npx.CMD reaches the bounded runner as one direct argv element.
 
-        Fail-pre: both tsc spawns passed the resolved shim bare
-        (WinError 193 on Windows). The consumer seam is pinned by
-        swapping in the base ``shim_command_line`` directly — never
-        patch ``os.name`` here (a leaked value flips pathlib
-        Windows-flavoured for teardown). NT gate pinned in base.
+        The runner prepares the spawn internally (the cmd.exe shim
+        string is pinned by the base exec-resolution tests), so the
+        adapter seam must see the raw argv list — never a shell string
+        and never ``shell=True`` — with the scanned project root as
+        both cwd and the Windows kill resolution root.
         """
 
         class _Result:
@@ -226,6 +226,7 @@ class TestDenoFallback:
 
         def _fake_run(*args, **kwargs):
             recorded["args"] = args[0]
+            recorded["kwargs"] = kwargs
             return _Result()
 
         monkeypatch.setattr(
@@ -233,15 +234,65 @@ class TestDenoFallback:
             "resolve_tool_path",
             lambda *_a, **_k: r"C:\Program Files\nodejs\npx.CMD",
         )
-        monkeypatch.setattr(ts_unused_mod, "prepare_spawn_command", shim_command_line)
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
         ts_unused_mod._run_tsc_unused_check(
             tmp_path, tmp_path / "tsconfig.amussis.json"
         )
-        spawn = recorded["args"]
+        argv = recorded["args"]
+        assert isinstance(argv, list)
+        assert argv[0] == r"C:\Program Files\nodejs\npx.CMD"
+        kwargs = recorded["kwargs"]
+        assert kwargs["timeout"] == 120
+        assert kwargs["cwd"] == tmp_path
+        assert kwargs["scan_root"] == tmp_path
+        assert kwargs.get("shell", False) is False
+
+    def test_run_tsc_unused_check_cmd_shim_becomes_cmd_exe_string_at_spawn(
+        self, tmp_path, monkeypatch
+    ):
+        """End to end through the real runner: npx.CMD argv → cmd.exe string.
+
+        The runner's own ``prepare_spawn_command`` is forced to the base
+        shim builder and ``Popen`` in the runner module is faked, pinning
+        that the adapter hands the runner a direct argv list whose first
+        element is the resolved .CMD path.
+        """
+        import amussis.base.process_runner as runner_mod
+        from amussis.base.exec_resolution import shim_command_line
+
+        captured: dict[str, object] = {}
+
+        class _FakePopen:
+            def __init__(self, cmd, **kwargs):
+                captured["spawn"] = cmd
+                self.returncode = 0
+                self.stdout = None
+                self.stderr = None
+                self.stdin = None
+
+            def communicate(self, input=None, timeout=None):
+                return ("", "")
+
+            def wait(self, timeout=None):
+                return 0
+
+        monkeypatch.setattr(
+            runner_mod, "prepare_spawn_command", shim_command_line
+        )
+        monkeypatch.setattr(runner_mod.subprocess, "Popen", _FakePopen)
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda *_a, **_k: r"C:\Program Files\nodejs\npx.CMD",
+        )
+        result = ts_unused_mod._run_tsc_unused_check(
+            tmp_path, tmp_path / "tsconfig.amussis.json"
+        )
+        assert result.returncode == 0
+        spawn = captured["spawn"]
         assert isinstance(spawn, str)
         assert spawn.startswith('cmd.exe /d /s /c "')
-        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn
 
     def test_run_tsc_unused_check_raises_without_npx(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: None)
@@ -268,7 +319,7 @@ class TestDenoFallback:
         def _should_not_run(*args, **kwargs):
             raise AssertionError("tsc subprocess should not run in Deno fallback mode")
 
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _should_not_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _should_not_run)
         entries, total = detect_unused(tmp_path / "supabase/functions")
         names = {entry["name"] for entry in entries}
         assert "serve" in names
@@ -288,8 +339,8 @@ class TestDenoFallback:
         )
         _write(tmp_path, "supabase/functions/dep.ts", "export const x = 1;\n")
         monkeypatch.setattr(
-            ts_unused_mod._proc_runtime,
-            "run",
+            ts_unused_mod,
+            "run_bounded",
             lambda *args, **kwargs: (_ for _ in ()).throw(
                 AssertionError("tsc subprocess should not run in Deno fallback mode")
             ),
@@ -326,7 +377,7 @@ class TestDenoFallback:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/homebrew/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
         entries, total = detect_unused(tmp_path / "src")
         assert calls["count"] == 2
         assert total == 1
@@ -356,7 +407,7 @@ class TestDenoFallback:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/homebrew/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
 
         detect_unused(api_path)
 
@@ -397,7 +448,7 @@ class TestDenoFallback:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/homebrew/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
         entries, total = detect_unused(tmp_path / "src")
         assert calls["count"] == 2
         assert total == 1
@@ -478,7 +529,7 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._npx_failure_run())
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._npx_failure_run())
 
         with pytest.raises(CommandError) as excinfo:
             detect_unused(tmp_path / "src")
@@ -508,7 +559,7 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._npx_failure_run())
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._npx_failure_run())
         with pytest.raises(CommandError):
             phase_unused(tmp_path / "src", lang)
 
@@ -544,7 +595,7 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
 
         with pytest.raises(CommandError):
             detect_unused(tmp_path / "src")
@@ -575,7 +626,7 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
 
         with pytest.raises(CommandError):
             detect_unused(tmp_path / "src")
@@ -600,7 +651,7 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
 
         entries, total = detect_unused(tmp_path / "src")
         assert entries == []
@@ -629,7 +680,7 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._npx_failure_run())
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._npx_failure_run())
         lang = make_lang_run(TypeScriptConfig())
         phase = DetectorPhase(
             "Unused (tsc)", phase_unused, detector_ids=("unused",)
@@ -679,11 +730,83 @@ class TestCompilerInvocationFailure:
             "resolve_tool_path",
             lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
 
         entries, total = detect_unused(tmp_path / "src")
         assert entries == []
         assert total == 1
+
+
+class TestTruncatedTscOutput:
+    """A capped tsc stream is incomplete diagnostics, never a subset."""
+
+    def test_truncated_diagnostics_raise_command_error(
+        self, tmp_path, monkeypatch
+    ):
+        """Located diagnostics in a truncated prefix must not be extracted.
+
+        The kept prefix carries a real TS6133 line; without the
+        truncation check it would extract as a (partial) finding.
+        Truncation fails through the same CommandError channel as an
+        invocation failure instead.
+        """
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+
+        def _fake_run(*args, **kwargs):
+            if "--showConfig" in args[0]:
+                return subprocess.CompletedProcess(args[0], 0, "{}", "")
+            return BoundedCompletedProcess(
+                list(args[0]),
+                1,
+                "src/app.ts(1,7): error TS6133: 'x' is declared but its value is never read.\n",
+                "",
+                output_truncated=True,
+            )
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        with pytest.raises(CommandError) as excinfo:
+            detect_unused(tmp_path / "src")
+        assert "truncated" in excinfo.value.message
+
+    def test_truncated_show_config_degrades_to_no_references(
+        self, tmp_path, monkeypatch
+    ):
+        """Best-effort --showConfig: a cut config stream reads as absent."""
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda *_a, **_k: "/opt/bin/npx",
+        )
+
+        def _truncated(*args, **kwargs):
+            return BoundedCompletedProcess(
+                list(args[0]), 0, '{"references": []}', "",
+                stderr_truncated=True,
+            )
+
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _truncated)
+        assert (
+            ts_unused_mod._show_config(tmp_path, tmp_path / "tsconfig.json")
+            is None
+        )
+
+        def _complete(*args, **kwargs):
+            return BoundedCompletedProcess(
+                list(args[0]), 0, '{"references": []}', ""
+            )
+
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _complete)
+        assert (
+            ts_unused_mod._show_config(tmp_path, tmp_path / "tsconfig.json")
+            == '{"references": []}'
+        )
 
 
 class TestUntrustedTscConsent:
@@ -703,7 +826,7 @@ class TestUntrustedTscConsent:
         monkeypatch.setattr(
             ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._fake(calls))
         runtime = RuntimeContext(
             project_root=tmp_path,
             untrusted_project=True,
@@ -724,7 +847,7 @@ class TestUntrustedTscConsent:
         monkeypatch.setattr(
             ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._fake(calls))
         runtime = RuntimeContext(
             project_root=tmp_path,
             untrusted_project=True,
@@ -744,7 +867,7 @@ class TestUntrustedTscConsent:
         monkeypatch.setattr(
             ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
         )
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._fake(calls))
         runtime = RuntimeContext(
             project_root=tmp_path,
             untrusted_project=True,
@@ -763,7 +886,7 @@ class TestUntrustedTscConsent:
         from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
         calls: list = []
-        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", self._fake(calls))
         runtime = RuntimeContext(
             project_root=tmp_path, untrusted_project=True,
             allowed_tool_capabilities=frozenset(),

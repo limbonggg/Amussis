@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages.python.detectors import bandit_adapter, ruff_cli, unused
 from amussis.languages.python.detectors.import_linter_adapter import (
     IMPORT_LINTER_CAPABILITIES,
@@ -53,7 +54,7 @@ def test_isolated_ruff_still_runs_in_untrusted_mode(tmp_path, monkeypatch):
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "[]", "")
 
-    monkeypatch.setattr(ruff_cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(ruff_cli, "run_bounded", fake_run)
     with runtime_scope(_untrusted()):
         report = ruff_cli.run_check(
             ["ruff"],
@@ -80,7 +81,7 @@ def test_module_launcher_ruff_gated_on_executes_project_tool(tmp_path, monkeypat
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "[]", "")
 
-    monkeypatch.setattr(ruff_cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(ruff_cli, "run_bounded", fake_run)
     prefix = [sys.executable, "-P", "-m", "ruff"]
     with runtime_scope(_untrusted()):
         report = ruff_cli.run_check(
@@ -88,7 +89,7 @@ def test_module_launcher_ruff_gated_on_executes_project_tool(tmp_path, monkeypat
             gitignore_exclude_paths=[],
         )
     assert calls == []
-    assert report.status == "execution_error"
+    assert report.status == "tool_execution_refused"
     assert "--allow-tool-execution executes_project_tool" in report.detail
 
     with runtime_scope(_untrusted({"executes_project_tool"})):
@@ -110,19 +111,81 @@ def test_owned_ini_bandit_gated_on_module_launcher_provenance(tmp_path, monkeypa
         calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(bandit_adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(bandit_adapter, "run_bounded", fake_run)
     target = Path(tmp_path / "a.py")
     target.write_text("x = 1\n")
     with runtime_scope(_untrusted()):
         result = bandit_adapter._run_bandit([target], None)
     assert calls == []
-    assert result.status.state == "error"
+    assert result.status.state == "refused"
     assert "--allow-tool-execution executes_project_tool" in result.status.detail
+
+    coverage = result.status.coverage()
+    assert coverage is not None
+    assert coverage.status == "reduced"
+    assert coverage.confidence == 0.0
+    assert coverage.reason == "tool_execution_refused"
+    assert "--allow-tool-execution executes_project_tool" in coverage.remediation
+    assert "pip install" not in coverage.remediation
+    assert "Verify Bandit is runnable" not in coverage.remediation
+    assert "no Python inputs were measured" in coverage.summary
 
     with runtime_scope(_untrusted({"executes_project_tool"})):
         result = bandit_adapter._run_bandit([target], None)
     assert len(calls) == 1
     assert result.status.state == "ok"
+
+
+def test_bandit_refused_coverage_wins_over_partial_batch_state():
+    """A later batch refused after earlier findings (partial=True) must still
+    record the consent refusal at confidence 0, never the partial-results
+    execution_error record."""
+    status = bandit_adapter.BanditRunStatus(
+        state="refused",
+        detail="batch 2/2: tool execution refused; rerun with "
+        "--allow-tool-execution executes_project_tool to allow it",
+        partial=True,
+    )
+
+    coverage = status.coverage()
+
+    assert coverage is not None
+    assert coverage.reason == "tool_execution_refused"
+    assert coverage.confidence == 0.0
+    assert "--allow-tool-execution executes_project_tool" in coverage.remediation
+    assert "partial results" not in coverage.summary
+
+
+def test_bandit_discovered_files_refusal_detail_survives_verbatim(
+    tmp_path, monkeypatch
+):
+    """The discovered-files path batches targets; the batch wrapper must not
+    prefix the consent refusal, or the coverage remediation stops being the
+    exact policy message naming ``--allow-tool-execution``."""
+    calls: list = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(bandit_adapter, "run_bounded", fake_run)
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    expected = tool_execution_refusal(
+        bandit_adapter.BANDIT_CAPABILITIES, runtime=_untrusted()
+    )
+    assert expected is not None
+    with runtime_scope(_untrusted()):
+        result = bandit_adapter.detect_with_bandit_result(
+            tmp_path, None, files=[str(target)]
+        )
+    assert calls == []
+    assert result.status.state == "refused"
+    assert result.status.detail == expected
+    coverage = result.status.coverage()
+    assert coverage is not None
+    assert coverage.remediation == expected
+    assert coverage.reason == "tool_execution_refused"
 
 
 def test_pyflakes_gated_on_module_launcher_provenance(tmp_path, monkeypatch):
@@ -137,7 +200,7 @@ def test_pyflakes_gated_on_module_launcher_provenance(tmp_path, monkeypatch):
         "find_spec",
         lambda name: object() if name == "pyflakes" else None,
     )
-    monkeypatch.setattr(unused.subprocess, "run", fake_run)
+    monkeypatch.setattr(unused, "run_bounded", fake_run)
     with runtime_scope(_untrusted()):
         assert unused._try_pyflakes(tmp_path, "imports") is None
     assert calls == []
@@ -165,7 +228,7 @@ def test_untrusted_import_linter_refused_before_spawn(tmp_path, monkeypatch):
     monkeypatch.setattr(
         adapter.shutil, "which", lambda _name, **_k: "/usr/bin/lint-imports"
     )
-    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapter, "run_bounded", fake_run)
     with runtime_scope(_untrusted()):
         result = detect_with_import_linter_result(tmp_path)
 
@@ -192,7 +255,7 @@ def test_untrusted_import_linter_allowed_invokes_runner(tmp_path, monkeypatch):
     monkeypatch.setattr(
         adapter.shutil, "which", lambda _name, **_k: "/usr/bin/lint-imports"
     )
-    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapter, "run_bounded", fake_run)
     with runtime_scope(
         _untrusted({"reads_project_config", "executes_project_tool"})
     ):

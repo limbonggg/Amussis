@@ -12,7 +12,7 @@ import pytest
 
 import amussis.languages.typescript.detectors.exports as exports_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
-from amussis.base.exec_resolution import shim_command_line
+from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.languages.typescript.detectors.knip_adapter import KnipRunStatus
 
 
@@ -212,7 +212,7 @@ def test_cmd_exports_refuses_on_unparseable_knip_output(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
         pytest.raises(CommandError) as excinfo,
@@ -233,7 +233,7 @@ def test_cmd_exports_refuses_on_non_object_knip_report(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
         pytest.raises(CommandError) as excinfo,
@@ -260,7 +260,7 @@ def test_cmd_exports_finds_knip_installed_at_the_project_root(tmp_path, capsys):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ) as run_mock,
     ):
@@ -268,46 +268,126 @@ def test_cmd_exports_finds_knip_installed_at_the_project_root(tmp_path, capsys):
 
     assert "No dead exports found" in capsys.readouterr().out
     assert run_mock.call_args.kwargs["cwd"] == str(tmp_path)
+    # Kill-resolution root is the run root (cwd), broader than the
+    # scanned src subdir passed as the scan path.
+    assert run_mock.call_args.kwargs["scan_root"] == tmp_path
 
-def test_knip_spawn_wraps_cmd_shim_on_windows(tmp_path, monkeypatch):
-    """npx.CMD reaches subprocess.run as one raw cmd.exe string.
+def test_knip_spawn_passes_cmd_shim_as_direct_argv(tmp_path):
+    """npx.CMD reaches the bounded runner as one direct argv element.
 
-    Fail-pre: knip spawned the resolved shim bare (WinError 193).
-    The consumer seam is pinned by swapping in the base
-    ``shim_command_line`` directly — never patch ``os.name`` here,
-    a leaked value flips pathlib Windows-flavoured for teardown.
-    The NT gate itself is pinned in base tests.
+    The runner prepares the spawn internally, so the adapter seam
+    must see the raw argv list — never a shell string — with the run
+    root (cwd, broader than the scanned subdir) as the kill
+    resolution root.
     """
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
     (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
     (tmp_path / "node_modules" / ".bin" / "knip").touch()
     captured: dict[str, object] = {}
 
     def _fake_run(cmd, **kwargs):
         captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
         return SimpleNamespace(stdout='{"issues": []}', returncode=0)
 
-    import amussis.languages.typescript.detectors.knip_adapter as knip_mod
-
-    monkeypatch.setattr(knip_mod, "prepare_spawn_command", shim_command_line)
     with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
         patch(
             "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value=r"C:\Program Files\nodejs\npx.CMD",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             side_effect=_fake_run,
         ),
+    ):
+        from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+        data, status, _root = _run_knip(src_dir)
+    assert status.state == "ok"
+    assert data == {"issues": []}
+    argv = captured["cmd"]
+    assert isinstance(argv, list)
+    assert argv[0] == r"C:\Program Files\nodejs\npx.CMD"
+    assert captured["kwargs"]["cwd"] == str(tmp_path)
+    assert captured["kwargs"]["scan_root"] == tmp_path
+    assert captured["kwargs"]["scan_root"] != src_dir
+    assert captured["kwargs"].get("shell", False) is False
+
+
+def test_knip_cmd_shim_becomes_cmd_exe_string_at_spawn(tmp_path, monkeypatch):
+    """End to end through the real runner: npx.CMD argv → cmd.exe string.
+
+    The runner's own ``prepare_spawn_command`` is forced to the base
+    shim builder and ``Popen`` in the runner module is faked, pinning
+    that the adapter hands the runner a direct argv list whose first
+    element is the resolved .CMD path.
+    """
+    import amussis.base.process_runner as runner_mod
+    from amussis.base.exec_resolution import shim_command_line
+
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    captured: dict[str, object] = {}
+
+    class _FakePopen:
+        def __init__(self, cmd, **kwargs):
+            captured["spawn"] = cmd
+            self.returncode = 0
+            self.stdout = None
+            self.stderr = None
+            self.stdin = None
+
+        def communicate(self, input=None, timeout=None):
+            return ('{"issues": []}', "")
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(runner_mod, "prepare_spawn_command", shim_command_line)
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _FakePopen)
+    with patch(
+        "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+        return_value=r"C:\Program Files\nodejs\npx.CMD",
     ):
         from amussis.languages.typescript.detectors.knip_adapter import _run_knip
 
         data, status, _root = _run_knip(tmp_path)
     assert status.state == "ok"
     assert data == {"issues": []}
-    spawn = captured["cmd"]
+    spawn = captured["spawn"]
     assert isinstance(spawn, str)
     assert spawn.startswith('cmd.exe /d /s /c "')
-    assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
+    assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn
+
+
+def test_knip_truncated_output_is_error_not_clean(tmp_path):
+    """A capped stdout is an incomplete report, not a clean/parse verdict."""
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = BoundedCompletedProcess(
+        ["npx"], 0, '{"issues": []}', "", output_truncated=True
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
+            return_value=completed,
+        ),
+    ):
+        from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+        data, status, _root = _run_knip(tmp_path)
+    assert data is None
+    assert status.state == "error"
+    assert "truncated" in status.detail
 
 
 def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
@@ -339,7 +419,7 @@ def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):
@@ -366,7 +446,7 @@ def test_cmd_exports_refuses_when_the_scan_path_does_not_exist(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
         ) as run_mock,
         pytest.raises(CommandError) as excinfo,
     ):
@@ -409,7 +489,7 @@ def test_detect_dead_exports_measures_a_flat_layout_given_the_root(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):
@@ -433,7 +513,7 @@ def test_knip_timeout_is_a_refusal_not_a_clean_result(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             side_effect=subprocess.TimeoutExpired("npx", 120),
         ),
     ):
@@ -456,7 +536,7 @@ def test_knip_that_cannot_execute_is_a_refusal_not_a_clean_result(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             side_effect=FileNotFoundError("npx"),
         ),
     ):
@@ -476,7 +556,7 @@ def test_cmd_exports_clean_knip_run_exits_zero(tmp_path, capsys):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):
@@ -505,7 +585,7 @@ def test_cmd_exports_refuses_when_knip_could_not_run_despite_a_report(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
         pytest.raises(CommandError) as excinfo,
@@ -541,7 +621,7 @@ def test_cmd_exports_accepts_exit_code_one_as_a_completed_run(tmp_path, capsys):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
         patch.object(exports_mod, "rel", side_effect=lambda p: p),
@@ -574,7 +654,7 @@ def test_flat_symbol_line_is_read_instead_of_the_character_offset(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
         patch(
@@ -612,7 +692,7 @@ def test_tolerant_scan_path_is_silent_on_a_clean_run(tmp_path, capsys):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):
@@ -643,7 +723,7 @@ def test_untrusted_knip_refused_before_spawn_with_coverage(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
         ) as run_mock,
         runtime_scope(runtime),
     ):
@@ -676,7 +756,7 @@ def test_untrusted_knip_partial_allow_still_refuses_cmd_exports(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
         ) as run_mock,
         runtime_scope(runtime),
         pytest.raises(CommandError) as excinfo,
@@ -704,7 +784,7 @@ def test_knip_spawn_uses_no_install_not_yes(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             side_effect=_fake_run,
         ),
     ):
@@ -732,7 +812,7 @@ def test_knip_missing_binary_is_install_remedy_not_generic_error(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):
@@ -761,7 +841,7 @@ def test_knip_other_failure_is_error_not_missing_tool(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):
@@ -784,7 +864,7 @@ def test_knip_empty_output_without_missing_marker_stays_empty_output(tmp_path):
             return_value="/usr/bin/npx",
         ),
         patch(
-            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
             return_value=completed,
         ),
     ):

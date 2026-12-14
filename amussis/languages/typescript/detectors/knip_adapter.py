@@ -22,12 +22,9 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
-from amussis.base.exec_resolution import (
-    build_child_env,
-    prepare_spawn_command,
-    resolve_tool_path,
-)
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
@@ -296,22 +293,26 @@ def _run_knip(
         logger.debug("knip: %s", refusal)
         return None, KnipRunStatus("refused", refusal), None
     try:
-        result = subprocess.run(
-            prepare_spawn_command([
+        # Bounded runner: direct argv (shim wrapping and env scrubbing
+        # happen inside), stdin DEVNULL when no input is fed, per-stream
+        # caps, ambient scan deadline, tree termination on timeout.
+        # ``scan_root`` is *run_root*, not the scanned subdir *path*:
+        # Windows taskkill resolution excludes only ``scan_root``, and
+        # excluding the broader run root (the cwd) also excludes a
+        # planted killer sitting in run_root outside the scanned subdir.
+        result = run_bounded(
+            [
                 npx_path,
                 "--no-install",
                 "knip",
                 "--reporter",
                 "json",
                 "--no-gitignore",
-            ]),
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
+            ],
             cwd=str(run_root),
             timeout=timeout,
-            env=build_child_env(),
-        )  # nosec B603
+            scan_root=run_root,
+        )
     except FileNotFoundError:
         logger.debug("knip: npx not found")
         return None, KnipRunStatus("missing_npx", "npx could not be executed"), None
@@ -321,6 +322,20 @@ def _run_knip(
     except OSError as exc:
         logger.debug("knip: OSError: %s", exc)
         return None, KnipRunStatus("error", str(exc)), None
+
+    # A capped stream is an incomplete report (or incomplete error
+    # output): parsing the kept prefix could read a cut JSON document
+    # as a clean or error verdict, so truncation is its own execution
+    # failure — the tree's exports were not checked.
+    if getattr(result, "truncated", False):
+        logger.debug("knip: output truncated at the size cap")
+        return (
+            None,
+            KnipRunStatus(
+                "error", "knip output exceeded the size cap and was truncated"
+            ),
+            None,
+        )
 
     stdout = result.stdout.strip()
     combined_output = f"{getattr(result, 'stdout', '') or ''}\n{getattr(result, 'stderr', '') or ''}"

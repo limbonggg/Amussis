@@ -22,11 +22,18 @@ from amussis.languages.cxx.detectors.security_results import (
 )
 
 from amussis.languages.cxx.cppcheck_diagnostics import configuration_checked_result
+from amussis.languages.cxx.tool_argv import run_tool_argv
 
 # Consent declarations for --untrusted-project mode. clang-tidy loads the
 # project's compile database (-p .) and .clang-tidy configuration and runs
 # the compiler frontend over project sources; cppcheck runs with fixed
 # arguments over source text only and reads no project configuration.
+# Honest boundary: the phase runner passes --inline-suppr, so cppcheck
+# suppression comments in the scanned sources are honoured there (no
+# code executes; findings can be silenced by the source author). On
+# Windows both tools spawn a literal argv list (see tool_argv) instead
+# of a POSIX-quoted shell string, so a hostile repo filename stays one
+# argument and no repo-local executable is selected.
 CLANG_TIDY_CAPABILITIES = ("reads_project_config", "executes_project_build")
 CPPCHECK_CAPABILITIES: tuple[str, ...] = ()
 
@@ -282,13 +289,11 @@ def _scan_root_from_files(files: list[str]) -> Path | None:
 
 
 
-def _relative_tool_args(files: list[str], scan_root: Path) -> str:
-    return " ".join(
-        shlex.quote(
-            str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
-        )
+def _relative_tool_argv(files: list[str], scan_root: Path) -> list[str]:
+    return [
+        str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
         for filepath in files
-    )
+    ]
 
 
 
@@ -310,13 +315,22 @@ def _tool_result_state(result: ToolRunResult) -> ToolState:
 def _run_clang_tidy_invocation(
     scan_root: Path, source_files: list[str]
  ) -> CxxToolScanResult:
-    file_args = _relative_tool_args(source_files, scan_root)
-    result = run_tool_result(
-        f"clang-tidy -p . --quiet -checks=-*,clang-analyzer-security*,cert-* {file_args}",
-        scan_root,
-        _parse_clang_tidy_output,
-        capabilities=CLANG_TIDY_CAPABILITIES,
-    )
+    argv_tail = [
+        "-p", ".", "--quiet", "-checks=-*,clang-analyzer-security*,cert-*",
+        *_relative_tool_argv(source_files, scan_root),
+    ]
+    if os.name == "nt":
+        result = run_tool_argv(
+            "clang-tidy", argv_tail, scan_root, _parse_clang_tidy_output,
+            capabilities=CLANG_TIDY_CAPABILITIES,
+        )
+    else:
+        result = run_tool_result(
+            shlex.join(["clang-tidy", *argv_tail]),
+            scan_root,
+            _parse_clang_tidy_output,
+            capabilities=CLANG_TIDY_CAPABILITIES,
+        )
     state = _tool_result_state(result)
     return CxxToolScanResult(
         tool="clang-tidy",
@@ -369,16 +383,24 @@ def _run_clang_tidy(scan_root: Path, files: list[str]) -> CxxToolScanResult:
 
 
 def _run_cppcheck_invocation(scan_root: Path, files: list[str]) -> CxxToolScanResult:
-    file_args = _relative_tool_args(files, scan_root)
-    result = run_tool_result(
-        (
-            "cppcheck --template='{file}:{line}:{severity}:{id}:{message}' "
-            f"--enable=all --quiet {file_args}"
-        ),
-        scan_root,
-        _parse_cppcheck_output,
-        capabilities=CPPCHECK_CAPABILITIES,
-    )
+    argv_tail = [
+        "--template={file}:{line}:{severity}:{id}:{message}",
+        "--enable=all",
+        "--quiet",
+        *_relative_tool_argv(files, scan_root),
+    ]
+    if os.name == "nt":
+        result = run_tool_argv(
+            "cppcheck", argv_tail, scan_root, _parse_cppcheck_output,
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
+    else:
+        result = run_tool_result(
+            shlex.join(["cppcheck", *argv_tail]),
+            scan_root,
+            _parse_cppcheck_output,
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
     result = configuration_checked_result(result)
     state = _tool_result_state(result)
     return CxxToolScanResult(

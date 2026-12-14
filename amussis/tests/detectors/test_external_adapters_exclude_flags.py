@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.languages.python._security import detect_python_security
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.detectors.unused import detect_unused
@@ -20,12 +21,13 @@ class TestRuffSmellsExcludeFlag:
 
         def _capture_run(cmd, **kwargs):
             captured_cmd.extend(cmd)
-            mock_result = MagicMock()
-            mock_result.stdout = "[]"
-            return mock_result
+            return BoundedCompletedProcess(cmd, 0, "[]", "")
 
         fake_dirs = [str(tmp_path / ".venv"), str(tmp_path / "node_modules")]
-        with patch("subprocess.run", side_effect=_capture_run), patch(
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=_capture_run,
+        ), patch(
             "amussis.languages.python.detectors.ruff_smells._collect_exclude_dirs",
             return_value=fake_dirs,
         ):
@@ -42,11 +44,12 @@ class TestRuffSmellsExcludeFlag:
 
         def _capture_run(cmd, **kwargs):
             captured_cmd.extend(cmd)
-            mock_result = MagicMock()
-            mock_result.stdout = "[]"
-            return mock_result
+            return BoundedCompletedProcess(cmd, 0, "[]", "")
 
-        with patch("subprocess.run", side_effect=_capture_run), patch(
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=_capture_run,
+        ), patch(
             "amussis.languages.python.detectors.ruff_smells._collect_exclude_dirs",
             return_value=[],
         ):
@@ -63,12 +66,13 @@ class TestRuffUnusedExcludeFlag:
 
         def _capture_run(cmd, **kwargs):
             captured_cmd.extend(cmd)
-            mock_result = MagicMock()
-            mock_result.stdout = "[]"
-            return mock_result
+            return BoundedCompletedProcess(cmd, 0, "[]", "")
 
         fake_dirs = [str(tmp_path / ".venv"), str(tmp_path / "__pycache__")]
-        with patch("subprocess.run", side_effect=_capture_run), patch(
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=_capture_run,
+        ), patch(
             "amussis.languages.python.detectors.unused._collect_exclude_dirs",
             return_value=fake_dirs,
         ), patch(
@@ -88,11 +92,12 @@ class TestRuffUnusedExcludeFlag:
 
         def _capture_run(cmd, **kwargs):
             captured_cmd.extend(cmd)
-            mock_result = MagicMock()
-            mock_result.stdout = "[]"
-            return mock_result
+            return BoundedCompletedProcess(cmd, 0, "[]", "")
 
-        with patch("subprocess.run", side_effect=_capture_run), patch(
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=_capture_run,
+        ), patch(
             "amussis.languages.python.detectors.unused._collect_exclude_dirs",
             return_value=[],
         ), patch(
@@ -120,7 +125,10 @@ class TestBanditSecurityExcludeFlag:
             mock_result.returncode = 0
             return mock_result
 
-        with patch("subprocess.run", side_effect=_capture_run), patch(
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            side_effect=_capture_run,
+        ), patch(
             "amussis.languages.python._security.load_config",
             return_value={"exclude": ["vendored_lib"]},
         ):

@@ -252,7 +252,10 @@ def test_ruff_invocation_is_isolated_and_bounded(tmp_path: Path) -> None:
         captured["kwargs"] = kwargs
         return subprocess.CompletedProcess(cmd, 0, "[]", "")
 
-    with patch("subprocess.run", side_effect=_fake_run), _project_scope(project):
+    with patch(
+        "amussis.languages.python.detectors.ruff_cli.run_bounded",
+        side_effect=_fake_run,
+    ), _project_scope(project):
         report = ruff_cli.run_check(
             ["/opt/ruff"],
             select="F401",
@@ -275,6 +278,7 @@ def test_ruff_invocation_is_isolated_and_bounded(tmp_path: Path) -> None:
         str(project),
     ]
     assert captured["kwargs"]["cwd"] == project
+    assert captured["kwargs"]["scan_root"] == project
     assert 0 < captured["kwargs"]["timeout"] <= 60
     assert report.status == "ran"
     assert report.diagnostics == []
@@ -295,7 +299,10 @@ def test_detector_invocation_carries_the_isolation_flags(
     monkeypatch.setattr(
         unused_mod, "resolve_tool_path", lambda tool, root, **k: "/opt/ruff" if tool == "ruff" else None
     )
-    with patch("subprocess.run", side_effect=_fake_run), _project_scope(project):
+    with patch(
+        "amussis.languages.python.detectors.ruff_cli.run_bounded",
+        side_effect=_fake_run,
+    ), _project_scope(project):
         entries, _total = detect_unused(project, category="imports")
 
     cmd = captured["cmd"]
@@ -321,7 +328,10 @@ def test_pyflakes_fallback_launch_is_hardened(
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(unused_mod, "importlib", SimpleNamespace(util=_Util))
-    with patch("subprocess.run", side_effect=_fake_run), _project_scope(tmp_path):
+    with patch(
+        "amussis.languages.python.detectors.unused.run_bounded",
+        side_effect=_fake_run,
+    ), _project_scope(tmp_path):
         assert unused_mod._try_pyflakes(tmp_path, "all") == []
 
     assert captured["cmd"][:4] == [sys.executable, "-P", "-m", "pyflakes"]
@@ -338,7 +348,10 @@ class TestNonZeroExitIsDetectorFailure:
         monkeypatch.setattr(
             unused_mod, "resolve_tool_path", lambda tool, root, **k: "/opt/ruff" if tool == "ruff" else None
         )
-        with patch("subprocess.run", side_effect=_fake_run), _project_scope(tmp_path):
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=_fake_run,
+        ), _project_scope(tmp_path):
             return unused_mod._try_ruff(tmp_path, "imports")
 
     def test_rc_two_with_empty_report_is_not_clean(self, tmp_path, monkeypatch):

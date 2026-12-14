@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
+from amussis.engine.detectors.jscpd_adapter import JscpdResult
 from amussis.languages._framework.base.types import LangConfig, LangValueSpec
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.python import PythonConfig
@@ -128,7 +129,11 @@ def test_boilerplate_phase_honors_the_plugin_floor(monkeypatch) -> None:
     config.file_finder = lambda _path: []
     run = make_lang_run(config)
 
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: entries)
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=entries),
+    )
 
     issues, _potentials = review_mod.phase_boilerplate_duplication(Path("."), run)
 

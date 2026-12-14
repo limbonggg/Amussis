@@ -35,6 +35,7 @@ from pathlib import Path
 
 from amussis.base.discovery.source import collect_exclude_dirs as _collect_exclude_dirs
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
@@ -218,11 +219,34 @@ def _ruff_smells_coverage(report: RuffReport) -> DetectorCoverageStatus | None:
     what keeps the ``smells`` potential and findings. Confidence follows the
     other optional-tool adapters (bandit, import-linter, knip): a known-absent
     dependency is 0.6, a run that failed after the tool answered is 0.75.
+    A consent refusal shares the missing-tool confidence (the same
+    supplemental set went unchecked) but its remediation is the refusal's own
+    detail, which names the exact ``--allow-tool-execution`` flag.
     """
     if report.status == "ran":
         return None
 
     detail = f" ({report.detail})" if report.detail else ""
+    if report.status == TOOL_EXECUTION_REFUSED_KIND:
+        return DetectorCoverageStatus(
+            detector=_SMELLS_DETECTOR,
+            status="reduced",
+            confidence=0.6,
+            summary=(
+                "ruff was refused under --untrusted-project consent — "
+                "supplemental ruff smell rules were not checked; the custom "
+                f"smell detectors still ran{detail}."
+            ),
+            impact=_RUFF_SMELLS_IMPACT,
+            remediation=(
+                report.detail
+                or "Rerun with --allow-tool-execution executes_project_tool "
+                "to allow the ruff module launcher."
+            ),
+            tool=_RUFF_TOOL,
+            reason=TOOL_EXECUTION_REFUSED_KIND,
+        )
+
     if report.status == "missing_tool":
         return DetectorCoverageStatus(
             detector=_SMELLS_DETECTOR,

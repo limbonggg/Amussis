@@ -3332,8 +3332,8 @@ def test_hardening_is_noop_without_anchor_key(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Per-adapter capture: the env handed to the spawn seam is scrubbed and
-# keeps the operator config.
+# Per-adapter capture: the env the real bounded runner actually delivers
+# to the child Popen is scrubbed and keeps the operator config.
 # ---------------------------------------------------------------------------
 
 
@@ -3349,6 +3349,26 @@ def _completed(stdout: str = "{}", returncode: int = 0, stderr: str = ""):
     )
 
 
+def _fake_popen_class(captured: dict, stdout: str):
+    """Fake ``subprocess.Popen`` capturing the env the real runner delivers.
+
+    The class deliberately exposes no ``stdout``/``stderr`` pipes and no
+    ``wait``: ``run_bounded`` then takes its ``communicate`` branch,
+    whose result the adapters parse exactly as a real run's.
+    """
+
+    class FakePopen:
+        def __init__(self, cmd, **kwargs):
+            captured.update(kwargs)
+            captured["cmd"] = cmd
+            self.returncode = 0
+
+        def communicate(self, timeout=None):
+            return stdout, ""
+
+    return FakePopen
+
+
 def test_bandit_adapter_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(ANCHOR_KEY, "secret")
     monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", "/tmp/op.json")
@@ -3356,12 +3376,9 @@ def test_bandit_adapter_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     captured: dict = {}
 
-    def fake_run(cmd, **kwargs):
-        captured.update(kwargs)
-        captured["cmd"] = cmd
-        return _completed('{"results": []}')
-
-    monkeypatch.setattr(bandit_adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        subprocess, "Popen", _fake_popen_class(captured, '{"results": []}')
+    )
     bandit_adapter._run_bandit([Path("file.py")], None, timeout=10, recursive=False)
     _assert_scrubbed(captured.get("env"))
 
@@ -3373,11 +3390,7 @@ def test_ruff_cli_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     captured: dict = {}
 
-    def fake_run(cmd, **kwargs):
-        captured.update(kwargs)
-        return _completed("[]")
-
-    monkeypatch.setattr(ruff_cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen_class(captured, "[]"))
     ruff_cli.run_check(
         ["ruff"],
         select="F401",
@@ -3398,11 +3411,7 @@ def test_import_linter_env_scrubbed(
 
     captured: dict = {}
 
-    def fake_run(cmd, **kwargs):
-        captured.update(kwargs)
-        return _completed("")
-
-    monkeypatch.setattr(import_linter_adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen_class(captured, ""))
     config_dir = tmp_path / "proj"
     config_dir.mkdir()
     (config_dir / ".importlinter").write_text(
@@ -3443,11 +3452,7 @@ def test_knip_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
 
     captured: dict = {}
 
-    def fake_run(cmd, **kwargs):
-        captured.update(kwargs)
-        return _completed("{}")
-
-    monkeypatch.setattr(knip_adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen_class(captured, "{}"))
     monkeypatch.setattr(
         knip_adapter, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/npx"
     )
@@ -3610,7 +3615,9 @@ def test_coordinator_git_baseline_env_scrubbed(
 
     head, _ = coordinator.git_baseline(tmp_path, subprocess_run=fake_run)
     assert head == "abc123"
-    assert len(captured_list) == 2
+    # Working-tree status is intentionally not measured (see git_baseline):
+    # the rev-parse probe is the only spawn.
+    assert len(captured_list) == 1
     for kwargs in captured_list:
         _assert_scrubbed(kwargs.get("env"))
 

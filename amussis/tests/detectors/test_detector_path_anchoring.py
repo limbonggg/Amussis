@@ -19,7 +19,7 @@ import pytest
 import amussis.languages._framework.base.shared_phases_review as shared_review
 from amussis.base.discovery.source import find_py_files
 from amussis.engine.detectors.dupes import detect_duplicates
-from amussis.engine.detectors.jscpd_adapter import _parse_jscpd_report
+from amussis.engine.detectors.jscpd_adapter import JscpdResult, _parse_jscpd_report
 from amussis.engine.detectors.naming import detect_naming_inconsistencies
 from amussis.engine.detectors.security.detector import detect_security_issues
 from amussis.languages._framework.base.shared_phases_review import (
@@ -212,7 +212,11 @@ def test_boilerplate_summary_is_project_relative(project, monkeypatch):
         ]
     }
     parsed = _parse_jscpd_report(report, project.root)
-    monkeypatch.setattr(shared_review, "detect_with_jscpd", lambda path: parsed)
+    monkeypatch.setattr(
+        shared_review,
+        "detect_with_jscpd_result",
+        lambda path: JscpdResult(entries=parsed),
+    )
 
     def run():
         issues, _ = phase_boilerplate_duplication(project.root, _BoilerplateLang())

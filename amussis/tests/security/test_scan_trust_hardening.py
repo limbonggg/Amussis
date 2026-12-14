@@ -15,6 +15,7 @@ import pytest
 from amussis.app.commands.scan import preflight as scan_preflight_mod
 from amussis.base.discovery.paths import is_within
 from amussis.base.discovery.source import _git_ignored_relpaths, find_py_files
+from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._state.progression_io import append_progression_event
 from amussis.engine.detectors import jscpd_adapter
@@ -302,19 +303,36 @@ def test_knip_and_tsc_bare_npx_resolve_outside_tree(tmp_path: Path, monkeypatch)
     _executable(tools / "jscpd")
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo), str(tools)]))
     # knip: missing npx is a typed status; with hostile PATH first, the safe
-    # npx (outside tree) must be the one used — observed via subprocess argv.
+    # npx (outside tree) must be the one used — observed via the argv handed
+    # to the bounded runner. Execution moved from ``subprocess.run`` to
+    # ``knip_adapter.run_bounded``; patching the old seam misses it entirely
+    # and the real safe npx runs instead, whose empty stdout correctly
+    # yields ``empty_output`` (knip must emit a JSON report to be ``ok``).
     seen: dict = {}
 
-    def fake_run(argv, **kwargs):
+    def fake_run_bounded(argv, **kwargs):
         seen["argv"] = argv
-        return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+        seen["kwargs"] = kwargs
+        return BoundedCompletedProcess(argv, 0, stdout="{}", stderr="")
 
     (repo / "node_modules" / ".bin").mkdir(parents=True)
     _executable(repo / "node_modules" / ".bin" / "knip")
-    with patch.object(knip_adapter.subprocess, "run", fake_run):
-        data, status, _root = knip_adapter._run_knip(repo)
+    with patch.object(knip_adapter, "run_bounded", fake_run_bounded):
+        data, status, run_root = knip_adapter._run_knip(repo)
     assert status.state == "ok"
+    assert data == {}
+    assert run_root == repo.resolve()
     assert seen["argv"][0] == os.path.abspath(safe_npx)
+    # Consent invariant: bare npx stays --no-install, never --yes.
+    assert seen["argv"][1:] == [
+        "--no-install",
+        "knip",
+        "--reporter",
+        "json",
+        "--no-gitignore",
+    ]
+    assert seen["kwargs"]["cwd"] == str(repo.resolve())
+    assert Path(seen["kwargs"]["scan_root"]) == repo.resolve()
 
     # tsc prefix: bare npx/tsc must resolve outside the project tree.
     prefix = ts_unused._tsc_prefix(repo)

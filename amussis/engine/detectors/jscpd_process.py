@@ -3,7 +3,13 @@
 Pure move out of :mod:`amussis.engine.detectors.jscpd_adapter` so the
 adapter stays under the module-size ratchet. The adapter re-imports
 every name below, so the ``jscpd_adapter._run_jscpd_command`` patch
-seam tests rely on keeps intercepting ``detect_with_jscpd``.
+seam tests rely on keeps intercepting ``detect_with_jscpd_result``,
+the adapter's status-carrying entry point (its ``JscpdResult``
+carrier separates "ran, no duplicates" from "not measured"). The
+bounded spawn itself is owned by
+:func:`amussis.base.process_runner.run_bounded`; this module only
+adapts its result to ``subprocess.CompletedProcess`` and raises on a
+nonzero exit for the adapter's existing handlers.
 """
 
 from __future__ import annotations

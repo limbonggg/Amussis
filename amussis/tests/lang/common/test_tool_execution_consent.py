@@ -363,7 +363,10 @@ def test_untrusted_local_jscpd_refused_before_spawn(tmp_path, monkeypatch):
         jscpd_adapter, "_run_jscpd_command", lambda *a, **k: calls.append(a)
     )
     with runtime_scope(_untrusted()):
-        assert jscpd_adapter.detect_with_jscpd(tmp_path) is None
+        result = jscpd_adapter.detect_with_jscpd_result(tmp_path)
+    assert result.entries is None
+    assert result.refusal is not None
+    assert "--allow-tool-execution reads_project_config" in result.refusal
     assert calls == []
 
 
@@ -378,8 +381,12 @@ def test_untrusted_local_jscpd_allowed_invokes_runner(tmp_path, monkeypatch):
         jscpd_adapter, "_run_jscpd_command", lambda *a, **k: calls.append(a)
     )
     with runtime_scope(_untrusted({"reads_project_config"})):
-        jscpd_adapter.detect_with_jscpd(tmp_path)
+        result = jscpd_adapter.detect_with_jscpd_result(tmp_path)
     assert len(calls) == 1
+    # Allowed to run, but the fake runner wrote no report: unmeasured,
+    # and crucially not a refusal.
+    assert result.entries is None
+    assert result.refusal is None
 
 
 def test_untrusted_npx_jscpd_needs_network_capability(tmp_path, monkeypatch):
@@ -396,7 +403,10 @@ def test_untrusted_npx_jscpd_needs_network_capability(tmp_path, monkeypatch):
         jscpd_adapter, "_run_jscpd_command", lambda *a, **k: calls.append(a)
     )
     with runtime_scope(_untrusted({"reads_project_config", "executes_project_tool"})):
-        assert jscpd_adapter.detect_with_jscpd(tmp_path) is None
+        result = jscpd_adapter.detect_with_jscpd_result(tmp_path)
+    assert result.entries is None
+    assert result.refusal is not None
+    assert "--allow-tool-execution network" in result.refusal
     assert calls == []
 
 

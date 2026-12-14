@@ -4,7 +4,7 @@ Replaces boilerplate_duplication.py with a thin adapter around jscpd
 (https://github.com/kucherenko/jscpd), which uses proper per-language
 tokenisation and supports type-2 clones (renamed identifiers).
 
-Falls back gracefully to None when jscpd/npx is not installed.
+Falls back gracefully (``entries=None``) when jscpd/npx is not installed.
 
 The scan root's gitignored set (computed by the discovery layer) is
 threaded in as ``--ignore`` globs together with ``--no-gitignore``:
@@ -24,6 +24,7 @@ import os
 import signal
 import subprocess  # nosec B404
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.source import (
@@ -288,6 +289,21 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
     return None
 
 
+@dataclass(frozen=True)
+class JscpdResult:
+    """Duplication entries plus the consent-refusal detail, when refused.
+
+    ``entries=None`` means nothing was measured (tool missing, failed, or
+    refused); ``entries=[]`` means jscpd ran and found no duplicates.
+    ``refusal`` carries the exact ``tool_execution_refusal(...)`` message
+    when ``--untrusted-project`` consent denied the run, so a caller can
+    surface the operator remedy instead of generic missing-tool advice.
+    """
+
+    entries: list[dict] | None
+    refusal: str | None = None
+
+
 # Consent declarations for --untrusted-project mode: a locally installed
 # jscpd interprets the project's .jscpd.json configuration; the pinned
 # npx fallback additionally fetches the exact-version package from the
@@ -297,8 +313,13 @@ _JSCPD_LOCAL_CAPABILITIES = ("reads_project_config",)
 _JSCPD_NPX_CAPABILITIES = ("reads_project_config", "network", "executes_project_tool")
 
 
-def detect_with_jscpd(path: Path) -> list[dict] | None:
-    """Run jscpd on *path* and return duplication entries, or None on failure."""
+def detect_with_jscpd_result(path: Path) -> JscpdResult:
+    """Run jscpd on *path*; return entries, or ``entries=None`` on failure.
+
+    A consent refusal returns ``entries=None`` with ``refusal`` set to the
+    exact policy message, distinguishing "operator denied this tool" from
+    a missing or broken jscpd.
+    """
     cmd_prefix = _resolve_jscpd_command(path)
     if cmd_prefix is not None:
         capabilities = (
@@ -310,7 +331,7 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                 "Boilerplate duplication detection skipped: " + refusal
             )
             logger.debug("jscpd: %s", refusal)
-            return None
+            return JscpdResult(entries=None, refusal=refusal)
     if cmd_prefix is None:
         warn_best_effort(
             "Boilerplate duplication detection skipped: jscpd/npx not found. "
@@ -318,7 +339,7 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
             "fallback with operator-scoped `allow_jscpd_npx`."
         )
         logger.debug("jscpd: neither jscpd nor npx found — skipping")
-        return None
+        return JscpdResult(entries=None)
 
     timeout_seconds = _jscpd_timeout_seconds()
     gitignore_relpaths = get_gitignore_exclude_relpaths(path)
@@ -366,7 +387,7 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                 "Install with `npm install -g jscpd`."
             )
             logger.debug("jscpd: command not found at runtime — skipping")
-            return None
+            return JscpdResult(entries=None)
         except subprocess.CalledProcessError as exc:
             warn_best_effort(
                 "Boilerplate duplication detection skipped: jscpd exited with "
@@ -377,21 +398,21 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                 exc.returncode,
                 (exc.stderr or "").strip()[:500],
             )
-            return None
+            return JscpdResult(entries=None)
         except OSError as exc:
             warn_best_effort(
                 "Boilerplate duplication detection skipped: jscpd failed to run "
                 f"({type(exc).__name__}: {_reason_text(exc)})."
             )
             logger.debug("jscpd: OS error running jscpd: %s", exc)
-            return None
+            return JscpdResult(entries=None)
         except subprocess.TimeoutExpired:
             warn_best_effort(
                 "Boilerplate duplication detection skipped: "
                 f"jscpd timed out after {timeout_seconds}s."
             )
             logger.debug("jscpd: timed out")
-            return None
+            return JscpdResult(entries=None)
 
         report_file = Path(tmpdir) / "jscpd-report.json"
         if not report_file.exists():
@@ -399,7 +420,7 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                 "Boilerplate duplication detection skipped: jscpd produced no report."
             )
             logger.debug("jscpd: no report file produced — treating as unmeasured")
-            return None
+            return JscpdResult(entries=None)
 
         try:
             report = json.loads(report_file.read_text(encoding="utf-8"))
@@ -409,14 +430,15 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                 f"unreadable ({type(exc).__name__}: {_reason_text(exc)})."
             )
             logger.debug("jscpd: failed to parse report: %s", exc)
-            return None
+            return JscpdResult(entries=None)
 
-        return _parse_jscpd_report(report, path)
+        return JscpdResult(entries=_parse_jscpd_report(report, path))
 
 
 __all__ = [
     "_parse_jscpd_report",
     "_resolve_jscpd_command",
     "_run_jscpd_command",
-    "detect_with_jscpd",
+    "JscpdResult",
+    "detect_with_jscpd_result",
 ]

@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.paths import is_within
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.base.output.terminal import safe_block, safe_display, strip_terminal_controls
 from amussis.languages._framework.base.types import DetectorCoverageStatus
@@ -851,26 +851,21 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
             logger.debug("import-linter: could not stage config — %s", exc)
             return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
 
-        env = build_child_env({"COLUMNS": _IMPORT_LINTER_COLUMNS})
         existing_pythonpath = os.environ.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = str(stage_dir) + (
-            os.pathsep + existing_pythonpath if existing_pythonpath else ""
-        )
-        child_env = build_child_env(base=env)
+        env = {"COLUMNS": _IMPORT_LINTER_COLUMNS, "PYTHONPATH": str(stage_dir) + (os.pathsep + existing_pythonpath if existing_pythonpath else "")}
         if (consent_refusal := tool_execution_refusal(IMPORT_LINTER_CAPABILITIES)) is not None:
             logger.debug("import-linter: %s", consent_refusal)
             return _empty_result("refused", consent_refusal, reason=TOOL_EXECUTION_REFUSED_KIND)
         try:
-            result = subprocess.run(
-                prepare_spawn_command(
-                    [lint_imports_path, str(stage_dir / config_file.name), "--no-cache"]
-                ),
+            result = run_bounded(
+                [lint_imports_path, str(stage_dir / config_file.name), "--no-cache"],
                 capture_output=True,
                 text=True,
                 cwd=stage_dir,
                 timeout=_IMPORT_LINTER_TIMEOUT_SECONDS,
-                env=child_env,
-            )  # nosec B603
+                env=env,
+                scan_root=config_dir,
+            )
         except FileNotFoundError as exc:
             logger.debug("import-linter: lint-imports could not be executed — %s", exc)
             return _empty_result("missing_tool", safe_display(str(exc), limit=_DETAIL_LIMIT))
@@ -882,6 +877,11 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
         except OSError as exc:
             logger.debug("import-linter: execution failed — %s", exc)
             return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
+
+    if getattr(result, "output_truncated", False) is True or getattr(result, "stderr_truncated", False) is True or getattr(result, "truncated", False) is True:
+        detail = f"lint-imports output exceeded the capture cap and was truncated (exit code {result.returncode})"
+        logger.debug("import-linter: truncated output — %s", detail)
+        return _empty_result("parse_error", detail, residual_risks=_RESIDUAL_RISKS)
 
     if result.returncode == 0:
         return _empty_result("ran", residual_risks=_RESIDUAL_RISKS)

@@ -114,7 +114,7 @@ def _write_duplicate_project(root: Path) -> None:
 def fake_jscpd(monkeypatch):
     """Serve a real jscpd JSON report through the adapter's subprocess seam.
 
-    Only the external process is faked: ``detect_with_jscpd`` still resolves a
+    Only the external process is faked: ``detect_with_jscpd_result`` still resolves a
     command, reads ``jscpd-report.json`` from the output directory, and parses
     it with the real ``_parse_jscpd_report``, so the entry key space is the one
     production produces.

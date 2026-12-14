@@ -14,7 +14,7 @@ import signal
 import subprocess  # nosec B404
 import threading
 import time
-from typing import Any
+from typing import Any, Literal, TypedDict, TypeVar, Unpack, overload
 
 from amussis.base.exec_resolution import (
     build_child_env,
@@ -41,11 +41,16 @@ _TASKKILL_TIMEOUT_SECONDS = 10
 _DRAIN_GRACE_SECONDS = 2.0
 
 
-class BoundedCompletedProcess(subprocess.CompletedProcess[str]):
-    """Text completed process flagged when a stream hit the output cap.
+_OutputT = TypeVar("_OutputT")
 
-    Callers must not parse flagged output as if complete (cut JSON must
-    surface as truncation, not a parse verdict); exit code is unaffected.
+
+class BoundedCompletedProcess(subprocess.CompletedProcess[_OutputT]):
+    """Completed process flagged when a captured stream hit the cap.
+
+    Callers must not parse flagged output as complete; exit code is
+    unaffected. Stdout/stderr are ``str`` (text), ``bytes`` (binary),
+    or ``None`` (``capture_output=False``; flags are then False,
+    as nothing was captured).
     """
 
     output_truncated: bool
@@ -53,7 +58,7 @@ class BoundedCompletedProcess(subprocess.CompletedProcess[str]):
 
     def __init__(
         self, args: list[str] | str, returncode: int,
-        stdout: str | None = None, stderr: str | None = None, *,
+        stdout: _OutputT | None = None, stderr: _OutputT | None = None, *,
         output_truncated: bool = False, stderr_truncated: bool = False,
     ) -> None:
         super().__init__(args, returncode, stdout, stderr)
@@ -82,10 +87,12 @@ def _drain_stream(stream: Any, limit: int, state: dict[str, Any]) -> None:
                 kept.extend(chunk[:room])
             if len(chunk) > room:
                 truncated = True
+            # Publish per chunk so an unfinishable drain leaves its bytes.
+            state["data"] = kept
+            state["truncated"] = truncated
     except (OSError, ValueError):
         pass
     state["data"] = bytes(kept)
-    state["truncated"] = truncated
 
 
 def _write_stdin(
@@ -122,8 +129,15 @@ def _write_stdin(
             pass
 
 
-def _join_drains(streams: list[Any], threads: list[threading.Thread]) -> None:
-    """Join drain threads, closing pipes a survivor still holds open."""
+def _join_drains(
+    streams: list[Any], threads: list[threading.Thread],
+) -> list[bool]:
+    """Join drain threads, closing pipes a survivor still holds open.
+
+    Returns per-thread still-alive flags: a survivor's stream state was
+    never published, so the caller must flag that stream truncated
+    rather than return its (absent/partial) data as if complete.
+    """
     for thread in threads:
         thread.join(timeout=_DRAIN_GRACE_SECONDS)
     if any(thread.is_alive() for thread in threads):
@@ -134,6 +148,18 @@ def _join_drains(streams: list[Any], threads: list[threading.Thread]) -> None:
                 pass
         for thread in threads:
             thread.join(timeout=_DRAIN_GRACE_SECONDS)
+    return [thread.is_alive() for thread in threads]
+
+
+def _join_writer(writer: threading.Thread, stream: Any) -> None:
+    """Join the stdin writer, closing the pipe a survivor still holds."""
+    writer.join(timeout=_DRAIN_GRACE_SECONDS)
+    if writer.is_alive():
+        try:
+            stream.close()
+        except (AttributeError, OSError, ValueError):
+            pass
+        writer.join(timeout=_DRAIN_GRACE_SECONDS)
 
 
 def _universal_newlines(text: str) -> str:
@@ -149,15 +175,24 @@ def _universal_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _capped_text(value: Any, limit: int, encoding: str, errors: str) -> tuple[str, bool]:
-    """Decode *value* keeping its first *limit* bytes; report truncation."""
+def _capped_stream_value(
+    value: Any, limit: int, encoding: str, errors: str, text: bool,
+) -> tuple[Any, bool]:
+    """Cap one captured stream to its first *limit* bytes.
+
+    Binary returns raw bytes untouched (never decode/re-encode);
+    text decodes with universal newlines. The encode branch only
+    serves injected text doubles in binary mode.
+    """
     if value is None:
-        return "", False
+        return ("", False) if text else (b"", False)
     data = (
         value.encode(encoding, errors) if isinstance(value, str) else bytes(value)
     )
-    decoded = data[:limit].decode(encoding, errors)
-    return _universal_newlines(decoded), len(data) > limit
+    truncated = len(data) > limit
+    if not text:
+        return data[:limit], truncated
+    return _universal_newlines(data[:limit].decode(encoding, errors)), truncated
 
 
 def terminate_process_tree(
@@ -203,6 +238,44 @@ def terminate_process_tree(
         pass
 
 
+class _RunBoundedKwargs(TypedDict, total=False):
+    """Shared keyword options for the ``run_bounded`` overloads."""
+
+    timeout: float | None
+    env: dict[str, str] | None
+    cwd: str | os.PathLike[str] | None
+    max_output_bytes: int
+    encoding: str
+    errors: str
+    check: bool
+    scan_root: str | os.PathLike[str] | None
+    shell: bool
+    input: str | bytes | None
+    max_input_bytes: int
+
+
+@overload
+def run_bounded(
+    cmd: list[str] | tuple[str, ...] | str, *, text: Literal[True] = True,
+    capture_output: Literal[True] = True, **kwargs: Unpack[_RunBoundedKwargs],
+) -> BoundedCompletedProcess[str]: ...
+@overload
+def run_bounded(
+    cmd: list[str] | tuple[str, ...] | str, *, text: Literal[False] = False,
+    capture_output: Literal[True] = True, **kwargs: Unpack[_RunBoundedKwargs],
+) -> BoundedCompletedProcess[bytes]: ...
+@overload
+def run_bounded(
+    cmd: list[str] | tuple[str, ...] | str, *, text: bool = True,
+    capture_output: Literal[False] = False, **kwargs: Unpack[_RunBoundedKwargs],
+) -> BoundedCompletedProcess[None]: ...
+@overload
+def run_bounded(
+    cmd: list[str] | tuple[str, ...] | str, *, text: bool = True,
+    capture_output: bool = True, **kwargs: Unpack[_RunBoundedKwargs],
+) -> BoundedCompletedProcess[Any]: ...
+
+
 def run_bounded(
     cmd: list[str] | tuple[str, ...] | str, *, timeout: float | None = None,
     env: dict[str, str] | None = None, cwd: str | os.PathLike[str] | None = None,
@@ -212,35 +285,28 @@ def run_bounded(
     scan_root: str | os.PathLike[str] | None = None, shell: bool = False,
     input: str | bytes | None = None,
     max_input_bytes: int = DEFAULT_MAX_INPUT_BYTES,
-) -> BoundedCompletedProcess:
+) -> BoundedCompletedProcess[Any]:
     """Run *cmd* synchronously under a timeout and per-stream output caps.
 
     *cmd* goes through :func:`prepare_spawn_command`; *env* is an overlay
-    applied by :func:`build_child_env` (scrubbed last). Reader threads
-    drain stdout/stderr concurrently keeping only the first
-    *max_output_bytes* of each (rest drained/dropped: no full-pipe block,
-    bounded memory). On *timeout* the tree is terminated and
-    ``TimeoutExpired`` carries the capped partial output. The child
-    leads its own session/group so descendants die with it.
-    *text*/*capture_output* exist for ``subprocess.run``-style sites;
-    only bounded text capture is supported, and ``shell=True`` is
-    refused. Truncation is flagged on the result, never folded into
-    the returncode. Decoded streams carry universal-newline
-    translation (CRLF/CR become LF, as with text-mode capture on
-    every platform), so parsers see one platform-independent text
-    contract; byte-exact line endings are not preserved.
-
-    When the ambient runtime context carries a scan child-process
-    deadline, the effective timeout is capped to the remaining scan
-    budget; an exhausted budget raises ``TimeoutExpired`` before
-    anything is spawned.
-
-    Optional *input* (text or bytes, at most *max_input_bytes* encoded)
-    is fed to the child's stdin from a writer thread running alongside
-    the output drains. Oversized input is refused explicitly with
-    ``ValueError`` — before spawning when its size is knowable up
-    front, otherwise as soon as the writer crosses the cap, in which
-    case no result computed from partial input is returned.
+    applied by :func:`build_child_env` (scrubbed last); ``shell=True`` is
+    refused. Modes mirror ``subprocess.run``: text capture (default)
+    decodes with universal newlines; binary capture (``text=False``)
+    retains raw capped bytes untouched; ``capture_output=False``
+    inherits the live streams, result stdout/stderr are ``None``.
+    Captured streams drain concurrently keeping the first
+    *max_output_bytes* each. An explicit timeout or ambient scan
+    deadline bounds wall time; with neither, ``timeout=None`` has no
+    wall-clock bound. On timeout, the caller gets ``TimeoutExpired`` with
+    capped partial output (``None`` when not capturing), with
+    ``output_truncated``/``stderr_truncated`` attributes also set on
+    post-spawn ``CalledProcessError``. Truncation is flagged, never
+    folded into the returncode; an unfinishable drain flags its
+    stream rather than returning partial data unflagged. Optional
+    *input* (at most *max_input_bytes* encoded) is fed from a writer
+    thread; oversized input raises ``ValueError`` (before spawning
+    when knowable). Windows taskkill root: *scan_root*, else child
+    *cwd*, else the current directory.
     """
     if max_output_bytes < 0:
         raise ValueError("max_output_bytes must be >= 0")
@@ -270,8 +336,6 @@ def run_bounded(
                 )
         else:
             raise TypeError("run_bounded input must be str, bytes, or None")
-    if not text or not capture_output:
-        raise ValueError("run_bounded captures bounded text output only")
     if shell:
         raise ValueError("run_bounded does not support shell=True")
     result_args: list[str] | str = cmd if isinstance(cmd, str) else list(cmd)
@@ -286,6 +350,7 @@ def run_bounded(
         )
     spawn_cmd = cmd if isinstance(cmd, str) else prepare_spawn_command(list(cmd))
     child_env = build_child_env(env)
+    kill_root = scan_root if scan_root is not None else cwd
     popen_kwargs: dict[str, Any] = (
         {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         if os.name == "nt"
@@ -293,22 +358,39 @@ def run_bounded(
     )
     proc = subprocess.Popen(
         spawn_cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.PIPE if capture_output else None,
+        stderr=subprocess.PIPE if capture_output else None,
         stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
         cwd=cwd,
         env=child_env,
         **popen_kwargs,
     )
+    stdout_value: Any = None
+    stderr_value: Any = None
+    out_truncated = err_truncated = False
     stdout_state: dict[str, Any] = {}
     stderr_state: dict[str, Any] = {}
+    stdin_state: dict[str, Any] = {}
     out_stream = getattr(proc, "stdout", None)
     err_stream = getattr(proc, "stderr", None)
+    use_wait = callable(getattr(proc, "wait", None))
+    drain_mode = bool(
+        capture_output and out_stream is not None
+        and err_stream is not None and use_wait
+    )
+    writer: threading.Thread | None = None
+    in_stream = getattr(proc, "stdin", None)
     if (
-        out_stream is not None
-        and err_stream is not None
-        and callable(getattr(proc, "wait", None))
+        use_wait and (drain_mode or not capture_output)
+        and input_bytes is not None and in_stream is not None
     ):
+        writer = threading.Thread(
+            target=_write_stdin, daemon=True,
+            args=(in_stream, input_bytes, max_input_bytes, stdin_state),
+        )
+        writer.start()
+    expired = False
+    if drain_mode:
         threads = [
             threading.Thread(target=_drain_stream, daemon=True,
                              args=(out_stream, max_output_bytes, stdout_state)),
@@ -317,91 +399,99 @@ def run_bounded(
         ]
         for thread in threads:
             thread.start()
-        stdin_state: dict[str, Any] = {}
-        writer: threading.Thread | None = None
-        in_stream = getattr(proc, "stdin", None)
-        if input_bytes is not None and in_stream is not None:
-            writer = threading.Thread(
-                target=_write_stdin, daemon=True,
-                args=(in_stream, input_bytes, max_input_bytes, stdin_state),
-            )
-            writer.start()
-        expired = False
         try:
             proc.wait(timeout=effective_timeout)
         except subprocess.TimeoutExpired:
             expired = True
-            terminate_process_tree(proc, scan_root=scan_root)
+            terminate_process_tree(proc, scan_root=kill_root)
             proc.wait()
-        _join_drains([out_stream, err_stream], threads)
+        unfinished = _join_drains([out_stream, err_stream], threads)
         if writer is not None:
-            writer.join(timeout=_DRAIN_GRACE_SECONDS)
-            if writer.is_alive():
-                # The writer is created only after a real stdin is captured.
-                assert in_stream is not None
-                try:
-                    in_stream.close()
-                except (AttributeError, OSError, ValueError):
-                    pass
-                writer.join(timeout=_DRAIN_GRACE_SECONDS)
-        stdout_text = _universal_newlines(
-            bytes(stdout_state.get("data", b"")).decode(encoding, errors)
-        )
-        stderr_text = _universal_newlines(
-            bytes(stderr_state.get("data", b"")).decode(encoding, errors)
-        )
-        out_truncated = bool(stdout_state.get("truncated", False))
-        err_truncated = bool(stderr_state.get("truncated", False))
-        if expired:
-            raise subprocess.TimeoutExpired(
-                result_args, effective_timeout or 0,
-                output=stdout_text, stderr=stderr_text
+            _join_writer(writer, in_stream)
+        if text:
+            stdout_value = _universal_newlines(
+                bytes(stdout_state.get("data", b"")).decode(encoding, errors)
             )
-        if stdin_state.get("overflow"):
-            raise ValueError(
-                f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
+            stderr_value = _universal_newlines(
+                bytes(stderr_state.get("data", b"")).decode(encoding, errors)
             )
+        else:
+            # Raw capped bytes as drained: never decode/re-encode.
+            stdout_value = bytes(stdout_state.get("data", b""))
+            stderr_value = bytes(stderr_state.get("data", b""))
+        out_truncated = bool(stdout_state.get("truncated", False)) or unfinished[0]
+        err_truncated = bool(stderr_state.get("truncated", False)) or unfinished[1]
+    elif use_wait and not capture_output:
+        # Inherited live streams: wait (with tree-kill on timeout) only;
+        # stdout_value/stderr_value stay None, as subprocess.run leaves them.
+        try:
+            proc.wait(timeout=effective_timeout)
+        except subprocess.TimeoutExpired:
+            expired = True
+            terminate_process_tree(proc, scan_root=kill_root)
+            proc.wait()
+        if writer is not None:
+            _join_writer(writer, in_stream)
     else:
         # Injected Popen doubles without pipes: their communicate seam,
         # with the same cap applied to whatever they return. Input, when
         # given, goes through the same seam as encoded bytes.
-        communicate_input = input_bytes
         try:
-            if communicate_input is not None:
+            if input_bytes is not None:
                 raw_out, raw_err = proc.communicate(
-                    input=communicate_input, timeout=effective_timeout
+                    input=input_bytes, timeout=effective_timeout
                 )
             else:
                 raw_out, raw_err = proc.communicate(timeout=effective_timeout)
         except subprocess.TimeoutExpired as exc:
-            terminate_process_tree(proc, scan_root=scan_root)
+            terminate_process_tree(proc, scan_root=kill_root)
             raw_out, raw_err = proc.communicate()
-            stdout_text, out_truncated = _capped_text(
-                raw_out, max_output_bytes, encoding, errors
-            )
-            stderr_text, err_truncated = _capped_text(
-                raw_err, max_output_bytes, encoding, errors
-            )
-            raise subprocess.TimeoutExpired(
+            if capture_output:
+                stdout_value, out_truncated = _capped_stream_value(
+                    raw_out, max_output_bytes, encoding, errors, text
+                )
+                stderr_value, err_truncated = _capped_stream_value(
+                    raw_err, max_output_bytes, encoding, errors, text
+                )
+            expired_exc = subprocess.TimeoutExpired(
                 result_args, effective_timeout or 0,
-                output=stdout_text, stderr=stderr_text
-            ) from exc
-        stdout_text, out_truncated = _capped_text(
-            raw_out, max_output_bytes, encoding, errors
+                output=stdout_value, stderr=stderr_value
+            )
+            setattr(expired_exc, "output_truncated", out_truncated)
+            setattr(expired_exc, "stderr_truncated", err_truncated)
+            raise expired_exc from exc
+        if capture_output:
+            stdout_value, out_truncated = _capped_stream_value(
+                raw_out, max_output_bytes, encoding, errors, text
+            )
+            stderr_value, err_truncated = _capped_stream_value(
+                raw_err, max_output_bytes, encoding, errors, text
+            )
+    if expired:
+        expired_exc = subprocess.TimeoutExpired(
+            result_args, effective_timeout or 0,
+            output=stdout_value, stderr=stderr_value
         )
-        stderr_text, err_truncated = _capped_text(
-            raw_err, max_output_bytes, encoding, errors
+        setattr(expired_exc, "output_truncated", out_truncated)
+        setattr(expired_exc, "stderr_truncated", err_truncated)
+        raise expired_exc
+    if stdin_state.get("overflow"):
+        raise ValueError(
+            f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
         )
     returncode = proc.returncode if proc.returncode is not None else -1
     if check and returncode:
-        raise subprocess.CalledProcessError(
-            returncode, result_args, output=stdout_text, stderr=stderr_text
+        check_exc = subprocess.CalledProcessError(
+            returncode, result_args, output=stdout_value, stderr=stderr_value
         )
+        setattr(check_exc, "output_truncated", out_truncated)
+        setattr(check_exc, "stderr_truncated", err_truncated)
+        raise check_exc
     return BoundedCompletedProcess(
         result_args,
         returncode,
-        stdout_text,
-        stderr_text,
+        stdout_value,
+        stderr_value,
         output_truncated=out_truncated,
         stderr_truncated=err_truncated,
     )
