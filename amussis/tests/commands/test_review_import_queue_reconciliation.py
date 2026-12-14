@@ -11,8 +11,10 @@ This test drives real ``python -m amussis`` subprocesses (``scan``,
 ``review --prepare``, ``review --import``) against a throwaway project, then
 compares all four surfaces (``status``, ``next``, ``next --format json``,
 ``plan queue``) and the engine snapshot. Served IDs, with cluster members
-expanded, must equal ``queue_order`` exactly — no silent work loss, no
-unqueued work served.
+expanded, must mirror ``queue_order`` for queue-owned work — no silent
+work loss. Unqueued *judgment* findings (``orphaned``, ``test_coverage``)
+are the D-03 exception: executable-by-default, they serve without ever
+entering ``queue_order``.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import textwrap
 from pathlib import Path
 
 from amussis.base.registry import DETECTORS
+from amussis.engine._plan.schema import is_judgment_detector
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -217,8 +220,19 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     served_canonical = {
         f"subjective_review::.::{dim}" for dim in placeholder_dims
     }
-    assert {item["id"] for item in snapshot.execution_items} == (
-        non_workflow_queue | served_canonical
+    execution_ids = {item["id"] for item in snapshot.execution_items}
+    # D-03: unqueued judgment findings are executable-by-default and
+    # serve alongside queued rows (orphaned needs_judgment; test_coverage
+    # is tier-4) — they are never auto-queued, so they cannot mirror
+    # queue_order. Queue-owned (auto_queue) and review work still must.
+    judgment_ids = {
+        item_id
+        for item_id, item in state["work_items"].items()
+        if item.get("status") == "open"
+        and is_judgment_detector(str(item.get("detector", "")))
+    }
+    assert execution_ids == (
+        non_workflow_queue | served_canonical | judgment_ids
     )
 
     auto_queue_detectors = {
@@ -246,6 +260,21 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
             assert ids <= served_canonical | {
                 item["id"] for item in snapshot.execution_items
             }
+        elif is_judgment_detector(detector):
+            # Judgment findings serve executable-by-default (D-03):
+            # execution surface, not backlog, and never auto-queued.
+            assert ids <= execution_ids, (
+                f"judgment detector {detector} has open findings not "
+                f"served: {sorted(ids - execution_ids)}"
+            )
+            assert not (ids & set(queue_order)), (
+                f"judgment detector {detector} findings must not be "
+                f"auto-queued: {sorted(ids & set(queue_order))}"
+            )
+            assert not (ids & backlog_ids), (
+                f"judgment detector {detector} findings are execution "
+                f"work, not backlog: {sorted(ids & backlog_ids)}"
+            )
         else:
             assert not (ids & set(queue_order)), (
                 f"planned_only detector {detector} findings must not be "
@@ -284,7 +313,9 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
             )
         else:
             served.add(str(item["id"]))
-    assert served == non_workflow_queue | served_canonical
+    # Same D-03 exception as the snapshot assertion above: unqueued
+    # judgment findings serve in ``next`` without queueing.
+    assert served == non_workflow_queue | served_canonical | judgment_ids
     assert not any(issue_id.startswith("subjective::") for issue_id in served)
 
 

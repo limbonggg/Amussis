@@ -373,8 +373,18 @@ def test_stale_triage_surfaces_observe_instead_of_empty_queue():
     assert ids[0] == "triage::strategize"
 
 
-def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
-    """Postflight review work must not reactivate implicit execute mode."""
+def test_postflight_synthetic_queue_surfaces_objective_backlog():
+    """A synthetic-only queue must not suppress objective backlog (D-03).
+
+    Migrated from the old inversion pin ("postflight synthetic queue
+    keeps objective backlog suppressed"), which asserted that a
+    synthetic-only ``queue_order`` returned ``set()`` from
+    ``executable_objective_ids`` and hid every objective finding.
+    Synthetic meta-items are planning steps, not execution ownership:
+    objective findings now surface in the execution lane instead of
+    being gated out by workflow synthetics; the postflight assessment
+    item resumes once the execution lane drains.
+    """
     from amussis.engine._plan.schema import empty_plan
 
     state = _state(
@@ -421,7 +431,7 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
         state, count=None, include_subjective=True, plan=plan,
     )
     ids = [item["id"] for item in queue["items"]]
-    assert ids == ["subjective_review::.::design_coherence"]
+    assert set(ids) == {"smells::src/a.py::x", "smells::src/b.py::x"}
 
 
 def test_explicit_planned_issue_bypasses_standalone_threshold_filter():
@@ -572,12 +582,12 @@ def test_execution_queue_excludes_unplanned_objective_items():
 
     state = _state(
         [
-            _issue("smells::src/a.py::planned", detector="smells"),
-            _issue("smells::src/b.py::unplanned", detector="smells"),
+            _issue("unused::src/a.py::planned", detector="unused"),
+            _issue("unused::src/b.py::unplanned", detector="unused"),
         ]
     )
     plan = empty_plan()
-    plan["queue_order"] = ["smells::src/a.py::planned"]
+    plan["queue_order"] = ["unused::src/a.py::planned"]
 
     queue = build_execution_queue(
         state,
@@ -588,7 +598,7 @@ def test_execution_queue_excludes_unplanned_objective_items():
         ),
     )
     ids = [item["id"] for item in queue["items"]]
-    assert ids == ["smells::src/a.py::planned"]
+    assert ids == ["unused::src/a.py::planned"]
 
 
 def test_backlog_queue_excludes_execution_objective_items():
@@ -597,12 +607,12 @@ def test_backlog_queue_excludes_execution_objective_items():
 
     state = _state(
         [
-            _issue("smells::src/a.py::planned", detector="smells"),
-            _issue("smells::src/b.py::unplanned", detector="smells"),
+            _issue("unused::src/a.py::planned", detector="unused"),
+            _issue("unused::src/b.py::unplanned", detector="unused"),
         ]
     )
     plan = empty_plan()
-    plan["queue_order"] = ["smells::src/a.py::planned"]
+    plan["queue_order"] = ["unused::src/a.py::planned"]
 
     queue = build_backlog_queue(
         state,
@@ -613,9 +623,9 @@ def test_backlog_queue_excludes_execution_objective_items():
         ),
     )
     ids = [item["id"] for item in queue["items"]]
-    assert "smells::src/a.py::planned" not in ids
-    assert "smells::src/b.py::unplanned" in ids
-    assert ids.count("smells::src/b.py::unplanned") == 1
+    assert "unused::src/a.py::planned" not in ids
+    assert "unused::src/b.py::unplanned" in ids
+    assert ids.count("unused::src/b.py::unplanned") == 1
     assert "workflow::run-scan" not in ids
 
 
@@ -687,8 +697,8 @@ def test_unplanned_objective_items_dont_block_postflight():
 
     state = _state(
         [
-            _issue("smells::src/a.py::planned", detector="smells"),
-            _issue("smells::src/b.py::unplanned", detector="smells"),
+            _issue("unused::src/a.py::planned", detector="unused"),
+            _issue("unused::src/b.py::unplanned", detector="unused"),
         ],
         dimension_scores={
             "Naming quality": {
@@ -711,7 +721,7 @@ def test_unplanned_objective_items_dont_block_postflight():
 
     plan = empty_plan()
     plan["plan_start_scores"] = {"strict": 75.0}
-    plan["queue_order"] = ["smells::src/a.py::planned"]
+    plan["queue_order"] = ["unused::src/a.py::planned"]
     plan["refresh_state"] = {
         "lifecycle_phase": "execute",
         "postflight_scan_completed_at_scan_count": 1,
@@ -726,8 +736,8 @@ def test_unplanned_objective_items_dont_block_postflight():
         ),
     )
     ids = [item["id"] for item in queue["items"]]
-    assert ids == ["smells::src/a.py::planned"]
-    assert "smells::src/b.py::unplanned" not in ids
+    assert ids == ["unused::src/a.py::planned"]
+    assert "unused::src/b.py::unplanned" not in ids
 
 
 def test_skipped_objective_items_dont_block_subjective():
@@ -1051,8 +1061,8 @@ def test_completed_triage_keeps_unplanned_mechanical_items_in_backlog():
     from amussis.engine._plan.schema import empty_plan
     from amussis.engine._work_queue.snapshot_partitions import _review_issue_items
 
-    planned = _issue("smells::src/a.py::planned")
-    unplanned = _issue("smells::src/b.py::unplanned")
+    planned = _issue("unused::src/a.py::planned", detector="unused")
+    unplanned = _issue("unused::src/b.py::unplanned", detector="unused")
     review = _issue("review::src/a.py::naming", detector="review")
     concern = _issue("concerns::src/a.py::boundary", detector="concerns")
     items = [planned, unplanned, review, concern]

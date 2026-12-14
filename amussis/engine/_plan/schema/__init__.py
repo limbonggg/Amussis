@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.registry import DETECTORS
 from amussis.engine.contracts.issues import SYNTHETIC_PREFIXES, utc_now
 from amussis.engine.contracts.plan_types import (
     ActionStep,
@@ -114,34 +115,75 @@ def live_planned_queue_ids(plan: Mapping[str, Any] | None) -> set[str]:
     }
 
 
+def is_judgment_detector(detector_name: str) -> bool:
+    """Return True when *detector_name* findings require human judgment.
+
+    Judgment detectors (``needs_judgment``) and tier-4 detectors
+    (security, test coverage, ...) are never auto-clustered or
+    auto-queued by detector policy, so queue membership must never
+    gate them out of execution. ``auto_queue`` detectors (unused,
+    logs, satd) are excluded: for them queue membership is the
+    execution signal.
+    """
+    meta = DETECTORS.get(detector_name)
+    if meta is None or meta.auto_queue:
+        return False
+    return meta.needs_judgment or meta.tier >= 4
+
+
 def executable_objective_ids(
     all_objective_ids: set[str],
     plan: PlanModel | None,
 ) -> set[str]:
     """Return objective IDs eligible for execution.
 
-    Before the plan tracks any queue work at all, all objective IDs are
-    implicitly executable. Once *any* queue items exist — including synthetic
-    review/workflow/triage items — execution becomes queue-driven and only
-    objective IDs explicitly present in ``plan["queue_order"]`` remain
-    eligible for ``next``.
+    Synthetic meta-items (workflow/triage/subjective/strategy) in
+    ``queue_order`` are planning steps, not execution ownership: they
+    never gate objective findings out of execution.
+
+    Judgment findings are executable-by-default, derived internally
+    from each objective ID's detector prefix (IDs are
+    ``detector::relpath::name``; see :func:`is_judgment_detector`) so
+    every caller — snapshot execution, subjective visibility, triage
+    start — gets the same gating by construction, with no
+    caller-supplied judgment set to forget. Auto-clustering never
+    queues judgment detectors, so queue membership must never hide
+    them. All other objectives follow queue ownership: once
+    substantive (non-synthetic) work is queued, only queued
+    objectives — plus judgment findings — remain eligible for
+    ``next``; with no substantive queue work, every non-skipped
+    objective is eligible.
     """
     if not isinstance(plan, dict):
         return set(all_objective_ids)
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
-    queued_ids = {
+    queued_entries = {
         issue_id
         for issue_id in coerce_sequence(plan.get("queue_order"))
-        if isinstance(issue_id, str)
-        and issue_id
-        and issue_id not in skipped_ids
+        if isinstance(issue_id, str) and issue_id and issue_id not in skipped_ids
     }
-    queued_objective_ids = all_objective_ids & queued_ids
+    # Synthetic exclusion belongs only to the gate below ("is there
+    # substantive queued work?"): a queued ID that is itself a real
+    # objective counts even with a synthetic prefix (e.g. a queued
+    # strategy:: assessment item), while purely synthetic
+    # non-objective IDs (workflow::/triage:: gates) drop out of the
+    # intersection naturally because they are not in all_objective_ids.
+    substantive_ids = {
+        issue_id
+        for issue_id in queued_entries
+        if not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
+    }
+    judgment = {
+        issue_id
+        for issue_id in all_objective_ids
+        if is_judgment_detector(issue_id.partition("::")[0])
+    } - skipped_ids
+    queued_objective_ids = all_objective_ids & queued_entries
     if queued_objective_ids:
-        return queued_objective_ids
-    if not queued_ids:
+        return queued_objective_ids | judgment
+    if not substantive_ids:
         return set(all_objective_ids) - skipped_ids
-    return set()
+    return judgment
 
 
 def validate_plan(plan: Mapping[str, Any]) -> None:
@@ -196,6 +238,7 @@ __all__ = [
     "empty_plan",
     "ensure_plan_defaults",
     "executable_objective_ids",
+    "is_judgment_detector",
     "live_planned_queue_ids",
     "triage_clusters",
     "validate_plan",

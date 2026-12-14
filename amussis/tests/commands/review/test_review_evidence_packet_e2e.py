@@ -743,3 +743,237 @@ def test_unchanged_plain_file_still_measures_full_coverage(tmp_path: Path) -> No
     coverage = _run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
     measured = json.loads(coverage.stdout)["dimensions"]["mid_level_elegance"]
     assert measured["coverage_ratio"] == 1.0
+
+
+_STRATEGIZE_REPORT = (
+    '{"score_trend":"improving","debt_trend":"stable",'
+    '"executive_summary":"Fixture cycle has three mechanical findings and no '
+    "review findings; strategize prioritizes the eval smell first, then satd "
+    "trivia, with no clusters required because there are no review issues to "
+    'organize.",'
+    '"observe_guidance":"Observe all open mechanical issues and confirm none '
+    'are review findings.",'
+    '"reflect_guidance":"Reflect on recurring themes across the three '
+    'mechanical findings.",'
+    '"organize_guidance":"Organize findings by file proximity without '
+    'creating artificial clusters.",'
+    '"sense_check_guidance":"Sense-check the queue against the actual files '
+    'before execution.",'
+    '"focus_dimensions":["logic_clarity"]}'
+)
+
+
+def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
+    tmp_path: Path,
+) -> None:
+    """scan → review import → triage → next → resolve → rescan, zero --force.
+
+    Regression for the queue inversion: after the cycle reaches execute,
+    promoting satd trivia into the persisted queue must not make the
+    unqueued ``eval()`` judgment smell invisible. The finding is served
+    by the queue, fixed in code, resolved with an explicit attestation,
+    and verified gone by a rescan.
+    """
+    root = _project(tmp_path)
+    (root / "src" / "app.py").write_text(
+        "def run(user):\n    return eval(user)\n", encoding="utf-8"
+    )
+    (root / "src" / "trivia.py").write_text(
+        "# TODO: tidy\ndef ok():\n    return 1\n", encoding="utf-8"
+    )
+    _scan(tmp_path, root)
+    _prepare(tmp_path, root, "--path", ".")
+    query = _query(root)
+    dimensions = query["dimensions"]
+    packet_sha = query["blind_packet_sha256"]
+    payload = {
+        "issues": [],
+        "assessments": dict.fromkeys(dimensions, 100),
+        "dimension_judgment": {
+            dim: {
+                "dimension_character": "clean",
+                "score_rationale": "fixture reviewed all files",
+            }
+            for dim in dimensions
+        },
+        "dimension_notes": {
+            dim: {"issues_preventing_higher_score": "residual debt"}
+            for dim in dimensions
+        },
+        "dimension_coverage": {
+            dim: {"files_read": ["src/app.py", "src/trivia.py"]}
+            for dim in dimensions
+        },
+        "reviewed_packet": {"packet_sha256": packet_sha},
+        "provenance": {
+            "kind": "blind_review_batch_import",
+            "blind": True,
+            "runner": "claude",
+            "packet_path": query["blind_packet_path"],
+            "packet_sha256": packet_sha,
+        },
+    }
+    payload_path = root / "review.json"
+    payload_path.write_text(json.dumps(payload), encoding="utf-8")
+    attest = (
+        "I validated this review was completed without awareness of "
+        "overall score and is unbiased."
+    )
+    imported = _import(
+        tmp_path,
+        root,
+        payload_path,
+        "--operator-attested",
+        "--attest",
+        attest,
+        "--scan-after-import",
+    )
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+
+    def triage(*args: str) -> None:
+        result = _run_cli(tmp_path, root, "plan", "triage", *args)
+        assert result.returncode == 0, (args, result.stdout, result.stderr)
+
+    # Zero review issues: each stage passes vacuously, but every stage is
+    # still recorded and confirmed explicitly — no completion shortcuts.
+    triage("--stage", "strategize", "--report", _STRATEGIZE_REPORT)
+    triage("--stage", "observe", "--report", '{"assessments":[]}')
+    triage(
+        "--confirm",
+        "observe",
+        "--attestation",
+        "I confirm the observe stage for logic_clarity and "
+        "design_coherence dimensions was reviewed against the fixture "
+        "files and no review issues remain unassessed in this cycle.",
+    )
+    triage(
+        "--stage",
+        "reflect",
+        "--report",
+        "Reflect stage report for the fixture cycle. There are no open "
+        "review issues to account for, so the coverage ledger is "
+        "vacuously complete. ## Coverage Ledger\nNo open review issues "
+        "exist in this cycle; every dimension including logic_clarity "
+        "was considered and none produced findings. The mechanical "
+        "findings are outside review accounting.",
+    )
+    triage(
+        "--confirm",
+        "reflect",
+        "--attestation",
+        "I confirm the reflect stage strategy was reviewed: no clusters "
+        "are needed because there are no open review issues in this "
+        "fixture cycle, and mechanical findings proceed to execution "
+        "directly.",
+    )
+    triage(
+        "--stage",
+        "organize",
+        "--report",
+        "Organize stage report for fixture cycle with no open review "
+        "issues and therefore no manual clusters required; mechanical "
+        "findings remain individual queue items ordered by severity.",
+    )
+    triage(
+        "--confirm",
+        "organize",
+        "--attestation",
+        "I confirm the organize stage: no manual clusters are required "
+        "in this cycle because there are no open review issues, and "
+        "each mechanical finding stands alone in the execution queue.",
+    )
+    triage(
+        "--stage",
+        "enrich",
+        "--report",
+        "Enrich stage report for fixture cycle: no enriched clusters "
+        "exist because there are no open review issues, so there are "
+        "no action steps to enrich in this cycle.",
+    )
+    triage(
+        "--confirm",
+        "enrich",
+        "--attestation",
+        "I confirm the enrich stage: there are no clusters or action "
+        "steps to enrich because this cycle contains no open review "
+        "issues, only mechanical findings handled individually.",
+    )
+    triage(
+        "--stage",
+        "sense-check",
+        "--report",
+        "Sense-check stage report for fixture cycle. ## Decision Ledger\n"
+        "workflow::create-plan: keep\n"
+        "triage::strategize: keep\n"
+        "triage::observe: keep\n"
+        "triage::reflect: keep\n"
+        "triage::organize: keep\n"
+        "triage::enrich: keep\n"
+        "triage::sense-check: keep\n"
+        "triage::commit: keep\n"
+        "I re-read src/app.py and src/trivia.py directly and verified "
+        "every live queue target above against the plan on disk for "
+        "this cycle.",
+    )
+    triage(
+        "--confirm",
+        "sense-check",
+        "--attestation",
+        "I confirm the sense-check stage: I re-read src/app.py and "
+        "src/trivia.py, verified each Decision Ledger line against the "
+        "live queue, and confirmed the cycle is ready to complete "
+        "triage and execute.",
+    )
+    triage(
+        "--complete",
+        "--strategy",
+        "Execute mechanical findings in severity order: remove the "
+        "eval() call in src/app.py first because it is a high-severity "
+        "security-relevant smell, then resolve the TODO satd marker in "
+        "src/trivia.py and the todo_fixme smell, verifying each fix "
+        "with a rescan and confirming the strict score improves before "
+        "closing the cycle.",
+    )
+
+    nxt = _run_cli(tmp_path, root, "next")
+    assert nxt.returncode == 0, nxt.stdout + nxt.stderr
+    assert "execute" in nxt.stdout.lower()
+
+    promoted = _run_cli(tmp_path, root, "plan", "promote", "satd::src/trivia.py", "bottom")
+    assert promoted.returncode == 0, promoted.stdout + promoted.stderr
+
+    queue = _run_cli(tmp_path, root, "plan", "queue")
+    assert queue.returncode == 0, queue.stdout + queue.stderr
+    # The regression: promoted satd trivia is queued; the judgment eval
+    # finding must remain served behind it, not gated out of the queue.
+    assert "eval()/exec() usage" in queue.stdout
+
+    # Explicit reprioritization (not a force flag): the security-relevant
+    # judgment finding goes to the queue head so it can resolve first.
+    reordered = _run_cli(
+        tmp_path, root, "plan", "reorder", "smells::src/app.py::eval_exec", "top"
+    )
+    assert reordered.returncode == 0, reordered.stdout + reordered.stderr
+
+    (root / "src" / "app.py").write_text(
+        "def run(user):\n    return str(user)\n", encoding="utf-8"
+    )
+    resolved = _run_cli(
+        tmp_path,
+        root,
+        "plan",
+        "resolve",
+        "smells::src/app.py::eval_exec",
+        "--note",
+        "Replaced the eval(user) call with str(user) so user input is "
+        "treated as data, never executed as code; verified the module "
+        "imports cleanly after the change.",
+        "--confirm",
+    )
+    assert resolved.returncode == 0, resolved.stdout + resolved.stderr
+
+    _scan(tmp_path, root)
+    state = _state(root)
+    issues = state.get("work_items") or state.get("issues") or {}
+    eval_issue = issues.get("smells::src/app.py::eval_exec")
+    assert eval_issue is None or eval_issue.get("status") != "open"

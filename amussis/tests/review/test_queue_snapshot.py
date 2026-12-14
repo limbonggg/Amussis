@@ -69,7 +69,9 @@ def _state_with_stale_dimensions(*dim_keys: str, score: float = 50.0) -> dict:
 
 def test_backlog_has_unique_ids_across_mixed_work_item_kinds() -> None:
     planned_id = "smells::src/a.py::planned"
-    mechanical_id = "smells::src/b.py::unplanned"
+    # Queue-owned archetype: an unplanned judgment finding is now
+    # execution work (executable-by-default), not backlog (D-03).
+    mechanical_id = "unused::src/b.py::unplanned"
     review_id = "review::src/b.py::naming"
     assessment_id = "subjective_review::src/b.py::assessment"
     state = {
@@ -87,7 +89,7 @@ def test_backlog_has_unique_ids_across_mixed_work_item_kinds() -> None:
             }
             for item_id, detector, work_item_kind in (
                 (planned_id, "smells", "mechanical_defect"),
-                (mechanical_id, "smells", "mechanical_defect"),
+                (mechanical_id, "unused", "mechanical_defect"),
                 (review_id, "review", "review_defect"),
                 (assessment_id, "subjective_review", "assessment_request"),
             )

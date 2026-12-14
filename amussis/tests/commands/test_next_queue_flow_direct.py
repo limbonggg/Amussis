@@ -334,13 +334,21 @@ def test_next_keeps_singleton_prerequisites_before_a_manual_cluster(count, capsy
 
 
 def test_build_and_render_backlog_queue_uses_real_backlog_policy(capsys) -> None:
+    # Queue-owned (non-judgment) fixtures: judgment findings are
+    # execution-by-default (see executable_objective_ids), so an
+    # unplanned smells issue is execution work now, never backlog.
+    # The backlog policy distinction — planned hidden, unplanned shown —
+    # is pinned here on auto_queue work whose execution signal is
+    # queue membership.
     written: list[dict] = []
     planned = _issue(
-        "smells::src/a.py::planned",
+        "unused::src/a.py::planned",
+        detector="unused",
         summary="Planned issue",
     )
     unplanned = _issue(
-        "smells::src/b.py::unplanned",
+        "unused::src/b.py::unplanned",
+        detector="unused",
         file="src/b.py",
         summary="Unplanned issue",
     )
