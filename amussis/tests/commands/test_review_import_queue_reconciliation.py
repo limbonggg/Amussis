@@ -13,8 +13,8 @@ compares all four surfaces (``status``, ``next``, ``next --format json``,
 ``plan queue``) and the engine snapshot. Served IDs, with cluster members
 expanded, must mirror ``queue_order`` for queue-owned work — no silent
 work loss. Unqueued *judgment* findings (``orphaned``, ``test_coverage``)
-are the D-03 exception: executable-by-default, they serve without ever
-entering ``queue_order``.
+are an exception to that mirror rule: executable-by-default, they serve
+without ever entering ``queue_order``.
 """
 
 from __future__ import annotations
@@ -221,7 +221,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
         f"subjective_review::.::{dim}" for dim in placeholder_dims
     }
     execution_ids = {item["id"] for item in snapshot.execution_items}
-    # D-03: unqueued judgment findings are executable-by-default and
+    # Unqueued judgment findings are executable-by-default and
     # serve alongside queued rows (orphaned needs_judgment; test_coverage
     # is tier-4) — they are never auto-queued, so they cannot mirror
     # queue_order. Queue-owned (auto_queue) and review work still must.
@@ -261,7 +261,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
                 item["id"] for item in snapshot.execution_items
             }
         elif is_judgment_detector(detector):
-            # Judgment findings serve executable-by-default (D-03):
+            # Judgment findings serve executable-by-default:
             # execution surface, not backlog, and never auto-queued.
             assert ids <= execution_ids, (
                 f"judgment detector {detector} has open findings not "
@@ -313,7 +313,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
             )
         else:
             served.add(str(item["id"]))
-    # Same D-03 exception as the snapshot assertion above: unqueued
+    # Same exception as the snapshot assertion above: unqueued
     # judgment findings serve in ``next`` without queueing.
     assert served == non_workflow_queue | served_canonical | judgment_ids
     assert not any(issue_id.startswith("subjective::") for issue_id in served)

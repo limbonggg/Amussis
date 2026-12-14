@@ -496,7 +496,7 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
     plugin_entries = ("ktlint_violation", "air_format", "credo_issue")
 
     load_all()
-    # 74, not 75: SEC-06 removed the julia_format detector together with the
+    # 74, not 75: the julia_format detector was removed together with the
     # source-mutating JuliaFormatter tool spec (julia is now tool-less).
     assert len(DETECTORS) == 74
     assert len(DETECTOR_SCORING_POLICIES) == 74

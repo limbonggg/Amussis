@@ -13,7 +13,25 @@ The queue is one explicit cycle:
 - `workflow` covers post-review workflow items such as score communication,
   score import, and plan creation.
 - `triage` follows workflow and exposes only triage stages.
-- `execute` exposes only objective fix work and execution clusters.
+- `execute` exposes only objective fix work and execution clusters — plus,
+  always, judgment findings eligible for execution (see below).
+- Purely synthetic meta-items in `queue_order` (`workflow::`, `triage::`,
+  `subjective::`, `strategy::` gates that are not themselves objective
+  findings) are planning steps, not execution ownership: they never
+  gate objective findings out of execution.
+- Judgment findings are executable-by-default: a finding from a judgment
+  detector (`needs_judgment` or tier >= 4, excluding `auto_queue`
+  detectors — for those, queue membership is the execution signal)
+  is eligible for execution even when it was never queued (unless
+  skipped), because auto-clustering never queues judgment detectors
+  and queue membership must never hide them.
+- Eligibility otherwise follows the queued-objective branch: if any
+  objective finding is in `queue_order` (including a synthetic-prefixed
+  ID that is itself an objective finding, e.g. `strategy::`), eligible
+  objectives are exactly the queued objectives plus judgment findings;
+  if no objective is queued and no substantive (non-synthetic) work
+  is queued, every non-skipped objective is eligible; if no objective
+  is queued but substantive work is, only judgment findings are eligible.
 
 ## Quarantined Disposition (review import)
 
@@ -58,12 +76,22 @@ Scans and review imports may:
 They do not silently complete open queue-tracked issues just because a detector
 stopped reporting them in the latest scan.
 
+A bare observe verdict is pending, not a completion: a
+`false-positive`/`exaggerated` observe verdict records a pending
+`triage_observe_auto` entry. It never flips state status to
+`false_positive` and never satisfies triage coverage or completion.
+Re-verification is explicit: `amussis plan skip --false-positive <pat>`
+(or `--permanent`) completes it, while manually clustering the pending
+item instead pops the pending entry and re-queues it as genuine work —
+clustering is the re-verification in that direction.
+
 ## Provisional-Expiry Scan Path
 
-Manual-override provisional scores expire at the cycle boundary
-(`scan_count + 2`). A plain scan mid-queue refreshes findings but
-defers every lifecycle effect — plan-start consumption, phase
-advance, and provisional expiry — until the queue drains and the
-boundary fires; a queue-empty scan owns that transition.
+Manual-override provisional scores expire on every genuine scan
+(`scan_count + 1`), deferred or not — expiry is integrity, not a
+lifecycle effect, and malformed stamps fail closed to expired. A
+plain scan mid-queue refreshes findings but defers the lifecycle
+effects — plan-start consumption and phase advance — until the queue
+drains and the boundary fires; a queue-empty scan owns that transition.
 `--force-rescan --attest "…"` is the attested cycle reset: it ends
 the current cycle early and fires the boundary immediately.

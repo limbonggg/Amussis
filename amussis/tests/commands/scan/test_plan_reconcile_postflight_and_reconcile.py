@@ -954,7 +954,7 @@ class TestBoundaryDeferral:
     def test_mid_queue_scan_via_merge_expires_provisional(
         self, tmp_path, monkeypatch
     ):
-        # Migrated (D-04): this pinned the defective boundary-only expiry —
+        # Migrated: this pinned the defective boundary-only expiry —
         # a never-empty queue made provisional credit permanent. Expiry is
         # integrity, so a deferred scan still expires it; the lifecycle
         # scan_count fold (asserted below) is unchanged.

@@ -30,7 +30,7 @@ def _issue(issue_id, detector="smells"):
 
 def test_backlog_contains_each_mechanical_and_review_finding_once():
     # Queue-owned (non-judgment) mechanical archetype: an unplanned
-    # judgment finding is execution work now, not backlog (D-03).
+    # judgment finding is execution work now, not backlog.
     planned = _issue("unused::planned", "unused")
     mechanical = _issue("unused::unplanned", "unused")
     review = _issue("review::unplanned", "review")

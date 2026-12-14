@@ -374,7 +374,7 @@ def test_stale_triage_surfaces_observe_instead_of_empty_queue():
 
 
 def test_postflight_synthetic_queue_surfaces_objective_backlog():
-    """A synthetic-only queue must not suppress objective backlog (D-03).
+    """A synthetic-only queue must not suppress objective backlog.
 
     Migrated from the old inversion pin ("postflight synthetic queue
     keeps objective backlog suppressed"), which asserted that a

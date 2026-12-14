@@ -123,7 +123,7 @@ def test_unqueued_judgment_backlog_defers_triage_mid_cycle():
 
 
 def test_review_only_queue_reports_judgment_backlog_at_both_gating_seams():
-    """Regression (D-03): a review-only queue must not hide judgment work.
+    """Regression: a review-only queue must not hide judgment work.
 
     Neither caller threads a judgment set — derivation is internal to
     ``executable_objective_ids`` — so both previously-suppressing
