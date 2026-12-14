@@ -16,7 +16,7 @@ from amussis.engine.plan_triage import (
 from amussis.engine.plan_triage import (
     evaluate_enrich_quality,
 )
-from .basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic
+from .basic import validate_attestation_diagnostic
 from .shared import (
     StageConfirmationRequest,
     ensure_stage_is_confirmable,
@@ -142,7 +142,7 @@ def _handle_enrich_failures(checks: _ConfirmationCheckReport) -> None:
     )
     _refuse_confirmation_failure(
         issue=checks.failure("vague_detail"),
-        header="Cannot confirm: {total} step(s) have vague detail (< 80 chars, no file paths).",
+        header="Cannot confirm: {total} step(s) have vague detail (no file paths).",
         row_renderer=_render_vague_detail_rows,
         hints=(
             "  Executor-ready means: someone with zero context knows which file to open and what to change.",
@@ -222,8 +222,7 @@ def confirm_enrich(
         request=StageConfirmationRequest(
             stage="enrich",
             attestation=attestation,
-            min_attestation_len=MIN_ATTESTATION_LEN,
-            command_hint='amussis plan triage --confirm enrich --attestation "Steps are executor-ready..."',
+            command_hint='amussis plan triage --confirm enrich --attestation "Steps for <cluster> are executor-ready..."',
             validation_stage="enrich",
             validate_attestation_fn=validate_attestation_diagnostic,
             validation_kwargs={"cluster_names": enrich_clusters},
@@ -273,8 +272,7 @@ def confirm_sense_check(
         request=StageConfirmationRequest(
             stage="sense-check",
             attestation=attestation,
-            min_attestation_len=MIN_ATTESTATION_LEN,
-            command_hint='amussis plan triage --confirm sense-check --attestation "Content and structure verified..."',
+            command_hint='amussis plan triage --confirm sense-check --attestation "Verified <cluster> content and structure..."',
             validation_stage="sense-check",
             validate_attestation_fn=validate_attestation_diagnostic,
             validation_kwargs={"cluster_names": sense_check_clusters},

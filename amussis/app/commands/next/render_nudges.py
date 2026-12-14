@@ -94,7 +94,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
     item_id = safe_display(item["id"], limit=0)
     print(
         f'    amussis plan resolve "{item_id}"'
-        ' --note "<what you did (min 50 chars)>" --confirm'
+        ' --note "<what you did>" --confirm'
     )
     print(
         f'    amussis plan skip --permanent "{item_id}" --note "<why>" '

@@ -116,8 +116,13 @@ def test_operator_attested_is_trusted_and_real_review_mode_with_label():
     )
 
 
-@pytest.mark.parametrize("attest", [None, "looks good", "review done, trust me"])
-def test_operator_attested_requires_attest_phrases(tmp_path, attest):
+@pytest.mark.parametrize("attest", [None, "", "   "])
+def test_operator_attested_requires_nonempty_attest(tmp_path, attest):
+    """Operator-attested needs a non-empty --attest (presence only).
+
+    Any plain statement now satisfies it; the old mandatory phrases
+    ('without awareness', 'unbiased') were echoable theater.
+    """
     payload = {"issues": [], "assessments": {"naming_quality": 100}}
     issues_path = _write_payload(tmp_path, payload)
 
@@ -131,9 +136,7 @@ def test_operator_attested_requires_attest_phrases(tmp_path, attest):
         )
 
     message = str(excinfo.value)
-    assert "--operator-attested requires --attest containing both" in message
-    assert "'without awareness'" in message
-    assert "'unbiased'" in message
+    assert "--operator-attested requires a non-empty --attest" in message
 
 
 @pytest.mark.parametrize(
@@ -221,13 +224,13 @@ def test_cmd_review_operator_attested_conflicts_are_usage_errors(monkeypatch, ex
     [
         (
             {"operator_attested": True},
-            "junk",
-            "--operator-attested requires --attest containing both",
+            None,
+            "--operator-attested requires a non-empty --attest",
         ),
         (
             {"attested_external": True},
-            "junk",
-            "--attested-external requires --attest containing both",
+            None,
+            "--attested-external requires a non-empty --attest",
         ),
         ({"manual_override": True}, None, "--manual-override requires --attest"),
     ],
@@ -235,10 +238,11 @@ def test_cmd_review_operator_attested_conflicts_are_usage_errors(monkeypatch, ex
 def test_score_modes_refuse_junk_attest_even_without_assessments(
     tmp_path, mode_options, attest, message
 ):
-    """An assessment-free payload must not launder a missing or junk --attest.
+    """An assessment-free payload must not launder a missing --attest.
 
     The no-assessments early return used to fire before the mode validation,
     so an explicitly chosen score mode silently degraded to issues-only.
+    (Any non-empty --attest now satisfies the mode check; presence only.)
     """
     payload = {"issues": [], "assessments": {}}
     issues_path = _write_payload(tmp_path, payload)

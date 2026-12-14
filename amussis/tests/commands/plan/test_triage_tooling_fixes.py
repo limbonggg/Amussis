@@ -1228,13 +1228,13 @@ def test_steps_with_vague_detail_ok_with_path(tmp_path: Path) -> None:
     assert result == []
 
 
-def test_steps_with_vague_detail_ok_long(tmp_path: Path) -> None:
-    """Long detail (80+ chars) without a path should not be flagged."""
+def test_steps_with_vague_detail_flags_long_without_path(tmp_path: Path) -> None:
+    """Length no longer substitutes for a path: long path-less detail is flagged."""
     from amussis.engine._plan.triage.validation.enrich_checks import steps_with_vague_detail
 
     plan = _plan_with_steps([{"title": "fix", "detail": "x" * 80}])
     result = steps_with_vague_detail(plan, tmp_path)
-    assert result == []
+    assert len(result) == 1
 
 
 def test_steps_referencing_skipped_issues() -> None:

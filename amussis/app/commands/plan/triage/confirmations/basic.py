@@ -26,9 +26,6 @@ from ..validation.refusals import refuse_blocked
 _AUTO_SKIP_VERDICTS = frozenset({"false positive", "exaggerated"})
 
 
-MIN_ATTESTATION_LEN = 80
-
-
 def _find_referenced_names(text: str, names: list[str] | None) -> list[str]:
     if not names:
         return []
@@ -36,14 +33,6 @@ def _find_referenced_names(text: str, names: list[str] | None) -> list[str]:
         name for name in names
         if name.lower().replace("_", " ") in text or name.lower() in text
     ]
-
-
-def _contains_any(text: str, phrases: tuple[str, ...]) -> bool:
-    return any(phrase in text for phrase in phrases)
-
-
-def _count_phrase_hits(text: str, phrases: tuple[str, ...]) -> int:
-    return sum(1 for phrase in phrases if phrase in text)
 
 
 def _validate_observe_attestation(text: str, dimensions: list[str] | None) -> Diagnostic | None:
@@ -83,36 +72,15 @@ def _validate_cluster_attestation(
     *,
     cluster_names: list[str] | None,
     action: str,
-    stage: str,
 ) -> Diagnostic | None:
     found = _find_referenced_names(text, cluster_names)
     if found or not cluster_names:
         return None
-    if stage == "organize":
-        if _contains_any(text, ("cluster", "clusters")) and _count_phrase_hits(
-            text,
-            ("priority", "priorities", "action step", "action steps", "description", "descriptions", "depends-on", "dependency", "dependencies", "issue", "issues", "consolidat"),
-        ) >= 2:
-            return None
-    elif stage == "enrich":
-        if _contains_any(text, ("step", "steps", "cluster", "clusters")) and _count_phrase_hits(
-            text,
-            ("executor-ready", "detail", "details", "file path", "file paths", "issue ref", "issue refs", "effort"),
-        ) >= 2:
-            return None
-    elif stage == "sense-check":
-        if _count_phrase_hits(
-            text,
-            ("content", "structure", "value", "cross-cluster", "dependency", "dependencies", "decision ledger", "enrich-level", "factually accurate"),
-        ) >= 2 and _contains_any(text, ("verified", "safe", "pass", "passes", "recorded", "checked")):
-            return None
     names = ", ".join(cluster_names[:6])
     return Diagnostic.from_template(
-        "Attestation must reference at least one cluster you {action}, or "
-        "clearly describe the verified {stage} work product. Mention one of: "
-        "{names}",
+        "Attestation must reference at least one cluster you {action}. "
+        "Mention one of: {names}",
         action=action,
-        stage=stage,
         names=names,
     )
 
@@ -153,19 +121,16 @@ def validate_attestation_diagnostic(
             text,
             cluster_names=cluster_names,
             action="organized",
-            stage="organize",
         ),
         "enrich": lambda: _validate_cluster_attestation(
             text,
             cluster_names=cluster_names,
             action="enriched",
-            stage="enrich",
         ),
         "sense-check": lambda: _validate_cluster_attestation(
             text,
             cluster_names=cluster_names,
             action="sense-checked",
-            stage="sense-check",
         ),
     }
     validator = validators.get(stage)
@@ -268,6 +233,11 @@ def _undo_observe_auto_skips(plan: dict, meta: dict) -> int:
     return count
 
 
+def observe_min_citations(issue_count: int) -> int:
+    """Citation floor for observe confirmation: 10% of issues, capped at 5, at least 1."""
+    return min(5, max(1, issue_count // 10)) if issue_count > 0 else 0
+
+
 def confirm_observe(
     args: argparse.Namespace,
     plan: dict,
@@ -299,7 +269,7 @@ def confirm_observe(
     if cited:
         print(f"  You cited {len(cited)} issue IDs in your report.")
 
-    min_citations = min(5, max(1, issue_count // 10)) if issue_count > 0 else 0
+    min_citations = observe_min_citations(issue_count)
     if len(cited) < min_citations:
         bracket_example = "[fixture_]"
         report_text = obs.get("report")
@@ -326,7 +296,6 @@ def confirm_observe(
         request=StageConfirmationRequest(
             stage="observe",
             attestation=attestation,
-            min_attestation_len=MIN_ATTESTATION_LEN,
             command_hint='amussis plan triage --confirm observe --attestation "I have thoroughly reviewed..."',
             validation_stage="observe",
             validate_attestation_fn=validate_attestation_diagnostic,
@@ -407,7 +376,6 @@ def confirm_reflect(
         request=StageConfirmationRequest(
             stage="reflect",
             attestation=attestation,
-            min_attestation_len=MIN_ATTESTATION_LEN,
             command_hint='amussis plan triage --confirm reflect --attestation "My strategy accounts for..."',
             validation_stage="reflect",
             validate_attestation_fn=validate_attestation_diagnostic,
@@ -428,4 +396,4 @@ def confirm_reflect(
     )
 
 
-__all__ = ["MIN_ATTESTATION_LEN", "confirm_observe", "confirm_reflect", "validate_attestation", "validate_attestation_diagnostic"]
+__all__ = ["confirm_observe", "confirm_reflect", "validate_attestation", "validate_attestation_diagnostic"]

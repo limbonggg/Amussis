@@ -425,13 +425,18 @@ class TestCompletionStageGateDiscriminator:
         assert readiness.stage_gate_failed is True
         assert readiness.message == "Stage strategize not recorded."
 
-    def test_unconfirmed_strategize_is_a_stage_gate_failure(self) -> None:
+    def test_recorded_unconfirmed_strategize_passes_the_stage_gate(self) -> None:
+        """Strategize needs recording only, mirroring its prerequisite.
+
+        Recording no longer fabricates a confirmation, and completion must
+        not demand one: ``--confirm strategize`` is optional.
+        """
         readiness = self._readiness(
             _six_stages(unconfirm="strategize"), {"issues": {}}
         )
-        assert readiness.ok is False
-        assert readiness.stage_gate_failed is True
-        assert readiness.message == "Stage strategize not confirmed."
+        assert readiness.ok is True
+        assert readiness.stage_gate_failed is False
+        assert readiness.message == ""
 
     def test_all_six_confirmed_passes_the_stage_gate(self) -> None:
         readiness = self._readiness(_six_stages(), {"issues": {}})
@@ -506,27 +511,24 @@ class TestCompleteEnforcesSixStages:
         "move on to the next priority cluster and repeat."
     )
 
-    def test_complete_refuses_unconfirmed_strategize_with_a_non_zero_gate(
-        self, monkeypatch
+    def test_complete_finalizes_with_recorded_unconfirmed_strategize(
+        self, monkeypatch, capsys
     ) -> None:
-        """Recorded-but-unconfirmed strategize reaches the readiness gate.
+        """Recorded-but-unconfirmed strategize completes.
 
-        Every stage is recorded, so the earlier organize/enrich/sense-check
-        gates walk past all six and the six-stage confirmation gate is what
-        refuses — with ``PlanGateBlockedError`` (``EXIT_BLOCKED`` = 3) on
-        stderr, not a silent zero exit.
+        Recording strategize no longer fabricates a confirmation, so the
+        six-stage gate accepts the record alone (as its prerequisite does);
+        ``--confirm strategize`` stays an optional explicit attestation.
         """
         plan = self._plan_with("unconfirmed")
         state = _state_with_issues("r1", "r2", "r3", "r4", "r5")
         _patch_triage(monkeypatch, plan, state)
         args = _fake_args(complete=True, strategy=self._STRATEGY)
 
-        with pytest.raises(PlanGateBlockedError) as excinfo:
-            triage_mod.cmd_plan_triage(args)
+        triage_mod.cmd_plan_triage(args)
 
-        assert excinfo.value.default_exit_code == EXIT_BLOCKED
-        assert "Stage strategize not confirmed." in str(excinfo.value)
-        assert "last_triage" not in plan["epic_triage_meta"]
+        assert "last_triage" in plan["epic_triage_meta"]
+        assert "strategize" in plan["epic_triage_meta"]["last_triage"]["stages"]
 
     def test_complete_refuses_a_missing_strategize_without_finalizing(
         self, monkeypatch, capsys
@@ -891,18 +893,16 @@ class TestCompleteRefusalsExitNonZero:
         assert "last_triage" not in plan["epic_triage_meta"]
         assert "Cannot complete" not in capsys.readouterr().out
 
-    def test_a_too_short_strategy_refuses_with_usage(self, monkeypatch, capsys) -> None:
+    def test_a_short_strategy_finalizes_completion(self, monkeypatch, capsys) -> None:
+        """A short strategy completes: presence is the gate, not length."""
         plan = _ready_plan_with_all_six()
         state = _state_with_issues("r1", "r2", "r3", "r4", "r5")
         _patch_triage(monkeypatch, plan, state)
         args = _fake_args(complete=True, strategy="do the things")
 
-        with pytest.raises(TriageValidationError) as excinfo:
-            triage_mod.cmd_plan_triage(args)
+        triage_mod.cmd_plan_triage(args)
 
-        assert excinfo.value.default_exit_code == EXIT_USAGE
-        assert "too short" in str(excinfo.value).lower()
-        assert "last_triage" not in plan["epic_triage_meta"]
+        assert "last_triage" in plan["epic_triage_meta"]
 
     def test_strategy_guidance_moves_onto_the_usage_exception(
         self, monkeypatch

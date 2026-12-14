@@ -141,15 +141,12 @@ def _confirm_strategy_valid(strategy: str) -> bool:
 
 
 def _confirmed_text_or_error(*, plan: dict, state: dict, confirmed: str | None) -> str | None:
-    from ..confirmations.basic import MIN_ATTESTATION_LEN  # noqa: PLC0415
-
     return confirmed_text_or_error(
         plan=plan,
         state=state,
         confirmed=confirmed,
         emit=render_decision_message,
         show_plan_summary_fn=show_plan_summary,
-        min_attestation_len=MIN_ATTESTATION_LEN,
     )
 
 

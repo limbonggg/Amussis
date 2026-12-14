@@ -113,12 +113,11 @@ _BYPASS_NOTE = (
 
 
 def test_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, capsys):
-    """Gate A must accept --force-resolve --note (50+) --confirm synthesis.
+    """Gate A must accept --force-resolve --note --confirm.
 
-    Pre-fix Gate A required --attest 30+ and printed an --attest template
-    that fails the plan-resolve phrase pre-validator. Post-fix the unified
-    contract is note+-confirm: synthesize the attestation exactly as
-    cmd_plan_resolve does with --confirm, then the gate must accept it.
+    The unified contract is note+-confirm: cmd_plan_resolve records the
+    operator's own note as the attestation when no explicit --attest is
+    given (it never fabricates one), and the gate accepts that pair.
     """
     state = {
         "last_scan": "2026-03-12T10:00:00Z",
@@ -134,14 +133,13 @@ def test_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, capsys
     }
     plan = empty_plan()
     plan["epic_triage_meta"] = {}
-    synth = f"I have actually {_BYPASS_NOTE} and I am not gaming the score."
-    assert validate_attestation(synth)
+    assert validate_attestation(_BYPASS_NOTE)
     guardrails_mod.require_triage_current_or_exit(
         state=state,
         plan=plan,
         patterns=["review::new"],
         bypass=True,
-        attest=synth,
+        attest=_BYPASS_NOTE,
         note=_BYPASS_NOTE,
     )
     assert "bypassed" in capsys.readouterr().out.lower()
@@ -174,11 +172,10 @@ def test_gate_a_refusal_prints_unified_contract_not_attest_template():
 
 
 def test_gate_a_accepts_handwritten_attestation_with_valid_phrases():
-    """Phrase-valid attestation with a different joiner must pass.
+    """Any hand-written non-empty attestation must pass (presence only).
 
-    The pre-validator predicate is phrases, not byte-equality to the
-    --confirm synthesis; a hand-written --attest ("… I am not gaming…"
-    without the "and I am" joiner) pairs with a 50+ note and bypasses.
+    The old predicate demanded magic phrases; a plain operator statement
+    paired with a non-empty note now bypasses.
     """
     state = {
         "last_scan": "2026-03-12T10:00:00Z",
@@ -200,7 +197,7 @@ def test_gate_a_accepts_handwritten_attestation_with_valid_phrases():
         plan=plan,
         patterns=["review::new"],
         bypass=True,
-        attest=f"I have actually reviewed this {note} I am not gaming the score.",
+        attest="Reviewed this stale-triage skip against the queue.",
         note=note,
     )
     # The gate's contract is ``None`` on acceptance and a raise on refusal:

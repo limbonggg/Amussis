@@ -203,18 +203,19 @@ class TestTriageGateBlocksWorkflow:
         assert "triage not complete" in out
         assert "commit" in out.lower()
 
-    def test_force_resolve_requires_long_note(self, monkeypatch, capsys):
+    def test_force_resolve_requires_a_note(self, monkeypatch, capsys):
+        """Force-resolve needs a non-empty --note (presence only, no length quota)."""
         plan = _plan_with_workflow_item(triage_complete=False)
         _mock_plan_io(monkeypatch, plan)
 
         _resolve_expecting_refusal(_args(
             force_resolve=True,
-            note="too short",
-            confirm=True,
+            note=None,
+            confirm=False,
         ))
 
         out = capsys.readouterr().out
-        assert "min 50 chars" in out
+        assert "requires a non-empty --note" in out
 
     def test_force_resolve_with_long_note_passes_triage(self, monkeypatch, capsys):
         """Force-resolve with 50+ char note bypasses triage gate."""
@@ -403,7 +404,7 @@ class TestScanGateCommand:
         out = capsys.readouterr().out
         assert "SKIPPED" in out
 
-    def test_skip_requires_long_note(self, monkeypatch, capsys):
+    def test_skip_requires_a_note(self, monkeypatch, capsys):
         plan = _plan_with_workflow_item(
             triage_complete=True,
             scan_count_at_start=5,
@@ -413,11 +414,15 @@ class TestScanGateCommand:
         _mock_state(monkeypatch, state)
 
         with pytest.raises(UsageError) as excinfo:
-            misc_mod.cmd_plan_scan_gate(_scan_gate_args(skip=True, note="too short"))
+            misc_mod.cmd_plan_scan_gate(_scan_gate_args(skip=True, note="   "))
 
         assert excinfo.value.exit_code == 2
-        assert "50 chars" in excinfo.value.message
+        assert "requires --note explaining why" in excinfo.value.message
         assert capsys.readouterr().out == ""
+
+        # Presence-only: a short non-empty note is accepted, no length quota.
+        misc_mod.cmd_plan_scan_gate(_scan_gate_args(skip=True, note="too short"))
+        assert "satisfied" in capsys.readouterr().out
 
     def test_skip_with_long_note_succeeds(self, monkeypatch, capsys):
         plan = _plan_with_workflow_item(

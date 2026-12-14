@@ -246,4 +246,9 @@ def test_strategize_commit_preserves_a_concurrent_scan_write(
     assert "scan::concurrent" in disk["work_items"]
     assert "strategy::dup_check" in disk["work_items"]
     persisted_plan = load_plan(plan_path)
-    assert persisted_plan["epic_triage_meta"]["triage_stages"]["strategize"]["confirmed_at"]
+    strategize_record = persisted_plan["epic_triage_meta"]["triage_stages"]["strategize"]
+    assert strategize_record["score_trend"] == "stable"
+    assert strategize_record["report"] == json.dumps(briefing)
+    # Recording strategize no longer fabricates a confirmation.
+    assert "confirmed_at" not in strategize_record
+    assert "confirmed_text" not in strategize_record

@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
     show_attestation_requirement,
     validate_attestation,
 )
@@ -36,7 +34,6 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.zones import FINDING_REMOVING_ZONE_VALUES
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 
 from .common import (
     _is_valid_zone_value,
@@ -63,19 +60,9 @@ def _zone_attestation(
     attestation = getattr(args, "attest", None)
     if not require and not attestation:
         return None
-    if validate_attestation(
-        attestation,
-        required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-        any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-    ):
+    if validate_attestation(attestation):
         return attestation
-    show_attestation_requirement(
-        "Zone",
-        attestation,
-        ATTEST_EXAMPLE,
-        required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-        any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-    )
+    show_attestation_requirement("Zone")
     if not require:
         raise UsageError(
             "The supplied --attest value is not valid; no zone override was "

@@ -45,7 +45,7 @@ def _print_import_error_hints(
     )
     issues_only_cmd = f"amussis review --import {quoted_import}"
 
-    if "--attested-external requires --attest containing both" in joined:
+    if "--attested-external requires a non-empty --attest" in joined:
         print(
             colorize_fn(
                 "  Hint: rerun with the required attestation template:",

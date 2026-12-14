@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 
 from .basic import (
-    MIN_ATTESTATION_LEN,
     confirm_observe,
     confirm_reflect,
     validate_attestation,
@@ -49,4 +48,4 @@ def cmd_confirm_stage(
         handler(args, plan, stages, attestation, services=resolved_services)
 
 
-__all__ = ["MIN_ATTESTATION_LEN", "cmd_confirm_stage", "validate_attestation"]
+__all__ = ["cmd_confirm_stage", "validate_attestation"]

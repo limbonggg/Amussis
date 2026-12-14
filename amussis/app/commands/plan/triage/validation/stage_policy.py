@@ -19,7 +19,7 @@ from amussis.engine.plan_state import save_plan
 from amussis.engine.plan_triage import collect_triage_input, detect_recurring_patterns
 from amussis.state_io import utc_now
 
-from ..confirmations.basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic
+from ..confirmations.basic import observe_min_citations, validate_attestation_diagnostic
 from amussis.engine.plan_triage import observe_dimension_breakdown
 from amussis.engine.plan_triage import reflect_accounting_ids
 from amussis.engine.plan_triage import (
@@ -28,7 +28,7 @@ from amussis.engine.plan_triage import (
 )
 from amussis.engine.plan_triage import DecisionMessage
 from ..stages.rendering import validate_and_report_reflect_accounting
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from .refusals import captured_stdout, refuse_blocked, refuse_usage, refusal_from_lines
 
 
@@ -84,7 +84,7 @@ def confirm_stage(
     The caller must hold the plan lock: this saves ``plan``, which was loaded
     by the caller before the confirmation was validated.
 
-    An unconfirmed stage with no (or too short an) attestation is a workflow
+    An unconfirmed stage with no attestation is a workflow
     gate — exit ``3``, because re-running the same command cannot clear it.
     An attestation that fails content validation is the caller's input — exit
     ``2``, because rewriting the argument clears it.
@@ -93,7 +93,7 @@ def confirm_stage(
     resolved_utc_now = utc_now_fn or utc_now
     if stage_record.get("confirmed_at"):
         return True
-    if not attestation or len(attestation.strip()) < MIN_ATTESTATION_LEN:
+    if not attestation or not attestation.strip():
         raise refuse_blocked(
             f"{request.blocked_heading}\n"
             f"  Run: {request.confirm_cmd}\n"
@@ -109,6 +109,18 @@ def confirm_stage(
     )
     if validation_err:
         raise refuse_usage(validation_err.display)
+
+    if request.stage_name == "observe":
+        observe_count = coerce_count(stage_record.get("issue_count"))
+        min_citations = observe_min_citations(observe_count or 0)
+        cited = coerce_sequence(stage_record.get("cited_ids"))
+        if len(cited) < min_citations:
+            raise refuse_blocked(
+                f"Cannot auto-confirm observe: only {len(cited)} issue ID(s) cited "
+                f"in report (need {min_citations}+).\n"
+                "  Cite at least 10% of issues or 5, whichever is smaller. "
+                "Re-record observe with more issue citations, then confirm."
+            )
 
     stage_record["confirmed_at"] = resolved_utc_now()
     stage_record["confirmed_text"] = confirmed_text

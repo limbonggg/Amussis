@@ -272,25 +272,13 @@ def test_current_cluster_still_requires_minimum_three_operations(
     assert "need 3+" not in capsys.readouterr().out
 
 
-def test_existing_activity_attestation_retains_its_minimum_and_override(capsys):
+def test_existing_activity_attestation_overrides_without_length_quota(capsys):
+    """Any non-empty attestation overrides; length is not gated."""
     plan, state, _issue, services, _saved = _fixture(1)
-    with pytest.raises(PlanGateBlockedError) as excinfo:
-        _submit(plan, state, services, "short reason")
-    assert excinfo.value.exit_code == 3
-    assert "need 3+" in str(excinfo.value)
-    assert "need 3+" not in capsys.readouterr().out
-
-    assert (
-        _submit(
-            plan,
-            state,
-            services,
-            "Only the current cluster needs work; completed history remains preserved without dummy operations.",
-        )
-        is not None
-    )
+    assert _submit(plan, state, services, "short reason") is not None
     out = capsys.readouterr().out
     assert "Proceeding with attestation override" in out
+    assert "need 3+" not in out
 
 
 @pytest.mark.parametrize("missing", ["description", "action_steps"])

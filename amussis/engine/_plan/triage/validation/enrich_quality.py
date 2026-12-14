@@ -210,7 +210,7 @@ def evaluate_enrich_quality(
             f"{len(vague_detail)} step(s) have vague detail{sense_suffix}."
             if phase_label == "sense-check"
             else (
-                f"{len(vague_detail)} step(s) have vague detail (< 80 chars, no file paths). "
+                f"{len(vague_detail)} step(s) have vague detail (no file paths). "
                 "Executor-ready means: file path + specific instruction."
             )
         )

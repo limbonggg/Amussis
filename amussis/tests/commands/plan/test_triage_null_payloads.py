@@ -497,7 +497,6 @@ def test_finalize_write_path_rejects_corrupt_payload_without_saving(capsys):
             request=shared_mod.StageConfirmationRequest(
                 stage="observe",
                 attestation=_ATTESTATION,
-                min_attestation_len=10,
                 command_hint="amussis plan triage --confirm observe",
                 validation_stage="observe",
                 validate_attestation_fn=lambda *_a, **_k: None,
@@ -528,7 +527,6 @@ def test_finalize_still_confirms_empty_but_recorded_payload():
         request=shared_mod.StageConfirmationRequest(
             stage="observe",
             attestation=_ATTESTATION,
-            min_attestation_len=10,
             command_hint="amussis plan triage --confirm observe",
             validation_stage="observe",
             validate_attestation_fn=lambda *_a, **_k: None,

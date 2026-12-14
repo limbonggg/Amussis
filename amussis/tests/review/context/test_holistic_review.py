@@ -190,7 +190,10 @@ class TestHolisticConstants:
             assert len(prompt["look_for"]) >= 2, f"{dim} has too few look_for items"
 
     def test_system_prompt_exists(self):
-        assert "IMPORT GUARD" in REVIEW_SYSTEM_PROMPT
+        # The old IMPORT GUARD mandated findings per score band; the prompt
+        # now says no fabricated finding is needed to import any score.
+        assert "IMPORT NOTE" in REVIEW_SYSTEM_PROMPT
+        assert "IMPORT GUARD" not in REVIEW_SYSTEM_PROMPT
         assert "related_files" in REVIEW_SYSTEM_PROMPT
         assert "root_cause_cluster" in REVIEW_SYSTEM_PROMPT
 

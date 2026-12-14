@@ -1,8 +1,11 @@
 """Strategize stage confirmation handler.
 
-The strategize stage auto-confirms on record (to avoid breaking downstream
-dependency checks).  This handler allows an explicit re-confirmation with
-attestation, overwriting the auto-confirmed marker with a human-reviewed one.
+Recording the strategize stage does not confirm it: no downstream
+prerequisite requires strategize confirmation, and completion accepts a
+recorded strategize stage. This handler records an explicit operator
+attestation when one is given. Legacy records carrying the former
+fabricated ``"auto-confirmed"`` marker are treated as unconfirmed here so
+an operator attestation can still replace them.
 """
 
 from __future__ import annotations
@@ -12,7 +15,6 @@ import argparse
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.agent_guidance import print_agent_guidance
 
-from .basic import MIN_ATTESTATION_LEN
 from .shared import (
     StageConfirmationRequest,
     finalize_stage_confirmation,
@@ -93,7 +95,6 @@ def confirm_strategize(
         request=StageConfirmationRequest(
             stage="strategize",
             attestation=attestation,
-            min_attestation_len=MIN_ATTESTATION_LEN,
             command_hint='amussis plan triage --confirm strategize --attestation "I have reviewed the strategic analysis..."',
             validation_stage="strategize",
             validate_attestation_fn=_validate_strategize_attestation,

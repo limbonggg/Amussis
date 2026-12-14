@@ -28,7 +28,6 @@ a parse path.
 from __future__ import annotations
 
 import argparse
-import re
 import shlex
 import subprocess
 import sys
@@ -37,12 +36,7 @@ from pathlib import Path
 import pytest
 
 from amussis.app.cli_support.arg_types import non_negative_int, positive_int
-from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
-    attestation_requirement_help,
-    validate_attestation,
-)
+from amussis.app.commands.helpers.attestation import validate_attestation
 from amussis.app.commands.helpers.lang import LangResolutionError, resolve_lang
 from amussis.base.exception_sets import EXIT_USAGE
 from amussis.cli import create_parser
@@ -317,9 +311,6 @@ _ATTESTED_COMMANDS = [
     ),
 ]
 
-_EXAMPLE_RE = re.compile(r'--attest "(.+?)"')
-
-
 def _attest_help(parser_path: tuple[str, ...]) -> str:
     """The collapsed ``--attest`` help an operator actually reads."""
     help_text = (
@@ -328,43 +319,27 @@ def _attest_help(parser_path: tuple[str, ...]) -> str:
     return " ".join(help_text.split())
 
 
-def _attestation_example(help_text: str) -> str:
-    match = _EXAMPLE_RE.search(help_text)
-    assert match, f"the help prints no copy-pasteable example: {help_text!r}"
-    return match.group(1)
-
-
 @pytest.mark.parametrize("path,argv", _ATTESTED_COMMANDS)
-def test_attest_help_states_the_phrases_enforcement_checks(
+def test_attest_help_states_the_presence_requirement(
     path: tuple[str, ...], argv: list[str]
 ) -> None:
-    """Drift guard: the help sentence is the enforcing constants' own text.
-
-    ``suppress --attest`` documented "Must include BOTH keywords 'I have
-    actually' and 'not gaming'" while the gate accepted 'not gaming' plus
-    EITHER 'i have actually' OR 'reviewed'.  The wording an operator has to hit
-    is not guessable from a failure -- trial and error cannot distinguish a
-    missing phrase from a phrase the help never mentioned -- so the only honest
-    source for the help is the same constant the check compares against.
-    """
-    requirement = attestation_requirement_help(
-        JUDGMENT_ATTESTATION_PHRASES, JUDGMENT_ATTESTATION_ALTERNATIVES
-    )
+    """The gate is presence-only now: help must say non-empty, and must not
+    resurrect the mandatory magic phrases ('not gaming', 'i have actually')
+    that operators could satisfy by echoing the error message."""
     help_text = _attest_help(path)
-    assert " ".join(requirement.split()) in help_text
-    assert "BOTH" not in help_text, "the stale 'BOTH keywords' wording is back"
+    assert "non-empty" in help_text
+    assert "not gaming" not in help_text.lower()
+    assert "i have actually" not in help_text.lower()
 
 
 @pytest.mark.parametrize("path,argv", _ATTESTED_COMMANDS)
 def test_attest_example_is_accepted_by_the_gate_it_triggers(
     path: tuple[str, ...], argv: list[str]
 ) -> None:
-    """The example the help prints must satisfy the gate it documents."""
-    assert validate_attestation(
-        _attestation_example(_attest_help(path)),
-        required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-        any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-    )
+    """A plain operator statement satisfies the gate (no example wording
+    is required -- the help no longer prints a copy-paste phrase)."""
+    _attest_help(path)  # help renders
+    assert validate_attestation("Removed the unused import in foo.py.")
 
 
 @pytest.mark.parametrize("path,argv", _ATTESTED_COMMANDS)

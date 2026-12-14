@@ -381,7 +381,14 @@ def test_payload_policy_cannot_spoof_trusted_mode(tmp_path: Path) -> None:
     assert any("judgment" in e for e in errors)
 
 
-def test_high_score_without_note_is_refused_in_trusted_mode(tmp_path: Path) -> None:
+def test_high_score_without_note_is_accepted_in_trusted_mode(tmp_path: Path) -> None:
+    """A high score needs no invented preventing-higher note (or findings).
+
+    The >85 note minimum pressured reviewers to fabricate a residual
+    defect for a dimension they honestly scored high. Judgment presence
+    (kept) is the only verdict check; a 97 with a rationale and zero
+    findings imports clean.
+    """
     from amussis.intelligence.review.importing.parse import (
         ImportParseOptions,
         _parse_and_validate_import,
@@ -407,26 +414,10 @@ def test_high_score_without_note_is_refused_in_trusted_mode(tmp_path: Path) -> N
             trusted_assessment_label="fixture",
         ),
     )
-    assert any("issues_preventing_higher_score" in e for e in errors)
+    assert errors == []
+    assert _data is not None
 
 
-def test_score_threshold_boundaries_are_explicit() -> None:
-    from amussis.intelligence.review.feedback_contract import (
-        score_requires_dimension_issue,
-        score_requires_explicit_feedback,
-        score_requires_higher_score_note,
-    )
-
-    # <85 needs a same-dimension issue; 85.0 exactly does not.
-    assert score_requires_dimension_issue(84.9) is True
-    assert score_requires_dimension_issue(85.0) is False
-    # <100 needs feedback; 100.0 exactly does not (perfect score, no note).
-    assert score_requires_explicit_feedback(99.9) is True
-    assert score_requires_explicit_feedback(100.0) is False
-    # >85 needs the preventing-higher-score note; 85.0 exactly does not.
-    assert score_requires_higher_score_note(85.0) is False
-    assert score_requires_higher_score_note(85.1) is True
-    assert score_requires_higher_score_note(100.0) is True
 
 
 # --------------------------------------------------------------------------- #

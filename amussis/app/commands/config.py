@@ -7,8 +7,6 @@ import copy
 from pathlib import Path
 
 from amussis.app.commands.helpers.attestation import (
-    JUDGMENT_ATTESTATION_ALTERNATIVES,
-    JUDGMENT_ATTESTATION_PHRASES,
     record_attested_lever,
     show_attestation_requirement,
     validate_attestation,
@@ -43,7 +41,6 @@ from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageErr
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.tooling import check_config_staleness
 from amussis.state_io import work_items_of
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.state_io import StateModel
 
 from amussis.app.commands.config_gates import (  # noqa: F401  (re-exported: one identity)
@@ -247,18 +244,8 @@ def _resolve_lever_attestation(args: argparse.Namespace, label: str) -> str:
                 raise UsageError(
                     f"could not read attestation file: {path} ({exc})"
                 ) from exc
-    if not validate_attestation(
-        attestation,
-        required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-        any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-    ):
-        show_attestation_requirement(
-            label,
-            attestation,
-            ATTEST_EXAMPLE,
-            required_phrases=JUDGMENT_ATTESTATION_PHRASES,
-            any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
-        )
+    if not validate_attestation(attestation):
+        show_attestation_requirement(label)
         raise UsageError(f"{label} requires a valid attestation.")
     return attestation or ""
 

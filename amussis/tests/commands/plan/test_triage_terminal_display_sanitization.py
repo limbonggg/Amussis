@@ -539,7 +539,6 @@ def _stub_reflect_validation(
     backlog_warnings: list[str] | None = None,
 ) -> None:
     monkeypatch.setattr(reflect_mod, "auto_confirm_observe_if_attested", lambda **_kwargs: True)
-    monkeypatch.setattr(reflect_mod, "validate_stage_report_length", lambda **_kwargs: True)
     monkeypatch.setattr(
         reflect_mod,
         "validate_and_report_reflect_accounting",

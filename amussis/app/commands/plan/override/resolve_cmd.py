@@ -14,9 +14,7 @@ from amussis.base.output.emit import emit_document
 from amussis.engine.plan_state import PlanModel
 from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
-    show_note_length_requirement,
     validate_attestation,
-    validate_note_length,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.resolve.cmd import cmd_resolve
@@ -27,7 +25,6 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.engine.plan_state import STRATEGY_PREFIX
-from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 
 from amussis.engine.plan_ops import (
@@ -134,12 +131,17 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     note: str | None = getattr(args, "note", None)
 
     if getattr(args, "confirm", False):
-        if not note:
+        if not note or not note.strip():
             raise UsageError(
                 "  --confirm requires --note to describe what you did."
             )
-        attestation = f"I have actually {note} and I am not gaming the score."
-        args.attest = attestation
+        # The operator's own --note is the attestation record when no
+        # explicit --attest was supplied. The tool must not fabricate a
+        # statement ("I have actually ... not gaming ...") and then
+        # validate its own fabrication.
+        if not validate_attestation(attestation):
+            attestation = note.strip()
+            args.attest = attestation
 
     strategy_state = None
     if any(pattern.startswith(STRATEGY_PREFIX) for pattern in patterns):
@@ -148,12 +150,11 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     _refuse_retired_subjective_ids(real_patterns)
 
     if real_patterns or not synthetic_ids:
-        if not validate_note_length(note):
-            show_note_length_requirement(note)
-            raise UsageError("Note does not meet the minimum length.")
+        if not note or not note.strip():
+            raise UsageError("  --note is required to describe what you did.")
         if not validate_attestation(attestation):
-            show_attestation_requirement("Plan resolve", attestation, ATTEST_EXAMPLE)
-            raise UsageError("Attestation is missing required keyword(s).")
+            show_attestation_requirement("Plan resolve")
+            raise UsageError("  --attest is required to resolve as fixed.")
 
     save_once = None
     if synthetic_ids:

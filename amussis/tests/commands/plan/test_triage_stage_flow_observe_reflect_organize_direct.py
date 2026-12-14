@@ -131,7 +131,6 @@ def test_reflect_humanized_dimension_name_passes_recurring_gate_hits_accounting(
     }
     monkeypatch.setattr(reflect_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(reflect_mod, "auto_confirm_observe_if_attested", lambda **_kwargs: True)
-    monkeypatch.setattr(reflect_mod, "validate_stage_report_length", lambda **_kwargs: True)
 
     with pytest.raises(TriageValidationError) as excinfo:
         reflect_mod._cmd_stage_reflect(
@@ -295,7 +294,6 @@ def test_reflect_preserves_observe_auto_disposition_during_fresh_persist(
     services, saved, _logs = _services(plan, review_issues=open_issues)
     monkeypatch.setattr(reflect_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(reflect_mod, "auto_confirm_observe_if_attested", lambda **_kwargs: True)
-    monkeypatch.setattr(reflect_mod, "validate_stage_report_length", lambda **_kwargs: True)
     monkeypatch.setattr(reflect_mod, "_validate_recurring_dimension_mentions", lambda **_kwargs: None)
 
     accepted = reflect_mod._cmd_stage_reflect(
@@ -377,7 +375,6 @@ def test_reflect_rerecord_preserves_first_recorded_at(monkeypatch) -> None:
     services, saved, _logs = _services(plan, review_issues=open_issues)
     monkeypatch.setattr(reflect_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(reflect_mod, "auto_confirm_observe_if_attested", lambda **_kwargs: True)
-    monkeypatch.setattr(reflect_mod, "validate_stage_report_length", lambda **_kwargs: True)
     monkeypatch.setattr(reflect_mod, "_validate_recurring_dimension_mentions", lambda **_kwargs: None)
 
     accepted = reflect_mod._cmd_stage_reflect(

@@ -20,7 +20,6 @@ from amussis.base.coercions import coerce_mapping
 
 from amussis.engine.plan_triage import ensure_triage_meta
 from amussis.engine.plan_triage import ensure_active_triage_issue_ids
-from .confirmations.basic import MIN_ATTESTATION_LEN
 from .services import TriageServices
 from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 
@@ -57,7 +56,7 @@ def _print_triage_start_block(reason: str, *, deps: TriageLifecycleDeps) -> None
         print(
             deps.colorize(
                 "  Confirm or complete the current triage stages first, or pass --attestation "
-                f"({MIN_ATTESTATION_LEN}+ chars) to override explicitly.",
+                "to override explicitly.",
                 "dim",
             )
         )
@@ -67,7 +66,7 @@ def _print_triage_start_block(reason: str, *, deps: TriageLifecycleDeps) -> None
     print(
         deps.colorize(
             "  Finish current objective work first, or pass --attestation "
-            f"({MIN_ATTESTATION_LEN}+ chars) to override this guard explicitly.",
+            "to override this guard explicitly.",
             "dim",
         )
     )
@@ -111,7 +110,7 @@ def ensure_triage_started(
         state,
         policy=resolved_policy,
         explicit_start=True,
-        attested_override=bool(attestation and len(attestation.strip()) >= MIN_ATTESTATION_LEN),
+        attested_override=bool(attestation and attestation.strip()),
     )
     if decision.action == "defer":
         meta["triage_start_blocked"] = decision.reason

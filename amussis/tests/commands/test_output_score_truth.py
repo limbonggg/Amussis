@@ -19,9 +19,6 @@ import re
 import pytest
 
 import amussis.app.output.presentation as presentation_mod
-from amussis.app.commands.plan.triage.confirmations.basic import (
-    MIN_ATTESTATION_LEN,
-)
 from amussis.app.commands.plan.triage.stages import strategize
 from amussis.app.commands.scan.reporting import summary as summary_mod
 from amussis.app.commands.scan.reporting import text as text_mod
@@ -135,16 +132,21 @@ class TestWorkflowGuide:
 
 
 class TestAttestationHelp:
-    def test_help_states_the_enforced_minimum(self, capsys) -> None:
-        """The help must name MIN_ATTESTATION_LEN, not a stale number."""
+    def test_help_states_no_char_minimum(self, capsys) -> None:
+        """The help must not advertise a char-count attestation minimum.
+
+        Length quotas were removed as theater; the help names only the
+        attestation's role, so it cannot drift from an enforced number
+        that no longer exists.
+        """
         parser = create_parser(langs=["python"], detector_names=["unused"])
         with pytest.raises(SystemExit):
             parser.parse_args(["plan", "triage", "--help"])
 
         out = capsys.readouterr().out
-        pattern = rf"min {MIN_ATTESTATION_LEN}\s+chars"
-        assert re.search(pattern, out), out
-        assert "min 30" not in out
+        assert "--attestation" in out
+        assert not re.search(r"min\s+\d+\s+chars", out), out
+        assert "80+ chars" not in out
 
 
 class TestShowRequirements:

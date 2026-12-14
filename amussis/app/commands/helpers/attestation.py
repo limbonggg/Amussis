@@ -1,179 +1,49 @@
-"""Shared attestation and note validation helpers.
+"""Shared attestation presence and audit-log helpers.
 
-The negation-aware phrase matcher lives in :mod:`amussis.base.attestation`
-so gates outside the command layer (review import policy) share it too.
+Attestation is an explicit operator statement recorded on the audit
+trail. The check is presence only: a non-empty ``--attest`` text. Keyword
+or phrase matching ("not gaming", "i have actually", ...) proved nothing
+about the statement -- any operator who saw the error message could echo
+the words back -- and character-count minimums proved nothing about the
+note, so both were removed. What remains meaningful is that the operator
+actually supplied a statement, which :func:`record_attested_lever`
+persists.
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 
 from amussis.app.commands.helpers.state_persistence import (
     mutate_state_or_exit,
 )
-from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.base.output.terminal import colorize
 from amussis.state_io import utc_now
 from amussis.engine.contracts.state_reads import last_scan_for_lang
 from amussis.state_io import get_state_file
 
-_REQUIRED_ATTESTATION_PHRASES = ("i have actually", "not gaming")
-_ATTESTATION_KEYWORD_HINT = ("I have actually", "not gaming")
-_MIN_NOTE_LENGTH = 50
-
-JUDGMENT_ATTESTATION_PHRASES = ("not gaming",)
-JUDGMENT_ATTESTATION_ALTERNATIVES = (("i have actually", "reviewed"),)
-
 
 def _emit_warning(message: str) -> None:
-    """Write resolve preflight warnings to stderr consistently."""
+    """Write attestation warnings to stderr consistently."""
     print(colorize(message, "yellow", stream=sys.stderr), file=sys.stderr)
 
 
-def _missing_attestation_keywords(
-    attestation: str | None,
-    *,
-    required_phrases: Sequence[str] | None = None,
-    any_of_phrases: Sequence[Sequence[str]] | None = None,
-) -> list[str]:
-    normalized = " ".join((attestation or "").strip().lower().split())
-    phrases = tuple(required_phrases or _REQUIRED_ATTESTATION_PHRASES)
-    groups = [
-        tuple(phrase.strip().lower() for phrase in group if phrase)
-        for group in (any_of_phrases or ())
-    ]
-    occupied: set[int] = set()
-    for phrase in (*phrases, *(p for group in groups for p in group)):
-        for start, end in keyword_match_spans(phrase, normalized):
-            occupied.update(range(start, end))
-    claimed = frozenset(occupied)
-    missing = [
-        _quote_phrase(phrase)
-        for phrase in phrases
-        if not phrase_present(phrase, normalized, claimed)
-    ]
-    for normalized_group in groups:
-        if normalized_group and not any(
-            phrase_present(phrase, normalized, claimed)
-            for phrase in normalized_group
-        ):
-            missing.append(_render_phrase_group(normalized_group))
-    return missing
+def validate_attestation(attestation: str | None) -> bool:
+    """Return True when the operator supplied a non-empty attestation.
+
+    Presence is the whole gate: the text is recorded verbatim on the
+    audit log, where a human can read what was actually claimed. No
+    keyword, phrase, or length requirement is imposed -- those were
+    satisfiable by echoing the error message back.
+    """
+    return bool(attestation and attestation.strip())
 
 
-def validate_attestation(
-    attestation: str | None,
-    *,
-    required_phrases: Sequence[str] | None = None,
-    any_of_phrases: Sequence[Sequence[str]] | None = None,
-) -> bool:
-    return not _missing_attestation_keywords(
-        attestation,
-        required_phrases=required_phrases,
-        any_of_phrases=any_of_phrases,
-    )
-
-
-def show_attestation_requirement(
-    label: str,
-    attestation: str | None,
-    example: str,
-    *,
-    required_phrases: Sequence[str] | None = None,
-    any_of_phrases: Sequence[Sequence[str]] | None = None,
-) -> None:
-    phrases = tuple(required_phrases or _REQUIRED_ATTESTATION_PHRASES)
-    missing = _missing_attestation_keywords(
-        attestation,
-        required_phrases=phrases,
-        any_of_phrases=any_of_phrases,
-    )
-    if not attestation:
-        _emit_warning(f"{label} requires --attest.")
-    elif missing:
-        missing_str = ", ".join(missing)
-        _emit_warning(
-            f"{label} attestation is missing required keyword(s): {missing_str}."
-        )
-    display_phrases = list(
-        _ATTESTATION_KEYWORD_HINT if required_phrases is None else tuple(required_phrases)
-    )
+def show_attestation_requirement(label: str) -> None:
+    """Emit a warning that a non-empty ``--attest`` statement is required."""
     _emit_warning(
-        f"Required keywords: {_phrase_requirement_text(display_phrases, any_of_phrases)}."
-    )
-    print(
-        colorize(f'Example: --attest "{example}"', "dim", stream=sys.stderr),
-        file=sys.stderr,
-    )
-
-
-def _quote_phrase(phrase: str) -> str:
-    """Quote plain phrases while leaving already-formatted alternatives alone."""
-    return phrase if "'" in phrase else f"'{phrase}'"
-
-
-def _render_phrase_group(phrases: Sequence[str]) -> str:
-    """Render an alternative group the way ``any()`` enforces it.
-
-    More than one member is parenthesised: bare ``'a' or 'b'`` joined into a
-    requirement sentence reads as ``(required AND 'a') OR 'b'``, which invites an
-    attestation the gate refuses.
-    """
-    quoted = [_quote_phrase(phrase) for phrase in phrases]
-    joined = " or ".join(quoted)
-    return f"({joined})" if len(quoted) > 1 else joined
-
-
-def _phrase_requirement_text(
-    required_phrases: Sequence[str],
-    any_of_phrases: Sequence[Sequence[str]] | None,
-) -> str:
-    """Render required/alternative phrases as they are enforced.
-
-    The gate asks for every required phrase AND, per alternative group, at least
-    one member -- so required phrases join with " and " at any count and each
-    group is parenthesised as one conjunct.  This is the shape
-    ``_missing_attestation_keywords`` checks against, so the text a reader
-    follows can never ask for something the gate rejects or accept something the
-    gate refuses.
-    """
-    parts = [_quote_phrase(phrase) for phrase in required_phrases]
-    for group in any_of_phrases or ():
-        normalized = tuple(phrase for phrase in group if phrase)
-        if normalized:
-            parts.append(_render_phrase_group(normalized))
-    return " and ".join(parts)
-
-
-def attestation_requirement_help(
-    required_phrases: Sequence[str] | None = None,
-    any_of_phrases: Sequence[Sequence[str]] | None = None,
-) -> str:
-    """Render the enforced attestation rule as a ``--attest`` help clause.
-
-    The help used to spell out a keyword rule in prose nobody maintained, so it
-    drifted from the gate ("BOTH keywords 'I have actually' and 'not gaming'"
-    against a check that accepted "not gaming" plus either of two alternatives).
-    Deriving the sentence from the same constants the check compares against is
-    the only way the two cannot disagree.
-    """
-    phrases = tuple(required_phrases or _REQUIRED_ATTESTATION_PHRASES)
-    return f"Must include {_phrase_requirement_text(phrases, any_of_phrases)}."
-
-
-def validate_note_length(note: str | None) -> bool:
-    """Return True if the note meets the minimum length requirement."""
-    return note is not None and len(note.strip()) >= _MIN_NOTE_LENGTH
-
-
-def show_note_length_requirement(note: str | None) -> None:
-    """Emit a warning about minimum note length."""
-    current = len((note or "").strip())
-    _emit_warning(
-        f"Note must be at least {_MIN_NOTE_LENGTH} characters (got {current}). "
-        f"Describe what you actually did."
+        f"{label} requires a non-empty --attest stating what you did."
     )
 
 
@@ -209,7 +79,7 @@ def record_attested_lever(
       an entry for a lever whose write then fails is a benign extra record
       -- it truthfully documents an attested attempt -- while the old
       audit-last order could persist a moved lever with no record of who
-      authorised it, the hole the attestation gate exists to close.
+      authorised it.
 
     The mutator touches ONLY ``attestation_log``. Issues and potentials stay
     exactly as the scan wrote them, so the recompute that every state write
@@ -243,13 +113,7 @@ def record_attested_lever(
 
 
 __all__ = [
-    "_MIN_NOTE_LENGTH",
-    "JUDGMENT_ATTESTATION_ALTERNATIVES",
-    "JUDGMENT_ATTESTATION_PHRASES",
-    "attestation_requirement_help",
     "record_attested_lever",
     "show_attestation_requirement",
-    "show_note_length_requirement",
     "validate_attestation",
-    "validate_note_length",
 ]

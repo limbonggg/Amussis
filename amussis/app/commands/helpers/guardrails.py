@@ -192,44 +192,20 @@ def print_triage_state_line(
 
 
 # One force-resolve bypass contract everywhere: `--force-resolve
-# --note "<50+ chars>" --confirm`. cmd_plan_resolve pre-validates every real
-# resolve with validate_attestation (phrases "i have actually" + "not
-# gaming") BEFORE this gate runs; its --confirm path synthesizes that
-# attestation from the note ("I have actually <note> and I am not gaming
-# the score."). So the honest spelling an agent can copy verbatim is the
-# note + --confirm form — the same one Gate B (workflow/triage-stage)
-# prints. Acceptance: bypass + note>=50 + phrase-valid attestation (the
-# same predicate the pre-validator enforces; byte-equality to the
-# synthesized string would reject hand-written attestations with the
-# same phrases but a different joiner — the exact failure this contract exists to
-# kill). An --attest-only bypass (no note) cannot survive the
-# pre-validator, so it is refused here too.
+# --note "<reason>" --confirm`. cmd_plan_resolve pre-validates every real
+# resolve for a non-empty attestation BEFORE this gate runs; its --confirm
+# path records the operator's own note (or explicit --attest) as the
+# attestation -- the tool never fabricates one. Acceptance: bypass +
+# non-empty note + non-empty attestation. An --attest-only bypass (no
+# note) cannot survive the pre-validator, so it is refused here too.
 _BYPASS_SPELLING = (
-    '--force-resolve --note "<reason (min 50 chars)>" --confirm'
+    '--force-resolve --note "<reason>" --confirm'
 )
 
 
 def _bypass_attestation_ok(note: str, attest: str) -> bool:
-    """Unified-bypass predicate: 50+ note + phrase-valid attestation.
-
-    Mirrors ``validate_attestation``'s required phrases without importing
-    the app-layer helper (guardrails is shared plumbing): both phrases
-    must appear as whole words, negation-aware matching is the
-    pre-validator's job upstream.
-    """
-    if len((note or "").strip()) < 50:
-        return False
-    text = " ".join((attest or "").strip().lower().split())
-    if not text:
-        return False
-    words = text.split()
-    def _has(phrase: str) -> bool:
-        seq = phrase.split()
-        return any(
-            words[i : i + len(seq)] == seq
-            for i in range(len(words) - len(seq) + 1)
-        )
-    return _has("i have actually") and _has("not gaming")
+    """Unified-bypass predicate: non-empty note + non-empty attestation."""
+    return bool(note and note.strip() and attest and attest.strip())
 
 
 def require_triage_current_or_exit(
@@ -244,7 +220,7 @@ def require_triage_current_or_exit(
     """Gate: raise PlanGateBlockedError (exit 3) when triage is stale and not bypassed.
 
     The bypass is the unified contract: ``bypass`` (--force-resolve)
-    plus a ``note`` of 50+ chars and a phrase-valid attestation (see
+    plus a non-empty ``note`` and a non-empty attestation (see
     :func:`_bypass_attestation_ok`).
     """
     result = triage_guardrail_status(plan=plan, state=state)

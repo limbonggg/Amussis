@@ -188,7 +188,6 @@ def test_finalize_confirmation_sanitizes_plan_derived_validation_error(capsys) -
             request=confirmations_shared.StageConfirmationRequest(
                 stage="reflect",
                 attestation=attestation,
-                min_attestation_len=80,
                 command_hint="confirm reflect",
                 validation_stage="reflect",
                 validate_attestation_fn=confirmations_basic.validate_attestation,
@@ -229,7 +228,6 @@ def test_finalize_confirmation_prints_clean_but_persists_raw_attestation(
         request=confirmations_shared.StageConfirmationRequest(
             stage="reflect",
             attestation=attestation,
-            min_attestation_len=80,
             command_hint="confirm reflect",
             validation_stage="reflect",
             validate_attestation_fn=lambda *_args, **_kwargs: None,
@@ -257,7 +255,6 @@ def test_finalize_confirmation_keeps_canonical_success_line(monkeypatch, capsys)
         request=confirmations_shared.StageConfirmationRequest(
             stage="reflect",
             attestation=attestation,
-            min_attestation_len=10,
             command_hint="confirm reflect",
             validation_stage="reflect",
             validate_attestation_fn=lambda *_args, **_kwargs: None,
@@ -606,7 +603,6 @@ def test_reflect_attestation_error_keeps_canonical_multiline(capsys) -> None:
             request=confirmations_shared.StageConfirmationRequest(
                 stage="reflect",
                 attestation=attestation,
-                min_attestation_len=10,
                 command_hint="confirm reflect",
                 validation_stage="reflect",
                 validate_attestation_fn=confirmations_basic.validate_attestation_diagnostic,

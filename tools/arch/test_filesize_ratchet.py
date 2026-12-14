@@ -56,7 +56,6 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/app/commands/plan/triage/prompts/stage_prompts.py": 639,
     "amussis/app/commands/plan/triage/prompts/stage_prompts_instruction_blocks.py": 592,
     "amussis/app/commands/plan/triage/stages/completion.py": 578,
-    "amussis/app/commands/plan/triage/stages/strategize.py": 502,
     "amussis/app/commands/review/importing/cmd.py": 789,
     "amussis/app/commands/review/importing/plan_sync.py": 605,
     "amussis/app/commands/scan/cmd.py": 576,

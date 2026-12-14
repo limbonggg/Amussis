@@ -152,15 +152,16 @@ _CLI_REFERENCE_TEMPLATE = """\
 
 ### Stage confirmation (separate step — `--stage --attestation` does NOT confirm this stage)
 ```
-{cli_command} plan triage --confirm observe --attestation "<80+ chars naming a dimension>"
-{cli_command} plan triage --confirm reflect --attestation "<80+ chars naming a dimension or cluster>"
-{cli_command} plan triage --confirm organize --attestation "<80+ chars naming a cluster>"
-{cli_command} plan triage --confirm enrich --attestation "<80+ chars naming a cluster>"
-{cli_command} plan triage --confirm sense-check --attestation "<80+ chars naming a cluster or describing the verification>"
+{cli_command} plan triage --confirm observe --attestation "<attestation naming a dimension>"
+{cli_command} plan triage --confirm reflect --attestation "<attestation naming a dimension or cluster>"
+{cli_command} plan triage --confirm organize --attestation "<attestation naming a cluster>"
+{cli_command} plan triage --confirm enrich --attestation "<attestation naming a cluster>"
+{cli_command} plan triage --confirm sense-check --attestation "<attestation naming a cluster>"
 ```
 `--attestation` on a `--stage` record validates the recorded report and may
 auto-confirm the *preceding* stage; it never confirms the stage being
-recorded. Strategize auto-confirms on record and needs no `--confirm`.
+recorded. Strategize is recorded without confirmation; `--confirm strategize`
+is optional and records an explicit attestation.
 
 ### Cluster management
 ```
@@ -181,9 +182,8 @@ recorded. Strategize auto-confirms on record and needs no `--confirm`.
 
 ### Skip/dismiss
 ```
-{cli_command} plan skip --permanent <pattern> --note "<reason>" --attest "I have reviewed this triage skip against the code and I am not gaming the score by suppressing a real defect."
+{cli_command} plan skip --permanent <pattern> --note "<reason>" --attest "<attestation>"
 ```
-**Important:** The --attest value MUST contain the words "reviewed" and "not gaming" (exact phrases required by validation).
 Every review issue in the active triage run must end up either in a manual cluster or permanently skipped. Leaving issues unassigned is an invalid triage result.
 
 ### Issue investigation

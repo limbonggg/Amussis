@@ -30,7 +30,6 @@ class StageConfirmationRequest:
 
     stage: str
     attestation: str | None
-    min_attestation_len: int
     command_hint: str
     validation_stage: str
     validate_attestation_fn: Callable[..., object]
@@ -76,20 +75,14 @@ def finalize_stage_confirmation(
     under that lock: this mutates ``plan`` and saves it.
 
     With ``--confirm`` an attestation is not optional sugar, it is the
-    argument the command requires, so a missing, too-short or content-invalid
-    one is a usage refusal (exit 2): rewrite the argument and the same command
+    argument the command requires, so a missing or content-invalid one is a
+    usage refusal (exit 2): rewrite the argument and the same command
     succeeds. A stage that vanished between the guard and the write is a
     workflow refusal (exit 3) — record the stage first.
     """
     attestation_text = (request.attestation or "").strip()
-    if len(attestation_text) < request.min_attestation_len:
-        reason = ""
-        if attestation_text:
-            reason = (
-                f"Attestation too short ({len(attestation_text)} chars,"
-                f" min {request.min_attestation_len}).\n"
-            )
-        reason += "If satisfied, confirm:\n" f"    {request.command_hint}"
+    if not attestation_text:
+        reason = "If satisfied, confirm:\n" f"    {request.command_hint}"
         if request.not_satisfied_hint:
             reason += f"\n  {request.not_satisfied_hint}"
         raise refuse_usage(reason)

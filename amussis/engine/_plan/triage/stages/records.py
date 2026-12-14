@@ -164,12 +164,10 @@ def record_strategize_stage(
             if isinstance(entry, dict) and str(entry.get("name", "")).strip()
         ],
         "anti_pattern_count": len(briefing.get("anti_patterns", []) or []),
-        "confirmed_at": utc_now(),
-        "confirmed_text": "auto-confirmed",
     }
-    if is_reuse and existing_stage:
-        strategize["confirmed_at"] = existing_stage.get("confirmed_at", strategize["confirmed_at"])
-        strategize["confirmed_text"] = existing_stage.get("confirmed_text", strategize["confirmed_text"])
+    if is_reuse and existing_stage and existing_stage.get("confirmed_at"):
+        strategize["confirmed_at"] = existing_stage["confirmed_at"]
+        strategize["confirmed_text"] = existing_stage.get("confirmed_text", "")
     stages["strategize"] = strategize
     return cascade_clear_later_confirmations(stages, "strategize")
 

@@ -125,8 +125,8 @@ def _unclustered_review_issues_or_error(plan: dict, state: dict) -> bool:
 
 
 def _organize_report_or_error(report: str | None) -> str:
-    """Return the organize report, or refuse on a missing/too-short one."""
-    if not report:
+    """Return the organize report, or refuse on a missing one."""
+    if not report or not report.strip():
         raise refuse_usage(
             "--report is required for --stage organize.\n"
             "  Summarize your prioritized organization:\n"
@@ -134,11 +134,6 @@ def _organize_report_or_error(report: str | None) -> str:
             "  - What clusters did you create and why?\n"
             "  - Explicit priority ordering: which cluster 1st, 2nd, 3rd and why?\n"
             "  - What depends on what? What unblocks the most?"
-        )
-    if len(report) < 100:
-        raise refuse_usage(
-            f"Report too short: {len(report)} chars (minimum 100).\n"
-            "  Explain what you organized, your priorities, and focus order."
         )
     return report
 

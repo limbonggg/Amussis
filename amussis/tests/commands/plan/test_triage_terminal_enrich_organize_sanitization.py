@@ -565,7 +565,7 @@ _ACTIVITY_REFUSAL = (
     "Cannot organize: only 0 cluster operation(s) logged since reflect (need 3+).\n"
     "  Cluster operations (create/add/update/remove) are logged automatically\n"
     "  when you use the CLI. Did you create clusters, add issues, and enrich them?\n"
-    '  Override: pass --attestation "reason why fewer ops are expected" (40+ chars).'
+    '  Override: pass --attestation "reason why fewer ops are expected".'
 )
 
 

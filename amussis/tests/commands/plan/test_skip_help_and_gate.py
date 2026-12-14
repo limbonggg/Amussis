@@ -115,22 +115,20 @@ def test_plan_skip_confirm_epilog_example_satisfies_enforcement() -> None:
 
 
 def test_plan_skip_help_names_every_phrase_enforcement_checks() -> None:
-    """Drift guard: the phrases compared in code must appear in the help.
+    """Help must state the presence requirement and no magic phrases.
 
-    The attestation check is a substring match on normalized phrases, so a
-    reader cannot discover the required wording by trial and error -- the only
-    honest place to put it is the help text itself.
+    The attestation gate is presence-only now (non-empty --attest), so
+    the help names that requirement for every durable/confirm form and
+    must not resurrect the old mandatory phrases an operator could
+    satisfy by echoing the error message.
     """
     collapsed = " ".join(_skip_help_text(create_parser()).lower().split())
 
-    for phrase in skip_mod._TEMPORARY_SKIP_ATTESTATION_PHRASES:
-        assert phrase in collapsed, f"--confirm attestation phrase {phrase!r} is undocumented"
-    for phrase in skip_mod._TRIAGE_SKIP_ATTESTATION_PHRASES:
-        assert phrase in collapsed, f"triage-skip attestation phrase {phrase!r} is undocumented"
-    for alternative in skip_mod._TRIAGE_SKIP_ATTESTATION_ALTERNATIVES:
-        assert any(word in collapsed for word in alternative), (
-            f"triage-skip attestation alternative {alternative!r} is undocumented"
-        )
+    assert "non-empty --attest" in collapsed
+    assert "non-empty --reason" in collapsed
+    assert "not gaming" not in collapsed
+    assert "i have actually" not in collapsed
+    assert "not deferring" not in collapsed
 
 
 def test_plan_skip_confirm_help_names_the_coupling() -> None:

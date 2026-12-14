@@ -393,20 +393,24 @@ def test_config_set_exclude_refusal_names_the_flag_and_the_phrases(monkeypatch, 
     with pytest.raises(CommandError):
         config_cmd._config_set(_args())
     stderr = _plain(capsys.readouterr().err)
-    assert "Exclude requires --attest." in stderr
-    assert "'not gaming'" in stderr
+    assert "Exclude requires a non-empty --attest" in stderr
 
 
 def test_config_set_exclude_vague_attestation_is_refused(monkeypatch, tmp_path, capsys):
-    """'not gaming' alone is the sentence a operator types to get past a gate."""
+    """Presence-only gate: a blank attestation refuses and writes nothing.
+
+    (The old test refused 'this is not gaming the score' for lacking the
+    alternative phrase -- mandatory-phrase theater, now removed: any
+    non-empty statement passes, a blank one refuses.)
+    """
     _config, state_path, operator_path, _saved = _lever_scope(monkeypatch, tmp_path)
 
     with pytest.raises(CommandError) as exc_info:
-        config_cmd._config_set(_args(attest="this is not gaming the score"))
+        config_cmd._config_set(_args(attest="   "))
     assert exc_info.value.exit_code == 2
     assert _operator_patterns(operator_path) is None
     assert _audit_entries(state_path) == []
-    assert "missing required keyword" in _plain(capsys.readouterr().err)
+    assert "requires a non-empty --attest" in _plain(capsys.readouterr().err)
 
 
 def test_config_set_exclude_with_attestation_persists_marks_stale_and_audits(
@@ -866,8 +870,7 @@ def test_config_set_target_strict_score_refusal_names_its_own_label(
             _args(config_key="target_strict_score", config_value="95")
         )
     stderr = _plain(capsys.readouterr().err)
-    assert "Target strict score requires --attest." in stderr
-    assert "'not gaming'" in stderr
+    assert "Target strict score requires a non-empty --attest" in stderr
 
 
 def test_config_set_target_strict_score_with_attestation_audits_and_marks_stale(

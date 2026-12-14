@@ -72,27 +72,34 @@ def _scan_gate_plan(monkeypatch, *, scan_count_at_start: int = 0) -> dict:
     return plan
 
 
-def test_scan_gate_skip_without_a_long_note_is_a_usage_error(monkeypatch, capsys) -> None:
-    """``plan scan-gate --skip`` with a too-short note is bad input: exit 2.
+def test_scan_gate_skip_without_a_note_is_a_usage_error(monkeypatch, capsys) -> None:
+    """``plan scan-gate --skip`` with no note is bad input: exit 2.
 
-    The note is the caller's payload and it is too short, so the request is
+    The note is the caller's payload and it is missing, so the request is
     well formed but its input is wrong -- exit 2, with the remedy on the
-    error and nothing on stdout.
+    error and nothing on stdout. Presence only: a short non-empty note is
+    accepted (no length quota).
 
     Kills: the refusal going back to a printed message with exit 0, and the
-    exit code going to ``3`` (the gate is not what refuses this; the note
-    length is).
+    exit code going to ``3`` (the gate is not what refuses this; the missing
+    note is).
     """
-    _scan_gate_plan(monkeypatch)
+    plan = _scan_gate_plan(monkeypatch)
 
     with pytest.raises(UsageError) as excinfo:
         override_misc_mod.cmd_plan_scan_gate(
-            argparse.Namespace(skip=True, note="too short")
+            argparse.Namespace(skip=True, note="   ")
         )
 
     assert excinfo.value.exit_code == EXIT_USAGE
-    assert "50 chars" in excinfo.value.message
+    assert "requires --note explaining why" in excinfo.value.message
     assert capsys.readouterr().out == ""
+
+    override_misc_mod.cmd_plan_scan_gate(
+        argparse.Namespace(skip=True, note="too short")
+    )
+    assert "marked as satisfied" in capsys.readouterr().out
+    assert plan["scan_gate_skipped"] is True
 
 
 def test_blocked_scan_gate_is_a_gate_refusal(monkeypatch, capsys) -> None:
@@ -293,16 +300,20 @@ def test_plan_scan_gate_blocked_exits_3(tmp_path: Path) -> None:
 
 
 def test_plan_scan_gate_skip_without_a_note_exits_2(tmp_path: Path) -> None:
-    """``plan scan-gate --skip`` with a too-short note exits 2.
+    """``plan scan-gate --skip`` with no note exits 2.
 
-    Kills: the process exiting ``0`` after printing the refusal.
+    Kills: the process exiting ``0`` after printing the refusal, and a
+    length quota coming back (a short non-empty note is accepted).
     """
     root = _scanned_project(tmp_path)
 
-    result = _run_cli(tmp_path, root, "plan", "scan-gate", "--skip", "--note", "short")
+    result = _run_cli(tmp_path, root, "plan", "scan-gate", "--skip")
 
     assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
-    assert "50 chars" in result.stderr
+    assert "requires --note explaining why" in result.stderr
     assert result.stdout == ""
+
+    ok = _run_cli(tmp_path, root, "plan", "scan-gate", "--skip", "--note", "short")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
 
 

@@ -37,7 +37,6 @@ from amussis.engine.plan_triage import (
 )
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from ..validation.stage_policy import auto_confirm_observe_if_attested
-from .flow_helpers import validate_stage_report_length
 from amussis.engine.plan_triage import resolve_reusable_report
 from .rendering import (
     _print_reflect_report_requirement,
@@ -123,14 +122,6 @@ def _validate_reflect_submission(
 
     review_issues = triage_input.review_issues
     issue_count = len(review_issues)
-    length_ok, short_report = captured_stdout(
-        validate_stage_report_length,
-        report=report,
-        issue_count=issue_count,
-        guidance="  Describe how current issues relate to previously completed work.",
-    )
-    if not length_ok:
-        raise refuse_usage(short_report or "Report too short for the issue volume.")
 
     recurring = services.detect_recurring_patterns(
         review_issues,
