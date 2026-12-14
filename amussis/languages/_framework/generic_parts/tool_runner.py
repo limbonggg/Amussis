@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import re
 import shlex
@@ -23,6 +24,7 @@ from amussis.base.exec_resolution import (
     build_child_env,
     prepare_spawn_command,
     resolve_tool_path,
+    split_windows_command,
 )
 from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import (
@@ -57,6 +59,125 @@ def _shell_argv(cmd: str) -> list[str]:
     return ["/bin/sh", "-c", cmd]
 
 
+def _split_command_string(cmd: str) -> list[str]:
+    """Tokenize a command string for this platform, without a shell.
+
+    POSIX uses ``shlex.split``; Windows uses
+    :func:`amussis.base.exec_resolution.split_windows_command`, which
+    also understands the POSIX single-quote dialect existing
+    producers build on every platform (``shlex.split(posix=False)``
+    shattered those at embedded single quotes).
+    """
+    if os.name == "nt":
+        return split_windows_command(cmd)
+    return shlex.split(cmd)
+
+
+def _is_running_interpreter(candidate: str) -> bool:
+    """True only for a non-bare path naming this process's interpreter.
+
+    A bare ``python`` never qualifies: under a scan-root cwd on
+    Windows that spelling can be a repo-planted binary, so it keeps
+    the resolve-or-refuse handling below untouched.
+    """
+    if not candidate or _is_bare_name(candidate):
+        return False
+    target = sys.executable
+    if not target:
+        return False
+
+    def forms(value: str) -> set[str]:
+        # ntpath forms only on Windows: off Windows they would let a
+        # backslash-spelled string impersonate a POSIX executable
+        # path (ntpath turns '\\' into '/'), so POSIX verification
+        # stays POSIX-only.
+        result = {os.path.normcase(os.path.normpath(value))}
+        if os.name == "nt":
+            result.add(ntpath.normcase(ntpath.normpath(value)))
+        return result
+
+    return bool(forms(candidate) & forms(target))
+
+
+_UNQUOTED_META_CHARS = frozenset("|&;<>()$`\n")
+
+
+def _has_unquoted_shell_meta(cmd: str) -> bool:
+    """True when a shell metacharacter sits outside any quoted segment.
+
+    Mirrors the tokenizer's quote states for this platform. On POSIX,
+    ``$``/backtick inside double quotes also count (a shell would
+    expand them there, so the string is not a plain argv); inside
+    single quotes, or after a POSIX backslash escape, metachars are
+    literal data. On Windows, double-quote segments follow the same
+    backslash-run rule as :func:`split_windows_command`.
+    """
+    windows = os.name == "nt"
+    state: str | None = None
+    i = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if state == "'":
+            if ch == "'":
+                state = None
+            i += 1
+            continue
+        if ch == "\\":
+            if windows:
+                j = i
+                while j < len(cmd) and cmd[j] == "\\":
+                    j += 1
+                if j < len(cmd) and cmd[j] == '"':
+                    if (j - i) % 2 == 0:
+                        state = None if state == '"' else '"'
+                    i = j + 1
+                else:
+                    i = j
+            else:
+                i += 2
+            continue
+        if state == '"':
+            if ch == '"':
+                state = None
+            elif not windows and ch in "$`":
+                return True
+            i += 1
+            continue
+        if ch in _UNQUOTED_META_CHARS:
+            return True
+        if ch in "\"'":
+            state = ch
+        i += 1
+    return False
+
+
+def _direct_interpreter_argv(cmd: str) -> list[str] | None:
+    """Direct argv for a running-interpreter invocation, else ``None``.
+
+    Producers build e.g. ``'<python>' -P -c '<code with ; and ()>'``
+    with ``shlex.quote`` on every platform. The payload's shell
+    metacharacters are data inside the quoted argument, not shell
+    syntax: routing the string through ``/bin/sh`` happened to work
+    on POSIX, but ``cmd.exe`` cannot parse that dialect on Windows
+    and corrupts the ``-c`` argument. A verified interpreter path
+    (see :func:`_is_running_interpreter`) therefore tokenizes to a
+    direct argv and never reaches a shell; every other command keeps
+    the existing shell-meta routing unchanged. An *unquoted*
+    metacharacter anywhere (``2>&1``, ``|``, ``$(...)``) means the
+    string really is a shell command, so it falls through to that
+    routing instead of becoming literal interpreter arguments.
+    """
+    if _has_unquoted_shell_meta(cmd):
+        return None
+    try:
+        argv = _split_command_string(cmd)
+    except ValueError:
+        return None
+    if argv and _is_running_interpreter(argv[0]):
+        return argv
+    return None
+
+
 def resolve_command_argv(
     cmd: str, *, scan_root: Path | str | None = None
 ) -> list[str]:
@@ -74,18 +195,23 @@ def resolve_command_argv(
     as ``tool_not_found`` without executing: on Windows ``CreateProcess``
     tries the cwd (the scanned root) before ``PATH``, so executing a
     bare unresolvable name would run a repo-planted binary.
+
+    A verified running-interpreter invocation (non-bare
+    ``sys.executable`` path, quoted or not) is returned as direct
+    argv before the shell-meta check: its ``-c`` payload is data,
+    and a shell cannot parse the POSIX-quoted strings producers
+    build for it on Windows. This changes nothing for any other
+    command, bare names included.
     """
+    interpreter_argv = _direct_interpreter_argv(cmd)
+    if interpreter_argv is not None:
+        return interpreter_argv
     if _SHELL_META_CHARS.search(cmd):
         return _resolve_shell_command(cmd, scan_root)
     try:
-        argv = shlex.split(cmd, posix=os.name != "nt")
+        argv = _split_command_string(cmd)
     except ValueError:
         return _shell_argv(cmd)
-    if os.name == "nt":
-        argv = [
-            arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "\"'" else arg
-            for arg in argv
-        ]
     if argv:
         root: Path | str = scan_root if scan_root is not None else os.getcwd()
         resolved = resolve_tool_path(argv[0], root)
@@ -111,7 +237,16 @@ def _resolve_shell_command(
     unresolvable marker (``run_tool_result`` reports tool_not_found
     without executing). Commands whose leading token is a path, or
     with no scan root, keep the historical shell argv.
+
+    A quoted running-interpreter path is not an ordinary bare token
+    for this rewrite: whitespace-splitting it would sever a spaced
+    path and misjudge it as bare/non-bare, so a verified interpreter
+    invocation returns direct argv here as well (defense in depth
+    for direct callers of this helper).
     """
+    interpreter_argv = _direct_interpreter_argv(cmd)
+    if interpreter_argv is not None:
+        return interpreter_argv
     if scan_root is None:
         return _shell_argv(cmd)
     stripped = cmd.lstrip()

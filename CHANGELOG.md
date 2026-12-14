@@ -80,6 +80,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Tool execution preserves portable text and argument semantics.** Bounded
+  stdout/stderr decoding restores universal newlines, including CRLF and lone
+  CR from child tools. Verified invocations of the running Python interpreter
+  keep quoted shell-metacharacter data as literal `-c` arguments instead of
+  routing through `cmd.exe`; Windows tokenization preserves paths and
+  single-quoted payloads, while unquoted shell operators keep shell routing.
 - **Mechanical dimensions no longer pool different denominator units.**
   Each detector produces a bounded weighted pass-rate from its potential and
   failures; the dimension is the global mean of those rates. A zero-potential

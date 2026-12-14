@@ -38,6 +38,7 @@ __all__ = [
     "resolve_tool_path",
     "shim_argv",
     "shim_command_line",
+    "split_windows_command",
 ]
 
 #: ``prctl`` option making the calling process non-dumpable (Linux).
@@ -234,6 +235,90 @@ def shim_argv(cmd: list[str]) -> list[str]:
     if not _is_batch_shim(cmd[0]):
         return cmd
     return ["cmd.exe", "/d", "/s", "/c", subprocess.list2cmdline(cmd)]
+
+
+def split_windows_command(cmd: str) -> list[str]:
+    """Tokenize a Windows command *string* without invoking a shell.
+
+    The inverse of :func:`subprocess.list2cmdline` for the strings
+    producers here build, plus the POSIX single-quote dialect
+    ``shlex.quote`` producers emit on every platform (existing
+    command-string builders do not switch dialects per platform, so
+    discarding that dialect on Windows would break them):
+
+    - Double-quoted segments follow MSVC rules: a run of backslashes
+      before a double quote halves (``\\"`` is a literal quote,
+      ``\\\\"`` ends the segment after one literal backslash);
+      backslashes anywhere else are literal, preserving paths like
+      ``C:\\Tools\\tool.exe``.
+    - Single-quoted segments are literal until the closing quote, so
+      adjacent segments concatenate into one token --- which is how
+      the POSIX ``'"'"'`` escape for an embedded single quote parses
+      back to a single argument instead of shattering at spaces.
+    - Adjacent quoted/unquoted segments form one token; whitespace
+      outside quotes separates tokens; an unterminated quote raises
+      ``ValueError`` (callers fall back to the shell argv, as with
+      ``shlex.split``).
+    """
+    argv: list[str] = []
+    parts: list[str] = []
+    in_token = False
+    state: str | None = None  # None, '"', or "'"
+    i = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if state == "'":
+            if ch == "'":
+                state = None
+            else:
+                parts.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            j = i
+            while j < len(cmd) and cmd[j] == "\\":
+                j += 1
+            run = j - i
+            if j < len(cmd) and cmd[j] == '"':
+                parts.append("\\" * (run // 2))
+                in_token = True
+                if run % 2:
+                    parts.append('"')
+                else:
+                    state = None if state == '"' else '"'
+                i = j + 1
+            else:
+                parts.append("\\" * run)
+                in_token = True
+                i = j
+            continue
+        if state == '"':
+            if ch == '"':
+                state = None
+            else:
+                parts.append(ch)
+            i += 1
+            continue
+        if ch in " \t\r\n":
+            if in_token:
+                argv.append("".join(parts))
+                parts = []
+                in_token = False
+            i += 1
+            continue
+        if ch in "\"'":
+            state = ch
+            in_token = True
+            i += 1
+            continue
+        parts.append(ch)
+        in_token = True
+        i += 1
+    if state is not None:
+        raise ValueError("No closing quotation")
+    if in_token:
+        argv.append("".join(parts))
+    return argv
 
 
 def prepare_spawn_command(cmd: list[str]) -> list[str] | str:

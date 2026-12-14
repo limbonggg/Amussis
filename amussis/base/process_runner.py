@@ -136,6 +136,19 @@ def _join_drains(streams: list[Any], threads: list[threading.Thread]) -> None:
             thread.join(timeout=_DRAIN_GRACE_SECONDS)
 
 
+def _universal_newlines(text: str) -> str:
+    """LF-only text, as text-mode ``subprocess.run``/``Popen`` produced.
+
+    Every call site migrated to this runner previously captured with
+    ``text=True`` (universal newlines): CRLF and lone CR became LF on
+    every platform, and parsers were written against that. Decoding
+    raw pipe bytes without the translation leaked the child's CRLF
+    (a Windows child's stdout translates LF to CRLF) into results,
+    so the text contract is restored here, at decode time.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _capped_text(value: Any, limit: int, encoding: str, errors: str) -> tuple[str, bool]:
     """Decode *value* keeping its first *limit* bytes; report truncation."""
     if value is None:
@@ -143,7 +156,8 @@ def _capped_text(value: Any, limit: int, encoding: str, errors: str) -> tuple[st
     data = (
         value.encode(encoding, errors) if isinstance(value, str) else bytes(value)
     )
-    return data[:limit].decode(encoding, errors), len(data) > limit
+    decoded = data[:limit].decode(encoding, errors)
+    return _universal_newlines(decoded), len(data) > limit
 
 
 def terminate_process_tree(
@@ -211,7 +225,10 @@ def run_bounded(
     *text*/*capture_output* exist for ``subprocess.run``-style sites;
     only bounded text capture is supported, and ``shell=True`` is
     refused. Truncation is flagged on the result, never folded into
-    the returncode.
+    the returncode. Decoded streams carry universal-newline
+    translation (CRLF/CR become LF, as with text-mode capture on
+    every platform), so parsers see one platform-independent text
+    contract; byte-exact line endings are not preserved.
 
     When the ambient runtime context carries a scan child-process
     deadline, the effective timeout is capped to the remaining scan
@@ -327,8 +344,12 @@ def run_bounded(
                 except (AttributeError, OSError, ValueError):
                     pass
                 writer.join(timeout=_DRAIN_GRACE_SECONDS)
-        stdout_text = bytes(stdout_state.get("data", b"")).decode(encoding, errors)
-        stderr_text = bytes(stderr_state.get("data", b"")).decode(encoding, errors)
+        stdout_text = _universal_newlines(
+            bytes(stdout_state.get("data", b"")).decode(encoding, errors)
+        )
+        stderr_text = _universal_newlines(
+            bytes(stderr_state.get("data", b"")).decode(encoding, errors)
+        )
         out_truncated = bool(stdout_state.get("truncated", False))
         err_truncated = bool(stderr_state.get("truncated", False))
         if expired:

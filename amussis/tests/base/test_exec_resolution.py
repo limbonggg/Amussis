@@ -478,6 +478,24 @@ class TestRunBounded:
         assert result.stderr == ""
         assert not result.truncated
 
+    def test_crlf_and_cr_output_is_normalized_to_lf(self) -> None:
+        # Explicit CRLF/CR bytes on any host: text-mode subprocess.run
+        # (universal newlines) is the contract every migrated caller
+        # was written against, so parsers must see LF line endings
+        # even when a Windows child emits CRLF.
+        code = (
+            "import sys; sys.stdout.buffer.write(b'ok\\r\\nnext\\rthird\\n'); "
+            "sys.stderr.buffer.write(b'err\\r\\n')"
+        )
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code], timeout=10
+        )
+
+        assert result.returncode == 0
+        assert result.stdout == "ok\nnext\nthird\n"
+        assert result.stderr == "err\n"
+        assert not result.truncated
+
     def test_nonzero_returncode_preserved_and_check_raises(self) -> None:
         cmd = [
             sys.executable,
