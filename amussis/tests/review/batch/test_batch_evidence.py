@@ -987,3 +987,347 @@ def test_dimension_quota_scales_with_pool_and_floors() -> None:
     assert q(54, 0) == 0
     assert q(54, -1) == 0
 
+
+def _consolidate_batches(batches, allowed, *, test_zone_files=None):
+    """Drive the post-scope-filter consolidation point in payload assembly."""
+    from amussis.intelligence.review.prepare_holistic_payload_parts import (
+        _attach_issue_history_context,
+    )
+
+    payload: dict = {}
+    options = SimpleNamespace(
+        include_issue_history=False,
+        issue_history_max_issues=10,
+        issue_history_max_batch_items=5,
+    )
+    return _attach_issue_history_context(
+        payload,
+        batches,
+        {},
+        options,
+        set(allowed),
+        test_zone_files=test_zone_files,
+    )
+
+
+def test_default_twenty_dimensions_consolidate_into_nine_family_batches() -> None:
+    ctx = _context()
+    batches = builders.build_investigation_batches(ctx, object())
+    builders.attach_evidence_manifest(batches, ctx)
+    snapshot = {
+        batch["dimensions"][0]: (
+            list(batch.get("evidence_files", [])),
+            batch.get("evidence_files_truncated"),
+            batch.get("evidence_collector"),
+        )
+        for batch in batches
+    }
+    assert len(snapshot) == 20
+
+    merged = _consolidate_batches(batches, _evidence_paths(ctx))
+
+    mapping = builders._DIMENSION_FILE_MAPPING
+    assert len(merged) == 9
+    families = {f for f in mapping.values()}
+    # Multi-dimension families take the family name; singleton families keep
+    # their untouched single-dimension batch (name and shape included).
+    expected_names = {
+        family
+        if sum(1 for f in mapping.values() if f == family) > 1
+        else next(d for d, f in mapping.items() if f == family)
+        for family in families
+    }
+    assert {batch["name"] for batch in merged} == expected_names
+    by_name = {batch["name"]: batch for batch in merged}
+    for family in families:
+        expected_dims = [d for d, f in mapping.items() if f == family]
+        batch = by_name[family if len(expected_dims) > 1 else expected_dims[0]]
+        assert batch["dimensions"] == expected_dims
+        assert batch["evidence_collector"] == family
+        if len(expected_dims) == 1:
+            dim = expected_dims[0]
+            assert batch["evidence_files"] == snapshot[dim][0]
+            assert "evidence_by_dimension" not in batch
+        else:
+            assert "evidence_files" not in batch
+            assert "evidence_files_truncated" not in batch
+            assert "evidence_collector_error" not in batch
+            for dim in expected_dims:
+                files, truncated, _collector = snapshot[dim]
+                assert batch["evidence_by_dimension"][dim] == files
+                if truncated is None:
+                    assert dim not in batch.get("evidence_truncated_by_dimension", {})
+                else:
+                    assert batch["evidence_truncated_by_dimension"][dim] == truncated
+
+
+def test_full_sweep_batch_survives_family_consolidation() -> None:
+    ctx = _context()
+    batches = builders.build_investigation_batches(ctx, object())
+    builders.attach_evidence_manifest(batches, ctx)
+    dims = [batch["dimensions"][0] for batch in batches]
+    append_full_sweep_batch(batches=batches, dims=dims, scoped_file_count=3)
+
+    merged = _consolidate_batches(batches, _evidence_paths(ctx))
+
+    assert len(merged) == 10
+    sweep = next(b for b in merged if b["name"] == "Full Codebase Sweep")
+    assert sweep["dimensions"] == dims
+    assert sweep["evidence_scope"] == "all_scoped_files"
+    assert sweep["scoped_file_count"] == 3
+    assert "evidence_by_dimension" not in sweep
+
+
+def test_custom_unmapped_dimension_stays_singleton_after_merge() -> None:
+    ctx = _context()
+    batches = builders.build_investigation_batches(ctx, object())
+    batches = builders.filter_batches_to_dimensions(
+        batches, ["type_safety", "logic_clarity", "custom_house_style"]
+    )
+    builders.attach_evidence_manifest(batches, ctx)
+
+    merged = _consolidate_batches(batches, _evidence_paths(ctx))
+
+    assert len(merged) == 2
+    family = next(b for b in merged if b["name"] == "abstractions")
+    # Member order follows the mapping's batch order, deterministically.
+    assert family["dimensions"] == ["logic_clarity", "type_safety"]
+    assert set(family["evidence_by_dimension"]) == {
+        "type_safety",
+        "logic_clarity",
+    }
+    custom = next(b for b in merged if b["name"] == "custom_house_style")
+    assert custom["dimensions"] == ["custom_house_style"]
+    assert "evidence_files" not in custom
+    assert "evidence_by_dimension" not in custom
+
+
+def test_merge_drops_out_of_scope_and_pierces_test_strategy_only() -> None:
+    """Scope filtering runs while singleton, before any family merge."""
+    batches = [
+        {
+            "name": "test_strategy",
+            "dimensions": ["test_strategy"],
+            "why": "test_strategy review",
+            "evidence_collector": "testing_api",
+            "evidence_files": [
+                "src/a.py",
+                "tests/test_x.py",
+                "../outside.py",
+            ],
+        },
+        {
+            "name": "api_surface_coherence",
+            "dimensions": ["api_surface_coherence"],
+            "why": "api_surface_coherence review",
+            "evidence_collector": "testing_api",
+            "evidence_files": ["src/b.py", "tests/test_x.py", "../outside.py"],
+        },
+    ]
+
+    merged = _consolidate_batches(
+        batches,
+        {"src/a.py", "src/b.py"},
+        test_zone_files=frozenset({"tests/test_x.py"}),
+    )
+
+    assert len(merged) == 1
+    batch = merged[0]
+    assert batch["name"] == "testing_api"
+    assert batch["evidence_by_dimension"] == {
+        "test_strategy": ["src/a.py", "tests/test_x.py"],
+        "api_surface_coherence": ["src/b.py"],
+    }
+
+
+def test_collector_error_is_per_dimension_in_merged_batch() -> None:
+    batches = [
+        {
+            **_batch("type_safety"),
+            "evidence_collector": "abstractions",
+            "evidence_files": ["src/a.py"],
+        },
+        {
+            **_batch("logic_clarity"),
+            "evidence_collector": "abstractions",
+            "evidence_files": [],
+            "evidence_collector_error": "RuntimeError: boom",
+        },
+        {
+            **_batch("contract_coherence"),
+            "evidence_collector": "abstractions",
+            "evidence_files": ["src/c.py"],
+            "evidence_files_truncated": 4,
+        },
+    ]
+
+    merged = _consolidate_batches(batches, {"src/a.py", "src/c.py"})
+
+    assert len(merged) == 1
+    batch = merged[0]
+    assert "evidence_collector_error" not in batch
+    assert batch["evidence_error_by_dimension"] == {
+        "logic_clarity": "RuntimeError: boom"
+    }
+    assert set(batch["evidence_by_dimension"]) == {
+        "type_safety",
+        "contract_coherence",
+    }
+    assert batch["evidence_truncated_by_dimension"] == {"contract_coherence": 4}
+
+
+def test_singleton_collector_error_keeps_top_level_shape() -> None:
+    batch = {
+        **_batch("logic_clarity"),
+        "evidence_collector": "abstractions",
+        "evidence_files": [],
+        "evidence_collector_error": "RuntimeError: boom",
+    }
+
+    merged = _consolidate_batches([batch], {"src/a.py"})
+
+    assert len(merged) == 1
+    assert merged[0]["evidence_collector_error"] == "RuntimeError: boom"
+    assert merged[0]["evidence_files"] == []
+    assert "evidence_error_by_dimension" not in merged[0]
+
+
+def test_design_coherence_concern_payload_survives_state_design_merge() -> None:
+    signal = {
+        "type": "design_concern",
+        "file": "src/b.py",
+        "summary": "s",
+        "question": "q",
+        "evidence": [],
+    }
+    batches = [
+        {
+            **_batch("initialization_coupling"),
+            "evidence_collector": "state_design",
+            "evidence_files": ["src/a.py"],
+            "persona": "Architect",
+            "judgment_finding_counts": {"other": 3},
+            "mechanical_finding_counts": {"mech": 1},
+        },
+        {
+            **_batch("design_coherence"),
+            "evidence_collector": "state_design",
+            "evidence_files": ["src/b.py"],
+            "persona": "Pragmatist",
+            "concern_signals": [signal],
+            "concern_signal_count": 1,
+            "judgment_finding_counts": {"smells": 7},
+        },
+    ]
+
+    merged = _consolidate_batches(batches, {"src/a.py", "src/b.py"})
+
+    assert len(merged) == 1
+    batch = merged[0]
+    assert batch["name"] == "state_design"
+    assert batch["dimensions"] == ["initialization_coupling", "design_coherence"]
+    assert batch["concern_signals"] == [signal]
+    assert batch["concern_signal_count"] == 1
+    # Counts stay with their design_coherence owner verbatim: sibling counts
+    # are neither summed in (double-counting) nor carried over.
+    assert batch["judgment_finding_counts"] == {"smells": 7}
+    assert "mechanical_finding_counts" not in batch
+    # Per-dimension personas cannot be represented on one merged batch.
+    assert "persona" not in batch
+
+
+def test_merged_batch_without_design_coherence_drops_sibling_counts() -> None:
+    batches = [
+        {
+            **_batch("type_safety"),
+            "persona": "Architect",
+            "evidence_collector": "abstractions",
+            "evidence_files": ["src/a.py"],
+            "judgment_finding_counts": {"shared": 1},
+        },
+        {
+            **_batch("logic_clarity"),
+            "persona": "Pragmatist",
+            "evidence_collector": "abstractions",
+            "evidence_files": ["src/b.py"],
+            "judgment_finding_counts": {"shared": 2, "other": 1},
+        },
+    ]
+
+    merged = _consolidate_batches(batches, {"src/a.py", "src/b.py"})
+
+    assert len(merged) == 1
+    assert "judgment_finding_counts" not in merged[0]
+    assert "mechanical_finding_counts" not in merged[0]
+    assert "persona" not in merged[0]
+    assert "concern_signals" not in merged[0]
+
+
+def test_duplicate_dimension_chunks_are_not_merged() -> None:
+    chunk_a = {
+        **_batch("type_safety"),
+        "evidence_collector": "abstractions",
+        "evidence_files": ["src/a.py"],
+        "evidence_files_truncated": 1,
+    }
+    chunk_b = {
+        **_batch("type_safety"),
+        "evidence_collector": "abstractions",
+        "evidence_files": ["src/b.py"],
+        "evidence_files_truncated": 2,
+    }
+    logic = {
+        **_batch("logic_clarity"),
+        "evidence_collector": "abstractions",
+        "evidence_files": ["src/c.py"],
+    }
+
+    merged = _consolidate_batches(
+        [chunk_a, chunk_b, logic], {"src/a.py", "src/b.py", "src/c.py"}
+    )
+
+    assert len(merged) == 3
+    chunks = [b for b in merged if b["dimensions"] == ["type_safety"]]
+    assert [b["evidence_files"] for b in chunks] == [["src/a.py"], ["src/b.py"]]
+    assert [b["evidence_files_truncated"] for b in chunks] == [1, 2]
+    assert all("evidence_by_dimension" not in b for b in merged)
+
+
+def test_family_consolidation_is_deterministic() -> None:
+    def _run() -> list[dict]:
+        ctx = _context()
+        batches = builders.build_investigation_batches(ctx, object())
+        builders.attach_evidence_manifest(batches, ctx)
+        return _consolidate_batches(batches, _evidence_paths(ctx))
+
+    assert json.dumps(_run(), sort_keys=True) == json.dumps(_run(), sort_keys=True)
+
+
+def test_merged_batch_blind_packet_retains_per_dimension_evidence() -> None:
+    from amussis.intelligence.review.blind_packet import build_blind_packet
+
+    batches = [
+        {
+            **_batch("type_safety"),
+            "persona": "Architect",
+            "evidence_collector": "abstractions",
+            "evidence_files": ["src/a.py"],
+            "judgment_finding_counts": {"smells": 1},
+        },
+        {
+            **_batch("logic_clarity"),
+            "persona": "Pragmatist",
+            "evidence_collector": "abstractions",
+            "evidence_files": ["src/b.py"],
+        },
+    ]
+    merged = _consolidate_batches(batches, {"src/a.py", "src/b.py"})
+    blind = build_blind_packet({"investigation_batches": merged})
+
+    blind_batch = blind["investigation_batches"][0]
+    assert blind_batch["evidence_by_dimension"] == {
+        "type_safety": ["src/a.py"],
+        "logic_clarity": ["src/b.py"],
+    }
+    assert "persona" not in blind_batch
+    assert "judgment_finding_counts" not in blind_batch

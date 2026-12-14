@@ -119,11 +119,27 @@ def _state(root: Path) -> dict:
 
 
 def _batch(query: dict, dimension: str) -> dict:
+    batches = query["investigation_batches"]
+    exact = [b for b in batches if b.get("dimensions") == [dimension]]
+    if exact:
+        return exact[0]
+    # Merged family batch: dimensions sharing a collector family consolidate
+    # into one batch, so fall back to the scoped family batch (never the
+    # full sweep, which also lists every dimension).
     return next(
         batch
-        for batch in query["investigation_batches"]
-        if batch.get("dimensions") == [dimension]
+        for batch in batches
+        if dimension in (batch.get("dimensions") or [])
+        and "evidence_scope" not in batch
     )
+
+
+def _dimension_evidence(query: dict, dimension: str) -> list:
+    batch = _batch(query, dimension)
+    by_dimension = batch.get("evidence_by_dimension")
+    if isinstance(by_dimension, dict) and dimension in by_dimension:
+        return by_dimension[dimension]
+    return batch["evidence_files"]
 
 
 def _write_payload(
@@ -221,7 +237,7 @@ def test_scan_subdirectory_sibling_and_nested_error_evidence_are_canonical(
 
     query = _query(root)
     for dimension in ("convention_outlier", "error_consistency"):
-        evidence = _batch(query, dimension)["evidence_files"]
+        evidence = _dimension_evidence(query, dimension)
         assert "src/pkg/c.py" in evidence
         assert "pkg/c.py" not in evidence
         assert all(not path.startswith("../") for path in evidence)
