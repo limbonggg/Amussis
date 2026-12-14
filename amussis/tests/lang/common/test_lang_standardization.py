@@ -226,6 +226,11 @@ def test_toolless_generic_probe_registers_without_detect_commands():
     assert cfg.detect_commands == {}
     assert tool_phase_labels(cfg) == ()
     assert _may_have_no_detect_commands(cfg)
+    from amussis.languages._framework.contract_validation import (
+        validate_lang_contract,
+    )
+
+    validate_lang_contract(cfg.name, cfg)
     report = capability_report(cfg)
     assert report is not None
     assert "linting" in report[1]
@@ -260,4 +265,10 @@ def test_generic_probe_with_tools_still_requires_detect_commands():
     bad.detect_commands = {}
     with pytest.raises(AssertionError, match="has no detect commands"):
         _assert_detect_command_contract(cfg.name, bad)
+    from amussis.languages._framework.contract_validation import (
+        validate_lang_contract,
+    )
+
+    with pytest.raises(ValueError, match="must be non-empty unless"):
+        validate_lang_contract(cfg.name, bad)
     assert cfg.detect_commands

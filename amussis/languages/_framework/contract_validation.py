@@ -10,6 +10,9 @@ from amussis.languages._framework.base.types import (
     LangConfig,
     LangValueSpec,
 )
+from amussis.languages._framework.generic_support.capabilities import (
+    tool_phase_labels,
+)
 from amussis.languages._framework.policy import ALLOWED_SCAN_PROFILES
 
 
@@ -58,10 +61,13 @@ def _validate_detect_commands(cfg: LangConfig) -> list[str]:
     if not isinstance(raw_commands, dict):
         errors.append("detect_commands must be a dict")
         return errors
-    # An empty dict is valid: a tool-less plugin (one declaring no tools,
-    # e.g. because its only candidate tool would mutate user source)
-    # registers no detect commands, and capability reporting surfaces the
-    # missing linting surface instead.
+    # Only an explicitly tool-less plugin registers no detect commands; a
+    # plugin with tools, or a hand-built plugin with no tool table, must not
+    # sail through this fail-fast check with an accidentally empty table.
+    if not raw_commands and tool_phase_labels(cfg) != ():
+        errors.append(
+            "detect_commands must be non-empty unless the plugin declares no tools"
+        )
 
     for key, fn in raw_commands.items():
         if not isinstance(key, str) or not key.strip():
