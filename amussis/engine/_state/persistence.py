@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import copy
 import hashlib
 import json
 import logging
@@ -93,6 +92,7 @@ from amussis.engine._state.persistence_paths import (
     resolve_state_path,
     state_dir_anchor,
 )
+from amussis.engine._state.persistence_validation import parses_as_state_document
 logger = logging.getLogger(__name__)
 
 _QUARANTINE_MESSAGES = QuarantineMessages(
@@ -440,6 +440,10 @@ def load_state(path: Path | None = None) -> StateModel:
                 f" attempting backup {backup}: {type(ex).__name__}",
             )
         normalized_backup = _try_load_backup(state_path)
+        if normalized_backup is not None and _is_failed_forward_fresh(
+            normalized_backup
+        ):
+            normalized_backup = None  # flagged-fresh substitute, not a recovery
 
         if normalized_backup is not None:
             quarantine = _quarantine_copy(state_path)
@@ -554,29 +558,8 @@ def _resolve_integrity_target(
 
 
 def _parses_as_state_document(data: bytes) -> bool:
-    """True when ``data`` loads as a state document, not merely parses as JSON.
-
-    The predicate runs the load path's own normalise-repair-and-validate
-    sequence on a deep copy, so ``validate_state_invariants`` sees exactly
-    what a load would validate and the byte check never mutates anything.  A
-    JSON object whose document is invalid for the layer (a version with no
-    migration path, for instance) must not be promoted over the backup,
-    because the next load quarantines it and the backup was the only copy of
-    the last good state.  The predicate itself has no side effects: no
-    stderr, no quarantine.
-    """
-    try:
-        payload = json.loads(data.decode("utf-8"))
-    except JSON_PARSE_EXCEPTIONS:
-        return False
-    if not isinstance(payload, dict):
-        return False
-    try:
-        candidate = copy.deepcopy(payload)
-        _normalize_loaded_state(candidate)
-    except (JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError)):
-        return False
-    return True
+    """Validate state bytes without handing the normalizer a source file."""
+    return parses_as_state_document(data, _normalize_loaded_state)
 
 
 def _atomic_backup(state_path: Path, backup: Path) -> bool:

@@ -17,6 +17,9 @@ from amussis.intelligence.review.importing.contracts_types import (
 from amussis.intelligence.review.importing.contracts_validation import (
     validate_review_issue_payload,
 )
+from amussis.intelligence.review.importing.holistic_coverage import (
+    _dimension_coverage_ratios,
+)
 if TYPE_CHECKING:
     from amussis.engine.state_api import ScanDiff
 
@@ -349,59 +352,6 @@ def _restore_reported_merged_duplicates(
             snapshot_duplicate["status"] = "open"
         diff.setdefault("reopened", 0)
         diff["reopened"] += 1
-
-def _dimension_coverage_ratios(
-    coverage: object,
-    expected_evidence: object,
-) -> dict[str, float]:
-    """Per-dimension read/expected ratios from joined coverage, or ``{}``.
-
-    Only dimensions with a *joined* expectation (``files_expected`` is a
-    positive int and the frozen evidence list is present) yield a ratio;
-    an unknown expectation never fabricates one. The ratio reuses the
-    coverage command's denominator rule (never smaller than the listed
-    evidence) so the gate and the display agree.
-    """
-    ratios: dict[str, float] = {}
-    coverage_map = coverage if isinstance(coverage, dict) else {}
-    expected_map = expected_evidence if isinstance(expected_evidence, dict) else {}
-    for dimension, entry in coverage_map.items():
-        if not isinstance(entry, dict):
-            continue
-        total = entry.get("files_expected")
-        if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-            joined = expected_map.get(dimension)
-            if isinstance(joined, tuple) and len(joined) == 2:
-                files, extra = joined
-                total = len(files) + (extra if isinstance(extra, int) else 0)
-                if total <= 0:
-                    continue
-                files_read = entry.get("files_read")
-                read = (
-                    len({p for p in files_read if isinstance(p, str)})
-                    if isinstance(files_read, list)
-                    else 0
-                )
-                ratios[normalize_dimension_name(str(dimension))] = read / total
-                continue
-            continue
-        evidence = entry.get("expected_evidence_files")
-        listed = (
-            {p for p in evidence if isinstance(p, str)}
-            if isinstance(evidence, list)
-            else set()
-        )
-        files_read = entry.get("files_read")
-        read_set = (
-            {p for p in files_read if isinstance(p, str)}
-            if isinstance(files_read, list)
-            else set()
-        )
-        denominator = max(total, len(listed))
-        ratios[normalize_dimension_name(str(dimension))] = (
-            len(read_set & listed) / denominator if denominator else 0.0
-        )
-    return ratios
 
 
 def auto_resolve_stale_holistic(

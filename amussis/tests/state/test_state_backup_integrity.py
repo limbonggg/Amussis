@@ -426,3 +426,42 @@ def test_failed_forward_backup_falls_through_to_plan_reconstruction(tmp_path: Pa
     assert json.loads(path.read_text()) == defective
     quarantined = _quarantined(tmp_path)
     assert quarantined and json.loads(quarantined[0].read_text()) == defective
+
+
+def test_failed_forward_backup_after_corrupt_primary_falls_through_to_plan(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Parse-arm twin of the invariant-arm pin above: an unparseable primary
+    whose future backup fails even the light forward normalize must decline
+    that flagged-fresh substitute and fall through to quarantine plus
+    saved-plan reconstruction. Latent defect class, same monkeypatched seam
+    as the invariant pin -- no natural trigger is claimed."""
+    from amussis.engine._plan import persistence as plan_persistence
+
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    future_version = CURRENT_VERSION + 9
+    backup.write_text(
+        json.dumps({"version": future_version, "work_items": {"a": _item("a")}})
+    )
+    path.write_text("{ not json")
+
+    plan = plan_persistence.document.empty_plan()
+    plan["queue_order"] = ["review::src/foo.ts::abcd1234"]
+    plan_persistence.save_plan(plan, tmp_path / "plan.json")
+
+    original_ensure = state_persistence.ensure_state_defaults
+
+    def _fail_future(data, **kwargs):
+        if isinstance(data, dict) and data.get("version") == future_version:
+            raise ValueError("cannot default this payload")
+        return original_ensure(data, **kwargs)
+
+    monkeypatch.setattr(state_persistence, "ensure_state_defaults", _fail_future)
+
+    state = load_state(path)
+
+    assert not state.get("_forward_incompatible")
+    assert "review::src/foo.ts::abcd1234" in state["work_items"]
+    quarantined = _quarantined(tmp_path)
+    assert quarantined and quarantined[0].read_text() == "{ not json"

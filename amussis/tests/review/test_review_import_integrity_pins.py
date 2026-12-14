@@ -158,6 +158,90 @@ def test_resolve_missing_opt_in_and_full_sweep_gate_fix(tmp_path: Path) -> None:
     assert diff2["auto_resolved"] == 1
 
 
+def _full_sweep_import(
+    state: dict,
+    tmp_path: Path,
+    files_read: list[str],
+    expected_files: list[str],
+    coverage_key: str = "naming_quality",
+) -> dict:
+    from amussis.intelligence.review.importing.holistic import (
+        import_holistic_issues,
+    )
+
+    return import_holistic_issues(
+        {
+            "issues": [_finding("naming_quality", "new_naming")],
+            "assessments": {"naming_quality": 90.0},
+            "dimension_judgment": {
+                "naming_quality": {
+                    "dimension_character": "improving",
+                    "score_rationale": "evidence based",
+                }
+            },
+            "dimension_coverage": {coverage_key: {"files_read": files_read}},
+            "review_scope": {
+                "imported_dimensions": ["naming_quality"],
+                "full_sweep_included": True,
+            },
+        },
+        state,
+        "python",
+        project_root=tmp_path,
+        expected_evidence={"naming_quality": (expected_files, 0)},
+        utc_now_fn=lambda: _NOW,
+    )
+
+
+def test_full_sweep_gate_ignores_unrelated_files_read(tmp_path: Path) -> None:
+    """Fallback coverage (no ``files_expected`` on the entry) must intersect
+    ``files_read`` with the joined expectation: five unrelated reads against
+    ten expected files is 0.0 coverage, not 0.5, so the stale finding
+    quarantines instead of fixing. Reading exactly half the expectation
+    still meets the gate."""
+    expected_files = [f"expected{i}.py" for i in range(10)]
+    unrelated = [f"unrelated{i}.py" for i in range(5)]
+
+    state = _seed_state(tmp_path)
+    diff = _full_sweep_import(state, tmp_path, unrelated, expected_files)
+    assert _record(state, "old_naming")["status"] == "quarantined"
+    assert diff["auto_resolved"] == 0
+
+    state2 = _seed_state(tmp_path)
+    diff2 = _full_sweep_import(state2, tmp_path, expected_files[:5], expected_files)
+    assert _record(state2, "old_naming")["status"] == "fixed"
+    assert diff2["auto_resolved"] == 1
+
+    # A raw-spelling coverage key joins the normalized expectation too:
+    # reading every expected file fixes under "Naming Quality" as well.
+    state3 = _seed_state(tmp_path)
+    diff3 = _full_sweep_import(
+        state3, tmp_path, expected_files, expected_files, coverage_key="Naming Quality"
+    )
+    assert _record(state3, "old_naming")["status"] == "fixed"
+    assert diff3["auto_resolved"] == 1
+
+
+def test_fallback_ratio_unknown_for_malformed_truncated_tail() -> None:
+    """A joined expectation whose truncated tail is not a non-negative int
+    (bool included) is unknown, mirroring the persisted-coverage coercion:
+    it fabricates no ratio instead of counting ``True`` as one more file."""
+    from amussis.intelligence.review.importing.holistic_issue_flow import (
+        _dimension_coverage_ratios,
+    )
+
+    for extra in (True, -1, 0.0, "2"):
+        ratios = _dimension_coverage_ratios(
+            {"naming_quality": {"files_read": ["a.py"]}},
+            {"naming_quality": (["a.py"], extra)},
+        )
+        assert ratios == {}
+    assert _dimension_coverage_ratios(
+        {"naming_quality": {"files_read": ["a.py"]}},
+        {"naming_quality": (["a.py", "b.py"], 0)},
+    ) == {"naming_quality": 0.5}
+
+
 def test_quarantined_is_a_canonical_status() -> None:
     from amussis.base.enums import Status, canonical_issue_status, issue_status_tokens
 
