@@ -372,7 +372,9 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
             total = len(list(Path(path).rglob("*.py")))
             return [], total, (
                 "neither ruff nor pyflakes could run, so unused symbols were "
-                "never checked (install ruff or pyflakes)"
+                "never checked (install ruff: pip install ruff, or pyflakes: "
+                "pip install pyflakes; verify with `ruff check --select "
+                "F401,F841 .` or `python -m pyflakes .`, then rerun the scan)"
             )
 
         unused.detect_unused_result = _unused_refused
