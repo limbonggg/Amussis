@@ -300,8 +300,8 @@ def subjective_integrity_followup(
         raw_integrity_state if isinstance(raw_integrity_state, dict) else {}
     )
     status = str(integrity_state.get("status", "")).strip().lower()
-    raw_target = integrity_state.get("target_score")
-    target_display = coerce_target_score(raw_target, fallback=threshold_value)
+    # Never display the persisted state target: state.json is repo-writable.
+    target_display = threshold_value
     matched_keys = coerce_str_keys(integrity_state.get("matched_dimensions", []))
     reset_keys = coerce_str_keys(integrity_state.get("reset_dimensions", []))
 

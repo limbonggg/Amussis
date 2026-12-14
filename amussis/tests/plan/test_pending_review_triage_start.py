@@ -94,7 +94,20 @@ def test_existing_queued_mechanical_repair_still_blocks():
     assert decide(state, plan).reason == "objective_backlog_mid_cycle"
 
 
-def test_unqueued_mechanical_backlog_does_not_create_a_new_triage_gate():
+def test_unqueued_judgment_backlog_defers_triage_mid_cycle():
+    """Unqueued *judgment* backlog is live repair work and defers triage.
+
+    Migrated from the old inversion pin ("unqueued mechanical backlog
+    does not create a new triage gate"), which held only because
+    ``executable_objective_ids`` gated unqueued judgment findings out
+    entirely. Judgment findings are now executable-by-default, so an
+    unqueued structural finding counts as committed mid-cycle repair
+    work exactly like a queued one. This does not recreate the
+    circular deadlock: triage still injects at a fresh boundary and in
+    planning mode (see the golden-path and untriaged-import tests),
+    and judgment items drain via ``next`` in execute phase without
+    triage completing, after which triage injects.
+    """
     state, plan, issue = fixture()
     repair = make_issue(
         "structural",
@@ -106,7 +119,37 @@ def test_unqueued_mechanical_backlog_does_not_create_a_new_triage_gate():
         detail={},
     )
     state["work_items"][repair["id"]] = repair
-    assert decide(state, plan).action == "inject"
+    assert decide(state, plan).reason == "objective_backlog_mid_cycle"
+
+
+def test_review_only_queue_reports_judgment_backlog_at_both_gating_seams():
+    """Regression: a review-only queue must not hide judgment work.
+
+    Neither caller threads a judgment set — derivation is internal to
+    ``executable_objective_ids`` — so both previously-suppressing
+    seams must report the open smells finding: subjective visibility
+    counts it as objective backlog, and triage start defers behind it
+    mid-cycle instead of treating the backlog as empty.
+    """
+    state, plan, issue = fixture()
+    smells = make_issue(
+        "smells",
+        "src/app.py",
+        "eval_exec",
+        tier=3,
+        confidence="high",
+        summary="eval()/exec() usage",
+        detail={},
+    )
+    state["work_items"][smells["id"]] = smells
+    # Fixture queue_order is exactly [pending review id]: review-only.
+    assert plan["queue_order"] == [issue["id"]]
+
+    visibility = compute_subjective_visibility(state, plan=plan)
+    assert visibility.objective_count == 1
+    assert visibility.has_objective_backlog is True
+
+    assert decide(state, plan).reason == "objective_backlog_mid_cycle"
 
 
 @pytest.mark.parametrize(

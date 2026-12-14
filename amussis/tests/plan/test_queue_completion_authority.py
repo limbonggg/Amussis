@@ -989,3 +989,116 @@ def test_sync_unified_resolved_set_includes_false_positive() -> None:
     state = _state_with({"a": "false_positive"})
     completed, _ = sync_manual_cluster_statuses(plan, state)
     assert completed == ["c"]
+
+
+def test_bare_observe_auto_verdict_does_not_complete_work() -> None:
+    """A bare observe-auto verdict is pending, not a completing FP.
+
+    The skip entry mirrors what ``_apply_observe_auto_skips`` writes from a
+    single observe-report verdict. Without detector corroboration or an
+    explicit operator false-positive skip, reconcile must keep the issue
+    open and must not complete its cluster.
+    """
+    plan = _plan_with_cluster(["review::a"])
+    state = _state_with({"review::a": "open"})
+    plan["queue_order"] = []
+    plan["skipped"]["review::a"] = {
+        "issue_id": "review::a",
+        "kind": "triage_observe_auto",
+        "reason": "false positive",
+        "note": "observe verdict alone",
+        "created_at": "2026-01-01T00:00:00Z",
+        "skipped_at_scan": 0,
+    }
+
+    reconcile_plan_after_scan(plan, state)
+
+    assert state["work_items"]["review::a"]["status"] == "open"
+    assert plan["clusters"]["c"]["execution_status"] == "active"
+
+
+def test_bare_observe_auto_does_not_satisfy_triage_coverage() -> None:
+    """Pending observe-auto must not complete triage coverage.
+
+    Only the explicit operator ``false_positive`` skip counts as a final
+    disposition; the bare observe verdict stays outstanding (unclustered)
+    until re-verified, so completion cannot pass over it.
+    """
+    from amussis.engine._plan.triage.snapshot import triage_coverage
+    from amussis.engine._plan.triage.stages.helpers import unclustered_review_issues
+
+    plan = empty_plan()
+    ensure_plan_defaults(plan)
+    state = _state_with({"review::a": "open", "review::b": "open"})
+    plan["queue_order"] = []
+    plan["skipped"]["review::a"] = {
+        "issue_id": "review::a",
+        "kind": "triage_observe_auto",
+        "reason": "false positive",
+        "note": "observe verdict alone",
+        "created_at": "2026-01-01T00:00:00Z",
+        "skipped_at_scan": 0,
+    }
+    plan["skipped"]["review::b"] = {
+        "issue_id": "review::b",
+        "kind": "false_positive",
+        "reason": "operator confirmed",
+        "attestation": "explicit operator false-positive confirmation",
+        "created_at": "2026-01-01T00:00:00Z",
+        "skipped_at_scan": 0,
+    }
+
+    reconcile_plan_after_scan(plan, state)
+
+    assert state["work_items"]["review::a"]["status"] == "open"
+    assert state["work_items"]["review::b"]["status"] == "false_positive"
+    organized, total, _ = triage_coverage(
+        plan, open_review_ids={"review::a", "review::b"}
+    )
+    assert (organized, total) == (1, 2)
+    assert unclustered_review_issues(plan, state) == ["review::a"]
+
+
+def test_clustering_pending_observe_auto_requeues_as_genuine_work() -> None:
+    """Clustering re-verifies a pending observe-auto issue as work.
+
+    Adding it to a manual cluster must pop the pending skip entry and
+    queue it — not leave it OPEN, pending-skipped, and unqueued while
+    coverage counts it organized via membership alone.
+    """
+    from amussis.engine._plan.triage.snapshot import triage_coverage
+    from amussis.engine._plan.triage.stages.helpers import unclustered_review_issues
+    from amussis.engine._plan.triage.validation.organize_policy import (
+        validate_organize_against_dispositions,
+    )
+
+    plan = _plan_with_cluster([])
+    state = _state_with({"review::a": "open"})
+    plan["queue_order"] = []
+    plan["skipped"]["review::a"] = {
+        "issue_id": "review::a",
+        "kind": "triage_observe_auto",
+        "reason": "false positive",
+        "note": "observe verdict alone",
+        "created_at": "2026-01-01T00:00:00Z",
+        "skipped_at_scan": 0,
+    }
+    plan["epic_triage_meta"]["issue_dispositions"] = {
+        "review::a": {
+            "decision": "skip",
+            "target": "false positive",
+            "decision_source": "observe_auto",
+        }
+    }
+
+    add_to_cluster(plan, "c", ["review::a"])
+    reconcile_plan_after_scan(plan, state)
+
+    assert "review::a" not in plan["skipped"]
+    assert "review::a" in plan["queue_order"]
+    assert "review::a" in plan["clusters"]["c"]["issue_ids"]
+    assert state["work_items"]["review::a"]["status"] == "open"
+    organized, total, _ = triage_coverage(plan, open_review_ids={"review::a"})
+    assert (organized, total) == (1, 1)
+    assert unclustered_review_issues(plan, state) == []
+    assert validate_organize_against_dispositions(plan=plan) == []

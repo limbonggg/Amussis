@@ -6,6 +6,7 @@ import pytest
 
 from amussis.languages._framework.base.types import DetectorPhase, LangConfig
 from amussis.languages._framework.contract_validation import validate_lang_contract
+from amussis.languages._framework.generic_support import capabilities
 
 
 def _good_config(name: str = "dummy") -> LangConfig:
@@ -33,6 +34,26 @@ def test_validate_lang_contract_accepts_valid_minimum():
     assert result is None
     assert cfg.name == "dummy"
     assert "deps" in cfg.detect_commands
+
+
+def test_validate_lang_contract_accepts_tool_less_config_without_detect_commands(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Only a plugin explicitly recorded as tool-less may omit commands."""
+    cfg = _good_config()
+    cfg.detect_commands = {}
+    monkeypatch.setitem(capabilities._TOOL_LABELS, "dummy", ())
+    assert capabilities.tool_phase_labels(cfg) == ()
+    result = validate_lang_contract("dummy", cfg)
+    assert result is None
+
+
+def test_validate_lang_contract_rejects_empty_commands_without_tool_declaration():
+    """A hand-built config cannot bypass the command requirement."""
+    cfg = _good_config()
+    cfg.detect_commands = {}
+    with pytest.raises(ValueError, match="must be non-empty unless"):
+        validate_lang_contract("dummy", cfg)
 
 
 def test_validate_lang_contract_rejects_non_snake_case_command_key():

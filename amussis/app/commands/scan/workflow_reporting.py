@@ -386,17 +386,14 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
     """Reset manual-override assessments promised to expire on this scan.
 
     ``mark_manual_override_assessments_provisional`` stamps
-    ``provisional_until_scan``; this boundary scan (``scan_count + 1``)
-    resets anything at or past its expiry before scoring sees it.
+    ``provisional_until_scan``; every genuine scan (``scan_count + 1``)
+    resets anything at/past expiry — deferred or not (expiry is integrity;
+    deferral only folds lifecycle counts). Malformed stamps fail closed;
+    no stamp + no provisional flag means an ordinary assessment: untouched.
 
-    Returns the expired dimension keys in sorted order so the caller can report
-    the reset: the promise was made out loud at import time, and a headline that
-    silently drops back to the placeholder is indistinguishable from a
-    regression the operator has to go investigate.
-
-    The reset reuses the ``--reset-subjective`` provenance: every consumer
-    that special-cases a reset checks that exact string, and a second spelling
-    would be half-recognised.
+    Returns expired keys sorted so the caller can report the reset: a
+    silent drop back to the placeholder looks like a regression. The reset
+    reuses ``--reset-subjective`` provenance, which consumers exact-match.
     """
     assessments = _state_subjective_assessments(state)
     current_scan_index = (scan_count_total(state) or 0) + 1
@@ -405,8 +402,10 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
         payload = assessments.get(key)
         if not isinstance(payload, dict):
             continue
+        if "provisional_until_scan" not in payload and not payload.get("provisional_override"):
+            continue
         expires_at = payload.get("provisional_until_scan")
-        if not isinstance(expires_at, int) or expires_at > current_scan_index:
+        if isinstance(expires_at, int) and not isinstance(expires_at, bool) and expires_at > current_scan_index:
             continue
         _apply_assessment_reset(payload, source="scan_reset_subjective", now=now)
         expired.append(key)
@@ -507,9 +506,9 @@ def merge_scan_results(
 
         runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
 
-        # Boundary peek: mid-queue scans fold out + skip expiry.
+        # Boundary peek folds lifecycle counts; expiry runs unconditionally.
         runtime.deferred_scan = peek_scan_deferred(runtime)
-        runtime.expired_provisional_keys = [] if runtime.deferred_scan else _expire_provisional_overrides(runtime.state, now=utc_now())
+        runtime.expired_provisional_keys = _expire_provisional_overrides(runtime.state, now=utc_now())
 
         diff = merge_scan(
             runtime.state,

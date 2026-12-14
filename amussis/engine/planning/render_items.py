@@ -15,7 +15,11 @@ from amussis.engine.work_queue import (
 build_work_queue = build_execution_queue
 
 
-def _subjective_threshold_for_state(state: PlanState | dict | None) -> float:
+def _subjective_threshold_for_state(
+    state: PlanState | dict | None, context: QueueContext | None = None
+) -> float:
+    if context is not None:
+        return context.target_strict
     return target_strict_for_state(state)
 
 
@@ -85,7 +89,7 @@ def plan_item_sections(
             count=None,
             status="open",
             include_subjective=True,
-            subjective_threshold=_subjective_threshold_for_state(state),
+            subjective_threshold=_subjective_threshold_for_state(state, context),
             plan=plan,
             context=context,
         ),

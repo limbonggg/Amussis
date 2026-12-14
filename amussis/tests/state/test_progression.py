@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import stat
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +82,18 @@ class TestAppendAndLoad:
         assert len(events) == 2
         assert events[0]["event_type"] == "test1"
         assert events[1]["event_type"] == "test2"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+    def test_append_creates_file_owner_only(self, progression_file: Path) -> None:
+        """A freshly created progression log must not be group/other accessible or executable."""
+        append_progression_event(
+            {"event_type": "test1", "schema_version": 1, "payload": {}},
+            path=progression_file,
+        )
+        mode = stat.S_IMODE(os.stat(progression_file).st_mode)
+        assert mode == 0o600
+        assert mode & 0o077 == 0
+        assert mode & 0o111 == 0
 
     def test_corrupt_line_resilience(
         self, progression_file: Path, caplog: pytest.LogCaptureFixture

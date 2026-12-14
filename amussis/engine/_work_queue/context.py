@@ -85,9 +85,9 @@ def queue_context(
     1. **plan** — explicit value wins; sentinel ``_PLAN_AUTO_LOAD`` triggers
        ``load_plan()`` (guarded by ``PLAN_LOAD_EXCEPTIONS``).
     2. **target_strict** — explicit float wins; otherwise
-       ``target_strict_for_state`` resolves *config* first, then the
-       state's ``subjective_integrity.target_score``, then
-       ``DEFAULT_TARGET_STRICT_SCORE`` (85.0).
+       ``target_strict_for_state`` resolves *config* (operator scope),
+       then ``DEFAULT_TARGET_STRICT_SCORE`` (85.0). The repo-writable
+       state file is never consulted for the target.
     3. **snapshot** — canonical queue phase and partitions derived from the
        resolved plan and target_strict. ``scan_path`` / ``scope`` /
        ``chronic`` pin the partition inputs the snapshot is built with, so

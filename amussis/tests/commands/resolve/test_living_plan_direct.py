@@ -285,7 +285,7 @@ def test_update_living_plan_after_resolve_reconciles_when_queue_drains(
     monkeypatch.setattr(
         living_plan_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 97.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 97.0,
     )
     monkeypatch.setattr(
         living_plan_mod,
@@ -307,7 +307,7 @@ def test_update_living_plan_after_resolve_reconciles_when_queue_drains(
         state=state,
     )
 
-    assert ("target", state) in seen
+    assert ("target", state, {}) in seen
     assert ("reconcile", 97.0, state) in seen
 
 
@@ -381,7 +381,7 @@ def test_update_living_plan_after_resolve_reconciles_once_when_invalidated_and_d
     monkeypatch.setattr(
         living_plan_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 97.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 97.0,
     )
     monkeypatch.setattr(
         living_plan_mod,
@@ -405,7 +405,7 @@ def test_update_living_plan_after_resolve_reconciles_once_when_invalidated_and_d
     )
 
     assert seen == [
-        ("target", state),
+        ("target", state, {}),
         ("reconcile", 97.0),
     ]
 

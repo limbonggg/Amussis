@@ -128,16 +128,79 @@ def test_live_planned_queue_empty_ignores_synthetic_items() -> None:
 
 @pytest.mark.parametrize(
     "synthetic_id",
-    ["subjective::design_coherence", "strategy::review-refresh"],
+    ["workflow::create-plan", "triage::observe", "subjective::design_coherence", "strategy::review-refresh"],
 )
-def test_executable_objective_ids_gated_by_synthetic_only_queue(
+def test_executable_objective_ids_not_gated_by_synthetic_only_queue(
     synthetic_id: str,
 ) -> None:
+    """Synthetic meta-items never gate objective findings out of execution.
+
+    Regression: a queue holding ONLY a workflow/triage synthetic used to
+    return ``set()``, making every objective finding invisible to ``next``
+    until the synthetic left the queue. Synthetic items are planning
+    steps, not execution ownership, so they must not flip execution into
+    queue-only mode.
+    """
     plan = empty_plan()
     plan["queue_order"] = [synthetic_id]
     objective_ids = {"smells::src/a.py::complexity", "unused::src/b.py::symbol"}
 
-    assert executable_objective_ids(objective_ids, plan) == set()
+    assert executable_objective_ids(objective_ids, plan) == objective_ids
+
+
+def test_executable_objective_ids_judgment_reachable_when_trivia_queued() -> None:
+    """Judgment findings stay executable when only trivia is queued.
+
+    Auto-clustering/promotion queues non-judgment trivia (satd here);
+    judgment detectors (smells: ``needs_judgment``) never enter
+    ``queue_order`` that way, so queue-gating them out made the eval()
+    smell unreachable while satd was served. Non-judgment objectives
+    that are not queued stay gated — queue ownership still holds for
+    deliberately removed items.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = ["workflow::create-plan", "satd::src/trivia.py"]
+    objective_ids = {
+        "satd::src/trivia.py",
+        "smells::src/app.py::eval_exec",
+        "unused::src/b.py::symbol",
+    }
+
+    assert executable_objective_ids(objective_ids, plan) == {
+        "satd::src/trivia.py",
+        "smells::src/app.py::eval_exec",
+    }
+
+
+def test_executable_objective_ids_judgment_reachable_when_only_review_queued() -> None:
+    """A review-only queue does not hide judgment objective findings."""
+    plan = empty_plan()
+    plan["queue_order"] = ["review::rev"]
+    objective_ids = {"smells::src/app.py::eval_exec", "unused::src/b.py::symbol"}
+
+    assert executable_objective_ids(objective_ids, plan) == {
+        "smells::src/app.py::eval_exec"
+    }
+
+
+def test_executable_objective_ids_queued_synthetic_prefixed_objective_counts() -> None:
+    """A queued strategy:: objective is real queued work, not a gate item.
+
+    Regression: filtering every synthetic prefix out of the queued set
+    dropped queued ``strategy::`` assessment objectives (detector
+    ``strategy`` has no registry entry, so judgment derivation also
+    misses them). Queued objectives are the queue∩objectives
+    intersection regardless of prefix; synthetic exclusion applies
+    only to the substantive-work gate. Unqueued non-judgment work
+    stays gated.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = ["triage::observe", "strategy::.::structure_cycle"]
+    objective_ids = {"strategy::.::structure_cycle", "unused::src/b.py::symbol"}
+
+    assert executable_objective_ids(objective_ids, plan) == {
+        "strategy::.::structure_cycle"
+    }
 
 
 def test_live_planned_queue_empty_ignores_skipped_items() -> None:
@@ -1038,6 +1101,41 @@ def test_stuck_queue_guard_removed_item_stays_gone() -> None:
     execution_ids = {item["id"] for item in snapshot.execution_items}
     assert "unused::kept" in execution_ids
     assert "unused::removed" not in execution_ids
+
+
+def test_queue_snapshot_judgment_objective_reachable_behind_promoted_trivia() -> None:
+    """Queued satd trivia must not hide the unqueued eval() judgment smell.
+
+    Regression for the queue inversion: the persisted queue holds a
+    synthetic planning step plus promoted satd trivia, neither of which
+    is execution ownership over the judgment finding. The eval smell
+    (detector ``smells``, ``needs_judgment``) is never auto-queued, so
+    queue-gating made it invisible while trivia was served. The
+    unqueued ``unused`` finding stays gated (queue ownership holds for
+    non-judgment work) and the synthetic item is not execution work.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = ["workflow::create-plan", "satd::src/trivia.py"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["refresh_state"] = {"lifecycle_phase": "execute"}
+    state = {
+        "issues": {
+            "satd::src/trivia.py": _issue("satd::src/trivia.py", detector="satd"),
+            "smells::src/app.py::eval_exec": _issue(
+                "smells::src/app.py::eval_exec", detector="smells"
+            ),
+            "unused::src/b.py::symbol": _issue("unused::src/b.py::symbol"),
+        }
+    }
+
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    execution_ids = {item["id"] for item in snapshot.execution_items}
+    assert "satd::src/trivia.py" in execution_ids
+    assert "smells::src/app.py::eval_exec" in execution_ids
+    assert "unused::src/b.py::symbol" not in execution_ids
+    assert "workflow::create-plan" not in execution_ids
 
 
 def test_clear_score_communicated_sentinel() -> None:

@@ -117,29 +117,36 @@ def target_strict_score_from_config(
 
 
 def target_strict_for_state(
-    state: object, *, config: Mapping[str, Any] | None = None
+    _state: object, *, config: Mapping[str, Any] | None = None
 ) -> float:
-    """Resolve the effective target strict score for a state payload.
+    """Resolve the effective target strict score from operator config.
 
     Resolution order (first hit wins):
 
     1. explicit *config* carrying ``target_strict_score`` (operator config.json)
-    2. ``state["subjective_integrity"]["target_score"]`` — the derived value
-       scan keeps in sync, and the only target that survives config migration
+    2. the operator config file, via the containment-checked
+       :func:`operator_scope_overrides` seam
     3. :data:`DEFAULT_TARGET_STRICT_SCORE`
 
-    ``state["config"]`` is never read: migration deletes that key from state
-    files, so a reader falling back to it would silently drop the operator's
-    configured target.
+    *_state* is accepted for call-site compatibility and is deliberately
+    never read. The state file lives inside the scanned tree, so any value
+    persisted there — including the derived
+    ``subjective_integrity.target_score`` scan writes — is repo-writable:
+    honouring it would let the scanned repository lower its own strict
+    gate with no operator attestation. ``state["config"]`` is likewise
+    never read. Callers should thread the operator config (the command
+    runtime's effective config) through ``config``; step 2 exists for
+    context-less engine surfaces (queue builders, plan rendering) so an
+    honest operator's configured target still gates there instead of
+    silently falling back to the default.
     """
     if isinstance(config, Mapping) and "target_strict_score" in config:
         return target_strict_score_from_config(config)
+    from .operator import operator_scope_overrides
 
-    integrity = state.get("subjective_integrity") if isinstance(state, dict) else None
-    if isinstance(integrity, dict):
-        raw_target = integrity.get("target_score")
-        if isinstance(raw_target, (int, float)) and is_numeric(raw_target):
-            return max(0.0, min(100.0, float(raw_target)))
+    overrides = operator_scope_overrides()
+    if "target_strict_score" in overrides:
+        return target_strict_score_from_config(overrides)
     return DEFAULT_TARGET_STRICT_SCORE
 
 

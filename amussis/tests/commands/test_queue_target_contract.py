@@ -114,6 +114,25 @@ def test_next_plan_queue_and_footer_share_configured_target(
     assert (state, plan) == original
 
 
+def test_breakdown_without_context_uses_operator_target_over_tampered_state(
+    postflight_queue, tmp_path, monkeypatch
+):
+    """``plan_aware_queue_breakdown`` with no context gates at the operator target.
+
+    Operator file says 95, the repo-writable state says 0: the dimension
+    strict (94) is below the 95 gate, so it counts as subjective work
+    pending — the tampered state value must not clear it.
+    """
+    state, plan, _issue_id = postflight_queue
+    state["subjective_integrity"] = {"target_score": 0}
+    operator_file = tmp_path / "operator-config.json"
+    operator_file.write_text('{"target_strict_score": 95}', encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_file))
+
+    breakdown = plan_aware_queue_breakdown(state, plan)
+    assert breakdown.subjective == 1
+
+
 @pytest.mark.parametrize("target,expected", [(85.0, 0), (95.0, 1)])
 def test_execution_queue_defaults_to_context_target(postflight_queue, target, expected):
     state, plan, _ = postflight_queue

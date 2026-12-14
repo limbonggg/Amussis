@@ -340,7 +340,7 @@ def confirm_observe(
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     auto_skipped = _apply_observe_auto_skips(plan, meta, resolved_services)
     if auto_skipped:
-        print(colorize(f"  Auto-skipped {auto_skipped} false-positive/exaggerated issue(s).", "green"))
+        print(colorize(f"  Marked {auto_skipped} false-positive/exaggerated issue(s) pending re-verification at organize (observe-auto).", "green"))
 
     print_agent_guidance(
         "Hey — observe is confirmed. Run `amussis plan triage"

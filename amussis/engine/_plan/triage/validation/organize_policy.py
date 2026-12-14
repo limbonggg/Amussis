@@ -160,6 +160,15 @@ def validate_organize_against_dispositions(
             target=str(disp.get("target") or ""),
         )
         actual = actuals.get(issue_id, unplaced)
+        # Clustering a pending observe-auto issue is its re-verification
+        # as genuine work (the pending entry is popped on cluster add),
+        # so a clustered actual satisfies the observe-auto disposition
+        # even though that disposition originally said skip.
+        if (
+            disp.get("decision_source") == "observe_auto"
+            and actual.kind == "clustered"
+        ):
+            continue
         if not _disposition_matches(intended, actual):
             mismatches.append(LedgerMismatch(intended=intended, actual=actual))
 

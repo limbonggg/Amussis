@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 46 -->
+<!-- amussis-skill-version: 47 -->
 
 # Amussis
 
@@ -109,9 +109,11 @@ Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimen
 
 Stage-report minimums differ by stage: observe/reflect/organize need **100+ chars** (50+ when 3 or fewer issues are in scope; sense-check always needs 100+). Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time. Enrich detail is refused when it is **under 80 chars AND names no file path** (`src/...` or `supabase/...`); a short detail with a path passes that vagueness check, but every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
+A `false-positive`/`exaggerated` observe verdict is pending only (`triage_observe_auto`): it does not complete the issue, flip its state to `false_positive`, or satisfy triage coverage. Re-verify each at organize with an explicit operator skip — `amussis plan skip --false-positive <pat> --attest "…"` (or `--permanent` where appropriate) — or cluster it, which re-queues it as genuine work (clustering is the re-verification).
+
 Triage is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for the next stage, and the stage commands above record and confirm what you produced. There is no automated stage runner — `plan apply` above is not one: it materializes bulk organization only and completes no triage stage.
 
-Then shape the queue. **The plan shapes everything `next` gives you** — `next` is the execution queue, not the full backlog. Don't skip this step.
+Then shape the queue. **The plan shapes most of what `next` gives you** — `next` is the execution queue, not the full backlog — but judgment findings are executable-by-default and reach `next` even when never queued (unless skipped): a judgment detector (`needs_judgment` or tier >= 4, excluding `auto_queue` detectors, for which queue membership is the execution signal) never needs queue membership to serve, and purely synthetic meta-items in `queue_order` (`workflow::`/`triage::`/`subjective::`/`strategy::` gates that are not themselves objective findings) are planning steps, not execution ownership, so they never gate objective findings out. (If a synthetic-prefixed ID is itself queued as an objective finding, the queued-objective branch applies instead: eligible objectives are the queued ones plus judgment findings.) Don't skip this step.
 
 ```bash
 amussis plan                          # see the living plan details
@@ -125,7 +127,7 @@ amussis plan apply payload.json      # bulk-organize (cluster/defer/queue) in on
 
 ### Phase 3: Execute — grind the queue to completion
 
-Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan` refreshes findings (issue IDs are position-free) while lifecycle effects stay deferred until the cycle boundary fires when the queue drains: no plan-start score is consumed, the phase does not advance, and provisional expiries wait for that boundary. A queue-empty scan owns the transition: at the boundary its reconcile regenerates auto-clusters and injects workflow synthetic items (both boundary-only), prunes stale queue entries, and flips protected triage artifacts (prunes and flips run on every `reconcile_plan` pass), and the scan summary names each effect that occurred (`Plan: reconcile — …`). Reconcile never completes work items: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`. (The attested cycle reset still exists — `amussis scan --force-rescan --attest "…"` ends the current cycle early and fires the boundary immediately; it is not a gate bypass.)
+Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan` refreshes findings (issue IDs are position-free) while lifecycle effects stay deferred until the cycle boundary fires when the queue drains: no plan-start score is consumed and the phase does not advance. Provisional expiry is not a deferred lifecycle effect: it runs on every genuine scan, deferred or not, and malformed stamps fail closed to expired. A queue-empty scan owns the transition: at the boundary its reconcile regenerates auto-clusters and injects workflow synthetic items (both boundary-only), prunes stale queue entries, and flips protected triage artifacts (prunes and flips run on every `reconcile_plan` pass), and the scan summary names each effect that occurred (`Plan: reconcile — …`). Reconcile never completes work items: completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`. (The attested cycle reset still exists — `amussis scan --force-rescan --attest "…"` ends the current cycle early and fires the boundary immediately; it is not a gate bypass.)
 
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash

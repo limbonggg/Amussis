@@ -255,7 +255,9 @@ def apply_completion(
         reconcile_plan(
             plan,
             state,
-            target_strict=target_strict_for_state(state),
+            target_strict=target_strict_for_state(
+                state, config=getattr(runtime, "config", None)
+            ),
         )
     resolved_services.save_plan(plan)
 

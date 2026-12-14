@@ -181,8 +181,14 @@ def unclustered_review_issues(plan: PlanModel, state: dict | None = None) -> lis
     for cluster in clusters.values():
         if not cluster.get("auto"):
             clustered_ids.update(cluster_issue_ids(cluster))
+    # A triage_observe_auto entry is pending, not a disposition: the
+    # issue stays unclustered (and blocks completion) until an explicit
+    # operator skip or clustering re-verifies it.
     skipped_ids = {
-        fid for fid in (coerce_mapping(plan.get("skipped")) or {}).keys() if isinstance(fid, str)
+        fid
+        for fid, entry in (coerce_mapping(plan.get("skipped")) or {}).items()
+        if isinstance(fid, str)
+        and not (isinstance(entry, dict) and entry.get("kind") == "triage_observe_auto")
     }
     protected_ids = protected_review_issue_ids(plan)
 

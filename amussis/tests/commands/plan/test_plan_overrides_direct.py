@@ -1172,7 +1172,7 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
     monkeypatch.setattr(
         resolve_workflow_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 96.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 96.0,
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -1193,7 +1193,12 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
     )
 
     args = argparse.Namespace(
-        force_resolve=False, state=None, lang=None, path=".", exclude=None
+        force_resolve=False,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
+        runtime=SimpleNamespace(config={"target_strict_score": 55}),
     )
     outcome = resolve_workflow_mod.resolve_workflow_patterns(
         args,
@@ -1203,7 +1208,7 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
     )
 
     assert outcome.status == "handled"
-    assert ("target", state_data) in seen
+    assert ("target", state_data, {"target_strict_score": 55}) in seen
     assert (
         "reconcile",
         [],
@@ -2085,7 +2090,11 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
         "issues": {},
         "subjective_integrity": {"target_score": 91.0},
     }
-    runtime = SimpleNamespace(state=runtime_state, state_path=None)
+    runtime = SimpleNamespace(
+        state=runtime_state,
+        state_path=None,
+        config={"target_strict_score": 55},
+    )
     plan = {"queue_order": ["i1"]}
     seen: list[tuple[str, object]] = []
 
@@ -2108,7 +2117,7 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
     monkeypatch.setattr(
         override_skip_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 91.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 91.0,
     )
     monkeypatch.setattr(
         override_skip_mod,
@@ -2142,7 +2151,7 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
         )
     )
 
-    assert ("target", fresh_state) in seen
+    assert ("target", fresh_state, {"target_strict_score": 55}) in seen
     assert ("reconcile", fresh_state, 91.0) in seen
 
 
@@ -2204,7 +2213,11 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
         "issues": {"i1": {"status": "wontfix"}},
         "subjective_integrity": {"target_score": 92.0},
     }
-    runtime = SimpleNamespace(state=runtime_state, state_path=None)
+    runtime = SimpleNamespace(
+        state=runtime_state,
+        state_path=None,
+        config={"target_strict_score": 55},
+    )
     plan = {"queue_order": ["i1"], "skipped": {"i1": {"kind": "temporary"}}}
     seen: list[tuple[str, object]] = []
 
@@ -2231,7 +2244,7 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
     monkeypatch.setattr(
         override_skip_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 92.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 92.0,
     )
     monkeypatch.setattr(
         override_skip_mod,
@@ -2253,13 +2266,17 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
 
     override_skip_mod.cmd_plan_unskip(argparse.Namespace(patterns=["i1"], force=False))
 
-    assert ("target", fresh_state) in seen
+    assert ("target", fresh_state, {"target_strict_score": 55}) in seen
     assert ("reconcile", fresh_state, 92.0) in seen
 
 
 def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
     runtime_state = {"issues": {}, "subjective_integrity": {"target_score": 90.0}}
-    runtime = SimpleNamespace(state=runtime_state, state_path=None)
+    runtime = SimpleNamespace(
+        state=runtime_state,
+        state_path=None,
+        config={"target_strict_score": 55},
+    )
     state_data = {
         "work_items": {"i1": {"status": "deferred"}},
         "subjective_integrity": {"target_score": 93.0},
@@ -2288,7 +2305,7 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
     monkeypatch.setattr(
         override_skip_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 93.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 93.0,
     )
     monkeypatch.setattr(
         override_skip_mod,
@@ -2310,7 +2327,7 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
 
     override_skip_mod.cmd_plan_backlog(argparse.Namespace(patterns=["i1"]))
 
-    assert ("target", state_data) in seen
+    assert ("target", state_data, {"target_strict_score": 55}) in seen
     assert ("reconcile", state_data, 93.0) in seen
 
 
@@ -2340,7 +2357,7 @@ def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
     monkeypatch.setattr(
         override_misc_mod,
         "target_strict_for_state",
-        lambda state: seen.append(("target", state)) or 94.0,
+        lambda state, config=None: seen.append(("target", state, config)) or 94.0,
     )
     monkeypatch.setattr(
         override_misc_mod,
@@ -2362,7 +2379,7 @@ def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
 
     override_misc_mod.cmd_plan_reopen(argparse.Namespace(patterns=["i1"]))
 
-    assert ("target", state_data) in seen
+    assert ("target", state_data, {}) in seen
     assert ("reconcile", state_data, 94.0) in seen
 
 

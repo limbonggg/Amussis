@@ -310,10 +310,13 @@ def _dispositioned_display_plan() -> dict:
                 "action_steps": [{"step": "fix"}],
             }
         },
+        # Explicit operator false-positive skip: a final disposition.
+        # (A bare triage_observe_auto verdict is pending and would
+        # correctly read as outstanding, not dispositioned.)
         "skipped": {
             "review::test.py::def45678": {
                 "issue_id": "review::test.py::def45678",
-                "kind": "triage_observe_auto",
+                "kind": "false_positive",
                 "reason": "exaggerated",
             }
         },
@@ -336,7 +339,7 @@ def _dispositioned_open_issues() -> dict:
 def test_dashboard_progress_shows_dispositioned_not_unclustered_list(
     monkeypatch, capsys
 ) -> None:
-    """Display: 1 clustered + 1 observe-auto-skipped must read as
+    """Display: 1 clustered + 1 explicitly skipped must read as
     fully dispositioned, with no yellow 'not yet in a cluster' list."""
     monkeypatch.setattr(display_mod, "colorize", lambda text, _style: text)
 

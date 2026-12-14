@@ -43,7 +43,7 @@ from typing import Any
 
 from amussis.app.commands.helpers.state import state_path
 from amussis.app.commands.plan.override.io import plan_state_transaction
-from amussis.base.config import target_strict_for_state
+from amussis.base.config import operator_scope_overrides, target_strict_for_state
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.emit import emit_document
 from amussis.base.project_root import get_project_root
@@ -92,6 +92,10 @@ def cmd_plan_apply(args: argparse.Namespace) -> None:
     repo_root = get_project_root()
     state_file = state_path(args)
     plan_file = plan_path_for_state(state_file)
+    runtime_config = getattr(getattr(args, "runtime", None), "config", None)
+    operator_config = (
+        runtime_config if runtime_config is not None else operator_scope_overrides()
+    )
 
     if getattr(args, "dry_run", False):
         # No-write preview: materialize (with its one reconcile) on deep
@@ -103,7 +107,9 @@ def cmd_plan_apply(args: argparse.Namespace) -> None:
             payload,
             repo_root=repo_root,
             state=preview_state,
-            target_strict=target_strict_for_state(preview_state),
+            target_strict=target_strict_for_state(
+                preview_state, config=operator_config
+            ),
         )
         emit_document({**summary, "dry_run": True})
         print("(dry run — nothing persisted)", file=sys.stderr)
@@ -123,7 +129,7 @@ def cmd_plan_apply(args: argparse.Namespace) -> None:
             payload,
             repo_root=repo_root,
             state=state,
-            target_strict=target_strict_for_state(state),
+            target_strict=target_strict_for_state(state, config=operator_config),
         )
         return None
 

@@ -161,9 +161,10 @@ class TestTriageCoverage:
         assert total == 2
         assert organized == 0
 
-    def test_coverage_counts_skipped_issue_as_dispositioned(self):
-        """An observe-auto-skipped issue is dispositioned, not
-        'not yet in any cluster' — coverage must count plan skips."""
+    def test_coverage_does_not_count_observe_auto_as_dispositioned(self):
+        """A bare observe-auto verdict is pending, not a final
+        disposition — it must not inflate completion coverage until
+        re-verified by an explicit operator skip or clustering."""
         plan = _plan_with_queue(
             "review::test.py::naming_issue",
             "review::test.py::exaggerated_issue",
@@ -182,7 +183,7 @@ class TestTriageCoverage:
             ),
         )
         assert total == 2
-        assert organized == 2
+        assert organized == 1
 
     def test_coverage_does_not_count_temporary_deferral_as_dispositioned(self):
         """A merely deferred issue (skip kind "temporary") is not an explicit

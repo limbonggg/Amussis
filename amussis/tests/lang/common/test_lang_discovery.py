@@ -496,8 +496,10 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
     plugin_entries = ("ktlint_violation", "air_format", "credo_issue")
 
     load_all()
-    assert len(DETECTORS) == 75
-    assert len(DETECTOR_SCORING_POLICIES) == 75
+    # 74, not 75: the julia_format detector was removed together with the
+    # source-mutating JuliaFormatter tool spec (julia is now tool-less).
+    assert len(DETECTORS) == 74
+    assert len(DETECTOR_SCORING_POLICIES) == 74
     for name in plugin_entries:
         assert name in DETECTORS
         assert name in DETECTOR_SCORING_POLICIES
@@ -520,8 +522,8 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
             file_based=False,
         )
     )
-    assert len(DETECTORS) == 76
-    assert len(DETECTOR_SCORING_POLICIES) == 76
+    assert len(DETECTORS) == 75
+    assert len(DETECTOR_SCORING_POLICIES) == 75
     assert probe in DETECTORS
     assert probe in DETECTOR_SCORING_POLICIES
 
@@ -537,8 +539,8 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
 
     discovery_mod.load_all()
 
-    assert len(DETECTORS) == 75
-    assert len(DETECTOR_SCORING_POLICIES) == 75
+    assert len(DETECTORS) == 74
+    assert len(DETECTOR_SCORING_POLICIES) == 74
     for name in plugin_entries:
         assert name in DETECTORS
         assert name in DETECTOR_SCORING_POLICIES

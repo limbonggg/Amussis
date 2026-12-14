@@ -89,7 +89,9 @@ def expected_scores(state):
     "kind,status",
     [
         ("false_positive", "false_positive"),
-        ("triage_observe_auto", "false_positive"),
+        # Observe-auto stays pending/open: a bare verdict never flips
+        # state to false_positive on reconcile/merge alone.
+        ("triage_observe_auto", "open"),
         ("permanent", "wontfix"),
         ("temporary", "deferred"),
         ("triaged_out", "triaged_out"),

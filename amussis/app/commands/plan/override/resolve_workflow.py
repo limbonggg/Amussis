@@ -360,7 +360,7 @@ def _reconcile_if_queue_drained(
     reconcile_plan(
         plan,
         state_data,
-        target_strict=target_strict_for_state(state_data),
+        target_strict=target_strict_for_state(state_data, config=getattr(getattr(args, "runtime", None), "config", None)),
     )
     save(plan)
     try:

@@ -10,7 +10,11 @@ from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine._work_queue.plan_policy import build_backlog_queue
 
 
-def _issue(identifier: str, *, detector: str = "smells", status: str = "open") -> dict:
+# Queue-owned archetype on purpose: unplanned judgment findings are
+# execution-by-default (see executable_objective_ids) and never appear
+# in backlog partitions; these tests pin backlog uniqueness for work
+# whose execution signal is queue membership.
+def _issue(identifier: str, *, detector: str = "unused", status: str = "open") -> dict:
     return {
         "id": identifier,
         "detector": detector,
@@ -24,7 +28,7 @@ def _issue(identifier: str, *, detector: str = "smells", status: str = "open") -
 
 
 def _state_and_plan(*unplanned_ids: str) -> tuple[dict, dict]:
-    planned_id = "smells::src/planned.py::example"
+    planned_id = "unused::src/planned.py::example"
     issues = {
         identifier: _issue(identifier)
         for identifier in (planned_id, *unplanned_ids)
@@ -36,7 +40,7 @@ def _state_and_plan(*unplanned_ids: str) -> tuple[dict, dict]:
 
 
 def test_unplanned_mechanical_issue_occurs_once_across_backlog_partitions() -> None:
-    issue_id = "smells::src/unplanned.py::example"
+    issue_id = "unused::src/unplanned.py::example"
     state, plan = _state_and_plan(issue_id)
     original_state = deepcopy(state)
     snapshot = build_queue_snapshot(state, plan=plan)
@@ -52,7 +56,7 @@ def test_unplanned_mechanical_issue_occurs_once_across_backlog_partitions() -> N
 
 
 def test_backlog_count_limit_is_applied_to_distinct_issue_ids() -> None:
-    issue_ids = [f"smells::src/{letter}.py::example" for letter in "abcd"]
+    issue_ids = [f"unused::src/{letter}.py::example" for letter in "abcd"]
     state, plan = _state_and_plan(*issue_ids)
     queue = build_backlog_queue(
         state,
@@ -65,23 +69,23 @@ def test_backlog_count_limit_is_applied_to_distinct_issue_ids() -> None:
 
 
 def test_backlog_scope_preserves_each_matching_issue_once() -> None:
-    smell_id = "smells::src/unplanned.py::example"
+    unplanned_id = "unused::src/unplanned.py::example"
     other_id = "structural::src/other.py::example"
-    state, plan = _state_and_plan(smell_id)
+    state, plan = _state_and_plan(unplanned_id)
     state["work_items"][other_id] = _issue(other_id, detector="structural")
     queue = build_backlog_queue(
         state,
-        options=QueueBuildOptions(count=None, scope="smells", include_subjective=False, plan=plan),
+        options=QueueBuildOptions(count=None, scope="unused", include_subjective=False, plan=plan),
     )
 
-    assert [item["id"] for item in queue["items"]] == [smell_id]
+    assert [item["id"] for item in queue["items"]] == [unplanned_id]
     assert queue["total"] == 1
 
 
 def test_skipped_and_resolved_issues_retain_visibility_policy() -> None:
-    open_id = "smells::src/open.py::example"
-    skipped_id = "smells::src/skipped.py::example"
-    fixed_id = "smells::src/fixed.py::example"
+    open_id = "unused::src/open.py::example"
+    skipped_id = "unused::src/skipped.py::example"
+    fixed_id = "unused::src/fixed.py::example"
     state, plan = _state_and_plan(open_id, skipped_id, fixed_id)
     state["work_items"][fixed_id]["status"] = "fixed"
     plan["skipped"][skipped_id] = {"kind": "temporary"}
@@ -150,7 +154,7 @@ def test_snapshot_reports_whether_the_plan_tracks_work() -> None:
     decision runs on a plan dict; a stale or hardcoded flag here silently
     changes which surface ``amussis backlog`` renders.
     """
-    planned_id = "smells::src/planned.py::example"
+    planned_id = "unused::src/planned.py::example"
     issues = {planned_id: _issue(planned_id)}
     state = {"issues": issues, "work_items": issues, "dimension_scores": {}}
 

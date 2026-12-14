@@ -59,6 +59,22 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **The follow-up review scan can no longer execute a repo-planted package.**
+  The post-import scan re-enters `python -m amussis` with the project root as
+  its working directory; without `-P` that directory lands on `sys.path`, so a
+  top-level `amussis/` package planted in the scanned repo would shadow the
+  real one. The child now launches with `-P` (editable installs still resolve
+  via site-packages), with a planted-package regression.
+- **Scans no longer rewrite Julia source.** The Julia generic plugin ran
+  `JuliaFormatter.format(".")`, which formats in place, during a read-only
+  scan. It is now tool-less and honestly reports missing lint coverage; the
+  generic plugin contract accepts a language that declares no safe detector.
+- **`progression.jsonl` is created owner-only.** The append path used the
+  default `0o777` open mode (`0o755` under umask); new files are now `0o600`,
+  matching the lock files.
+- **`amussis viz` renders fully offline.** The treemap no longer loads D3 from
+  a CDN (unpinned, blank offline); a self-contained inline renderer needs no
+  network and executes no remote script.
 - **Consolidation no longer discards dispositions on collision.** When
   consolidating per-language state files into `state.json`, byte-equal
   duplicate records merge silently (a crash-retry re-merge no longer counts
@@ -278,6 +294,26 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **The strict-score target is operator-scoped.** The effective target no
+  longer falls back to the `target_score` persisted in repo-writable
+  `state.json` — a scanned repo could lower its own completion gate. It
+  resolves from the operator config (explicit runtime config wins), with the
+  documented default otherwise; tampering with `state.json` no longer lowers
+  the gate.
+- **Judgment findings are always reachable in `next`.** Queue membership used
+  to treat synthetic review/triage items as execution ownership, so once only
+  those remained queued, security and other judgment findings never surfaced
+  — deadlocking the documented loop. Judgment detectors now stay executable
+  behind promoted trivia, and an end-to-end honest cycle runs with zero
+  `--force` flags.
+- **Provisional subjective credit expires on every scan.** Expiry no longer
+  waits for a queue-empty boundary (a never-empty queue made provisional
+  scores permanent), and a malformed or zero expiry stamp now resets instead
+  of silently extending credit.
+- **An observe-only verdict no longer completes a finding.** A bare triage
+  "false positive"/"exaggerated" verdict no longer flips a finding to
+  `false_positive` or counts as organized; completion requires an explicit
+  operator skip, and clustering the item re-queues it as genuine work.
 - Scan state is a single per-project file: `.amussis/state.json` now holds
   every language's records, per-language scan metadata
   (``scan_metadata[lang]`` — path, stamps, counts, deferred counters),

@@ -25,7 +25,7 @@ class QueueBuildOptions:
     chronic: bool = False
     include_subjective: bool = True
     subjective_threshold: float | None = None
-    """None means "derive from state's strict target"; an explicit float wins."""
+    """None: context target or operator default; an explicit float wins."""
     plan: dict | None = None
     include_skipped: bool = False
     context: QueueContext | None = None
