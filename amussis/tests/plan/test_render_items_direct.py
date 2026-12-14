@@ -55,7 +55,7 @@ def test_plan_item_sections_renders_subjective_and_regular_items(monkeypatch) ->
     assert "[high] Untested module" in text
 
 
-def test_plan_item_sections_clamps_subjective_threshold_before_queue_build(monkeypatch) -> None:
+def test_plan_item_sections_ignores_state_target_for_subjective_threshold(monkeypatch) -> None:
     captured = {}
 
     def fake_build_work_queue(_state, options):
@@ -64,23 +64,15 @@ def test_plan_item_sections_clamps_subjective_threshold_before_queue_build(monke
 
     monkeypatch.setattr(render_mod, "build_work_queue", fake_build_work_queue)
 
-    render_mod.plan_item_sections(
-        {},
-        state={"issues": {}, "subjective_integrity": {"target_score": 120}},
-    )
-    assert captured["threshold"] == 100.0
-
-    render_mod.plan_item_sections(
-        {},
-        state={"issues": {}, "subjective_integrity": {"target_score": -10}},
-    )
-    assert captured["threshold"] == 0.0
-
-    render_mod.plan_item_sections(
-        {},
-        state={"issues": {}, "subjective_integrity": {"target_score": "invalid"}},
-    )
-    assert captured["threshold"] == DEFAULT_TARGET_STRICT_SCORE
+    for raw_target in (120, -10, "invalid"):
+        render_mod.plan_item_sections(
+            {},
+            state={
+                "issues": {},
+                "subjective_integrity": {"target_score": raw_target},
+            },
+        )
+        assert captured["threshold"] == DEFAULT_TARGET_STRICT_SCORE
 
 
 def test_plan_item_sections_ignores_removed_state_config_channel(monkeypatch) -> None:

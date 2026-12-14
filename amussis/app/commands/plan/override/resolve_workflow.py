@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.state import state_path
 from amussis.engine.plan_triage import (
     has_open_review_issues,
 )
-from amussis.base.config import target_strict_for_state
+from amussis.base.config import operator_scope_overrides, target_strict_for_state
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
     WORKFLOW_CREATE_PLAN_ID,
@@ -360,7 +360,7 @@ def _reconcile_if_queue_drained(
     reconcile_plan(
         plan,
         state_data,
-        target_strict=target_strict_for_state(state_data),
+        target_strict=target_strict_for_state(state_data, config=getattr(getattr(args, "runtime", None), "config", None) or operator_scope_overrides()),
     )
     save(plan)
     try:

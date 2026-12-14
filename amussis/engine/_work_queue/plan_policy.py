@@ -17,10 +17,13 @@ from amussis.engine._work_queue.core import (
 
 
 def _subjective_threshold(state: StateModel) -> float:
-    """Resolve the subjective-pass threshold for *state*.
+    """Resolve the subjective-pass threshold when no caller target is given.
 
-    Reads the derived ``subjective_integrity.target_score`` (kept in sync by
-    scan); never the removed ``state["config"]`` shadow channel.
+    Operator-scoped only: with no explicit threshold and no context, the
+    documented default applies. The repo-writable state's persisted
+    ``subjective_integrity.target_score`` never sets the gate; callers
+    carrying an operator-configured target pass it via
+    ``QueueBuildOptions.subjective_threshold`` or a ``QueueContext``.
     """
     return target_strict_for_state(state)
 
@@ -43,7 +46,14 @@ def build_open_plan_queue(
     elif opts.status == QueueBuildOptions().status:
         opts = replace(opts, status="open")
     if opts.subjective_threshold is None:
-        opts = replace(opts, subjective_threshold=_subjective_threshold(state))
+        opts = replace(
+            opts,
+            subjective_threshold=(
+                opts.context.target_strict
+                if opts.context is not None
+                else _subjective_threshold(state)
+            ),
+        )
     return build_work_queue(
         state,
         options=opts,
@@ -60,6 +70,8 @@ def build_execution_queue(
     resolved_threshold = (
         options.subjective_threshold
         if options.subjective_threshold is not None
+        else options.context.target_strict
+        if options.context is not None
         else _subjective_threshold(state)
     )
     ctx = options.context or queue_context(
@@ -87,6 +99,8 @@ def build_backlog_queue(
     resolved_threshold = (
         options.subjective_threshold
         if options.subjective_threshold is not None
+        else options.context.target_strict
+        if options.context is not None
         else _subjective_threshold(state)
     )
     ctx = options.context or queue_context(

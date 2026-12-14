@@ -1,8 +1,9 @@
-"""Resolution-order tests for ``target_strict_for_state``.
+"""Operator-scope resolution tests for ``target_strict_for_state``.
 
-The state file's ``config`` key is deleted by config migration, so the only
-surviving per-state source of the target is the derived
-``subjective_integrity.target_score`` that scan keeps in sync.
+The strict target is operator-scoped: it resolves from explicit operator
+config or the documented default, never from ``subjective_integrity`` in
+the repo-writable state file. A scanned repo (or an agent inside it)
+lowering that persisted value must not lower the gate.
 """
 
 from __future__ import annotations
@@ -10,10 +11,19 @@ from __future__ import annotations
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, target_strict_for_state
 
 
-def test_reads_derived_integrity_target() -> None:
+def test_state_target_is_ignored_without_operator_config() -> None:
     state = {"subjective_integrity": {"target_score": 95.0}}
 
-    assert target_strict_for_state(state) == 95.0
+    assert target_strict_for_state(state) == DEFAULT_TARGET_STRICT_SCORE
+
+
+def test_maliciously_lowered_state_target_does_not_lower_gate() -> None:
+    state = {"subjective_integrity": {"target_score": 0}}
+
+    assert target_strict_for_state(state) == DEFAULT_TARGET_STRICT_SCORE
+    assert (
+        target_strict_for_state(state, config={"target_strict_score": 90}) == 90.0
+    )
 
 
 def test_explicit_config_wins_over_state() -> None:
@@ -22,10 +32,13 @@ def test_explicit_config_wins_over_state() -> None:
     assert target_strict_for_state(state, config={"target_strict_score": 90}) == 90.0
 
 
-def test_config_without_key_falls_through_to_state() -> None:
+def test_config_without_key_ignores_state() -> None:
     state = {"subjective_integrity": {"target_score": 95.0}}
 
-    assert target_strict_for_state(state, config={"ignore": []}) == 95.0
+    assert (
+        target_strict_for_state(state, config={"ignore": []})
+        == DEFAULT_TARGET_STRICT_SCORE
+    )
 
 
 def test_legacy_state_config_channel_is_ignored() -> None:
@@ -34,7 +47,7 @@ def test_legacy_state_config_channel_is_ignored() -> None:
         "subjective_integrity": {"target_score": 91.0},
     }
 
-    assert target_strict_for_state(state) == 91.0
+    assert target_strict_for_state(state) == DEFAULT_TARGET_STRICT_SCORE
     assert target_strict_for_state({"config": {"target_strict_score": 95}}) == (
         DEFAULT_TARGET_STRICT_SCORE
     )
@@ -57,6 +70,19 @@ def test_missing_or_invalid_target_falls_back_to_default() -> None:
     )
 
 
-def test_target_is_clamped_to_valid_range() -> None:
-    assert target_strict_for_state({"subjective_integrity": {"target_score": 120}}) == 100.0
-    assert target_strict_for_state({"subjective_integrity": {"target_score": -5}}) == 0.0
+def test_operator_config_file_wins_over_tampered_state(tmp_path, monkeypatch) -> None:
+    operator_file = tmp_path / "operator-config.json"
+    operator_file.write_text('{"target_strict_score": 95}', encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_file))
+    state = {"subjective_integrity": {"target_score": 0}}
+
+    assert target_strict_for_state(state) == 95.0
+    # An explicit caller config still wins over the operator file.
+    assert target_strict_for_state(state, config={"target_strict_score": 90}) == 90.0
+
+
+def test_operator_config_target_is_clamped_to_valid_range() -> None:
+    assert (
+        target_strict_for_state({}, config={"target_strict_score": 120}) == 100.0
+    )
+    assert target_strict_for_state({}, config={"target_strict_score": -5}) == 0.0

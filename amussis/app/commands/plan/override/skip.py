@@ -363,7 +363,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             reconcile_plan(
                 plan,
                 state,
-                target_strict=target_strict_for_state(state),
+                target_strict=target_strict_for_state(state, config=getattr(runtime, "config", None)),
             )
         return count
 
@@ -455,7 +455,7 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
             reconcile_plan(
                 plan,
                 state,
-                target_strict=target_strict_for_state(state),
+                target_strict=target_strict_for_state(state, config=getattr(runtime, "config", None)),
             )
         return count, need_reopen, protected_kept, reopened
 
@@ -563,7 +563,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
             reconcile_plan(
                 plan,
                 state,
-                target_strict=target_strict_for_state(state),
+                target_strict=target_strict_for_state(state, config=getattr(runtime, "config", None)),
             )
         return removed, reopen_ids
 

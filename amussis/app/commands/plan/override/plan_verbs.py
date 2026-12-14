@@ -10,7 +10,7 @@ from amussis.app.commands.helpers.state import require_issue_inventory, state_pa
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.enums import Status
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
-from amussis.base.config import target_strict_for_state
+from amussis.base.config import operator_scope_overrides, target_strict_for_state
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_ops import (
     invalidate_postflight_scan,
@@ -162,6 +162,11 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
     if not reopened:
         raise UsageError("No resolved issues matching: " + " ".join(patterns))
 
+    runtime_config = getattr(getattr(args, "runtime", None), "config", None)
+    operator_config = (
+        runtime_config if runtime_config is not None else operator_scope_overrides()
+    )
+
     def _apply_reopen(
         state: StateModel,
         plan: PlanModel,
@@ -217,7 +222,7 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
             reconcile_plan(
                 plan,
                 state,
-                target_strict=target_strict_for_state(state),
+                target_strict=target_strict_for_state(state, config=operator_config),
             )
         return reopened, count
 

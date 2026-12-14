@@ -13,6 +13,7 @@ import amussis.engine.planning.helpers as plan_common_mod
 import amussis.engine._work_queue.plan_policy as queue_policy_mod
 import amussis.engine.scan as plan_scan_mod
 import amussis.engine.planning.select as plan_select_mod
+from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
 from amussis.engine._scoring.detection import detector_pass_rate
@@ -299,4 +300,4 @@ def test_build_open_plan_queue_uses_core_options_shape(monkeypatch) -> None:
     assert captured[0].count == 5
     assert captured[0].scan_path == "src"
     assert captured[0].status == "open"
-    assert captured[0].subjective_threshold == 91.0
+    assert captured[0].subjective_threshold == DEFAULT_TARGET_STRICT_SCORE

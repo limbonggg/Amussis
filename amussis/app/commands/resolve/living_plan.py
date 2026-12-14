@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.config import target_strict_for_state
+from amussis.base.config import operator_scope_overrides, target_strict_for_state
 from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
@@ -396,7 +396,17 @@ def update_living_plan_after_resolve(
             )
             queue_drained = state is not None and live_planned_queue_empty(plan)
             if state is not None and (invalidated or queue_drained):
-                target_strict = target_strict_for_state(state)
+                runtime_config = getattr(
+                    getattr(args, "runtime", None), "config", None
+                )
+                operator_config = (
+                    runtime_config
+                    if runtime_config is not None
+                    else operator_scope_overrides()
+                )
+                target_strict = target_strict_for_state(
+                    state, config=operator_config
+                )
                 reconcile_plan(plan, state, target_strict=target_strict)
             try:
                 if save_transaction is not None:
