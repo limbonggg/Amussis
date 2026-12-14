@@ -54,6 +54,7 @@ import json
 import logging
 import re
 import subprocess  # nosec B404
+import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,6 +62,7 @@ from typing import Literal
 
 from amussis.base.discovery.source import collect_gitignore_exclude_paths
 from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.tool_execution_policy import tool_execution_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +73,15 @@ ISOLATION_FLAGS: tuple[str, ...] = (
     "--no-cache",
     "--no-respect-gitignore",
 )
+
+# --untrusted-project consent: --isolated makes ruff read no project
+# configuration, and a binary prefix resolves outside the tree, so BINARY
+# launches are inert (RUFF_CAPABILITIES). A module-launcher prefix runs
+# ``sys.executable -m ruff``, whose site-packages resolution can execute
+# project-venv-installed code, so those launches gate on
+# executes_project_tool (RUFF_MODULE_CAPABILITIES).
+RUFF_CAPABILITIES: tuple[str, ...] = ()
+RUFF_MODULE_CAPABILITIES = ("executes_project_tool",)
 
 _CLEAN_EXIT = 0
 _VIOLATIONS_EXIT = 1
@@ -168,6 +179,16 @@ def run_check(
         path=path,
         gitignore_exclude_paths=gitignore_exclude_paths,
     )
+    effective_capabilities = (
+        RUFF_MODULE_CAPABILITIES
+        if list(prefix) == [sys.executable, "-P", "-m", "ruff"]
+        else RUFF_CAPABILITIES
+    )
+    refusal = tool_execution_refusal(effective_capabilities)
+    if refusal is not None:
+        report = RuffReport("execution_error", detail=refusal)
+        _log_failure(report)
+        return report
     try:
         result = subprocess.run(  # nosec B603
             prepare_spawn_command(cmd),

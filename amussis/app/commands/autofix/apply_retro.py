@@ -188,6 +188,10 @@ _SKIP_REASON_LABELS = {
     "out_of_range": "line out of range (stale data?)",
     "other": "other patterns (needs manual review)",
     "tool_unavailable": "fix tool not found or timed out",
+    "tool_execution_refused": (
+        "tool execution refused in --untrusted-project mode "
+        "(add --allow-tool-execution <capability>)"
+    ),
     "recheck_failed": "could not re-run the check after fixing (see `amussis scan`)",
     "manifest_missing": "referenced Cargo.toml does not exist",
     "manifest_unparseable": "Cargo.toml does not parse (refusing to edit it)",

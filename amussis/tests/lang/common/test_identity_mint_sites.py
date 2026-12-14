@@ -101,7 +101,10 @@ def test_generic_tool_issue_detail_carries_line(tmp_path, set_project_root, monk
     from amussis.languages._framework.generic_parts.parsers import parse_gnu
     from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 
-    def _fake_run(cmd, path, parser):
+    seen_capabilities = []
+
+    def _fake_run(cmd, path, parser, *, capabilities=None):
+        seen_capabilities.append(capabilities)
         output = "src/main.c:12:5: unused thing\nsrc/main.c:3:1: unused thing\n"
         return ToolRunResult(
             entries=parser(output, path), status="ok", returncode=0
@@ -112,6 +115,7 @@ def test_generic_tool_issue_detail_carries_line(tmp_path, set_project_root, monk
     lang = MagicMock()
     lang.exclusions = ()
     issues, _ = phase.run(tmp_path, lang)
+    assert seen_capabilities == [None]
     digest = hashlib.sha1("unused thing".encode()).hexdigest()[:8]
     assert [i["id"] for i in issues] == [f"gnu_issue::src/main.c::gnu_issue::{digest}"] * 2
     assert [i["detail"]["line"] for i in issues] == [12, 3]

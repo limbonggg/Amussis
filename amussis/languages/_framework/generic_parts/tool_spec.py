@@ -14,6 +14,15 @@ class ToolSpec(TypedDict):
     id: str
     tier: int
     fix_cmd: str | None
+    # Declared execution capabilities for --untrusted-project mode (see
+    # ``amussis.base.tool_execution_policy``). ``None`` means the raw spec
+    # omitted the declaration or carried a non-iterable one; a tuple of
+    # strings (possibly empty = explicitly inert, possibly containing an
+    # unknown name) is preserved verbatim for the runtime gate to judge.
+    # Normalization deliberately does not raise here: trusted behaviour
+    # for an undeclared tool is unchanged, untrusted mode refuses it, and
+    # the plugin-manifest test pins every shipped descriptor as valid.
+    capabilities: tuple[str, ...] | None
 
 
 def normalize_tool_specs(
@@ -60,6 +69,13 @@ def normalize_tool_specs(
                     f"tools[{idx}].fix_cmd must be a non-empty string when provided"
                 )
 
+        raw_capabilities = raw.get("capabilities")
+        capabilities: tuple[str, ...] | None = None
+        if isinstance(raw_capabilities, (list, tuple, set, frozenset)) and all(
+            isinstance(item, str) for item in raw_capabilities
+        ):
+            capabilities = tuple(raw_capabilities)
+
         normalized.append(
             ToolSpec(
                 label=label,
@@ -68,6 +84,7 @@ def normalize_tool_specs(
                 id=detector_id,
                 tier=tier_raw,
                 fix_cmd=fix_cmd,
+                capabilities=capabilities,
             )
         )
     return normalized

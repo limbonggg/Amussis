@@ -586,6 +586,134 @@ def test_build_dep_graph_heuristic_matches_roslyn_simple_app(monkeypatch):
     )
 
 
+def _roslyn_proc():
+    class _Proc:
+        returncode = 0
+        stdout = json.dumps({"files": []}).encode()
+        stderr = b""
+
+    return _Proc()
+
+
+@pytest.mark.parametrize(
+    "allowed", [frozenset(), frozenset({"executes_project_build"})]
+)
+def test_untrusted_roslyn_cli_refused_before_spawn(tmp_path, monkeypatch, allowed):
+    """The configured-CLI (cli) capability is the Roslyn consent; a
+    different capability (executes_project_build) must not unlock it."""
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.csharp.detectors.deps import _build_dep_graph_roslyn
+
+    calls: list = []
+
+    def _fake_run(*args, **kwargs):
+        calls.append(args)
+        return _roslyn_proc()
+
+    monkeypatch.setattr(
+        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+    )
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        untrusted_project=True,
+        allowed_tool_capabilities=allowed,
+    )
+    with runtime_scope(runtime):
+        graph = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+
+    assert graph is None
+    assert calls == []
+
+
+def test_untrusted_roslyn_allowed_invokes_existing_runner(tmp_path, monkeypatch):
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.csharp.detectors.deps import _build_dep_graph_roslyn
+
+    source = (tmp_path / "Program.cs").resolve()
+    source.write_text("class Program {}\n")
+    payload = json.dumps({"files": [{"file": str(source), "imports": []}]}).encode()
+
+    class _Proc:
+        returncode = 0
+        stdout = payload
+        stderr = b""
+
+    calls: list = []
+
+    def _fake_run(*args, **kwargs):
+        calls.append(args)
+        return _Proc()
+
+    monkeypatch.setattr(
+        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+    )
+    monkeypatch.delenv("AMUSSIS_CSHARP_ROSLYN_CMD", raising=False)
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        untrusted_project=True,
+        allowed_tool_capabilities=frozenset({"cli"}),
+    )
+    with runtime_scope(runtime):
+        graph = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+
+    assert len(calls) == 1
+    assert graph is not None
+
+
+def test_untrusted_roslyn_refusal_records_coupling_coverage(tmp_path, monkeypatch):
+    """phase_coupling records the refusal; the static graph still runs."""
+    from types import SimpleNamespace
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.csharp import phases as csharp_phases
+
+    monkeypatch.setattr(
+        csharp_phases, "run_coupling_phase", lambda *a, **k: ([], {})
+    )
+    lang = SimpleNamespace(
+        runtime_option=lambda key, default=None: (
+            "fake-roslyn --json" if key == "roslyn_cmd" else default
+        ),
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+    runtime = RuntimeContext(project_root=tmp_path, untrusted_project=True)
+    with runtime_scope(runtime):
+        issues, potentials = csharp_phases.phase_coupling(tmp_path, lang)
+
+    assert issues == [] and potentials == {}
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["status"] == "reduced"
+        assert record["reason"] == "tool_execution_refused"
+        assert "--allow-tool-execution cli" in record["remediation"]
+
+
+def test_untrusted_env_only_roslyn_records_coupling_coverage(tmp_path, monkeypatch):
+    """deps resolves Roslyn from AMUSSIS_CSHARP_ROSLYN_CMD too; the phase
+    mirror records the refusal for the env source as well."""
+    from types import SimpleNamespace
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.csharp import phases as csharp_phases
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", lambda *a, **k: ([], {}))
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+    runtime = RuntimeContext(project_root=tmp_path, untrusted_project=True)
+    with runtime_scope(runtime):
+        csharp_phases.phase_coupling(tmp_path, lang)
+
+    record = lang.detector_coverage["cycles"]
+    assert record["status"] == "reduced"
+    assert record["reason"] == "tool_execution_refused"
+    assert "--allow-tool-execution cli" in record["remediation"]
+
+
 def test_build_dep_graph_heuristic_matches_roslyn_multi_project(monkeypatch):
     roslyn_cmd = os.environ.get("AMUSSIS_TEST_CSHARP_ROSLYN_CMD")
     if not roslyn_cmd:

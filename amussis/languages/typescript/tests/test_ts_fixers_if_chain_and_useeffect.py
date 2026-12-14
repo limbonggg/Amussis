@@ -2,11 +2,21 @@
 
 import textwrap
 
+import pytest
+
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages.typescript.fixers.if_chain import (
     _find_if_chain_end,
     fix_empty_if_chain,
 )
 from amussis.languages.typescript.fixers.useeffect import fix_dead_useeffect
+
+
+@pytest.fixture(autouse=True)
+def _tmp_as_project_root(tmp_path):
+    """Fixer entries name files under tmp_path; treat that tree as the root."""
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        yield tmp_path
 
 
 class TestFindIfChainEnd:

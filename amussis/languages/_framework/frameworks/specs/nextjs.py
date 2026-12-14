@@ -590,7 +590,7 @@ NEXTJS_SPEC = FrameworkSpec(
             tier=2,
             slow=True,
             confidence="high",
-            cmd_resolver=_next_lint_command,
+            cmd_resolver=_next_lint_command, capabilities=("reads_project_config", "executes_project_tool"),
         ),
     ),
 )

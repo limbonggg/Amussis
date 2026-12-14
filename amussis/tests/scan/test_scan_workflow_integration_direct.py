@@ -79,7 +79,7 @@ def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):
     assert scan_runtime.state_path == tmp_path / "state.json"
     assert scan_runtime.settings is runtime.settings
     assert scan_runtime.path == tmp_path
-    assert scan_runtime.profile == "full"
+    assert scan_runtime.profile == "objective"
     assert scan_runtime.effective_include_slow is True
     assert scan_runtime.zone_overrides == {"src/foo.py": "test"}
     assert scan_runtime.reset_subjective_count >= 10
@@ -87,6 +87,209 @@ def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):
     assert naming["score"] == 0.0
     assert naming["source"] == "scan_reset_subjective"
     assert naming["reset_by"] == "scan_reset_subjective"
+
+
+def test_prepare_scan_runtime_applies_scan_timeout_env_deadline_once(
+    tmp_path, monkeypatch
+):
+    import time
+
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    args = SimpleNamespace(
+        path=str(tmp_path),
+        runtime=runtime,
+        lang=None,
+        reset_subjective=False,
+        skip_slow=False,
+        profile=None,
+    )
+    monkeypatch.setenv("AMUSSIS_SCAN_TIMEOUT_SECONDS", "42")
+    ambient = RuntimeContext(project_root=tmp_path)
+    child_args = SimpleNamespace(
+        path=str(tmp_path),
+        runtime=runtime,
+        lang=None,
+        reset_subjective=False,
+        skip_slow=False,
+        profile=None,
+        _by_language_child=True,
+    )
+    with runtime_scope(ambient):
+        prepare_scan_runtime(args)
+        first_deadline = ambient.child_process_deadline
+        assert first_deadline is not None
+        assert 0 < first_deadline - time.monotonic() <= 42
+        # By-language children share the sweep budget, never refresh it.
+        prepare_scan_runtime(child_args)
+        assert ambient.child_process_deadline == first_deadline
+        # A fresh top-level scan resets from the env instead of
+        # inheriting the previous scan's (possibly expired) deadline.
+        prepare_scan_runtime(args)
+        assert ambient.child_process_deadline is not None
+        assert ambient.child_process_deadline != first_deadline
+        assert 0 < ambient.child_process_deadline - time.monotonic() <= 42
+        # Env removed: a fresh top-level scan clears the stale deadline.
+        monkeypatch.delenv("AMUSSIS_SCAN_TIMEOUT_SECONDS")
+        prepare_scan_runtime(args)
+        assert ambient.child_process_deadline is None
+
+
+def test_prepare_scan_runtime_rejects_invalid_scan_timeout_env(tmp_path, monkeypatch):
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    args = SimpleNamespace(
+        path=str(tmp_path),
+        runtime=runtime,
+        lang=None,
+        reset_subjective=False,
+        skip_slow=False,
+        profile=None,
+    )
+    monkeypatch.setenv("AMUSSIS_SCAN_TIMEOUT_SECONDS", "forever")
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        with pytest.raises(ScanStateContractError, match="AMUSSIS_SCAN_TIMEOUT_SECONDS"):
+            prepare_scan_runtime(args)
+
+
+def _consent_args(tmp_path, runtime, **overrides):
+    fields = dict(
+        path=str(tmp_path),
+        runtime=runtime,
+        lang=None,
+        reset_subjective=False,
+        skip_slow=False,
+        profile=None,
+        untrusted_project=True,
+        allow_tool_execution=["reads_project_config"],
+    )
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def test_prepare_scan_runtime_establishes_untrusted_consent_once(tmp_path, monkeypatch):
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    ambient = RuntimeContext(project_root=tmp_path)
+    args = _consent_args(tmp_path, runtime)
+    child_args = _consent_args(
+        tmp_path, runtime,
+        untrusted_project=False, allow_tool_execution=[],
+        _by_language_child=True,
+    )
+    with runtime_scope(ambient):
+        prepare_scan_runtime(args)
+        assert ambient.untrusted_project is True
+        assert ambient.allowed_tool_capabilities == frozenset({"reads_project_config"})
+        # By-language children keep the top-level decision, never reset it.
+        prepare_scan_runtime(child_args)
+        assert ambient.untrusted_project is True
+        assert ambient.allowed_tool_capabilities == frozenset({"reads_project_config"})
+        # Operator env is a valid headless source on a fresh top-level scan.
+        monkeypatch.setenv("AMUSSIS_UNTRUSTED_PROJECT", "1")
+        monkeypatch.setenv("AMUSSIS_ALLOW_TOOL_EXECUTION", "network,cli")
+        prepare_scan_runtime(
+            _consent_args(tmp_path, runtime, untrusted_project=False,
+                          allow_tool_execution=None)
+        )
+        assert ambient.untrusted_project is True
+        assert ambient.allowed_tool_capabilities == frozenset({"network", "cli"})
+        # Env gone and no flags: fresh top-level scan is established trusted.
+        monkeypatch.delenv("AMUSSIS_UNTRUSTED_PROJECT")
+        monkeypatch.delenv("AMUSSIS_ALLOW_TOOL_EXECUTION")
+        prepare_scan_runtime(
+            _consent_args(tmp_path, runtime, untrusted_project=False,
+                          allow_tool_execution=None)
+        )
+        assert ambient.untrusted_project is False
+        assert ambient.allowed_tool_capabilities == frozenset()
+
+
+@pytest.mark.parametrize(
+    "env,match",
+    [
+        ({"AMUSSIS_ALLOW_TOOL_EXECUTION": "bogus"}, "AMUSSIS_ALLOW_TOOL_EXECUTION"),
+        ({"AMUSSIS_UNTRUSTED_PROJECT": "yes"}, "AMUSSIS_UNTRUSTED_PROJECT"),
+    ],
+)
+def test_prepare_scan_runtime_rejects_invalid_consent_env(tmp_path, monkeypatch, env, match):
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    args = _consent_args(tmp_path, runtime)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        with pytest.raises(ScanStateContractError, match=match):
+            prepare_scan_runtime(args)
+
+
+def test_prepare_scan_runtime_rejects_unknown_cli_capability(tmp_path):
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    args = _consent_args(tmp_path, runtime, allow_tool_execution=["bogus"])
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        with pytest.raises(ScanStateContractError, match="bogus"):
+            prepare_scan_runtime(args)
+
+
+def test_repo_and_operator_config_files_cannot_grant_consent(tmp_path, monkeypatch):
+    """Consent-shaped keys in project/operator config files are not sources."""
+    project = tmp_path / "proj"
+    (project / ".amussis").mkdir(parents=True)
+    (project / "foo.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    granting = {
+        "untrusted_project": True,
+        "allow_tool_execution": ["cli", "network", "reads_project_config"],
+        "AMUSSIS_UNTRUSTED_PROJECT": "1",
+        "AMUSSIS_ALLOW_TOOL_EXECUTION": "cli",
+    }
+    (project / ".amussis" / "config.json").write_text(
+        json.dumps(granting), encoding="utf-8"
+    )
+    operator_config = tmp_path / "operator" / "config.json"
+    operator_config.parent.mkdir(parents=True)
+    operator_config.write_text(json.dumps(granting), encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_config))
+    monkeypatch.delenv("AMUSSIS_UNTRUSTED_PROJECT", raising=False)
+    monkeypatch.delenv("AMUSSIS_ALLOW_TOOL_EXECUTION", raising=False)
+
+    ambient = RuntimeContext(project_root=project)
+    with runtime_scope(ambient):
+        config = load_config(project / ".amussis" / "config.json")
+        runtime = CommandRuntime(
+            config=config, state={}, state_path=project / "state.json"
+        )
+        prepare_scan_runtime(
+            _consent_args(project, runtime, untrusted_project=False,
+                          allow_tool_execution=None)
+        )
+        assert ambient.untrusted_project is False
+        assert ambient.allowed_tool_capabilities == frozenset()
+        # Even with the operator's own --untrusted-project flag, the config
+        # files grant nothing: allowed stays empty until CLI/env grants.
+        prepare_scan_runtime(
+            _consent_args(project, runtime, untrusted_project=True,
+                          allow_tool_execution=None)
+        )
+        assert ambient.untrusted_project is True
+        assert ambient.allowed_tool_capabilities == frozenset()
+
+
+def test_flagless_namespace_never_revokes_established_consent(tmp_path):
+    """A synthetic/internal namespace lacking the consent attributes must
+    not reset an established untrusted decision mid-scan."""
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    ambient = RuntimeContext(project_root=tmp_path)
+    with runtime_scope(ambient):
+        prepare_scan_runtime(_consent_args(tmp_path, runtime))
+        assert ambient.untrusted_project is True
+        flagless = _consent_args(tmp_path, runtime)
+        del flagless.untrusted_project
+        del flagless.allow_tool_execution
+        prepare_scan_runtime(flagless)
+        assert ambient.untrusted_project is True
+        assert ambient.allowed_tool_capabilities == frozenset({"reads_project_config"})
 
 
 def test_prepare_scan_runtime_honors_numeric_string_large_files_threshold(
@@ -993,3 +1196,95 @@ def test_legacy_scalar_config_exclude_grants_no_exemption(tmp_path):
 def test_attested_excludes_normalizes_legacy_config(raw, expected):
     config = ConfigView.from_mapping({} if raw is None else {"exclude": raw})
     assert _attested_excludes(config) == expected
+
+
+def _write_python_project(tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "0.0.0"\n', encoding="utf-8"
+    )
+    (project / "src" / "app.py").write_text(
+        '"""Fixture module."""\n'
+        "import math\n"
+        "\n"
+        "\n"
+        "def compute(value):\n"
+        "    return eval(str(value))\n",
+        encoding="utf-8",
+    )
+    return project
+
+
+def _run_cli_scan(project: Path, monkeypatch, *extra: str) -> dict:
+    from amussis import cli
+
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "amussis",
+            "scan",
+            "--lang",
+            "python",
+            "--path",
+            ".",
+            "--state",
+            ".amussis/state.json",
+            "--skip-slow",
+            "--no-badge",
+            *extra,
+        ],
+    )
+    with runtime_scope(RuntimeContext(project_root=project)):
+        cli.main()
+    return json.loads((project / ".amussis" / "state.json").read_text(encoding="utf-8"))
+
+
+def test_fresh_default_cli_scan_is_objective_and_serves_mechanical_work(
+    tmp_path, monkeypatch
+):
+    from amussis.engine._work_queue.snapshot import build_queue_snapshot
+    from amussis.engine.contracts.state_reads import scan_profile_of
+
+    project = _write_python_project(tmp_path)
+    raw_state = _run_cli_scan(project, monkeypatch)
+
+    assert scan_profile_of(raw_state, "python") == "objective"
+    potentials = raw_state["potentials"]["python"]
+    assert "smells" in potentials
+    assert "subjective_review" not in potentials
+
+    with runtime_scope(RuntimeContext(project_root=project)):
+        state = state_mod.load_state(project / ".amussis" / "state.json")
+        plan = load_plan(project / ".amussis" / "plan.json")
+    assert scan_profile_of(state, "python") == "objective"
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert snapshot.phase != "review_initial"
+    assert snapshot.subjective_initial_count == 0
+    assert any(
+        str(item.get("id", "")).startswith("smells::")
+        for item in snapshot.execution_items
+    )
+    presented = [
+        *snapshot.execution_items,
+        *snapshot.all_initial_review_items,
+        *snapshot.all_postflight_assessment_items,
+    ]
+    assert all(item["detector"] != "subjective_review" for item in presented)
+
+
+def test_fresh_cli_scan_with_full_profile_keeps_review_synthesis(
+    tmp_path, monkeypatch
+):
+    from amussis.engine._work_queue.synthetic import build_subjective_items
+    from amussis.engine.contracts.state_reads import scan_profile_of
+
+    project = _write_python_project(tmp_path)
+    raw_state = _run_cli_scan(project, monkeypatch, "--profile", "full")
+
+    assert scan_profile_of(raw_state, "python") == "full"
+    assert "subjective_review" in raw_state["potentials"]["python"]
+    items = build_subjective_items(raw_state, raw_state.get("work_items") or {})
+    assert items
+    assert all(item["detector"] == "subjective_review" for item in items)

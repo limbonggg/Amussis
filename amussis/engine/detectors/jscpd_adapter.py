@@ -36,6 +36,7 @@ from amussis.base.discovery.source import (
 )
 from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.output.fallbacks import warn_best_effort
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.base.config import operator_scope_overrides
 from amussis.engine.detectors import jscpd_version
 from amussis.engine.detectors.jscpd_process import (  # noqa: F401  (patch seam)
@@ -275,7 +276,10 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
     jscpd_path = resolve_tool_path("jscpd", root)
     if jscpd_path:
         logger.debug("jscpd: using installed executable at %s", jscpd_path)
-        jscpd_version.warn_if_jscpd_version_mismatch(jscpd_path)
+        # The version probe spawns the binary too, so it sits under the
+        # same consent as the run itself: no probe when a refusal applies.
+        if tool_execution_refusal(_JSCPD_LOCAL_CAPABILITIES) is None:
+            jscpd_version.warn_if_jscpd_version_mismatch(jscpd_path)
         return [jscpd_path]
     npx_path = resolve_tool_path("npx", root)
     if npx_path and operator_scope_overrides().get("allow_jscpd_npx") is True:
@@ -284,9 +288,29 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
     return None
 
 
+# Consent declarations for --untrusted-project mode: a locally installed
+# jscpd interprets the project's .jscpd.json configuration; the pinned
+# npx fallback additionally fetches the exact-version package from the
+# registry and executes it (the operator allow_jscpd_npx lever above
+# still gates that fallback first, deny by default).
+_JSCPD_LOCAL_CAPABILITIES = ("reads_project_config",)
+_JSCPD_NPX_CAPABILITIES = ("reads_project_config", "network", "executes_project_tool")
+
+
 def detect_with_jscpd(path: Path) -> list[dict] | None:
     """Run jscpd on *path* and return duplication entries, or None on failure."""
     cmd_prefix = _resolve_jscpd_command(path)
+    if cmd_prefix is not None:
+        capabilities = (
+            _JSCPD_NPX_CAPABILITIES if len(cmd_prefix) > 1 else _JSCPD_LOCAL_CAPABILITIES
+        )
+        refusal = tool_execution_refusal(capabilities)
+        if refusal is not None:
+            warn_best_effort(
+                "Boilerplate duplication detection skipped: " + refusal
+            )
+            logger.debug("jscpd: %s", refusal)
+            return None
     if cmd_prefix is None:
         warn_best_effort(
             "Boilerplate duplication detection skipped: jscpd/npx not found. "

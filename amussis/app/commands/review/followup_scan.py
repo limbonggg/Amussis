@@ -17,6 +17,7 @@ from typing import Any
 
 from amussis.base.exec_resolution import build_child_env
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.runtime_state import current_runtime_context
 
 FOLLOWUP_SCAN_TIMEOUT_SECONDS = 45 * 60
 
@@ -52,6 +53,16 @@ def run_followup_scan(
     ]
     if state_file is not None:
         scan_cmd.extend(["--state", str(Path(state_file).resolve())])
+    # The child is a fresh process: CLI-only consent from the parent
+    # review invocation lives in this process's ambient RuntimeContext
+    # (env-based consent also inherits via build_child_env below), so
+    # forward the established decision explicitly or the child scan
+    # would run trusted and execute the very tools the parent refused.
+    consent = current_runtime_context()
+    if consent.untrusted_project:
+        scan_cmd.append("--untrusted-project")
+        for capability in sorted(consent.allowed_tool_capabilities):
+            scan_cmd.extend(["--allow-tool-execution", capability])
     print(deps.colorize_fn("\n  Running follow-up scan...", "bold"), file=sys.stderr)
     try:
         result = deps.subprocess_run(

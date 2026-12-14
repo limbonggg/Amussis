@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import copy
+import math
+import os
+import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
@@ -54,6 +58,8 @@ from amussis.base.discovery.source import (
     get_exclusions,
 )
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.runtime_state import current_runtime_context
+from amussis.base.tool_execution_policy import apply_operator_tool_consent
 from amussis.engine.scan import PlanScanOptions
 from amussis.engine.scan import generate_issues as generate_plan_issues
 from amussis.languages.framework import (
@@ -70,6 +76,83 @@ from amussis.state_io import (
 )
 
 _WONTFIX_DECAY_SCANS_DEFAULT = 20
+
+_SCAN_TIMEOUT_ENV = "AMUSSIS_SCAN_TIMEOUT_SECONDS"
+
+
+def _apply_scan_timeout_deadline(args: argparse.Namespace) -> None:
+    """Set the cumulative scan child-process deadline from the operator env.
+
+    A by-language sweep shares one budget across its children instead
+    of refreshing it per language; a fresh top-level scan resets it
+    from the env (or clears a stale deadline when the env is absent),
+    so successive scans in one process never inherit an expired
+    budget. Absent env leaves the scan unbounded by deadline
+    (per-tool timeouts still apply); an invalid value refuses the scan.
+    """
+    ambient = current_runtime_context()
+    if ambient.child_process_deadline is not None and getattr(
+        args, "_by_language_child", False
+    ):
+        return
+    raw = os.environ.get(_SCAN_TIMEOUT_ENV)
+    if raw is None:
+        ambient.child_process_deadline = None
+        return
+    try:
+        timeout = float(raw)
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("scan timeout must be finite and positive")
+    except ValueError:
+        raise ScanStateContractError(
+            f"{_SCAN_TIMEOUT_ENV} must be a positive number of seconds"
+        ) from None
+    ambient.child_process_deadline = time.monotonic() + timeout
+
+
+_MISSING_CONSENT = object()
+
+
+def _apply_untrusted_project_consent(args: argparse.Namespace) -> None:
+    """Establish the operator tool-execution consent for this scan.
+
+    Mirrors :func:`_apply_scan_timeout_deadline`: a by-language child
+    keeps the top-level scan's established decision, a fresh top-level
+    scan re-establishes it from the operator's CLI flags and
+    environment only. Repository configuration is never consulted, so
+    a scanned tree cannot grant itself execution capabilities; an
+    invalid operator value refuses the scan.
+    """
+    ambient = current_runtime_context()
+    if ambient.untrusted_project is not None and getattr(
+        args, "_by_language_child", False
+    ):
+        return
+    untrusted_flag = getattr(args, "untrusted_project", _MISSING_CONSENT)
+    allowed_values = getattr(args, "allow_tool_execution", _MISSING_CONSENT)
+    # Never let a flagless synthetic namespace revoke an established
+    # decision mid-scan; only namespaces carrying the attributes (the
+    # real parser always sets them) may re-establish for a fresh scan.
+    if (
+        untrusted_flag is _MISSING_CONSENT
+        and allowed_values is _MISSING_CONSENT
+        and ambient.untrusted_project is not None
+    ):
+        return
+    try:
+        apply_operator_tool_consent(
+            ambient,
+            untrusted_flag=cast(
+                "bool | None",
+                None if untrusted_flag is _MISSING_CONSENT else untrusted_flag,
+            ),
+            allowed_values=cast(
+                "Iterable[str] | str | None",
+                None if allowed_values is _MISSING_CONSENT else allowed_values,
+            ),
+        )
+    except ValueError as exc:
+        raise ScanStateContractError(str(exc)) from exc
 
 
 def _scan_state_baseline(state: Any) -> dict[str, Any]:
@@ -159,6 +242,8 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
             f"scan --path must point to an existing directory: {path}"
         )
     refuse_target_outside_state_root(args, path, command="scan")
+    _apply_scan_timeout_deadline(args)
+    _apply_untrusted_project_consent(args)
     runtime = command_runtime(args)
     state_file = runtime.state_path
     state = runtime.state if isinstance(runtime.state, dict) else {}

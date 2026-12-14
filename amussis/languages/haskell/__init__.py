@@ -12,6 +12,7 @@ generic_tool_lang(
             "fmt": "json",
             "id": "hlint_suggestion",
             "tier": 2,
+            "capabilities": ["reads_project_config"],
         },
     ],
     exclude=[".stack-work", "dist-newstyle"],

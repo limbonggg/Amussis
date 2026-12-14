@@ -619,3 +619,175 @@ def test_tolerant_scan_path_is_silent_on_a_clean_run(tmp_path, capsys):
         assert exports_mod.detect_dead_exports(tmp_path) == ([], 0)
 
     assert "WARNING" not in capsys.readouterr().err
+
+
+def _knip_project(tmp_path):
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+
+
+def test_untrusted_knip_refused_before_spawn_with_coverage(tmp_path):
+    """Denied knip: no spawn, reduced-coverage record, never silent-clean."""
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    _knip_project(tmp_path)
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        untrusted_project=True,
+        allowed_tool_capabilities=frozenset({"reads_project_config"}),
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+        ) as run_mock,
+        runtime_scope(runtime),
+    ):
+        data, status, _root = _run_knip(tmp_path)
+
+    assert data is None
+    run_mock.assert_not_called()
+    assert status.state == "refused"
+    assert "--allow-tool-execution executes_project_tool" in status.detail
+    coverage = status.coverage()
+    assert coverage is not None
+    assert coverage.status == "reduced"
+    assert coverage.reason == "tool_execution_refused"
+    assert "--allow-tool-execution executes_project_tool" in coverage.remediation
+
+
+def test_untrusted_knip_partial_allow_still_refuses_cmd_exports(tmp_path):
+    """Only one of the two required capabilities does not unlock knip."""
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    _knip_project(tmp_path)
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        untrusted_project=True,
+        allowed_tool_capabilities=frozenset({"executes_project_tool"}),
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+        ) as run_mock,
+        runtime_scope(runtime),
+        pytest.raises(CommandError) as excinfo,
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    run_mock.assert_not_called()
+    assert "--allow-tool-execution reads_project_config" in excinfo.value.message
+
+
+def test_knip_spawn_uses_no_install_not_yes(tmp_path):
+    """The spawn never auto-confirms a registry download of knip."""
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    _knip_project(tmp_path)
+    captured: dict[str, object] = {}
+
+    def _fake_run(cmd, **kwargs):
+        captured["argv"] = cmd
+        return SimpleNamespace(stdout='{"issues": []}', returncode=0, stderr="")
+
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            side_effect=_fake_run,
+        ),
+    ):
+        _data, status, _root = _run_knip(tmp_path)
+
+    assert status.state == "ok"
+    argv = captured["argv"]
+    assert "--no-install" in argv
+    assert "--yes" not in argv
+
+
+def test_knip_missing_binary_is_install_remedy_not_generic_error(tmp_path):
+    """npx --no-install missing binary => missing_tool + install remedy."""
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    _knip_project(tmp_path)
+    completed = SimpleNamespace(
+        stdout="",
+        returncode=1,
+        stderr="npm error could not determine executable to run",
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        data, status, _root = _run_knip(tmp_path)
+
+    assert data is None
+    assert status.state == "missing_tool"
+    assert "exit code 1" in status.detail
+    coverage = status.coverage()
+    assert coverage is not None
+    assert coverage.reason == "missing_dependency"
+    assert "npm install --save-dev knip" in coverage.remediation
+
+
+def test_knip_other_failure_is_error_not_missing_tool(tmp_path):
+    """An installable-but-failed knip spawn keeps the generic error kind."""
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    _knip_project(tmp_path)
+    completed = SimpleNamespace(
+        stdout="{}", returncode=2, stderr="knip crashed while loading config"
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        data, status, _root = _run_knip(tmp_path)
+
+    assert data is None
+    assert status.state == "error"
+    assert status.coverage() is not None
+    assert status.coverage().reason == "execution_error"
+
+
+def test_knip_empty_output_without_missing_marker_stays_empty_output(tmp_path):
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    _knip_project(tmp_path)
+    completed = SimpleNamespace(stdout="", returncode=0, stderr="")
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        _data, status, _root = _run_knip(tmp_path)
+
+    assert status.state == "empty_output"

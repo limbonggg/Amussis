@@ -73,7 +73,11 @@ def generic_lang(
     Each entry in `tools` is::
 
         {"label": str, "cmd": str, "fmt": str, "id": str, "tier": int,
-         "fix_cmd": str | None}
+         "fix_cmd": str | None, "capabilities": list[str]}
+
+    ``capabilities`` is every shipped plugin's explicit execution-capability
+    declaration for ``--untrusted-project`` mode (see
+    ``amussis.base.tool_execution_policy``; empty list = explicitly inert).
 
     When ``treesitter_spec`` is provided and ``tree-sitter-language-pack`` is
     installed, the plugin gains function extraction (enables duplicate
@@ -133,7 +137,10 @@ def generic_lang(
         fixers=fixers,
         get_area=None,
         detect_commands={
-            tool["id"]: make_detect_fn(tool["cmd"], _PARSERS[tool["fmt"]])
+            tool["id"]: make_detect_fn(
+                tool["cmd"], _PARSERS[tool["fmt"]],
+                capabilities=tool.get("capabilities"),
+            )
             for tool in tool_specs
         },
         extract_functions=extract_fn,

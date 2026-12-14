@@ -124,3 +124,44 @@ def test_followup_scan_ignores_planted_amussis_package_in_project_root(
     assert (
         scan_metadata_by_lang(after)["python"]["scan_count"] == scan_count_before + 1
     )
+
+
+def test_followup_scan_forwards_parent_consent_to_child(tmp_path):
+    """CLI-only consent lives in the parent's ambient runtime; the child
+    scan is a fresh process, so the established decision must be forwarded
+    as argv or the child runs trusted and executes refused tools."""
+    from types import SimpleNamespace
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    captured: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return SimpleNamespace(returncode=0)
+
+    deps = FollowupScanDeps(
+        project_root=tmp_path,
+        timeout_seconds=60,
+        python_executable=sys.executable,
+        subprocess_run=fake_run,
+        timeout_error=subprocess.TimeoutExpired,
+        colorize_fn=lambda text, _tone: text,
+    )
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        untrusted_project=True,
+        allowed_tool_capabilities=frozenset({"cli"}),
+    )
+    with runtime_scope(runtime):
+        code = run_followup_scan(lang_name="python", scan_path=".", deps=deps)
+    assert code == 0
+    cmd = captured["cmd"]
+    assert "--untrusted-project" in cmd
+    assert cmd.count("--allow-tool-execution") == 1
+    assert cmd[cmd.index("--allow-tool-execution") + 1] == "cli"
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        run_followup_scan(lang_name="python", scan_path=".", deps=deps)
+    assert "--untrusted-project" not in captured["cmd"]
+    assert "--allow-tool-execution" not in captured["cmd"]

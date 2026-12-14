@@ -9,9 +9,18 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import build_child_env
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
+from amussis.base.process_runner import run_bounded
 from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.intelligence.review.blind_packet import build_blind_packet
+
+#: Finite timeout for the baseline git probes (matches the git
+#: observation precedent in ``base/git_context``).
+_GIT_BASELINE_TIMEOUT_SECONDS = 5
 
 
 def _stable_json_sha256(payload: Any) -> str:
@@ -40,50 +49,68 @@ def blind_packet_semantic_sha256(packet: Mapping[str, Any]) -> str:
     return _stable_json_sha256(blind_packet)
 
 
+def _output_truncated(proc: Any) -> bool:
+    """True when a runner result was cut at its output cap."""
+    return bool(getattr(proc, "output_truncated", False) or getattr(proc, "truncated", False))
+
+
 def git_baseline(
     project_root: Path,
     *,
-    subprocess_run=subprocess.run,
+    subprocess_run=run_bounded,
 ) -> tuple[str | None, str | None]:
-    """Return (git_head, git_status_sha256) or (None, None) outside git repos."""
-    command = [
-        "git",
-        "-C",
-        str(project_root),
-        "rev-parse",
-        "HEAD",
-    ]
+    """Return (git_head, git_status_sha256) or (None, None) outside git repos.
+
+    ``git`` is resolved outside *project_root* first: a repo-local
+    executable (or a ``PATH`` entry inside the tree) is never run,
+    and a missing/untrusted executable degrades to ``(None, None)``
+    exactly like missing git. Probes run through the bounded runner
+    seam (*subprocess_run*, ``subprocess.run``-shaped kwargs) with a
+    finite timeout; timeouts and cap-truncated output also degrade
+    to ``(None, None)`` rather than feeding a partial observation.
+    """
+    git_path = resolve_tool_path("git", project_root)
+    if git_path is None:
+        return None, None
     try:
         head_proc = subprocess_run(
-            command,
+            prepare_spawn_command(
+                [git_path, "-C", str(project_root), "rev-parse", "HEAD"]
+            ),
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_BASELINE_TIMEOUT_SECONDS,
             env=build_child_env(),
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None, None
-    if head_proc.returncode != 0:
+    if head_proc.returncode != 0 or _output_truncated(head_proc):
         return None, None
-    head = head_proc.stdout.strip() or None
+    head = (head_proc.stdout or "").strip() or None
     try:
         status_proc = subprocess_run(
-            [
-                "git",
-                "-C",
-                str(project_root),
-                "status",
-                "--porcelain",
-                "--untracked-files=normal",
-            ],
+            prepare_spawn_command(
+                [
+                    git_path,
+                    "-C",
+                    str(project_root),
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=normal",
+                ]
+            ),
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_BASELINE_TIMEOUT_SECONDS,
             env=build_child_env(),
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None, None
-    status_raw = status_proc.stdout if status_proc.returncode == 0 else ""
+    if _output_truncated(status_proc):
+        return None, None
+    status_raw = (status_proc.stdout or "") if status_proc.returncode == 0 else ""
     status_hash = _stable_json_sha256(status_raw)
     return head, status_hash
 
@@ -111,7 +138,7 @@ def evaluate_session_baseline_drift(
     state: Mapping[str, Any],
     packet: Mapping[str, Any],
     project_root: Path,
-    subprocess_run=subprocess.run,
+    subprocess_run=run_bounded,
 ) -> list[str]:
     """Return human-readable mismatch reasons when current baseline drifted."""
     reasons: list[str] = []

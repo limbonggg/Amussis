@@ -30,6 +30,10 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     run_tool_result,
 )
 from amussis.languages.cxx._helpers import build_cxx_dep_graph
+from amussis.languages.cxx.detectors.security_tools import (
+    CLANG_TIDY_CAPABILITIES,
+    CPPCHECK_CAPABILITIES,
+)
 from amussis.languages.cxx.compile_commands import load_compile_commands
 from amussis.languages.cxx.extractors import CXX_EXTENSIONS, CXX_SOURCE_EXTENSIONS, extract_all_cxx_functions, find_cxx_files
 from amussis.languages.cxx.phases import CXX_COMPLEXITY_SIGNALS
@@ -236,6 +240,7 @@ def cmd_cppcheck(args) -> None:
         "cppcheck --template='{file}:{line}: {severity}: {message}' --enable=all --quiet .",
         Path(args.path),
         PARSERS["gnu"],
+        capabilities=CPPCHECK_CAPABILITIES,
     )
     _emit_tool_entries(args, label="cppcheck", result=result)
 
@@ -261,6 +266,7 @@ def cmd_clang_tidy(args) -> None:
         f"clang-tidy -p . --quiet {file_args}",
         scan_root,
         PARSERS["gnu"],
+        capabilities=CLANG_TIDY_CAPABILITIES,
     )
     if result.status != "error":
         reason = _unconfigured_reason(scan_root, files)

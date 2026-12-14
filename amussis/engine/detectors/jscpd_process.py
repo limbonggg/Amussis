@@ -13,41 +13,25 @@ import signal as signal  # noqa: F401  (patch seam: jscpd_adapter.signal)
 import subprocess  # nosec B404
 from pathlib import Path
 
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.exec_resolution import build_child_env
+from amussis.base.process_runner import (
+    DEFAULT_MAX_OUTPUT_BYTES,
+    run_bounded,
+    terminate_process_tree,
+)
 
-def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
-    """Best-effort termination for jscpd and descendants on timeout."""
-    if os.name == "nt":
-        # No POSIX process groups: taskkill /T walks the tree by pid.
-        # Direct ``Popen`` (not ``subprocess.run``, which wraps ``Popen``
-        # in a ``with`` block): a substituted ``Popen`` must not recurse
-        # into the terminator's own spawn, and termination stays
-        # best-effort either way.
-        try:
-            killer = subprocess.Popen(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=build_child_env(),
-            )
-            killer.communicate(timeout=10)
-        except (OSError, subprocess.TimeoutExpired, TypeError, AttributeError):
-            pass
-        try:
-            proc.kill()
-        except OSError:
-            pass
-        return
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        return
-    except (AttributeError, ProcessLookupError, PermissionError, OSError):
-        pass
-    try:
-        proc.kill()
-    except OSError:
-        return
+def _terminate_process_tree(
+    proc: subprocess.Popen[str],
+    *,
+    scan_root: str | os.PathLike[str] | None = None,
+) -> None:
+    """Best-effort termination for jscpd and descendants on timeout.
+
+    Delegates to the shared terminator: POSIX ``killpg`` on the
+    session group, Windows ``taskkill /T`` resolved outside
+    *scan_root* (default: the current directory).
+    """
+    terminate_process_tree(proc, scan_root=scan_root)
 
 
 def _reason_text(exc: BaseException) -> str:
@@ -90,48 +74,33 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
 
 
 def _run_jscpd_command(
-    cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
+    cmd: list[str],
+    *,
+    timeout: int,
+    env: dict[str, str] | None = None,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> subprocess.CompletedProcess[str]:
-    # ``start_new_session`` is POSIX ``setsid``; on Windows CPython raises
-    # ``ValueError`` for it, which the caller's arms would misread as a
-    # tool failure. The Windows equivalent is a new process group so the
-    # timeout path can still terminate the tree.
-    popen_kwargs: dict = (
-        # The constant exists only on Windows, so it is resolved dynamically:
-        # a static reference fails type-checking on POSIX even though this
-        # branch never executes there.
-        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
-        if os.name == "nt"
-        else {"start_new_session": True}
+    # Bounded shared runner: prepared spawn, scrubbed env (``env`` is a
+    # caller-built overlay — ``_jscpd_env`` scrubbed env or None — and
+    # scrubbing runs last inside the runner, so no caller can re-add
+    # the anchor key), session/process-group spawn, capped streams,
+    # and tree termination on timeout. jscpd's JSON verdict comes
+    # from its report file, not stdout, so a capped stdout stream
+    # cannot make the adapter parse partial JSON as a verdict; a
+    # nonzero exit still raises below with the capped stderr prefix,
+    # so error detection rides on the exit code, not stream length.
+    result = run_bounded(
+        cmd,
+        timeout=timeout,
+        env=env,
+        max_output_bytes=max_output_bytes,
     )
-    spawn_cmd = prepare_spawn_command(cmd)
-    # ``env`` is a caller-built overlay (``_jscpd_env``: scrubbed env or
-    # None). Scrubbing is unconditional and runs last inside
-    # build_child_env(): the overlay's non-anchor entries (e.g. the npm
-    # prefer-offline keys) land, but no caller — even one handing back
-    # os.environ-derived content — can re-add the anchor key.
-    child_env = build_child_env(env)
-    proc = subprocess.Popen(  # nosec B603
-        spawn_cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=child_env,
-        **popen_kwargs,
-    )
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _terminate_process_tree(proc)
-        stdout, stderr = proc.communicate()
-        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr) from exc
-    result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
-    if proc.returncode:
+    if result.returncode:
         raise subprocess.CalledProcessError(
-            proc.returncode,
+            result.returncode,
             cmd,
-            output=stdout,
-            stderr=stderr,
+            output=result.stdout,
+            stderr=result.stderr,
         )
     return result
 

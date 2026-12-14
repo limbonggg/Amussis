@@ -11,6 +11,7 @@ from amussis.base.discovery.source import collect_exclude_dirs as _collect_exclu
 from amussis.base.discovery.source import find_py_files
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exec_resolution import build_child_env, resolve_tool_path
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
@@ -18,6 +19,12 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     python_module_launcher,
 )
 from amussis.languages.python.detectors import ruff_cli
+
+# pyflakes has no configuration file concept, so it interprets no
+# repository configuration; but it always runs under the -P module
+# launcher, whose site-packages resolution can execute project-venv
+# code, so consent gates it on executes_project_tool.
+PYFLAKES_CAPABILITIES = ("executes_project_tool",)
 
 
 def _selected_codes(category: str) -> list[str]:
@@ -220,6 +227,8 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
     tree.
     """
     if importlib.util.find_spec("pyflakes") is None:
+        return None
+    if tool_execution_refusal(PYFLAKES_CAPABILITIES) is not None:
         return None
     try:
         result = subprocess.run(

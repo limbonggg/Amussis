@@ -35,7 +35,7 @@ def _timeout_status() -> KnipRunStatus:
 
 @pytest.mark.parametrize(
     "state",
-    ["missing_tool", "missing_npx", "timeout", "error", "empty_output", "parse_error"],
+    ["missing_tool", "missing_npx", "timeout", "error", "empty_output", "parse_error", "refused"],
 )
 def test_every_non_running_knip_state_reports_reduced_exports_coverage(state):
     """Six states mean the tree was never read; each must surface as reduced coverage.

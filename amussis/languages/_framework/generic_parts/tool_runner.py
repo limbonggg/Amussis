@@ -24,6 +24,11 @@ from amussis.base.exec_resolution import (
     prepare_spawn_command,
     resolve_tool_path,
 )
+from amussis.base.process_runner import run_bounded
+from amussis.base.tool_execution_policy import (
+    TOOL_EXECUTION_REFUSED_KIND,
+    tool_execution_refusal,
+)
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
@@ -176,9 +181,27 @@ def run_tool_result(
     parser: ToolParser,
     *,
     run_subprocess: SubprocessRun | None = None,
+    capabilities: tuple[str, ...] | list[str] | set[str] | frozenset[str] | None = None,
 ) -> ToolRunResult:
-    """Run an external tool and parse its output with explicit failure status."""
-    runner = run_subprocess or subprocess.run
+    """Run an external tool and parse its output with explicit failure status.
+
+    *capabilities* is the tool's declared execution capabilities (see
+    ``amussis.base.tool_execution_policy``). In ``--untrusted-project``
+    mode a missing/invalid declaration or a capability the operator did
+    not allow refuses here — immediately before any invocation, and
+    equally when *run_subprocess* is an injected fake runner, so tests
+    cannot bypass the consent gate by injecting a runner. Trusted mode
+    is unchanged (the gate always passes).
+    """
+    refusal = tool_execution_refusal(capabilities)
+    if refusal is not None:
+        return ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind=TOOL_EXECUTION_REFUSED_KIND,
+            message=refusal,
+        )
+    runner = run_subprocess or run_bounded
     argv = resolve_command_argv(cmd, scan_root=path)
     if argv and argv[0] == _UNRESOLVABLE_MARKER:
         return ToolRunResult(
@@ -212,6 +235,14 @@ def run_tool_result(
             status="error",
             error_kind="tool_timeout",
             message=str(exc),
+        )
+    if getattr(result, "truncated", False):
+        return ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind="output_truncated",
+            message="tool output exceeded the size cap and was truncated",
+            returncode=result.returncode,
         )
     stdout = result.stdout or ""
     stderr = result.stderr or ""

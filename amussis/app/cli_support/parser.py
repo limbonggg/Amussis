@@ -33,6 +33,7 @@ from amussis.app.cli_support.parser_groups import (
 )
 from amussis import __version__
 from amussis.base.exec_resolution import harden_process_against_environ_readback
+from amussis.base.tool_execution_policy import KNOWN_TOOL_CAPABILITIES
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 
 USAGE_EXAMPLES = """
@@ -87,6 +88,36 @@ class _NoAbbrevArgumentParser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
+
+    @staticmethod
+    def _merge_consent_subvalues(namespace):
+        # Subcommand --allow-tool-execution copies use a distinct dest
+        # (allow_tool_execution_sub): argparse deletes a same-dest
+        # attribute before the subcommand action fires, silently
+        # dropping values given before the subcommand. Fold the
+        # subcommand values back, in argv order (global first).
+        # Subparsers parse into a local namespace that lacks the global
+        # values (no ``command`` dest yet); merging there would write a
+        # subcommand-only list that then overwrites the global one, so
+        # only merge once the top-level parse has dispatched (`command`
+        # present) and the subcommand values have been carried back.
+        if not hasattr(namespace, "command"):
+            return namespace
+        sub_values = getattr(namespace, "allow_tool_execution_sub", None)
+        if sub_values:
+            merged = list(getattr(namespace, "allow_tool_execution", None) or [])
+            merged.extend(sub_values)
+            namespace.allow_tool_execution = merged
+        if hasattr(namespace, "allow_tool_execution_sub"):
+            del namespace.allow_tool_execution_sub
+        return namespace
+
+    def parse_args(self, args=None, namespace=None):
+        return self._merge_consent_subvalues(super().parse_args(args, namespace))
+
+    def parse_known_args(self, args=None, namespace=None):
+        namespace, remaining = super().parse_known_args(args, namespace)
+        return self._merge_consent_subvalues(namespace), remaining
 
 
 def cli_version_string() -> str:
@@ -159,6 +190,31 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
             "Load plugin files from ./.amussis/plugins/ for this run. "
             "This is an operator decision: it is never read from the scanned "
             "repository's config file."
+        ),
+    )
+    parser.add_argument(
+        "--untrusted-project",
+        action="store_true",
+        default=False,
+        help=(
+            "Treat the scanned project as untrusted for this run: external "
+            "tools that execute project code/config/builds, fetch from a "
+            "registry, or wrap a configured CLI run only with a matching "
+            "--allow-tool-execution capability; refused tools reduce "
+            "coverage instead of running. Operator decision only: never "
+            "read from the scanned repository's config file."
+        ),
+    )
+    parser.add_argument(
+        "--allow-tool-execution",
+        action="append",
+        default=None,
+        choices=sorted(KNOWN_TOOL_CAPABILITIES),
+        metavar="CAPABILITY",
+        help=(
+            "Allow one tool-execution capability in --untrusted-project "
+            "mode (repeatable): reads_project_config, executes_project_tool, "
+            "executes_project_build, network, cli."
         ),
     )
     sub = parser.add_subparsers(

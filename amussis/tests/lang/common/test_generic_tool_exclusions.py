@@ -46,7 +46,10 @@ def test_nested_scan_filters_tool_findings_using_project_exclusions(
     )
     runtime = RuntimeContext(project_root=tmp_path, exclusions=(exclusion,))
 
-    with runtime_scope(runtime), patch("subprocess.run", return_value=output):
+    with runtime_scope(runtime), patch(
+        "amussis.languages._framework.generic_parts.tool_runner.run_bounded",
+        return_value=output,
+    ):
         if consumer == "phase":
             phase = make_tool_phase(
                 "swiftlint",

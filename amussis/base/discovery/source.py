@@ -49,7 +49,7 @@ from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.base.discovery.file_paths import normalize_path_separators as _normalize_path_separators  # noqa: E501
 from amussis.base.discovery.file_paths import safe_relpath as _safe_relpath
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.runtime_state import (
     FileTextReadResult,
     RuntimeContext,
@@ -573,24 +573,19 @@ def _find_source_files_cached(
     all_exclusions = (
         (resolved_options.exclusions or ()) + resolved_options.extra_exclusions
     )
-    ext_set = set(extensions)
     ignored_relpaths = _ignored_relpaths_for_root(
-        root,
-        runtime=resolved_runtime,
-        respect_gitignore=effective_respect_gitignore,
+        root, runtime=resolved_runtime, respect_gitignore=effective_respect_gitignore
     )
     ignored_dir_prefixes = (
         tuple(p for p in ignored_relpaths if p.endswith("/"))
-        if ignored_relpaths
-        else ()
+        if ignored_relpaths else ()
     )
-    # Collapsed ``dir/`` entries, without the trailing slash, for O(1)
-    # pruning of ``dirnames`` below: a wholly ignored tree is never
-    # descended just to filter its files one by one. Only prefixes git
+    # Collapsed ``dir/`` entries for O(1) pruning below; only prefixes git
     # itself emitted belong here (see ``_git_ignored_relpaths``).
     ignored_dirs = frozenset(
         prefix.removesuffix("/") for prefix in ignored_dir_prefixes
     )
+    resolved_scan_root = Path(os.path.realpath(str(root)))
     files: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = _normalize_path_separators(
@@ -598,8 +593,7 @@ def _find_source_files_cached(
         )
         rel_scan_dir = (
             _normalize_path_separators(os.path.relpath(dirpath, str(root)))
-            if ignored_dirs
-            else ""
+            if ignored_dirs else ""
         )
         kept_dirs: list[str] = []
         for dirname in dirnames:
@@ -616,7 +610,7 @@ def _find_source_files_cached(
             kept_dirs.append(dirname)
         dirnames[:] = sorted(kept_dirs)
         for fname in filenames:
-            if any(fname.endswith(ext) for ext in ext_set):
+            if fname.endswith(extensions):
                 full = os.path.join(dirpath, fname)
                 rel_file = _normalize_path_separators(
                     _safe_relpath(full, resolved_project_root)
@@ -632,6 +626,10 @@ def _find_source_files_cached(
                         continue
                 if all_exclusions and any(
                     matches_exclusion(rel_file, ex) for ex in all_exclusions
+                ):
+                    continue
+                if os.path.islink(full) and not is_within(
+                    Path(os.path.realpath(full)), resolved_scan_root
                 ):
                     continue
                 files.append(rel_file)

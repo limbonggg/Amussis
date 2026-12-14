@@ -53,12 +53,19 @@ class DetectorPhase:
     additive and optional, so third-party phase constructors keep working; a
     phase that omits it keeps the legacy label-keyed coverage record if it
     crashes.
+
+    `tool_capabilities` is the external-tool phase's declared execution
+    capabilities (see ``amussis.base.tool_execution_policy``): a tuple for
+    a tool-backed phase (empty tuple = explicitly inert), ``None`` for a
+    purely internal phase — and, for a tool phase built without a
+    declaration, ``None`` too, which the untrusted-project gate refuses.
     """
 
     label: str
     run: Callable[[Path, LangRuntimeContract], tuple[list[Issue], dict[str, int]]]
     slow: bool = False
     detector_ids: tuple[str, ...] = ()
+    tool_capabilities: tuple[str, ...] | None = None
 
 
 class LangRuntimeContract(Protocol):

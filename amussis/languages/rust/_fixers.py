@@ -6,6 +6,7 @@ from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.languages._framework.base.types import FixResult, FixerConfig
 from amussis.languages.rust.detectors.api import (
     detect_import_hygiene,
@@ -27,6 +28,22 @@ _README_DOCTEST_WARNING = (
 )
 
 
+def _contained_path(filepath: str) -> Path | None:
+    """Resolved absolute path for *filepath*, or ``None`` when it escapes.
+
+    ``resolve_path`` already follows ``..`` and symlinks, so a resolved
+    target outside the resolved project root is an escape (parent or
+    final symlink, or dot-segment traversal) and the caller must skip
+    the write rather than perform it.
+    """
+    try:
+        resolved = Path(resolve_path(filepath))
+        root = get_project_root().resolve()
+    except (OSError, RuntimeError):
+        return None
+    return resolved if is_within(resolved, root) else None
+
+
 def _detect_crate_imports(path: Path) -> list[dict]:
     return detect_import_hygiene(path)[0]
 
@@ -44,16 +61,22 @@ def fix_crate_imports(
 ) -> FixResult:
     """Rewrite same-crate imports to `crate::...`."""
     results: list[dict] = []
+    skip_reasons: dict[str, int] = {}
     seen_files: set[str] = set()
     for entry in entries:
         filepath = entry["file"]
         if filepath in seen_files:
             continue
         seen_files.add(filepath)
+        absolute = _contained_path(filepath)
+        if absolute is None:
+            skip_reasons["file_outside_root"] = skip_reasons.get(
+                "file_outside_root", 0
+            ) + sum(1 for candidate in entries if candidate["file"] == filepath)
+            continue
         updated, replacements = replace_same_crate_imports(filepath)
         if replacements == 0:
             continue
-        absolute = Path(resolve_path(filepath))
         if not dry_run:
             safe_write_text(absolute, updated)
         results.append(
@@ -67,7 +90,7 @@ def fix_crate_imports(
                 "lines_removed": replacements,
             }
         )
-    return FixResult(entries=results)
+    return FixResult(entries=results, skip_reasons=skip_reasons)
 
 
 def fix_missing_features(
@@ -89,7 +112,12 @@ def fix_missing_features(
     results: list[dict] = []
     skip_reasons: dict[str, int] = {}
     for manifest, features in grouped.items():
-        absolute = Path(resolve_path(manifest))
+        absolute = _contained_path(manifest)
+        if absolute is None:
+            skip_reasons["manifest_outside_root"] = skip_reasons.get(
+                "manifest_outside_root", 0
+            ) + len(features)
+            continue
         refusal: str | None = None
         for source_file in sorted(sources.get(manifest, set())):
             refusal = manifest_ownership_skip_reason(manifest, source_file)
@@ -138,13 +166,19 @@ def fix_readme_doctests(
 ) -> FixResult:
     """Append README doctest harnesses to `src/lib.rs` files."""
     results: list[dict] = []
+    skip_reasons: dict[str, int] = {}
     seen_files: set[str] = set()
     for entry in entries:
         filepath = entry["file"]
         if filepath in seen_files:
             continue
         seen_files.add(filepath)
-        absolute = Path(resolve_path(filepath))
+        absolute = _contained_path(filepath)
+        if absolute is None:
+            skip_reasons["file_outside_root"] = skip_reasons.get(
+                "file_outside_root", 0
+            ) + sum(1 for candidate in entries if candidate["file"] == filepath)
+            continue
         updated = ensure_readme_doctest_harness(filepath)
         current = absolute.read_text(errors="replace")
         if updated == current:
@@ -163,7 +197,7 @@ def fix_readme_doctests(
                 "warning": _README_DOCTEST_WARNING,
             }
         )
-    return FixResult(entries=results)
+    return FixResult(entries=results, skip_reasons=skip_reasons)
 
 
 def get_rust_fixers() -> dict[str, FixerConfig]:

@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import argparse
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
 from amussis.app.commands.helpers.state import state_path
 from amussis.base.config import ConfigView, load_config
+from amussis.base.exception_sets import UsageError
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.runtime_state import current_runtime_context
+from amussis.base.tool_execution_policy import apply_operator_tool_consent
 from amussis.state_io import StateModel, load_state, mutate_state
 
 logger = logging.getLogger(__name__)
@@ -54,8 +58,58 @@ def strip_embedded_state_config(path: Path) -> None:
         )
 
 
+_MISSING = object()
+
+
+def _apply_tool_consent(args: argparse.Namespace) -> None:
+    """Establish the operator tool-execution consent on the ambient runtime.
+
+    Consent comes only from the operator's CLI flags and environment
+    (see ``amussis.base.tool_execution_policy``); repository config is
+    never consulted. A by-language child inherits the top-level
+    runtime's established decision untouched, exactly like the scan
+    deadline: ``None`` means "not established yet", so the first child
+    establishes it and later ones keep it instead of resetting to the
+    opposite policy.
+    """
+    ambient = current_runtime_context()
+    if (
+        getattr(args, "_by_language_child", False)
+        and ambient.untrusted_project is not None
+    ):
+        return
+    untrusted_flag = getattr(args, "untrusted_project", _MISSING)
+    allowed_values = getattr(args, "allow_tool_execution", _MISSING)
+    # Consent is established once, never revoked by a later flagless
+    # namespace (synthetic/internal callers that omit the attributes):
+    # only a namespace that actually carries the attributes (present
+    # even when false/None, as the real parser always sets them) may
+    # re-establish the decision for a fresh top-level scan.
+    if (
+        untrusted_flag is _MISSING
+        and allowed_values is _MISSING
+        and ambient.untrusted_project is not None
+    ):
+        return
+    try:
+        apply_operator_tool_consent(
+            ambient,
+            untrusted_flag=cast(
+                "bool | None",
+                None if untrusted_flag is _MISSING else untrusted_flag,
+            ),
+            allowed_values=cast(
+                "Iterable[str] | str | None",
+                None if allowed_values is _MISSING else allowed_values,
+            ),
+        )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+
+
 def command_runtime(args: argparse.Namespace) -> CommandRuntime:
     """Return runtime context from explicit args.runtime or construct one."""
+    _apply_tool_consent(args)
     runtime = getattr(args, "runtime", None)
     if isinstance(runtime, CommandRuntime):
         return runtime

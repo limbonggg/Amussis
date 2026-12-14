@@ -34,6 +34,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "pmd_violation",
             "tier": 2,
+            "capabilities": ["reads_project_config"],
         },
     ],
     exclude=["build", "target", ".gradle"],

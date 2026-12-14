@@ -24,6 +24,7 @@ from amussis.app.cli_support.output_options import add_json_flag, add_output_opt
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 from amussis.app.cli_support.target_path_help import SKILL_PATH_HELP, TARGET_PATH_HELP
 from amussis.base.enums import issue_status_tokens
+from amussis.base.tool_execution_policy import KNOWN_TOOL_CAPABILITIES
 _STATUS_CHOICES = sorted(issue_status_tokens(include_all=True))
 
 __all__ = [
@@ -147,6 +148,25 @@ examples:
         default=None,
         metavar="TEXT",
         help="Attestation for --force-rescan",
+    )
+    p_scan.add_argument(
+        "--untrusted-project",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "Treat the scanned project as untrusted for this scan (global "
+            "--untrusted-project copy): project-executing tools run only "
+            "with a matching --allow-tool-execution capability."
+        ),
+    )
+    p_scan.add_argument(
+        "--allow-tool-execution",
+        action="append",
+        dest="allow_tool_execution_sub",
+        default=argparse.SUPPRESS,
+        choices=sorted(KNOWN_TOOL_CAPABILITIES),
+        metavar="CAPABILITY",
+        help="Allow one tool-execution capability (repeatable; global --allow-tool-execution copy)",
     )
 
 

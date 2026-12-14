@@ -15,6 +15,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "psscriptanalyzer_warning",
             "tier": 2,
+            "capabilities": ["reads_project_config", "executes_project_tool"],
         },
     ],
     depth="minimal",

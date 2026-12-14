@@ -12,6 +12,7 @@ from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.exec_resolution import build_child_env
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.engine.detectors.graph import finalize_graph
 from amussis.languages.csharp.detectors.deps_support_metadata import (
     expand_namespace_matches as _expand_namespace_matches,
@@ -49,6 +50,10 @@ from amussis.languages.csharp.extractors import (
 
 logger = logging.getLogger(__name__)
 
+# The Roslyn command is a configured CLI wrapper: its argv comes from the
+# operator's ``roslyn_cmd`` template (env / --lang-opt), not a fixed
+# built-in descriptor, so ``cli`` is the consent an untrusted scan needs.
+ROSLYN_CAPABILITIES = ("cli",)
 _DEFAULT_ROSLYN_TIMEOUT_SECONDS = 20
 _MIB_BYTES = 1 << 20
 _DEFAULT_ROSLYN_MAX_OUTPUT_BYTES = 5 * _MIB_BYTES
@@ -161,6 +166,8 @@ def _build_dep_graph_roslyn(
 
     cmd = _build_roslyn_command(roslyn_cmd, path)
     if not cmd:
+        return None
+    if tool_execution_refusal(ROSLYN_CAPABILITIES) is not None:
         return None
     timeout_seconds = _resolve_env_int(
         "AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS",

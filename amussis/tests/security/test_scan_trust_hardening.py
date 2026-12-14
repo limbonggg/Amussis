@@ -13,7 +13,9 @@ from unittest.mock import patch
 import pytest
 
 from amussis.app.commands.scan import preflight as scan_preflight_mod
-from amussis.base.discovery.source import _git_ignored_relpaths
+from amussis.base.discovery.paths import is_within
+from amussis.base.discovery.source import _git_ignored_relpaths, find_py_files
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._state.progression_io import append_progression_event
 from amussis.engine.detectors import jscpd_adapter
 from amussis.languages._framework.generic_parts.tool_runner import (
@@ -390,6 +392,239 @@ def test_append_fsyncs_after_write(tmp_path: Path, monkeypatch) -> None:
     append_progression_event({"event_type": "x"}, path=target)
     assert calls, "append must fsync before returning"
     assert load_events(target)
+
+
+# ---------------------------------------------------------------- Resolved-root containment
+
+
+def _write(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _link(target: Path, link: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("symlink creation unavailable")
+
+
+def _remove_line(lines, _entries):
+    return [line for line in lines if "remove_me" not in line], ["remove_me"]
+
+
+def test_discovery_excludes_symlink_file_outside_scan_root(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _write(repo / "real.py", "real = 1\n")
+    _write(repo / "src" / "code.py", "code = 1\n")
+    outside = _write(tmp_path / "outside.py", "SECRET = 1\n")
+    _link(outside, repo / "link.py")
+    _link(repo / "real.py", repo / "inside_link.py")
+    _link(repo / "real.py", repo / "src" / "link.py")
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        # The outside-pointing link is not discovered; a link whose target
+        # stays inside the scanned tree still is.
+        assert find_py_files(repo) == [
+            "inside_link.py",
+            "real.py",
+            "src/code.py",
+            "src/link.py",
+        ]
+        # Scanning the subdirectory re-bounds containment at that root:
+        # its link resolves to a sibling outside it and drops out.
+        assert find_py_files(repo / "src") == ["src/code.py"]
+
+
+def test_discovery_keeps_explicitly_symlinked_root(tmp_path: Path) -> None:
+    real_root = tmp_path / "realroot"
+    _write(real_root / "a.py", "a = 1\n")
+    outside = _write(tmp_path / "outside.py", "SECRET = 1\n")
+    _link(outside, real_root / "b.py")
+    link_root = tmp_path / "linkroot"
+    _link(real_root, link_root)
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        # The explicitly symlinked root itself is scannable; the file
+        # link inside it that escapes the resolved root is not.
+        assert find_py_files(link_root) == ["linkroot/a.py"]
+
+
+def test_ts_fixer_refuses_dotdot_escape(tmp_path: Path) -> None:
+    from amussis.languages.typescript.fixers.fixer_io import apply_fixer
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = _write(tmp_path / "outside.ts", "keep\nremove_me\n")
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        results = apply_fixer([{"file": "../outside.ts"}], _remove_line)
+
+    assert results == []
+    assert outside.read_text(encoding="utf-8") == "keep\nremove_me\n"
+
+
+def test_ts_fixer_refuses_parent_symlink_escape(tmp_path: Path) -> None:
+    from amussis.languages.typescript.fixers.fixer_io import apply_fixer
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside_dir = tmp_path / "outside_dir"
+    outside = _write(outside_dir / "file.ts", "keep\nremove_me\n")
+    _link(outside_dir, repo / "linkdir")
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        results = apply_fixer([{"file": "linkdir/file.ts"}], _remove_line)
+
+    assert results == []
+    assert outside.read_text(encoding="utf-8") == "keep\nremove_me\n"
+
+
+def test_ts_fixer_refuses_final_symlink_escape(tmp_path: Path) -> None:
+    from amussis.languages.typescript.fixers.fixer_io import apply_fixer
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = _write(tmp_path / "outside.ts", "keep\nremove_me\n")
+    _link(outside, repo / "link.ts")
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        results = apply_fixer([{"file": "link.ts"}], _remove_line)
+
+    assert results == []
+    assert outside.read_text(encoding="utf-8") == "keep\nremove_me\n"
+    assert (repo / "link.ts").is_symlink()
+
+
+def test_ts_fixer_still_writes_inside_project_root(tmp_path: Path) -> None:
+    from amussis.languages.typescript.fixers.fixer_io import apply_fixer
+
+    repo = tmp_path / "repo"
+    relative = _write(repo / "a.ts", "keep\nremove_me\n")
+    absolute = _write(repo / "b.ts", "keep\nremove_me\n")
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        results = apply_fixer(
+            [{"file": "a.ts"}, {"file": str(absolute)}], _remove_line
+        )
+
+    assert len(results) == 2
+    assert relative.read_text(encoding="utf-8") == "keep\n"
+    assert absolute.read_text(encoding="utf-8") == "keep\n"
+
+
+def _rust_crate(root: Path, lib_content: str) -> Path:
+    _write(
+        root / "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    return _write(root / "src" / "lib.rs", lib_content)
+
+
+def test_rust_crate_import_fix_refuses_outside_escapes(tmp_path: Path) -> None:
+    from amussis.languages.rust._fixers import fix_crate_imports
+
+    repo = tmp_path / "repo"
+    _rust_crate(repo, "pub fn run() {}\n")
+    outside_root = tmp_path / "rout"
+    original = "use demo_app::support::Thing;\npub fn run() {}\n"
+    outside_lib = _rust_crate(outside_root, original)
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        result = fix_crate_imports(
+            [{"file": "../rout/src/lib.rs", "name": "crate_import::1"}]
+        )
+    assert result.entries == []
+    assert result.skip_reasons == {"file_outside_root": 1}
+    assert outside_lib.read_text(encoding="utf-8") == original
+
+    (repo / "src" / "lib.rs").unlink()
+    _link(outside_lib, repo / "src" / "lib.rs")
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        result = fix_crate_imports(
+            [{"file": "src/lib.rs", "name": "crate_import::1"}]
+        )
+    assert result.entries == []
+    assert result.skip_reasons == {"file_outside_root": 1}
+    assert outside_lib.read_text(encoding="utf-8") == original
+    assert (repo / "src" / "lib.rs").is_symlink()
+
+
+def test_rust_missing_features_fix_refuses_outside_manifest(tmp_path: Path) -> None:
+    from amussis.languages.rust._fixers import fix_missing_features
+
+    repo = tmp_path / "repo"
+    _rust_crate(
+        repo, '#[cfg(feature = "experimental")]\npub fn experiment() {}\n'
+    )
+    outside_root = tmp_path / "rout"
+    outside_manifest = _rust_crate(outside_root, "pub fn run() {}\n")
+    original = outside_manifest.read_text(encoding="utf-8")
+    entry = {
+        "file": "src/lib.rs",
+        "name": "experimental",
+        "detail": {"manifest": "../rout/Cargo.toml", "feature": "experimental"},
+    }
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        result = fix_missing_features([entry])
+
+    assert result.entries == []
+    assert result.skip_reasons == {"manifest_outside_root": 1}
+    assert outside_manifest.read_text(encoding="utf-8") == original
+
+    _link(outside_root, repo / "linkdir")
+    parent_entry = {
+        "file": "src/lib.rs",
+        "name": "experimental",
+        "detail": {"manifest": "linkdir/Cargo.toml", "feature": "experimental"},
+    }
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        result = fix_missing_features([parent_entry])
+
+    assert result.entries == []
+    assert result.skip_reasons == {"manifest_outside_root": 1}
+    assert outside_manifest.read_text(encoding="utf-8") == original
+
+
+def test_rust_readme_doctest_fix_refuses_parent_symlink_escape(
+    tmp_path: Path,
+) -> None:
+    from amussis.languages.rust._fixers import fix_readme_doctests
+
+    repo = tmp_path / "repo"
+    _rust_crate(repo, "pub fn run() {}\n")
+    outside_root = tmp_path / "rout"
+    original = "//! Demo.\npub fn run() {}\n"
+    outside_lib = _rust_crate(outside_root, original)
+    _link(outside_root, repo / "linkdir")
+
+    with runtime_scope(RuntimeContext(project_root=repo)):
+        result = fix_readme_doctests(
+            [{"file": "linkdir/src/lib.rs", "name": "readme_doctests"}]
+        )
+
+    assert result.entries == []
+    assert result.skip_reasons == {"file_outside_root": 1}
+    assert outside_lib.read_text(encoding="utf-8") == original
+
+
+def test_typescript_display_remedies_use_no_install_tsc() -> None:
+    from amussis.languages.typescript import TypeScriptConfig
+    from amussis.languages.typescript.move import VERIFY_HINT
+
+    assert VERIFY_HINT == "npx --no-install tsc --noEmit"
+    assert TypeScriptConfig().typecheck_cmd == "npx --no-install tsc --noEmit"
+
+
+def test_is_within_case_folding_for_windows_paths(monkeypatch) -> None:
+    # Windows filesystems are case-insensitive; normcase is the seam
+    # is_within relies on there, so simulate it off-Windows.
+    monkeypatch.setattr(os.path, "normcase", lambda value: str(value).lower())
+    assert is_within(Path("C:/Repo/Sub/File.ts"), Path("c:/repo"))
+    assert not is_within(Path("C:/Other/File.ts"), Path("c:/repo"))
 
 
 def load_events(path: Path):

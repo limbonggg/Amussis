@@ -12,6 +12,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "scalac_warning",
             "tier": 3,
+            "capabilities": ["reads_project_config", "executes_project_build"],
         },
     ],
     exclude=["target", ".bsp"],

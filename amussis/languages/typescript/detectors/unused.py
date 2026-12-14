@@ -26,6 +26,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, print_table
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages.typescript.detectors.unused_fallback import (
     _contains_deno_markers,
     _extract_import_names,
@@ -43,6 +44,12 @@ TS6192_RE = re.compile(
 )
 logger = logging.getLogger(__name__)
 _proc_runtime = subprocess
+
+# tsc is project-installed code here (``node_modules/.bin/tsc`` wins, then
+# ``npx --no-install tsc`` against the local install) and it interprets the
+# project's tsconfig chain. Both capabilities are the operator consent an
+# --untrusted-project scan needs before either tsc spawn below.
+TSC_CAPABILITIES = ("executes_project_tool", "reads_project_config")
 
 _detect_unused_fallback = detect_unused_fallback
 _should_use_deno_fallback = should_use_deno_fallback
@@ -107,6 +114,9 @@ def _run_tsc_unused_check(
     Prefers the nearest ancestor's `node_modules/.bin/tsc`, then
     `npx --no-install tsc`, then bare `tsc`.
     """
+    refusal = tool_execution_refusal(TSC_CAPABILITIES)
+    if refusal is not None:
+        raise CommandError(refusal)
     cmd = _tsc_prefix(project_root)
 
     with TemporaryDirectory(prefix="amussis-tsc-") as scratch:
@@ -138,6 +148,8 @@ def _run_tsc_unused_check(
 
 def _show_config(project_root: Path, tsconfig_path: Path) -> str | None:
     """Ask tsc to resolve JSONC/extends for one config, best effort."""
+    if tool_execution_refusal(TSC_CAPABILITIES) is not None:
+        return None
     try:
         shown = _proc_runtime.run(  # nosec B603
             prepare_spawn_command([

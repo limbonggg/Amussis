@@ -19,6 +19,7 @@ generic_tool_lang(
             "id": "stylelint_issue",
             "tier": 2,
             "fix_cmd": "stylelint --fix '**/*.scss' '**/*.sass'",
+            "capabilities": ["reads_project_config", "executes_project_tool"],
         },
     ],
     exclude=["node_modules", "_output", ".quarto", "vendor"],

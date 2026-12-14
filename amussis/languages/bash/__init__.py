@@ -12,6 +12,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "shellcheck_warning",
             "tier": 2,
+            "capabilities": ["reads_project_config"],
         },
     ],
     depth="shallow",

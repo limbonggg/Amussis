@@ -28,6 +28,10 @@ from amussis.base.exec_resolution import (
     resolve_tool_path,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.tool_execution_policy import (
+    TOOL_EXECUTION_REFUSED_KIND,
+    tool_execution_refusal,
+)
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 
 logger = logging.getLogger(__name__)
@@ -47,7 +51,13 @@ KnipRunState = Literal[
     "empty_output",
     "parse_error",
     "scan_path_missing",
+    "refused",
 ]
+
+# Knip runs from the project's own node_modules (project-installed code)
+# and interprets project configuration (knip config / package.json) that
+# can steer which project code it loads and executes.
+KNIP_CAPABILITIES = ("executes_project_tool", "reads_project_config")
 
 @dataclass(frozen=True)
 class KnipRunStatus:
@@ -97,6 +107,22 @@ class KnipRunStatus:
         """
         if self.state in ("ok", "scan_path_missing"):
             return None
+
+        if self.state == "refused":
+            return DetectorCoverageStatus(
+                detector="exports",
+                status="reduced",
+                confidence=0.6,
+                summary=(
+                    "knip was not run in --untrusted-project mode because its "
+                    "required tool capabilities are not allowed — this tree's "
+                    "dead exports were not checked."
+                ),
+                impact=_EXPORTS_IMPACT,
+                remediation=self.detail,
+                tool=self.tool,
+                reason=TOOL_EXECUTION_REFUSED_KIND,
+            )
 
         if self.state == "missing_tool":
             return DetectorCoverageStatus(
@@ -214,11 +240,30 @@ def _knip_install_root(path: Path) -> Path | None:
             return None
         candidate = candidate.parent
 
+def _is_missing_knip_binary(output: str) -> bool:
+    """True when *output* says npx could not run a local knip executable.
+
+    ``npx --no-install`` never downloads, so this failure means the
+    package binary is missing at spawn time (deleted between the local
+    probe and the spawn, or npx cannot see the local install from the
+    run cwd). That is the installable case: the remedy is installing
+    knip as a dev dependency, not re-running npx and hoping an install
+    prompt answers itself in an unattended scan.
+    """
+    return (
+        "could not determine executable" in output
+        or "knip: command not found" in output
+        or "knip.cmd" in output and "not found" in output
+    )
+
+
 def _run_knip(
     path: Path, timeout: int = 120
 ) -> tuple[dict | None, KnipRunStatus, Path | None]:
-    """Run ``npx knip --reporter json``; return report, status, and the run cwd.
+    """Run ``npx --no-install knip --reporter json``; return report, status, cwd.
 
+    ``--no-install`` (never ``--yes``): a scan must not auto-confirm a
+    registry download of unpinned knip code, unattended or otherwise.
     ``run_root`` is the directory knip ran in — the one that owns
     ``node_modules``, *not* necessarily the scan path. Knip reports paths
     relative to it, so parsing needs it. It is ``None`` when knip never started.
@@ -246,11 +291,15 @@ def _run_knip(
             ),
             None,
         )
+    refusal = tool_execution_refusal(KNIP_CAPABILITIES)
+    if refusal is not None:
+        logger.debug("knip: %s", refusal)
+        return None, KnipRunStatus("refused", refusal), None
     try:
         result = subprocess.run(
             prepare_spawn_command([
                 npx_path,
-                "--yes",
+                "--no-install",
                 "knip",
                 "--reporter",
                 "json",
@@ -274,8 +323,19 @@ def _run_knip(
         return None, KnipRunStatus("error", str(exc)), None
 
     stdout = result.stdout.strip()
+    combined_output = f"{getattr(result, 'stdout', '') or ''}\n{getattr(result, 'stderr', '') or ''}"
     if not stdout:
         returncode = getattr(result, "returncode", None)
+        if _is_missing_knip_binary(combined_output):
+            return (
+                None,
+                KnipRunStatus(
+                    "missing_tool",
+                    "npx could not run a local knip executable "
+                    f"(exit code {returncode})",
+                ),
+                None,
+            )
         detail = "knip printed no JSON report"
         if isinstance(returncode, int) and returncode != 0:
             detail = f"knip printed no JSON report (exit code {returncode})"
@@ -301,6 +361,16 @@ def _run_knip(
         )
     returncode = getattr(result, "returncode", None)
     if isinstance(returncode, int) and returncode > 1:
+        if _is_missing_knip_binary(combined_output):
+            return (
+                None,
+                KnipRunStatus(
+                    "missing_tool",
+                    f"npx could not run a local knip executable "
+                    f"(exit code {returncode})",
+                ),
+                None,
+            )
         detail = f"knip exited with code {returncode}"
         stderr = getattr(result, "stderr", None)
         if isinstance(stderr, str):

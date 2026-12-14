@@ -684,3 +684,91 @@ class TestCompilerInvocationFailure:
         entries, total = detect_unused(tmp_path / "src")
         assert entries == []
         assert total == 1
+
+
+class TestUntrustedTscConsent:
+    """tsc spawns are gated in --untrusted-project mode, fake runner included."""
+
+    def _fake(self, calls):
+        def _fake_run(*args, **kwargs):
+            calls.append(args[0])
+            return subprocess.CompletedProcess(args[0], 0, "", "")
+
+        return _fake_run
+
+    def test_untrusted_denied_tsc_never_spawns(self, tmp_path, monkeypatch):
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+        calls: list = []
+        monkeypatch.setattr(
+            ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        runtime = RuntimeContext(
+            project_root=tmp_path,
+            untrusted_project=True,
+            allowed_tool_capabilities=frozenset(),
+        )
+        with runtime_scope(runtime), pytest.raises(CommandError) as excinfo:
+            ts_unused_mod._run_tsc_unused_check(
+                tmp_path, tmp_path / "tsconfig.amussis.json"
+            )
+        assert calls == []
+        assert "--allow-tool-execution executes_project_tool" in excinfo.value.message
+        assert "--allow-tool-execution reads_project_config" in excinfo.value.message
+
+    def test_untrusted_partial_allow_still_refuses_tsc(self, tmp_path, monkeypatch):
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+        calls: list = []
+        monkeypatch.setattr(
+            ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        runtime = RuntimeContext(
+            project_root=tmp_path,
+            untrusted_project=True,
+            allowed_tool_capabilities=frozenset({"executes_project_tool"}),
+        )
+        with runtime_scope(runtime), pytest.raises(CommandError) as excinfo:
+            ts_unused_mod._run_tsc_unused_check(
+                tmp_path, tmp_path / "tsconfig.amussis.json"
+            )
+        assert calls == []
+        assert "--allow-tool-execution reads_project_config" in excinfo.value.message
+
+    def test_untrusted_allowed_tsc_spawns_existing_runner(self, tmp_path, monkeypatch):
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+        calls: list = []
+        monkeypatch.setattr(
+            ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
+        )
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        runtime = RuntimeContext(
+            project_root=tmp_path,
+            untrusted_project=True,
+            allowed_tool_capabilities=frozenset(
+                {"executes_project_tool", "reads_project_config"}
+            ),
+        )
+        with runtime_scope(runtime):
+            result = ts_unused_mod._run_tsc_unused_check(
+                tmp_path, tmp_path / "tsconfig.amussis.json"
+            )
+        assert len(calls) == 1
+        assert result.returncode == 0
+
+    def test_untrusted_show_config_never_spawns(self, tmp_path, monkeypatch):
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+        calls: list = []
+        monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", self._fake(calls))
+        runtime = RuntimeContext(
+            project_root=tmp_path, untrusted_project=True,
+            allowed_tool_capabilities=frozenset(),
+        )
+        with runtime_scope(runtime):
+            shown = ts_unused_mod._show_config(tmp_path, tmp_path / "tsconfig.json")
+        assert shown is None
+        assert calls == []

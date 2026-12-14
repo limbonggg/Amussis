@@ -39,6 +39,7 @@ from typing import Literal
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exec_resolution import build_child_env
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
@@ -68,6 +69,10 @@ _BANDIT_IMPACT_TEXT = (
 )
 
 BanditRunState = Literal["ok", "missing_tool", "timeout", "error", "parse_error"]
+
+# Config-isolated for consent (owned --ini stub reads no project config),
+# but the -P module launcher can resolve project-venv-installed code.
+BANDIT_CAPABILITIES = ("executes_project_tool",)
 
 
 @dataclass(frozen=True)
@@ -358,12 +363,7 @@ def _run_bandit(
             exc,
         )
         return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=BanditRunStatus(
-                state="error",
-                detail=f"amussis could not create its bandit ini: {exc}",
-            ),
+            entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=f"amussis could not create its bandit ini: {exc}")
         )
 
     cmd = [
@@ -383,6 +383,10 @@ def _run_bandit(
     else:
         cmd.extend(str(target) for target in targets)
 
+    if (refusal := tool_execution_refusal(BANDIT_CAPABILITIES)) is not None:
+        with contextlib.suppress(OSError):
+            owned_ini.unlink()
+        return BanditScanResult(entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=refusal))
     try:
         try:
             result = subprocess.run(
@@ -399,23 +403,17 @@ def _run_bandit(
     except FileNotFoundError:
         logger.debug("bandit: not installed — Python-specific security checks will be skipped")
         return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=BanditRunStatus(state="missing_tool"),
+            entries=[], files_scanned=0, status=BanditRunStatus(state="missing_tool")
         )
     except subprocess.TimeoutExpired:
         logger.debug("bandit: timed out after %ds", timeout)
         return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=BanditRunStatus(state="timeout", detail=f"timeout={timeout}s"),
+            entries=[], files_scanned=0, status=BanditRunStatus(state="timeout", detail=f"timeout={timeout}s")
         )
     except OSError as exc:
         logger.debug("bandit: OSError: %s", exc)
         return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=BanditRunStatus(state="error", detail=str(exc)),
+            entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=str(exc))
         )
 
     returncode = getattr(result, "returncode", 0)

@@ -50,6 +50,7 @@ class ToolIntegration:
     slow: bool = False
     confidence: str = "medium"
     cmd_resolver: Callable[[Path], str | None] | None = None
+    capabilities: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)

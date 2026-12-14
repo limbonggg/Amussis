@@ -9,7 +9,7 @@ from pathlib import Path
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.discovery.file_paths import rel, safe_write_text
 from amussis.base.output.terminal import colorize
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,19 @@ def _process_fixer_file(
     transform_fn,
     dry_run: bool,
 ) -> dict[str, object] | None:
-    path = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+    root = get_project_root()
+    path = Path(filepath) if Path(filepath).is_absolute() else root / filepath
+    # Refuse entries that resolve outside the project root: ``..``
+    # traversal and parent/final symlink escapes must never be read or
+    # rewritten. Raising OSError routes the file through apply_fixer's
+    # existing skip reporting instead of writing it.
+    try:
+        resolved_path = path.resolve()
+        resolved_root = root.resolve()
+    except (OSError, RuntimeError) as ex:
+        raise OSError(f"unresolvable fixer target {filepath}: {ex}") from ex
+    if not is_within(resolved_path, resolved_root):
+        raise OSError(f"fixer target outside project root: {filepath}")
     original = path.read_text()
     lines = original.splitlines(keepends=True)
 

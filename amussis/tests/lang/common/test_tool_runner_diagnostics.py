@@ -10,11 +10,16 @@ eslint had printed "ESLint couldn't find an eslint.config.* file".
 
 from __future__ import annotations
 
+import json
+import shlex
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 from amussis.languages._framework.generic_parts.tool_runner import run_tool_result
 
@@ -102,3 +107,63 @@ def test_a_preview_does_not_change_the_status(tmp_path, stdout):
 
     assert result.status == "error"
     assert result.returncode == 2
+
+
+def test_explicit_fake_runner_kwargs_are_preserved(tmp_path):
+    captured: dict = {}
+
+    def fake_run(args, **kwargs):
+        captured.update(kwargs)
+        captured["args"] = args
+        return _completed('[{"file": "a.py", "line": 1, "message": "bad"}]\n', "", 0)
+
+    result = run_tool_result(
+        "/bin/true",
+        tmp_path,
+        lambda output, _path: json.loads(output),
+        run_subprocess=fake_run,
+    )
+
+    assert result.status == "ok"
+    assert result.entries == [{"file": "a.py", "line": 1, "message": "bad"}]
+    assert captured["shell"] is False
+    assert captured["cwd"] == str(tmp_path)
+    assert captured["capture_output"] is True
+    assert captured["text"] is True
+    assert captured["encoding"] == "utf-8"
+    assert captured["errors"] == "replace"
+    assert captured["timeout"] == 120
+    assert "env" in captured
+
+
+def test_real_runner_output_over_cap_is_truncated_error(tmp_path):
+    code = (
+        "import json,sys; sys.stdout.write(json.dumps("
+        "[{'file':'a.py','line':1,'message':'x'*5000} for _ in range(400)]))"
+    )
+    cmd = f"{shlex.quote(sys.executable)} -P -c {shlex.quote(code)}"
+    result = run_tool_result(
+        cmd,
+        tmp_path,
+        lambda output, _path: json.loads(output),
+    )
+
+    assert result.status == "error"
+    assert result.error_kind == "output_truncated"
+    assert result.entries == []
+
+
+def test_scan_deadline_exhausted_refuses_before_spawn(tmp_path):
+    marker = tmp_path / "spawned"
+    code = f"open({str(marker)!r}, 'w').write('spawned')"
+    cmd = f"{shlex.quote(sys.executable)} -P -c {shlex.quote(code)}"
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() - 1,
+    )
+    with runtime_scope(runtime):
+        result = run_tool_result(cmd, tmp_path, lambda _o, _p: [])
+
+    assert result.status == "error"
+    assert result.error_kind == "tool_timeout"
+    assert not marker.exists()

@@ -20,6 +20,7 @@ generic_tool_lang(
             "fmt": "credo",
             "id": "credo_issue",
             "tier": 2,
+            "capabilities": ["reads_project_config", "executes_project_build"],
         },
     ],
     exclude=["_build", "deps", "priv/static", "rel"],

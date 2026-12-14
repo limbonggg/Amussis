@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.base.types import LangSecurityResult
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import CxxConfig
@@ -136,6 +138,120 @@ def test_detect_cxx_security_uses_cppcheck_when_clang_tidy_missing_without_reduc
     assert entry["detail"]["kind"] == "command_injection"
     assert entry["detail"]["source"] == "cppcheck"
     assert entry["detail"]["check_id"] == "dangerousFunctionSystem"
+
+
+def test_detect_cxx_security_clang_tidy_deadline_before_first_batch(
+    tmp_path, monkeypatch
+):
+    files = []
+    for index in range(11):
+        source = tmp_path / "src" / f"file_{index}.cpp"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("int main() { return 0; }\n")
+        files.append(str(source.resolve()))
+    (tmp_path / "compile_commands.json").write_text("[]\n")
+    calls: list[str] = []
+
+    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
+        calls.append(cmd)
+        return ToolRunResult(entries=[], status="ok", returncode=0)
+
+    monkeypatch.setattr(
+        security_tools_mod,
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=False
+    )
+    runtime = RuntimeContext(
+        project_root=tmp_path, child_process_deadline=time.monotonic() - 1
+    )
+    with runtime_scope(runtime):
+        result = detect_cxx_security(files, zone_map=None)
+
+    assert calls == []
+    assert result.coverage is not None
+    assert result.coverage.reason == "timeout"
+    assert result.files_scanned == 11
+
+
+def test_detect_cxx_security_cppcheck_deadline_before_first_batch(tmp_path, monkeypatch):
+    files = []
+    for index in range(30):
+        source = tmp_path / "src" / f"file_{index}.cpp"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("int main() { return 0; }\n")
+        files.append(str(source.resolve()))
+
+    calls: list[str] = []
+
+    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
+        calls.append(cmd)
+        return ToolRunResult(entries=[], status="ok", returncode=0)
+
+    monkeypatch.setattr(
+        security_tools_mod,
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=False
+    )
+    runtime = RuntimeContext(
+        project_root=tmp_path, child_process_deadline=time.monotonic() - 1
+    )
+    with runtime_scope(runtime):
+        result = detect_cxx_security(files, zone_map=None)
+
+    # No batch is spawned once the scan deadline is exhausted; the
+    # remainder records timeout reduced coverage exactly once instead
+    # of continuing through every batch as instant refusals.
+    assert calls == []
+    assert result.coverage is not None
+    assert result.coverage.reason == "timeout"
+    assert result.files_scanned == 30
+
+
+def test_detect_cxx_security_cppcheck_deadline_flip_stops_retries(
+    tmp_path, monkeypatch
+):
+    source_a = tmp_path / "src" / "unsafe_a.cpp"
+    source_b = tmp_path / "src" / "unsafe_b.cpp"
+    source_a.parent.mkdir(parents=True)
+    source_a.write_text("int a() { return 0; }\n")
+    source_b.write_text("int b() { return 0; }\n")
+    runtime = RuntimeContext(project_root=tmp_path)
+    calls: list[str] = []
+
+    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
+        calls.append(cmd)
+        runtime.child_process_deadline = time.monotonic() - 1
+        return ToolRunResult(
+            entries=[], status="error", error_kind="tool_timeout",
+            message="timeout", returncode=1,
+        )
+
+    monkeypatch.setattr(
+        security_tools_mod,
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=False
+    )
+    with runtime_scope(runtime):
+        result = detect_cxx_security(
+            [str(source_a.resolve()), str(source_b.resolve())], zone_map=None
+        )
+
+    assert len(calls) == 1
+    assert result.coverage is not None
+    assert result.coverage.reason == "timeout"
+    assert result.files_scanned == 2
 
 
 def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
