@@ -13,7 +13,9 @@ from amussis.base.exec_resolution import (
     prepare_spawn_command,
     resolve_tool_path,
 )
+from amussis.base.git_context import read_only_git_argv
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.process_runner import run_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +38,7 @@ def resolve_project_name(project_root: Path) -> str:
         logger.debug("gh unresolvable outside the project root; skipping")
     else:
         try:
-            name = subprocess.check_output(
+            proc = run_bounded(
                 prepare_spawn_command([
                     gh_path,
                     "repo",
@@ -47,13 +49,20 @@ def resolve_project_name(project_root: Path) -> str:
                     ".nameWithOwner",
                 ]),
                 cwd=str(project_root),
-                stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=_TIMEOUT,
                 env=build_child_env(),
-            ).strip()  # nosec B603
-            if "/" in name:
-                return name
+                check=True,
+                scan_root=project_root,
+            )
+            if getattr(proc, "truncated", False):
+                logger.debug(
+                    "gh repo view output truncated, falling back to git remote"
+                )
+            else:
+                name = (proc.stdout or "").strip()
+                if "/" in name:
+                    return name
         except (
             subprocess.CalledProcessError,
             FileNotFoundError,
@@ -66,16 +75,25 @@ def resolve_project_name(project_root: Path) -> str:
         logger.debug("git unresolvable outside the project root; using folder name")
         return project_root.name
     try:
-        url = subprocess.check_output(
+        proc = run_bounded(
             prepare_spawn_command(
-                [git_path, "config", "--get", "remote.origin.url"]
+                read_only_git_argv(
+                    git_path, "config", "--get", "remote.origin.url"
+                )
             ),
             cwd=str(project_root),
-            stderr=subprocess.DEVNULL,
             text=True,
             timeout=_TIMEOUT,
             env=build_child_env(),
-        ).strip()  # nosec B603
+            check=True,
+            scan_root=project_root,
+        )
+        if getattr(proc, "truncated", False):
+            logger.debug(
+                "git remote lookup output truncated, falling back to folder name"
+            )
+            return project_root.name
+        url = (proc.stdout or "").strip()
         if url.startswith("git@") and ":" in url:
             path = url.split(":")[-1]
         else:

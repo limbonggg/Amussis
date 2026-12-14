@@ -14,6 +14,7 @@ from amussis.base.exec_resolution import (
     prepare_spawn_command,
     resolve_tool_path,
 )
+from amussis.base.git_context import read_only_git_argv
 from amussis.base.process_runner import run_bounded
 from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.intelligence.review.blind_packet import build_blind_packet
@@ -61,13 +62,21 @@ def git_baseline(
 ) -> tuple[str | None, str | None]:
     """Return (git_head, git_status_sha256) or (None, None) outside git repos.
 
+    ``git_status_sha256`` is always ``None``: working-tree status is
+    *not measured*, because ``git status`` can execute a repo-defined
+    clean filter named by ``$GIT_DIR/info/attributes``, which no
+    config override disables. ``None`` here means unknown, never a
+    clean-tree hash (empty status text is never hashed).
+
     ``git`` is resolved outside *project_root* first: a repo-local
     executable (or a ``PATH`` entry inside the tree) is never run,
     and a missing/untrusted executable degrades to ``(None, None)``
-    exactly like missing git. Probes run through the bounded runner
-    seam (*subprocess_run*, ``subprocess.run``-shaped kwargs) with a
-    finite timeout; timeouts and cap-truncated output also degrade
-    to ``(None, None)`` rather than feeding a partial observation.
+    exactly like missing git. The probe runs through the bounded
+    runner seam (*subprocess_run*, ``subprocess.run``-shaped kwargs)
+    with a finite timeout; timeouts and cap-truncated output also
+    degrade to ``(None, None)`` rather than feeding a partial
+    observation. A valid HEAD with unmeasured status returns
+    ``(head, None)``.
     """
     git_path = resolve_tool_path("git", project_root)
     if git_path is None:
@@ -75,7 +84,9 @@ def git_baseline(
     try:
         head_proc = subprocess_run(
             prepare_spawn_command(
-                [git_path, "-C", str(project_root), "rev-parse", "HEAD"]
+                read_only_git_argv(
+                    git_path, "-C", str(project_root), "rev-parse", "HEAD"
+                )
             ),
             capture_output=True,
             text=True,
@@ -88,31 +99,9 @@ def git_baseline(
     if head_proc.returncode != 0 or _output_truncated(head_proc):
         return None, None
     head = (head_proc.stdout or "").strip() or None
-    try:
-        status_proc = subprocess_run(
-            prepare_spawn_command(
-                [
-                    git_path,
-                    "-C",
-                    str(project_root),
-                    "status",
-                    "--porcelain",
-                    "--untracked-files=normal",
-                ]
-            ),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_BASELINE_TIMEOUT_SECONDS,
-            env=build_child_env(),
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    if head is None:
         return None, None
-    if _output_truncated(status_proc):
-        return None, None
-    status_raw = (status_proc.stdout or "") if status_proc.returncode == 0 else ""
-    status_hash = _stable_json_sha256(status_raw)
-    return head, status_hash
+    return head, None
 
 
 def build_review_session_baseline(
@@ -206,8 +195,14 @@ def _git_drift_reasons(
     project_root: Path,
     subprocess_run,
 ) -> list[str]:
-    expected_head = str(expected.get("git_head", "")).strip()
-    expected_status = str(expected.get("git_status_sha256", "")).strip()
+    # ``None`` (JSON null) is unknown, not a value: ``str(None)`` would
+    # fabricate the literal head/status ``"None"`` and compare against
+    # a later observation. Non-string/missing expected values skip
+    # their comparison entirely.
+    raw_head = expected.get("git_head")
+    raw_status = expected.get("git_status_sha256")
+    expected_head = raw_head.strip() if isinstance(raw_head, str) else ""
+    expected_status = raw_status.strip() if isinstance(raw_status, str) else ""
     if not (expected_head or expected_status):
         return []
     observed_head, observed_status = git_baseline(

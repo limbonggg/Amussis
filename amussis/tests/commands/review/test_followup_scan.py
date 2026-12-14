@@ -5,8 +5,11 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
+
 from amussis.app.commands.review.followup_scan import FollowupScanDeps
 from amussis.app.commands.review.followup_scan import run_followup_scan
+from amussis.base.process_runner import run_bounded
 from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
@@ -138,6 +141,7 @@ def test_followup_scan_forwards_parent_consent_to_child(tmp_path):
 
     def fake_run(cmd, **kwargs):
         captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
         return SimpleNamespace(returncode=0)
 
     deps = FollowupScanDeps(
@@ -160,8 +164,62 @@ def test_followup_scan_forwards_parent_consent_to_child(tmp_path):
     assert "--untrusted-project" in cmd
     assert cmd.count("--allow-tool-execution") == 1
     assert cmd[cmd.index("--allow-tool-execution") + 1] == "cli"
+    # The child scan inherits live streams; its output must stay visible
+    # to the operator instead of being captured and discarded.
+    assert captured["kwargs"]["capture_output"] is False
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         run_followup_scan(lang_name="python", scan_path=".", deps=deps)
     assert "--untrusted-project" not in captured["cmd"]
     assert "--allow-tool-execution" not in captured["cmd"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_followup_scan_bounded_child_output_stays_visible(
+    tmp_path, monkeypatch, capfd, exit_code
+):
+    """A real bounded child runs uncaptured: FD-level output is visible.
+
+    This is the live-output contract end to end -- the injected runner is
+    the real ``run_bounded`` with ``capture_output=False``, so the child's
+    stdout/stderr reach this process's streams (asserted at FD level via
+    ``capfd``) rather than being swallowed into a capped result.
+    """
+    # Hermetic spawn contract: export the explicit sandbox marker into
+    # os.environ so the production build_child_env() carries it into the
+    # child; the wrapper exits 9 without it, so a marker-less spawn fails
+    # this test on its exit-code assertion.
+    from amussis.tests._hermetic_state import child_sandbox_env
+
+    sandbox_env = child_sandbox_env()
+    for key, value in sandbox_env.items():
+        monkeypatch.setenv(key, value)
+    marker_key = next(iter(sandbox_env))
+
+    wrapper = tmp_path / "fake_python"
+    wrapper.write_text(
+        "#!"
+        + sys.executable
+        + "\nimport os, sys\n"
+        + f"if {marker_key!r} not in os.environ: sys.exit(9)\n"
+        + "print('followup-live-stdout')\n"
+        + "print('followup-live-stderr', file=sys.stderr)\n"
+        + f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+
+    deps = FollowupScanDeps(
+        project_root=tmp_path,
+        timeout_seconds=10,
+        python_executable=str(wrapper),
+        subprocess_run=run_bounded,
+        timeout_error=subprocess.TimeoutExpired,
+        colorize_fn=lambda text, _tone: text,
+    )
+    code = run_followup_scan(lang_name="python", scan_path=".", deps=deps)
+
+    captured = capfd.readouterr()
+    assert code == exit_code
+    assert "followup-live-stdout" in captured.out
+    assert "followup-live-stderr" in captured.err

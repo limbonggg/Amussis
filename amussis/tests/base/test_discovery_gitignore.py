@@ -288,7 +288,7 @@ def test_one_git_subprocess_per_root_within_a_pass(
 
     import amussis.base.discovery.source as source_mod
 
-    real_run = source_mod.subprocess.run
+    real_run = source_mod.run_bounded
     calls: list[list[str]] = []
 
     def counting_run(argv, **kwargs):  # type: ignore[no-untyped-def]
@@ -296,7 +296,7 @@ def test_one_git_subprocess_per_root_within_a_pass(
             calls.append(list(argv))
         return real_run(argv, **kwargs)
 
-    monkeypatch.setattr(source_mod.subprocess, "run", counting_run)
+    monkeypatch.setattr(source_mod, "run_bounded", counting_run)
 
     with file_cache_scope():
         assert find_py_files(git_repo) == ["main.py"]
@@ -403,14 +403,14 @@ def test_git_timeout_warns_visibly_and_scans_unfiltered(
 
     import amussis.base.discovery.source as source_mod
 
-    real_run = source_mod.subprocess.run
+    real_run = source_mod.run_bounded
 
     def timing_out_run(argv, **kwargs):  # type: ignore[no-untyped-def]
         if isinstance(argv, (list, tuple)) and "ls-files" in argv:
             raise subprocess.TimeoutExpired(cmd=list(argv), timeout=15)
         return real_run(argv, **kwargs)
 
-    monkeypatch.setattr(source_mod.subprocess, "run", timing_out_run)
+    monkeypatch.setattr(source_mod, "run_bounded", timing_out_run)
 
     with caplog.at_level(logging.WARNING, logger="amussis.base.discovery.source"):
         found = find_py_files(git_repo)
@@ -423,6 +423,39 @@ def test_git_timeout_warns_visibly_and_scans_unfiltered(
         and record.name == "amussis.base.discovery.source"
     ]
     assert warnings, "git timeout degraded silently (no WARNING record)"
+    assert "gitignore" in warnings[0].getMessage().lower()
+
+
+def test_git_truncated_listing_warns_and_scans_unfiltered(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A capped ``ls-files -z`` listing must not filter on a partial list."""
+    _write(git_repo, ".gitignore", "ignored.py\n")
+    _write(git_repo, "ignored.py")
+    _write(git_repo, "kept.py")
+
+    import amussis.base.discovery.source as source_mod
+    from amussis.base.process_runner import BoundedCompletedProcess
+
+    def truncated_run(argv, **kwargs):  # type: ignore[no-untyped-def]
+        assert kwargs["text"] is False
+        return BoundedCompletedProcess(
+            argv, 0, b"ignored.py\x00", b"", output_truncated=True
+        )
+
+    monkeypatch.setattr(source_mod, "run_bounded", truncated_run)
+
+    with caplog.at_level(logging.WARNING, logger="amussis.base.discovery.source"):
+        found = find_py_files(git_repo)
+
+    assert found == ["ignored.py", "kept.py"]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.name == "amussis.base.discovery.source"
+    ]
+    assert warnings, "truncated git listing degraded silently (no WARNING record)"
     assert "gitignore" in warnings[0].getMessage().lower()
 
 
@@ -446,6 +479,29 @@ def test_force_tracked_inside_ignored_dir_still_scanned(git_repo: Path) -> None:
     assert "target/forced.py" not in ignored
 
     assert find_py_files(git_repo) == ["keep.py", "target/forced.py"]
+
+
+def test_git_ignored_relpaths_ignores_repo_fsmonitor_config(git_repo: Path) -> None:
+    """Repo-local ``core.fsmonitor`` must not execute under ``ls-files``."""
+    _write(git_repo, ".gitignore", "ignored.py\n")
+    _write(git_repo, "ignored.py")
+    _write(git_repo, "keep.py")
+    _commit_tracked(git_repo, ".gitignore", "keep.py")
+
+    marker = git_repo / "fsmonitor-ran"
+    fsmonitor = git_repo / "evil-fsmonitor.sh"
+    fsmonitor.write_text(f'#!/bin/sh\necho ran >> "{marker}"\n', encoding="utf-8")
+    fsmonitor.chmod(0o755)
+    _git(git_repo, "config", "core.fsmonitor", str(fsmonitor))
+    _git(git_repo, "config", "core.fsmonitorHookVersion", "1")
+
+    from amussis.base.discovery.source import _git_ignored_relpaths
+
+    ignored = _git_ignored_relpaths(git_repo)
+
+    assert ignored is not None
+    assert "ignored.py" in ignored
+    assert not marker.exists()
 
 
 def test_staged_tracked_inside_ignored_dir_still_scanned(git_repo: Path) -> None:

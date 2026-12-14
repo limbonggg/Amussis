@@ -39,3 +39,4 @@ def test_followup_scan_keeps_state_when_subprocess_cwd_changes(
     command = subprocess_run.call_args.args[0]
     assert command[command.index("--state") + 1] == str(expected_state_file)
     assert subprocess_run.call_args.kwargs["cwd"] == str(child_root)
+    assert subprocess_run.call_args.kwargs["capture_output"] is False

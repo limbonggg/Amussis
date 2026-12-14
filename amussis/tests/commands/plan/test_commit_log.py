@@ -17,7 +17,7 @@ def _git_context(
     available: bool = True,
     branch: str = "feat/cleanup",
     head_sha: str = "abc1234567890",
-    has_uncommitted: bool = False,
+    has_uncommitted: bool | None = None,
 ) -> SimpleNamespace:
     normalized_branch = str(branch).strip() or "feat/cleanup"
     normalized_head_sha = str(head_sha).strip() or "abc1234567890"
@@ -26,7 +26,7 @@ def _git_context(
         available=bool(available),
         branch=normalized_branch,
         head_sha=normalized_head_sha,
-        has_uncommitted=bool(has_uncommitted),
+        has_uncommitted=has_uncommitted,
     )
 
 
@@ -172,6 +172,37 @@ def test_status_shows_git_info(monkeypatch, capsys) -> None:
     assert "Branch:  feat/cleanup" in out
     assert "HEAD:    abc1234567890" in out
     assert "Uncommitted:  2 issue(s)" in out
+
+
+def test_status_shows_cleanliness_not_measured(monkeypatch, capsys) -> None:
+    """``has_uncommitted=None`` reads as not measured, never clean."""
+    monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {})
+    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+
+    commit_log_mod._cmd_commit_log_status(_base_plan())
+
+    out = capsys.readouterr().out
+    assert "Working-tree cleanliness: not measured" in out
+    assert "Working tree has uncommitted changes" not in out
+
+
+def test_status_shows_uncommitted_working_tree_when_measured(
+    monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(
+        commit_log_mod,
+        "detect_git_context",
+        lambda: _git_context(has_uncommitted=True),
+    )
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {})
+    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+
+    commit_log_mod._cmd_commit_log_status(_base_plan())
+
+    out = capsys.readouterr().out
+    assert "Working tree has uncommitted changes" in out
+    assert "not measured" not in out
 
 
 def test_status_git_not_available(monkeypatch, capsys) -> None:

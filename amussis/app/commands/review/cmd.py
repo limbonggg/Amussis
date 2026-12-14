@@ -16,6 +16,7 @@ from amussis.app.commands.helpers.state import (
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize
+from amussis.base.process_runner import run_bounded
 from amussis.intelligence.review.runtime.paths import (
     runtime_project_root as _runtime_project_root,
 )
@@ -106,7 +107,7 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
             project_root=_runtime_project_root(),
             timeout_seconds=FOLLOWUP_SCAN_TIMEOUT_SECONDS,
             python_executable=sys.executable,
-            subprocess_run=subprocess.run,
+            subprocess_run=run_bounded,
             timeout_error=subprocess.TimeoutExpired,
             colorize_fn=colorize,
         ),

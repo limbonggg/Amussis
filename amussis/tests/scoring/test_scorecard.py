@@ -30,6 +30,7 @@ from amussis.app.output.scorecard_parts.meta import (
 )
 from amussis.app.output.scorecard_parts.theme import SURFACE_BORDER, scale
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.process_runner import BoundedCompletedProcess
 
 
 class TestScoreColor:
@@ -304,9 +305,9 @@ class TestGetProjectName:
     def test_gh_cli_success(self, monkeypatch):
         meta = self._patch_resolution(monkeypatch, gh="/usr/bin/gh")
         monkeypatch.setattr(
-            meta.subprocess,
-            "check_output",
-            lambda cmd, **kw: "owner/repo\n"
+            meta,
+            "run_bounded",
+            lambda cmd, **kw: BoundedCompletedProcess(cmd, 0, "owner/repo\n", "")
             if cmd[0] == "/usr/bin/gh"
             else (_ for _ in ()).throw(FileNotFoundError),
         )
@@ -315,23 +316,30 @@ class TestGetProjectName:
     def test_falls_back_to_git_remote_ssh(self, monkeypatch):
         meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
 
-        def mock_check_output(cmd, **kw):
+        def mock_run_bounded(cmd, **kw):
             if cmd[0] == "/usr/bin/git":
-                return "git@github.com:myuser/myrepo.git\n"
+                assert "core.fsmonitor=false" in cmd
+                assert not any(arg.startswith("--attr-source=") for arg in cmd)
+                assert cmd[-3:] == ["config", "--get", "remote.origin.url"]
+                return BoundedCompletedProcess(
+                    cmd, 0, "git@github.com:myuser/myrepo.git\n", ""
+                )
             raise FileNotFoundError
 
-        monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
         assert resolve_project_name(get_project_root()) == "myuser/myrepo"
 
     def test_falls_back_to_git_remote_https(self, monkeypatch):
         meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
 
-        def mock_check_output(cmd, **kw):
+        def mock_run_bounded(cmd, **kw):
             if cmd[0] == "/usr/bin/git":
-                return "https://github.com/owner/repo.git\n"
+                return BoundedCompletedProcess(
+                    cmd, 0, "https://github.com/owner/repo.git\n", ""
+                )
             raise FileNotFoundError
 
-        monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
         assert resolve_project_name(get_project_root()) == "owner/repo"
 
     def test_unresolvable_tools_skip_subprocesses_and_use_folder_name(
@@ -342,7 +350,7 @@ class TestGetProjectName:
         def fail_if_called(cmd, **kw):
             raise AssertionError("unresolvable tools must not run subprocesses")
 
-        monkeypatch.setattr(meta.subprocess, "check_output", fail_if_called)
+        monkeypatch.setattr(meta, "run_bounded", fail_if_called)
         result = resolve_project_name(get_project_root())
         assert isinstance(result, str)
         assert result == get_project_root().name
@@ -350,13 +358,46 @@ class TestGetProjectName:
     def test_https_with_token_stripped(self, monkeypatch):
         meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
 
-        def mock_check_output(cmd, **kw):
+        def mock_run_bounded(cmd, **kw):
             if cmd[0] == "/usr/bin/git":
-                return "https://TOKEN@github.com/owner/repo.git\n"
+                return BoundedCompletedProcess(
+                    cmd, 0, "https://TOKEN@github.com/owner/repo.git\n", ""
+                )
             raise FileNotFoundError
 
-        monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
         assert resolve_project_name(get_project_root()) == "owner/repo"
+
+    def test_truncated_gh_output_falls_back_to_git_remote(self, monkeypatch):
+        """Capped gh output must not become a fabricated project name."""
+        meta = self._patch_resolution(
+            monkeypatch, gh="/usr/bin/gh", git="/usr/bin/git"
+        )
+
+        def mock_run_bounded(cmd, **kw):
+            if "repo" in cmd:
+                return BoundedCompletedProcess(
+                    cmd, 0, "owner/repo\n", "", output_truncated=True
+                )
+            return BoundedCompletedProcess(
+                cmd, 0, "git@github.com:myuser/myrepo.git\n", ""
+            )
+
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
+        assert resolve_project_name(get_project_root()) == "myuser/myrepo"
+
+    def test_truncated_git_remote_uses_folder_name(self, monkeypatch):
+        """Capped remote output must not become a fabricated project name."""
+        meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
+        monkeypatch.setattr(
+            meta,
+            "run_bounded",
+            lambda cmd, **kw: BoundedCompletedProcess(
+                cmd, 0, "git@github.com:myuser/myrepo.git\n", "",
+                output_truncated=True,
+            ),
+        )
+        assert resolve_project_name(get_project_root()) == get_project_root().name
 
 class TestGetPackageVersion:
     def test_uses_installed_package_metadata(self):

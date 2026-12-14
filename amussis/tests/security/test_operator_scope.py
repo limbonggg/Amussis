@@ -1030,6 +1030,37 @@ class TestOperatorConfigContainment:
             assert probes["n"] == 2
             op_mod.clear_repository_root_cache_for_tests()
 
+    def test_find_repository_root_returns_toplevel(self, monkeypatch):
+        from amussis.base.config import operator as op_mod
+        from amussis.base.process_runner import BoundedCompletedProcess
+
+        monkeypatch.setattr(
+            op_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git"
+        )
+        monkeypatch.setattr(
+            op_mod,
+            "run_bounded",
+            lambda cmd, **_k: BoundedCompletedProcess(cmd, 0, "/repo\n", ""),
+        )
+        assert op_mod._find_repository_root("/repo/pkg") == Path("/repo")
+
+    def test_find_repository_root_ignores_truncated_toplevel(self, monkeypatch):
+        """Capped rev-parse output must not fabricate a repository root."""
+        from amussis.base.config import operator as op_mod
+        from amussis.base.process_runner import BoundedCompletedProcess
+
+        monkeypatch.setattr(
+            op_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git"
+        )
+        monkeypatch.setattr(
+            op_mod,
+            "run_bounded",
+            lambda cmd, **_k: BoundedCompletedProcess(
+                cmd, 0, "/repo\n", "", output_truncated=True
+            ),
+        )
+        assert op_mod._find_repository_root("/repo/pkg") is None
+
     def test_save_refuses_to_write_inside_the_tree(self, set_project_root, monkeypatch):
         """The operator's own command must not plant the file.
 

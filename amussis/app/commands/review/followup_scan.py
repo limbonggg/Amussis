@@ -70,6 +70,7 @@ def run_followup_scan(
             cwd=str(deps.project_root),
             timeout=deps.timeout_seconds,
             env=build_child_env(),
+            capture_output=False,
         )
     except deps.timeout_error:
         print(

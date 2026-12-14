@@ -57,6 +57,7 @@ from amussis.app.commands.review.followup_scan import (
 from amussis.app.commands.review.followup_scan import FollowupScanDeps
 from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.process_runner import run_bounded
 from amussis.cli import create_parser
 
 
@@ -132,6 +133,7 @@ def test_scan_after_import_runs_followup_scan(tmp_path, monkeypatch):
     assert isinstance(deps, FollowupScanDeps)
     assert deps.project_root == tmp_path
     assert deps.timeout_seconds == FOLLOWUP_SCAN_TIMEOUT_SECONDS
+    assert deps.subprocess_run is run_bounded
 
 
 def test_plain_import_without_flag_never_scans(tmp_path, monkeypatch):

@@ -38,6 +38,11 @@ def _cmd_commit_log_status(plan: PlanModel) -> None:
         print(f"  HEAD:    {git.head_sha or '?'}")
         if git.has_uncommitted:
             print(colorize("  Working tree has uncommitted changes", "yellow"))
+        elif git.has_uncommitted is None:
+            # ``None`` = not measured (Amussis never runs ``git status``;
+            # it can execute a repo-defined clean filter). It must not
+            # read as a clean working tree.
+            print(colorize("  Working-tree cleanliness: not measured", "dim"))
     else:
         print(colorize("  Git: not available", "dim"))
 

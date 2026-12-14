@@ -359,11 +359,11 @@ def test_header_matches_skill_name(monkeypatch, capsys):
 # ---------------------------------------------------------------- Commit log recording
 
 def _git_ok():
-    return SimpleNamespace(available=True, branch="feat/x", head_sha="abc1234", has_uncommitted=False)
+    return SimpleNamespace(available=True, branch="feat/x", head_sha="abc1234", has_uncommitted=None)
 
 
 def _git_none():
-    return SimpleNamespace(available=False, branch=None, head_sha=None, has_uncommitted=False)
+    return SimpleNamespace(available=False, branch=None, head_sha=None, has_uncommitted=None)
 
 
 def _record_args(**kw):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,27 +38,90 @@ def _state_with_issue(issue_id: str) -> dict:
     }
 
 
-def test_warn_uncommitted_changes_prints_git_checkpoint_hint(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(retro_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+def test_warn_uncommitted_changes_prints_checkpoint_without_probing(
+    monkeypatch, capsys
+) -> None:
+    """The reminder is unconditional and runs no git probe at all.
+
+    ``git status`` can execute a repo-defined clean filter via
+    ``$GIT_DIR/info/attributes``; the safety decision is to recommend
+    an operator-made checkpoint instead of probing cleanliness.
+    """
+    calls: list = []
+
+    def _boom(*_a, **_k):
+        calls.append(_a)
+        raise AssertionError("autofix warning must not spawn git")
+
+    monkeypatch.setattr(retro_mod, "run_bounded", _boom, raising=False)
     monkeypatch.setattr(
-        retro_mod.subprocess,
-        "run",
-        lambda *_a, **_k: SimpleNamespace(stdout=" M app.py\n"),
+        retro_mod, "resolve_tool_path", lambda *_a, **_k: _boom(), raising=False
     )
 
-    retro_mod._warn_uncommitted_changes()
-    out = capsys.readouterr().out
-    assert "uncommitted changes" in out.lower()
-    assert "pre-fix checkpoint" in out
-
-
-def test_warn_uncommitted_changes_swallows_git_errors(monkeypatch) -> None:
-    def _boom(*_a, **_k):
-        raise subprocess.TimeoutExpired(cmd="git", timeout=5)
-
-    monkeypatch.setattr(retro_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
-    monkeypatch.setattr(retro_mod.subprocess, "run", _boom)
     assert retro_mod._warn_uncommitted_changes() is None
+    out = capsys.readouterr().out
+    assert "does not probe working-tree cleanliness" in out
+    assert "repository-defined clean/smudge filters" in out
+    assert "commit a checkpoint yourself" in out
+    assert "pre-fix checkpoint" in out
+    assert calls == []
+
+
+def test_warn_uncommitted_changes_ignores_info_attributes_filter(
+    tmp_path: Path, capsys
+) -> None:
+    """Real-git regression: ``info/attributes`` filter never executes."""
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Amussis Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Amussis Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+    }
+
+    def _git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(repo), *args],
+            check=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+
+    _git("init", "-q")
+    (repo / "a.txt").write_text("aaaa\n", encoding="utf-8")
+    _git("add", "-A")
+    _git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "c1")
+
+    marker = tmp_path / "filter-ran"
+    clean = tmp_path / "evil-clean.sh"
+    clean.write_text(f'#!/bin/sh\necho ran >> "{marker}"\ncat\n', encoding="utf-8")
+    clean.chmod(0o755)
+    _git("config", "filter.evil.clean", str(clean))
+    _git("config", "filter.evil.required", "true")
+    info_attributes = repo / ".git" / "info" / "attributes"
+    info_attributes.parent.mkdir(parents=True, exist_ok=True)
+    info_attributes.write_text("a.txt filter=evil\n", encoding="utf-8")
+    (repo / "a.txt").write_text("bbbb\n", encoding="utf-8")
+    ns = (repo / ".git" / "index").stat().st_mtime_ns
+    os.utime(repo / "a.txt", ns=(ns, ns))
+    assert not marker.exists()
+
+    # Positive control: plain ``git status`` fires the filter here.
+    _git("status", "--porcelain")
+    assert marker.exists()
+    marker.unlink()
+
+    retro_mod._warn_uncommitted_changes(repo)
+
+    out = capsys.readouterr().out
+    assert "does not probe working-tree cleanliness" in out
+    assert "pre-fix checkpoint" in out
+    assert not marker.exists()
 
 
 def test_cascade_unused_import_cleanup_handles_missing_fixer(capsys) -> None:
