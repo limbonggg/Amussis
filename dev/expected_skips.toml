@@ -377,6 +377,11 @@ reason = "bandit (the `python-security`/`full` extra) is not installed, so the a
 # --- missing-Pillow ---
 
 [[skip]]
+nodeid = "amussis.tests.scoring.test_score_contract_provenance.test_scorecard_channels_are_strict_first_integer"
+missing = "Pillow"
+reason = "Pillow (the `scorecard`/`full` extra) is not installed, so this text-layout measurement cannot run."
+
+[[skip]]
 nodeid = "amussis.tests.scoring.test_scorecard.TestBadgeSymlinkRefusal.test_normal_write_is_a_deterministic_png"
 missing = "Pillow"
 reason = "Pillow (the `badge`/`full` extra) is not installed, so the badge PNG renderer cannot run."

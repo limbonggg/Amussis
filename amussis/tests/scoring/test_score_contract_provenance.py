@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 from amussis.engine._scoring.detection import (
     build_score_evidence,
     complete_detector_ids,
@@ -499,14 +501,15 @@ def test_next_north_star_shows_integer_strict(capsys):
 
 
 def test_scorecard_channels_are_strict_first_integer():
-    from PIL import Image, ImageDraw
+    image_mod = pytest.importorskip("PIL.Image")
+    image_draw_mod = pytest.importorskip("PIL.ImageDraw")
 
     from amussis.app.output.scorecard_parts import draw as draw_mod
     from amussis.state_score_snapshot import ScoreSnapshot
 
     assert draw_mod._CHANNEL_SPECS[0][0] == "Strict"
-    image = Image.new("RGB", (8, 8))
-    measure = ImageDraw.Draw(image)
+    image = image_mod.new("RGB", (8, 8))
+    measure = image_draw_mod.Draw(image)
     scores = ScoreSnapshot(overall=88.8, objective=80.0, strict=99.9, verified=77.7)
     channels, _geometry = draw_mod._layout_summary(
         measure, draw_mod._fonts(), scores, top=0
