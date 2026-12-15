@@ -6,6 +6,7 @@ from collections.abc import Collection
 from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
 from amussis.engine.contracts.state_reads import (
     scan_path_of,
@@ -83,6 +84,7 @@ def _resolve_reconcile_display_phase(
     result: ReconcileResult,
     policy: object | None,
     preserve_triaged_execution: bool = False,
+    target_strict: float = DEFAULT_TARGET_STRICT_SCORE,
 ) -> str:
     """Derive the display phase from queue contents.
 
@@ -102,39 +104,35 @@ def _resolve_reconcile_display_phase(
         isinstance(plan_start_scores, dict) and bool(plan_start_scores.get("reset"))
     )
 
-    # Subjective dimensions are not queue rows: initial review is owed
-    # while any dimension is unscored, derived from visibility policy
-    # rather than retired ``subjective::*`` mirrors (which load-time
-    # migration strips and queue gating ignores).
     if policy is None:
         policy = compute_subjective_visibility(state, target_strict=95.0, plan=plan)
-    # Objective/CI suppresses subjective lanes outright, including the
-    # persisted-request fallback below.
+    # Objective/CI suppresses subjective lanes outright.
     suppressed = subjective_synthesis_suppressed(state)
-    unscored_ids = set(getattr(policy, "unscored_ids", ()) or ())
-    has_initial_review = bool(unscored_ids) and not suppressed
+    # Initial review is the snapshot's initial lane: split shared-builder
+    # items by ``initial_review`` as the snapshot does (file "." in scope).
+    # Persisted requests likewise serve the postflight lane below.
+    from amussis.engine.work_queue import build_subjective_items
+
+    subjective_issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    has_initial_review = any(
+        item.get("initial_review")
+        for item in build_subjective_items(
+            state, subjective_issues, threshold=target_strict, plan=plan
+        )
+    )
     fresh_boundary = fresh_boundary or has_initial_review
-    if not has_initial_review and not suppressed:
-        # Fallback scan for persisted canonical requests whose dimension has
-        # no ``dimension_scores`` entry: presence alone counts as initial review.
-        issues_for_review = work_items_of(state) or coerce_mapping(state.get("issues"))
-        initial_review_ids = {
-            str(issue_id)
-            for issue_id, issue in issues_for_review.items()
-            if isinstance(issue, dict)
-            and is_assessment_request(issue)
-            and str(coerce_mapping(issue.get("detail")).get("reason", "")) == "unassessed"
-        }
-        has_initial_review = bool(initial_review_ids)
-        fresh_boundary = fresh_boundary or bool(initial_review_ids)
     has_postflight_assessment = (
         bool(
             set(getattr(policy, "stale_ids", ()) or ())
             | set(getattr(policy, "under_target_ids", ()) or ())
         )
-        and not has_initial_review
-        and not suppressed
-    )
+        or any(
+            is_assessment_request(issue)
+            for issue in subjective_issues.values()
+            if isinstance(issue, dict)
+            and issue.get("status") in (None, Status.OPEN)
+        )
+    ) and not has_initial_review and not suppressed
     prefer_scan = any(item in _SCAN_PHASE_WORKFLOW_IDS for item in order)
     has_workflow = bool(result.workflow_injected_ids) or any(
         item in _POSTFLIGHT_WORKFLOW_IDS for item in order)
@@ -554,6 +552,7 @@ def reconcile_plan(
         result=result,
         policy=policy,
         preserve_triaged_execution=preserve_triaged_execution,
+        target_strict=target_strict,
     )
     result.phase_cleanup_pruned = prune_synthetic_for_phase(
         plan, pre_cleanup_phase
@@ -564,6 +563,7 @@ def reconcile_plan(
         result=result,
         policy=policy,
         preserve_triaged_execution=preserve_triaged_execution,
+        target_strict=target_strict,
     )
     mode = user_facing_mode(result.lifecycle_phase)
     result.lifecycle_phase_changed = _set_lifecycle_phase(plan, mode)

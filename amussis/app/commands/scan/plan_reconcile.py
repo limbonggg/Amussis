@@ -345,7 +345,10 @@ def reconcile_plan_post_scan(
             _display_reconcile_results(
                 result,
                 plan,
-                mid_cycle=_is_mid_cycle_scan(plan, runtime.state) or force_rescan,
+                mid_cycle=(
+                    _is_mid_cycle_scan(plan, runtime.state, runtime.state_path)
+                    or force_rescan
+                ),
             )
         if outcome.rescan_reset_count:
             print(

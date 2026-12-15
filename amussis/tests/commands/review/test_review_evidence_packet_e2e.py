@@ -784,11 +784,12 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
 ) -> None:
     """scan → review import → triage → next → resolve → rescan, zero --force.
 
-    Regression for the queue inversion: after the cycle reaches execute,
-    promoting satd trivia into the persisted queue must not make the
-    unqueued ``eval()`` judgment smell invisible. The finding is served
-    by the queue, fixed in code, resolved with an explicit attestation,
-    and verified gone by a rescan.
+    Regression for the queue inversion: before any explicit promotion,
+    the unqueued ``eval()`` judgment finding leads natural order ahead
+    of auto-queue trivia. Promoting satd trivia into the persisted queue
+    must not make that finding invisible: it stays served behind the
+    promoted item, is fixed in code, resolved with an explicit
+    attestation, and verified gone by a rescan.
     """
     root = _project(tmp_path)
     (root / "src" / "app.py").write_text(
@@ -801,6 +802,10 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
     _prepare(tmp_path, root, "--path", ".")
     query = _query(root)
     dimensions = query["dimensions"]
+    assert len(query["investigation_batches"]) <= 9
+    assert {
+        dim for batch in query["investigation_batches"] for dim in batch["dimensions"]
+    } == set(dimensions)
     packet_sha = query["blind_packet_sha256"]
     payload = {
         "issues": [],
@@ -954,6 +959,8 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
     nxt = _run_cli(tmp_path, root, "next")
     assert nxt.returncode == 0, nxt.stdout + nxt.stderr
     assert "execute" in nxt.stdout.lower()
+    assert "smells::src/app.py::eval_exec" in nxt.stdout
+    assert "satd::src/trivia.py" not in nxt.stdout
 
     promoted = _run_cli(tmp_path, root, "plan", "promote", "satd::src/trivia.py", "bottom")
     assert promoted.returncode == 0, promoted.stdout + promoted.stderr

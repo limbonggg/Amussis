@@ -11,6 +11,8 @@ Covers the gate matrix from centralize-postflight-pipeline.md:
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
@@ -588,13 +590,13 @@ def _unassessed_request(issue_id: str = "subjective_review::.::naming_quality") 
 def test_pipeline_fallback_scan_runs_on_reset_boundary_without_unscored() -> None:
     """A reset boundary with no unscored dimensions still scans state.
 
-    The fallback guard must fire whenever no dimension is unscored —
-    including when ``plan_start_scores`` carries the reset sentinel
-    (fresh boundary) — so a persisted unassessed request resolves to the
-    initial-review phase. Regression pin for guard simplification:
-    ``if not fresh_boundary`` skipped this scan and resolved to scan.
-    The snapshot derivation diverges on this raw state (assessment), so
-    only the pipeline result is pinned here.
+    The persisted-request scan must fire whenever no dimension is
+    unscored — including when ``plan_start_scores`` carries the reset
+    sentinel (fresh boundary) — so a persisted unassessed request
+    resolves to the initial-review phase. Regression pin for guard
+    simplification: ``if not fresh_boundary`` skipped this scan and
+    resolved to scan. Both derivations share the subjective-item
+    builder, so the snapshot agrees on this raw state too.
     """
     request = _unassessed_request()
     state = {
@@ -612,8 +614,134 @@ def test_pipeline_fallback_scan_runs_on_reset_boundary_without_unscored() -> Non
         result=ReconcileResult(),
         policy=None,
     )
+    snapshot = build_queue_snapshot(state, plan=plan)
 
     assert phase == LIFECYCLE_PHASE_REVIEW_INITIAL
+    assert snapshot.phase == LIFECYCLE_PHASE_REVIEW_INITIAL
+
+
+@pytest.mark.parametrize(
+    "dimension_scores",
+    [
+        # The queued dimension has no scores entry at all (never
+        # assessed): the persisted request alone marks initial review.
+        {},
+        # The queued dimension is unscored (placeholder entry).
+        {
+            "Naming quality": {
+                "score": 0.0,
+                "strict": 0.0,
+                "failing": 0,
+                "checks": 0,
+                "detectors": {
+                    "subjective_assessment": {
+                        "dimension_key": "naming_quality",
+                        "placeholder": True,
+                    },
+                },
+            }
+        },
+    ],
+)
+def test_queued_assessment_request_phases_agree(dimension_scores) -> None:
+    """Queued persisted request + unscored dimension: one initial review.
+
+    The pipeline used to derive ``review_initial`` from a policy proxy
+    (unscored ids, then a persisted-request fallback) while the
+    snapshot derived ``assessment`` for the same queued request under
+    a full profile. Both now read the snapshot's initial lane through
+    the shared builder, so the persisted phases agree.
+    """
+    request = _unassessed_request()
+    plan = empty_plan()
+    plan["queue_order"] = [request["id"]]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {
+        "issues": {request["id"]: request},
+        "work_items": {request["id"]: dict(request)},
+        "scan_count": 5,
+        "dimension_scores": dimension_scores,
+        "scan_metadata": {"python": {"scan_profile": "full"}},
+    }
+
+    snapshot = build_queue_snapshot(
+        copy.deepcopy(state), plan=copy.deepcopy(plan)
+    )
+    result = reconcile_plan(plan, state, target_strict=95.0)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_REVIEW_INITIAL
+    assert snapshot.phase == LIFECYCLE_PHASE_REVIEW_INITIAL
+    assert request["id"] in {item["id"] for item in snapshot.execution_items}
+
+
+@pytest.mark.parametrize(
+    ("reason", "dimension_scores", "skipped"),
+    [
+        # Skipped persisted request: the builder drops it from the
+        # initial lane, but the snapshot still serves it postflight.
+        ("unassessed", {}, True),
+        # Skipped request alongside an unscored placeholder dimension.
+        (
+            "unassessed",
+            {
+                "Naming quality": {
+                    "score": 0.0,
+                    "strict": 0.0,
+                    "failing": 0,
+                    "checks": 0,
+                    "detectors": {
+                        "subjective_assessment": {
+                            "dimension_key": "naming_quality",
+                            "placeholder": True,
+                        },
+                    },
+                }
+            },
+            True,
+        ),
+        # Stale-reason persisted request with no dimension scores:
+        # postflight-only in both derivations.
+        ("stale", {}, False),
+    ],
+)
+def test_queued_persisted_request_postflight_phases_agree(
+    reason, dimension_scores, skipped
+) -> None:
+    """Persisted requests outside the initial lane agree on assessment.
+
+    The snapshot serves persisted open requests in its postflight lane
+    even when the builder drops them (skipped) or never marks them
+    initial (stale reason, no scores). The pipeline mirrors that lane
+    instead of falling through to scan on policy stale/under alone.
+    """
+    request = _unassessed_request()
+    request["detail"] = {"dimension": "naming_quality", "reason": reason}
+    plan = empty_plan()
+    plan["queue_order"] = [request["id"]]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    if skipped:
+        plan["skipped"] = {
+            request["id"]: {
+                "issue_id": request["id"],
+                "kind": "temporary",
+                "skipped_at_scan": 1,
+            }
+        }
+    state = {
+        "issues": {request["id"]: request},
+        "work_items": {request["id"]: dict(request)},
+        "scan_count": 5,
+        "dimension_scores": dimension_scores,
+        "scan_metadata": {"python": {"scan_profile": "full"}},
+    }
+
+    snapshot = build_queue_snapshot(
+        copy.deepcopy(state), plan=copy.deepcopy(plan)
+    )
+    result = reconcile_plan(plan, state, target_strict=95.0)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
+    assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
 
 
 @pytest.mark.parametrize(

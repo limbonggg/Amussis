@@ -229,6 +229,25 @@ def test_item_sort_key_review_uses_confidence():
     )
 
 
+def test_item_sort_key_judgment_beats_auto_queue_trivia():
+    """A judgment finding leads auto-queue trivia at equal dimension impact."""
+    judgment = {
+        "detector": "smells",
+        "confidence": "high",
+        "estimated_impact": 0.0,
+        "id": "smells::src/app.py::eval_exec",
+    }
+    trivia = {
+        "detector": "satd",
+        "confidence": "high",
+        "estimated_impact": 1.0,
+        "id": "satd::src/trivia.py",
+    }
+    assert work_queue_ranking.item_sort_key(judgment) < work_queue_ranking.item_sort_key(
+        trivia
+    )
+
+
 def test_group_queue_items_by_detector():
     """group_queue_items groups items by detector field."""
     items = [
