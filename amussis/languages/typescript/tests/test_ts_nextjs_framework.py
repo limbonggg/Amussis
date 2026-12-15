@@ -39,7 +39,7 @@ from amussis.languages.framework import make_lang_run
 from amussis.languages.typescript import TypeScriptConfig
 from amussis.state_ops import MergeScanOptions, merge_scan
 from amussis.state_io import empty_state
-from amussis.state_score_snapshot import score_snapshot
+from amussis.state_score_snapshot import measured_score_snapshot
 
 
 @pytest.fixture(autouse=True)
@@ -289,14 +289,14 @@ def test_nextjs_phase_recognizes_utf8_bom_in_directives(
         issues,
         MergeScanOptions(
             lang="typescript",
-            scan_path="app",
+            scan_path=".",
             project_root=str(tmp_path),
             potentials=potentials,
         ),
     )
     assert state["work_items"][own_ids[0]]["status"] == "open"
     assert state["stats"]["open"] == 1
-    snapshot = score_snapshot(state)
+    snapshot = measured_score_snapshot(state)
     assert snapshot.strict is not None and snapshot.strict < 100.0
 
 
@@ -352,14 +352,14 @@ def test_nextjs_bom_directives_survive_windows_default_encoding(
         issues,
         MergeScanOptions(
             lang="typescript",
-            scan_path="app",
+            scan_path=".",
             project_root=str(tmp_path),
             potentials=potentials,
         ),
     )
     assert state["stats"]["open"] == 1
     assert state["stats"]["by_tier"]["2"]["open"] == 1
-    snapshot = score_snapshot(state)
+    snapshot = measured_score_snapshot(state)
     assert snapshot.strict is not None and snapshot.strict < 100.0
 
 

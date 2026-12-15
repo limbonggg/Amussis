@@ -361,7 +361,7 @@ calls) under any key it cannot prove harmless, or a mutation of the
 env dict itself) cannot hide behind an earlier scrubbed write,
 and cannot rescue an unscrubbed one. A second AST guard (spawn
 allowlist) fails any *direct* spawn call — `subprocess.*`,
-`os.system`/`os.popen`/`os.spawn*`/`os.exec*`, and
+`os.system`/`os.popen`/`os.spawn*`/`os.posix_spawn*`/`os.exec*`, and
 `asyncio.create_subprocess_*`, aliases and `getattr` forms included — in
 any production module except the bounded runner
 (`amussis.base.process_runner`), the only module permitted to spawn

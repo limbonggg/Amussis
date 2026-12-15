@@ -16,9 +16,9 @@ children.
 Guard scope, stated plainly: it inspects ``subprocess`` spawn functions
 (direct, aliased, runner-injected, and ``getattr(subprocess, ...)`` reads)
 in files that parse. It does not cover other process-creation APIs such
-as ``os.system``/``os.spawn*`` (none used in production today; one would
-inherit the parent env unscrubbed), and a file that fails to parse yields
-no findings here rather than failing closed.
+as ``os.system``/``os.spawn*``/``os.posix_spawn*`` (none used in production
+today; one would inherit the parent env unscrubbed), and a file that fails
+to parse yields no findings here rather than failing closed.
 """
 
 from __future__ import annotations
@@ -1702,7 +1702,7 @@ def test_all_production_subprocess_calls_scrub_child_env() -> None:
 #: ``subprocess.run`` is necessary but not sufficient.
 SPAWN_ALLOWLIST_FILES = frozenset({"amussis/base/process_runner.py"})
 
-_OS_SPAWN_NAMES = frozenset({"system", "popen"})
+_OS_SPAWN_NAMES = frozenset({"system", "popen", "posix_spawn", "posix_spawnp"})
 
 
 def _is_direct_spawn_attr(module: str, attr: str) -> bool:
@@ -1957,6 +1957,12 @@ def test_spawn_allowlist_guard_fails_on_scrubbed_direct_spawn(
         "def via_os():\n"
         "    os.system('tool')\n"
         "\n"
+        "def via_posix_spawn():\n"
+        "    os.posix_spawn('/bin/true', ['true'], {})\n"
+        "\n"
+        "def via_posix_spawnp():\n"
+        "    os.posix_spawnp('true', ['true'], {})\n"
+        "\n"
         "def via_bounded():\n"
         "    from amussis.base.process_runner import run_bounded\n"
         "    return run_bounded(['tool'])\n",
@@ -1978,6 +1984,8 @@ def test_spawn_allowlist_guard_fails_on_scrubbed_direct_spawn(
         "via_ternary",
         "via_tuple",
         "via_os",
+        "via_posix_spawn",
+        "via_posix_spawnp",
     } <= qualnames
     assert "via_bounded" not in qualnames
 

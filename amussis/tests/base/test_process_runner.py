@@ -15,6 +15,8 @@ import pytest
 from amussis.base import process_runner as runner_mod
 from amussis.base.process_runner import run_bounded
 
+_FAKE_KILL_RETURN = -9
+
 
 class _EofStream:
     """Pipe double already at EOF, so drain threads finish immediately."""
@@ -58,7 +60,7 @@ class _InterruptingWaitPopen:
         return ("", "")
 
     def kill(self) -> None:
-        self.returncode = -signal.SIGKILL
+        self.returncode = _FAKE_KILL_RETURN
 
 
 class _QuietPopen:
@@ -80,7 +82,7 @@ class _QuietPopen:
         return ("", "")
 
     def kill(self) -> None:
-        self.returncode = -signal.SIGKILL
+        self.returncode = _FAKE_KILL_RETURN
 
 
 class _InterruptingCommunicatePopen:
@@ -102,7 +104,7 @@ class _InterruptingCommunicatePopen:
         raise KeyboardInterrupt
 
     def kill(self) -> None:
-        self.returncode = -signal.SIGKILL
+        self.returncode = _FAKE_KILL_RETURN
 
 
 class _TimingOutCommunicatePopen:
@@ -114,7 +116,7 @@ class _TimingOutCommunicatePopen:
     stdin: object = None
 
     def __init__(self, *_args: object, **_kwargs: object) -> None:
-        self.returncode: int | None = -signal.SIGKILL
+        self.returncode: int | None = _FAKE_KILL_RETURN
         self._communicate_calls = 0
 
     def wait(self, timeout: float | None = None) -> int:
@@ -245,12 +247,35 @@ def _pid_dead(pid: int) -> bool:
             return False
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            time.sleep(0.05)
+            continue
+        try:
             if stat.rsplit(")", 1)[-1].split()[0] == "Z":
                 return True
-        except (IndexError, OSError):
-            return True
+        except IndexError:
+            pass
         time.sleep(0.05)
     return False
+
+
+def test_pid_dead_treats_missing_procfs_as_unknown(monkeypatch) -> None:
+    calls: list[int] = []
+
+    def _kill(pid: int, _sig: int) -> None:
+        calls.append(pid)
+        if len(calls) >= 3:
+            raise ProcessLookupError
+
+    def _missing(self: Path, *_args: object, **_kwargs: object) -> str:
+        raise FileNotFoundError("no procfs")
+
+    monkeypatch.setattr(os, "kill", _kill)
+    monkeypatch.setattr(Path, "read_text", _missing)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+    assert _pid_dead(123456) is True
+    assert len(calls) == 3
 
 
 def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:

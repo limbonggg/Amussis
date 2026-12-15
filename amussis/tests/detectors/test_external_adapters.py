@@ -1038,6 +1038,30 @@ class TestJscpdAdapter:
             result = detect_with_jscpd_result(tmp_path).entries
         assert result == []
 
+    def test_report_cap_constant_is_16_mib(self):
+        assert jscpd_adapter._JSCPD_REPORT_MAX_BYTES == 16 * 1024 * 1024
+
+    def test_report_exact_cap_boundary(self, tmp_path, monkeypatch):
+        """The cap is inclusive: exactly cap parses, cap+1 rejects."""
+        payload = json.dumps({"duplicates": []})
+        report_file = tmp_path / "jscpd-report.json"
+        report_file.write_text(payload)
+        cap = len(payload.encode("utf-8"))
+        for limit, expected in ((cap, []), (cap - 1, None)):
+            monkeypatch.setattr(jscpd_adapter, "_JSCPD_REPORT_MAX_BYTES", limit)
+            with patch(
+                "amussis.engine.detectors.jscpd_adapter._resolve_jscpd_command",
+                return_value=["/usr/bin/npx", "--yes", "jscpd"],
+            ), patch(
+                "amussis.engine.detectors.jscpd_adapter._run_jscpd_command",
+            ), patch(
+                "tempfile.TemporaryDirectory"
+            ) as mock_td:
+                mock_td.return_value.__enter__.return_value = str(tmp_path)
+                mock_td.return_value.__exit__.return_value = None
+                result = detect_with_jscpd_result(tmp_path).entries
+            assert result == expected
+
     def test_returns_none_on_invalid_json_file(self, tmp_path):
         bad_report = tmp_path / "jscpd-report.json"
         bad_report.write_text("not-json")

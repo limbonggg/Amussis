@@ -946,6 +946,7 @@ def test_bandit_cap_is_raised_and_truncation_is_incomplete(
     """A raised cap still flags overflow as reduced coverage, never clean."""
     from amussis.base.process_runner import BoundedCompletedProcess
 
+    assert adapter_mod.LARGE_MAX_OUTPUT_BYTES == 16 * 1024 * 1024
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.py").write_text("x = 1\n")
