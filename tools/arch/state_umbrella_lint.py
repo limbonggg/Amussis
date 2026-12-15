@@ -54,7 +54,7 @@ CANONICAL_DOORS = (
 # Public bindings the doors import for the engine's single state adapter, or
 # use internally, without declaring them in ``__all__``.  Pinned so a new
 # stealth export fails; an entry here is a published exception, not surface
-# growth (see the ``state_ops`` / ``state_score_snapshot`` module docstrings).
+# growth (see the ``state_ops`` module docstring).
 STEALTH_EXCEPTIONS: dict[str, frozenset[str]] = {
     "amussis.state_ops": frozenset({"recompute_stats", "work_items_of"}),
 }

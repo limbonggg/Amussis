@@ -99,11 +99,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   narrowed-first scan therefore no longer publishes a pool-collapse score
   as a project measurement.
 - **Partial-scope reasons and disclosure match the measurement.** Scoring
-  integrity distinguishes a missing denominator from an incomplete migrated,
-  scoped, or legacy denominator; clean abstained detectors mark their policy
-  dimension partial; carried-forward partial rows still qualify the
-  aggregate. The score guide now reads verified = strict today (unverified
-  resolutions stay charged).
+  integrity distinguishes a missing denominator from incomplete migrated,
+  scoped, legacy, or complete-plus-incomplete denominators; clean abstained
+  detectors mark their policy dimension partial; carried-forward partial rows
+  still qualify the aggregate, and by-language JSON falls back to a partial
+  row's qualification when no aggregate exists. The score guide now reads
+  verified = strict today (unverified resolutions stay charged).
 - **Queue boundaries include readable sibling state files.** Readable
   `state-*.json` siblings contribute their issue ids to queue-boundary and
   reconciliation decisions, while unreadable or malformed siblings fail
@@ -445,9 +446,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   to treat synthetic review/triage items as execution ownership, so once only
   those remained queued, security and other judgment findings never surfaced
   — deadlocking the documented loop. Judgment detectors now stay executable
-  behind promoted trivia, unqueued judgment findings sort ahead of
-  auto-queue trivia in natural ranking, and an end-to-end honest cycle runs
-  with zero `--force` flags.
+  behind promoted trivia, judgment detectors rank ahead of all non-judgment
+  detectors in natural ranking regardless of estimated impact, and an
+  end-to-end honest cycle runs with zero `--force` flags.
 - **Provisional subjective credit expires on every scan.** Expiry no longer
   waits for a queue-empty boundary (a never-empty queue made provisional
   scores permanent), and a malformed or zero expiry stamp now resets instead
