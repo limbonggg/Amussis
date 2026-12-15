@@ -88,6 +88,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Temporary skip stamps use the folded lifecycle count.** `plan skip`
+  and `plan apply` deferrals now stamp `skipped_at_scan` from the folded
+  lifecycle count, so deferred mid-queue scans no longer extend a
+  temporary skip's resurface wait beyond its boundary-scan threshold.
 - **JSON refusals answer with one error document.** `detect --json`,
   `backlog --format json`, `status --json`, `next --format json`,
   `review --format json`, `plan resolve --json`, `skill --json`, and

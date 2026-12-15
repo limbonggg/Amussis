@@ -31,12 +31,12 @@ from amussis.base.output.agent_guidance import print_agent_guidance
 from amussis.state_io import work_items_of
 from amussis.state_io import StateModel
 from amussis.engine.plan_ops import invalidate_postflight_scan, reconcile_plan
-from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.engine.plan_ops import (
     SKIP_KIND_LABELS,
     append_log_entry,
     backlog_items,
     clusters_holding,
+    lifecycle_scan_count,
     skip_items,
     skip_kind_from_flags,
     skip_kind_requires_attestation,
@@ -319,7 +319,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             note=note,
             attestation=attestation,
             review_after=review_after,
-            scan_count=scan_count_total(state) or 0,
+            scan_count=lifecycle_scan_count(state),
         )
         append_log_entry(
             plan,

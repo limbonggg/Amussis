@@ -28,8 +28,8 @@ from amussis.base.enums import Status
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._plan.operations.queue import remove_queue_entries
 from amussis.engine._plan.operations.skip import skip_items
+from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from amussis.engine.contracts.plan_types import PlanModel
-from amussis.engine.contracts.state_reads import scan_count_total
 from amussis.engine.contracts.state_types import StateModel
 
 APPLY_BULK_DEFER_THRESHOLD = 5
@@ -190,7 +190,7 @@ def finalize_deferred(
     legacy deferred ids that no defer action targeted ride the
     deferred list to the save-time migration, untouched.
     """
-    current_scan = (scan_count_total(state) or 0) if state is not None else None
+    current_scan = lifecycle_scan_count(state) if state is not None else None
     skipped_map = coerce_mapping(plan.get("skipped"))
     newly_deferred: list[str] = []
     for issue_id, detail in deferred_details.items():
