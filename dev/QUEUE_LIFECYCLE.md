@@ -90,6 +90,20 @@ user reactivates or permanently dispositions them.
   skip/resurface thresholds use that project-wide cadence. Per-language
   display reads the most-scanned language's ledger.
 
+## Cluster Absence Evidence
+
+- The scan path establishes a cross-state union (`known_ids`) from the
+  scanned state and every readable sibling state. A cluster member absent
+  from that union is scan-verified absence evidence, including a member
+  dropped by load repair; the cluster may complete around it.
+- Without the union (`known_ids=None`), or when a sibling state is
+  unreadable, absence is not evidence: the member needs an explicit
+  disposition before the cluster may complete.
+- An empty active cluster whose members carry unverified resolution kinds
+  (for example `scan_out_of_scope`) stays active until an explicit
+  operator disposition resolves the members; no time-out or janitor pass
+  is applied.
+
 ## Persisted Phase vs Safety Net
 
 The current lifecycle phase is persisted in `plan.refresh_state.lifecycle_phase`

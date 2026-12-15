@@ -2266,6 +2266,34 @@ def _lang_entry(state: dict, lang: str = "python") -> dict:
     return scan_metadata_by_lang(state).get(lang, {})
 
 
+def test_repair_dropped_member_completes_cluster_on_scan_union_path(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The scan union treats absence from every readable state as evidence."""
+    from amussis import state as state_mod
+
+    state = empty_state()
+    issue = state_mod.make_issue(
+        "test", "test.py", "a", tier=1, confidence="high", summary="a"
+    )
+    issue["id"] = "a"
+    issue["status"] = "fixed"
+    state["work_items"]["a"] = issue
+    plan = empty_plan()
+    plan["queue_order"] = ["a", "b"]
+    plan["clusters"] = {
+        "c": {"name": "c", "issue_ids": ["a", "b"], "execution_status": "active"}
+    }
+    save_plan(plan, tmp_path / "state.json")
+    runtime = _boundary_runtime(tmp_path, state)
+    _stub_merge_io(monkeypatch, runtime)
+
+    merge_scan_results(runtime, [], {}, None)
+
+    reconciled = load_plan(tmp_path / "state.json")
+    assert reconciled["clusters"]["c"]["execution_status"] == "done"
+
+
 def _lifecycle_counts(state: dict) -> tuple[int, int]:
     entries = scan_metadata_by_lang(state)
     if entries:
