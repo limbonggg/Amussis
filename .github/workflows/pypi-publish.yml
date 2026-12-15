@@ -43,9 +43,5 @@ jobs:
           PY
       - name: Run packaging smoke gate
         run: make package-smoke
-      - name: Build distributions
-        run: |
-          python -m build --no-isolation
-          twine check dist/*
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
