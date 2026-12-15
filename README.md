@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/limbonggg/Amussis/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/limbonggg/Amussis/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#quickstart"><img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
-  <a href="#what-it-checks"><img alt="31 languages, 8 full-depth" src="https://img.shields.io/badge/languages-31%20%C2%B7%208%20full%20depth-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
+  <a href="#what-it-checks"><img alt="31 languages: 3 deep, 5 standard, 23 adapters" src="https://img.shields.io/badge/languages-31%20%C2%B7%203%20deep%20%C2%B7%205%20standard%20%C2%B7%2023%20adapters-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
   <a href="#quickstart"><img alt="Zero runtime dependencies" src="https://img.shields.io/badge/runtime%20deps-0-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
 </p>
@@ -220,7 +220,7 @@ State persists in `.amussis/`, so work carries across sessions. Rescanning is wh
 
 **20 subjective dimensions**, scored by review: high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
 
-**31 languages.** TypeScript, Python, C#, C++, Dart, GDScript, Go, and Rust have full-depth plugins; the other 23 use each language's linters, with tree-sitter parsing where a grammar exists (SCSS is linter-only). `amussis langs` is the source of truth.
+**31 languages.** Three deep plugins (Python, TypeScript, Rust) ship hand-written detectors, fixers, and review guidance; five standard plugins (C#, C++, Dart, GDScript, Go) ship the full plugin contract with shared framework phases; the other 23 are adapters that wrap a real linter and/or tree-sitter. Six adapters are structural-only (Julia, Scala, Zig, Nim, OCaml, F#) and SCSS is linter-only. `amussis langs` lists each plugin's integration depth and tools.
 
 ## Why the score resists gaming
 
