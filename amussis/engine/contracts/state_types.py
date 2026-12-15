@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, NotRequired, Required, TypedDict
 
 from amussis.engine.contracts.issues import Issue, WorkItem
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine.contracts.state_types_issues import (
     DimensionScore,
     ScanHistoryEntry,
@@ -194,6 +195,7 @@ class StatePayload(TypedDict, total=False):
     dimension_contexts: dict[str, DimensionContext]
     _plan_start_scores_for_reveal: dict[str, Any]
     scan_metadata: ScanMetadataModel
+    plan: PlanModel
     _forward_incompatible: bool
 
 
@@ -242,6 +244,7 @@ class StateModel(TypedDict, total=False):
     runner_usage: dict[str, RunnerUsageEntry]
     _plan_start_scores_for_reveal: dict[str, Any]
     scan_metadata: Required[ScanMetadataModel]
+    plan: Required[PlanModel]
     _forward_incompatible: bool
 
 

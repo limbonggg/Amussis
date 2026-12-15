@@ -164,7 +164,7 @@ def test_drain_scan_pipeline_decision_reads_corrected_lifecycle_count(
 
     reconcile_mod.reconcile_plan_post_scan(runtime)
 
-    saved = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    saved = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["plan"]
     # The decision saw the corrected count, never the frozen peek fold.
     assert seen_counts, "pipeline currency check never read the lifecycle count"
     assert set(seen_counts) == {_CORRECTED_COUNT}
@@ -222,7 +222,7 @@ def test_drain_scan_with_postflight_at_corrected_count_omits_synthesis(
 
     reconcile_mod.reconcile_plan_post_scan(runtime)
 
-    saved = json.loads((tmp_path / "plan.json").read_text(encoding="utf-8"))
+    saved = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["plan"]
     assert seen_counts, "pipeline currency check never read the lifecycle count"
     assert set(seen_counts) == {_CORRECTED_COUNT}
     assert WORKFLOW_CREATE_PLAN_ID not in saved["queue_order"]

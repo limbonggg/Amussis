@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from amussis.engine.plan_state import load_plan
 import subprocess
 import sys
 from pathlib import Path
@@ -297,7 +298,7 @@ def test_resolving_the_whole_queue_keeps_status_and_next_in_step(
         )
         assert resolved.returncode == 0, resolved.stdout + resolved.stderr
 
-    plan = json.loads((root / ".amussis" / "plan.json").read_text())
+    plan = load_plan(root / ".amussis" / "plan.json")
     assert plan["queue_order"] == []
 
     status_out = _run_cli(root, tmp_path, "status").stdout

@@ -360,7 +360,7 @@ def _carry_scan_accumulated_state(
     """
     baseline = runtime.state_baseline
     for key, value in runtime.state.items():
-        if key in _ISSUE_STATE_KEYS:
+        if key in _ISSUE_STATE_KEYS or key == "plan":
             continue
         if key not in baseline or baseline[key] != value:
             fresh[key] = value

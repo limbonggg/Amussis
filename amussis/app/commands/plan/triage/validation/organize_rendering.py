@@ -160,7 +160,7 @@ def _validate_organize_against_ledger_or_error(
             f"(expected cluster/permanent_skip).\n"
             "\n"
             "  Re-run reflect to rewrite the ledger, or fix the persisted "
-            "disposition in plan.json."
+            "disposition in the embedded plan in state.json."
         ) from exc
     if not mismatches:
         return True

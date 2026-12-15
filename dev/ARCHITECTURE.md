@@ -255,12 +255,12 @@ Everything the tool remembers is under `.amussis/` at the project root
 
 | Path | Owner | Contents |
 | --- | --- | --- |
-| `state.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 6`) | work items, scores, per-language scan metadata — one project-wide file for every language; legacy `state-<lang>.json` files consolidate into it on load and stay addressable when named explicitly with `--state` |
+| `state.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 7`) | work items, scores, per-language scan metadata, and the embedded plan (`PLAN_VERSION = 8`; shapes in `engine/contracts/plan_types.py`) — one project-wide file for every language; legacy `state-<lang>.json` files consolidate into it on load and stay addressable when named explicitly with `--state`; legacy `plan.json` folds into it on load and archives to `plan.json.pre-v7` after the first unified write |
 | `state.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
-| `state.json.lock` | same | advisory lock held across read-modify-write; the one lock serializes every language |
+| `state.json.lock` | same | advisory lock held across read-modify-write; the one lock serializes every language and the plan |
 | `cache.json` | `engine/_state/persistence.py` | detector caches with lang-keyed payloads (per-function metadata, near pairs, boilerplate samples, security entries) beside the state file, written under the same lock; per-language fingerprints, atomic but not fsynced, safe to delete |
-| `plan.json` | `engine/_plan/schema/` implementation (`PLAN_VERSION = 8`); document shapes in `engine/contracts/plan_types.py` | ordered queue, overrides, clusters, triage state |
-| `plan.json.bak`, `plan.lock` | `engine/_plan/persistence/` package (`backup.py`, `locking.py`) | same rotation and locking |
+| `plan.json` | legacy input only | ordered queue, overrides, clusters, triage state from pre-v7 checkouts; folded into `state.json` on load and archived after the first unified write |
+| `plan.json.bak`, `plan.lock` | legacy artifacts | pre-v7 backups and locks; unified writes use `state.json.bak` and `state.json.lock` |
 | `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |
 | `plugins/` | `app/commands/plugins.py` | repo-supplied plugins, trusted per file by sha256 |
 | `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), legacy `subagents/` and `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review artifacts; each `review --prepare` run owns its blind packet, and the path is published in `query.json` rather than guessed. Only the blind packet is written to disk — the full score-carrying packet has no on-disk reader (`review --prepare` republishes the in-memory packet as `query.json`) and is never written beside it. The legacy `subagents/` and `external_review_sessions/` trees stay resolvable for existing checkouts but no command writes them any more |
@@ -336,16 +336,18 @@ loader uses the primitive directly.
    per logical transaction; later writes in the same transaction pass
    `rotate_backup=False` so the backup holds the pre-transaction document.
 4. **Concurrent writers cannot lose an update.** `mutate_state` and
-   `mutate_plan` take an exclusive advisory lock (`flock` / `msvcrt.locking`,
-   non-blocking with a 30 s deadline) and reload from disk inside the lock.
-   `mutate_state` additionally skips the write entirely when the serialized
-   document is already on disk, so a no-op mutation cannot rotate
-   `state.json.bak` off the copy worth keeping; `mutate_plan` always writes
-   (it re-validates and re-stamps `updated`).
-   Callers that must not interleave use `mutate_state_and_plan`, which locks in
-   the fixed order **state → plan**, snapshots both, and restores the first if
-   the second write fails. Locks are not reentrant; a mutator must not call
-   another write door.
+   `mutate_plan` take the same exclusive advisory lock (`flock` /
+   `msvcrt.locking`, non-blocking with a 30 s deadline) and reload from disk
+   inside the lock. `mutate_state` additionally skips the write entirely when
+   the serialized document is already on disk, so a no-op mutation cannot
+   rotate `state.json.bak` off the copy worth keeping; `mutate_plan` always
+   writes (it re-validates and re-stamps `updated`).
+   `mutate_state_and_plan` is one transaction over the same document: one lock,
+   one write, no two-file rollback. The state lock is not reentrant; a mutator
+   must not call another write door. `plan_lock` is a one-way reentrant
+   wrapper: it re-enters when the caller already holds the state lock, but a
+   state door called while only `plan_lock` is held still contends on the same
+   lock.
 5. **Corruption is survivable, in this order** (`load_state`): parse →
    fall back to `.json.bak` → quarantine the corrupt primary so the next write
    cannot be the last place it existed → repair a repairable document (keeping a
@@ -353,13 +355,13 @@ loader uses the primitive directly.
    `empty_state()`. A **newer-than-supported** version loads read-only instead
    of being downgraded and written back.
 6. **The plan can rebuild the state.** When the state file is missing or
-   unreadable, `_reconstruct_from_saved_plan_if_available` rebuilds it from
-   `plan.json`, which is why the two files are reconciled rather than merely
-   co-written.
+   unreadable, `_reconstruct_from_saved_plan_if_available` rebuilds it from the
+   embedded plan, a legacy `plan.json`, or its `plan.json.pre-v7` archive.
 7. **Plan writes are validated, not just serialized.** `save_plan` normalizes
    defaults, stamps `updated`, and calls `validate_plan` before touching disk;
-   on load, `ensure_plan_defaults` upgrades a legacy payload in place to v8
-   (`schema/version_upgrades.py`), and a newer-than-supported version warns and
+   embedded plan validation runs on every state load, and on load
+   `ensure_plan_defaults` upgrades a legacy payload in place to v8
+   (`schema/version_upgrades.py`); a newer-than-supported version warns and
    degrades rather than being overwritten.
 8. **A write does not change the file's permissions.** `mkstemp` creates the
    temp file 0600 and `os.replace` carries that mode onto the destination, so
@@ -401,8 +403,8 @@ scan ─→ generate_issues ─→ merge_scan ─→ recompute_stats ─→ save
 review ─→ prepare packets ─→ external reviewing agent ─→ import ─→ merge_scan ─────┤
          (intelligence/review)                                                        │
                                                                                     ▼
-next  ←── build_work_queue ←── plan.json + state.json ←── triage (engine/_plan/triage)
-         (_work_queue/core)                                (+ app command adapters)
+next  ←── build_work_queue ←── state.json (work items + plan) ←── triage (engine/_plan/triage)
+         (_work_queue/core)                                    (+ app command adapters)
 ```
 
 * **Detect.** `engine/scan.py::generate_issues` runs a language's
@@ -455,7 +457,8 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   `app/commands/plan/triage/` owns command routing, argparse-facing
   orchestration, confirmations, display, and the deterministic per-stage
   prompt builders (`prompts/`). Triage writes clusters,
-  overrides and queue order into `plan.json`; `next` then renders the projection:
+  overrides and queue order into the embedded plan in `state.json`; `next` then
+  renders the projection:
   `app/commands/next/cmd.py` → `engine/_work_queue/plan_policy.py::build_execution_queue`
   → `engine/_work_queue/core.py::build_work_queue`.
 

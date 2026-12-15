@@ -28,12 +28,12 @@ def _write_queue(directory, label):
         "tier": 3,
         "detail": {"dimension": "design_coherence"},
     }
-    state_file = directory / "state-rust.json"
+    state_file = directory / "state.json"
     state_file.write_text(json.dumps(state))
     plan = empty_plan()
     plan["queue_order"] = [issue_id]
     plan["refresh_state"]["lifecycle_phase"] = "execute"
-    save_plan(plan, directory / "plan.json")
+    save_plan(plan, state_file)
     return state_file
 
 
@@ -59,7 +59,7 @@ def test_cli_reads_plan_beside_explicit_state(monkeypatch, tmp_path, capsys, com
 def test_cli_mutates_only_selected_plan_and_restores_default(monkeypatch, tmp_path):
     root_state = _write_queue(tmp_path / ".amussis", "frontend")
     selected = _write_queue(tmp_path / ".amussis" / "rust", "backend")
-    root_plan = root_state.with_name("plan.json")
+    root_plan = root_state
     original = root_plan.read_bytes()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
@@ -82,7 +82,7 @@ def test_cli_mutates_only_selected_plan_and_restores_default(monkeypatch, tmp_pa
         assert load_plan()["queue_order"] == ["review::src/frontend.rs::ownership"]
 
     assert root_plan.read_bytes() == original
-    assert "backend-fixes" in load_plan(selected.with_name("plan.json"))["clusters"]
+    assert "backend-fixes" in load_plan(selected)["clusters"]
 
 
 def test_symlinked_state_uses_plan_beside_selected_path(monkeypatch, tmp_path, capsys):
@@ -109,7 +109,8 @@ def test_runtime_plan_override_applies_to_locks_and_explicit_paths_win(tmp_path)
             save_plan(empty_plan())
         save_plan(empty_plan(), explicit)
 
-    assert selected.exists()
-    assert selected.with_suffix(".lock").exists()
+    selected_state = selected.with_name("state.json")
+    assert selected_state.exists()
+    assert selected_state.with_suffix(".json.lock").exists()
     assert explicit.exists()
     assert not (tmp_path / ".amussis" / "plan.json").exists()

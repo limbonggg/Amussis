@@ -13,7 +13,12 @@ import pytest
 
 from amussis.app.commands.helpers import patterns as plan_patterns
 from amussis.engine._state.resolution import match_issues, resolve_issues
-from amussis.engine.plan_state import empty_plan, plan_path_for_state, save_plan
+from amussis.engine.plan_state import (
+    empty_plan,
+    load_plan,
+    plan_path_for_state,
+    save_plan,
+)
 from amussis.state import empty_state, ensure_state_defaults, make_issue, save_state
 
 
@@ -172,7 +177,7 @@ def test_native_plan_commands_update_only_selected_exact_id(tmp_path, command, l
     saved = json.loads(state_path.read_text())
     assert saved["work_items"][target]["status"] == ("false_positive" if command == "skip" else "fixed")
     assert saved["work_items"][sibling] == before
-    saved_plan = json.loads(plan_path_for_state(state_path).read_text())
+    saved_plan = load_plan(plan_path_for_state(state_path))
     if command == "skip":
         assert set(saved_plan["skipped"]) == {target}
     assert sibling in saved_plan["queue_order"]

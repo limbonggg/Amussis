@@ -105,17 +105,18 @@ for languages: import `amussis.languages.framework`, not broad
 ```
 scan:   LangRun phases (extractors → detectors → normalize) → generate_issues
         → engine/_state/merge.py merge_scan → recompute_stats → state.json
-        → reconcile_plan_post_scan → plan.json
+        → reconcile_plan_post_scan → state.json (embedded plan)
 review: intelligence/review prepare packets → external reviewing agent (no LLM
         call inside the package) → import issues → same merge_scan door
-triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json;
-        `plan apply` (contract: `plan schema`) materializes a bulk cluster/defer/queue payload through the
-        same operations in one state+plan transaction (validation-first;
-        exit 2 malformed / 3 gate-refused; completes nothing — its reconcile
-        may regenerate auto-clusters, inject workflow synthetics, prune stale
+triage: engine/_plan/triage writes clusters/overrides/queue_order into the
+        embedded plan in state.json; `plan apply` (contract: `plan schema`)
+        materializes a bulk cluster/defer/queue payload through the same
+        operations in one state transaction (validation-first; exit 2
+        malformed / 3 gate-refused; completes nothing — its reconcile may
+        regenerate auto-clusters, inject workflow synthetics, prune stale
         entries, and flip protected triage artifacts)
-next:   plan.json + state.json → build_execution_queue → build_work_queue
-        → highest-priority item + coaching
+next:   state.json (work items + embedded plan) → build_execution_queue
+        → build_work_queue → highest-priority item + coaching
 ```
 
 Invariants you must not break:
@@ -304,9 +305,11 @@ Practical notes:
   mutable state belongs on `LangRun`, never on `LangConfig`. Issue IDs are
   `detector::relpath::name`, built by `engine/contracts/issues.py::make_issue`.
 - **State ownership.** Persisted schema is owned by `engine/_state/`
-  (`CURRENT_VERSION = 6`) and `engine/_plan/schema/` (`PLAN_VERSION = 8`); the
-  root `state*.py` modules are compatibility facades. **Command modules never
-  introduce ad-hoc persisted fields.** Everything the tool remembers lives
+  (`CURRENT_VERSION = 7`, with the plan embedded under `state["plan"]`) and
+  `engine/_plan/schema/` (`PLAN_VERSION = 8`); legacy `plan.json` is folded on
+  load and archived after the first unified write. The root `state*.py` modules
+  are compatibility facades. **Command modules never introduce ad-hoc persisted
+  fields.** Everything the tool remembers lives
   under `.amussis/`; durability guarantees are enumerated in
   `dev/ARCHITECTURE.md` §5. Operator-scoped config lives outside the project
   (`~/.config/amussis/config.json`); `OPERATOR_SCOPE_KEYS` decide what the

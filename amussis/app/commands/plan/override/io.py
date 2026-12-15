@@ -31,16 +31,16 @@ def plan_state_transaction(
     state_path: Path | None = None,
     plan_path: Path | None = None,
 ) -> T:
-    """Run ``fn(state, plan)`` with both files locked, then save both or neither.
+    """Run ``fn(state, plan)`` under the unified document lock and save once.
 
     Replaces the unlocked ``load_state`` + ``load_plan`` + ``save_state`` +
     ``save_plan`` sequence these commands used: two overrides running at once
     each loaded the same document, and the second save silently dropped the
-    first one's change. ``mutate_state_and_plan`` owns the locks, the write
-    order and the rollback; this wrapper adds the CLI error boundary.
+    first one's change. ``mutate_state_and_plan`` owns the lock and the single
+    atomic write; this wrapper adds the CLI error boundary.
 
     ``fn`` must not call another write door (``mutate_state``, ``mutate_plan``):
-    neither lock is reentrant.
+    the state lock is not reentrant.
     """
     effective_state_path = _resolve_state_file(state_path)
     effective_plan_path = plan_path or plan_path_for_state(effective_state_path)

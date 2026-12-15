@@ -35,7 +35,7 @@ def test_each_plan_file_rotates_only_on_its_first_save(tmp_path) -> None:
     save_plan(_plan_with(["seed"]))
     default_before = default_file.read_bytes()
 
-    custom_file = tmp_path / "plan.json"
+    custom_file = tmp_path / "state.json"
     save_plan(_plan_with(["seed"]), custom_file)
     custom_before = custom_file.read_bytes()
 

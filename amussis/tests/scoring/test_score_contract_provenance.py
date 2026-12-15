@@ -211,7 +211,8 @@ def test_potential_snapshot_cannot_be_mutated_through_state():
 def test_v6_migration_wraps_legacy_ints_as_incomplete_records():
     state = {"version": 5, "potentials": {"python": {"unused": 10}}}
     migrate_state_version(state)  # type: ignore[arg-type]
-    assert state["version"] == 6
+    assert state["version"] == 7
+    assert "plan" in state
     assert state["potentials"] == {
         "python": {
             "unused": {

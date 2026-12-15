@@ -1556,12 +1556,12 @@ def test_plan_note_zero_match_leaves_state_and_plan_byte_identical(
     pins the byte-identity of both files and the absence of a ``.bak``.
     """
     state_file = tmp_path / "state.json"
-    plan_file = tmp_path / "plan.json"
+    plan_file = state_file
     state = state_mod.empty_state()
     state["last_scan"] = "2026-03-01T00:00:00+00:00"
     state["scan_count"] = 3
     state_mod.save_state(state, state_file)
-    save_plan({"queue_order": [], "clusters": {}}, plan_file)
+    save_plan({"queue_order": [], "clusters": {}}, plan_file, rotate_backup=False)
 
     state_before = state_file.read_bytes()
     plan_before = plan_file.read_bytes()
@@ -1600,12 +1600,14 @@ def test_plan_note_race_zero_match_refuses_without_writing(
     and ``mutate_state_and_plan`` must not have written either document.
     """
     state_file = tmp_path / "state.json"
-    plan_file = tmp_path / "plan.json"
+    plan_file = state_file
     state = state_mod.empty_state()
     state["last_scan"] = "2026-03-01T00:00:00+00:00"
     state["scan_count"] = 3
     state_mod.save_state(state, state_file)
-    save_plan({"queue_order": ["review::a"], "clusters": {}}, plan_file)
+    save_plan(
+        {"queue_order": ["review::a"], "clusters": {}}, plan_file, rotate_backup=False
+    )
 
     state_before = state_file.read_bytes()
     plan_before = plan_file.read_bytes()

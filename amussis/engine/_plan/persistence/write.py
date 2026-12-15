@@ -6,18 +6,19 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
-from amussis.base.discovery.file_paths import safe_write_text
-from amussis.engine._plan.persistence.backup import _quarantine_copy, _take_backup_once
+from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
+from amussis.engine._plan.persistence.backup import _quarantine_copy
 from amussis.engine._plan.persistence.document import load_plan, resolve_plan_load_status
 from amussis.engine._plan.persistence.locking import (
     _FORWARD_INCOMPATIBLE_KEY,
-    _file_lock,
     _default_plan_file,
     logger,
+    plan_lock,
+    unified_document_path,
 )
-from amussis.base.exception_sets import ForwardIncompatibleWriteRefused
+from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import (
     PLAN_VERSION,
@@ -25,7 +26,6 @@ from amussis.engine._plan.schema import (
     ensure_plan_defaults,
     validate_plan,
 )
-from amussis.engine.contracts.issues import utc_now
 from amussis.engine.state_api import json_default
 
 T = TypeVar("T")
@@ -64,15 +64,32 @@ def _refuse_forward_incompatible_plan(
     )
 
 
+def _is_legacy_plan_file(path: Path) -> bool:
+    """True when *path* is a standalone legacy plan document."""
+    if not path.exists():
+        return False
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(raw, dict)
+        and "queue_order" in raw
+        and "plan" not in raw
+        and "work_items" not in raw
+        and "issues" not in raw
+    )
+
+
 def save_plan(
     plan: PlanModel | dict,
     path: Path | None = None,
     *,
     rotate_backup: bool = True,
 ) -> None:
-    """Validate and save plan to disk atomically.
+    """Validate and save plan into the unified state document atomically.
 
-    ``rotate_backup=False`` skips refreshing ``plan.json.bak`` so a multi-step
+    ``rotate_backup=False`` skips refreshing the state backup so a multi-step
     command keeps the pre-transaction backup instead of the intermediate state
     it just wrote.
 
@@ -82,22 +99,57 @@ def save_plan(
     warning again.  Upgrade the tool, or delete the file to start fresh —
     the same contract ``save_state`` enforces for state.
     """
-    plan_path = path or _default_plan_file()
+    plan_path = unified_document_path(path or _default_plan_file())
     _refuse_forward_incompatible_plan(plan, plan_path)
     ensure_plan_defaults(cast(PlanModel, plan))
     plan["updated"] = utc_now()
     validate_plan(plan)
 
-    content = _serialized_plan_bytes(plan)
+    from amussis.engine.plan_state import rewrite_plan_refs
+    from amussis.engine.state_api import (
+        drain_pending_rotations,
+        empty_state,
+        load_state,
+        pending_rotation_mark,
+        save_state,
+        v4_rename_for,
+    )
 
     try:
-        if rotate_backup and plan_path.exists():
-            _take_backup_once(plan_path)
-        plan_path.parent.mkdir(parents=True, exist_ok=True)
-        safe_write_text(plan_path, content, durable=True)
-    except OSError as ex:
-        logger.error("Failed to write plan to %s: %s", plan_path, ex)
-        print(f"  Warning: Could not save plan: {ex}", file=sys.stderr)
+        with plan_lock(plan_path):
+            rotation_mark = pending_rotation_mark()
+            legacy = plan_path.parent / "plan.json"
+            rename = (
+                v4_rename_for(plan_path)
+                if plan_path.exists() or legacy.exists()
+                else None
+            )
+            state = empty_state()
+            if plan_path.exists() and not _is_legacy_plan_file(plan_path):
+                state = load_state(plan_path)
+            if rename is not None:
+                rewrite_plan_refs(plan, rename)
+            state["plan"] = cast(PlanModel, plan)
+            from amussis.engine.state_api import has_sibling_state_files
+
+            try:
+                save_state(
+                    state,
+                    plan_path,
+                    rotate_backup=rotate_backup,
+                    stats_fresh=not has_sibling_state_files(plan_path),
+                )
+            except OSError as ex:
+                logger.error("Failed to write plan to %s: %s", plan_path, ex)
+                print(f"  Warning: Could not save plan: {ex}", file=sys.stderr)
+                raise
+            drain_pending_rotations(rotation_mark)
+    except CommandError as ex:
+        cause = ex.__cause__
+        if isinstance(cause, OSError):
+            logger.error("Failed to write plan to %s: %s", plan_path, cause)
+            print(f"  Warning: Could not save plan: {cause}", file=sys.stderr)
+            raise cause from ex
         raise
 
 
@@ -145,7 +197,7 @@ def mutate_plan(
 ) -> T:
     """Lock, load, mutate, save, unlock — the only safe plan read-modify-write.
 
-    Callers that touch plan.json on disk must go through this instead of
+    Callers that touch plan state on disk must go through this instead of
     ``load_plan`` + ``save_plan``, which loses a concurrent writer's update
     between the two calls. Returns whatever ``fn`` returns.
 
@@ -155,30 +207,60 @@ def mutate_plan(
     A plan that cannot be loaded is repaired by overwrite (backup recovery, or a
     fresh start), so the pre-repair bytes are copied aside first — see
     :func:`_quarantine_copy`. The mutator must not call another write door
-    (``mutate_plan``/``mutate_state``): the file lock is not reentrant.
+    (``mutate_plan``/``mutate_state``): the state lock is not reentrant.
     """
-    plan_path = path or _default_plan_file()
-    with _file_lock(plan_path.with_suffix(".lock"), timeout=timeout):
-        status = resolve_plan_load_status(plan_path)
-        if status.degraded:
-            _quarantine_copy(plan_path)
-        plan = status.plan or empty_plan()
+    plan_path = unified_document_path(path or _default_plan_file())
+    if _is_legacy_plan_file(plan_path):
+        with plan_lock(plan_path, timeout=timeout):
+            status = resolve_plan_load_status(plan_path)
+            if status.degraded:
+                _quarantine_copy(plan_path)
+            plan = status.plan or empty_plan()
+            _refuse_forward_incompatible_plan(plan, plan_path)
+            result = fn(plan)
+            save_plan(
+                _adopt_plan_mutation(plan, result),
+                plan_path,
+                rotate_backup=rotate_backup,
+            )
+            return result
+
+    from amussis.engine.state_api import mutate_state
+
+    box: dict[str, Any] = {}
+
+    def _mutate(state: Any) -> None:
+        plan = state.get("plan")
+        if not isinstance(plan, dict):
+            plan = empty_plan()
+            state["plan"] = plan
         _refuse_forward_incompatible_plan(plan, plan_path)
         result = fn(plan)
-        save_plan(_adopt_plan_mutation(plan, result), plan_path, rotate_backup=rotate_backup)
-        return result
+        adopted = _adopt_plan_mutation(plan, result)
+        adopted["updated"] = utc_now()
+        state["plan"] = adopted
+        box["result"] = result
+
+    from amussis.engine.state_api import has_sibling_state_files
+
+    mutate_state(
+        _mutate,
+        plan_path,
+        timeout=timeout,
+        rotate_backup=rotate_backup,
+        stats_fresh=not has_sibling_state_files(plan_path),
+    )
+    return cast(T, box["result"])
 
 
 def plan_path_for_state(state_path: Path) -> Path:
-    """Derive plan.json path from a state file path."""
-    return state_path.parent / "plan.json"
+    """Return the unified document path for a state file path."""
+    return state_path
 
 
 def has_living_plan(path: Path | None = None) -> bool:
-    """Return True if a plan.json exists and has user intent."""
+    """Return True if a plan exists and has user intent."""
     plan_path = path or _default_plan_file()
-    if not plan_path.exists():
-        return False
     plan = load_plan(plan_path)
     return bool(
         plan.get("queue_order")

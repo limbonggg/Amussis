@@ -31,18 +31,6 @@ from amussis.engine._plan.operations.commit_tracking import (
     record_commit,
     suggest_commit_message,
 )
-from amussis.engine._plan.persistence import (
-    PLAN_FILE,
-    PlanLoadStatus,
-    get_plan_file,
-    has_living_plan,
-    load_plan,
-    mutate_plan,
-    plan_lock,
-    plan_path_for_state,
-    resolve_plan_load_status,
-    save_plan,
-)
 from amussis.engine._plan.policy.project import (
     PolicyLoadResult,
     add_rule,
@@ -80,10 +68,49 @@ from amussis.engine._plan.schema.ref_rewrite import rewrite_plan_refs
 
 if TYPE_CHECKING:
     from amussis.engine._plan.operations.cluster.semantics import EXECUTION_STATUS_DONE
+    from amussis.engine._plan.persistence import (
+        PLAN_FILE,
+        PlanLoadStatus,
+        get_plan_file,
+        has_living_plan,
+        load_plan,
+        mutate_plan,
+        plan_lock,
+        plan_path_for_state,
+        resolve_plan_load_status,
+        save_plan,
+    )
+    from amussis.engine._plan.persistence.document import (
+        _declared_plan_version as declared_plan_version,
+    )
     from amussis.engine._plan.policy.execution_constraints import format_constraints
     from amussis.engine._plan.policy.stale import triage_review_issue_snapshot_hash
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "PLAN_FILE": ("amussis.engine._plan.persistence", "PLAN_FILE"),
+    "PlanLoadStatus": ("amussis.engine._plan.persistence", "PlanLoadStatus"),
+    "declared_plan_version": (
+        "amussis.engine._plan.persistence.document",
+        "_declared_plan_version",
+    ),
+    "_plan_with_salvaged_protection": (
+        "amussis.engine._plan.persistence.document",
+        "_plan_with_salvaged_protection",
+    ),
+    "get_plan_file": ("amussis.engine._plan.persistence", "get_plan_file"),
+    "has_living_plan": ("amussis.engine._plan.persistence", "has_living_plan"),
+    "load_plan": ("amussis.engine._plan.persistence", "load_plan"),
+    "mutate_plan": ("amussis.engine._plan.persistence", "mutate_plan"),
+    "plan_lock": ("amussis.engine._plan.persistence", "plan_lock"),
+    "plan_path_for_state": (
+        "amussis.engine._plan.persistence",
+        "plan_path_for_state",
+    ),
+    "resolve_plan_load_status": (
+        "amussis.engine._plan.persistence",
+        "resolve_plan_load_status",
+    ),
+    "save_plan": ("amussis.engine._plan.persistence", "save_plan"),
     "EXECUTION_STATUS_DONE": (
         "amussis.engine._plan.operations.cluster.semantics",
         "EXECUTION_STATUS_DONE",
@@ -100,7 +127,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
 
 
 def __getattr__(name: str) -> object:
-    """Lazily re-export policy/cluster names that must not load eagerly (PEP 562).
+    """Lazily re-export persistence/policy/cluster names that must not load eagerly (PEP 562).
 
     ``policy.stale`` reaches ``_work_queue`` modules that reach back into the
     plan packages, so an eager re-export here can close a loop while this
@@ -114,6 +141,31 @@ def __getattr__(name: str) -> object:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     module_name, attr = target
     return getattr(import_module(module_name), attr)
+
+
+_PLAN_CONTENT_KEYS = (
+    "queue_order",
+    "overrides",
+    "clusters",
+    "skipped",
+    "superseded",
+    "commit_log",
+    "uncommitted_issues",
+    "epic_triage_meta",
+    "execution_log",
+    "deferred",
+    "active_cluster",
+    "promoted_ids",
+    "plan_start_scores",
+    "refresh_state",
+    "commit_tracking_branch",
+    "uncommitted_findings",
+)
+
+
+def plan_has_content(plan: object) -> bool:
+    """True when a plan payload carries user or lifecycle state."""
+    return isinstance(plan, dict) and any(plan.get(key) for key in _PLAN_CONTENT_KEYS)
 
 
 __all__ = [
@@ -147,6 +199,7 @@ __all__ = [
     "add_uncommitted_issues",
     "cluster_issue_ids",
     "commit_tracking_summary",
+    "declared_plan_version",
     "empty_plan",
     "ensure_plan_defaults",
     "executable_objective_ids",
@@ -165,6 +218,7 @@ __all__ = [
     "live_planned_queue_ids",
     "mutate_plan",
     "normalize_queue_workflow_and_triage_prefix",
+    "plan_has_content",
     "plan_lock",
     "plan_path_for_state",
     "purge_uncommitted_ids",

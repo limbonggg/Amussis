@@ -24,11 +24,12 @@ def _plan(queue: list[str]) -> dict:
     return {"queue_order": queue}
 
 def _quarantined(tmp_path: Path) -> list[Path]:
-    return sorted(tmp_path.glob("plan.json.corrupted*"))
+    return sorted(tmp_path.glob("state.json.corrupted*"))
+
 
 def _seed_corrupt_primary(tmp_path: Path) -> tuple[Path, Path, dict]:
-    path = tmp_path / "plan.json"
-    backup = tmp_path / "plan.json.bak"
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
     good = _plan(["review::a.py::issue-1"])
     backup.write_text(json.dumps(good), encoding="utf-8")
     path.write_text("{ not json", encoding="utf-8")
@@ -80,7 +81,7 @@ def test_save_with_a_corrupt_primary_writes_and_keeps_the_backup(
     plan_persistence.save_plan(plan, path)
 
     assert json.loads(backup.read_text(encoding="utf-8")) == good
-    written = json.loads(path.read_text(encoding="utf-8"))
+    written = plan_persistence.load_plan(path)
     assert written["queue_order"] == ["review::c.py::issue-3"]
     assert _quarantined(tmp_path)
 
@@ -91,14 +92,9 @@ def test_save_fails_closed_when_the_backup_cannot_be_rotated(tmp_path: Path) -> 
     would advance the primary with no good copy left behind. The save must
     raise before writing the new primary and leave the previous bytes alone.
     """
-    path = tmp_path / "plan.json"
-    backup = tmp_path / "plan.json.bak"
-    backup.write_text(json.dumps(_plan(["review::a.py::issue-1"])), encoding="utf-8")
-    path.write_text(
-        json.dumps(_plan(["review::a.py::issue-1", "review::b.py::issue-2"])),
-        encoding="utf-8",
-    )
-    backup.unlink()
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    plan_persistence.save_plan(_plan(["review::a.py::issue-1"]), path)
     backup.mkdir()
 
     before = path.read_bytes()
@@ -200,7 +196,7 @@ def test_mutate_plan_quarantines_a_corrupt_plan_once(tmp_path: Path) -> None:
     assert len(quarantined) == 1, quarantined
     assert quarantined[0].read_text(encoding="utf-8") == "{ not json"
     assert json.loads(backup.read_text(encoding="utf-8")) == good
-    written = json.loads(path.read_text(encoding="utf-8"))
+    written = plan_persistence.load_plan(path)
     assert "review::d.py::issue-4" in written["queue_order"]
 
 def test_backup_temp_files_are_unique_per_write(tmp_path: Path, monkeypatch) -> None:

@@ -103,7 +103,11 @@ def _reconcile(state: dict, plan: dict, monkeypatch) -> dict:
         "resolve_plan_load_status",
         lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
     )
-    monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
+    monkeypatch.setattr(
+        post_scan_mod,
+        "save_state",
+        lambda state, _path=None, **_kwargs: saved.append(state["plan"]),
+    )
     reconcile_mod.reconcile_plan_post_scan(SimpleNamespace(
         state=state, state_path=Path("/tmp/fake-state.json"), config={},
     ))

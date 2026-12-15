@@ -49,7 +49,7 @@ def test_resolving_strategy_persists_fixed_status(
         "detail": {},
     }
     state_mod.save_state(state, state_file)
-    save_plan(_seed_plan(issue_id))
+    save_plan(_seed_plan(issue_id), state_file)
 
     override_resolve.cmd_plan_resolve(
         argparse.Namespace(
@@ -69,7 +69,7 @@ def test_resolving_strategy_persists_fixed_status(
     assert resolved["status"] == "fixed"
     assert resolved["resolved_at"]
     assert resolved["resolution_attestation"]["text"] == _ATTEST
-    assert issue_id not in load_plan()["queue_order"]
+    assert issue_id not in load_plan(state_file)["queue_order"]
 
 
 def _seed_state() -> tuple[dict, str]:
@@ -100,7 +100,7 @@ def test_plan_state_transaction_rolls_back_on_plan_write_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     state_file = tmp_path / "state.json"
-    plan_file = tmp_path / "plan.json"
+    plan_file = state_file
 
     initial_state, issue_id = _seed_state()
     initial_plan = _seed_plan(issue_id)
@@ -129,7 +129,7 @@ def test_plan_state_transaction_rolls_back_on_plan_write_failure(
     def _boom(*_args, **_kwargs):
         raise OSError("simulated plan write failure")
 
-    monkeypatch.setattr(state_persistence, "save_plan_state", _boom)
+    monkeypatch.setattr(state_persistence, "safe_write_text", _boom)
     with pytest.raises(CommandError) as excinfo:
         override_io.plan_state_transaction(
             _mutate,
@@ -177,7 +177,7 @@ def test_cmd_plan_skip_permanent_rollback_when_plan_write_fails(
     def _boom(*_args, **_kwargs):
         raise OSError("simulated plan write failure")
 
-    monkeypatch.setattr(state_persistence, "save_plan_state", _boom)
+    monkeypatch.setattr(state_persistence, "safe_write_text", _boom)
 
     with pytest.raises(CommandError) as excinfo:
         override_skip.cmd_plan_skip(args)
@@ -258,7 +258,7 @@ def test_resolve_workflow_two_saves_keep_pretransaction_backup(tmp_path) -> None
     plan = empty_plan()
     plan["queue_order"] = [WORKFLOW_CREATE_PLAN_ID]
     save_plan(plan)
-    plan_file = tmp_path / ".amussis" / "plan.json"
+    plan_file = tmp_path / ".amussis" / "state.json"
     before = plan_file.read_bytes()
 
     args = argparse.Namespace(

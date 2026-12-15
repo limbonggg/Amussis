@@ -330,10 +330,10 @@ def test_primary_normalize_keyerror_recovers_from_backup(tmp_path: Path, monkeyp
     path.write_text(json.dumps(good))
     original = state_persistence._normalize_loaded_state
 
-    def _raise_for_primary(data, *, source_file=None):
+    def _raise_for_primary(data, *, source_file=None, **kwargs):
         if source_file == path:
             raise KeyError("version")
-        return original(data, source_file=source_file)
+        return original(data, source_file=source_file, **kwargs)
 
     monkeypatch.setattr(state_persistence, "_normalize_loaded_state", _raise_for_primary)
 
@@ -352,10 +352,10 @@ def test_backup_normalize_keyerror_falls_through_to_fresh(tmp_path: Path, monkey
     path.write_text(json.dumps(defective))
     original = state_persistence._normalize_loaded_state
 
-    def _raise_for_backup(data, *, source_file=None):
+    def _raise_for_backup(data, *, source_file=None, **kwargs):
         if source_file == backup:
             raise KeyError("work_items")
-        return original(data, source_file=source_file)
+        return original(data, source_file=source_file, **kwargs)
 
     monkeypatch.setattr(state_persistence, "_normalize_loaded_state", _raise_for_backup)
 
@@ -408,7 +408,7 @@ def test_failed_forward_backup_falls_through_to_plan_reconstruction(tmp_path: Pa
 
     plan = plan_persistence.document.empty_plan()
     plan["queue_order"] = ["review::src/foo.ts::abcd1234"]
-    plan_persistence.save_plan(plan, tmp_path / "plan.json")
+    (tmp_path / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
 
     original_ensure = state_persistence.ensure_state_defaults
 
@@ -448,7 +448,7 @@ def test_failed_forward_backup_after_corrupt_primary_falls_through_to_plan(
 
     plan = plan_persistence.document.empty_plan()
     plan["queue_order"] = ["review::src/foo.ts::abcd1234"]
-    plan_persistence.save_plan(plan, tmp_path / "plan.json")
+    (tmp_path / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
 
     original_ensure = state_persistence.ensure_state_defaults
 

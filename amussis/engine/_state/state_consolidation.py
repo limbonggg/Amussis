@@ -47,8 +47,7 @@ from amussis.base.exception_sets import (
     JSON_PARSE_EXCEPTIONS,
 )
 from amussis.base.output.fallbacks import stderr_best_effort
-from amussis.engine._state.id_migration import pre_v4_id_rename_map
-from amussis.engine._state.persistence_paths import is_state_artifact_name
+from amussis.engine._state.persistence_paths import is_state_artifact_name, sibling_state_files
 from amussis.engine._state.schema import CURRENT_VERSION
 from amussis.engine._state.sibling_merge import MergeOutcome, merge_sibling_documents
 from amussis.engine.contracts.state_types import StateModel
@@ -236,22 +235,6 @@ def _rotate_source(path: Path, expected_digest: str) -> bool:
         return False
 
 
-def sibling_state_files(state_path: Path) -> list[Path]:
-    """Per-language siblings beside the single doc, sorted for determinism.
-
-    Consolidation triggers only for the canonical ``state.json`` inside an
-    ``.amussis`` directory: an explicit ``--state .amussis/state-<lang>.json``
-    stays a plain single-file load.
-    """
-    if state_path.name != "state.json" or state_path.parent.name != ".amussis":
-        return []
-    return sorted(
-        path
-        for path in state_path.parent.glob("state-*.json")
-        if path.name != state_path.name and is_state_artifact_name(path.name)
-    )
-
-
 def _read_source(path: Path) -> tuple[dict[str, Any] | None, str]:
     """Parse one sibling raw; skip (never rotate) anything unusable.
 
@@ -334,41 +317,17 @@ def _plain_load(
         _SUPPRESS.reset(token)
 
 
-def _sibling_rename_map(document: dict[str, Any]) -> dict[str, str]:
-    """Changed-id rename map for one raw sibling (pre-v4 only, else empty).
-
-    Computed from the *raw* document: normalization re-keys pre-v4 ids
-    in memory, and the paired-plan rewrite needs the old->new pairs the
-    sibling migration produces. Only entries that actually change
-    count — an absorbed sibling whose ids were already position-free
-    needs no plan rewrite.
-    """
-    rename = pre_v4_id_rename_map(document) or {}
-    return {
-        old_id: new_id
-        for old_id, new_id in rename.items()
-        if old_id != new_id
-    }
-
-
 def _prepared_sources(
     siblings: list[Path],
     normalize_source: Callable[[dict[str, Any]], Any] | None,
-) -> tuple[
-    list[tuple[Path, dict[str, Any]]],
-    int,
-    dict[Path, dict[str, str]],
-    dict[Path, str],
-]:
+) -> tuple[list[tuple[Path, dict[str, Any]]], int, dict[Path, str]]:
     """Read siblings, optionally normalize each in memory; skip failures.
 
     ``normalize_source`` drops shape-invalid sources here (left in place
     for a later retry) instead of merging garbage into the target.
-    Also returns each prepared source's v3 rename map (changed ids only)
-    and the digest of the bytes each prepared source was read from.
+    Also returns the digest of the bytes each prepared source was read from.
     """
     prepared: list[tuple[Path, dict[str, Any]]] = []
-    renames: dict[Path, dict[str, str]] = {}
     digests: dict[Path, str] = {}
     skipped = 0
     for path in siblings:
@@ -376,7 +335,6 @@ def _prepared_sources(
         if document is None:
             skipped += 1
             continue
-        rename_map = _sibling_rename_map(document)
         if normalize_source is not None:
             try:
                 normalized = normalize_source(copy.deepcopy(document))
@@ -392,9 +350,18 @@ def _prepared_sources(
             document = normalized
         prepared.append((path, document))
         digests[path] = digest
-        if rename_map:
-            renames[path] = rename_map
-    return prepared, skipped, renames, digests
+    return prepared, skipped, digests
+
+
+def _rewrite_embedded_plan_refs(state: StateModel, state_path: Path) -> None:
+    """Rewrite live plan refs for pre-v4 ids re-keyed by the merge."""
+    plan = cast(dict[str, Any] | None, state.get("plan"))
+    if not plan:
+        return
+    from amussis.engine._state.rename_map import v4_rename_for
+    from amussis.engine.plan_state import rewrite_plan_refs
+
+    rewrite_plan_refs(plan, v4_rename_for(state_path))
 
 
 def consolidate_on_load(
@@ -402,30 +369,19 @@ def consolidate_on_load(
     *,
     load_plain: Callable[[Path], StateModel],
     mutate: Callable[..., Any],
-    mutate_paired: Callable[..., Any],
     normalize_source: Callable[[dict[str, Any]], Any] | None = None,
 ) -> StateModel | None:
     """Consolidate siblings into *state_path*, or ``None`` to load plainly.
-
-    ``None`` when consolidation does not apply (suppressed, no siblings,
-    nothing readable, forward-incompatible target). Under a held lock the
-    merge folds into the loaded document; otherwise it persists through
-    a mutate door. Both branches only queue rotations (blocked sources
-    never queue): the holding door drains them after its write, still
-    under the state lock — rotation after the durable merged write,
-    never before it and never after unlock. When a pre-v4 sibling
-    actually re-keys ids and a plan sits beside the target, the
-    persisting transaction is the paired state+plan door (state ->
-    plan lock order), so live plan refs rewrite in the same transaction
-    as the absorption; the mutator itself touches only the state
-    document and never calls another write door.
+    Both branches queue rotations for the holding door to drain after its
+    write, still under the state lock. The embedded plan travels in the same
+    document, so a pre-v4 re-key rewrites refs in one transaction.
     """
     if _SUPPRESS.get():
         return None
     siblings = sibling_state_files(state_path)
     if not siblings:
         return None
-    sources, skipped, renames, digests = _prepared_sources(siblings, normalize_source)
+    sources, skipped, digests = _prepared_sources(siblings, normalize_source)
     if not sources:
         return None
 
@@ -434,6 +390,7 @@ def consolidate_on_load(
         if target.get("_forward_incompatible"):
             return None
         outcome = merge_sibling_documents(cast(dict[str, Any], target), sources)
+        _rewrite_embedded_plan_refs(target, state_path)
         # Merge on every load (consistent view); queue + report once per
         # source. Blocked sources are reported here but never queued:
         # their losing records survive only in the sibling file.
@@ -445,14 +402,15 @@ def consolidate_on_load(
 
     result_box: dict[str, Any] = {"outcome": None, "skipped": 0, "queued": 0}
 
-    def _merge(state: StateModel, _plan: Any = None) -> StateModel:
+    def _merge(state: StateModel) -> StateModel:
         # Runs inside the door's lock: queue (never rotate here — the
         # merged write has not happened yet), and the door drains the
         # queue after that write, still under the lock.
-        fresh, fresh_skipped, _fresh_renames, fresh_digests = _prepared_sources(
+        fresh, fresh_skipped, fresh_digests = _prepared_sources(
             siblings, normalize_source
         )
         outcome = merge_sibling_documents(cast(dict[str, Any], state), fresh)
+        _rewrite_embedded_plan_refs(state, state_path)
         result_box["outcome"] = outcome
         result_box["skipped"] = fresh_skipped
         result_box["queued"] = _queue_rotations(
@@ -460,21 +418,13 @@ def consolidate_on_load(
         )
         return state
 
-    # A pre-v4 sibling that re-keys ids rewrites live plan refs; ride the
-    # paired door (state -> plan locks) when a plan exists to rewrite.
-    plan_path = state_path.parent / "plan.json"
-    door = (
-        mutate_paired
-        if renames and plan_path.exists()
-        else mutate
-    )
     # The mutate's inner load must stay plain: _merge performs the single
     # merge (and single report) from fresh reads, or the held-lock branch
     # would merge+report first and _merge would count every record again.
     queue_mark = pending_rotation_mark()
     token = _SUPPRESS.set(True)
     try:
-        door(_merge, state_path)
+        mutate(_merge, state_path)
     except ForwardIncompatibleWriteRefused:
         _drop_pending_rotations_since(queue_mark)
         return None

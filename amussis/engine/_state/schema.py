@@ -37,6 +37,7 @@ from amussis.engine._state.id_migration import (
     normalize_v5_scan_metadata,
     validate_lang_scan_entries,
 )
+from amussis.engine._state.schema_plan import empty_plan_seed, migrate_v6_to_v7
 from amussis.engine._state.schema_scores import (
     json_default,
 )
@@ -130,13 +131,10 @@ def get_state_dir() -> Path:
     """Return the active state directory for the current runtime context."""
     return get_project_root() / ".amussis"
 
-
 def get_state_file() -> Path:
     """Return the default state file for the current runtime context."""
     return get_state_dir() / "state.json"
-
-
-CURRENT_VERSION = 6
+CURRENT_VERSION = 7
 
 
 def empty_state() -> StateModel:
@@ -158,6 +156,7 @@ def empty_state() -> StateModel:
         "scan_metadata": {"source": "empty"},
         "subjective_integrity": {},
         "subjective_assessments": {},
+        "plan": empty_plan_seed(),
     }
 
 
@@ -240,7 +239,8 @@ STATE_MIGRATIONS: tuple[StateMigration, ...] = (
     StateMigration(2, 3, migrate_state_keys),
     StateMigration(3, 4, migrate_v3_to_v4),
     StateMigration(4, 5, migrate_v4_to_v5),
-    StateMigration(5, CURRENT_VERSION, migrate_v5_to_v6),
+    StateMigration(5, 6, migrate_v5_to_v6),
+    StateMigration(6, CURRENT_VERSION, migrate_v6_to_v7),
 )
 
 def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport:

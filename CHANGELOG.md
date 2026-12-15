@@ -460,6 +460,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **The plan now lives inside `state.json`.** State schema v7 embeds the plan
+  under `plan`; legacy `plan.json` files fold into the unified document on
+  load and are archived as `plan.json.pre-v7` after the first unified write.
+  Plan and state writes share one lock and one atomic write, so the paired
+  two-file transaction and its rollback path are gone. Existing `plan.json`
+  checkouts migrate transparently on the next load.
 - **Review preparation consolidates same-collector dimensions into family
   batches (pre-existing behavior, now pinned).** A default 20-dimension
   review produces at most nine investigation batches instead of twenty;

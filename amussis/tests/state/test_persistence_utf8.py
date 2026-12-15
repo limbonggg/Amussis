@@ -46,14 +46,6 @@ def test_load_json_decodes_utf8(tmp_path: Path, require_explicit_encoding) -> No
     assert all(require_explicit_encoding)
 
 
-def test_read_snapshot_decodes_utf8(tmp_path: Path, require_explicit_encoding) -> None:
-    payload = tmp_path / "snapshot.json"
-    payload.write_bytes('{"name": "café"}'.encode("utf-8"))
-
-    assert state_persistence._read_snapshot(payload) == '{"name": "café"}'
-    assert all(require_explicit_encoding)
-
-
 def test_read_plan_payload_decodes_utf8(tmp_path: Path, require_explicit_encoding) -> None:
     payload = tmp_path / "plan.json"
     payload.write_bytes('{"name": "café"}'.encode("utf-8"))

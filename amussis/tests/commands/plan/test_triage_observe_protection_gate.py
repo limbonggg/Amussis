@@ -124,7 +124,7 @@ def test_confirm_observe_refuses_on_corrupt_protection_record(corrupt) -> None:
 
     message = str(excinfo.value)
     assert "protected_review_issue_ids" in message
-    assert "plan.json" in message
+    assert "embedded plan in state.json" in message
     assert plan["skipped"] == skipped_before
     assert saved == []
 

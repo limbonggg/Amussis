@@ -30,17 +30,18 @@ def isolated_states(tmp_path, monkeypatch):
         "confidence": "high",
         "detail": {},
     }
-    state_file.write_text(json.dumps(state))
     scoped_plan = empty_plan()
     scoped_plan["queue_order"] = [issue_id]
-    scoped_path = state_file.parent / "plan.json"
-    scoped_path.write_text(json.dumps(scoped_plan))
+    state["plan"] = scoped_plan
+    state_file.write_text(json.dumps(state))
     root_plan = empty_plan()
     root_plan["queue_order"] = ["security::src/php.php::foreign"]
     root_plan["skipped"] = {"php-only": {"kind": "temporary"}}
-    root_path = tmp_path / ".amussis" / "plan.json"
-    root_path.write_text(json.dumps(root_plan))
-    return state_file, scoped_path, root_path
+    root_state = tmp_path / ".amussis" / "state.json"
+    root = empty_state()
+    root["plan"] = root_plan
+    root_state.write_text(json.dumps(root))
+    return state_file, root_state
 
 
 @pytest.mark.parametrize("command", [["next"], ["plan", "queue"]])
@@ -50,8 +51,8 @@ def test_explicit_state_queue_reads_its_sibling_plan(
     monkeypatch,
     capsys,
 ):
-    state_file, scoped_path, root_path = isolated_states
-    before = {path: path.read_bytes() for path in [state_file, scoped_path, root_path]}
+    state_file, root_state = isolated_states
+    before = {path: path.read_bytes() for path in [state_file, root_state]}
     argv = [
         "amussis",
         "--lang",
@@ -71,10 +72,9 @@ def test_explicit_state_plan_reset_writes_only_its_sibling_plan(
     isolated_states,
     monkeypatch,
 ):
-    state_file, scoped_path, root_path = isolated_states
-    root_before = root_path.read_bytes()
+    state_file, root_state = isolated_states
+    root_before = root_state.read_bytes()
     state_before = state_file.read_bytes()
-    scoped_before = scoped_path.read_bytes()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -89,17 +89,16 @@ def test_explicit_state_plan_reset_writes_only_its_sibling_plan(
         ],
     )
     cli.main()
-    assert json.loads(scoped_path.read_text())["queue_order"] == []
-    assert scoped_path.with_suffix(".json.bak").read_bytes() == scoped_before
-    assert root_path.read_bytes() == root_before
-    assert state_file.read_bytes() == state_before
+    assert json.loads(state_file.read_text())["plan"]["queue_order"] == []
+    assert state_file.with_suffix(".json.bak").read_bytes() == state_before
+    assert root_state.read_bytes() == root_before
 
 
 def test_explicit_state_plan_context_does_not_leak_to_next_invocation(
     isolated_states,
     monkeypatch,
 ):
-    state_file, scoped_path, root_path = isolated_states
+    state_file, root_state = isolated_states
     monkeypatch.setattr(
         sys,
         "argv",
@@ -114,8 +113,8 @@ def test_explicit_state_plan_context_does_not_leak_to_next_invocation(
         ],
     )
     cli.main()
-    scoped_before = scoped_path.read_bytes()
+    scoped_before = state_file.read_bytes()
     monkeypatch.setattr(sys, "argv", ["amussis", "plan", "reset"])
     cli.main()
-    assert json.loads(root_path.read_text())["queue_order"] == []
-    assert scoped_path.read_bytes() == scoped_before
+    assert json.loads(root_state.read_text())["plan"]["queue_order"] == []
+    assert state_file.read_bytes() == scoped_before

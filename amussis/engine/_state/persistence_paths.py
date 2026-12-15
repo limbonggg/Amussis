@@ -171,3 +171,19 @@ def _is_tool_owned_state_file(state_path: Path) -> bool:
     if not resolved.is_file():
         return False
     return is_in_state_dir(resolved)
+
+
+def sibling_state_files(state_path: Path) -> list[Path]:
+    """Per-language siblings beside the single doc, sorted for determinism.
+
+    Consolidation triggers only for the canonical ``state.json`` inside an
+    ``.amussis`` directory: an explicit ``--state .amussis/state-<lang>.json``
+    stays a plain single-file load.
+    """
+    if state_path.name != "state.json" or state_path.parent.name != ".amussis":
+        return []
+    return sorted(
+        path
+        for path in state_path.parent.glob("state-*.json")
+        if path.name != state_path.name and is_state_artifact_name(path.name)
+    )

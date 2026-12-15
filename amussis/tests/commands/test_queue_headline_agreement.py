@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from amussis.engine._plan.sync.review_import import sync_plan_after_review_import
+from amussis.engine.plan_state import load_plan
 from amussis.engine._state.schema import empty_state
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -221,9 +222,7 @@ def test_focused_cluster_headline_counts_members_not_the_whole_plan(
 def test_skipped_items_stay_out_of_the_planned_count(tmp_path: Path) -> None:
     """A skip removes the item from the queue; it is reported, not counted."""
     root = _project(tmp_path, issues=6, clusters=0)
-    ids = sorted(
-        json.loads((root / ".amussis" / "plan.json").read_text())["queue_order"]
-    )
+    ids = sorted(load_plan(root / ".amussis" / "plan.json")["queue_order"])
     attest = (
         "I have reviewed this triage skip against the code and I am not gaming "
         "the score by suppressing a real defect."
@@ -306,7 +305,7 @@ def _apply_review_import(root: Path, issue_id: str) -> None:
     state_path = root / ".amussis" / "state-python.json"
     plan_path = root / ".amussis" / "plan.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan = load_plan(plan_path)
     state["issues"][issue_id] = {
         "id": issue_id,
         "status": "open",
@@ -355,7 +354,7 @@ def test_review_import_leaves_status_next_and_plan_queue_on_one_queue(
     assert status_total == plan_total == _queue_total(next_out)
     assert payload["queue"]["total"] == status_total
 
-    plan = json.loads((root / ".amussis" / "plan.json").read_text(encoding="utf-8"))
+    plan = load_plan(root / ".amussis" / "plan.json")
     served = {
         item["id"] for item in payload["items"] if item.get("kind") == "issue"
     }

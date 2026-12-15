@@ -239,6 +239,7 @@ def cmd_resolve(args: argparse.Namespace) -> None:
 
     state_file = state_path(args)
     plan_access = load_resolve_plan_access()
+    save_transaction = getattr(args, "plan_save_transaction", None)
     outcome = mutate_state_or_exit(
         lambda state: _apply_resolve(
             state,
@@ -247,6 +248,10 @@ def cmd_resolve(args: argparse.Namespace) -> None:
             plan_access=plan_access,
         ),
         state_file,
+        rotate_backup=not (
+            save_transaction is not None
+            and save_transaction.rotated_at(state_file)
+        ),
     )
     if not outcome.all_resolved:
         raise UsageError(no_match_message(args))

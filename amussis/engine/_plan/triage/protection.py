@@ -160,7 +160,7 @@ def protection_refusal_detail(detail: str) -> str:
     return (
         f"the protection record is unreadable ({detail}). Add a "
         f"\"{PROTECTED_REVIEW_ISSUE_IDS_KEY}\" list under \"epic_triage_meta\" "
-        "in plan.json (an empty list is fine), then retry."
+        "in the embedded plan in state.json (an empty list is fine), then retry."
     )
 
 

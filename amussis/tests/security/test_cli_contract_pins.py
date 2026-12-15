@@ -315,7 +315,7 @@ class TestC2LockTimeout:
     def test_mutate_state_or_exit_reraises_lock_timeout(self, monkeypatch):
         from amussis.app.commands.helpers import state_persistence
 
-        def _locked(_fn, _path):
+        def _locked(_fn, _path, **_kwargs):
             raise LockTimeoutError("Could not acquire state lock within 30.0s")
 
         monkeypatch.setattr(state_persistence, "mutate_state", _locked)

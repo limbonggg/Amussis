@@ -767,7 +767,7 @@ def test_stale_marker_on_a_current_plan_is_refused_not_silently_stripped(tmp_pat
     someone is trying to persist.  Deleting the key is the explicit way to
     say "this document no longer carries the verdict".
     """
-    path = tmp_path / "plan.json"
+    path = tmp_path / "state.json"
     plan = empty_plan()
     plan["queue_order"] = ["a"]
     plan["_forward_incompatible"] = 12
@@ -779,7 +779,7 @@ def test_stale_marker_on_a_current_plan_is_refused_not_silently_stripped(tmp_pat
 
     del plan["_forward_incompatible"]
     save_plan(plan, path)
-    assert json.loads(path.read_text())["version"] == PLAN_VERSION
+    assert json.loads(path.read_text())["plan"]["version"] == PLAN_VERSION
 
 
 def test_mutate_plan_refusal_is_a_command_error(tmp_path) -> None:

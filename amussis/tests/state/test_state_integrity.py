@@ -489,8 +489,8 @@ class TestVersionLadder:
 
         plan = plan_persistence.document.empty_plan()
         plan["queue_order"] = ["i1"]
-        plan_persistence.save_plan(plan, tmp_path / "plan.json")
-        assert json.loads((tmp_path / "plan.json").read_text())["queue_order"] == ["i1"]
+        (tmp_path / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        assert plan_persistence.load_plan(tmp_path / "plan.json")["queue_order"] == ["i1"]
 
         state = load_state(path)
 
@@ -751,11 +751,11 @@ class TestBackupRotation:
         assert "_forward_incompatible" not in on_disk
 
     def test_plan_backup_is_atomic(self, tmp_path):
-        path = tmp_path / "plan.json"
+        path = tmp_path / "state.json"
         plan = plan_persistence.document.empty_plan()
         plan_persistence.save_plan(plan, path)
         plan_persistence.save_plan(plan, path)
-        assert (tmp_path / "plan.json.bak").exists()
+        assert (tmp_path / "state.json.bak").exists()
         assert not list(tmp_path.glob("*.tmp"))
 
 
@@ -817,7 +817,7 @@ class TestWriteFailureIsVisible:
             raise OSError("disk full")
 
         monkey = pytest.MonkeyPatch()
-        monkey.setattr(plan_persistence.write, "safe_write_text", boom)
+        monkey.setattr(state_persistence, "safe_write_text", boom)
         try:
             with caplog.at_level(logging.ERROR, logger="amussis"):
                 with pytest.raises(OSError, match="disk full"):

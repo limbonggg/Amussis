@@ -74,11 +74,14 @@ def _rebuild_state(
     """
     rebuilt_from_plan = False
     if scan_source(state) != "scan" and has_saved_plan_without_scan(empty_state(), plan):
-        _replace_state(state, reconstruct_state_from_saved_plan(empty_state(), plan))
+        base = empty_state()
+        base["plan"] = plan
+        _replace_state(state, reconstruct_state_from_saved_plan(base, plan))
         rebuilt_from_plan = True
 
     repaired, restored_skips = reconcile_saved_plan_skips(state, plan)
     _replace_state(state, repaired)
+    state["plan"] = plan
     return (
         rebuilt_from_plan,
         restored_skips,
@@ -122,16 +125,24 @@ def cmd_plan_repair_state(args: argparse.Namespace) -> None:
     runtime = command_runtime(args)
     state_file = _resolved_state_file(runtime)
     plan_path = plan_path_for_state(state_file)
+    legacy_plan = state_file.parent / "plan.json"
+    plan_source = (
+        legacy_plan
+        if plan_path != legacy_plan
+        and not plan_path.exists()
+        and legacy_plan.exists()
+        else plan_path
+    )
     plan = load_plan(plan_path)
 
     state = runtime.state
     if not _has_repairable_metadata(state, plan):
         raise PlanGateBlockedError(
-            _no_repair_reason(state, state_file, plan, plan_path),
+            _no_repair_reason(state, state_file, plan, plan_source),
             details={
                 "state_file": str(state_file),
-                "plan_file": str(plan_path),
-                "plan_exists": plan_path.exists(),
+                "plan_file": str(plan_source),
+                "plan_exists": plan_source.exists(),
                 "scan_source": scan_source(state),
             },
         )
@@ -149,7 +160,7 @@ def cmd_plan_repair_state(args: argparse.Namespace) -> None:
     if reconstructed_count:
         print(
             colorize(
-                f"  Rebuilt {state_file.name} from {plan_path.name} "
+                f"  Rebuilt {state_file.name} from {plan_source.name} "
                 f"({reconstructed_count} open review item(s)).",
                 "green",
             )

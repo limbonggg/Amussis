@@ -23,6 +23,8 @@ def _placeholder_state() -> dict:
     display = DISPLAY_NAMES["naming_quality"]
     return {
         "issues": {},
+        "stats": {},
+        "scan_metadata": {"source": "scan"},
         "last_scan": "2026-03-08T00:00:00Z",
         "work_items": {},
         "dimension_scores": {
@@ -121,24 +123,27 @@ def test_first_scan_exposes_initial_review_after_freezing_scores(
         "confidence": "high",
         "summary": "unused import",
         "detail": {},
+        "work_item_kind": "mechanical_defect",
+        "origin": "scan",
+        "reopen_count": 0,
     }
-    plan_path = set_project_root / ".amussis" / "plan.json"
+    state_path = set_project_root / ".amussis" / "state-typescript.json"
     plan = empty_plan()
     if frozen_baseline:
         plan["queue_order"] = ["subjective_review::.::naming_quality"]
         plan["plan_start_scores"] = {"strict": 20.0}
         plan["refresh_state"] = {"lifecycle_phase": "plan"}
         assert build_queue_snapshot(state, plan=plan).phase == LIFECYCLE_PHASE_REVIEW_INITIAL
-    save_plan(plan, plan_path)
+    save_plan(plan, state_path)
     runtime = SimpleNamespace(
         state=state,
-        state_path=plan_path.parent / "state-typescript.json",
+        state_path=state_path,
         config={},
         force_rescan=False,
     )
 
     reconcile_plan_post_scan(runtime)
-    plan = load_plan(plan_path)
+    plan = load_plan(state_path)
     snapshot = build_queue_snapshot(state, plan=plan)
 
     if not frozen_baseline:
@@ -179,17 +184,17 @@ def test_completed_review_still_requires_postflight_scan(set_project_root) -> No
         "workflow::run-scan"
     ]
 
-    plan_path = set_project_root / ".amussis" / "plan.json"
-    save_plan(plan, plan_path)
+    state_path = set_project_root / ".amussis" / "state-typescript.json"
+    save_plan(plan, state_path)
     state["scan_count"] = 2
     runtime = SimpleNamespace(
         state=state,
-        state_path=plan_path.parent / "state-typescript.json",
+        state_path=state_path,
         config={},
         force_rescan=False,
     )
     reconcile_plan_post_scan(runtime)
-    plan = load_plan(plan_path)
+    plan = load_plan(state_path)
 
     assert plan["refresh_state"]["postflight_scan_completed_at_scan_count"] == 2
     assert "workflow::run-scan" not in {

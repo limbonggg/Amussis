@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.review.importing.plan_sync as plan_sync_mod
+from amussis.base.file_lock import exclusive_file_lock
 from amussis.engine._plan.persistence import (
     load_plan,
     mutate_plan,
@@ -72,7 +73,8 @@ def _patch_import_sync(
     )
 
 def _seed_plan(tmp_path):
-    plan_path = tmp_path / "plan.json"
+    # The unified document is state.json; plan.json is only a legacy alias.
+    plan_path = tmp_path / "state.json"
     plan = empty_plan()
     plan["queue_order"] = ["review::a.py::issue-1"]
     save_plan(plan, plan_path)
@@ -102,7 +104,9 @@ def test_plan_sync_holds_the_lock_across_load_and_save(
 
     def _lock_is_held() -> bool:
         try:
-            with plan_lock(plan_path, timeout=0.0):
+            with exclusive_file_lock(
+                plan_path.with_suffix(".json.lock"), timeout=0.0, label="state"
+            ):
                 return False
         except TimeoutError:
             return True
@@ -148,7 +152,9 @@ def test_a_contended_plan_lock_degrades_the_sync_instead_of_crashing(
         lambda path=None: real_plan_lock(path, timeout=0.2),
     )
 
-    with plan_lock(plan_path, timeout=5.0):
+    with exclusive_file_lock(
+        plan_path.with_suffix(".json.lock"), timeout=5.0, label="state"
+    ):
         outcome = _sync(tmp_path)
 
     assert outcome.status == "degraded"

@@ -37,6 +37,7 @@ L4 without a root edge, never as a second god surface.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
@@ -162,6 +163,97 @@ def whole_document_scope_qualification(state: Mapping[str, Any]) -> str | None:
     ) or partial_scope_qualification(state)
 
 
+def get_state_file() -> Path:
+    """Return the active default state file through the state package."""
+    from amussis.engine._state.schema import get_state_file as fn
+
+    return fn()
+
+
+def empty_state() -> dict[str, Any]:
+    """Return a fresh empty state document through the state package."""
+    from amussis.engine._state.schema import empty_state as fn
+
+    return fn()
+
+
+def load_state(path: Path | None = None) -> dict[str, Any]:
+    """Load state through the state package."""
+    from amussis.engine._state.persistence import load_state as fn
+
+    return fn(path)
+
+
+def save_state(state: dict[str, Any], path: Path | None = None, **kwargs: Any) -> None:
+    """Save state through the state package."""
+    from amussis.engine._state.persistence import save_state as fn
+
+    fn(state, path, **kwargs)
+
+
+def mutate_state(fn: Any, path: Path | None = None, **kwargs: Any) -> Any:
+    """Run a state mutation through the state package."""
+    from amussis.engine._state.persistence import mutate_state as inner
+
+    return inner(fn, path, **kwargs)
+
+
+def v4_rename_for(state_path: Path) -> Any:
+    """Return the pre-v4 rename callable for *state_path*."""
+    from amussis.engine._state.rename_map import v4_rename_for as fn
+
+    return fn(state_path)
+
+
+def state_lock_held(lock_path: Path) -> bool:
+    """True when *lock_path* is already held by this context."""
+    from amussis.engine._state.state_consolidation import _HELD_LOCKS, _lock_key
+
+    return _lock_key(lock_path) in _HELD_LOCKS.get()
+
+
+def state_file_lock(lock_path: Path, *, timeout: float) -> Any:
+    """Return the state package's exclusive lock context manager."""
+    from amussis.engine._state.persistence import _file_lock as fn
+
+    return fn(lock_path, timeout=timeout)
+
+
+def pending_rotation_mark() -> int:
+    """Return the current sibling-rotation queue mark."""
+    from amussis.engine._state.state_consolidation import pending_rotation_mark as fn
+
+    return fn()
+
+
+def drain_pending_rotations(mark: int) -> None:
+    """Drain sibling rotations queued since *mark*."""
+    from amussis.engine._state.state_consolidation import drain_pending_rotations as fn
+
+    fn(mark)
+
+
+def legacy_plan_source(state_path: Path, *, include_archive: bool = True) -> Path:
+    """Return the legacy plan source for *state_path*."""
+    from amussis.engine._state.plan_fold import _legacy_plan_source as fn
+
+    return fn(state_path, include_archive=include_archive)
+
+
+def current_state_version() -> int:
+    """Return the supported state schema version."""
+    from amussis.engine._state.schema import CURRENT_VERSION
+
+    return CURRENT_VERSION
+
+
+def has_sibling_state_files(state_path: Path) -> bool:
+    """True when *state_path* has per-language siblings to consolidate."""
+    from amussis.engine._state.persistence_paths import sibling_state_files
+
+    return bool(sibling_state_files(state_path))
+
+
 __all__ = [
     "AssessmentImportAuditEntry",
     "FORBIDDEN_CALLER_EVIDENCE_FIELDS",
@@ -177,6 +269,19 @@ __all__ = [
     "compute_health_score",
     "compute_score_impact",
     "detector_policy",
+    "drain_pending_rotations",
+    "current_state_version",
+    "empty_state",
+    "get_state_file",
+    "has_sibling_state_files",
+    "legacy_plan_source",
+    "load_state",
+    "mutate_state",
+    "pending_rotation_mark",
+    "save_state",
+    "state_file_lock",
+    "state_lock_held",
+    "v4_rename_for",
     "get_dimension_for_detector",
     "get_objective_score",
     "get_overall_score",

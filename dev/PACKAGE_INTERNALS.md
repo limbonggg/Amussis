@@ -110,13 +110,13 @@ budgeted exceptions and the facade budgets.
 - **Phase**: A scan stage — structural, style, security, etc. Each phase runs extractors → detectors → normalization.
 - **Narrative**: Coaching layer that computes phase/headline/actions/reminders from scan state.
 - **Concern**: A logical grouping of related findings (e.g. "unused code in auth module").
-- **Plan**: Prioritized work queue in `.amussis/plan.json` — ordered, clustered, with overrides.
+- **Plan**: Prioritized work queue embedded in `.amussis/state.json` — ordered, clustered, with overrides.
 
 ## Data Flow
 
 ```
-scan:    LangConfig → LangRun(phases) → generate_issues() → merge_scan() → state-{lang}.json
-plan:    state → reconcile → plan.json (ordered queue, clusters, deferred items)
+scan:    LangConfig → LangRun(phases) → generate_issues() → merge_scan() → state.json
+plan:    state → reconcile → state.json (embedded ordered queue, clusters, deferred items)
 review:  state + plan → prepared packets → external agent → import issues → merge
 fix:     LangConfig.fixers → fixer.fix() → resolve in state
 next:    state + plan → highest-priority item with coaching

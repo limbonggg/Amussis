@@ -31,7 +31,7 @@ def cmd_plan_triage(args: argparse.Namespace) -> None:
             "The frozen triage scope is unreadable; nothing was triaged. "
             f"({exc.detail}) Remove or repair the "
             '"active_triage_issue_ids" list under "epic_triage_meta" in '
-            "plan.json, then re-run `amussis plan triage` to freeze a "
+            "the embedded plan in state.json, then re-run `amussis plan triage` to freeze a "
             "fresh scope."
         ) from exc
 

@@ -146,12 +146,12 @@ def test_virtual_strategy_resolution_does_not_create_state_record(persisted_stra
     virtual = "strategy::virtual"
     plan["queue_order"].insert(0, virtual)
     save_plan(plan)
-    before = persisted_strategy.read_bytes()
+    before_work_items = copy.deepcopy(load_state(persisted_strategy)["work_items"])
 
     cmd_plan_resolve(arguments(persisted_strategy, [virtual], note=None, attest=None))
 
     assert virtual not in load_plan()["queue_order"]
-    assert persisted_strategy.read_bytes() == before
+    assert load_state(persisted_strategy)["work_items"] == before_work_items
     assert virtual not in load_state(persisted_strategy)["work_items"]
 
 
@@ -216,4 +216,5 @@ def test_virtual_strategy_without_scan_state_keeps_plan_only_lifecycle(
     cmd_plan_resolve(arguments(state_file, [STRATEGY], note=None, attest=None))
 
     assert STRATEGY not in load_plan()["queue_order"]
-    assert not state_file.exists()
+    assert state_file.exists()
+    assert load_state(state_file)["work_items"] == {}

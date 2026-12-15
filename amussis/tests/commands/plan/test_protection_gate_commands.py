@@ -211,7 +211,6 @@ def test_a_degraded_load_still_holds_the_protected_ids_against_skip(
     loader — because that is where a wiring mistake would hide.
     """
     state_file = tmp_path / "state.json"
-    plan_file = tmp_path / "plan.json"
     initial_state, issue_id = _seed_state()
     state_mod.save_state(initial_state, state_file)
 
@@ -219,9 +218,11 @@ def test_a_degraded_load_still_holds_the_protected_ids_against_skip(
     plan["queue_order"] = [issue_id]
     plan["skipped"] = {issue_id: {"kind": "intentional_debt"}}
     plan["epic_triage_meta"] = {"protected_review_issue_ids": [issue_id]}
-    plan_file.write_text(json.dumps(plan))
+    state_doc = json.loads(state_file.read_text(encoding="utf-8"))
+    state_doc["plan"] = plan
+    state_file.write_text(json.dumps(state_doc), encoding="utf-8")
 
-    loaded = load_plan(plan_file)
+    loaded = load_plan(state_file)
     assert loaded["queue_order"] == [], "a rejected payload must not half-load"
     assert loaded["epic_triage_meta"] == {
         "protected_review_issue_ids": [issue_id]

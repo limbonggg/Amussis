@@ -26,7 +26,7 @@ from amussis.engine.plan_state import empty_plan, load_plan, save_plan
 
 def _seed_project(root, *, previous_status="open"):
     state_file = root / ".amussis/state.json"
-    plan_file = state_file.with_name("plan.json")
+    plan_file = state_file
     state = state_mod.empty_state()
     state["scan_count"] = 3
     state["last_scan"] = "2026-03-01T00:00:00+00:00"
@@ -143,7 +143,7 @@ def test_resolution_metadata_recovers_historical_membership_after_overrides_clea
     plan["active_cluster"] = "current-batch"
     save_plan(plan, plan_file)
     before = load_plan(plan_file)
-    state_bytes = state_file.read_bytes()
+    work_items_before = deepcopy(state["work_items"])
 
     context = capture_cluster_context(before, [second], state=state)
     assert context.cluster_name == "current-batch"
@@ -165,7 +165,7 @@ def test_resolution_metadata_recovers_historical_membership_after_overrides_clea
     assert set(after["clusters"]["current-batch"]["issue_ids"]) == {first, second}
     assert after["clusters"]["later-batch"] == before["clusters"]["later-batch"]
     assert after["queue_order"] == [later]
-    assert state_file.read_bytes() == state_bytes
+    assert state_mod.load_state(state_file)["work_items"] == work_items_before
 
 
 def test_explicit_membership_takes_precedence_over_other_cluster_history(set_project_root, monkeypatch) -> None:

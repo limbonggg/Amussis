@@ -34,7 +34,7 @@ def _patch_locked_state(monkeypatch, state: dict) -> None:
     monkeypatch.setattr(
         resolve_mod,
         "mutate_state_or_exit",
-        lambda fn, _state_file: fn(state),
+        lambda fn, _state_file, **_kwargs: fn(state),
     )
 
 
@@ -362,7 +362,7 @@ class TestCmdResolve:
         monkeypatch.setattr(
             state_persistence_mod,
             "mutate_state",
-            lambda fn, sp: (_ for _ in ()).throw(OSError("disk full")),
+            lambda fn, sp, **_kwargs: (_ for _ in ()).throw(OSError("disk full")),
         )
         monkeypatch.setattr(
             resolve_mod,
@@ -698,7 +698,7 @@ class TestCmdSuppress:
         monkeypatch.setattr(
             state_persistence_mod,
             "mutate_state",
-            lambda fn, sp: (_ for _ in ()).throw(OSError("readonly")),
+            lambda fn, sp, **_kwargs: (_ for _ in ()).throw(OSError("readonly")),
         )
         monkeypatch.setattr(state_mod, "remove_ignored_issues", lambda state, pattern: 0)
         monkeypatch.setattr(
@@ -729,7 +729,11 @@ class TestCmdSuppress:
         )
         monkeypatch.setattr(state_mod, "remove_ignored_issues", lambda state, pattern: 0)
         monkeypatch.setattr(suppress_mod, "save_config_or_exit", lambda _config: None)
-        monkeypatch.setattr(suppress_mod, "mutate_state_or_exit", lambda _fn, _state_file: (None, 0, {}))
+        monkeypatch.setattr(
+            suppress_mod,
+            "mutate_state_or_exit",
+            lambda _fn, _state_file, **_kwargs: (None, 0, {}),
+        )
         monkeypatch.setattr(suppress_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
         monkeypatch.setattr(suppress_mod, "check_config_staleness", lambda _config: None)
         monkeypatch.setattr(suppress_mod, "resolve_lang", lambda args: None)
@@ -786,7 +790,7 @@ class TestResolveHelperModules:
     def test_state_persistence_helpers_delegate_and_wrap_os_errors(self, monkeypatch) -> None:
         saved: dict[str, object] = {}
 
-        def fake_mutate_state(fn, state_file):
+        def fake_mutate_state(fn, state_file, **_kwargs):
             state = {"issues": {}}
             result = fn(state)
             saved.update(state=state, state_file=state_file)
@@ -813,12 +817,12 @@ class TestResolveHelperModules:
         monkeypatch.setattr(
             state_persistence_mod,
             "mutate_state",
-            lambda *_args: (_ for _ in ()).throw(OSError("readonly")),
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("readonly")),
         )
         monkeypatch.setattr(
             state_persistence_mod.config_mod,
             "save_config",
-            lambda *_args: (_ for _ in ()).throw(OSError("disk full")),
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("disk full")),
         )
 
         with pytest.raises(CommandError, match="could not save state: readonly"):

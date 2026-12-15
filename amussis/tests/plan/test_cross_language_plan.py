@@ -166,14 +166,13 @@ def _reconcile_after_python_scan(
     if superseded:
         plan["superseded"] = superseded
     plan_path = state_dir / "plan.json"
-    save_plan(plan, plan_path)
-
     (state_dir / "state.json").write_text(
         json.dumps(
             _language_state_document(python_issues, lang="python"), indent=2
         ),
         encoding="utf-8",
     )
+    save_plan(plan, state_dir / "state.json")
     for lang, document in sibling_documents.items():
         if isinstance(document, str):
             (state_dir / f"state-{lang}.json").write_text(

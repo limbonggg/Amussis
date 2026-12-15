@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+from pathlib import Path
 
+import amussis
 import pytest
 
 from amussis.app.commands.review.followup_scan import FollowupScanDeps
@@ -14,6 +17,15 @@ from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.state import empty_state, save_state
+
+
+@pytest.fixture(autouse=True)
+def _child_imports_this_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make spawned ``python -m amussis`` children import this checkout."""
+    root = Path(amussis.__file__).resolve().parent.parent
+    existing = os.environ.get("PYTHONPATH")
+    value = str(root) if not existing else f"{root}{os.pathsep}{existing}"
+    monkeypatch.setenv("PYTHONPATH", value)
 
 
 def test_followup_scan_runs_and_refreshes_with_queued_work_remaining(

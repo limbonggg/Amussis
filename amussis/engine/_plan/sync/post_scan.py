@@ -12,19 +12,17 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine.plan_state import plan_has_content
+from amussis.engine.state_api import save_state
 from amussis.engine._plan.schema.constants import is_synthetic_id
-from amussis.engine._plan.persistence import (
-    plan_lock,
-    resolve_plan_load_status,
-    save_plan,
-)
+from amussis.engine._plan.persistence import plan_lock, resolve_plan_load_status
 from amussis.engine._plan.lifecycle.mode import (
     carry_forward_subjective_review,
     current_lifecycle_phase,
@@ -118,10 +116,10 @@ class PostScanOutcome:
 
 
 def plan_path_for_state_path(state_path: Path | None) -> Path | None:
-    """Resolve the plan file the scan reconciles, next to its state file."""
+    """Resolve the unified document the scan reconciles."""
     if not state_path:
         return None
-    return state_path.parent / "plan.json"
+    return state_path
 
 
 def collect_known_issue_ids(
@@ -297,15 +295,19 @@ def _reconcile_plan_post_scan_locked(
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
     on_boundary_verdict: Callable[[bool], None],
 ) -> PostScanOutcome | None:
-    """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
+    """Body of :func:`reconcile_plan_post_scan`; the state lock is held."""
+    embedded = state.get("plan")
+    plan = cast(PlanModel, embedded) if isinstance(embedded, dict) else empty_plan()
+    candidate = plan_path or state_path
     try:
-        status = resolve_plan_load_status(plan_path)
-        plan = status.plan if status.plan is not None else empty_plan()
-        raw_members = status.raw_members
+        status = resolve_plan_load_status(candidate)
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.warning("Plan reconciliation skipped (load failed): %s", exc)
-        # Nothing was reconciled, so the state the scan already saved is final.
         return None
+    if not plan_has_content(plan) and status.plan is not None:
+        plan = status.plan
+    state["plan"] = plan
+    raw_members = status.raw_members
 
     phase_before = current_lifecycle_phase(plan)
 
@@ -413,8 +415,15 @@ def _reconcile_plan_post_scan_locked(
 
     save_succeeded = False
     if dirty:
+        target_path = state_path or plan_path
         try:
-            save_plan(plan, plan_path)
+            if target_path is not None:
+                save_state(
+                    state,
+                    target_path,
+                    rotate_backup=False,
+                    stats_fresh=True,
+                )
             save_succeeded = True
         except (*PLAN_LOAD_EXCEPTIONS, TypeError) as exc:
             logger.warning("Plan reconciliation save failed: %s", exc)
