@@ -17,6 +17,7 @@ import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.constants import QueueSyncResult
+from amussis.engine.plan_state import PlanLoadStatus
 from amussis.engine._state.progression import append_progression_event, load_progression
 from amussis.engine.work_queue import queue_boundary_ready
 
@@ -661,7 +662,11 @@ class TestReconcilePlanPostScanProgression:
             path=progression_file,
         )
 
-        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+        )
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -758,7 +763,11 @@ class TestReconcilePlanPostScanProgression:
             )
         )
 
-        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+        )
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -815,7 +824,11 @@ class TestReconcilePlanPostScanProgression:
         plan["plan_start_scores"] = {"strict": 70.0}
         runtime = _runtime(state=_make_state(strict_score=74.5))
 
-        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+        )
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -866,7 +879,11 @@ class TestReconcilePlanPostScanProgression:
             )
         )
 
-        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+        )
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -892,7 +909,11 @@ class TestReconcilePlanPostScanProgression:
         plan["previous_plan_start_scores"] = {"strict": 70.0}
         runtime = _runtime(state=_make_state(strict_score=74.5))
 
-        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+        )
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -1143,7 +1164,11 @@ class TestPersistStateOnlyAfterStatusSync:
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
-        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path: empty_plan())
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=empty_plan(), degraded=False),
+        )
         monkeypatch.setattr(
             post_scan_mod, "save_plan", lambda _plan, _path=None: None
         )

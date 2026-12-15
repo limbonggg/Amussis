@@ -22,7 +22,7 @@ from amussis.app.commands.scan import absent_language_reconcile as mod
 from amussis.app.commands.scan.cmd import _reconcile_absent_languages
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
-from amussis.engine.plan_ops import add_to_cluster, create_cluster
+from amussis.engine.plan_ops import create_cluster
 from amussis.engine.plan_state import load_plan, save_plan
 from amussis.state_io import save_state
 from amussis.tests.state.test_state import _make_raw_issue
@@ -318,7 +318,7 @@ def test_supersede_swept_plan_restores_sibling_member_from_raw_plan(
     plan = empty_plan()
     plan["queue_order"] = [sibling, dead]
     create_cluster(plan, "c")
-    add_to_cluster(plan, "c", [sibling, dead])
+    plan["clusters"]["c"]["issue_ids"] = [sibling, dead]
     plan["clusters"]["c"]["execution_status"] = "active"
     plan["superseded"][sibling] = {
         "original_id": sibling,

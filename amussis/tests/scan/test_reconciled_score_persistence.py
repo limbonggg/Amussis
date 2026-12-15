@@ -227,7 +227,7 @@ def test_expired_temporary_skip_is_reopened_and_persisted(scan_fixture):
     assert score_snapshot(persisted) == score_snapshot(expected)
 
 
-@pytest.mark.parametrize("operation", ["load_plan", "save_plan"])
+@pytest.mark.parametrize("operation", ["resolve_plan_load_status", "save_plan"])
 def test_plan_io_failure_keeps_scan_persistence_consistent(
     scan_fixture, monkeypatch, operation
 ):
@@ -241,7 +241,9 @@ def test_plan_io_failure_keeps_scan_persistence_consistent(
     run_merge(runtime, plan, skipped, active)
     expected = expected_scores(runtime.state)
     persisted = json.loads(runtime.state_path.read_text())
-    expected_status = "open" if operation == "load_plan" else "false_positive"
+    expected_status = (
+        "open" if operation == "resolve_plan_load_status" else "false_positive"
+    )
     assert persisted["work_items"][skipped["id"]]["status"] == expected_status
     assert persisted["stats"] == expected["stats"]
     assert score_snapshot(persisted) == score_snapshot(expected)

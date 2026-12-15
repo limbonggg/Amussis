@@ -48,6 +48,7 @@ class PlanLoadStatus:
     degraded: bool
     error_kind: str | None = None
     recovery: str | None = None
+    raw_members: dict[str, list[str]] | None = None
 
 
 def _read_plan_payload(plan_path: Path) -> dict[str, Any]:
@@ -206,6 +207,29 @@ def _plan_with_salvaged_protection(payload: object) -> tuple[PlanModel, list[str
     return plan, ids
 
 
+def _raw_cluster_memberships_from_payload(
+    payload: dict[str, Any],
+) -> dict[str, list[str]] | None:
+    """Capture cluster memberships before load normalization strips them.
+
+    ``None`` means the payload has no clusters mapping; callers then fall
+    back to the loaded plan snapshot.
+    """
+    clusters = payload.get("clusters")
+    if not isinstance(clusters, dict):
+        return None
+    memberships: dict[str, list[str]] = {}
+    for name, cluster in clusters.items():
+        if not isinstance(name, str) or not isinstance(cluster, dict):
+            continue
+        issue_ids = cluster.get("issue_ids")
+        if isinstance(issue_ids, list):
+            memberships[name] = [
+                fid for fid in issue_ids if isinstance(fid, str)
+            ]
+    return memberships
+
+
 def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
     """Load a plan with explicit degraded-mode metadata."""
     plan_path = path or _default_plan_file()
@@ -214,11 +238,13 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
     payload: dict[str, Any] | None = None
     try:
         payload = _read_plan_payload(plan_path)
+        raw_members = _raw_cluster_memberships_from_payload(payload)
         return PlanLoadStatus(
             plan=_load_validated_plan(plan_path, payload),
             degraded=False,
             error_kind=None,
             recovery=None,
+            raw_members=raw_members,
         )
     except PLAN_LOAD_EXCEPTIONS as exc:
         backup = backup_path(plan_path)
@@ -226,6 +252,9 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
         if backup.exists():
             try:
                 backup_payload = _read_plan_payload(backup)
+                backup_raw_members = _raw_cluster_memberships_from_payload(
+                    backup_payload
+                )
                 plan = _load_validated_plan(backup, backup_payload)
                 _stderr_best_effort(
                     f"  Warning: Plan file load degraded ({type(exc).__name__});"
@@ -241,6 +270,7 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
                     degraded=True,
                     error_kind=exc.__class__.__name__,
                     recovery="backup",
+                    raw_members=backup_raw_members,
                 )
             except PLAN_LOAD_EXCEPTIONS as backup_exc:
                 _log_best_effort(
@@ -305,36 +335,6 @@ def load_plan(path: Path | None = None) -> PlanModel:
     return status.plan or empty_plan()
 
 
-def raw_cluster_memberships(path: Path | None = None) -> dict[str, list[str]] | None:
-    """Raw cluster memberships from disk before load normalization strips them.
-
-    ``None`` means no readable raw document (missing, malformed, or no
-    clusters mapping); callers then fall back to the live plan snapshot.
-    """
-    plan_path = path or _default_plan_file()
-    for candidate in (plan_path, backup_path(plan_path)):
-        if not candidate.exists():
-            continue
-        try:
-            payload = _read_plan_payload(candidate)
-        except PLAN_LOAD_EXCEPTIONS:
-            continue
-        clusters = payload.get("clusters")
-        if not isinstance(clusters, dict):
-            continue
-        memberships: dict[str, list[str]] = {}
-        for name, cluster in clusters.items():
-            if not isinstance(name, str) or not isinstance(cluster, dict):
-                continue
-            issue_ids = cluster.get("issue_ids")
-            if isinstance(issue_ids, list):
-                memberships[name] = [
-                    fid for fid in issue_ids if isinstance(fid, str)
-                ]
-        return memberships
-    return None
-
-
 __all__ = [
     "PlanLoadStatus",
     "_carry_unreadable_protection",
@@ -344,6 +344,5 @@ __all__ = [
     "_read_plan_payload",
     "_salvaged_protected_ids",
     "load_plan",
-    "raw_cluster_memberships",
     "resolve_plan_load_status",
 ]
