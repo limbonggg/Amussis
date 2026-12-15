@@ -111,6 +111,20 @@ Notes:
 - Free for public repositories, using GitHub's own `github/codeql-action`.
 - Not a required status check: it reports, it does not gate merges.
 
+### 4) Publish (`.github/workflows/pypi-publish.yml`)
+
+Triggers:
+- Push of a version tag matching `v*`
+
+Job:
+- `publish`
+  - Builds the sdist and wheel, runs `twine check`, and publishes with
+    `pypa/gh-action-pypi-publish` via OIDC trusted publishing
+  - Uses the `pypi` GitHub environment with `id-token: write`; no PyPI API
+    token is stored in the repository
+  - Not a PR check; release timing and criteria live in
+    `dev/release/PUBLISHING.md`
+
 ## Binary and blob policy
 
 A committed binary or encoded payload is executable content nobody reviewed,
