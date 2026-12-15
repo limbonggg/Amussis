@@ -80,6 +80,11 @@ def build_child_env(
     """
     source: dict[str, str] = dict(os.environ if base is None else base)
     if overrides:
+        override_ids = {key.upper() for key in overrides}
+        for existing in [
+            name for name in source if name.upper() in override_ids
+        ]:
+            source.pop(existing, None)
         for key, value in overrides.items():
             if value is None:
                 for existing in [

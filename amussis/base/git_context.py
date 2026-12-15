@@ -104,11 +104,13 @@ def read_only_git_config_env() -> dict[str, str]:
 #: file the same way. All are neutralized by value below (``os.devnull``
 #: for file redirects, empty for the parameter list — git treats an empty
 #: ``GIT_CONFIG_PARAMETERS`` as no parameters, verified on git 2.56).
-#: ``GIT_DIR``/``GIT_WORK_TREE`` instead map to ``None`` — the
-#: :func:`amussis.base.exec_resolution.build_child_env` deletion sentinel:
-#: git rejects their empty spelling as an invalid path (verified:
-#: ``fatal: not a git repository: ''``), so blanking them would break
-#: every probe rather than unset them; only removal neutralizes them.
+#: ``GIT_DIR``/``GIT_WORK_TREE`` and the other placement keys
+#: (``GIT_COMMON_DIR``, ``GIT_INDEX_FILE``, ``GIT_OBJECT_DIRECTORY``,
+#: ``GIT_ALTERNATE_OBJECT_DIRECTORIES``, ``GIT_NAMESPACE``) instead map
+#: to ``None`` — the :func:`amussis.base.exec_resolution.build_child_env`
+#: deletion sentinel: git rejects their empty spelling as an invalid path
+#: (verified: ``fatal: not a git repository: ''``), so blanking them would
+#: break every probe rather than unset them; only removal neutralizes them.
 #: ``GIT_NO_LAZY_FETCH=1`` disables promisor lazy fetch (verified on git
 #: 2.56: a blobless clone's missing blob then fails instead of fetching
 #: from the repo-configured promisor remote, whose fetch may invoke
@@ -123,6 +125,11 @@ GIT_PROBE_ENV_OVERLAY: dict[str, str | None] = {
     "GIT_NO_LAZY_FETCH": "1",
     "GIT_DIR": None,
     "GIT_WORK_TREE": None,
+    "GIT_COMMON_DIR": None,
+    "GIT_INDEX_FILE": None,
+    "GIT_OBJECT_DIRECTORY": None,
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES": None,
+    "GIT_NAMESPACE": None,
 }
 
 

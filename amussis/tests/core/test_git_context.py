@@ -213,6 +213,11 @@ def test_git_probe_popen_env_neutralizes_ambient_git_keys(monkeypatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=/evil/fs'")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/evil/global")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/evil/system")
+    monkeypatch.setenv("GIT_COMMON_DIR", "/evil/common")
+    monkeypatch.setenv("GIT_INDEX_FILE", "/evil/index")
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", "/evil/objects")
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", "/evil/alt")
+    monkeypatch.setenv("GIT_NAMESPACE", "evil")
 
     ctx = git_mod.detect_git_context()
 
@@ -226,6 +231,11 @@ def test_git_probe_popen_env_neutralizes_ambient_git_keys(monkeypatch) -> None:
         assert lowered["GIT_CONFIG_GLOBAL"] == os.devnull
         assert lowered["GIT_CONFIG_SYSTEM"] == os.devnull
         assert lowered["GIT_NO_LAZY_FETCH"] == "1"
+        assert "GIT_COMMON_DIR" not in lowered
+        assert "GIT_INDEX_FILE" not in lowered
+        assert "GIT_OBJECT_DIRECTORY" not in lowered
+        assert "GIT_ALTERNATE_OBJECT_DIRECTORIES" not in lowered
+        assert "GIT_NAMESPACE" not in lowered
 
 
 def test_update_pr_body_truncated_output_is_not_success(monkeypatch) -> None:

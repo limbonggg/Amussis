@@ -162,26 +162,35 @@ def _is_maybe_spawn_getattr(expr: ast.AST, module_aliases: set[str]) -> bool:
 
 def _is_spawn_func_expr(expr: ast.AST, module_aliases: set[str]) -> bool:
     """True when *expr* denotes ``subprocess.<spawn>`` (possibly via alias)."""
+    if isinstance(expr, ast.Starred):
+        return _is_spawn_func_expr(expr.value, module_aliases)
+    if isinstance(expr, ast.BoolOp):
+        return any(
+            _is_spawn_func_expr(item, module_aliases)
+            for item in expr.values
+        )
+    if isinstance(expr, ast.IfExp):
+        return _is_spawn_func_expr(
+            expr.body, module_aliases
+        ) or _is_spawn_func_expr(expr.orelse, module_aliases)
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        return any(
+            _is_spawn_func_expr(elt, module_aliases)
+            for elt in expr.elts
+        )
+    if isinstance(expr, ast.Dict):
+        return any(
+            _is_spawn_func_expr(value, module_aliases)
+            for value in expr.values
+        )
+    if isinstance(expr, ast.Subscript):
+        return _is_spawn_func_expr(expr.value, module_aliases)
     if isinstance(expr, ast.Attribute) and expr.attr in _SPAWN_FUNCS:
         return _is_module_alias(expr.value, module_aliases)
     if _is_maybe_spawn_getattr(expr, module_aliases):
         return True
     if isinstance(expr, ast.Name) and expr.id in _RUNNER_NAMES:
         return True
-    # Computed callable: ``[subprocess.run][0]`` / ``{"r": subprocess.run}["r"]``
-    # selects a spawn function out of a literal collection.
-    if isinstance(expr, ast.Subscript):
-        container = expr.value
-        if isinstance(container, (ast.List, ast.Tuple)):
-            return any(
-                _is_spawn_func_expr(elt, module_aliases)
-                for elt in container.elts
-            )
-        if isinstance(container, ast.Dict):
-            return any(
-                _is_spawn_func_expr(value, module_aliases)
-                for value in container.values
-            )
     return False
 
 
@@ -1648,9 +1657,10 @@ class _SpawnVisitor(ast.NodeVisitor):
         if _is_maybe_spawn_getattr(func, self.module_aliases):
             return True
         # [subprocess.run][0](...) -- spawn selected out of a collection.
-        if isinstance(func, ast.Subscript) and _is_spawn_func_expr(
-            func, self.module_aliases
-        ):
+        if isinstance(
+            func, (ast.Subscript, ast.IfExp, ast.BoolOp, ast.Starred,
+                   ast.List, ast.Tuple, ast.Dict)
+        ) and _is_spawn_func_expr(func, self.module_aliases):
             return True
         if isinstance(func, ast.Attribute) and func.attr in _SPAWN_FUNCS:
             # subprocess.run(...) / _proc_runtime.run(...)
@@ -1817,6 +1827,8 @@ def _spawn_module_aliases(
 
     def binds_direct_spawn(value: ast.AST) -> bool:
         """True when *value* denotes a direct spawn function."""
+        if isinstance(value, ast.Starred):
+            return binds_direct_spawn(value.value)
         if isinstance(value, ast.BoolOp):
             return any(binds_direct_spawn(item) for item in value.values)
         if isinstance(value, ast.IfExp):
@@ -1825,16 +1837,11 @@ def _spawn_module_aliases(
             )
         if isinstance(value, (ast.Tuple, ast.List)):
             return any(binds_direct_spawn(elt) for elt in value.elts)
+        if isinstance(value, ast.Dict):
+            return any(binds_direct_spawn(item) for item in value.values)
         if isinstance(value, ast.Subscript):
             # ``f = [os.system][0]`` / ``f = {...}[key]`` computed callable.
-            container = value.value
-            if isinstance(container, (ast.List, ast.Tuple)):
-                return any(binds_direct_spawn(elt) for elt in container.elts)
-            if isinstance(container, ast.Dict):
-                return any(
-                    binds_direct_spawn(item) for item in container.values
-                )
-            return False
+            return binds_direct_spawn(value.value)
         if isinstance(value, ast.Attribute):
             owner = _module_of_expr(value.value, modules)
             return owner is not None and _is_direct_spawn_attr(owner, value.attr)
@@ -1931,20 +1938,23 @@ class _DirectSpawnVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def _is_direct_spawn(self, func: ast.AST) -> bool:
+        if isinstance(func, ast.Starred):
+            return self._is_direct_spawn(func.value)
+        if isinstance(func, ast.BoolOp):
+            return any(self._is_direct_spawn(item) for item in func.values)
+        if isinstance(func, ast.IfExp):
+            return self._is_direct_spawn(func.body) or self._is_direct_spawn(
+                func.orelse
+            )
+        if isinstance(func, (ast.List, ast.Tuple)):
+            return any(self._is_direct_spawn(elt) for elt in func.elts)
+        if isinstance(func, ast.Dict):
+            return any(self._is_direct_spawn(item) for item in func.values)
+        if isinstance(func, ast.Subscript):
+            return self._is_direct_spawn(func.value)
         if isinstance(func, ast.Attribute):
             owner = _module_of_expr(func.value, self.modules)
             return owner is not None and _is_direct_spawn_attr(owner, func.attr)
-        if isinstance(func, ast.Subscript):
-            container = func.value
-            if isinstance(container, (ast.List, ast.Tuple)):
-                return any(
-                    self._is_direct_spawn(elt) for elt in container.elts
-                )
-            if isinstance(container, ast.Dict):
-                return any(
-                    self._is_direct_spawn(item) for item in container.values
-                )
-            return False
         if isinstance(func, ast.Name):
             return func.id in self.func_aliases
         if (
@@ -2150,7 +2160,32 @@ def test_guard_covers_computed_subscript_callables(tmp_path: Path) -> None:
         "\n"
         "def via_os_subscript():\n"
         "    spawn = [os.system][0]\n"
-        "    return spawn('tool')\n",
+        "    return spawn('tool')\n"
+        "\n"
+        "def via_nested_subscript():\n"
+        "    return [[subprocess.run]][0][0](['tool'])\n"
+        "\n"
+        "def via_ternary_container(c):\n"
+        "    return [subprocess.run if c else subprocess.Popen][0](['tool'])\n"
+        "\n"
+        "def via_boolop_container(c):\n"
+        "    return [subprocess.run or subprocess.Popen][0](['tool'])\n"
+        "\n"
+        "def via_starred_container():\n"
+        "    return [*[subprocess.run]][0](['tool'])\n"
+        "\n"
+        "def via_bound_nested():\n"
+        "    spawn = [[subprocess.run]][0][0]\n"
+        "    return spawn(['tool'])\n"
+        "\n"
+        "def via_os_nested():\n"
+        "    return [[os.system]][0][0]('tool')\n"
+        "\n"
+        "def via_os_ternary(c):\n"
+        "    return [os.system if c else os.popen][0]('tool')\n"
+        "\n"
+        "def via_os_starred():\n"
+        "    return [*[os.system]][0]('tool')\n",
         encoding="utf-8",
     )
     tree = ast.parse(probe.read_text(encoding="utf-8"))
@@ -2158,9 +2193,18 @@ def test_guard_covers_computed_subscript_callables(tmp_path: Path) -> None:
     assert "via_list_index" in qualnames
     assert "via_dict_index" in qualnames
     assert "via_bound_subscript" in qualnames
+    assert "via_nested_subscript" in qualnames
+    assert "via_ternary_container" in qualnames
+    assert "via_boolop_container" in qualnames
+    assert "via_starred_container" in qualnames
+    assert "via_bound_nested" in qualnames
     direct = {q for _, q in _find_direct_spawns(tree)}
     assert "via_os_subscript" in direct
     assert "via_list_index" in direct
+    assert "via_os_nested" in direct
+    assert "via_os_ternary" in direct
+    assert "via_os_starred" in direct
+    assert "via_bound_nested" in direct
 
 
 def test_guard_fails_on_synthetic_violation(tmp_path: Path) -> None:
@@ -3588,6 +3632,16 @@ def test_none_override_deletes_key(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert "git_dir" not in lowered
     assert lowered["PATH"] == "/bin"
+
+
+def test_string_override_replaces_case_variant_key() -> None:
+    env = build_child_env(
+        {"GIT_CONFIG_GLOBAL": "/dev/null"},
+        base={"git_config_global": "/evil", "PATH": "/bin"},
+    )
+    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert "git_config_global" not in env
+    assert env["PATH"] == "/bin"
 
 
 def test_base_honored(monkeypatch: pytest.MonkeyPatch) -> None:
