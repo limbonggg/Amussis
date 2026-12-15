@@ -69,7 +69,12 @@ def item_explain(item: WorkQueueItem) -> dict[str, Any]:
                 if initial else
                 "Sorted by dimension impact (score headroom × weight), then subjective score."
             ),
-            "ranking_factors": ["estimated_impact desc", "subjective_score asc", "id asc"],
+            "ranking_factors": [
+                "judgment preference asc",
+                "estimated_impact desc",
+                "subjective_score asc",
+                "id asc",
+            ],
         }
 
     detail = detail_dict(item)
@@ -78,9 +83,15 @@ def item_explain(item: WorkQueueItem) -> dict[str, Any]:
     is_review = bool(item.get("is_review"))
     ranking_factors: list[str]
     if is_subjective:
-        ranking_factors = ["estimated_impact desc", "subjective_score asc", "id asc"]
+        ranking_factors = [
+            "judgment preference asc",
+            "estimated_impact desc",
+            "subjective_score asc",
+            "id asc",
+        ]
     elif is_review:
         ranking_factors = [
+            "judgment preference asc",
             "estimated_impact desc",
             "confidence asc",
             "review_weight desc",
@@ -88,7 +99,13 @@ def item_explain(item: WorkQueueItem) -> dict[str, Any]:
             "id asc",
         ]
     else:
-        ranking_factors = ["estimated_impact desc", "confidence asc", "count desc", "id asc"]
+        ranking_factors = [
+            "judgment preference asc",
+            "estimated_impact desc",
+            "confidence asc",
+            "count desc",
+            "id asc",
+        ]
     explain = {
         "kind": "issue",
         "estimated_impact": item.get("estimated_impact", 0.0),

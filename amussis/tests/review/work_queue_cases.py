@@ -212,6 +212,7 @@ def test_explain_payload_added_when_requested():
     item = queue["items"][0]
     assert "explain" in item
     assert item["explain"]["ranking_factors"] == [
+        "judgment preference asc",
         "estimated_impact desc",
         "confidence asc",
         "count desc",

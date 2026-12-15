@@ -852,6 +852,37 @@ def test_queued_persisted_request_postflight_phases_agree(
             LIFECYCLE_PHASE_REVIEW_INITIAL,
         ),
         (
+            # Persisted request outside the scan path must not manufacture
+            # initial review; both derivations stay path-scoped.
+            lambda: (
+                {
+                    "queue_order": [],
+                    "plan_start_scores": {"strict": 80.0},
+                },
+                {
+                    "issues": {
+                        "subjective_review::src/app.py::changed": {
+                            **_unassessed_request(
+                                "subjective_review::src/app.py::changed"
+                            ),
+                            "file": "src/app.py",
+                        },
+                    },
+                    "work_items": {
+                        "subjective_review::src/app.py::changed": {
+                            **_unassessed_request(
+                                "subjective_review::src/app.py::changed"
+                            ),
+                            "file": "src/app.py",
+                        },
+                    },
+                    "scan_count": 5,
+                    "scan_path": "src/sub",
+                },
+            ),
+            LIFECYCLE_PHASE_SCAN,
+        ),
+        (
             # Queued but suppressed: alive in state, never served.
             lambda: (
                 {

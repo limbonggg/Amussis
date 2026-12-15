@@ -14,16 +14,12 @@ from amussis.engine.contracts.state_reads import (
     work_items_of,
 )
 from amussis.engine.contracts.state_types import StateModel
+from amussis.engine.state_api import path_scoped_issues
 from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
 from amussis.engine._plan.schema.constants import (
-    PRE_REVIEW_WORKFLOW_IDS,
-    WORKFLOW_COMMUNICATE_SCORE_ID,
-    WORKFLOW_CREATE_PLAN_ID,
-    WORKFLOW_DEFERRED_DISPOSITION_ID,
-    WORKFLOW_RUN_SCAN_ID,
-    WORKFLOW_SCORE_CHECKPOINT_ID,
-    QueueSyncResult,
-    is_synthetic_id,
+    PRE_REVIEW_WORKFLOW_IDS, WORKFLOW_COMMUNICATE_SCORE_ID, WORKFLOW_CREATE_PLAN_ID,
+    WORKFLOW_DEFERRED_DISPOSITION_ID, WORKFLOW_RUN_SCAN_ID,
+    WORKFLOW_SCORE_CHECKPOINT_ID, QueueSyncResult, is_synthetic_id,
 )
 from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
 from amussis.engine._plan.operations.meta import append_log_entry
@@ -105,7 +101,9 @@ def _resolve_reconcile_display_phase(
     )
 
     if policy is None:
-        policy = compute_subjective_visibility(state, target_strict=95.0, plan=plan)
+        policy = compute_subjective_visibility(
+            state, target_strict=target_strict, plan=plan
+        )
     # Objective/CI suppresses subjective lanes outright.
     suppressed = subjective_synthesis_suppressed(state)
     # Initial review is the snapshot's initial lane: split shared-builder
@@ -113,7 +111,9 @@ def _resolve_reconcile_display_phase(
     # Persisted requests likewise serve the postflight lane below.
     from amussis.engine.work_queue import build_subjective_items
 
-    subjective_issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    subjective_issues = path_scoped_issues(
+        work_items_of(state) or coerce_mapping(state.get("issues")), scan_path_of(state)
+    )
     has_initial_review = any(
         item.get("initial_review")
         for item in build_subjective_items(

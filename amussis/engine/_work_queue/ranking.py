@@ -281,7 +281,7 @@ def build_issue_items(
 
 
 def _judgment_preference(item: WorkQueueItem) -> int:
-    """Rank judgment findings ahead of auto-queue trivia in natural order."""
+    """Rank judgment detectors ahead of all non-judgment detectors."""
     return 0 if is_judgment_detector(str(item.get("detector", ""))) else 1
 
 
@@ -318,6 +318,7 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
     if kind == "subjective_dimension" or item.get("is_subjective") or is_subjective_issue(item):
         return (
             _RANK_ISSUE,
+            _judgment_preference(item),
             -impact,
             subjective_score_value(item),
             0,
