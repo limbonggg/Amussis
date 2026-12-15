@@ -62,8 +62,9 @@ def _member_absence_evidenced(
     established the cross-state union (``known_ids``) with every sibling
     readable — absence from every readable state is then scan-verified,
     including a load-repair drop. Without that union (or with an
-    unreadable sibling), or for an unverified resolution kind, the member
-    needs an explicit disposition before the cluster may complete.
+    unreadable sibling), and with no live supersession target, absence
+    alone is not evidence; an unverified resolution kind also needs an
+    explicit disposition before the cluster may complete.
     """
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     issue = issues.get(fid)
