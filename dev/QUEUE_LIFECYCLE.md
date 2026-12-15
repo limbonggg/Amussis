@@ -97,8 +97,9 @@ user reactivates or permanently dispositions them.
   from that union is scan-verified absence evidence, including a member
   dropped by load repair; the cluster may complete around it.
 - Without the union (`known_ids=None`), or when a sibling state is
-  unreadable, absence is not evidence: the member needs an explicit
-  disposition before the cluster may complete.
+  unreadable, absence alone is not evidence (a supersession pointing at a
+  live record still counts): the member needs an explicit disposition
+  before the cluster may complete.
 - An empty active cluster whose members carry unverified resolution kinds
   (for example `scan_out_of_scope`) stays active until an explicit
   operator disposition resolves the members; no time-out or janitor pass
