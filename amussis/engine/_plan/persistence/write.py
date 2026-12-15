@@ -124,20 +124,22 @@ def save_plan(
                 if plan_path.exists() or legacy.exists()
                 else None
             )
+            from amussis.engine.state_api import has_sibling_state_files
+
+            has_siblings = has_sibling_state_files(plan_path)
             state = empty_state()
             if plan_path.exists() and not _is_legacy_plan_file(plan_path):
                 state = load_state(plan_path)
             if rename is not None:
                 rewrite_plan_refs(plan, rename)
             state["plan"] = cast(PlanModel, plan)
-            from amussis.engine.state_api import has_sibling_state_files
 
             try:
                 save_state(
                     state,
                     plan_path,
                     rotate_backup=rotate_backup,
-                    stats_fresh=not has_sibling_state_files(plan_path),
+                    stats_fresh=not has_siblings,
                 )
             except OSError as ex:
                 logger.error("Failed to write plan to %s: %s", plan_path, ex)

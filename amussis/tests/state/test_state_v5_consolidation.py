@@ -1491,6 +1491,43 @@ class TestV3SiblingPlanRewrite:
         loaded = load_state(target)
         assert loaded["stats"]["total"] == 1
 
+    def test_plan_only_write_checks_siblings_before_consolidating_load(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from amussis.engine import state_api
+        from amussis.engine._plan.persistence import save_plan as _save_plan
+        from amussis.engine.plan_state import empty_plan
+
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(
+            target,
+            _v4_doc(version=5, work_items={}, stats={"total": 0}),
+        )
+        _write(
+            sibling,
+            _v4_doc(
+                version=5,
+                work_items={"review::sibling::1": _issue("review::sibling::1")},
+                stats={"total": 1},
+            ),
+        )
+        real_load = state_api.load_state
+
+        def load_then_rotate(path: Path) -> Any:
+            loaded = real_load(path)
+            sibling.unlink(missing_ok=True)
+            return loaded
+
+        monkeypatch.setattr(state_api, "load_state", load_then_rotate)
+
+        _save_plan(empty_plan(), target)
+
+        loaded = load_state(target)
+        assert loaded["stats"]["total"] == 1
+
     def test_held_mutate_state_byte_identical_still_rewrites_plan(
         self, tmp_path: Path
     ) -> None:

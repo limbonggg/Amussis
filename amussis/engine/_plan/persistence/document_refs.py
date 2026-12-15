@@ -8,6 +8,18 @@ from typing import Any
 from amussis.engine.contracts.plan_types import PlanModel
 
 
+def _sibling_state_document(plan_path: Path) -> Path | None:
+    """Return the first state artifact beside a legacy plan path."""
+    for candidate in sorted(plan_path.parent.glob("state*.json")):
+        name = candidate.name
+        if name == "state.json" or (
+            name.startswith("state-") and name.endswith(".json")
+        ):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def _plan_ref_rename(plan_path: Path, state_path: Path | None = None):
     """Return the pre-v4 rename callable for *plan_path*, or ``None``."""
     from amussis.engine.state_api import v4_rename_for
@@ -19,6 +31,8 @@ def _plan_ref_rename(plan_path: Path, state_path: Path | None = None):
             else plan_path
         )
     if not state_path.exists():
+        state_path = _sibling_state_document(plan_path)
+    if state_path is None or not state_path.exists():
         return None
     return v4_rename_for(state_path)
 

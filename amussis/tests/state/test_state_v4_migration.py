@@ -482,6 +482,29 @@ class TestPlanRewrite:
             _SEC_NEW,
         ]
 
+    def test_plain_legacy_plan_uses_custom_state_sibling_for_rekey(
+        self, tmp_path: Path
+    ):
+        state_path = tmp_path / "state-py.json"
+        plan_path = tmp_path / "plan.json"
+        state_path.write_text(
+            json.dumps(_v3_state(), indent=2) + "\n", encoding="utf-8"
+        )
+        plan_path.write_text(
+            json.dumps(_v3_plan(), indent=2) + "\n", encoding="utf-8"
+        )
+
+        loaded = _load_plan(plan_path)
+        status = resolve_plan_load_status(plan_path)
+
+        assert loaded["queue_order"][0] == "unused::src/calculator.py::os"
+        assert loaded["queue_order"][1] == _SEC_NEW
+        assert status.raw_members is not None
+        assert status.raw_members["epic/demo"] == [
+            "unused::src/calculator.py::os",
+            _SEC_NEW,
+        ]
+
     def test_noop_transaction_rewrites_nothing(self, tmp_path: Path):
         state_path, plan_path = _migrate(tmp_path)
         before_state = state_path.read_text(encoding="utf-8")
