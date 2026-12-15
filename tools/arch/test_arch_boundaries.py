@@ -631,6 +631,9 @@ _RATCHET_MODULES = {
     "tools/arch/test_state_umbrella_ratchet.py": _RATCHET_STATE_UMBRELLA_TESTS,
     "tools/arch/test_filesize_ratchet.py": _RATCHET_FILESIZE_TESTS,
 }
+_RATCHET_PARAMETER_COUNTS = {
+    "test_plan_rule_revokes_triage_exemptions": len(REVOKED_PLAN_EXEMPTIONS),
+}
 RATCHET_TESTS = frozenset().union(*_RATCHET_MODULES.values())
 
 
@@ -705,7 +708,8 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
     )
 
     junit = tmp_path / "ratchet.xml"
-    files = [str(REPO / rel) for rel in rel_files]
+    selected = RATCHET_TESTS - {"test_ratchet_tests_are_collected_and_executed"}
+    k_expr = " or ".join(sorted(selected))
     try:
         proc = subprocess.run(
             [
@@ -716,9 +720,8 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
                 "-p",
                 "no:cacheprovider",
                 "-k",
-                "not test_ratchet_tests_are_collected_and_executed",
+                k_expr,
                 f"--junitxml={junit}",
-                *files,
             ],
             cwd=REPO,
             env={**os.environ, **child_sandbox_env()},
@@ -733,28 +736,37 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         ) from exc
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
-    executed: set[tuple[str, str]] = set()
-    skipped: set[tuple[str, str]] = set()
+    executed: dict[tuple[str, str], set[str]] = {}
+    skipped: dict[tuple[str, str], set[str]] = {}
     for case in ET.parse(junit).iter("testcase"):
-        base = case.attrib.get("name", "").split("[", 1)[0]
+        full_name = case.attrib.get("name", "")
+        base = full_name.split("[", 1)[0]
         key = (case.attrib.get("classname", ""), base)
         if any(child.tag in {"failure", "error"} for child in case):
             continue
         if any(child.tag == "skipped" for child in case):
-            skipped.add(key)
+            skipped.setdefault(key, set()).add(full_name)
             continue
-        executed.add(key)
+        executed.setdefault(key, set()).add(full_name)
 
     expected_keys = {(module, name) for name, module in expected.items()}
-    skipped_expected = sorted(expected_keys & skipped)
-    assert not skipped_expected, (
-        f"{len(skipped_expected)} architecture guard(s) were skipped: "
-        f"{skipped_expected}.  A skipped guard is decoration."
-    )
-    missing = sorted(expected_keys - executed)
-    assert not missing, (
-        f"{len(missing)} architecture guard(s) were not executed: {missing}.  "
-        "A guard that is not collected or is skipped is decoration."
+    problems: list[str] = []
+    for module, name in sorted(expected_keys):
+        key = (module, name)
+        skipped_cases = sorted(skipped.get(key, set()))
+        if skipped_cases:
+            problems.append(f"{module}::{name} skipped {skipped_cases}")
+            continue
+        expected_count = _RATCHET_PARAMETER_COUNTS.get(name, 1)
+        ran = executed.get(key, set())
+        if len(ran) != expected_count:
+            problems.append(
+                f"{module}::{name} expected {expected_count} case(s), "
+                f"executed {len(ran)}"
+            )
+    assert not problems, (
+        f"{len(problems)} architecture guard(s) were not fully executed:\n  "
+        + "\n  ".join(problems)
     )
 
 
