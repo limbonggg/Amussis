@@ -92,14 +92,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
   with a complete dirty detector alongside clean incomplete detectors now
   carries the top-level qualifier, aligns per-language rows with their
   recomputed slice, and shows the qualifier in status, plan, scorecard, scan
-  summaries, and communicate-score baselines. The integrity banner renders the
-  stored scoring reason, keeping synthesized-denominator advice for the fresh
-  case only.
+  summaries, and communicate-score baselines. The terminal status line also
+  names dimensions that fully abstained alongside partially measured rows.
+  The integrity banner renders the stored scoring reason and prints both the
+  kept and synthesized denominator advice when a mixed reason names both.
 - **Sibling-owned plan members survive reconciliation.** The absence fallback
   requires an id to be absent from the known-id union, pre-normalization
-  sibling members are restored for manual clusters without fighting
-  auto-cluster protection, and persisted subjective requests keep stored queue
-  metadata while unscored requests no longer carry a default 100 score.
+  sibling memberships are snapshotted before load normalization and restored
+  for manual clusters (falling back to the tombstone's origin cluster) without
+  fighting auto-cluster protection, and persisted subjective requests keep
+  stored queue metadata while unscored requests no longer carry a default 100
+  score.
 - **Twin occurrence pairing keeps dispositions on the surviving finding.**
   When a shrinking occurrence group mixes open and disposition-carrying twins,
   the disposition record takes the surviving slot, evicted open records park on
@@ -108,11 +111,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   main-thread calls route SIGTERM through the same tree cleanup and exit
   `128 + signal`; cleanup failures never replace the original interrupt.
   Spawn guard coverage includes `getoutput`/`getstatusoutput`,
-  literal-collection callables, star imports, and unparseable files (fail
-  closed). Read-only Git probes neutralize ambient config/placement keys and
-  disable promisor lazy fetch where supported; sibling state reads are
-  bounded at 64 MiB and warn by filename when unreadable, oversize, or
-  truncated.
+  nested collection/conditional callables, star imports, and unparseable
+  files (fail closed). Read-only Git probes neutralize ambient config and
+  placement keys and disable promisor lazy fetch where supported; sibling
+  state reads are bounded at 64 MiB and warn by filename when unreadable,
+  oversize, or truncated.
 - **Python unused-detector and jscpd report boundaries are explicit.**
   Missing-linter and consent-refusal coverage both use the
   `tool_execution_refused` reason, distinguished by their remediation text in
