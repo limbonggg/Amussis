@@ -379,6 +379,7 @@ def remove_ignored_issues(state: StateModel, pattern: str) -> int:
 
 _HEX8_RE = re.compile(r'^[0-9a-f]{8}$')
 _OCCURRENCE_RE = re.compile(r"#(\d+)$")
+_DISPOSITION_STATUSES = frozenset({"wontfix", "false_positive"})
 
 
 def _strip_occurrence(segment: str) -> str:
@@ -407,24 +408,27 @@ def _occurrence_groups(ids: Iterable[str]) -> dict[str, list[tuple[int, str]]]:
 
 
 def _reconcile_occurrences(existing: dict, current_ids: Iterable[str]) -> dict[str, str]:
-    """Pair old occurrences to incoming ones by match unit, index order (§4).
-
-    A survivor whose suffix changed is re-keyed in place (key + ``id``
-    move together); status/notes are untouched — pairing completes
-    nothing. Re-keys are staged so a rotation never clobbers a record.
-    """
+    """Pair old occurrences by match unit (§4): index order, except a
+    shrinking unit puts disposition-carrying records on the earliest slots.
+    Survivors re-key in place (status/notes untouched); re-keys staged."""
     incoming_groups = _occurrence_groups(dict.fromkeys(str(i) for i in current_ids))  # dedupe refreshes
     existing_groups = _occurrence_groups(existing.keys())
+    disposition_ids = {
+        oid for oid, rec in existing.items()
+        if isinstance(rec, Mapping) and rec.get("status") in _DISPOSITION_STATUSES}
     rekeys: list[tuple[str, str]] = []
-    for unit, incoming_members in incoming_groups.items():
-        existing_members = existing_groups.get(unit)
-        if not existing_members:
+    for unit, incoming in incoming_groups.items():
+        members = existing_groups.get(unit)
+        if not members:
             continue
-        for (_old_index, old_id), (_new_index, new_id) in zip(
-            existing_members, incoming_members, strict=False
-        ):
-            if old_id != new_id:
-                rekeys.append((old_id, new_id))
+        shrinking = len(members) > len(incoming)
+        ranked = sorted(members, key=lambda m: shrinking and m[1] not in disposition_ids)
+        kept_ids = [m[1] for m in ranked[: len(incoming)]]
+        new_ids = [mid for _i, mid in incoming]
+        free_ids = [mid for mid in kept_ids if mid not in new_ids]
+        evicted_ids = [mid for _i, mid in members if mid in new_ids and mid not in kept_ids]
+        pairs = [*zip(kept_ids, new_ids, strict=False), *zip(evicted_ids, free_ids, strict=False)]
+        rekeys.extend(pair for pair in pairs if pair[0] != pair[1])
     staged = {old_id: existing.pop(old_id) for old_id, _new_id in rekeys}
     for old_id, new_id in rekeys:
         record = staged[old_id]
@@ -432,8 +436,7 @@ def _reconcile_occurrences(existing: dict, current_ids: Iterable[str]) -> dict[s
             record["id"] = new_id
         existing[new_id] = record
     mapping = dict(rekeys)
-    # Remap merge-group edges stored on other records (``merged_from`` /
-    # ``merged_into``) or the deferred-merge pass loses the group.
+    # Remap merge-group edges on other records or the deferred-merge pass loses the group.
     for record in existing.values():
         if not isinstance(record, dict):
             continue

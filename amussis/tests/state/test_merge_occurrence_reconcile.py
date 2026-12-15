@@ -257,6 +257,192 @@ def test_no_implicit_completion_of_wontfix_on_rekey() -> None:
     assert existing[bare]["resolved_at"] == FIRST
 
 
+# --- disposition-carrying twins (issue #59) -------------------------------------
+#
+# Twins are position-free slots: deleting the open twin re-mints the
+# wontfix survivor as bare. Index pairing alone would pair the open bare
+# record to that survivor (laundering the wontfix into open debt) and
+# strand the wontfix #2 unpaired forever. A shrinking unit therefore
+# keeps disposition-carrying records ahead of open ones; an evicted
+# open record takes a vacated slot and still resolves through absence.
+
+
+def test_open_twin_deleted_wontfix_survivor_keeps_disposition() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    wontfix = _record(second, line=9, note="keep: wontfix twin", status="wontfix")
+    wontfix["resolved_at"] = FIRST
+    open_twin = _record(bare, line=1, note="open twin")
+    open_twin["first_seen"] = "2024-06-01T00:00:00+00:00"
+    existing = {bare: open_twin, second: wontfix}
+    # The physical bare (open) occurrence is deleted; the survivor
+    # (formerly #2, line 9) re-mints as bare on rescan.
+    diff = _scan(_state(existing), [_issue(bare, line=9)])
+
+    assert set(existing) == {bare, second}
+    assert existing[bare]["status"] == "wontfix"
+    assert existing[bare]["note"] == "keep: wontfix twin"
+    assert existing[bare]["resolved_at"] == FIRST
+    assert existing[bare]["first_seen"] == FIRST
+    assert existing[second]["status"] == "auto_resolved"
+    assert existing[second]["resolution_kind"] == "scan_absent"
+    assert existing[second]["first_seen"] == "2024-06-01T00:00:00+00:00"
+    assert diff["auto_resolved"] == 1
+    assert diff["new"] == 0
+
+
+def test_open_twin_deleted_wontfix_bare_survivor_keeps_disposition() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    wontfix = _record(bare, line=1, note="keep: wontfix twin", status="wontfix")
+    wontfix["resolved_at"] = FIRST
+    open_twin = _record(second, line=9, note="open twin")
+    open_twin["first_seen"] = "2024-06-01T00:00:00+00:00"
+    existing = {bare: wontfix, second: open_twin}
+    # Symmetric placement: the physical #2 (open) occurrence is deleted;
+    # the wontfix bare survivor re-mints as bare on rescan.
+    diff = _scan(_state(existing), [_issue(bare, line=1)])
+
+    assert set(existing) == {bare, second}
+    assert existing[bare]["status"] == "wontfix"
+    assert existing[bare]["note"] == "keep: wontfix twin"
+    assert existing[bare]["resolved_at"] == FIRST
+    assert existing[second]["status"] == "auto_resolved"
+    assert existing[second]["resolution_kind"] == "scan_absent"
+    assert existing[second]["first_seen"] == "2024-06-01T00:00:00+00:00"
+    assert diff["auto_resolved"] == 1
+    assert diff["new"] == 0
+
+
+def test_false_positive_twin_wins_pairing_over_open() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    attested = _record(second, line=9, note="attested twin", status="false_positive")
+    attested["resolved_at"] = FIRST
+    existing = {bare: _record(bare, line=1, note="open twin"), second: attested}
+    # The open twin is deleted; the false-positive survivor re-mints bare.
+    # The attested record wins the slot (and reopens on reappearance when
+    # not canonical, the standard semantics); the evicted open record
+    # auto-resolves absent, leaving one open record for one defect.
+    diff = _scan(_state(existing), [_issue(bare, line=9)])
+
+    assert set(existing) == {bare, second}
+    assert existing[bare]["status"] == "open"
+    assert existing[bare]["reopen_count"] == 1
+    assert existing[bare]["first_seen"] == FIRST
+    assert existing[second]["status"] == "auto_resolved"
+    assert existing[second]["resolution_kind"] == "scan_absent"
+    assert diff["auto_resolved"] == 1
+    assert diff["new"] == 0
+
+
+def test_three_twins_wontfix_takes_bare_slot_on_shrink() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    third = "unused::a.py::os#3"
+    open_one = _record(bare, line=1, note="open one")
+    open_one["first_seen"] = "2023-01-01T00:00:00+00:00"
+    wontfix = _record(second, line=9, note="keep: wontfix twin", status="wontfix")
+    wontfix["resolved_at"] = FIRST
+    existing = {
+        bare: open_one,
+        second: wontfix,
+        third: _record(third, line=20, note="open three"),
+    }
+    # The unit shrinks 3 -> 2 (the earliest open twin deleted): the
+    # disposition record must take the earliest incoming slot itself,
+    # not merely survive on its old #2 slot while the open record
+    # keeps bare.
+    diff = _scan(_state(existing), [_issue(bare, line=9), _issue(second, line=20)])
+
+    assert set(existing) == {bare, second, third}
+    assert existing[bare]["status"] == "wontfix"
+    assert existing[bare]["note"] == "keep: wontfix twin"
+    assert existing[bare]["resolved_at"] == FIRST
+    assert existing[second]["status"] == "open"
+    assert existing[second]["first_seen"] == "2023-01-01T00:00:00+00:00"
+    assert existing[third]["status"] == "auto_resolved"
+    assert existing[third]["resolution_kind"] == "scan_absent"
+    assert diff["auto_resolved"] == 1
+    assert diff["new"] == 0
+
+
+def test_triple_shrink_parks_evicted_without_overwriting_sibling() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    third = "unused::a.py::os#3"
+    open_one = _record(bare, line=1, note="open one")
+    open_one["first_seen"] = "2023-01-01T00:00:00+00:00"
+    open_two = _record(second, line=9, note="open two")
+    open_two["first_seen"] = "2024-06-01T00:00:00+00:00"
+    wontfix = _record(third, line=20, note="keep: wontfix twin", status="wontfix")
+    wontfix["resolved_at"] = FIRST
+    existing = {bare: open_one, second: open_two, third: wontfix}
+    # 3 -> 1 shrink: the wontfix record takes the bare slot. The evicted
+    # bare record must park on a slot vacated by a kept record (#3), not
+    # on a still-occupied sibling slot (#2) — all three records survive,
+    # both opens resolving absent.
+    diff = _scan(_state(existing), [_issue(bare, line=20)])
+
+    assert set(existing) == {bare, second, third}
+    assert existing[bare]["status"] == "wontfix"
+    assert existing[bare]["note"] == "keep: wontfix twin"
+    assert existing[second]["status"] == "auto_resolved"
+    assert existing[second]["resolution_kind"] == "scan_absent"
+    assert existing[second]["first_seen"] == "2024-06-01T00:00:00+00:00"
+    assert existing[third]["status"] == "auto_resolved"
+    assert existing[third]["resolution_kind"] == "scan_absent"
+    assert existing[third]["first_seen"] == "2023-01-01T00:00:00+00:00"
+    assert diff["auto_resolved"] == 2
+    assert diff["new"] == 0
+
+
+def test_equal_count_scan_does_not_reorder_disposition_twin() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    wontfix = _record(second, line=9, note="keep: wontfix twin", status="wontfix")
+    wontfix["resolved_at"] = FIRST
+    existing = {bare: _record(bare, line=1, note="open one"), second: wontfix}
+    # Nothing deleted (both occurrences still reported): pairing must not
+    # churn slots just because a disposition exists — index order stands.
+    diff = _scan(_state(existing), [_issue(bare, line=1), _issue(second, line=9)])
+
+    assert set(existing) == {bare, second}
+    assert existing[bare]["status"] == "open"
+    assert existing[bare]["note"] == "open one"
+    assert existing[second]["status"] == "wontfix"
+    assert existing[second]["note"] == "keep: wontfix twin"
+    assert diff["auto_resolved"] == 0
+    assert diff["new"] == 0
+
+
+def test_evicted_open_twin_held_when_detector_suspect() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    wontfix = _record(second, line=9, note="keep: wontfix twin", status="wontfix")
+    wontfix["resolved_at"] = FIRST
+    existing = {bare: _record(bare, line=1, note="open twin"), second: wontfix}
+    current_ids, _n, _r, _b, _i, _c = upsert_issues(
+        existing, [_issue(bare, line=9)], [], NOW, lang="python"
+    )
+    resolved, _lang, _oos, _det = verify_disappeared(
+        existing,
+        current_ids,
+        {"unused"},
+        NOW,
+        lang="python",
+        scan_path=None,
+        confirmed_detectors=set(),
+    )
+
+    # The wontfix record took the survivor slot; the evicted open record
+    # survives on the vacated slot and the suspect guard holds it open
+    # (absence inference must not resolve it on an unconfirmed scan).
+    assert resolved == 0
+    assert existing[bare]["status"] == "wontfix"
+    assert existing[second]["status"] == "open"
+
+
 # --- suspect guard interaction (§5: absence path not weakened) -----------------
 
 
