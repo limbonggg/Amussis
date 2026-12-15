@@ -386,8 +386,6 @@ def _supersede_nonactionable_action_references(
     *,
     now: str,
     result: ReconcileResult,
-    known_ids: set[str] | None = None,
-    has_unreadable_sibling: bool = False,
 ) -> None:
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for fid in sorted(_action_referenced_plan_issue_ids(plan)):
@@ -395,13 +393,6 @@ def _supersede_nonactionable_action_references(
         if issue is None:
             continue
         if issue.get("status") in _ALIVE_STATUSES:
-            continue
-        if id_kept_from_other_language(
-            state,
-            fid,
-            known_ids=known_ids,
-            has_unreadable_sibling=has_unreadable_sibling,
-        ):
             continue
         if _has_durable_skip(plan, fid):
             _remove_action_references(plan, fid, now)

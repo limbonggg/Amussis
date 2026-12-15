@@ -9,6 +9,9 @@ absence path (``verify_disappeared`` / suspect guard) untouched.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
+from amussis.engine._state.filtering import _reconcile_occurrences
 from amussis.engine._state.merge_issues import upsert_issues, verify_disappeared
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 
@@ -175,6 +178,47 @@ def test_occurrence_fix_both_both_resolve() -> None:
     assert existing[bare]["status"] == "auto_resolved"
     assert existing[second]["status"] == "auto_resolved"
     assert diff["auto_resolved"] == 2
+
+
+def test_reconcile_tolerates_unhashable_disposition_status() -> None:
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    weird = _record(bare, line=1, note="weird")
+    weird["status"] = ["wontfix"]
+    existing = {
+        bare: weird,
+        second: _record(second, line=9, note="keep", status="wontfix"),
+    }
+    mapping = _reconcile_occurrences(existing, [bare, second])
+
+    assert mapping == {}
+    assert existing[bare] is weird
+    assert existing[second]["status"] == "wontfix"
+
+
+def test_reconcile_does_not_rank_non_dict_mapping_carrier() -> None:
+    class _Record(Mapping[str, object]):
+        def __init__(self, data: dict):
+            self._data = data
+
+        def __getitem__(self, key: str) -> object:
+            return self._data[key]
+
+        def __iter__(self):
+            return iter(self._data)
+
+        def __len__(self) -> int:
+            return len(self._data)
+
+    bare = "unused::a.py::os"
+    second = "unused::a.py::os#2"
+    carrier = _Record(_record(second, line=9, status="wontfix"))
+    existing = {bare: _record(bare, line=1, note="open"), second: carrier}
+    mapping = _reconcile_occurrences(existing, [bare])
+
+    assert mapping == {}
+    assert existing[bare]["status"] == "open"
+    assert existing[second] is carrier
 
 
 def test_occurrence_extras_open_new() -> None:

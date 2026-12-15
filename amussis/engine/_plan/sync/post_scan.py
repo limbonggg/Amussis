@@ -19,7 +19,12 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
 from amussis.engine._plan.schema.constants import is_synthetic_id
-from amussis.engine._plan.persistence import load_plan, plan_lock, save_plan
+from amussis.engine._plan.persistence import (
+    load_plan,
+    plan_lock,
+    raw_cluster_memberships,
+    save_plan,
+)
 from amussis.engine._plan.lifecycle.mode import (
     carry_forward_subjective_review,
     current_lifecycle_phase,
@@ -215,6 +220,7 @@ def apply_plan_reconciliation(
     *,
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
+    raw_members: dict[str, list[str]] | None = None,
 ) -> tuple[bool, int]:
     """Reconcile the plan against the scanned state.
 
@@ -229,6 +235,7 @@ def apply_plan_reconciliation(
         state,
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
+        raw_members=raw_members,
     )
     return bool(recon.changes), len(recon.resurfaced)
 
@@ -293,6 +300,7 @@ def _reconcile_plan_post_scan_locked(
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
         plan = load_plan(plan_path)
+        raw_members = raw_cluster_memberships(plan_path)
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.warning("Plan reconciliation skipped (load failed): %s", exc)
         # Nothing was reconciled, so the state the scan already saved is final.
@@ -338,6 +346,7 @@ def _reconcile_plan_post_scan_locked(
         state=state,
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
+        raw_members=raw_members,
     )
     dirty = post_scan_changed or dirty
     # Post-structural verdict is truth: a scan whose supersession drains

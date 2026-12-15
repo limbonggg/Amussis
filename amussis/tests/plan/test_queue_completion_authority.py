@@ -493,6 +493,94 @@ def test_pre_tombstoned_sibling_member_not_stripped_before_completion(tmp_path) 
     assert result.clusters_completed == []
 
 
+def test_loaded_plan_restores_sibling_member_stripped_by_normalization(tmp_path) -> None:
+    import json
+
+    from amussis.engine._plan.persistence import load_plan, raw_cluster_memberships
+    from amussis.engine._plan.sync.post_scan import collect_known_issue_ids
+
+    sibling = "complexity::src/auth/session.ts::12"
+    dead = "complexity::src/removed_module.py::3"
+    (tmp_path / "state-typescript.json").write_text(
+        json.dumps({"work_items": {sibling: {"id": sibling, "status": "open"}}}),
+        encoding="utf-8",
+    )
+    state = _state_with({})
+    known_ids, unreadable = collect_known_issue_ids(tmp_path / "state.json", state)
+    assert sibling in (known_ids or set())
+    plan = _plan_with_cluster([sibling, dead])
+    plan["superseded"][sibling] = {
+        "original_id": sibling,
+        "original_detector": "complexity",
+        "original_file": "src/auth/session.ts",
+        "original_summary": "",
+        "status": "superseded",
+        "superseded_at": "2026-11-01T00:00:00Z",
+        "remapped_to": None,
+        "candidates": [],
+    }
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+    raw = raw_cluster_memberships(plan_path)
+    loaded = load_plan(plan_path)
+    assert raw is not None
+    assert sibling in raw["c"]
+    assert sibling not in loaded["clusters"]["c"]["issue_ids"]
+
+    result = reconcile_plan_after_scan(
+        loaded,
+        state,
+        known_ids=known_ids,
+        has_unreadable_sibling=unreadable,
+        raw_members=raw,
+    )
+    assert sibling in loaded["clusters"]["c"]["issue_ids"]
+    assert sibling not in loaded["superseded"]
+    assert dead in loaded["superseded"]
+    assert loaded["clusters"]["c"]["execution_status"] == "active"
+    assert result.clusters_completed == []
+
+
+def test_reconcile_seeds_origin_cluster_from_tombstone_without_raw(tmp_path) -> None:
+    import json
+
+    from amussis.engine._plan.sync.post_scan import collect_known_issue_ids
+
+    sibling = "complexity::src/auth/session.ts::12"
+    dead = "complexity::src/removed_module.py::3"
+    (tmp_path / "state-typescript.json").write_text(
+        json.dumps({"work_items": {sibling: {"id": sibling, "status": "open"}}}),
+        encoding="utf-8",
+    )
+    state = _state_with({})
+    known_ids, unreadable = collect_known_issue_ids(tmp_path / "state.json", state)
+    plan = _plan_with_cluster([sibling, dead])
+    plan["clusters"]["c"]["issue_ids"] = [dead]
+    plan["superseded"][sibling] = {
+        "original_id": sibling,
+        "original_detector": "complexity",
+        "original_file": "src/auth/session.ts",
+        "original_summary": "",
+        "status": "superseded",
+        "superseded_at": "2026-11-01T00:00:00Z",
+        "remapped_to": None,
+        "candidates": [],
+        "origin_cluster": "c",
+    }
+
+    result = reconcile_plan_after_scan(
+        plan,
+        state,
+        known_ids=known_ids,
+        has_unreadable_sibling=unreadable,
+    )
+    assert sibling in plan["clusters"]["c"]["issue_ids"]
+    assert sibling not in plan["superseded"]
+    assert dead in plan["superseded"]
+    assert result.clusters_completed == []
+
+
 def test_auto_cluster_protected_sibling_member_stays_stripped(tmp_path) -> None:
     """Restore must not fight protection sanitation in auto clusters.
 

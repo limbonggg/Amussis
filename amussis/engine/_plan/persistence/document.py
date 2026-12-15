@@ -305,6 +305,36 @@ def load_plan(path: Path | None = None) -> PlanModel:
     return status.plan or empty_plan()
 
 
+def raw_cluster_memberships(path: Path | None = None) -> dict[str, list[str]] | None:
+    """Raw cluster memberships from disk before load normalization strips them.
+
+    ``None`` means no readable raw document (missing, malformed, or no
+    clusters mapping); callers then fall back to the live plan snapshot.
+    """
+    plan_path = path or _default_plan_file()
+    for candidate in (plan_path, backup_path(plan_path)):
+        if not candidate.exists():
+            continue
+        try:
+            payload = _read_plan_payload(candidate)
+        except PLAN_LOAD_EXCEPTIONS:
+            continue
+        clusters = payload.get("clusters")
+        if not isinstance(clusters, dict):
+            return None
+        memberships: dict[str, list[str]] = {}
+        for name, cluster in clusters.items():
+            if not isinstance(name, str) or not isinstance(cluster, dict):
+                continue
+            issue_ids = cluster.get("issue_ids")
+            if isinstance(issue_ids, list):
+                memberships[name] = [
+                    fid for fid in issue_ids if isinstance(fid, str)
+                ]
+        return memberships
+    return None
+
+
 __all__ = [
     "PlanLoadStatus",
     "_carry_unreadable_protection",
@@ -314,5 +344,6 @@ __all__ = [
     "_read_plan_payload",
     "_salvaged_protected_ids",
     "load_plan",
+    "raw_cluster_memberships",
     "resolve_plan_load_status",
 ]

@@ -415,7 +415,7 @@ def _reconcile_occurrences(existing: dict, current_ids: Iterable[str]) -> dict[s
     existing_groups = _occurrence_groups(existing.keys())
     disposition_ids = {
         oid for oid, rec in existing.items()
-        if isinstance(rec, Mapping) and rec.get("status") in _DISPOSITION_STATUSES}
+        if isinstance(rec, dict) and isinstance(rec.get("status"), str) and rec.get("status") in _DISPOSITION_STATUSES}
     rekeys: list[tuple[str, str]] = []
     for unit, incoming in incoming_groups.items():
         members = existing_groups.get(unit)
