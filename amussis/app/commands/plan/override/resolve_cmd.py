@@ -143,6 +143,7 @@ def _cmd_plan_resolve_json(args: argparse.Namespace) -> None:
             outcome = _cmd_plan_resolve_inner(args)
     except CommandError as exc:
         emit_document(_resolve_error_payload(exc))
+        exc.document_emitted = True
         raise
     resolved = outcome["resolved"]
     resolved_list = list(resolved) if isinstance(resolved, list) else []

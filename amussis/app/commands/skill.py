@@ -99,10 +99,12 @@ def _skill_install(args: argparse.Namespace) -> None:
         try:
             existing = target.read_bytes().decode("utf-8", errors="replace")
         except OSError as exc:
-            raise _refuse(
-                f"Existing skill target is unreadable at {target}: {exc}. "
-                "Check its permissions, or choose another --path."
-            ) from exc
+            if not force:
+                raise _refuse(
+                    f"Existing skill target is unreadable at {target}: {exc}. "
+                    "Check its permissions, or choose another --path."
+                ) from exc
+            existing = ""
         existing_version = _target_version(existing)
         if existing_version is not None and existing_version == bundled_version:
             changed = False

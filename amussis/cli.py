@@ -335,7 +335,8 @@ def _wants_error_document(
     staying empty. Non-coverage review modes refuse JSON in-handler with
     ``document_emitted=True``; early refusals before that check still get
     the funnel's envelope. ``plan resolve --json`` self-emits handler-time
-    refusals, so the funnel owns only its pre-dispatch refusals.
+    refusals and marks the exception; dispatcher refusals raised before
+    delegation still get the funnel's envelope.
     """
     if document_emitted:
         return False
@@ -355,7 +356,6 @@ def _wants_error_document(
     if command == "plan":
         return (
             getattr(args, "plan_action", None) == "resolve"
-            and not handler_started
             and bool(getattr(args, "json", False))
         )
     if command == "dev":

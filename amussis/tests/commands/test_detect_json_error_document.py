@@ -558,7 +558,8 @@ def test_the_gate_covers_plan_resolve_predispatch_and_review_json() -> None:
         command="plan", plan_action="resolve", json=True
     )
     assert cli_mod._wants_error_document(plan_resolve) is True
-    assert cli_mod._wants_error_document(plan_resolve, handler_started=True) is False
+    assert cli_mod._wants_error_document(plan_resolve, handler_started=True) is True
+    assert cli_mod._wants_error_document(plan_resolve, document_emitted=True) is False
 
     review_json = SimpleNamespace(
         command="review", format="json", json=False, coverage=False
@@ -579,6 +580,26 @@ def test_plan_resolve_json_predispatch_refusal_emits_one_document(invoke) -> Non
     assert error["exit_code"] == EXIT_USAGE
     assert out.count('"error"') == 1
     assert "--state" in err
+
+
+def test_plan_resolve_json_dispatcher_output_refusal_emits_one_document(
+    invoke, project
+) -> None:
+    code, out, err = invoke(
+        "plan",
+        "--output",
+        str(project / "plan.txt"),
+        "resolve",
+        "unused::a.py::x",
+        "--json",
+    )
+
+    assert code == EXIT_USAGE
+    error = json.loads(out)["error"]
+    assert error["code"] == "usage"
+    assert error["exit_code"] == EXIT_USAGE
+    assert out.count('"error"') == 1
+    assert "--output is not supported" in err
 
 
 def test_status_json_handler_time_refusal_emits_one_document(
