@@ -91,6 +91,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "amussis.engine._plan.operations.apply_payload",
         "APPLY_PAYLOAD_SCHEMA_VERSION",
     ),
+    "MAX_PAYLOAD_BYTES": (
+        "amussis.engine._plan.operations.apply_payload",
+        "MAX_PAYLOAD_BYTES",
+    ),
     "apply_plan_payload": (
         "amussis.engine._plan.operations.apply_payload",
         "apply_plan_payload",

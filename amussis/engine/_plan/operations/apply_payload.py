@@ -50,6 +50,16 @@ from amussis.engine._plan.operations.apply_defer import (
     refuse_bulk_defer,
     refuse_defer_cluster_conflict,
 )
+from amussis.engine._plan.operations.apply_payload_schema import (
+    APPLY_ACTIONS,
+    APPLY_PAYLOAD_SCHEMA_VERSION,
+    FORBIDDEN_PAYLOAD_FIELDS,
+    MAX_ACTIONS,
+    MAX_IDS_PER_ACTION,
+    MAX_PAYLOAD_BYTES,
+    MAX_TOTAL_IDS,
+    payload_schema_document,
+)
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.engine._plan.operations.cluster_ops import add_to_cluster, create_cluster
 from amussis.engine._plan.operations.meta import append_log_entry
@@ -64,16 +74,6 @@ from amussis.engine._plan.triage.protection import (
 )
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine.contracts.state_types import StateModel
-from amussis.engine.state_api import FORBIDDEN_CALLER_EVIDENCE_FIELDS
-
-APPLY_PAYLOAD_SCHEMA_VERSION = 1
-APPLY_ACTIONS = ("cluster", "defer", "queue")
-
-# Completes nothing: verdict/status/evidence fields smuggle a completion
-# past resolve/skip — rejected as shape violations, never materialized.
-FORBIDDEN_PAYLOAD_FIELDS = frozenset(
-    FORBIDDEN_CALLER_EVIDENCE_FIELDS | {"verdict", "verdict_reason", "status"}
-)
 
 
 def _forbidden_violations(where: str, mapping: Mapping[str, Any]) -> list[str]:
@@ -102,7 +102,7 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
     payload = cast(Mapping[str, Any], candidate)
 
     version = payload.get("schema_version")
-    if isinstance(version, bool) or version != APPLY_PAYLOAD_SCHEMA_VERSION:
+    if type(version) is not int or version != APPLY_PAYLOAD_SCHEMA_VERSION:
         violations.append(
             f"schema_version must be {APPLY_PAYLOAD_SCHEMA_VERSION}, got {version!r}"
         )
@@ -113,7 +113,12 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
     if not isinstance(actions, list):
         violations.append("actions must be a list of action objects")
         return violations
+    if len(actions) > MAX_ACTIONS:
+        violations.append(
+            f"actions must contain at most {MAX_ACTIONS} entries, got {len(actions)}"
+        )
 
+    total_ids = 0
     for index, entry in enumerate(actions):
         where = f"actions[{index}]"
         if not isinstance(entry, dict):
@@ -126,6 +131,14 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
                 f"(expected one of {list(APPLY_ACTIONS)})"
             )
         violations += _forbidden_violations(where, entry)
+        ids = entry.get("ids")
+        if isinstance(ids, list):
+            total_ids += len(ids)
+            if len(ids) > MAX_IDS_PER_ACTION:
+                violations.append(
+                    f"{where}.ids must contain at most {MAX_IDS_PER_ACTION} ids, "
+                    f"got {len(ids)}"
+                )
         _validate_ids(entry, where, violations)
         if action == "cluster":
             _validate_cluster_fields(entry, where, violations)
@@ -142,6 +155,10 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
                 violations.append(
                     f"{where}.confirm must be a boolean, got {entry['confirm']!r}"
                 )
+    if total_ids > MAX_TOTAL_IDS:
+        violations.append(
+            f"actions must target at most {MAX_TOTAL_IDS} ids in total, got {total_ids}"
+        )
     return violations
 
 
@@ -435,63 +452,10 @@ def apply_plan_payload(
     return {"applied": sum(counts.values()), "actions": counts}
 
 
-def payload_schema_document() -> dict[str, Any]:
-    """Return the machine-readable version-1 payload shape.
-
-    Emitted verbatim by the ``plan schema`` surface so producers can
-    build payloads without reading this module.
-    """
-    return {
-        "schema_version": APPLY_PAYLOAD_SCHEMA_VERSION,
-        "actions": list(APPLY_ACTIONS),
-        "payload": {
-            "schema_version": APPLY_PAYLOAD_SCHEMA_VERSION,
-            "actions": [
-                {
-                    "action": "cluster",
-                    "ids": ["<plan id>"],
-                    "cluster": "<name>",
-                    "attestation": "<optional string>",
-                },
-                {
-                    "action": "defer",
-                    "ids": ["<plan id>"],
-                    "note": "<optional string>",
-                    "reason": "<optional string>",
-                    "attestation": "<optional string>",
-                    "confirm": "<optional boolean; true with a reason "
-                    "when deferring more than 5 items>",
-                },
-                {
-                    "action": "queue",
-                    "ids": ["<plan id>"],
-                    "position": "top",
-                },
-            ],
-        },
-        "action_fields": {
-            "cluster": {
-                "required": ["action", "ids", "cluster"],
-                "optional": ["attestation"],
-            },
-            "defer": {
-                "required": ["action", "ids"],
-                "optional": ["note", "reason", "attestation", "confirm"],
-            },
-            "queue": {
-                "required": ["action", "ids", "position"],
-                "optional": [],
-                "position_values": ["top"],
-            },
-        },
-        "exit_codes": {"malformed": 2, "blocked": 3},
-        "forbidden_fields": sorted(FORBIDDEN_PAYLOAD_FIELDS),
-    }
-
-
 __all__ = [
     "APPLY_ACTIONS",
     "APPLY_PAYLOAD_SCHEMA_VERSION",
+    "MAX_PAYLOAD_BYTES",
     "apply_plan_payload",
     "payload_schema_document",
     "validate_apply_payload",

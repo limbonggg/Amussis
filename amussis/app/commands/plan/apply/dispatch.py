@@ -51,15 +51,31 @@ from amussis.engine.plan_state import PlanModel, load_plan, plan_path_for_state
 from amussis.state_io import StateModel, load_state
 
 
-def _read_payload_file(payload_file: str) -> Any:
+def _read_payload_file(payload_file: str, *, max_bytes: int | None = None) -> Any:
     """Read and JSON-parse the payload; UsageError names the file either way."""
     path = Path(payload_file)
+    if max_bytes is None:
+        from amussis.engine.plan_ops import MAX_PAYLOAD_BYTES
+
+        max_bytes = MAX_PAYLOAD_BYTES
     try:
-        text = path.read_text(encoding="utf-8")
+        with path.open("rb") as handle:
+            raw = handle.read(max_bytes + 1)
     except OSError as exc:
         raise UsageError(
             f"plan apply: cannot read payload file {path}: "
             f"{exc.strerror or exc}"
+        ) from exc
+    if len(raw) > max_bytes:
+        raise UsageError(
+            f"plan apply: payload file {path} exceeds the "
+            f"{max_bytes}-byte limit"
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise UsageError(
+            f"plan apply: payload file {path} is not valid UTF-8: {exc}"
         ) from exc
     try:
         return json.loads(text)

@@ -146,17 +146,23 @@ as input errors. Bulk `plan apply` rejects completion actions and verdict
 fields; a corroboration reason cannot turn it into a completion door.
 
 `plan apply` splits the same way: a malformed payload (bad
-`schema_version`, unknown action or id, missing field) is exit `2` with
-every violation named, while a well-formed payload refused by a gate
-(synthetic id, protected review item) is exit `3`. The payload is
-validated whole before anything is written, and materialization runs
-in one state+plan transaction — both documents save or neither does.
-`plan apply --dry-run` previews the same summary with a `dry_run`
-marker and persists nothing. Applying completes nothing: the
-reconcile it runs may regenerate auto-clusters, inject workflow
-synthetic items, prune stale queue entries, and flip protected
-triage artifacts, but completion authority stays with
-`plan resolve` / `plan skip --permanent` / `plan reopen`.
+`schema_version`, unknown action or id, missing field, or a payload
+over the published limits) is exit `2` with every violation named,
+while a well-formed payload refused by a gate (synthetic id, protected
+review item) is exit `3`. The payload is validated whole before
+anything is written, and materialization runs in one state+plan
+transaction — both documents save or neither does. Known ids come from
+the plan document (`queue_order`, `skipped`, `deferred`, cluster
+memberships): state-only ids are unknown, cluster-only ids are
+queueable. `plan schema` publishes the limits, refusal catalog, and
+known-id universe. `plan apply --dry-run` previews the same summary
+with a `dry_run` marker and writes no state or plan; loading a legacy
+or corrupt document may still preserve a pre-repair copy or consolidate
+legacy state siblings. Applying completes nothing: the reconcile it
+runs may regenerate auto-clusters, inject workflow synthetic items,
+prune stale queue entries, and flip protected triage artifacts, but
+completion authority stays with `plan resolve` / `plan skip
+--permanent` / `plan reopen`.
 
 ### Machine-readable output
 
@@ -169,8 +175,8 @@ triage artifacts, but completion authority stays with
 | `review --coverage --format json` | Self-reported review coverage per dimension, runner metadata, and scan metadata |
 | `dev workflow --format json` (alias `--json`) | Per-cycle friction metrics: attempts/completions/retry ratios per stage, blocked-by-stage counts with the top blocker message, and the productive/bookkeeping ratio |
 | `plan resolve --json` | The resolved issue ids, gate state, and next command |
-| `plan schema` | The version-1 `plan apply` payload contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`); `--output FILE` writes it to a file instead of stdout |
-| `plan apply` | The applied-action summary (count applied, per-action counts); `--dry-run` adds `dry_run: true` and persists nothing |
+| `plan schema` | The version-1 `plan apply` payload contract (`schema_version`, `actions`, `payload`, `action_fields`, `limits`, `known_ids`, `dry_run`, `refusals`, `exit_codes`); `--output FILE` writes it to a file instead of stdout |
+| `plan apply` | The applied-action summary (count applied, per-action counts); `--dry-run` adds `dry_run: true` and writes no state or plan |
 | `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
 | `status --json` score evidence | `score_evidence` reports complete measured checks `M` and verified detector coverage `K` as a 0–1 ratio. Missing declarations leave it `null`; partial/unconfirmed results never claim complete coverage |
 | `show --output FILE` | JSON issue detail written to a file |

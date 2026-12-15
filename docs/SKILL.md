@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 51 -->
+<!-- amussis-skill-version: 52 -->
 
 # Amussis
 
@@ -68,11 +68,11 @@ After reviews, plan creation (plan start) and any triage stages appear in the ex
 
 ```bash
 amussis plan schema > schema.json            # the payload contract — build from this, don't guess
-amussis plan apply payload.json --dry-run    # preview; persists nothing
+amussis plan apply payload.json --dry-run    # preview; writes no state or plan
 amussis plan apply payload.json              # materialize atomically
 ```
 
-Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: the reconcile it runs may regenerate auto-clusters, inject workflow synthetic items, prune stale queue entries, and flip protected triage artifacts, but completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
+Payload shape (`schema_version: 1`): `{"schema_version": 1, "actions": [...]}` where each action is `{"action": "cluster"|"defer"|"queue", "ids": [...], ...}` — `cluster` also takes `cluster: "<name>"` (required) and optional `attestation`; `defer` takes optional `note`, and a stored `attestation`; deferring more than 5 ids in one action needs `confirm: true` + `reason` (the interactive bulk-skip threshold), and a payload that defers and clusters the same id is refused — pick one disposition; `queue` takes `position: "top"` (required). Payloads are capped (1 MiB, 1000 actions, 1000 ids per action, 10000 ids total); `amussis plan schema [--output FILE]` prints the exact contract (`schema_version`, `actions`, `payload`, `action_fields`, `limits`, `known_ids`, `dry_run`, `refusals`, `exit_codes`) — copy its shape. Apply validates the whole payload before writing anything, then materializes inside ONE state+plan transaction (both save or neither) with one reconcile. Exit **2** = malformed payload (bad `schema_version`, unknown action/id, missing field — every violation is named; fix the input and retry). Exit **3** = well-formed but refused (synthetic id, protected review item — clear the named gate). Apply completes nothing: the reconcile it runs may regenerate auto-clusters, inject workflow synthetic items, prune stale queue entries, and flip protected triage artifacts, but completion authority stays with `plan resolve` / `plan skip --permanent` / `plan reopen`, and `defer` is a temporary skip that does not resurface on its own — bring it back explicitly with `amussis plan unskip <pat>`.
 
 **Interactive triage — optional stages.** The triage stages (**strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` as the commit step) are intermediate tools you may invoke as needed for human-paced triage; they are not a mandatory ceremony on every cycle. `next` shows the current step when triage stages are queued; `--show-requirements` prints every stage's gates:
 

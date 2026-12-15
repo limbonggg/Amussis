@@ -19,6 +19,12 @@ from amussis.engine._plan.operations.apply_payload import (
     payload_schema_document,
     validate_apply_payload,
 )
+from amussis.engine._plan.operations.apply_payload_schema import (
+    MAX_ACTIONS,
+    MAX_IDS_PER_ACTION,
+    MAX_PAYLOAD_BYTES,
+    MAX_TOTAL_IDS,
+)
 from amussis.engine._plan.operations.cluster_ops import create_cluster
 from amussis.engine._plan.operations.skip import unskip_items
 from amussis.engine._plan.persistence import load_plan, mutate_plan, save_plan
@@ -109,7 +115,7 @@ class TestValidateApplyPayload:
         assert violations == []
 
     @pytest.mark.parametrize(
-        "version", [2, "1", True, None],
+        "version", [2, "1", 1.0, True, None],
     )
     def test_wrong_schema_version_is_violation(self, version):
         payload = {"schema_version": version, "actions": []}
@@ -241,6 +247,50 @@ class TestValidateApplyPayload:
         assert any("unknown" in item for item in violations)
         assert any(".position" in item for item in violations)
 
+    def test_actions_cap_is_enforced(self):
+        actions = [
+            {"action": "queue", "ids": ["a"], "position": "top"}
+            for _ in range(MAX_ACTIONS + 1)
+        ]
+
+        violations = validate_apply_payload(
+            {"schema_version": 1, "actions": actions}
+        )
+
+        assert any(
+            f"at most {MAX_ACTIONS} entries" in item for item in violations
+        )
+
+    def test_ids_per_action_cap_is_enforced(self):
+        ids = [f"id-{index}" for index in range(MAX_IDS_PER_ACTION + 1)]
+
+        violations = validate_apply_payload(_queue_payload(ids))
+
+        assert any(
+            f"at most {MAX_IDS_PER_ACTION} ids" in item for item in violations
+        )
+
+    def test_total_ids_cap_is_enforced(self):
+        per_action = MAX_IDS_PER_ACTION
+        action_count = MAX_TOTAL_IDS // per_action + 1
+        actions = [
+            {
+                "action": "queue",
+                "ids": [f"id-{index}" for index in range(per_action)],
+                "position": "top",
+            }
+            for _ in range(action_count)
+        ]
+
+        violations = validate_apply_payload(
+            {"schema_version": 1, "actions": actions}
+        )
+
+        assert any(
+            f"at most {MAX_TOTAL_IDS} ids in total" in item
+            for item in violations
+        )
+
 
 class TestPayloadSchemaDocument:
     def test_document_describes_the_frozen_contract(self):
@@ -265,6 +315,26 @@ class TestPayloadSchemaDocument:
         optional = document["action_fields"]["defer"]["optional"]
         assert {"note", "reason", "attestation", "confirm"} <= set(optional)
 
+    def test_document_publishes_limits_and_contract_decisions(self):
+        document = payload_schema_document()
+
+        assert document["limits"] == {
+            "payload_bytes": MAX_PAYLOAD_BYTES,
+            "actions": MAX_ACTIONS,
+            "ids_per_action": MAX_IDS_PER_ACTION,
+            "total_ids": MAX_TOTAL_IDS,
+        }
+        assert document["known_ids"]["source"].startswith("plan document")
+        assert document["known_ids"]["state_only_ids"].startswith("unknown")
+        assert document["known_ids"]["cluster_only_ids"].startswith("known")
+        assert document["extra_fields"].startswith("ignored")
+        assert "defer+cluster" in document["duplicates"]
+        assert "integer 1" in document["version_coercion"]
+        assert document["dry_run"]["writes_state_or_plan"] is False
+        assert "pre-repair copy" in document["dry_run"]["loader_side_effects"]
+        assert document["refusals"]["malformed_exit_2"]
+        assert document["refusals"]["blocked_exit_3"]
+
     def test_document_is_json_serializable(self):
         rendered = json.dumps(payload_schema_document())
 
@@ -280,6 +350,31 @@ class TestPayloadSchemaDocument:
 
 
 class TestApplyPlanPayloadMaterialization:
+    def test_cluster_only_id_is_known_and_queueable(self):
+        plan = empty_plan()
+        create_cluster(plan, "ghost")
+        plan["clusters"]["ghost"]["issue_ids"] = ["ghost-id"]
+
+        summary = apply_plan_payload(
+            plan, _queue_payload(["ghost-id"]), repo_root=REPO_ROOT
+        )
+
+        assert summary["actions"]["queue"] == 1
+        assert plan["queue_order"][0] == "ghost-id"
+
+    def test_state_only_id_is_unknown_to_plan_apply(self):
+        plan = empty_plan()
+        state = _state_with_open(["state-only"])
+
+        with pytest.raises(UsageError, match="Unknown plan id"):
+            apply_plan_payload(
+                plan,
+                _queue_payload(["state-only"]),
+                repo_root=REPO_ROOT,
+                state=state,
+                target_strict=50.0,
+            )
+
     def test_defer_note_lands_in_the_persisted_skip_entry(self):
         """The schema advertises `defer.note`; materialization carries it.
 
