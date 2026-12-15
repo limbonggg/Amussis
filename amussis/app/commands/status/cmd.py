@@ -9,6 +9,7 @@ from amussis.app.commands.helpers.by_language import (
     language_score_rows,
     reduced_coverage_message,
     scan_totals,
+    scope_qualification,
     whole_document_aggregate,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
@@ -250,11 +251,19 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
     print(colorize("\nAmussis Status by Language\n", "bold"))
     print(colorize("  Aggregate: whole-document score over the one project state", "dim"))
     if aggregate:
-        print(
+        aggregate_line = (
             f"  Overall {_fmt(aggregate['overall_score'])} | "
             f"Strict {_fmt(aggregate['strict_score'])} | "
             f"Open {_fmt_count(aggregate['open'])}"
         )
+        if aggregate.get("partial_scope"):
+            aggregate_qual = aggregate.get("scope_qualification")
+            aggregate_line += (
+                f" | partial scope ({safe_display(str(aggregate_qual), limit=0)})"
+                if aggregate_qual
+                else " | partial scope"
+            )
+        print(aggregate_line)
     coverage: dict[str, object] = {}
     for row in rows:
         coverage.update(coerce_mapping(row.get("scan_coverage")))
@@ -263,11 +272,19 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
         print(colorize(f"  * {safe_display(reduced_message, limit=0)}", "yellow"))
     print()
     for row in rows:
-        print(
+        row_line = (
             f"  {row['language']}: overall {_fmt(row['overall_score'])}, "
             f"strict {_fmt(row['strict_score'])}, open {_fmt_count(row['open'])}, "
             f"scans {_fmt_count(row['scan_count'])}"
         )
+        if row.get("partial_scope"):
+            row_qual = row.get("scope_qualification")
+            row_line += (
+                f", partial scope ({safe_display(str(row_qual), limit=0)})"
+                if row_qual
+                else ", partial scope"
+            )
+        print(row_line)
 
 
 def _status_envelope(**values: object) -> dict[str, object]:
@@ -284,6 +301,8 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "objective_score": None,
         "strict_score": None,
         "verified_strict_score": None,
+        "partial_scope": False,
+        "scope_qualification": None,
         "dimension_scores": {},
         "score_breakdown": None,
         "score_evidence": None,
@@ -328,11 +347,14 @@ def _status_json_payload(
         else None
     )
     scan_count, last_scan = scan_totals(state)
+    qualification = scope_qualification(state)
     return _status_envelope(
         overall_score=scores.overall,
         objective_score=scores.objective,
         strict_score=scores.strict,
         verified_strict_score=scores.verified,
+        partial_scope=qualification is not None,
+        scope_qualification=qualification,
         dimension_scores=dim_scores,
         score_breakdown=compute_health_breakdown(dim_scores) if dim_scores else None,
         score_evidence=build_score_evidence(
@@ -387,6 +409,8 @@ def _by_language_json_payload(
         objective_score=scores.get("objective_score"),
         strict_score=scores.get("strict_score"),
         verified_strict_score=scores.get("verified_strict_score"),
+        partial_scope=bool(scores.get("partial_scope", False)),
+        scope_qualification=scores.get("scope_qualification"),
         stats={"open": scores.get("open")} if aggregate else {},
         languages=rows,
         aggregate=aggregate,

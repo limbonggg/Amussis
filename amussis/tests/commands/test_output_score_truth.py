@@ -130,6 +130,12 @@ class TestWorkflowGuide:
         assert "25% mechanical + 75% subjective" not in guide
         assert "Score recipe" in guide
 
+    def test_workflow_guide_verified_channel_charges_unverified_resolutions(self) -> None:
+        guide = text_mod.build_workflow_guide("ATTEST", score_split="100% mechanical")
+        assert "Strict today" in guide
+        assert "unverified resolutions stay charged until a scan corroborates them" in guide
+        assert "only credits fixes the scanner has confirmed" not in guide
+
 
 class TestAttestationHelp:
     def test_help_states_no_char_minimum(self, capsys) -> None:

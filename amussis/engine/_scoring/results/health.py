@@ -240,6 +240,8 @@ def compute_health_breakdown(
     subjective_rows: list[_DimensionRow] = []
 
     for name, data in dimension_scores.items():
+        if not isinstance(data, dict):
+            continue
         pool, row = _categorize_dimension_row(
             name,
             data,

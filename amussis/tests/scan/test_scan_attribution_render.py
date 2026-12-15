@@ -223,7 +223,10 @@ def test_malformed_attribution_payload_never_crashes(capsys):
 
 _CYCLE_A = "import cb\n\n\ndef alpha():\n    return cb.beta()\n"
 _CYCLE_B = "import ca\n\n\ndef beta():\n    return ca.alpha()\n"
-_NEUTRAL = "def used():\n    return 1\n\n\nprint(used())\n"
+_NEUTRAL = (
+    "def used():\n    return 1\n\n\n"
+    "# billing is an excluded package\nprint(used())\n"
+)
 
 
 def _write_cycle_project(root: Path) -> Path:
@@ -245,8 +248,8 @@ def _run_scan(monkeypatch, argv: list[str]) -> None:
 def test_cli_exclusion_scan_renders_scope_shrink_line(monkeypatch, capsys, tmp_path):
     """Scan a project, then rescan with a tree excluded: the summary must say
     the score rose because scope shrank — not because anything was fixed."""
-    monkeypatch.chdir(tmp_path)
     project = _write_cycle_project(tmp_path)
+    monkeypatch.chdir(project)
     capsys.readouterr()
 
     base_argv = [
@@ -296,8 +299,8 @@ def test_cli_exclusion_scan_renders_scope_shrink_line(monkeypatch, capsys, tmp_p
 def test_cli_no_change_scan_renders_no_attribution_block(
     monkeypatch, capsys, tmp_path
 ):
-    monkeypatch.chdir(tmp_path)
     project = _write_cycle_project(tmp_path)
+    monkeypatch.chdir(project)
     capsys.readouterr()
 
     base_argv = [
@@ -318,5 +321,7 @@ def test_cli_no_change_scan_renders_no_attribution_block(
     _run_scan(monkeypatch, rescan_argv)
     out = capsys.readouterr().out
 
+    assert "Scores unavailable" not in out
+    assert "Scores:" in out
     assert "Why objective moved" not in out
     assert "scan scope shrank" not in out

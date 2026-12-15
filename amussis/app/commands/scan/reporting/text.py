@@ -64,7 +64,7 @@ def build_workflow_guide(attest_example: str, *, score_split: str | None = None)
         - **Overall**: {overall}
         - **Objective**: Mechanical detectors only (no subjective review component).
         - **Strict**: Same as overall, but wontfix items count as open. THIS IS YOUR NORTH STAR.
-        - **Verified**: Like strict, but only credits fixes the scanner has confirmed.
+        - **Verified**: Strict today — unverified resolutions stay charged until a scan corroborates them.
         - Wontfix is not free — every wontfix widens the overall↔strict gap.
         - Re-reviewing subjective dimensions can LOWER scores if the reviewer finds issues.
 

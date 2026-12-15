@@ -596,12 +596,14 @@ def test_status_dimension_table_tags_a_partial_scope_row(capsys):
 
 
 def test_dirty_partial_headline_is_flagged_on_plan_and_by_language_surfaces():
-    """A numeric-but-partial headline is qualified everywhere it is consumed.
+    """A dirty narrowed-first headline abstains as a project measurement.
 
-    The dirty narrowed-first state publishes strict 90.0; the plan header,
-    the plan dimension rows, the by-language row/aggregate JSON and the
-    frozen cycle baseline must each say the basis is partial instead of
-    presenting 90.0 as a complete project measurement.
+    The stored state keeps strict 90.0 and its dimension drill-down, but
+    every readable potential is incomplete, so the measured headline is
+    ``None``: the plan header and dimension rows say partial, the
+    by-language row and aggregate carry ``None`` scores with the scope
+    qualification, and no plan baseline or target is seeded from the
+    scoped number.
     """
     from amussis.app.commands.helpers.by_language import (
         language_score_row,
@@ -637,17 +639,17 @@ def test_dirty_partial_headline_is_flagged_on_plan_and_by_language_surfaces():
 
     aggregate = whole_document_aggregate(state, [row])
     assert aggregate is not None
-    assert aggregate["strict_score"] == 90.0
+    assert aggregate["strict_score"] is None
+    assert aggregate["overall_score"] is None
     assert aggregate["partial_scope"] is True
     assert "src/cleanzone" in str(aggregate["scope_qualification"])
 
     plan: dict[str, object] = {}
-    assert _seed_plan_start_scores(plan, state) is True
-    seeded = plan["plan_start_scores"]
-    assert isinstance(seeded, dict)
-    assert seeded["strict"] == 90.0
-    assert seeded["partial_scope"] is True
-    assert "src/cleanzone" in str(seeded["scope_qualification"])
+    assert _seed_plan_start_scores(plan, state) is False
+    assert "plan_start_scores" not in plan
+    # The partial number itself survives in stored state and drill-down.
+    assert state["strict_score"] == 90.0
+    assert state["dimension_scores"]["Code quality"]["score"] == 90.0
 
 
 def test_resolve_query_payload_abstains_on_incomplete_only_state(monkeypatch):
@@ -714,7 +716,7 @@ def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
     )
     from amussis.app.commands.helpers.queue_progress_render import format_queue_block
     from amussis.app.commands.scan.plan_reconcile_scores import (
-        _seed_plan_start_scores,
+        _baseline_qualification,
     )
     from amussis.app.commands.scan.reporting.summary import _show_score_reveal
     from amussis.state_score_snapshot import ScoreSnapshot
@@ -729,8 +731,19 @@ def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
             lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
         ),
     )
-    plan: dict[str, object] = {}
-    assert _seed_plan_start_scores(plan, state) is True
+    # A frozen partial baseline (seeded from a mixed measurement): the
+    # qualification keys ride beside the number exactly as seeding stamps
+    # them, and survive from there.
+    plan: dict[str, object] = {
+        "plan_start_scores": {
+            "strict": 90.0,
+            "overall": 90.0,
+            "objective": 90.0,
+            "verified": 90.0,
+            **_baseline_qualification(state),
+        }
+    }
+    assert plan["plan_start_scores"]["partial_scope"] is True  # type: ignore[index]
 
     # Serialised qualification survives a JSON round-trip of the plan dict.
     round_tripped = json.loads(json.dumps(plan))
@@ -847,7 +860,74 @@ def test_incomplete_sibling_entry_cannot_hide_behind_a_complete_language():
     clean = scored({})
     clean_quality = clean["dimension_scores"]["Code quality"]
     assert clean_quality["checks"] == 10
-    assert "partial_scope" not in clean_quality
+    # The clean incomplete entry abstained, but its dimension is still
+    # disclosed as partial: a clean read over a partial basis is partial.
+    assert clean_quality["partial_scope"] is True
+    assert clean_quality["partial_detectors"] == ["unused"]
+    assert clean_quality["partial_scopes"] == ["src/rs"]
+
+
+def test_migrated_v5_potential_reason_names_migrated_provenance() -> None:
+    """A migrated legacy denominator is not "no scan denominator".
+
+    A v5 integer potential wraps as ``{complete: false, scope: "unknown"}``
+    with no scan stamp: the detector *has* a denominator, only its
+    provenance is unknown history. The integrity reason must say that,
+    never claim the scan reported findings without a denominator.
+    """
+    from amussis.engine._state.potential_migration import migrate_v5_to_v6
+
+    state = empty_state()
+    state["potentials"] = {"python": {"unused": 10}}
+    migrate_v5_to_v6(state)
+    record = state["potentials"]["python"]["unused"]
+    assert record["complete"] is False
+    assert record["scope"] == "unknown"
+    assert record["scan"] is None
+    state["work_items"] = _issues(_check_issue(0, "unused"))
+    recompute_stats(state)
+
+    integrity = state["scoring_integrity"]
+    assert integrity["degraded"] is True
+    assert integrity["unscored_detectors"] == {"unused": 10}
+    reason = integrity["reason"]
+    assert reason != "detector reported findings without a scan denominator"
+    assert "migrated" in reason
+    assert "no scan provenance" in reason
+
+
+def test_mixed_state_marks_dimension_of_clean_abstained_detector() -> None:
+    """A clean incomplete detector abstains; its dimension still reads partial.
+
+    In a mixed state the complete headlines publish a measured headline,
+    while the clean incomplete entry contributes no vote. The dimension
+    that detector participates in must be marked partial, a fully
+    complete dimension beside it stays unmarked, and the abstainer stays
+    visible in ``score_evidence``.
+    """
+    from amussis.state_score_snapshot import measured_score_snapshot
+
+    state = empty_state()
+    state["potentials"] = {
+        "python": {
+            "unused": _record(10),
+            "naming": {**_record(10, complete=False), "scope": "src/sub"},
+            "dupes": _record(10),
+        }
+    }
+    state["work_items"] = _issues(_check_issue(0, "unused"))
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_metadata"] = {"source": "scan"}
+    recompute_stats(state)
+
+    code_quality = state["dimension_scores"]["Code quality"]
+    assert code_quality["partial_scope"] is True
+    assert code_quality["partial_detectors"] == ["naming"]
+    assert code_quality["partial_scopes"] == ["src/sub"]
+    assert "partial_scope" not in state["dimension_scores"]["Duplication"]
+    assert state["score_evidence"]["incomplete_detectors"] == ["naming"]
+    # Mixed measurement still publishes its headline.
+    assert measured_score_snapshot(state).strict is not None
 
 
 # --- strict-first integer leading display --------------------------------

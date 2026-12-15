@@ -48,7 +48,8 @@ def score_summary_lines(
             ),
             (
                 "  Score guide: overall (lenient) · objective (mechanical only) · "
-                "strict (penalizes wontfix) · verified (credits only scan-confirmed fixes)",
+                "strict (penalizes wontfix) · verified = strict today "
+                "(unverified resolutions stay charged)",
                 "dim",
             ),
         ]

@@ -247,6 +247,62 @@ def _publish_nothing_measured(state: StateModel) -> None:
     if _perfect_score_is_honest(state):
         _set_perfect_scores(state)
 
+
+def _scoring_integrity_reason(
+    unscored_detectors: dict[str, int],
+    incomplete_scopes: dict[str, list[str]],
+    merged_before_synthesis: set[str],
+) -> str:
+    """Truthful ``scoring_integrity.reason`` for the synthesized detectors.
+
+    A detector lands in ``unscored_detectors`` for three different facts
+    and the reason must name the one that holds: no denominator at all
+    (synthesized fresh), a kept incomplete headline (its value is the
+    denominator in use, so "without a scan denominator" would be false),
+    or a plain legacy value kept the same way. A migrated v5 integer is
+    the kept-incomplete case with recorded scope ``"unknown"`` and no
+    scan stamp: its provenance is unknown history, not a scan that failed
+    to report a denominator.
+    """
+    if not unscored_detectors:
+        return ""
+    parts: list[str] = []
+    if any(d not in merged_before_synthesis for d in unscored_detectors):
+        parts.append("detector reported findings without a scan denominator")
+    migrated = {
+        detector
+        for detector in unscored_detectors
+        if detector in incomplete_scopes
+        and set(incomplete_scopes[detector]) == {"unknown"}
+    }
+    if migrated:
+        parts.append(
+            "detector reported findings with only an incomplete migrated "
+            "denominator (legacy record, no scan provenance)"
+        )
+    scoped = {
+        detector
+        for detector in unscored_detectors
+        if detector in incomplete_scopes and detector not in migrated
+    }
+    if scoped:
+        parts.append(
+            "detector reported findings with only an incomplete scoped denominator"
+        )
+    legacy = {
+        detector
+        for detector in unscored_detectors
+        if detector not in incomplete_scopes
+        and detector in merged_before_synthesis
+    }
+    if legacy:
+        parts.append(
+            "detector reported findings with only a legacy denominator "
+            "(no scan provenance)"
+        )
+    return "; ".join(parts)
+
+
 def _update_objective_health(
     state: StateModel,
     issues: dict,
@@ -315,10 +371,8 @@ def _update_objective_health(
     state["scoring_integrity"] = {
         "degraded": bool(unscored_detectors),
         "unscored_detectors": dict(unscored_detectors),
-        "reason": (
-            "detector reported findings without a scan denominator"
-            if unscored_detectors
-            else ""
+        "reason": _scoring_integrity_reason(
+            unscored_detectors, incomplete_scopes, merged_before_synthesis
         ),
     }
 
@@ -352,17 +406,19 @@ def _update_objective_health(
         allowed_subjective_dimensions=allowed_dimensions,
     )
     _materialize_dimension_scores(state, bundle)
-    # Stamp only a genuinely incomplete basis: a kept incomplete headline,
-    # or a denominator synthesis inserted. A plain legacy int the synthesis
+    # Stamp only a genuinely incomplete basis: every incomplete entry --
+    # kept for its counted findings or abstained clean -- plus a
+    # denominator synthesis inserted. A plain legacy int the synthesis
     # marking also names keeps its measured status — it is not a record
-    # whose incompleteness disqualifies it here.
+    # whose incompleteness disqualifies it here, and it is not carried by
+    # the incomplete set either.
     _mark_partial_scope_dimensions(
         state,
-        {
+        set(incomplete_scopes)
+        | {
             detector
             for detector in unscored_detectors
-            if detector in incomplete_scopes
-            or detector not in merged_before_synthesis
+            if detector not in merged_before_synthesis
         },
         incomplete_scopes,
     )

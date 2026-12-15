@@ -73,7 +73,7 @@ def _subjective_score_composition(
         import amussis.state_scoring as scoring_mod
 
         breakdown = scoring_mod.compute_health_breakdown(dim_scores)
-    except (ImportError, TypeError, ValueError):
+    except (ImportError, TypeError, ValueError, AttributeError):
         return None, 0, 0
 
     try:

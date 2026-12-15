@@ -224,7 +224,7 @@ def score_guide_lines(
         f"overall  = {split} (lenient — ignores wontfix)",
         "objective = mechanical detectors only (no subjective review)",
         "strict   = like overall, but wontfix counts against you  <-- your north star",
-        "verified = strict, but only credits scan-verified fixes",
+        "verified = strict today: unverified resolutions stay charged until a scan corroborates them",
     ]
     if mode == "objective-only":
         lines.append(

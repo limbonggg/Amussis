@@ -12,6 +12,7 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.rounding import display_score
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
+from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._scoring.results.core import ScoreBundle, compute_health_score
 from amussis.engine._scoring.state_coverage import (
     apply_scan_coverage_to_dimension_scores as _apply_scan_coverage_to_dimension_scores,
@@ -312,24 +313,29 @@ def _mark_partial_scope_dimensions(
     """Mark freshly measured dimensions fed by incomplete potentials.
 
     A dimension whose participating detectors include one whose denominator
-    was an incomplete headline (kept for its counted findings) or a
-    synthesized substitute does not describe a complete project
-    measurement, so the payload states that basis where every reader of
-    ``dimension_scores`` can see it: ``partial_scope`` plus the detector
-    and scope lists behind it. Carried-forward rows keep their own mark
+    was an incomplete headline (kept for its counted findings), a clean
+    incomplete entry that abstained from the vote, or a synthesized
+    substitute does not describe a complete project measurement, so the
+    payload states that basis where every reader of ``dimension_scores``
+    can see it: ``partial_scope`` plus the detector and scope lists
+    behind it. An abstained detector is absent from the dimension payload
+    by construction, so a hit also counts when the detector's policy
+    dimension is this dimension. Carried-forward rows keep their own mark
     (and any partial keys a prior payload already carries, copied by the
     carry), so only rows this recompute measured are stamped here.
     """
     if not partial_detectors:
         return
     wanted = set(partial_detectors)
-    for data in coerce_mapping(state.get("dimension_scores")).values():
+    for dim_name, data in coerce_mapping(state.get("dimension_scores")).items():
         if not isinstance(data, dict) or data.get("carried_forward"):
             continue
+        payload_detectors = _detector_payload(data.get("detectors"))
         hits = sorted(
             name
-            for name in _detector_payload(data.get("detectors"))
-            if name in wanted
+            for name in wanted
+            if name in payload_detectors
+            or detector_policy(name).dimension == dim_name
         )
         if not hits:
             continue
