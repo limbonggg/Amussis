@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 50 -->
+<!-- amussis-skill-version: 51 -->
 
 # Amussis
 
@@ -112,7 +112,7 @@ amussis plan triage --complete --strategy "same"   # or a required strategy summ
 
 Attestations are an audit record, not machine-trusted proof: each `--confirm` (and `--complete --attestation`) needs a **non-empty** statement, recorded verbatim — the tool checks only that it names the right thing (observe: a dimension; reflect: a dimension or cluster; organize/enrich/sense-check: a cluster), never that the prose is true. Keyword/phrase matching and character-count minimums were removed by design (denial-phrase parsing included): echoing an error message proved nothing, so no length or keyword quota applies anywhere. Genuine completion still requires the real fix plus a rescan — attestation text alone verifies nothing and completes nothing. The completion strategy is **required** — a non-empty summary or the literal `same`. `--complete --attestation "<statement naming a cluster>"` can auto-confirm organize/enrich/sense-check if you recorded those stages but skipped their `--confirm` steps (enrich auto-confirm additionally requires no underspecified steps). `--stage-prompt <stage>` prints the full prompt for a stage — follow its template; there is no length gate on reports (see below).
 
-Stage reports are simply required (non-empty where a report is taken); there is no character-count gate. Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time, and observe confirmation requires citing at least 10% of issue IDs or 5, whichever is smaller (at least 1 when issues exist). Enrich detail is refused when it **names no file path** (any slashed path, empty detail included); every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
+Stage reports are simply required (non-empty where a report is taken); there is no character-count gate. Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time, and observe confirmation requires citing at least 10% of issue IDs or 5, whichever is smaller (at least 1 when issues exist). Enrich detail is refused when it **names no file path** (a slashed path to an extension-bearing file such as `src/app.py`; extensionless paths, bare filenames, and URLs do not count, and empty detail never counts); every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
 A `false-positive`/`exaggerated` observe verdict is pending only (`triage_observe_auto`): it does not complete the issue, flip its state to `false_positive`, or satisfy triage coverage. Re-verify each at organize with an explicit operator skip — `amussis plan skip --false-positive <pat> --attest "…"` (or `--permanent` where appropriate) — or cluster it, which re-queues it as genuine work (clustering is the re-verification).
 

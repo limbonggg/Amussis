@@ -373,7 +373,7 @@ strategy from old triage runs unless you find a concrete mismatch you need to ex
 
 ### Requirements (ALL BLOCKING — confirmation will reject if not met)
 
-1. Every in-scope step MUST have `--detail` naming at least one file path (src/... or supabase/...)
+1. Every in-scope step MUST have `--detail` naming at least one file path (slashed path to an extension-bearing file, e.g. src/app.py; extensionless paths, bare filenames, and URLs do not count)
 2. Every in-scope step MUST have `--issue-refs` linking it to specific review issue hash(es)
 3. Every in-scope step MUST have `--effort` tag (trivial/small/medium/large) — set INDIVIDUALLY, not bulk
 4. File paths in detail MUST exist on disk (validator checks this)

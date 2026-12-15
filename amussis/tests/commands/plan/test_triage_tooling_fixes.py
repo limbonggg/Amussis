@@ -13,6 +13,7 @@ from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 
 from amussis.engine._plan.triage.validation.enrich_checks import (
     cluster_file_overlaps,
+    _detail_paths,
     _path_exists_or_alt_exists,
     steps_with_bad_paths,
     steps_without_effort,
@@ -1235,6 +1236,45 @@ def test_steps_with_vague_detail_flags_long_without_path(tmp_path: Path) -> None
     plan = _plan_with_steps([{"title": "fix", "detail": "x" * 80}])
     result = steps_with_vague_detail(plan, tmp_path)
     assert len(result) == 1
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ("Fix src/app.py now", ["src/app.py"]),
+        ("See docs/README.md for context", ["docs/README.md"]),
+        (r"Fix src\app.py now", ["src/app.py"]),
+        ("Fix src/app.py:42", ["src/app.py:42"]),
+        ("Touch src/app.py+src/other.py", ["src/app.py", "src/other.py"]),
+        ("Touch src/app.py+other.py", ["src/app.py", "other.py"]),
+        ("See README.md", []),
+        ("Update src/dir", []),
+        ("Fix file.py", []),
+        ("", []),
+        ("See https://example.com/src/app.py", []),
+        ("See example.com/src/app.py", []),
+    ],
+)
+def test_detail_paths_truth_table(detail: str, expected: list[str]) -> None:
+    """Only a slashed path to an extension-bearing file counts as a path.
+
+    Extensionless paths, bare filenames, and URLs do not count; a
+    plus-resumed candidate after a counted path may be bare (the
+    validator's documented resumed-candidate rule).
+    """
+    assert _detail_paths(detail) == expected
+
+
+def test_enrich_prompt_states_the_validator_path_contract() -> None:
+    """The enrich prompt must state the same path contract as the validator."""
+    from amussis.app.commands.plan.triage.prompts.stage_prompts_instruction_blocks import (
+        _enrich_instructions,
+    )
+
+    prompt = _enrich_instructions()
+    assert "slashed path to an extension-bearing file" in prompt
+    assert "extensionless" in prompt
+    assert "(src/... or supabase/...)" not in prompt
 
 
 def test_steps_referencing_skipped_issues() -> None:
