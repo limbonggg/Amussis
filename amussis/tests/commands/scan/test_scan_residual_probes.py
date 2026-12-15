@@ -46,7 +46,7 @@ def test_lang_opt_is_refused_before_preflight_writes(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
     write = MagicMock()
-    monkeypatch.setattr(scan_preflight_mod, "_log_preflight", write, raising=False)
+    monkeypatch.setattr(scan_preflight_mod, "_log_preflight", write, raising=True)
 
     args = SimpleNamespace(
         path=".", state=None, lang="python", lang_opt=["not_a_real_option=1"]

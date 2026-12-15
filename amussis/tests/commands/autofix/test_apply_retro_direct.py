@@ -40,33 +40,27 @@ def _state_with_issue(issue_id: str) -> dict:
     }
 
 
-def test_warn_uncommitted_changes_prints_checkpoint_without_probing(
-    monkeypatch, capsys
-) -> None:
+def test_warn_uncommitted_changes_prints_checkpoint_without_probing(capsys) -> None:
     """The reminder is unconditional and runs no git probe at all.
 
     ``git status`` can execute a repo-defined clean filter via
     ``$GIT_DIR/info/attributes``; the safety decision is to recommend
-    an operator-made checkpoint instead of probing cleanliness.
+    an operator-made checkpoint instead of probing cleanliness. The
+    module therefore carries no subprocess seam to patch: asserting
+    their absence pins that no git probe can be reintroduced here
+    unnoticed.
     """
-    calls: list = []
-
-    def _boom(*_a, **_k):
-        calls.append(_a)
-        raise AssertionError("autofix warning must not spawn git")
-
-    monkeypatch.setattr(retro_mod, "run_bounded", _boom, raising=False)
-    monkeypatch.setattr(
-        retro_mod, "resolve_tool_path", lambda *_a, **_k: _boom(), raising=False
-    )
+    assert not hasattr(retro_mod, "run_bounded")
+    assert not hasattr(retro_mod, "resolve_tool_path")
 
     assert retro_mod._warn_uncommitted_changes() is None
     out = capsys.readouterr().out
     assert "does not probe working-tree cleanliness" in out
     assert "repository-defined clean/smudge filters" in out
-    assert "commit a checkpoint yourself" in out
+    assert "commit or stash a pre-fix checkpoint yourself" in out
     assert "pre-fix checkpoint" in out
-    assert calls == []
+    assert "git push" not in out
+    assert "git add" not in out
 
 
 @pytest.mark.skipif(os.name == "nt", reason="planted shell script needs POSIX")
@@ -124,6 +118,8 @@ def test_warn_uncommitted_changes_ignores_info_attributes_filter(
     out = capsys.readouterr().out
     assert "does not probe working-tree cleanliness" in out
     assert "pre-fix checkpoint" in out
+    assert "git push" not in out
+    assert "git add" not in out
     assert not marker.exists()
 
 

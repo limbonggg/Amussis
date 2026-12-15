@@ -24,7 +24,7 @@ def _argv_route_uses_result_fake(monkeypatch):
         )
 
     monkeypatch.setattr(
-        security_tools_mod, "run_tool_argv", _fake_argv, raising=False
+        security_tools_mod, "run_tool_argv", _fake_argv, raising=True
     )
 
 
@@ -47,7 +47,7 @@ def test_detect_cxx_security_falls_back_to_regex_with_reduced_coverage_when_tool
         security_tools_mod,
         "resolve_tool_path",
         lambda *_a, **_k: None,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -89,13 +89,13 @@ def test_detect_cxx_security_normalizes_clang_tidy_findings_when_compile_command
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: _fake_which(cmd),
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -136,13 +136,13 @@ def test_detect_cxx_security_uses_cppcheck_when_clang_tidy_missing_without_reduc
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: _fake_which(cmd),
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -177,10 +177,10 @@ def test_detect_cxx_security_clang_tidy_deadline_before_first_batch(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
-        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=False
+        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=True
     )
     runtime = RuntimeContext(
         project_root=tmp_path, child_process_deadline=time.monotonic() - 1
@@ -212,10 +212,10 @@ def test_detect_cxx_security_cppcheck_deadline_before_first_batch(tmp_path, monk
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
-        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=False
+        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=True
     )
     runtime = RuntimeContext(
         project_root=tmp_path, child_process_deadline=time.monotonic() - 1
@@ -255,10 +255,10 @@ def test_detect_cxx_security_cppcheck_deadline_flip_stops_retries(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
-        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=False
+        security_tools_mod, "run_tool_result", _fake_run_tool_result, raising=True
     )
     with runtime_scope(runtime):
         result = detect_cxx_security(
@@ -287,7 +287,7 @@ def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
@@ -312,7 +312,7 @@ def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security(
@@ -346,7 +346,7 @@ def test_detect_cxx_security_retries_clang_tidy_per_file_after_batch_failure(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
@@ -373,7 +373,7 @@ def test_detect_cxx_security_retries_clang_tidy_per_file_after_batch_failure(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security(
@@ -405,7 +405,7 @@ def test_detect_cxx_security_keeps_reduced_coverage_when_partial_clang_tidy_retr
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
@@ -437,7 +437,7 @@ def test_detect_cxx_security_keeps_reduced_coverage_when_partial_clang_tidy_retr
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security(
@@ -465,7 +465,7 @@ def test_detect_cxx_security_uses_unique_names_for_same_kind_same_line_findings(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
@@ -479,7 +479,7 @@ def test_detect_cxx_security_uses_unique_names_for_same_kind_same_line_findings(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -514,13 +514,13 @@ def test_detect_cxx_security_prefers_clang_tidy_for_duplicate_same_line(tmp_path
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: _fake_which(cmd),
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -551,7 +551,7 @@ def test_detect_cxx_security_falls_back_to_regex_when_scan_root_detection_fails(
         security_tools_mod,
         "resolve_tool_path",
         lambda *_a, **_k: None,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -577,7 +577,7 @@ def test_detect_cxx_security_falls_back_to_regex_for_header_only_scan(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(header.resolve())], zone_map=None)
@@ -603,7 +603,7 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
@@ -618,7 +618,7 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)
@@ -786,13 +786,13 @@ def test_detect_cxx_security_ignores_findings_outside_scoped_files(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: _fake_which(cmd),
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
         security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     result = detect_cxx_security([str(source.resolve())], zone_map=None)

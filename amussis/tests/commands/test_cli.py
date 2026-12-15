@@ -85,7 +85,7 @@ class TestVersionFallback:
             raise PackageNotFoundError(name)
 
         monkeypatch.setattr(parser_mod, "get_version", _raise)
-        monkeypatch.setattr(parser_mod, "__version__", "7.7.7", raising=False)
+        monkeypatch.setattr(parser_mod, "__version__", "7.7.7", raising=True)
         label = parser_mod.cli_version_string()
         assert label.startswith("amussis 7.7.7\n")
 
@@ -99,7 +99,7 @@ class TestVersionFallback:
             raise PackageNotFoundError(name)
 
         monkeypatch.setattr(parser_mod, "get_version", _raise)
-        monkeypatch.setattr(parser_mod, "__version__", "", raising=False)
+        monkeypatch.setattr(parser_mod, "__version__", "", raising=True)
         label = parser_mod.cli_version_string()
         assert label.startswith("amussis (version unknown)\n")
 

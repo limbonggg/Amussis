@@ -80,12 +80,7 @@ def _fake_runtime(tmp_path: Path) -> SimpleNamespace:
 
 
 def _install_stubs(monkeypatch, tmp_path: Path, runtime: SimpleNamespace):
-    """Stub the import and scan seams; return their call recorders.
-
-    ``raising=False`` lets the pre-fix module (which imports neither seam
-    name) still be patched, so the primary test fails on its behavioural
-    assertion — "the scan did not run" — instead of on patching machinery.
-    """
+    """Stub the import and scan seams; return their call recorders."""
     import_calls: list[tuple[tuple, dict]] = []
     scan_calls: list[dict] = []
 
@@ -102,10 +97,10 @@ def _install_stubs(monkeypatch, tmp_path: Path, runtime: SimpleNamespace):
         cmd_mod,
         "run_followup_scan_or_raise",
         lambda **kwargs: scan_calls.append(kwargs) or None,
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(
-        cmd_mod, "_runtime_project_root", lambda: tmp_path, raising=False
+        cmd_mod, "_runtime_project_root", lambda: tmp_path, raising=True
     )
     return import_calls, scan_calls
 
@@ -177,7 +172,7 @@ def test_failed_followup_scan_maps_to_exit_1_with_child_code(tmp_path, monkeypat
         )
 
     monkeypatch.setattr(
-        cmd_mod, "run_followup_scan_or_raise", _raise_child_failure, raising=False
+        cmd_mod, "run_followup_scan_or_raise", _raise_child_failure, raising=True
     )
     args = _review_args(tmp_path, "--scan-after-import")
 
