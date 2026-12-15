@@ -1,6 +1,7 @@
 .PHONY: \
 	ci \
 	check-tools \
+	check-build-tools \
 	setup \
 	ci-fast \
 	lint \
@@ -70,7 +71,10 @@ install-full-tools: install-hooks
 # A check must not mutate the environment.  Gate targets depend on this;
 # `make setup` is the one target allowed to install.
 check-tools:
-	@python -c "import importlib.util as u, sys; missing=[m for m in ('pytest','ruff','mypy','build','twine','importlinter','setuptools','wheel') if u.find_spec(m) is None]; sys.exit('CI tools missing: ' + ', '.join(missing) + '. Run make setup once.') if missing else None"
+	@python -c "import importlib.util as u, sys; missing=[m for m in ('pytest','ruff','mypy','build','twine','importlinter') if u.find_spec(m) is None]; sys.exit('CI tools missing: ' + ', '.join(missing) + '. Run make setup once.') if missing else None"
+
+check-build-tools:
+	@python -c "import importlib.metadata as m, importlib.util as u, re, sys; from pathlib import Path; req=Path('requirements/ci.txt').read_text(encoding='utf-8'); pins=dict(re.findall(r'^([A-Za-z0-9_.-]+)==([^;\s]+)', req, re.M)); names=('build','twine','setuptools','wheel'); missing=[p for p in names if u.find_spec(p) is None]; sys.exit('Build tools missing: ' + ', '.join(missing) + '. Run make setup once.') if missing else None; bad=[f'{p}=={m.version(p)} (requirements/ci.txt pins {pins.get(p)})' for p in names if pins.get(p) and m.version(p) != pins[p]]; sys.exit('Build tools do not match requirements/ci.txt: ' + ', '.join(bad)) if bad else None"
 
 setup: install-ci-tools
 
@@ -116,7 +120,7 @@ tests-py313: check-tools
 scan-blobs:
 	python .github/scripts/scan_blobs.py --all
 
-package-smoke: check-tools
+package-smoke: check-build-tools
 	$(RM_RF) dist .pkg-smoke
 	python -m build --no-isolation
 	twine check dist/*

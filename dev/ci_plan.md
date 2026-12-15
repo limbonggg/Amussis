@@ -119,10 +119,10 @@ Triggers:
 Job:
 - `publish`
   - Requires the pushed tag to equal `v` + the `pyproject.toml` version
-  - Runs `make package-smoke` (which builds with `--no-isolation` from the
-    pinned toolchain), clears `dist/`, rebuilds with `--no-isolation`, runs
-    `twine check`, and publishes with `pypa/gh-action-pypi-publish` via OIDC
-    trusted publishing
+  - Runs `make package-smoke` (which builds and smoke-tests `dist/` with
+    `--no-isolation` from the pinned toolchain), and publishes that same
+    verified `dist/` with `pypa/gh-action-pypi-publish` via OIDC trusted
+    publishing
   - Uses the `pypi` GitHub environment with `id-token: write`; no PyPI API
     token is stored in the repository
   - Not a PR check; release timing and criteria live in

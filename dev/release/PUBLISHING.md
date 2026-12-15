@@ -45,10 +45,10 @@ in-repo; publishing itself is owner-triggered by pushing a version tag.
    ```
 
 4. `.github/workflows/pypi-publish.yml` verifies the tag/version match,
-   runs `make package-smoke` (which builds with `--no-isolation` from the
-   pinned `setuptools`/`wheel` in `requirements/ci.txt`), clears `dist/`,
-   rebuilds the sdist and wheel with `--no-isolation`, runs `twine check`,
-   and publishes with `pypa/gh-action-pypi-publish` via OIDC.
+   runs `make package-smoke` (which builds and smoke-tests `dist/` with
+   `--no-isolation` from the pinned `setuptools`/`wheel` in
+   `requirements/ci.txt`), and publishes that same verified `dist/` with
+   `pypa/gh-action-pypi-publish` via OIDC.
 5. Verify from a clean environment:
 
    ```bash
