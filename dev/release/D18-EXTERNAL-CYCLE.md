@@ -34,12 +34,15 @@ with zero force flags, and the strict score reflects only verified work.
      is present.
 - Follow-up commit reconciled the stub's `draw` type, fixed the
   `set_precision` error text, and dropped Python 2 classifiers/tox env because
-  the new annotations use Python 3 syntax; no behavioral change.
+  the new annotations use Python 3 syntax; there is no behavioral change for
+  supported Python 3 versions, while Python 2 support was intentionally
+  dropped (legacy Python 2 branches remain as dead code).
 - Tests: scratch venv `pytest test_texttable.py -q` -> 66 passed; default
   discovery `pytest -q` -> 66 passed after the rename. Workspace venv without
   cjkwrap: 65 passed, 1 honest skip.
 - After corroborating rescan: 40 -> 1 open, 6 fixed, 0 wontfix; strict
-  98.2/100, verified 98.2/100, objective 98.2/100, overall 98.2/100.
+  98.2/100, verified 98.2/100, objective 98.2/100, overall 98.2/100
+  (see the issue-record reconciliation below).
 - Queue-empty proof: `amussis next` reports `Queue: 0 items` / `Queue
   cleared!`; `amussis next --format json` reports `total: 0`, `items: []`;
   `amussis backlog` reports `Queue: 0 items` / `Nothing to do!`.
@@ -47,12 +50,33 @@ with zero force flags, and the strict score reflects only verified work.
   suppression comments were used. All six resolutions were corroborated by
   rescan; strict == verified == overall.
 
+### Issue-record reconciliation
+
+The 40 before-scan issue records reconcile exactly as:
+
+- **6 fixed queue records** covering 19 detector findings: 13
+  `annotation_quality` + 2 `raise_without_from` + 1 `silent_except` +
+  `orphaned::tests.py` + `star_import` + `unused::tests.py::cjkwrap`.
+- **33 auto-resolved scope-out records** (`auto_resolved`): 30 `B101`
+  assert findings in `tests.py` (`file_deleted` after the test-file rename),
+  `smells::tests.py::deferred_import` (`file_deleted`),
+  `test_coverage::tests.py` (`file_deleted`), and
+  `test_coverage::texttable.py` (`scan_absent`, satisfied by recognizing the
+  renamed test suite).
+- **1 open record**: `structural::texttable.py` (T3, large cohesive module).
+
+6 + 33 + 1 = 40. The score attribution is dominated by the test-zone
+correction: `test_coverage` contributes +35 points (denominator 49 -> 28) and
+`security` +1 point (the 30 test `assert` findings leave production scope),
+alongside the six queue fixes; the 33 scope-out records are re-zoning and
+test-recognition effects, not rewrites of those findings.
+
 ### Known limits of this cycle
 
-- The score increase includes a scope correction: renaming `tests.py` to
-  `test_texttable.py` correctly moves the real test suite out of production
-  scope, so assertions in the test file and the prior `untested_module`
-  finding leave production scope. The six queue fixes themselves were real
+- The score increase includes the scope correction above: renaming `tests.py`
+  to `test_texttable.py` correctly moves the real test suite out of
+  production scope, so the 30 test assertions and the prior `untested_module`
+  records leave production scope. The six queue fixes themselves were real
   changes, not suppression.
 - One structural finding remains open: `structural::texttable.py` (large
   single cohesive module, T3). It was never in the execution queue during
@@ -62,7 +86,8 @@ with zero force flags, and the strict score reflects only verified work.
   both scans; no subjective review was performed, so all scores are
   mechanical-only.
 - Legacy Python 2 compatibility branches remain dead code after the Python 3
-  annotation change; declared support was trimmed in the follow-up commit.
+  annotation change; it is not a behavioral no-op on Python 2, and declared
+  support was trimmed in the follow-up commit.
 
 ## Earlier partial run — `psf/requests` (superseded for the gate)
 
