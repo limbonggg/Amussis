@@ -46,7 +46,7 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
     UsageError,
 )
-from amussis.engine._plan.persistence import plan_path_for_state, save_plan
+from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
 
@@ -223,11 +223,12 @@ def _scanned_project(tmp_path: Path) -> Path:
     state["last_scan"] = "2026-01-01"
     state["scan_path"] = "."
     state["scan_count"] = 0
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    state_path = state_dir / "state.json"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
 
     plan = empty_plan()
     plan["scan_count_at_plan_start"] = 0
-    save_plan(plan, plan_path_for_state(state_dir / "state-python.json"))
+    save_plan(plan, state_path)
     return root
 
 

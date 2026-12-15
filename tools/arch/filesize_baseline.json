@@ -27,7 +27,7 @@
   "amussis/engine/_plan/triage/stages/evidence_parsing.py": 699,
   "amussis/engine/_plan/triage/validation/completion_decisions.py": 744,
   "amussis/engine/_state/merge_issues.py": 995,
-  "amussis/engine/_state/persistence.py": 902,
+  "amussis/engine/_state/persistence.py": 882,
   "amussis/engine/_state/schema.py": 917,
   "amussis/engine/detectors/dupes.py": 793,
   "amussis/intelligence/review/importing/contracts_validation.py": 513,

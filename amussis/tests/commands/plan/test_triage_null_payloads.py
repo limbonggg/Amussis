@@ -29,6 +29,7 @@ from amussis.app.commands.plan.triage.stages.organize import _persist_organize_s
 from amussis.app.commands.plan.triage.stages.strategize import _commit_strategize_stage
 from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine.plan_state import load_plan
 from amussis.app.commands.plan.triage.stages.enrich import EnrichStageDeps
 from amussis.app.commands.plan.triage.validation.stage_policy import ReflectAutoConfirmDeps
 from amussis.base.exception_sets import PlanGateBlockedError
@@ -191,7 +192,7 @@ def test_commit_strategize_stage_normalizes_corrupt_plan(tmp_path):
     )
     stages = commit.plan["epic_triage_meta"]["triage_stages"]
     assert stages["strategize"]["stage"] == "strategize"
-    persisted = json.loads(plan_path.read_text())
+    persisted = load_plan(plan_path)
     assert persisted["epic_triage_meta"]["triage_stages"]["strategize"]["stage"] == (
         "strategize"
     )

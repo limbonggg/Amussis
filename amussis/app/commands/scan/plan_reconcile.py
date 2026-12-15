@@ -61,7 +61,7 @@ def load_scan_false_positive_skip_ids(state_path: Path | None) -> frozenset[str]
     if state_path is None:
         return frozenset()
     try:
-        plan = load_plan(state_path.parent / "plan.json")
+        plan = load_plan(plan_path_for_state_path(state_path))
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.warning("Scan skip dispositions unavailable (plan load failed): %s", exc)
         return frozenset()

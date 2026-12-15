@@ -29,6 +29,7 @@ from pathlib import Path
 
 from amussis.base.registry import DETECTORS
 from amussis.engine._plan.schema import is_judgment_detector
+from amussis.engine.plan_state import load_plan
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine.contracts.state_reads import (
     scan_profile_of,
@@ -187,9 +188,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     )
     _checked(root, tmp_path, "review", "--import", "issues.json")
 
-    plan = json.loads(
-        (root / ".amussis" / "plan.json").read_text(encoding="utf-8")
-    )
+    plan = load_plan(root / ".amussis" / "plan.json")
     state = json.loads(
         (root / ".amussis" / "state.json").read_text(encoding="utf-8")
     )
@@ -393,7 +392,7 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Coverage reduced (unused)" in result.stdout
 
-    plan = json.loads((root / ".amussis" / "plan.json").read_text(encoding="utf-8"))
+    plan = load_plan(root / ".amussis" / "plan.json")
     state = json.loads(
         (root / ".amussis" / "state.json").read_text(encoding="utf-8")
     )
@@ -480,9 +479,7 @@ def test_explicit_full_profile_keeps_review_initial_lifecycle(
     )
     _checked(root, tmp_path, "review", "--import", "issues.json")
 
-    plan = json.loads(
-        (root / ".amussis" / "plan.json").read_text(encoding="utf-8")
-    )
+    plan = load_plan(root / ".amussis" / "plan.json")
     state = json.loads(
         (root / ".amussis" / "state.json").read_text(encoding="utf-8")
     )

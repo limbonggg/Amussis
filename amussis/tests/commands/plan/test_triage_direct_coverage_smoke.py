@@ -123,7 +123,7 @@ def test_default_triage_services_rotates_backup_once(tmp_path) -> None:
     plan = empty_plan()
     plan["queue_order"] = ["review::a.py::issue-1"]
     save_plan(plan)
-    plan_file = tmp_path / ".amussis" / "plan.json"
+    plan_file = tmp_path / ".amussis" / "state.json"
     before = plan_file.read_bytes()
     plan["queue_order"].append("review::a.py::issue-2")
     services.save_plan(plan)

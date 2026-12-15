@@ -257,7 +257,7 @@ def _strategize_paths(runtime) -> tuple[Path | None, Path | None]:
     """Return the (state, plan) files this stage must write.
 
     The plan is derived from the state file so the stage updates the same
-    ``plan.json`` the post-scan reconcile writes, even when ``--state`` points
+    embedded plan the post-scan reconcile writes, even when ``--state`` points
     outside the default state directory.
     """
     state_file = getattr(runtime, "state_path", None)

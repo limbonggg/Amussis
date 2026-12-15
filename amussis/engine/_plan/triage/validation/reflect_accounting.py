@@ -23,7 +23,7 @@ class ReflectDisposition:
     target: str
 
     def to_dict(self) -> dict:
-        """Serialize for JSON persistence in ``plan.json``."""
+        """Serialize for JSON persistence in the embedded plan."""
         return {"issue_id": self.issue_id, "decision": self.decision, "target": self.target}
 
     @classmethod

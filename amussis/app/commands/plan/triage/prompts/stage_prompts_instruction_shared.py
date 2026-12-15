@@ -86,7 +86,7 @@ wasted. Concretely:
   Do NOT search old triage run artifacts for alternate instructions unless you hit a
   concrete mismatch you need to explain.
 
-Use the amussis CLI to record your work. Every command you run mutates plan.json directly.
+Use the amussis CLI to record your work. Every command you run mutates the embedded plan in state.json directly.
 The orchestrator will review your work and confirm the stage after you record it.
 Use the exact CLI command prefix shown in the CLI Command Reference: `{cli_command}`.
 Do NOT debug, repair, reinstall, or inspect the CLI/environment. If the command fails, stop
@@ -130,7 +130,7 @@ wasted. Concretely:
 
 - **Do NOT run any `amussis` commands.**
 - **Do NOT debug, repair, reinstall, or inspect the `amussis` CLI/environment.**
-- **Do NOT mutate `plan.json` directly or indirectly.**
+- **Do NOT mutate the embedded plan in state.json directly or indirectly.**
 - Use shell/read-only repo inspection as needed, but your only deliverable is a plain-text
   stage report for the orchestrator to record and confirm.
 - If the prompt mentions CLI commands, treat them as background context for the orchestrator,

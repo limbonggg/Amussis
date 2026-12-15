@@ -27,7 +27,7 @@ import amussis.app.commands.plan.cmd as plan_cmd
 from amussis import cli
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
 from amussis.cli import create_parser
-from amussis.engine._plan.persistence import save_plan
+from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
 
@@ -496,12 +496,12 @@ def test_missing_pyyaml_fails_the_cluster_import(monkeypatch, tmp_path, capsys):
 def _plant_stale_triage(root: Path) -> None:
     """Give the scanned project a triage baseline so the open review issue
     reads as new-since-triage and the guardrail advisory fires."""
-    plan_path = root / ".amussis" / "plan.json"
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    state_path = root / ".amussis" / "state.json"
+    plan = load_plan(state_path)
     plan.setdefault("epic_triage_meta", {})["triaged_ids"] = [
         "review::src/older.rs::already_triaged"
     ]
-    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    save_plan(plan, state_path)
 
 
 def test_plan_queue_output_file_carries_no_triage_banner(
@@ -551,10 +551,10 @@ def test_plan_cluster_export_with_no_steps_writes_no_output_file(
     """`plan --output FILE cluster export EMPTY` is a refusal, not a file
     holding 'No steps to export.' behind exit 0."""
     _write_scanned_project(tmp_path)
-    plan_path = tmp_path / ".amussis" / "plan.json"
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    state_path = tmp_path / ".amussis" / "state.json"
+    plan = load_plan(state_path)
     plan["clusters"]["empty"] = {"issue_ids": [], "description": "no steps"}
-    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    save_plan(plan, state_path)
     target = tmp_path / "empty.txt"
 
     exit_code = _run_cli(

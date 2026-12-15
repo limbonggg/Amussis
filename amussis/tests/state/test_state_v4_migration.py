@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from amussis.engine._plan.persistence import load_plan as _load_plan
+from amussis.engine._plan.persistence import resolve_plan_load_status
 from amussis.engine._plan.persistence import save_plan as _save_plan
 from amussis.engine._state import persistence as persistence_mod
 from amussis.engine._state.id_migration import rekey_v3_id
@@ -237,7 +238,8 @@ def _seed(tmp_path: Path) -> tuple[Path, Path]:
     plan_path = tmp_path / "plan.json"
     state_path.write_text(json.dumps(_v3_state(), indent=2) + "\n",
                           encoding="utf-8")
-    _save_plan(_v3_plan(), plan_path)
+    plan_path.write_text(json.dumps(_v3_plan(), indent=2) + "\n",
+                         encoding="utf-8")
     return state_path, plan_path
 
 
@@ -252,8 +254,8 @@ def _doc(path: Path) -> dict[str, Any]:
 
 
 class TestLadderV3ToV4:
-    def test_current_version_is_6(self):
-        assert CURRENT_VERSION == 6
+    def test_current_version_is_7(self):
+        assert CURRENT_VERSION == 7
 
     def test_ladder_has_v3_to_v4_step(self):
         steps = {(s.from_version, s.to_version) for s in STATE_MIGRATIONS}
@@ -262,8 +264,8 @@ class TestLadderV3ToV4:
     def test_v3_advances_and_rekeys_in_memory(self):
         state = _v3_state()
         report = migrate_state_version(state)
-        assert report.applied == ["v3->v4", "v4->v5", "v5->v6"]
-        assert state["version"] == 6
+        assert report.applied == ["v3->v4", "v4->v5", "v5->v6", "v6->v7"]
+        assert state["version"] == 7
         assert "unused::src/calculator.py::os" in state["work_items"]
 
     def test_v4_is_noop(self):
@@ -334,7 +336,7 @@ class TestRekeyRules:
 class TestPlanRewrite:
     def test_all_live_surfaces_rewritten(self, tmp_path: Path):
         _state_path, plan_path = _migrate(tmp_path)
-        plan = _doc(plan_path)
+        plan = _load_plan(plan_path)
         new = "unused::src/calculator.py::os"
         empty = "ts::src/a.ts::empty_catch"
         assert plan["queue_order"] == [
@@ -376,7 +378,7 @@ class TestPlanRewrite:
 
     def test_historical_logs_untouched(self, tmp_path: Path):
         _state_path, plan_path = _migrate(tmp_path)
-        plan = _doc(plan_path)
+        plan = _load_plan(plan_path)
         old = "unused::src/calculator.py::os:1"
         assert plan["execution_log"][0]["issue_ids"] == [old]
         assert plan["commit_log"][0]["issue_ids"] == [old]
@@ -384,7 +386,7 @@ class TestPlanRewrite:
     def test_state_file_migrated_and_persisted(self, tmp_path: Path):
         state_path, _plan_path = _migrate(tmp_path)
         document = _doc(state_path)
-        assert document["version"] == 6
+        assert document["version"] == 7
         assert "unused::src/calculator.py::os" in document["work_items"]
 
     def test_failure_leaves_both_files_unmigrated(self, tmp_path: Path,
@@ -396,7 +398,7 @@ class TestPlanRewrite:
         def _fail(*_args: Any, **_kwargs: Any) -> None:
             raise OSError("plan write failed")
 
-        monkeypatch.setattr(persistence_mod, "save_plan_state", _fail)
+        monkeypatch.setattr(persistence_mod, "safe_write_text", _fail)
         with pytest.raises(OSError, match="plan write failed"):
             mutate_state_and_plan(lambda s, p: None, state_path,
                                   plan_path=plan_path)
@@ -419,15 +421,15 @@ class TestPlanRewrite:
         # documents, never stamp v4 over v3 plan refs.
         state_path, plan_path = _seed(tmp_path)
         mutate_state(lambda s: None, state_path)
-        assert _doc(state_path)["version"] == 6
-        plan = _doc(plan_path)
+        assert _doc(state_path)["version"] == 7
+        plan = _load_plan(plan_path)
         assert plan["queue_order"][0] == "unused::src/calculator.py::os"
         assert plan["execution_log"][0]["issue_ids"] == \
             ["unused::src/calculator.py::os:1"]
 
     def test_deferred_review_ids_rewritten(self, tmp_path: Path):
         state_path, plan_path = _seed(tmp_path)
-        plan = _doc(plan_path)
+        plan = _load_plan(plan_path)
         plan["epic_triage_meta"]["triage_defer_state"] = {
             "deferred_review_ids": ["unused::src/calculator.py::os:1"],
             "last_deferred_scan": 1}
@@ -435,17 +437,81 @@ class TestPlanRewrite:
                              encoding="utf-8")
         mutate_state_and_plan(lambda s, p: None, state_path,
                               plan_path=plan_path)
-        meta = _doc(plan_path)["epic_triage_meta"]
+        meta = _load_plan(plan_path)["epic_triage_meta"]
         assert meta["triage_defer_state"]["deferred_review_ids"] == \
             ["unused::src/calculator.py::os"]
+
+    def test_save_plan_direct_rewrites_pre_v4_refs(self, tmp_path: Path):
+        state_path, plan_path = _seed(tmp_path)
+        plan = _load_plan(plan_path)
+        assert plan["queue_order"][0] == "unused::src/calculator.py::os"
+        _save_plan(plan, plan_path)
+        persisted = _doc(state_path)
+        assert persisted["version"] == 7
+        assert persisted["plan"]["queue_order"][0] == "unused::src/calculator.py::os"
+        assert persisted["plan"]["queue_order"][1] == _SEC_NEW
+
+    def test_load_status_rewrites_raw_cluster_members(self, tmp_path: Path):
+        _state_path, plan_path = _seed(tmp_path)
+        status = resolve_plan_load_status(plan_path)
+        assert status.raw_members is not None
+        assert status.raw_members["epic/demo"] == [
+            "unused::src/calculator.py::os",
+            _SEC_NEW,
+        ]
+
+    def test_custom_state_legacy_plan_fallback_keeps_original_state_context(
+        self, tmp_path: Path
+    ):
+        state_path = tmp_path / "state-py.json"
+        plan_path = tmp_path / "plan.json"
+        state_path.write_text(
+            json.dumps(_v3_state(), indent=2) + "\n", encoding="utf-8"
+        )
+        plan_path.write_text(
+            json.dumps(_v3_plan(), indent=2) + "\n", encoding="utf-8"
+        )
+
+        loaded = _load_plan(state_path)
+        status = resolve_plan_load_status(state_path)
+
+        assert loaded["queue_order"][0] == "unused::src/calculator.py::os"
+        assert status.raw_members is not None
+        assert status.raw_members["epic/demo"] == [
+            "unused::src/calculator.py::os",
+            _SEC_NEW,
+        ]
+
+    def test_plain_legacy_plan_uses_custom_state_sibling_for_rekey(
+        self, tmp_path: Path
+    ):
+        state_path = tmp_path / "state-py.json"
+        plan_path = tmp_path / "plan.json"
+        state_path.write_text(
+            json.dumps(_v3_state(), indent=2) + "\n", encoding="utf-8"
+        )
+        plan_path.write_text(
+            json.dumps(_v3_plan(), indent=2) + "\n", encoding="utf-8"
+        )
+
+        loaded = _load_plan(plan_path)
+        status = resolve_plan_load_status(plan_path)
+
+        assert loaded["queue_order"][0] == "unused::src/calculator.py::os"
+        assert loaded["queue_order"][1] == _SEC_NEW
+        assert status.raw_members is not None
+        assert status.raw_members["epic/demo"] == [
+            "unused::src/calculator.py::os",
+            _SEC_NEW,
+        ]
 
     def test_noop_transaction_rewrites_nothing(self, tmp_path: Path):
         state_path, plan_path = _migrate(tmp_path)
         before_state = state_path.read_text(encoding="utf-8")
-        before_plan = plan_path.read_text(encoding="utf-8")
+        before_plan = state_path.read_text(encoding="utf-8")
         mutate_state_and_plan(lambda s, p: None, state_path, plan_path=plan_path)
         after_state = _doc(state_path)
-        assert after_state["version"] == 6
+        assert after_state["version"] == 7
         assert "unused::src/calculator.py::os" in after_state["work_items"]
         # plan bytes may differ only by the door's own save; refs unchanged
         assert _load_plan(plan_path)["queue_order"][0] == \

@@ -32,3 +32,19 @@ def parses_as_state_document(
     except (JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError)):
         return False
     return True
+
+def declared_version(data: dict[str, Any]) -> int:
+    """Read the on-disk version as an int; unversioned payloads are v1."""
+    raw = data.get("version")
+    if isinstance(raw, bool):
+        return 1
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() else 1
+    if isinstance(raw, str):
+        try:
+            return int(raw.strip())
+        except ValueError:
+            return 1
+    return 1

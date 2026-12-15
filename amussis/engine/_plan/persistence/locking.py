@@ -16,7 +16,6 @@ from amussis.base.output.fallbacks import (
 )
 from amussis.base.repair import RepairReport
 from amussis.base.runtime_state import current_runtime_context
-from amussis.engine._state.schema import get_state_dir
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +33,17 @@ _FORWARD_INCOMPATIBLE_KEY = "_forward_incompatible"
 
 
 def get_plan_file() -> Path:
-    """Return the default plan file for the current runtime context."""
-    return current_runtime_context().plan_file or get_state_dir() / "plan.json"
+    """Return the default unified document path for the current runtime context."""
+    from amussis.engine.state_api import get_state_file
+
+    return current_runtime_context().plan_file or get_state_file()
+
+
+def unified_document_path(path: Path) -> Path:
+    """Resolve a legacy ``plan.json`` path to its sibling unified document."""
+    if path.name == "plan.json":
+        return path.parent / "state.json"
+    return path
 
 
 def _default_plan_file() -> Path:
@@ -50,25 +58,30 @@ def _default_plan_file() -> Path:
 
 @contextmanager
 def _file_lock(lock_path: Path, *, timeout: float) -> Iterator[None]:
-    """Hold the exclusive plan lock; the mechanism is shared with the state door."""
-    with exclusive_file_lock(lock_path, timeout=timeout, label="plan"):
+    """Hold the exclusive state lock; the mechanism is shared with the state door."""
+    from amussis.engine.state_api import state_file_lock, state_lock_held
+
+    if state_lock_held(lock_path):
+        yield
+        return
+    with state_file_lock(lock_path, timeout=timeout):
         yield
 
 
 @contextmanager
 def plan_lock(path: Path | None = None, *, timeout: float = 30.0) -> Iterator[None]:
-    """Acquire exclusive lock on plan file for read-modify-write safety.
+    """Acquire the unified document lock for plan read-modify-write safety.
 
     Prefer :func:`mutate_plan`, which cannot be used to save outside the lock.
 
     Raises ``CommandError`` (exit 1) when the lock cannot be opened or locked at
-    all -- a ``plan.lock`` that is a directory, a parent that is a file, an
-    unsupported filesystem -- because ``cli.main`` only turns ``CommandError``
+    all -- a ``state.json.lock`` that is a directory, a parent that is a file,
+    an unsupported filesystem -- because ``cli.main`` only turns ``CommandError``
     into a message. Raises ``TimeoutError`` when another holder keeps it past
     ``timeout``; callers that can degrade (the import sync) catch that one.
     """
-    plan_path = path or _default_plan_file()
-    with _file_lock(plan_path.with_suffix(".lock"), timeout=timeout):
+    plan_path = unified_document_path(path or _default_plan_file())
+    with _file_lock(plan_path.with_suffix(".json.lock"), timeout=timeout):
         yield
 
 
@@ -109,4 +122,5 @@ __all__ = [
     "_stderr_best_effort",
     "get_plan_file",
     "plan_lock",
+    "unified_document_path",
 ]

@@ -362,7 +362,7 @@ def test_plan_progression_and_query_defaults_follow_the_sandbox(tmp_path: Path) 
     assert get_state_file() == sandbox / "state.json"
     assert progression_path() == sandbox / "progression.jsonl"
     assert query_file_path() == sandbox / "query.json"
-    assert get_plan_file() == sandbox / "plan.json"
+    assert get_plan_file() == sandbox / "state.json"
 
 def test_progression_append_lands_in_the_sandbox(tmp_path: Path) -> None:
     """The *write* target follows the sandbox, not just the path getter.

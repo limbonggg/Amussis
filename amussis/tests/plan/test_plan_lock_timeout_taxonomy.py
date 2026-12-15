@@ -20,7 +20,7 @@ from amussis.engine._state.schema import empty_state
 
 
 def test_plan_only_mutation_reports_lock_contention_as_blocked(tmp_path: Path) -> None:
-    plan_path = tmp_path / "plan.json"
+    plan_path = tmp_path / "state.json"
     save_plan(empty_plan(), plan_path)
 
     with plan_lock(plan_path, timeout=5.0):
@@ -29,7 +29,7 @@ def test_plan_only_mutation_reports_lock_contention_as_blocked(tmp_path: Path) -
 
     error = excinfo.value
     assert error.exit_code == EXIT_BLOCKED
-    assert error.details == {"lock": "plan", "timeout_seconds": 0.0}
+    assert error.details == {"lock": "state", "timeout_seconds": 0.0}
     assert isinstance(error, TimeoutError)
 
 
@@ -38,19 +38,16 @@ def test_state_and_plan_transaction_reports_plan_contention_as_blocked(
 ) -> None:
     state_path = tmp_path / "state.json"
     save_state(empty_state(), state_path)
-    plan_path = tmp_path / "state.plan.json"
-    save_plan(empty_plan(), plan_path)
 
-    with plan_lock(plan_path, timeout=5.0):
+    with plan_lock(state_path, timeout=5.0):
         with pytest.raises(LockTimeoutError) as excinfo:
             mutate_state_and_plan(
                 lambda state, plan: None,
                 state_path,
-                plan_path=plan_path,
                 timeout=0.0,
             )
 
     error = excinfo.value
     assert error.exit_code == EXIT_BLOCKED
-    assert error.details == {"lock": "plan", "timeout_seconds": 0.0}
+    assert error.details == {"lock": "state", "timeout_seconds": 0.0}
     assert isinstance(error, TimeoutError)

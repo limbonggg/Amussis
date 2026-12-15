@@ -708,7 +708,11 @@ class TestReconcilePlanPostScanProgression:
                 or True
             ),
         )
-        monkeypatch.setattr(post_scan_mod, "save_plan", lambda _plan, _path=None: None)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            lambda _state, _path=None, **_kwargs: None,
+        )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
 
@@ -799,7 +803,11 @@ class TestReconcilePlanPostScanProgression:
                 or True
             ),
         )
-        monkeypatch.setattr(post_scan_mod, "save_plan", lambda _plan, _path=None: None)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            lambda _state, _path=None, **_kwargs: None,
+        )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
 
@@ -838,7 +846,11 @@ class TestReconcilePlanPostScanProgression:
         monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
         monkeypatch.setattr(reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None)
         monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-        monkeypatch.setattr(post_scan_mod, "save_plan", lambda _plan, _path=None: None)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            lambda _state, _path=None, **_kwargs: None,
+        )
         monkeypatch.setattr(
             post_scan_mod,
             "reconcile_plan",
@@ -892,7 +904,11 @@ class TestReconcilePlanPostScanProgression:
         monkeypatch.setattr(reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: False)
         monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
         monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-        monkeypatch.setattr(post_scan_mod, "save_plan", lambda _plan, _path=None: None)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            lambda _state, _path=None, **_kwargs: None,
+        )
 
         reconcile_mod.reconcile_plan_post_scan(runtime)
 
@@ -923,7 +939,11 @@ class TestReconcilePlanPostScanProgression:
         monkeypatch.setattr(reconcile_mod, "_sync_postflight_scan_completion_and_log", lambda *args, **kwargs: False)
         monkeypatch.setattr(reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None)
         monkeypatch.setattr(reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None)
-        monkeypatch.setattr(post_scan_mod, "save_plan", lambda _plan, _path=None: None)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            lambda _state, _path=None, **_kwargs: None,
+        )
         monkeypatch.setattr(
             post_scan_mod,
             "reconcile_plan",
@@ -1170,7 +1190,9 @@ class TestPersistStateOnlyAfterStatusSync:
             lambda _path=None: PlanLoadStatus(plan=empty_plan(), degraded=False),
         )
         monkeypatch.setattr(
-            post_scan_mod, "save_plan", lambda _plan, _path=None: None
+            post_scan_mod,
+            "save_state",
+            lambda _state, _path=None, **_kwargs: None,
         )
         monkeypatch.setattr(
             post_scan_mod, "apply_plan_reconciliation", sync

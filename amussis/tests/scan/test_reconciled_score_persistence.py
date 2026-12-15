@@ -227,7 +227,7 @@ def test_expired_temporary_skip_is_reopened_and_persisted(scan_fixture):
     assert score_snapshot(persisted) == score_snapshot(expected)
 
 
-@pytest.mark.parametrize("operation", ["resolve_plan_load_status", "save_plan"])
+@pytest.mark.parametrize("operation", ["resolve_plan_load_status", "save_state"])
 def test_plan_io_failure_keeps_scan_persistence_consistent(
     scan_fixture, monkeypatch, operation
 ):
@@ -260,7 +260,7 @@ def test_failed_state_save_does_not_clear_needs_rescan(scan_fixture, monkeypatch
     with pytest.raises(OSError, match="synthetic state I/O failure"):
         run_merge(runtime, plan, skipped, active)
     assert runtime.config["needs_rescan"] is True
-    assert not runtime.state_path.exists()
+    assert runtime.state_path.exists()
     assert not (runtime.state_path.parent / "progression.jsonl").exists()
 
 

@@ -22,7 +22,7 @@ def test_triage_prompt_preamble_mode_contracts() -> None:
         assert "Repo root: {repo_root}" in rendered
 
     assert "Do NOT run any `amussis` commands." in output_only
-    assert "Do NOT mutate `plan.json` directly or indirectly." in output_only
+    assert "Do NOT mutate the embedded plan in state.json directly or indirectly." in output_only
     assert "record your work" not in output_only
 
     assert "record your work" in self_record

@@ -252,8 +252,8 @@ def test_strategize_commit_does_not_rerotate_after_a_lifecycle_save(tmp_path) ->
 
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
-    state_file = state_dir / "state-python.json"
-    plan_file = state_dir / "plan.json"
+    state_file = state_dir / "state.json"
+    plan_file = state_file
     plan = empty_plan()
     plan["epic_triage_meta"] = {"triage_stages": {}}
     save_plan(plan)
@@ -290,7 +290,7 @@ def test_strategize_commit_still_rotates_for_a_custom_state_path(tmp_path) -> No
     from amussis.app.commands.plan.save_transaction import PlanSaveTransaction
 
     state_file = tmp_path / "state.json"
-    custom_plan = tmp_path / "plan.json"
+    custom_plan = state_file
     plan = empty_plan()
     plan["epic_triage_meta"] = {"triage_stages": {}}
     save_plan(plan, custom_plan)
@@ -331,8 +331,8 @@ def test_strategize_mixed_commit_does_not_rerotate_plan_after_transaction_save(
 
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir()
-    state_file = state_dir / "state-python.json"
-    plan_file = state_dir / "plan.json"
+    state_file = state_dir / "state.json"
+    plan_file = state_file
 
     state = empty_state()
     state["last_scan"] = "2026-03-01T00:00:00+00:00"

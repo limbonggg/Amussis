@@ -55,12 +55,16 @@ def _seed(tmp_path: Path, *, queue: tuple[str, ...] = QUEUE) -> tuple[Path, Path
             "confidence": "high",
             "tier": 3,
             "detail": {},
+            "work_item_kind": "mechanical_defect",
+            "origin": "scan",
+            "reopen_count": 0,
         }
     state_file = state_dir / "state.json"
-    state_file.write_text(json.dumps(state), encoding="utf-8")
     plan = empty_plan()
     plan["queue_order"] = list(queue)
-    plan_file = state_dir / "plan.json"
+    state["plan"] = plan
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    plan_file = state_file
     save_plan(plan, plan_file)
     return state_file, plan_file
 
@@ -232,7 +236,7 @@ def test_dry_run_on_corrupt_state_documents_loader_quarantine(
     capsys.readouterr()
 
     assert (state_file.parent / "state.json.corrupted").exists()
-    assert not state_file.exists()
+    assert state_file.read_text(encoding="utf-8") == "{broken"
     assert load_plan(plan_file)["queue_order"] == list(QUEUE)
 
 

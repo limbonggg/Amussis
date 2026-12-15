@@ -18,7 +18,7 @@ def test_plan_persistence_defaults_follow_runtime_project_root(tmp_path):
         persistence_mod.save_plan(plan)
         loaded = persistence_mod.load_plan()
 
-    expected = tmp_path / ".amussis" / "plan.json"
+    expected = tmp_path / ".amussis" / "state.json"
     assert expected.exists()
     assert loaded["queue_order"] == ["review::a.py::issue-1"]
 
@@ -32,7 +32,7 @@ def test_plan_persistence_honors_monkeypatched_plan_file(monkeypatch, tmp_path):
     persistence_mod.save_plan(plan)
     loaded = persistence_mod.load_plan()
 
-    assert custom_plan_file.exists()
+    assert custom_plan_file.with_name("state.json").exists()
     assert loaded["queue_order"] == ["review::b.py::issue-2"]
 
 

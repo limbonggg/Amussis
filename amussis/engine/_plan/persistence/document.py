@@ -12,6 +12,13 @@ from amussis.base.discovery.backup_rotation import backup_path
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.engine._plan.lifecycle.mode import migrate_legacy_phase
 from amussis.engine._plan.persistence.backup import _quarantine_copy
+from amussis.engine._plan.persistence.document_refs import (
+    _is_forward_state_payload,
+    _legacy_plan_fallback,
+    _rewrite_pre_v4_plan_refs,
+    _rewrite_raw_members,
+    _state_path_for_payload,
+)
 from amussis.engine._plan.persistence.locking import (
     _FORWARD_INCOMPATIBLE_KEY,
     _default_plan_file,
@@ -64,6 +71,28 @@ def _read_plan_payload(plan_path: Path) -> dict[str, Any]:
     return data
 
 
+def _extract_plan_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the plan sub-document from a unified state document.
+
+    Legacy plan files are their own payload; a unified state document carries
+    the plan under ``plan``. ``None`` means the document is neither (a state
+    document whose embedded plan is missing).
+    """
+    embedded = payload.get("plan")
+    if isinstance(embedded, dict):
+        return embedded
+    if "work_items" in payload or "issues" in payload:
+        return None
+    return payload
+
+
+def _plan_payload_has_content(payload: dict[str, Any]) -> bool:
+    """True when a plan payload carries user or lifecycle state."""
+    from amussis.engine.plan_state import plan_has_content
+
+    return plan_has_content(payload)
+
+
 def _declared_plan_version(data: dict[str, Any]) -> int | None:
     """Return the version the payload declares, or ``None`` when unreadable.
 
@@ -91,7 +120,12 @@ def _declared_plan_version(data: dict[str, Any]) -> int | None:
             return None
     return None
 
-def _load_validated_plan(plan_path: Path, data: dict[str, Any]) -> PlanModel:
+def _load_validated_plan(
+    plan_path: Path,
+    data: dict[str, Any],
+    *,
+    state_path: Path | None = None,
+) -> PlanModel:
     """Normalize and validate an already-parsed plan payload.
 
     The caller parses so that a validation failure leaves the document in
@@ -131,6 +165,7 @@ def _load_validated_plan(plan_path: Path, data: dict[str, Any]) -> PlanModel:
         _report_plan_repair(report, plan_path, quarantine)
     if forward_incompatible:
         data[_FORWARD_INCOMPATIBLE_KEY] = version
+    _rewrite_pre_v4_plan_refs(cast(PlanModel, data), plan_path, state_path)
     return cast(PlanModel, data)
 
 
@@ -230,21 +265,78 @@ def _raw_cluster_memberships_from_payload(
     return memberships
 
 
-def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
+def resolve_plan_load_status(
+    path: Path | None = None,
+    *,
+    state_path: Path | None = None,
+) -> PlanLoadStatus:
     """Load a plan with explicit degraded-mode metadata."""
     plan_path = path or _default_plan_file()
+    if plan_path.name == "plan.json":
+        unified = plan_path.parent / "state.json"
+        if unified.exists() and unified != plan_path:
+            try:
+                unified_payload = _read_plan_payload(unified)
+                unified_plan = _extract_plan_payload(unified_payload)
+            except PLAN_LOAD_EXCEPTIONS:
+                unified_plan = None
+            if unified_plan is not None and (
+                _plan_payload_has_content(unified_plan)
+                or not _is_forward_state_payload(unified_payload)
+            ):
+                return resolve_plan_load_status(
+                    unified, state_path=state_path or unified
+                )
     if not plan_path.exists():
+        if plan_path.name == "plan.json":
+            unified = plan_path.parent / "state.json"
+            if unified.exists():
+                return resolve_plan_load_status(
+                    unified, state_path=state_path or unified
+                )
+        legacy = plan_path.parent / "plan.json"
+        if legacy != plan_path and legacy.exists():
+            return resolve_plan_load_status(
+                legacy, state_path=state_path or plan_path
+            )
         return PlanLoadStatus(plan=None, degraded=False, error_kind=None, recovery=None)
     payload: dict[str, Any] | None = None
+    origin_state_path = state_path or (
+        plan_path if plan_path.name != "plan.json" else None
+    )
     try:
         payload = _read_plan_payload(plan_path)
-        raw_members = _raw_cluster_memberships_from_payload(payload)
+        origin_state_path = state_path or _state_path_for_payload(plan_path, payload)
+        plan_payload = _extract_plan_payload(payload)
+        if plan_payload is None or not _plan_payload_has_content(plan_payload):
+            has_embedded_plan = isinstance(payload, dict) and isinstance(
+                payload.get("plan"), dict
+            )
+            if not has_embedded_plan or _is_forward_state_payload(payload):
+                legacy = plan_path.parent / "plan.json"
+                if legacy != plan_path and legacy.exists():
+                    return resolve_plan_load_status(
+                        legacy, state_path=origin_state_path
+                    )
+            if plan_payload is None:
+                return PlanLoadStatus(
+                    plan=empty_plan(),
+                    degraded=False,
+                    error_kind=None,
+                    recovery=None,
+                )
+        raw_members = _raw_cluster_memberships_from_payload(plan_payload)
+        plan = _load_validated_plan(
+            plan_path, plan_payload, state_path=origin_state_path
+        )
         return PlanLoadStatus(
-            plan=_load_validated_plan(plan_path, payload),
+            plan=plan,
             degraded=False,
             error_kind=None,
             recovery=None,
-            raw_members=raw_members,
+            raw_members=_rewrite_raw_members(
+                raw_members, plan_path, origin_state_path
+            ),
         )
     except PLAN_LOAD_EXCEPTIONS as exc:
         backup = backup_path(plan_path)
@@ -252,26 +344,44 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
         if backup.exists():
             try:
                 backup_payload = _read_plan_payload(backup)
-                backup_raw_members = _raw_cluster_memberships_from_payload(
-                    backup_payload
-                )
-                plan = _load_validated_plan(backup, backup_payload)
-                _stderr_best_effort(
-                    f"  Warning: Plan file load degraded ({type(exc).__name__});"
-                    " recovered from backup."
-                )
-                _log_best_effort(
-                    logging.WARNING,
-                    f"Plan file load degraded for {plan_path}"
-                    f" ({type(exc).__name__}); recovered from backup {backup}.",
-                )
-                return PlanLoadStatus(
-                    plan=plan,
-                    degraded=True,
-                    error_kind=exc.__class__.__name__,
-                    recovery="backup",
-                    raw_members=backup_raw_members,
-                )
+                backup_plan_payload = _extract_plan_payload(backup_payload)
+                if backup_plan_payload is None:
+                    fallback = _legacy_plan_fallback(plan_path, origin_state_path)
+                    if fallback is not None:
+                        return resolve_plan_load_status(
+                            fallback, state_path=origin_state_path
+                        )
+                else:
+                    backup_state_path = state_path or _state_path_for_payload(
+                        backup, backup_payload
+                    )
+                    backup_raw_members = _raw_cluster_memberships_from_payload(
+                        backup_plan_payload
+                    )
+                    plan = _load_validated_plan(
+                        backup,
+                        backup_plan_payload,
+                        state_path=backup_state_path,
+                    )
+                    backup_raw_members = _rewrite_raw_members(
+                        backup_raw_members, backup, backup_state_path
+                    )
+                    _stderr_best_effort(
+                        f"  Warning: Plan file load degraded ({type(exc).__name__});"
+                        " recovered from backup."
+                    )
+                    _log_best_effort(
+                        logging.WARNING,
+                        f"Plan file load degraded for {plan_path}"
+                        f" ({type(exc).__name__}); recovered from backup {backup}.",
+                    )
+                    return PlanLoadStatus(
+                        plan=plan,
+                        degraded=True,
+                        error_kind=exc.__class__.__name__,
+                        recovery="backup",
+                        raw_members=backup_raw_members,
+                    )
             except PLAN_LOAD_EXCEPTIONS as backup_exc:
                 _log_best_effort(
                     logging.WARNING,
@@ -284,6 +394,10 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
             salvage_payload, salvage_source = backup_payload, backup
         else:
             salvage_payload, salvage_source = payload, plan_path
+        if salvage_payload is not None:
+            extracted = _extract_plan_payload(salvage_payload)
+            if extracted is not None:
+                salvage_payload = extracted
         try:
             plan, salvaged = _plan_with_salvaged_protection(salvage_payload)
         except Exception:  # noqa: BLE001 - a salvage must never fail a load
@@ -303,7 +417,8 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
             note = (
                 " The protection record was unreadable and has been kept as-is:"
                 " triage stays blocked until it is re-declared under"
-                f' "{PROTECTED_REVIEW_ISSUE_IDS_KEY}" in plan.json.'
+                f' "{PROTECTED_REVIEW_ISSUE_IDS_KEY}" in the embedded plan'
+                " in state.json."
             )
         _stderr_best_effort(
             f"  Warning: Plan file load degraded ({type(exc).__name__});"
@@ -339,6 +454,7 @@ __all__ = [
     "PlanLoadStatus",
     "_carry_unreadable_protection",
     "_declared_plan_version",
+    "_extract_plan_payload",
     "_load_validated_plan",
     "_plan_with_salvaged_protection",
     "_read_plan_payload",

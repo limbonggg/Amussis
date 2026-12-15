@@ -44,7 +44,7 @@ def _seed_project(
     suppressed_cluster: bool = False,
 ) -> tuple[Path, Path, str]:
     state_file = root / ".amussis" / "state.json"
-    plan_file = state_file.with_name("plan.json")
+    plan_file = state_file
     state = state_mod.empty_state()
     state["scan_count"] = 3
     state["last_scan"] = "2026-03-01T00:00:00+00:00"
@@ -72,7 +72,7 @@ def _seed_project(
         plan["clusters"] = {"suppressed-cluster": {"issue_ids": [real_id]}}
 
     state_mod.save_state(state, state_file)
-    save_plan(plan, plan_file)
+    save_plan(plan, plan_file, rotate_backup=False)
     return state_file, plan_file, real_id
 
 

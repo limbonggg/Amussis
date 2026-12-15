@@ -53,12 +53,10 @@ from amussis.base.output.fallbacks import (
     stderr_best_effort,
 )
 from amussis.base.text_utils import is_numeric
-from amussis.engine.plan_state import PlanLoadStatus
-from amussis.engine.plan_state import PlanModel
+from amussis.engine.plan_state import PlanLoadStatus, PlanModel
+from amussis.engine.plan_state import empty_plan, ensure_plan_defaults
 from amussis.engine.plan_state import load_plan as load_plan_state
-from amussis.engine.plan_state import plan_lock as plan_file_lock
-from amussis.engine.plan_state import plan_path_for_state
-from amussis.engine.plan_state import save_plan as save_plan_state
+from amussis.engine.plan_state import resolve_plan_load_status, validate_plan
 from amussis.engine._state.recovery import (
     has_saved_plan_without_scan,
     reconstruct_state_from_saved_plan,
@@ -82,16 +80,19 @@ from amussis.engine._state.schema import (
 from amussis.engine.plan_state import rewrite_plan_refs
 from amussis.engine._state import persistence_io, state_consolidation
 from amussis.engine._state.detector_cache import load_detector_cache, save_detector_cache
-from amussis.engine._state.rename_map import v4_rename_for, write_with_paired_plan
-from amussis.engine._state.persistence_paths import (
-    _is_tool_owned_state_file,
-    detector_cache_path,
-    is_addressable_state_path,
-    is_in_state_dir,
-    is_state_artifact_name,
-    resolve_state_path,
-    state_dir_anchor,
+from amussis.engine._state.plan_fold import _archive_legacy_plan, _fold_legacy_plan
+from amussis.engine._state.plan_fold import (
+    _legacy_plan_source,
+    _normalize_plan_subdocument,
+    forward_incompatible_refusal,
 )
+from amussis.engine._state.plan_fold import _plan_has_content
+from amussis.engine._state.rename_map import v4_rename_for
+from amussis.engine._state.persistence_paths import _is_tool_owned_state_file
+from amussis.engine._state.persistence_paths import detector_cache_path, is_addressable_state_path
+from amussis.engine._state.persistence_paths import is_in_state_dir, is_state_artifact_name
+from amussis.engine._state.persistence_paths import resolve_state_path, state_dir_anchor
+from amussis.engine._state.persistence_validation import declared_version as _declared_version
 from amussis.engine._state.persistence_validation import parses_as_state_document
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,7 @@ _NON_PERSISTED_STATE_KEYS = frozenset(
     {
         "issues",
         "_forward_incompatible",
+        "_plan_key_present",
         "_plan_start_scores_for_reveal",
     }
 )
@@ -163,14 +165,6 @@ def _load_json(path: Path) -> dict[str, object]:
     if not isinstance(data, dict):
         raise ValueError("state file root must be a JSON object")
     return data
-
-
-def _declared_version(data: dict[str, Any]) -> int:
-    """Read the on-disk version as an int; unversioned payloads are v1."""
-    raw = data.get("version")
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return raw
-    return 1
 
 
 def _stderr_best_effort(message: str) -> None:
@@ -253,6 +247,7 @@ def _normalize_loaded_state(
     data: object,
     *,
     source_file: Path | None = None,
+    strict_plan: bool = False,
 ) -> StateModel:
     """Default, migrate, repair, and validate one loaded payload.
 
@@ -265,9 +260,19 @@ def _normalize_loaded_state(
     if not isinstance(data, dict):
         raise ValueError("state file root must be a JSON object")
 
-    migrate_state_version(data)
+    had_plan_key = "plan" in data
+    migration = migrate_state_version(data)
+    if source_file is not None:
+        _fold_legacy_plan(data, source_file, migration.start, had_plan_key=had_plan_key)
+        if migration.start < 4:
+            plan = data.get("plan")
+            if isinstance(plan, dict):
+                rewrite_plan_refs(plan, v4_rename_for(source_file))
     report = normalize_and_repair(data)
+    _normalize_plan_subdocument(data, source_file, strict=strict_plan)
     normalized = cast(StateModel, data)
+    if source_file is not None:
+        cast(dict[str, Any], normalized)["_plan_key_present"] = had_plan_key
     validate_state_invariants(normalized)
 
     if report.changed():
@@ -318,24 +323,33 @@ def _reconstruct_from_saved_plan_if_available(
 ) -> StateModel:
     if state.get("_forward_incompatible"):
         return state
-
-    plan_status = _saved_plan_load_status(state_path)
-    if plan_status.degraded:
-        _log_best_effort(
-            logging.WARNING,
-            f"Saved plan load degraded during state recovery for {state_path}:"
-            f" {plan_status.error_kind}",
-        )
-        if scan_source(state) == "plan_reconstruction":
-            return _normalize_loaded_state(empty_state())
+    if state.get("work_items") and scan_source(state) != "plan_reconstruction":
         return state
-    plan = plan_status.plan
-    if plan is None:
+
+    plan = cast(dict[str, Any] | None, state.get("plan"))
+    explicit_empty = bool(state.get("_plan_key_present")) and state_path.exists()
+    if not isinstance(plan, dict) or (
+        not _plan_has_content(plan) and not explicit_empty
+    ):
+        plan_status = _saved_plan_load_status(state_path)
+        if plan_status.degraded:
+            _log_best_effort(
+                logging.WARNING,
+                f"Saved plan load degraded during state recovery for {state_path}:"
+                f" {plan_status.error_kind}",
+            )
+            if scan_source(state) == "plan_reconstruction":
+                return _normalize_loaded_state(empty_state())
+            return state
+        plan = cast(dict[str, Any] | None, plan_status.plan)
+    if not isinstance(plan, dict):
         if scan_source(state) == "plan_reconstruction":
             return _normalize_loaded_state(empty_state())
         return state
     if has_saved_plan_without_scan(state, plan):
-        reconstructed = reconstruct_state_from_saved_plan(empty_state(), plan)
+        base = empty_state()
+        base["plan"] = cast(PlanModel, plan)
+        reconstructed = reconstruct_state_from_saved_plan(base, plan)
         return _normalize_loaded_state(reconstructed)
     if scan_source(state) == "plan_reconstruction":
         return _normalize_loaded_state(empty_state())
@@ -343,7 +357,7 @@ def _reconstruct_from_saved_plan_if_available(
 
 
 def _saved_plan_load_status(state_path: Path) -> PlanLoadStatus:
-    plan_path = plan_path_for_state(state_path)
+    plan_path = _legacy_plan_source(state_path, include_archive=not state_path.exists())
     if not plan_path.exists():
         return PlanLoadStatus(plan=None, degraded=False, error_kind=None)
     try:
@@ -373,7 +387,7 @@ def _try_load_backup(state_path: Path) -> StateModel | None:
         backup_data = _load_json(backup)
         if _declared_version(backup_data) > CURRENT_VERSION:
             return _load_forward_incompatible(backup_data, backup)
-        return _normalize_loaded_state(backup_data, source_file=backup)
+        return _normalize_loaded_state(backup_data, source_file=backup, strict_plan=True)
     except JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError) as backup_ex:
         _log_best_effort(
             logging.WARNING,
@@ -415,18 +429,22 @@ def load_state(path: Path | None = None) -> StateModel:
         state_path,
         load_plain=load_state,
         mutate=mutate_state,
-        mutate_paired=mutate_state_and_plan,
-        normalize_source=lambda data: _normalize_loaded_state(data),
+        normalize_source=lambda data: _normalize_loaded_state(data, strict_plan=True),
     )
     if consolidated is not None:
         return consolidated
     if not state_path.exists():
-        plan_path = plan_path_for_state(state_path)
+        plan_path = _legacy_plan_source(state_path)
         if plan_path.exists():
             _stderr_best_effort(
                 f"  ⚠ State file missing ({state_path.name}); attempting"
                 f" recovery from {plan_path.name}."
             )
+            status = resolve_plan_load_status(plan_path)
+            if status.plan is not None:
+                base = empty_state()
+                base["plan"] = status.plan
+                return _reconstruct_from_saved_plan_if_available(state_path, base)
         return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
 
     try:
@@ -496,7 +514,7 @@ def load_state(path: Path | None = None) -> StateModel:
         )
 
     try:
-        normalized = _normalize_loaded_state(data, source_file=state_path)
+        normalized = _normalize_loaded_state(data, source_file=state_path, strict_plan=True)
         return _reconstruct_from_saved_plan_if_available(state_path, normalized)
     except (ValueError, TypeError, AttributeError, KeyError) as normalize_ex:
         normalized_backup = _try_load_backup(state_path)
@@ -522,6 +540,13 @@ def load_state(path: Path | None = None) -> StateModel:
                 state_path,
                 normalized_backup,
             )
+        try:
+            salvaged = _normalize_loaded_state(
+                _load_json(state_path), source_file=state_path
+            )
+            return _reconstruct_from_saved_plan_if_available(state_path, salvaged)
+        except JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError):
+            pass
         _log_best_effort(
             logging.ERROR,
             f"State invariants invalid for {state_path}; quarantining and"
@@ -559,7 +584,17 @@ def _resolve_integrity_target(
 
 def _parses_as_state_document(data: bytes) -> bool:
     """Validate state bytes without handing the normalizer a source file."""
-    return parses_as_state_document(data, _normalize_loaded_state)
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except JSON_PARSE_EXCEPTIONS:
+        return False
+    if isinstance(payload, dict) and "queue_order" in payload and not any(
+        key in payload for key in ("plan", "work_items", "issues")
+    ):
+        return False
+    return parses_as_state_document(
+        data, lambda payload: _normalize_loaded_state(payload, strict_plan=True)
+    )
 
 
 def _atomic_backup(state_path: Path, backup: Path) -> bool:
@@ -601,37 +636,13 @@ def _take_backup_once(state_path: Path) -> bool:
 def _refuse_forward_incompatible_state(
     state: StateModel, state_path: Path
 ) -> None:
-    """Raise the typed refusal when ``state`` came from a newer version.
-
-    Shared by the door pre-check and the serializer so ``mutate_state`` and a
-    direct ``save_state`` refuse with the same error: a ``ValueError`` for the
-    library catches that degrade around writes, and a ``CommandError`` so the
-    CLI funnel exits 3 instead of tracebacking.
-    """
+    """Raise the typed refusal for a newer state (library ValueError + CLI exit 3)."""
     if not state.get("_forward_incompatible"):
         return
-    declared = state.get("version")
-    if (
-        isinstance(declared, int)
-        and not isinstance(declared, bool)
-        and declared > CURRENT_VERSION
-    ):
-        reason = (
-            f"it declares version {declared}, newer than supported"
-            f" {CURRENT_VERSION}, and was loaded read-only"
-        )
-    else:
-        reason = (
-            "it was written by a newer amussis version and was loaded read-only"
-        )
-    raise ForwardIncompatibleWriteRefused(
-        f"Refusing to overwrite {state_path}: {reason}. "
-        "Upgrade the tool, or delete the state file to start fresh.",
-        details={
-            "state_file": str(state_path),
-            "declared_version": declared if isinstance(declared, int) else None,
-        },
+    message, details = forward_incompatible_refusal(
+        cast(dict[str, Any], state), state_path
     )
+    raise ForwardIncompatibleWriteRefused(message, details=details)
 
 
 def _serialize_state(
@@ -669,6 +680,12 @@ def _serialize_state(
             ),
         )
     validate_state_invariants(state)
+    plan = cast(dict[str, Any], state.get("plan"))
+    if not plan:
+        plan = cast(dict[str, Any], empty_plan())
+        state["plan"] = cast(PlanModel, plan)
+    ensure_plan_defaults(cast(PlanModel, plan))
+    validate_plan(plan)
 
     serialized_state = {
         key: value
@@ -676,6 +693,9 @@ def _serialize_state(
         if key not in _NON_PERSISTED_STATE_KEYS
     }
     serialized_state["work_items"] = dict(work_items_of(state))
+    serialized_state["plan"] = {
+        key: value for key, value in plan.items() if key != "_forward_incompatible"
+    }
     return json.dumps(serialized_state, indent=2, default=json_default) + "\n"
 
 
@@ -709,7 +729,14 @@ def save_state(
         subjective_integrity_target=subjective_integrity_target,
         stats_fresh=stats_fresh,
     )
-    write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
+    persistence_io._write_state_file(
+        state_path,
+        content,
+        rotate_backup=rotate_backup,
+        take_backup_once=_take_backup_once,
+        safe_write_text=safe_write_text,
+    )
+    _archive_legacy_plan(state_path)
 
 
 _STATE_DOCUMENT_KEYS = ("work_items", "issues")
@@ -792,46 +819,16 @@ def mutate_state(
             stats_fresh=stats_fresh,
         )
         if not persistence_io._content_is_on_disk(state_path, content):
-            write_with_paired_plan(state_path, lambda: persistence_io._write_state_file(state_path, content, rotate_backup=rotate_backup, take_backup_once=_take_backup_once, safe_write_text=safe_write_text), _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
-        elif state_consolidation.has_pending_rotations_since(rotation_mark):
-            # Byte-identical state still owes the paired-plan rewrite
-            # when a pending sibling absorption re-keyed ids (pre-v4
-            # sibling, crash-retry re-merge): rotating the sibling
-            # first would orphan those refs permanently, since its
-            # .bak is never re-read. The paired rewrite no-ops when
-            # identity or no plan exists.
-            write_with_paired_plan(state_path, lambda: None, _plan_io(rotate_backup), restore_plan=lambda pp, snap: _restore_snapshots(((pp, snap),)))
+            persistence_io._write_state_file(
+                state_path,
+                content,
+                rotate_backup=rotate_backup,
+                take_backup_once=_take_backup_once,
+                safe_write_text=safe_write_text,
+            )
+            _archive_legacy_plan(state_path)
         state_consolidation.drain_pending_rotations(rotation_mark)
         return result
-
-
-def _plan_io(rb: bool):  # facade load/save for the §6.2 paired rewrite
-    return (lambda p: cast(dict[str, Any], load_plan_state(p)), lambda pl, p: save_plan_state(pl, p, rotate_backup=rb))
-
-
-def _read_snapshot(path: Path) -> str | None:
-    """Return a file's text, or ``None`` when it does not exist."""
-    try:
-        return path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-
-
-def _restore_snapshots(
-    snapshots: tuple[tuple[Path, str | None], ...],
-) -> list[str]:
-    """Put files back the way they were; return the ones that could not be."""
-    failed: list[str] = []
-    for path, snapshot in snapshots:
-        try:
-            if snapshot is None:
-                with contextlib.suppress(FileNotFoundError):
-                    path.unlink()
-            else:
-                safe_write_text(path, snapshot, durable=True)
-        except OSError:
-            failed.append(str(path))
-    return failed
 
 
 def mutate_state_and_plan(
@@ -845,58 +842,38 @@ def mutate_state_and_plan(
 ) -> T:
     """Lock, load, mutate, and save state+plan as one transaction.
 
-    ``mutate_state`` and ``mutate_plan`` each serialize a single file. Commands
-    that change both (plan skip/unskip/backlog/reopen) used to load state, load
-    plan, mutate both and write both without any lock, so a concurrent writer's
-    update was silently dropped. Two files cannot be replaced atomically, so
-    both are snapshotted under the locks and restored if the second write fails.
+    The plan is embedded in the unified state document, so one lock and one
+    write cover both. ``plan_path`` is accepted for callers that still derive
+    the legacy sibling path; the plan lives in ``state_path``.
 
-    Locks are taken in the fixed order state -> plan. Nothing in the code base
-    takes them the other way round, and each lock has a deadline, so a surprise
-    is a ``TimeoutError`` rather than a hang. The mutator must not call another
-    write door: neither lock is reentrant.
-
-    Unlike :func:`mutate_state`, this door has no replace semantics: two
-    documents are in play, so a returned ``dict`` cannot say which one it
-    replaces. Mutate ``state`` and ``plan`` in place; the return value is handed
-    back to the caller untouched.
-
-    ``rotate_backup=False`` applies to both files, like the single-file doors:
-    use it for a save that is not the first write of one logical transaction,
-    so each ``.bak`` keeps the document the transaction started from.
+    The state lock is not reentrant: the mutator must not call another write
+    door. ``rotate_backup=False`` keeps the pre-transaction backup, like the
+    single-file doors. Mutate ``state`` and ``plan`` in place; the return value
+    is handed back to the caller untouched.
     """
     effective_state_path = state_path or _default_state_file()
     rotation_mark = state_consolidation.pending_rotation_mark()
-    effective_plan_path = plan_path or plan_path_for_state(effective_state_path)
     with _file_lock(effective_state_path.with_suffix(".json.lock"), timeout=timeout):
-        with plan_file_lock(effective_plan_path, timeout=timeout):
-            state = load_state(effective_state_path)
-            plan = load_plan_state(effective_plan_path)
-            rewrite_plan_refs(cast(dict[str, Any], plan), v4_rename_for(effective_state_path))
-            snapshots = (
-                (effective_state_path, _read_snapshot(effective_state_path)),
-                (effective_plan_path, _read_snapshot(effective_plan_path)),
+        state = load_state(effective_state_path)
+        plan = state["plan"]
+        result = fn(state, plan)
+        if not isinstance(state.get("plan"), dict):
+            state["plan"] = plan
+        content = _serialize_state(
+            state,
+            effective_state_path,
+            subjective_integrity_target=subjective_integrity_target,
+            stats_fresh=False,
+        )
+        if not persistence_io._content_is_on_disk(effective_state_path, content):
+            persistence_io._write_state_file(
+                effective_state_path,
+                content,
+                rotate_backup=rotate_backup,
+                take_backup_once=_take_backup_once,
+                safe_write_text=safe_write_text,
             )
-            result = fn(state, plan)
-            try:
-                save_state(
-                    state,
-                    effective_state_path,
-                    subjective_integrity_target=subjective_integrity_target,
-                    rotate_backup=rotate_backup,
-                )
-                save_plan_state(
-                    plan, effective_plan_path, rotate_backup=rotate_backup
-                )
-            except (OSError, ValueError, TypeError, KeyError):
-                failed = _restore_snapshots(snapshots)
-                if failed:
-                    logger.error(
-                        "State/plan transaction failed and rollback could not "
-                        "restore: %s",
-                        ", ".join(failed),
-                    )
-                raise
-            state_consolidation.drain_pending_rotations(rotation_mark)
-            return result
+            _archive_legacy_plan(effective_state_path)
+        state_consolidation.drain_pending_rotations(rotation_mark)
+        return result
 

@@ -59,7 +59,7 @@ def _state(scan_count: int = 0) -> dict[str, Any]:
 
 def _seed_plan_pair(tmp_path: Path) -> tuple[Path, Path, bytes, bytes]:
     """Save keep-a, then keep-b: primary holds B, ``.bak`` holds A."""
-    path = tmp_path / "plan.json"
+    path = tmp_path / "state.json"
     plan_persistence.save_plan(_plan([_PLAN_A]), path)
     a_bytes = path.read_bytes()
     plan_persistence.save_plan(_plan([_PLAN_B]), path)
@@ -120,7 +120,9 @@ def test_keep_a_healthy_primary_is_kept_by_rotation(tmp_path: Path) -> None:
     assert plan_persistence._take_backup_once(path) is True
 
     assert path.read_bytes() == b_bytes
-    assert json.loads(backup.read_text(encoding="utf-8"))["queue_order"] == [_PLAN_B]
+    assert json.loads(backup.read_text(encoding="utf-8"))["plan"]["queue_order"] == [
+        _PLAN_B
+    ]
 
     state_path, state_backup, _, state_b_bytes = _seed_state_pair(tmp_path / "state")
     state_path.parent.mkdir(exist_ok=True)
@@ -140,9 +142,13 @@ def test_keep_b_corrupt_primary_is_repaired_from_healthy_backup(
 
     plan_persistence.mutate_plan(lambda plan: None, path)
 
-    assert json.loads(backup.read_text(encoding="utf-8"))["queue_order"] == [_PLAN_A]
+    assert json.loads(backup.read_text(encoding="utf-8"))["plan"]["queue_order"] == [
+        _PLAN_A
+    ]
     assert backup.read_bytes() == a_bytes
-    assert json.loads(path.read_text(encoding="utf-8"))["queue_order"] == [_PLAN_A]
+    assert json.loads(path.read_text(encoding="utf-8"))["plan"]["queue_order"] == [
+        _PLAN_A
+    ]
 
     state_path, state_backup, state_a_bytes, _ = _seed_state_pair(tmp_path / "state")
     state_path.write_text("{ not json", encoding="utf-8")
@@ -167,7 +173,7 @@ def test_bogus_plan_document_is_not_promoted_over_the_good_backup(
     assert backup.read_bytes() == a_bytes
     assert _PLAN_BOGUS_SKIP not in backup.read_text(encoding="utf-8")
     assert _PLAN_BOGUS_SKIP not in path.read_text(encoding="utf-8")
-    quarantined = _quarantined(tmp_path, "plan.json")
+    quarantined = _quarantined(tmp_path, "state.json")
     assert [archive.read_bytes() for archive in quarantined] == [bogus]
 
 
@@ -199,14 +205,14 @@ def test_failed_plan_write_keeps_the_good_backup_and_the_primary_bytes(
     def _fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(plan_persistence.write, "safe_write_text", _fail)
+    monkeypatch.setattr(state_persistence, "safe_write_text", _fail)
 
     with pytest.raises(OSError):
         plan_persistence.mutate_plan(lambda plan: None, path)
 
     assert backup.read_bytes() == a_bytes
     assert path.read_bytes() == bogus
-    assert [archive.read_bytes() for archive in _quarantined(tmp_path, "plan.json")] == [
+    assert [archive.read_bytes() for archive in _quarantined(tmp_path, "state.json")] == [
         bogus
     ]
     assert not list(tmp_path.glob("*.tmp"))

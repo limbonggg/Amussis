@@ -224,6 +224,38 @@ def merge_sibling_documents(
     for _path, document in sources:
         _absorb_source_config(target, document)
 
+    from amussis.engine._state.plan_fold import _plan_has_content
+
+    def _comparable(plan: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in plan.items()
+            if key not in ("created", "updated")
+        }
+
+    target_plan = target.get("plan")
+    if not isinstance(target_plan, dict):
+        target_plan = {}
+        target["plan"] = target_plan
+    target_has_plan = _plan_has_content(target_plan)
+    if target_plan.get("_forward_incompatible"):
+        target["_forward_incompatible"] = True
+    for path, document in sources:
+        source_plan = document.get("plan")
+        if document.get("_forward_incompatible"):
+            target["_forward_incompatible"] = True
+        if not isinstance(source_plan, dict) or not _plan_has_content(source_plan):
+            continue
+        if source_plan.get("_forward_incompatible"):
+            target["_forward_incompatible"] = True
+        if not target_has_plan:
+            target_plan = copy.deepcopy(source_plan)
+            target["plan"] = target_plan
+            target_has_plan = True
+        elif _comparable(target_plan) != _comparable(source_plan):
+            collisions += 1
+            blocked.setdefault(path, []).append("plan")
+
     metadata = target.get("scan_metadata")
     if not isinstance(metadata, dict):
         metadata = {}

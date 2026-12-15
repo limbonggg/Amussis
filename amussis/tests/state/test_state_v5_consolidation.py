@@ -51,6 +51,7 @@ from amussis.engine._state.schema import (
     ensure_state_defaults,
     migrate_state_version,
 )
+from amussis.engine.plan_state import load_plan
 
 
 def _issue(fid: str, *, lang: str | None = None, summary: str = "s") -> dict[str, Any]:
@@ -108,7 +109,7 @@ class TestV4ToV5Ladder:
 
         migrate_state_version(doc)
 
-        assert doc["version"] == 6
+        assert doc["version"] == 7
         assert "last_scan" not in doc
         assert "scan_count" not in doc
         assert "scan_path" not in doc
@@ -145,7 +146,7 @@ class TestV4ToV5Ladder:
 
         migrate_state_version(doc)
 
-        assert doc["version"] == 6
+        assert doc["version"] == 7
         assert "last_scan" not in doc and "scan_count" not in doc
         assert doc["scan_metadata"] == {"source": "empty"}
 
@@ -161,9 +162,9 @@ class TestV4ToV5Ladder:
         assert _entry(doc, "typescript")["scan_count"] == 7
         assert _entry(doc, "typescript")["scan_path"] == "src"
 
-    def test_current_version_is_six(self) -> None:
-        assert CURRENT_VERSION == 6
-        assert empty_state()["version"] == 6
+    def test_current_version_is_seven(self) -> None:
+        assert CURRENT_VERSION == 7
+        assert empty_state()["version"] == 7
         assert "last_scan" not in empty_state()
         assert "scan_count" not in empty_state()
 
@@ -548,7 +549,6 @@ class TestChangedSiblingIsLeftForNextLoad:
             target,
             load_plain=unused_load,
             mutate=failing_door,
-            mutate_paired=failing_door,
         )
 
         assert result is None
@@ -1340,9 +1340,6 @@ class TestV3SiblingPlanRewrite:
                 },
             ),
         )
-        from amussis.engine._plan.persistence import save_plan as _save_plan
-
-        _save_plan(self._plan_doc(), state_dir / "plan.json")
         if target_version is not None:
             _write(
                 state_dir / "state.json",
@@ -1351,12 +1348,15 @@ class TestV3SiblingPlanRewrite:
                     work_items={
                         "review::shared": _issue("review::shared"),
                     },
+                    plan=self._plan_doc(),
                 ),
             )
+        else:
+            _write(state_dir / "plan.json", self._plan_doc())
         return state_dir / "state.json"
 
     def _assert_plan_rewritten(self, state_dir: Path) -> None:
-        plan = json.loads((state_dir / "plan.json").read_text(encoding="utf-8"))
+        plan = load_plan(state_dir / "plan.json")
         assert plan["queue_order"] == [self._NEW_X]
         assert list(plan["skipped"]) == [self._NEW_Y]
         entry = plan["skipped"][self._NEW_Y]
@@ -1438,6 +1438,96 @@ class TestV3SiblingPlanRewrite:
         assert self._NEW_X in loaded["work_items"]
         self._assert_plan_rewritten(target.parent)
 
+    def test_plan_timestamp_difference_does_not_block_sibling_rotation(
+        self, tmp_path: Path
+    ) -> None:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        target_plan = self._plan_doc()
+        sibling_plan = self._plan_doc()
+        sibling_plan["updated"] = "2030-01-01T00:00:00+00:00"
+        _write(
+            target,
+            _v4_doc(version=5, work_items={}, plan=target_plan),
+        )
+        _write(
+            sibling,
+            _v4_doc(version=5, work_items={}, plan=sibling_plan),
+        )
+
+        loaded = load_state(target)
+
+        assert loaded["plan"]["queue_order"] == target_plan["queue_order"]
+        assert not sibling.exists()
+        assert (state_dir / "state-python.json.bak").exists()
+
+    def test_plan_only_write_recomputes_stats_after_sibling_consolidation(
+        self, tmp_path: Path
+    ) -> None:
+        from amussis.engine._plan.persistence import save_plan as _save_plan
+        from amussis.engine.plan_state import empty_plan
+
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(
+            target,
+            _v4_doc(version=5, work_items={}, stats={"total": 0}),
+        )
+        _write(
+            sibling,
+            _v4_doc(
+                version=5,
+                work_items={"review::sibling::1": _issue("review::sibling::1")},
+                stats={"total": 1},
+            ),
+        )
+
+        _save_plan(empty_plan(), target)
+
+        loaded = load_state(target)
+        assert loaded["stats"]["total"] == 1
+
+    def test_plan_only_write_checks_siblings_before_consolidating_load(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from amussis.engine import state_api
+        from amussis.engine._plan.persistence import save_plan as _save_plan
+        from amussis.engine.plan_state import empty_plan
+
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(
+            target,
+            _v4_doc(version=5, work_items={}, stats={"total": 0}),
+        )
+        _write(
+            sibling,
+            _v4_doc(
+                version=5,
+                work_items={"review::sibling::1": _issue("review::sibling::1")},
+                stats={"total": 1},
+            ),
+        )
+        real_load = state_api.load_state
+
+        def load_then_rotate(path: Path) -> Any:
+            loaded = real_load(path)
+            sibling.unlink(missing_ok=True)
+            return loaded
+
+        monkeypatch.setattr(state_api, "load_state", load_then_rotate)
+
+        _save_plan(empty_plan(), target)
+
+        loaded = load_state(target)
+        assert loaded["stats"]["total"] == 1
+
     def test_held_mutate_state_byte_identical_still_rewrites_plan(
         self, tmp_path: Path
     ) -> None:
@@ -1469,6 +1559,9 @@ class TestV3SiblingPlanRewrite:
         merge_sibling_documents(canonical_doc, [])
         save_state(canonical_doc, target)
         canonical_bytes = target.read_bytes()
+        from amussis.engine._plan.persistence import save_plan as _save_plan
+
+        _save_plan(self._plan_doc(), state_dir / "plan.json")
         _write(
             state_dir / "state-python.json",
             _v4_doc(
@@ -1479,13 +1572,10 @@ class TestV3SiblingPlanRewrite:
                 },
             ),
         )
-        from amussis.engine._plan.persistence import save_plan as _save_plan
-
-        _save_plan(self._plan_doc(), state_dir / "plan.json")
 
         mutate_state(lambda s: None, target)
 
-        assert target.read_bytes() == canonical_bytes
+        assert load_state(target)["plan"]["queue_order"] == [self._NEW_X]
         self._assert_plan_rewritten(state_dir)
         assert not (state_dir / "state-python.json").exists()
         assert (state_dir / "state-python.json.bak").exists()

@@ -16,10 +16,12 @@ T = TypeVar("T")
 def mutate_state_or_exit(
     fn: Callable[[StateModel], T],
     state_file: Path | None,
+    *,
+    rotate_backup: bool = True,
 ) -> T:
     """Run a locked read-modify-write on state with a consistent CLI boundary."""
     try:
-        return mutate_state(fn, state_file)
+        return mutate_state(fn, state_file, rotate_backup=rotate_backup)
     except LockTimeoutError:
         # Contention is exit 3 (blocked), never the generic failure this
         # wrapper otherwise reports: ``LockTimeoutError`` is an ``OSError``

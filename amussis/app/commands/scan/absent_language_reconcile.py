@@ -70,6 +70,7 @@ from amussis.state_ops import scan_path_of
 from amussis.engine.plan_state import (
     empty_plan,
     plan_lock,
+    plan_path_for_state,
     resolve_plan_load_status,
     save_plan,
 )
@@ -161,7 +162,7 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
         return swept, held_open
 
     try:
-        swept, held_open = mutate_state(_sweep, state_path)
+        swept, held_open = mutate_state(_sweep, state_path, rotate_backup=False)
     except (OSError, TimeoutError, ValueError) as exc:
         logger.warning(
             "Absent-language reconcile could not sweep %s: %s",
@@ -421,7 +422,7 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     before this runs, inside the same state lock -- the scan's own
     state -> plan order.
     """
-    plan_path = state_path.parent / "plan.json"
+    plan_path = plan_path_for_state(state_path)
     try:
         with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
             status = resolve_plan_load_status(plan_path)
@@ -437,8 +438,9 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
             )
             if not changed:
                 return
+            state["plan"] = plan
             try:
-                save_plan(plan, plan_path)
+                save_plan(plan, plan_path, rotate_backup=False)
             except (*PLAN_LOAD_EXCEPTIONS, TypeError) as exc:
                 logger.warning("Absent-language reconcile: plan save failed: %s", exc)
     except TimeoutError as exc:

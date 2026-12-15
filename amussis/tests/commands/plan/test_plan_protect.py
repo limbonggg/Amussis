@@ -99,8 +99,8 @@ def _run(command, project: _Project, patterns: list[str]) -> None:
     command(argparse.Namespace(runtime=runtime, patterns=patterns))
 
 def _persisted_plan(project: _Project) -> dict:
-    """Read plan.json as written, bypassing the loader's repair pass."""
-    return json.loads(project.plan_file.read_text(encoding="utf-8"))
+    """Read the persisted plan from the unified document."""
+    return load_plan(project.plan_file)
 
 def _persisted_record(project: _Project) -> object:
     meta = _persisted_plan(project).get("epic_triage_meta")

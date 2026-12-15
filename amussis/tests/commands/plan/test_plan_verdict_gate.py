@@ -24,7 +24,12 @@ import pytest
 
 from amussis import state as state_mod
 from amussis.engine._plan.operations.apply_payload import validate_apply_payload
-from amussis.engine.plan_state import empty_plan, plan_path_for_state, save_plan
+from amussis.engine.plan_state import (
+    empty_plan,
+    load_plan,
+    plan_path_for_state,
+    save_plan,
+)
 from amussis.state import empty_state, ensure_state_defaults, make_issue, save_state
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -254,7 +259,7 @@ class TestTypedVerdictGate:
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert _load_item(state_path, target)["status"] == "false_positive"
-        saved_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        saved_plan = load_plan(plan_path)
         assert saved_plan["skipped"][target]["kind"] == "false_positive"
 
 

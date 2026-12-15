@@ -56,7 +56,7 @@ class TriageServices:
     ``plan_lock`` guards the whole load-mutate-save sequence of one stage
     command. It is non-reentrant, so it is taken exactly once at the command
     entry point and the helpers those commands call must assume it is held.
-    ``save_plan`` rotates ``plan.json.bak`` once per bundle: the default
+    ``save_plan`` rotates ``state.json.bak`` once per bundle: the default
     factory hands out a :class:`PlanSaveTransaction`, so the first save of
     the command owns the rotation and the stage-record/log-entry saves that
     follow cannot overwrite the pre-transaction backup.

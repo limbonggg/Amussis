@@ -466,7 +466,7 @@ class TestScanGateCycleBoundary:
         self, set_project_root, monkeypatch, capsys
     ):
         monkeypatch.chdir(set_project_root)
-        state_file = set_project_root / ".amussis" / "state-python.json"
+        state_file = set_project_root / ".amussis" / "state.json"
         state = state_mod.empty_state()
         state["last_scan"] = "2026-03-01T00:00:00+00:00"
         state["scan_count"] = 5

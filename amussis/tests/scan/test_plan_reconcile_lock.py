@@ -17,6 +17,7 @@ import pytest
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.file_lock import exclusive_file_lock
 from amussis.engine._plan.persistence import plan_lock, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.tests.commands.scan.test_plan_reconcile import _make_state
@@ -35,7 +36,7 @@ def test_reconcile_cannot_run_while_another_holder_has_the_plan_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The reconcile must contend for the real lock, not race past it."""
-    plan_path = tmp_path / "plan.json"
+    plan_path = tmp_path / "state.json"
     save_plan(empty_plan(), plan_path)
     monkeypatch.setattr(post_scan_mod, "_PLAN_LOCK_TIMEOUT", 0.2)
     monkeypatch.setattr(
@@ -43,8 +44,10 @@ def test_reconcile_cannot_run_while_another_holder_has_the_plan_lock(
         lambda: tmp_path / "progression.jsonl",
     )
 
-    with plan_lock(plan_path, timeout=5.0):
-        with pytest.raises(CommandError, match="Could not acquire plan lock") as excinfo:
+    with exclusive_file_lock(
+        plan_path.with_suffix(".json.lock"), timeout=5.0, label="state"
+    ):
+        with pytest.raises(CommandError, match="Could not acquire state lock") as excinfo:
             reconcile_mod.reconcile_plan_post_scan(_runtime(tmp_path))
     assert excinfo.value.exit_code == EXIT_FAILURE
 
@@ -84,7 +87,7 @@ def test_the_plan_lock_wraps_the_whole_read_modify_write(
 
     reconcile_mod.reconcile_plan_post_scan(_runtime(tmp_path))
 
-    expected_plan = tmp_path / "plan.json"
+    expected_plan = tmp_path / "state.json"
     assert events == [
         ("lock_enter", expected_plan),
         ("body", expected_plan),
@@ -95,7 +98,7 @@ def test_the_plan_lock_wraps_the_whole_read_modify_write(
 def test_the_lock_path_follows_the_state_file(tmp_path: Path) -> None:
     """A scan of another tree must lock *that* tree's plan, not the default."""
     nested = tmp_path / "repo" / ".amussis"
-    expected = nested / "plan.json"
+    expected = nested / "state.json"
     assert post_scan_mod.plan_path_for_state_path(_runtime(nested).state_path) == expected
     assert post_scan_mod.plan_path_for_state_path(None) is None
 
@@ -110,9 +113,10 @@ def test_an_unopenable_plan_lock_fails_the_reconcile_with_the_lock_path(
     on Windows) escaped as a traceback and the plan was silently never
     reconciled.
     """
-    plan_path = tmp_path / "plan.json"
+    plan_path = tmp_path / "state.json"
     save_plan(empty_plan(), plan_path)
-    lock_path = plan_path.with_suffix(".lock")
+    lock_path = plan_path.with_suffix(".json.lock")
+    lock_path.unlink(missing_ok=True)
     lock_path.mkdir()
 
     with pytest.raises(CommandError) as excinfo:
@@ -143,8 +147,9 @@ def test_a_scan_reports_an_unusable_plan_lock_as_exit_one(
     state_dir.mkdir(parents=True)
     (project / "app.py").write_text("def f():\n    return 1\n", encoding="utf-8")
     state_path = state_dir / "state.json"
-    save_plan(empty_plan(), state_dir / "plan.json")
-    lock_path = state_dir / "plan.lock"
+    save_plan(empty_plan(), state_path)
+    lock_path = state_dir / "state.json.lock"
+    lock_path.unlink(missing_ok=True)
     lock_path.mkdir()
 
     monkeypatch.chdir(project)
@@ -168,7 +173,7 @@ def test_a_scan_reports_an_unusable_plan_lock_as_exit_one(
     assert excinfo.value.code == EXIT_FAILURE
     captured = capsys.readouterr()
     transcript = captured.out + captured.err
-    assert "Could not open the plan lock" in transcript, transcript
+    assert "Could not open the state lock" in transcript, transcript
     assert str(lock_path) in transcript, transcript
     assert "Traceback" not in transcript, transcript
     assert "IsADirectoryError" not in transcript, transcript

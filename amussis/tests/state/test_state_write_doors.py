@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.file_lock import exclusive_file_lock
 from amussis.engine._plan.persistence import (
     load_plan,
     mutate_plan,
@@ -71,27 +72,23 @@ def test_mutate_plan_holds_lock_for_the_whole_mutation(tmp_path: Path) -> None:
         mutate_plan(lambda inner: inner, plan_path, timeout=0.2)
         return plan
 
-    with pytest.raises(TimeoutError, match="Could not acquire plan lock"):
+    with pytest.raises(TimeoutError, match="Could not acquire state lock"):
         mutate_plan(_nested, plan_path)
 
 
-def test_mutate_state_and_plan_holds_both_locks(tmp_path: Path) -> None:
-    """Both files are locked, in the documented state -> plan order."""
+def test_mutate_state_and_plan_holds_the_state_lock(tmp_path: Path) -> None:
+    """The unified document lock is held for the whole transaction."""
     state_path = tmp_path / "state.json"
     _seed_state(state_path)
-    plan_path = tmp_path / "state.plan.json"
-    save_plan({"queue_order": [], "clusters": {}, "skipped": {}}, plan_path)
 
     def _mutate(state, plan):
         with pytest.raises(TimeoutError):
             mutate_state(lambda inner: inner, state_path, timeout=0.2)
         with pytest.raises(TimeoutError):
-            mutate_plan(lambda inner: inner, plan_path, timeout=0.2)
+            mutate_plan(lambda inner: inner, state_path, timeout=0.2)
         return "done"
 
-    assert (
-        mutate_state_and_plan(_mutate, state_path, plan_path=plan_path) == "done"
-    )
+    assert mutate_state_and_plan(_mutate, state_path) == "done"
 
 
 def test_state_lock_excludes_another_process(tmp_path: Path) -> None:
@@ -145,7 +142,7 @@ def test_failing_mutator_does_not_strand_the_lock(tmp_path: Path) -> None:
     assert load_state(state_path)["scan_metadata"]["unknown"]["scan_count"] == 2
 
 
-def test_mutate_plan_quarantines_corrupt_plan_before_overwrite(
+def test_mutate_plan_archives_corrupt_legacy_plan_before_overwrite(
     tmp_path: Path,
 ) -> None:
     """Repair-by-overwrite must leave the pre-repair bytes behind."""
@@ -157,20 +154,22 @@ def test_mutate_plan_quarantines_corrupt_plan_before_overwrite(
         plan_path,
     )
 
-    quarantined = plan_path.with_suffix(".json.corrupted")
-    assert quarantined.exists()
-    assert quarantined.read_text(encoding="utf-8") == "{ this is not json"
+    archives = list(tmp_path.glob("plan.json.pre-v7*"))
+    assert len(archives) == 1
+    assert archives[0].read_text(encoding="utf-8") == "{ this is not json"
     assert load_plan(plan_path)["queue_order"] == ["kept"]
     assert result is None
 
 
 def test_plan_lock_is_released_after_timeout(tmp_path: Path) -> None:
     """A timed-out acquisition must not leave the descriptor locked."""
-    plan_path = tmp_path / "plan.json"
+    plan_path = tmp_path / "state.json"
     save_plan({"queue_order": [], "clusters": {}, "skipped": {}}, plan_path)
 
-    with pytest.raises(TimeoutError):
-        with plan_lock(plan_path, timeout=0.0):
+    with exclusive_file_lock(
+        plan_path.with_suffix(".json.lock"), timeout=0.0, label="state"
+    ):
+        with pytest.raises(TimeoutError):
             with plan_lock(plan_path, timeout=0.0):
                 pass
 

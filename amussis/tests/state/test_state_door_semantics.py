@@ -149,7 +149,7 @@ class TestMutatePlanAdoptsTheReturnedDocument:
         assert load_plan(plan_path)["queue_order"] == ["inplace::1"]
 
     def test_dict_that_is_not_a_plan_document_is_refused(self, tmp_path: Path) -> None:
-        plan_path = tmp_path / "plan.json"
+        plan_path = tmp_path / "state.json"
         _seed_plan(plan_path)
         before = plan_path.read_text(encoding="utf-8")
 
@@ -183,7 +183,7 @@ class TestMutateStateSkipsNoOpWrites:
 
 
 class TestTransactionRollbackIsDurable:
-    def test_rollback_writes_with_durable_true(
+    def test_failed_write_leaves_the_primary_untouched(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         state_path = tmp_path / "state.json"
@@ -193,83 +193,61 @@ class TestTransactionRollbackIsDurable:
         state_before = state_path.read_text(encoding="utf-8")
 
         writes: list[tuple[str, bool]] = []
-        real_safe_write_text = state_persistence.safe_write_text
 
-        def _recording_safe_write_text(filepath, content, *, durable=False):
+        def _fail_state_write(filepath, content, *, durable=False):
             writes.append((Path(filepath).name, durable))
-            return real_safe_write_text(filepath, content, durable=durable)
+            raise OSError("state write failed")
 
-        def _fail_plan_write(*_args, **_kwargs):
-            raise OSError("plan write failed")
-
-        monkeypatch.setattr(
-            state_persistence, "safe_write_text", _recording_safe_write_text
-        )
-        monkeypatch.setattr(state_persistence, "save_plan_state", _fail_plan_write)
+        monkeypatch.setattr(state_persistence, "safe_write_text", _fail_state_write)
 
         def _mutate(state, plan) -> None:
             state["work_items"]["demo::1"] = _item("demo::1")
             plan["queue_order"] = ["doomed::1"]
 
-        with pytest.raises(OSError, match="plan write failed"):
+        with pytest.raises(OSError, match="state write failed"):
             mutate_state_and_plan(_mutate, state_path, plan_path=plan_path)
 
-        assert writes == [
-            ("state.json", True),
-            ("state.json", True),
-            ("plan.json", True),
-        ]
+        assert writes == [("state.json", True)]
         assert state_path.read_text(encoding="utf-8") == state_before
 
 
 class TestMixedTransactionRotation:
-    def test_rotate_backup_false_suppresses_both_rotations(
+    def test_rotate_backup_false_suppresses_rotation(
         self, tmp_path: Path
     ) -> None:
-        """``mutate_state_and_plan`` accepts the same rotation switch as its
-        single-file doors so a stage that already saved the plan once keeps
-        one ``.bak`` per file, not one per write."""
+        """``mutate_state_and_plan`` keeps the pre-transaction backup."""
         state_path = tmp_path / "state.json"
-        plan_path = tmp_path / "plan.json"
         _seed_state(state_path)
         _seed_state(state_path)
-        _seed_plan(plan_path)
-        _seed_plan(plan_path)
-        # The second seed of each file rotated a backup into place.
         state_backup = tmp_path / "state.json.bak"
-        plan_backup = tmp_path / "plan.json.bak"
         state_backup_bytes = state_backup.read_bytes()
-        plan_backup_bytes = plan_backup.read_bytes()
 
         def _mutate(state, plan) -> None:
             state["work_items"]["demo::1"] = _item("demo::1")
             plan["queue_order"] = ["doomed::1"]
 
         mutate_state_and_plan(
-            _mutate, state_path, plan_path=plan_path, rotate_backup=False
+            _mutate, state_path, rotate_backup=False
         )
 
         assert state_backup.read_bytes() == state_backup_bytes
-        assert plan_backup.read_bytes() == plan_backup_bytes
-        # The primary writes still landed.
-        assert "demo::1" in load_state(state_path)["work_items"]
+        loaded = load_state(state_path)
+        assert "demo::1" in loaded["work_items"]
+        assert loaded["plan"]["queue_order"] == ["doomed::1"]
 
-    def test_rotate_backup_defaults_to_one_rotation_per_file(
+    def test_rotate_backup_defaults_to_one_rotation(
         self, tmp_path: Path
     ) -> None:
         state_path = tmp_path / "state.json"
-        plan_path = tmp_path / "plan.json"
         _seed_state(state_path)
-        _seed_plan(plan_path)
 
         def _mutate(state, plan) -> None:
             state["work_items"]["demo::1"] = _item("demo::1")
             plan["queue_order"] = ["doomed::1"]
 
-        mutate_state_and_plan(_mutate, state_path, plan_path=plan_path)
+        mutate_state_and_plan(_mutate, state_path)
 
         assert (tmp_path / "state.json.bak").exists()
-        assert (tmp_path / "plan.json.bak").exists()
 
 
 class TestStatsFreshDoor:
