@@ -404,13 +404,21 @@ def _by_language_json_payload(
     keep their empty defaults so both JSON forms stay one shape.
     """
     scores: dict[str, object] = aggregate or {}
+    partial_scope = bool(scores.get("partial_scope", False))
+    qualification = scores.get("scope_qualification")
+    if aggregate is None:
+        for row in rows:
+            if isinstance(row, dict) and row.get("partial_scope"):
+                partial_scope = True
+                qualification = row.get("scope_qualification")
+                break
     return _status_envelope(
         overall_score=scores.get("overall_score"),
         objective_score=scores.get("objective_score"),
         strict_score=scores.get("strict_score"),
         verified_strict_score=scores.get("verified_strict_score"),
-        partial_scope=bool(scores.get("partial_scope", False)),
-        scope_qualification=scores.get("scope_qualification"),
+        partial_scope=partial_scope,
+        scope_qualification=qualification,
         stats={"open": scores.get("open")} if aggregate else {},
         languages=rows,
         aggregate=aggregate,

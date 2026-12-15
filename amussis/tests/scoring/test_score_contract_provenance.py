@@ -856,6 +856,10 @@ def test_incomplete_sibling_entry_cannot_hide_behind_a_complete_language():
     assert dirty["scoring_integrity"]["degraded"] is True
     assert code_quality["partial_scope"] is True
     assert code_quality["partial_scopes"] == ["src/rs"]
+    reason = dirty["scoring_integrity"]["reason"]
+    assert "complete headline" in reason
+    assert "incomplete scoped sibling" in reason
+    assert "only an incomplete scoped denominator" not in reason
 
     clean = scored({})
     clean_quality = clean["dimension_scores"]["Code quality"]
@@ -865,6 +869,28 @@ def test_incomplete_sibling_entry_cannot_hide_behind_a_complete_language():
     assert clean_quality["partial_scope"] is True
     assert clean_quality["partial_detectors"] == ["unused"]
     assert clean_quality["partial_scopes"] == ["src/rs"]
+
+
+def test_zero_incomplete_headline_reason_is_fresh_synthesis() -> None:
+    state = empty_state()
+    state["potentials"] = {
+        "python": {
+            "unused": {**_record(0, complete=False), "scope": "src/rs"}
+        }
+    }
+    issue = _check_issue(0, "unused")
+    issue["file"] = "src/rs/a.py"
+    state["work_items"] = _issues(issue)
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_metadata"] = {"source": "scan"}
+    recompute_stats(state)
+
+    integrity = state["scoring_integrity"]
+    assert integrity["degraded"] is True
+    assert integrity["unscored_detectors"] == {"unused": 1}
+    reason = integrity["reason"]
+    assert "without a scan denominator" in reason
+    assert "incomplete scoped denominator" not in reason
 
 
 def test_migrated_v5_potential_reason_names_migrated_provenance() -> None:

@@ -107,6 +107,30 @@ def test_both_status_json_forms_share_the_partial_qualifier() -> None:
     assert by_language["overall_score"] is None
 
 
+def test_by_language_json_without_aggregate_uses_partial_row_qualifier() -> None:
+    state = empty_state()
+    state["potentials"] = {
+        "python": {
+            "unused": {
+                "value": 10,
+                "unit": "check",
+                "scope": "src/dirty",
+                "scan": "2026-01-01T00:00:00+00:00",
+                "complete": False,
+                "scoped": None,
+            }
+        }
+    }
+    rows = language_score_rows(state)
+    assert rows and rows[0]["partial_scope"] is True
+    aggregate = whole_document_aggregate(state, rows)
+    assert aggregate is None
+
+    payload = _by_language_json_payload(rows, aggregate)
+    assert payload["partial_scope"] is True
+    assert payload["scope_qualification"] == rows[0]["scope_qualification"]
+
+
 def test_status_score_guide_verified_line_charges_unverified_resolutions() -> None:
     """Strict also requires scan-established relief for a resolution.
 

@@ -30,6 +30,7 @@ from amussis.engine._scoring.state_integration_denominators import (
     _active_findings_by_detector as _active_findings_by_detector,
     _drop_unmeasured_subjective_dimensions,
     _loc_weight_denominator as _loc_weight_denominator,
+    _scoring_integrity_reason,
     _subjective_pool,
     _synthesize_denominators,
 )
@@ -248,60 +249,6 @@ def _publish_nothing_measured(state: StateModel) -> None:
         _set_perfect_scores(state)
 
 
-def _scoring_integrity_reason(
-    unscored_detectors: dict[str, int],
-    incomplete_scopes: dict[str, list[str]],
-    merged_before_synthesis: set[str],
-) -> str:
-    """Truthful ``scoring_integrity.reason`` for the synthesized detectors.
-
-    A detector lands in ``unscored_detectors`` for three different facts
-    and the reason must name the one that holds: no denominator at all
-    (synthesized fresh), a kept incomplete headline (its value is the
-    denominator in use, so "without a scan denominator" would be false),
-    or a plain legacy value kept the same way. A migrated v5 integer is
-    the kept-incomplete case with recorded scope ``"unknown"`` and no
-    scan stamp: its provenance is unknown history, not a scan that failed
-    to report a denominator.
-    """
-    if not unscored_detectors:
-        return ""
-    parts: list[str] = []
-    if any(d not in merged_before_synthesis for d in unscored_detectors):
-        parts.append("detector reported findings without a scan denominator")
-    migrated = {
-        detector
-        for detector in unscored_detectors
-        if detector in incomplete_scopes
-        and set(incomplete_scopes[detector]) == {"unknown"}
-    }
-    if migrated:
-        parts.append(
-            "detector reported findings with only an incomplete migrated "
-            "denominator (legacy record, no scan provenance)"
-        )
-    scoped = {
-        detector
-        for detector in unscored_detectors
-        if detector in incomplete_scopes and detector not in migrated
-    }
-    if scoped:
-        parts.append(
-            "detector reported findings with only an incomplete scoped denominator"
-        )
-    legacy = {
-        detector
-        for detector in unscored_detectors
-        if detector not in incomplete_scopes
-        and detector in merged_before_synthesis
-    }
-    if legacy:
-        parts.append(
-            "detector reported findings with only a legacy denominator "
-            "(no scan provenance)"
-        )
-    return "; ".join(parts)
-
 
 def _update_objective_health(
     state: StateModel,
@@ -360,11 +307,12 @@ def _update_objective_health(
             if not is_scoring_excluded_detector(detector)
         }
 
-    merged_before_synthesis = set(merged)
+    complete_detectors = complete_detector_ids(pots)
+    merged_before_synthesis = dict(merged)
     merged, unscored_detectors = _synthesize_denominators(
         merged,
         issues,
-        eligible_detectors=complete_detector_ids(pots) - set(incomplete_scopes),
+        eligible_detectors=complete_detectors - set(incomplete_scopes),
         active_findings=active_findings,
     )
     evidence["synthesized_detectors"] = sorted(unscored_detectors)
@@ -372,7 +320,10 @@ def _update_objective_health(
         "degraded": bool(unscored_detectors),
         "unscored_detectors": dict(unscored_detectors),
         "reason": _scoring_integrity_reason(
-            unscored_detectors, incomplete_scopes, merged_before_synthesis
+            unscored_detectors,
+            incomplete_scopes,
+            merged_before_synthesis,
+            complete_detectors,
         ),
     }
 
