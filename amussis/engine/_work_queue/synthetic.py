@@ -248,31 +248,44 @@ def _enriched_persisted_request(
     state: StateModel, issue_id: object, issue: dict[str, Any],
     unscored_dims: set[str], subjective_scores: dict[str, float],
 ) -> WorkQueueItem:
-    """Return a persisted assessment request with normal queue metadata."""
+    """Return a persisted request with queue metadata; stored fields win.
+
+    Missing fields are enriched; unscored keeps ``subjective_score=None``.
+    """
     item = cast(WorkQueueItem, dict(issue))
     item.setdefault("id", str(issue_id))
     item.setdefault("kind", "issue")
     detail = coerce_mapping(issue.get("detail"))
     dimension = str(detail.get("dimension", "")).strip().lower()
     reason = str(detail.get("reason", "")).strip().lower()
-    item["initial_review"] = reason == "unassessed" or dimension in unscored_dims
+    item.setdefault(
+        "initial_review", reason == "unassessed" or dimension in unscored_dims
+    )
     meta = DETECTORS.get(str(item.get("detector", "")))
-    item["action_type"] = meta.action_type if meta is not None else "manual_fix"
+    item.setdefault("action_type", meta.action_type if meta else "manual_fix")
     item["is_review"] = is_review_issue(item)
     item["is_subjective"] = is_subjective_issue(item)
-    item["review_weight"] = review_issue_weight(item) if item["is_review"] else None
-    dim_name = str(detail.get("dimension_name", ""))
-    dim_key = str(detail.get("dimension", "")) or slugify(dim_name)
-    score = subjective_scores.get(
-        dim_key, subjective_scores.get(dim_name.lower(), 100.0)
+    item.setdefault(
+        "review_weight", review_issue_weight(item) if item["is_review"] else None
     )
-    item["subjective_score"] = score if item["is_subjective"] else None
-    item["primary_command"] = primary_command_for_issue(
-        item, supported_fixers=supported_fixers_for_item(state, item)
-    )
+    stored_score = coerce_percent(item.get("subjective_score"))
+    if stored_score is not None:
+        item["subjective_score"] = stored_score
+    elif item["is_subjective"]:
+        dim_name = str(detail.get("dimension_name", ""))
+        dim_key = str(detail.get("dimension", "")) or slugify(dim_name)
+        item["subjective_score"] = subjective_scores.get(
+            dim_key, subjective_scores.get(dim_name.lower())
+        )
+    else:
+        item["subjective_score"] = None
+    if not item.get("primary_command"):
+        item["primary_command"] = primary_command_for_issue(
+            item, supported_fixers=supported_fixers_for_item(state, item)
+        )
     if (
         item["action_type"] == "auto_fix"
-        and not item["primary_command"].startswith("amussis autofix ")
+        and not str(item["primary_command"]).startswith("amussis autofix ")
     ):
         item["action_type"] = "manual_fix"
     return item
@@ -287,22 +300,15 @@ def build_subjective_items(
 ) -> list[WorkQueueItem]:
     """Build canonical assessment-request items for owed dimensions.
 
-    Dimensions needing (re-)review surface as the canonical
-    ``subjective_review::.::<dimension>`` requests the scan phase
-    mints, never as retired ``subjective::*`` queue mirrors. Existing
-    open requests pass through (their persisted reason splits the
-    lanes); an owed dimension with no request yet — the state right
-    after a fresh scan baseline, before the phase result merges —
-    gets a synthesized request so ``next`` can serve the review door
-    instead of hiding the work — unless a trusted import already
-    marked subjective review complete for the current scan, in which
-    case synthesis stays silent. ``initial_review`` marks unscored
-    dimensions.
+    Dimensions needing (re-)review surface as ``subjective_review::.::<dimension>``
+    requests (never retired ``subjective::*`` mirrors). Open persisted
+    requests pass through; an owed dimension with no request yet gets
+    a synthesized one so ``next`` can serve the review door — unless a
+    trusted import completed review this scan. ``initial_review`` marks
+    unscored dimensions.
     """
-    # Objective/CI presentation suppresses subjective synthesis in the
-    # builder itself, so every caller (including queue flows that force
-    # subjective items on) gets no placeholders. Persisted requests stay
-    # in state untouched; they are simply not presented.
+    # Objective/CI presentation suppresses synthesis here too, so every
+    # caller gets no placeholders; persisted requests stay unpresented.
     if subjective_synthesis_suppressed(state):
         return []
     from amussis.engine.plan_triage import (
@@ -313,11 +319,8 @@ def build_subjective_items(
     from amussis.engine.plan_ops import lifecycle_scan_count, subjective_review_completed_for_scan
     from amussis.engine.state_api import is_assessment_request
 
-    # A trusted import marks subjective review complete for the current
-    # scan even when scores stay below target. Honor that marker for
-    # synthesized requests so a completed review is not reopened by
-    # synthesis alone; persisted open requests in state stay
-    # authoritative (a fresh scan re-mints them when work is owed again).
+    # A trusted import marks review complete for this scan; honor the
+    # marker for synthesis, while persisted requests stay authoritative.
     review_completed = plan is not None and subjective_review_completed_for_scan(plan, scan_count=lifecycle_scan_count(state))
 
     unscored_ids = current_unscored_ids(state)
@@ -328,11 +331,8 @@ def build_subjective_items(
         for issue_id in unscored_ids
         if isinstance(issue_id, str) and issue_id.startswith("subjective::")
     }
-    # A stale dimension re-surfaces only when it is also below target
-    # (or scoreless): staleness alone above target is bookkeeping, not
-    # owed review work (the old _needs_subjective_review contract).
-    # current_under_target_ids excludes stale entries, so below-target
-    # is computed from the projected entries directly.
+    # Stale re-surfaces only when below target (or scoreless); that
+    # check runs on projected entries (under-target ids exclude stale).
     stale_dims_all = {
         issue_id.removeprefix("subjective::")
         for issue_id in stale_ids
@@ -344,7 +344,6 @@ def build_subjective_items(
         if isinstance(issue_id, str) and issue_id.startswith("subjective::")
     }
     wanted_dims = unscored_dims | under_target_dims
-    from amussis.base.coercions import coerce_percent
 
     for entry in all_subjective_entries(
         cast(dict[str, Any], state),
@@ -358,9 +357,19 @@ def build_subjective_items(
         )
         if strict_val is None or strict_val < threshold:
             wanted_dims.add(key)
+    skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
     # Persisted open requests pass through below even when no dimension
     # is currently wanted (their persisted reason splits the lanes);
-    # only synthesis is gated by ``wanted_dims``.
+    # only synthesis is gated by ``wanted_dims``. With neither wanted
+    # dimensions nor a presented persisted request, skip the rest.
+    if not wanted_dims and not any(
+        isinstance(issue, dict)
+        and is_assessment_request(issue)
+        and issue.get("status") in {None, Status.OPEN}
+        and str(issue_id) not in skipped_ids
+        for issue_id, issue in (issues or {}).items()
+    ):
+        return []
 
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     entries = all_subjective_entries(
@@ -378,7 +387,6 @@ def build_subjective_items(
             if key:
                 display_by_dim.setdefault(key, name)
 
-    skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
     existing_dims: set[str] = set()
     items: list[WorkQueueItem] = []
     subjective_scores = subjective_strict_scores(state)
@@ -409,30 +417,20 @@ def build_subjective_items(
     current_phase = (
         current_lifecycle_phase(cast(PlanModel, plan)) if plan is not None else None
     )
-    stale_dims = {
-        issue_id.removeprefix("subjective::")
-        for issue_id in stale_ids
-        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
-    }
 
-    # Synthesis runs even when the completion marker is set: same-cycle
-    # coverage below decides per dimension, and a marker covering only
-    # some dimensions must not hide the still-owed ones. A stale
-    # dimension whose exact assessed revision is uncovered synthesizes
-    # despite the marker; a fresh below-target dimension does not (the
-    # completed review stands until a scan re-marks it stale).
+    # Synthesis runs even past the completion marker: same-cycle
+    # coverage decides per dimension, so a marker covering only some
+    # dimensions must not hide still-owed ones.
     for dim_key in sorted(wanted_dims - existing_dims):
         if review_completed:
-            # A stale dimension synthesizes past the marker only when
-            # exact coverage proves its assessed revision uncovered;
-            # without exact timestamps the legacy fallback keeps the
-            # completed review standing.
+            # Past the marker, synthesize only a proven-owed stale dim;
+            # without exact coverage the completed review stands.
             payload = coerce_mapping(
                 coerce_mapping(state.get("subjective_assessments")).get(dim_key)
             )
             assessed_at = str(payload.get("assessed_at", "")).strip()
             refresh_reason = str(payload.get("refresh_reason", "")).strip()
-            proven_owed = dim_key in stale_dims and (
+            proven_owed = dim_key in stale_dims_all and (
                 payload.get("placeholder")
                 or payload.get("provisional_override")
                 or not refresh_reason.startswith("review_issue_")
@@ -446,7 +444,7 @@ def build_subjective_items(
         if _suppressed_same_cycle_refresh(
             state=cast(dict[str, Any], state),
             dimension_key=dim_key,
-            stale=dim_key in stale_dims,
+            stale=dim_key in stale_dims_all,
             current_phase=current_phase,
             covered_revisions=covered_revisions,
             legacy_latest_audit_ts=legacy_latest_audit_ts,
