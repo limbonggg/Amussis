@@ -24,6 +24,7 @@ from amussis.engine._plan.schema.constants import (
 )
 from amussis.engine._plan.operations.lifecycle import purge_ids
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine.plan_state import PlanLoadStatus
 from amussis.engine._work_queue.core import (
     QueueBuildOptions,
     build_work_queue,
@@ -97,7 +98,11 @@ def _build_state(
 def _reconcile(state: dict, plan: dict, monkeypatch) -> dict:
     """Simulate a scan boundary: run reconcile_plan_post_scan with mocked I/O."""
     saved: list[dict] = []
-    monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+    monkeypatch.setattr(
+        post_scan_mod,
+        "resolve_plan_load_status",
+        lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+    )
     monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
     reconcile_mod.reconcile_plan_post_scan(SimpleNamespace(
         state=state, state_path=Path("/tmp/fake-state.json"), config={},

@@ -97,13 +97,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   The integrity banner renders the stored scoring reason and prints both the
   kept and synthesized denominator advice when a mixed reason names both.
 - **Sibling-owned plan members survive reconciliation.** The absence fallback
-  requires an id to be absent from the known-id union, pre-normalization
-  sibling memberships are snapshotted before load normalization by both the
-  post-scan and absent-language sweeps and restored for manual clusters
-  (falling back to the tombstone's origin cluster) without
-  fighting auto-cluster protection, and persisted subjective requests keep
-  stored queue metadata while unscored requests no longer carry a default 100
-  score.
+  requires an id to be absent from the known-id union; both the post-scan and
+  absent-language sweeps capture pre-normalization sibling memberships from
+  the plan load that actually resolved (repaired primary or backup) and
+  restore them for manual clusters (falling back to the tombstone's origin
+  cluster) without fighting auto-cluster protection, and persisted subjective
+  requests keep stored queue metadata while unscored requests no longer carry
+  a default 100 score.
 - **Twin occurrence pairing keeps dispositions on the surviving finding.**
   When a shrinking occurrence group mixes open and disposition-carrying twins,
   the disposition record takes the surviving slot, evicted open records park on

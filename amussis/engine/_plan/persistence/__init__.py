@@ -28,7 +28,6 @@ from amussis.engine._plan.persistence.document import (
     _read_plan_payload,
     _salvaged_protected_ids,
     load_plan,
-    raw_cluster_memberships,
     resolve_plan_load_status,
 )
 from amussis.engine._plan.persistence.write import (
@@ -91,7 +90,6 @@ __all__ = [
     "mutate_plan",
     "plan_lock",
     "plan_path_for_state",
-    "raw_cluster_memberships",
     "resolve_plan_load_status",
     "save_plan",
 ]

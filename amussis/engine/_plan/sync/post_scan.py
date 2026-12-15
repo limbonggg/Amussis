@@ -18,11 +18,11 @@ from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.persistence import (
-    load_plan,
     plan_lock,
-    raw_cluster_memberships,
+    resolve_plan_load_status,
     save_plan,
 )
 from amussis.engine._plan.lifecycle.mode import (
@@ -299,8 +299,9 @@ def _reconcile_plan_post_scan_locked(
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
-        plan = load_plan(plan_path)
-        raw_members = raw_cluster_memberships(plan_path)
+        status = resolve_plan_load_status(plan_path)
+        plan = status.plan if status.plan is not None else empty_plan()
+        raw_members = status.raw_members
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.warning("Plan reconciliation skipped (load failed): %s", exc)
         # Nothing was reconciled, so the state the scan already saved is final.

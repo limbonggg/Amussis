@@ -68,9 +68,9 @@ from amussis.state_ops import MergeScanOptions, merge_scan
 from amussis.state_io import StateModel, get_state_dir, work_items_of
 from amussis.state_ops import scan_path_of
 from amussis.engine.plan_state import (
-    load_plan,
+    empty_plan,
     plan_lock,
-    raw_cluster_memberships,
+    resolve_plan_load_status,
     save_plan,
 )
 from amussis.languages.framework import available_langs, get_lang
@@ -424,8 +424,9 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     plan_path = state_path.parent / "plan.json"
     try:
         with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
-            plan = load_plan(plan_path)
-            raw_members = raw_cluster_memberships(plan_path)
+            status = resolve_plan_load_status(plan_path)
+            plan = status.plan if status.plan is not None else empty_plan()
+            raw_members = status.raw_members
             known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
             changed, _resurfaced = apply_plan_reconciliation(
                 plan,

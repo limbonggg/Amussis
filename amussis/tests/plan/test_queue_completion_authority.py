@@ -496,7 +496,7 @@ def test_pre_tombstoned_sibling_member_not_stripped_before_completion(tmp_path) 
 def test_loaded_plan_restores_sibling_member_stripped_by_normalization(tmp_path) -> None:
     import json
 
-    from amussis.engine._plan.persistence import load_plan, raw_cluster_memberships
+    from amussis.engine._plan.persistence import resolve_plan_load_status
     from amussis.engine._plan.sync.post_scan import collect_known_issue_ids
 
     sibling = "complexity::src/auth/session.ts::12"
@@ -522,8 +522,10 @@ def test_loaded_plan_restores_sibling_member_stripped_by_normalization(tmp_path)
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(json.dumps(plan), encoding="utf-8")
 
-    raw = raw_cluster_memberships(plan_path)
-    loaded = load_plan(plan_path)
+    status = resolve_plan_load_status(plan_path)
+    raw = status.raw_members
+    loaded = status.plan
+    assert loaded is not None
     assert raw is not None
     assert sibling in raw["c"]
     assert sibling not in loaded["clusters"]["c"]["issue_ids"]
@@ -542,13 +544,38 @@ def test_loaded_plan_restores_sibling_member_stripped_by_normalization(tmp_path)
     assert result.clusters_completed == []
 
 
-def test_raw_cluster_memberships_falls_back_to_backup_when_primary_clusters_is_not_dict(
+def test_resolve_plan_load_status_ignores_backup_raw_for_repaired_primary(
     tmp_path,
 ) -> None:
     import json
 
     from amussis.base.discovery.backup_rotation import backup_path
-    from amussis.engine._plan.persistence import load_plan, raw_cluster_memberships
+    from amussis.engine._plan.persistence import resolve_plan_load_status
+
+    sibling = "complexity::src/auth/session.ts::12"
+    plan_path = tmp_path / "plan.json"
+    backup_path(plan_path).write_text(
+        json.dumps(_plan_with_cluster([sibling])), encoding="utf-8"
+    )
+    primary = empty_plan()
+    primary["clusters"] = []  # type: ignore[assignment]
+    plan_path.write_text(json.dumps(primary), encoding="utf-8")
+
+    status = resolve_plan_load_status(plan_path)
+
+    assert status.recovery is None
+    assert status.plan is not None
+    assert status.plan["clusters"] == {}
+    assert status.raw_members is None
+
+
+def test_resolve_plan_load_status_carries_backup_raw_after_primary_validation_failure(
+    tmp_path,
+) -> None:
+    import json
+
+    from amussis.base.discovery.backup_rotation import backup_path
+    from amussis.engine._plan.persistence import resolve_plan_load_status
 
     sibling = "complexity::src/auth/session.ts::12"
     plan_path = tmp_path / "plan.json"
@@ -567,10 +594,39 @@ def test_raw_cluster_memberships_falls_back_to_backup_when_primary_clusters_is_n
         encoding="utf-8",
     )
 
-    raw = raw_cluster_memberships(plan_path)
-    loaded = load_plan(plan_path)
-    assert raw == {"c": [sibling]}
-    assert loaded["clusters"]["c"]["issue_ids"] == [sibling]
+    status = resolve_plan_load_status(plan_path)
+
+    assert status.recovery == "backup"
+    assert status.raw_members == {"c": [sibling]}
+    assert status.plan is not None
+    assert status.plan["clusters"]["c"]["issue_ids"] == [sibling]
+
+
+def test_resolve_plan_load_status_backup_raw_overrides_parseable_primary_clusters(
+    tmp_path,
+) -> None:
+    import json
+
+    from amussis.base.discovery.backup_rotation import backup_path
+    from amussis.engine._plan.persistence import resolve_plan_load_status
+
+    sibling = "complexity::src/auth/session.ts::12"
+    other = "complexity::src/other.py::7"
+    plan_path = tmp_path / "plan.json"
+    backup_path(plan_path).write_text(
+        json.dumps(_plan_with_cluster([sibling])), encoding="utf-8"
+    )
+    primary = _plan_with_cluster([other])
+    primary["queue_order"] = ["review::a.py::x"]
+    primary["skipped"] = {"review::a.py::x": {"kind": "temporary"}}
+    plan_path.write_text(json.dumps(primary), encoding="utf-8")
+
+    status = resolve_plan_load_status(plan_path)
+
+    assert status.recovery == "backup"
+    assert status.raw_members == {"c": [sibling]}
+    assert status.plan is not None
+    assert status.plan["clusters"]["c"]["issue_ids"] == [sibling]
 
 
 def test_reconcile_seeds_origin_cluster_from_tombstone_without_raw(tmp_path) -> None:
