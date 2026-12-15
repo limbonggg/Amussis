@@ -137,6 +137,19 @@ def drain_pending_rotations(mark: int) -> None:
     _BLOCKED_REPORTED.set(frozenset())
 
 
+#: Cap for one sibling read, mirroring the runtime text-read ceiling
+#: (``runtime_state._MAX_READ_BYTES``, 64 MiB): an oversized sibling is
+#: skipped (never rotated), never parsed from a partial prefix.
+_SIBLING_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _read_bounded(path: Path) -> bytes | None:
+    """Read *path* under the sibling cap; ``None`` when oversized."""
+    with path.open("rb") as handle:
+        raw = handle.read(_SIBLING_MAX_BYTES + 1)
+    return None if len(raw) > _SIBLING_MAX_BYTES else raw
+
+
 def _source_digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -171,20 +184,16 @@ def _drop_pending_rotations_since(mark: int) -> None:
 def _rotate_source(path: Path, expected_digest: str) -> bool:
     """Move one merged sibling aside to ``<name>.json.bak`` (one rotation).
 
-    Only called from :func:`drain_pending_rotations` — by a mutate door
-    after its write, still holding the state lock — so no
-    lock-respecting writer can be between the merged read and this
-    rename. The digest recheck covers the remaining cooperating-window
-    threat: a lock-ignoring writer that replaced the sibling during the
-    transaction leaves different bytes behind, and those stay put for
-    the next load instead of rotating into ``.bak`` unmerged.
+    Only called from :func:`drain_pending_rotations` (mutate door, after
+    its write, still under the lock), so no lock-respecting writer can be
+    between the merged read and this rename. The digest recheck covers a
+    lock-ignoring writer that swapped the sibling mid-transaction: its
+    bytes stay put for the next load instead of rotating unmerged.
 
-    Residual window, stated plainly: a lock-ignoring writer acting
-    between the recheck read and the rename below can still lose that
-    update to ``.bak``. Advisory locks cannot exclude such a writer by
-    definition, and there is no portable atomic compare-and-rename, so
-    the check-then-act gap is narrowed to the rename itself, not
-    eliminated.
+    Residual window: a lock-ignoring writer acting between the recheck
+    read and the rename can still lose that update to ``.bak`` — advisory
+    locks cannot exclude such a writer and no portable atomic
+    compare-and-rename exists, so the gap narrows to the rename itself.
     """
     try:
         if path.is_symlink() or not path.exists():
@@ -192,7 +201,15 @@ def _rotate_source(path: Path, expected_digest: str) -> bool:
         if path.resolve().parent.name != ".amussis":
             return False
         try:
-            current_digest = _source_digest(path.read_bytes())
+            current_raw = _read_bounded(path)
+            if current_raw is None:
+                logger.warning(
+                    "Consolidated state %s exceeds the %s-byte read cap; "
+                    "leaving it in place instead of rotating to .bak",
+                    path, _SIBLING_MAX_BYTES,
+                )
+                return False
+            current_digest = _source_digest(current_raw)
         except OSError as exc:
             logger.warning(
                 "Consolidated state %s could not recheck before "
@@ -243,7 +260,17 @@ def _read_source(path: Path) -> tuple[dict[str, Any] | None, str]:
     the bytes that were merged.
     """
     try:
-        raw = path.read_bytes()
+        raw = _read_bounded(path)
+    except OSError:
+        logger.warning("Sibling state %s is unreadable; leaving it in place", path)
+        return None, ""
+    if raw is None:
+        logger.warning(
+            "Sibling state %s exceeds the %s-byte read cap; leaving it in place",
+            path, _SIBLING_MAX_BYTES,
+        )
+        return None, ""
+    try:
         document = json.loads(raw.decode("utf-8"))
     except JSON_PARSE_EXCEPTIONS:
         logger.warning("Sibling state %s is unreadable; leaving it in place", path)

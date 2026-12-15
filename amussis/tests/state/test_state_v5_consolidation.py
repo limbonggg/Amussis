@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ import pytest
 
 from amussis.base.exception_sets import ForwardIncompatibleWriteRefused
 from amussis.engine._state import detector_cache as detector_cache_mod
+from amussis.engine._state import state_consolidation as consolidation_mod
 from amussis.engine._state.merge_history import (
     _record_scan_metadata,
     refresh_scan_history_scores,
@@ -813,6 +815,50 @@ class TestInvalidSiblingSkipped:
             state_dir / "state-typescript.json.bak"
         ).exists()
         assert not good.exists()  # merged source rotated away
+
+    def test_oversized_sibling_skipped_and_left_in_place(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        """Past the read cap, a sibling is skipped (never merged) and
+        left on disk, warned by name — never parsed from a prefix."""
+        assert consolidation_mod._SIBLING_MAX_BYTES == 64 * 1024 * 1024
+        monkeypatch.setattr(consolidation_mod, "_SIBLING_MAX_BYTES", 32)
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        sibling = state_dir / "state-rust.json"
+        payload = json.dumps(
+            {"work_items": {"unused::a.py::x": {}}, "pad": "y" * 64}
+        )
+        sibling.write_text(payload, encoding="utf-8")
+
+        with caplog.at_level(logging.WARNING, logger=consolidation_mod.__name__):
+            document, digest = consolidation_mod._read_source(sibling)
+
+        assert document is None
+        assert digest == ""
+        assert sibling.read_text(encoding="utf-8") == payload
+        assert "state-rust.json" in caplog.text
+
+    def test_oversized_sibling_not_rotated_on_recheck(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        """Rotation recheck past the cap leaves the file in place:
+        oversized bytes are not digest-equal rotation candidates."""
+        monkeypatch.setattr(consolidation_mod, "_SIBLING_MAX_BYTES", 32)
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        sibling = state_dir / "state-rust.json"
+        payload = json.dumps({"pad": "y" * 64})
+        sibling.write_text(payload, encoding="utf-8")
+        expected = consolidation_mod._source_digest(b"small original")
+
+        with caplog.at_level(logging.WARNING, logger=consolidation_mod.__name__):
+            rotated = consolidation_mod._rotate_source(sibling, expected)
+
+        assert rotated is False
+        assert sibling.read_text(encoding="utf-8") == payload
+        assert [p.name for p in state_dir.iterdir()] == ["state-rust.json"]
+        assert "state-rust.json" in caplog.text
 
 
 class TestUnknownBucketAbsorbsOnBoundary:
