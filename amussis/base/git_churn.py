@@ -6,12 +6,8 @@ import logging
 import subprocess  # nosec B404
 from pathlib import Path
 
-from amussis.base.exec_resolution import (
-    build_child_env,
-    prepare_spawn_command,
-    resolve_tool_path,
-)
-from amussis.base.git_context import read_only_git_argv
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.git_context import read_only_git_argv, read_only_git_env
 from amussis.base.process_runner import run_bounded
 
 logger = logging.getLogger(__name__)
@@ -31,7 +27,7 @@ def _run_git_at(
             capture_output=True,
             text=True,
             timeout=timeout_s,
-            env=build_child_env(),
+            env=read_only_git_env(),
             scan_root=root,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
@@ -58,7 +54,10 @@ def collect_file_churn(
     """
     root = Path(repo_root)
     head = _run_git_at(root, timeout_s=timeout_s, args=("rev-parse", "HEAD"))
-    if head is None or head.returncode != 0 or getattr(head, "truncated", False):
+    if head is not None and getattr(head, "truncated", False):
+        logger.warning("git churn unavailable: HEAD output truncated")
+        return {}
+    if head is None or head.returncode != 0:
         return {}
     head_sha = (head.stdout or "").strip()
     if not head_sha:
@@ -79,7 +78,10 @@ def collect_file_churn(
             "--pretty=format:",
         ),
     )
-    if log is None or log.returncode != 0 or getattr(log, "truncated", False):
+    if log is not None and getattr(log, "truncated", False):
+        logger.warning("git churn unavailable: log output truncated")
+        return {}
+    if log is None or log.returncode != 0:
         return {}
 
     counts: dict[str, int] = {}

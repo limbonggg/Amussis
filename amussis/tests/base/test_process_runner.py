@@ -351,3 +351,164 @@ def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:
                 pass
     assert child_dead
     assert grandchild_dead
+
+
+def test_cleanup_failure_does_not_mask_keyboard_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A raising tree-kill during interrupt cleanup must not replace
+    the original ``KeyboardInterrupt`` with the cleanup error."""
+
+    def _boom(proc: object, scan_root: object = None) -> None:
+        raise RuntimeError("cleanup boom")
+
+    monkeypatch.setattr(runner_mod, "terminate_process_tree", _boom)
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _InterruptingWaitPopen)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], scan_root="/scan-root")
+
+
+class _WindowInterruptPopen:
+    """Popen double whose ``stdout`` read interrupts (the Popen-to-try window)."""
+
+    pid = 424246
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        self.stderr: object = _EofStream()
+        self.stdin: object = None
+        self.returncode: int | None = None
+
+    @property
+    def stdout(self) -> object:
+        raise KeyboardInterrupt
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.returncode = 0
+        return 0
+
+    def kill(self) -> None:
+        self.returncode = _FAKE_KILL_RETURN
+
+
+def test_interrupt_right_after_popen_terminates_tree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SIGINT landing between ``Popen`` returning and the wait setup
+    must still terminate the tree (the window is inside the guard)."""
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        runner_mod,
+        "terminate_process_tree",
+        lambda proc, scan_root=None: terminated.append(scan_root),
+    )
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _WindowInterruptPopen)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], scan_root="/scan-root")
+
+    assert terminated == ["/scan-root"]
+
+
+def test_missing_executable_raises_file_not_found_not_cleanup_error() -> None:
+    """Spawn failure surfaces as-is; cleanup over a never-created
+    process must not mask it with an ``AttributeError`` on ``None``."""
+    with pytest.raises(FileNotFoundError):
+        run_bounded(["/nonexistent/amussis-missing-tool-xyz"], timeout=5)
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="SIGTERM handler is POSIX-only by design"
+)
+def test_sigterm_handler_restored_after_success_and_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The previous ``SIGTERM`` handler is restored on every exit path."""
+    previous = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(
+        runner_mod,
+        "terminate_process_tree",
+        lambda proc, scan_root=None: None,
+    )
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _QuietPopen)
+    run_bounded(["tool"], scan_root="/scan-root")
+    assert signal.getsignal(signal.SIGTERM) == previous
+
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _InterruptingWaitPopen)
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], scan_root="/scan-root")
+    assert signal.getsignal(signal.SIGTERM) == previous
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="POSIX SIGTERM delivery to the waiting parent only"
+)
+def test_sigterm_terminates_child_and_grandchild(tmp_path: Path) -> None:
+    """Real SIGTERM during a wait kills the own-session child+grandchild
+    and exits ``128 + SIGTERM`` through the interrupt cleanup path."""
+    child_pid_file = tmp_path / "child.pid"
+    grandchild_pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "gc = subprocess.Popen([sys.executable, '-P', '-c', "
+        "'import time; time.sleep(60)'])\n"
+        "with open(sys.argv[1], 'w') as fh: fh.write(str(gc.pid))\n"
+        "with open(sys.argv[2], 'w') as fh: fh.write(str(__import__('os').getpid()))\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+
+    def _send_sigterm_when_ready() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if child_pid_file.exists() and grandchild_pid_file.exists():
+                time.sleep(0.2)
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
+            time.sleep(0.05)
+
+    timer = threading.Thread(target=_send_sigterm_when_ready, daemon=True)
+    timer.start()
+    try:
+        with pytest.raises(SystemExit) as excinfo:
+            run_bounded(
+                [
+                    sys.executable,
+                    "-P",
+                    "-c",
+                    script,
+                    str(grandchild_pid_file),
+                    str(child_pid_file),
+                ],
+                timeout=30,
+                scan_root=tmp_path,
+            )
+    finally:
+        timer.join(timeout=5)
+
+    assert excinfo.value.code == 143
+
+    def _read_pid(pid_file: Path) -> int | None:
+        try:
+            return int(pid_file.read_text())
+        except (OSError, ValueError):
+            return None
+
+    child_pid = _read_pid(child_pid_file)
+    grandchild_pid = _read_pid(grandchild_pid_file)
+    child_dead = child_pid is not None and _pid_dead(child_pid)
+    grandchild_dead = grandchild_pid is not None and _pid_dead(grandchild_pid)
+    sigkill = getattr(signal, "SIGKILL", 9)
+    if child_pid is not None:
+        try:
+            os.killpg(child_pid, sigkill)
+        except OSError:
+            pass
+    for pid in (child_pid, grandchild_pid):
+        if pid is not None:
+            try:
+                os.kill(pid, sigkill)
+            except OSError:
+                pass
+    assert child_dead
+    assert grandchild_dead
