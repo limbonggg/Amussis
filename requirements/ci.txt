@@ -16,9 +16,10 @@
 # PyPI — green, but unpinned. The freeze was produced with:
 #   python -m pip install --upgrade pip pytest mypy ruff import-linter build twine PyYAML
 #   python -m pip freeze
-# `pip` is pinned so bootstrap installs the frozen pip instead of floating;
-# the build backend is not listed because pyproject.toml's build-system
-# resolves it under build isolation, outside this constraints file.
+# `pip` is pinned so bootstrap installs the frozen pip instead of floating.
+# The build backend (`setuptools`/`wheel`) is pinned here too so release
+# workflows can build with `--no-isolation` from the frozen toolchain and
+# isolated builds can consume the same versions through PIP_CONSTRAINT.
 #
 # Regenerate after a deliberate bump (install the new versions, then):
 #   python -m pip freeze | grep -Ei '^[a-zA-Z0-9_.-]+=='
@@ -33,6 +34,8 @@ ruff==0.17.7
 import-linter==2.17
 build==1.6.1
 twine==7.0.0
+setuptools==84.2.1
+wheel==0.48.0
 ast_serialize==0.13.1
 backports.tarfile==1.2.0; python_version < "3.12"
 certifi==2026.11.20

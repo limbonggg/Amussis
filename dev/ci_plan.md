@@ -118,7 +118,10 @@ Triggers:
 
 Job:
 - `publish`
-  - Builds the sdist and wheel, runs `twine check`, and publishes with
+  - Requires the pushed tag to equal `v` + the `pyproject.toml` version
+  - Runs `make package-smoke`, builds the sdist and wheel with
+    `--no-isolation` from the pinned `setuptools`/`wheel` in
+    `requirements/ci.txt`, runs `twine check`, and publishes with
     `pypa/gh-action-pypi-publish` via OIDC trusted publishing
   - Uses the `pypi` GitHub environment with `id-token: write`; no PyPI API
     token is stored in the repository
