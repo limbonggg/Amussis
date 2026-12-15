@@ -17,6 +17,7 @@ from amussis.engine.plan_ops import (
 )
 from amussis.engine.plan_state import WORKFLOW_COMMUNICATE_SCORE_ID
 from amussis.engine.plan_triage import current_unscored_ids
+from amussis.engine.state_api import partial_scope_qualification
 from amussis.engine.work_queue import build_deferred_disposition_item
 from amussis.state_score_snapshot import (
     incomplete_scope_qualification,
@@ -34,17 +35,9 @@ def _baseline_qualification(state: state_mod.StateModel) -> dict[str, object]:
     compare) presents the scoped number as a clean cycle baseline. Readers
     tolerate the extra keys — ``get_plan_start_*`` reads by name.
     """
-    qualification = incomplete_scope_qualification(state)
-    if qualification is None:
-        partial_dims = sorted(
-            str(name)
-            for name, data in coerce_mapping(state.get("dimension_scores")).items()
-            if isinstance(data, dict) and data.get("partial_scope")
-        )
-        if partial_dims:
-            qualification = (
-                ", ".join(partial_dims) + " measured on incomplete potentials"
-            )
+    qualification = incomplete_scope_qualification(
+        state
+    ) or partial_scope_qualification(state)
     if qualification is None:
         return {}
     return {"partial_scope": True, "scope_qualification": qualification}

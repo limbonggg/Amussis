@@ -31,6 +31,7 @@ from amussis.app.output.scorecard_parts.theme import (
 )
 from amussis.base.discovery.file_paths import atomic_write_bytes
 from amussis.base.discovery.paths import get_project_root
+from amussis.engine.state_api import partial_scope_qualification
 from amussis.state_score_snapshot import (
     incomplete_scope_qualification,
     measured_score_snapshot,
@@ -204,19 +205,9 @@ def _scorecard_scope_warning(state: dict) -> str | None:
     if qualification:
         warnings.append(f"Partial scope: {qualification}.")
     else:
-        dimensions = state.get("dimension_scores") if isinstance(state, dict) else None
-        if isinstance(dimensions, dict):
-            partial_names = sorted(
-                str(name)
-                for name, data in dimensions.items()
-                if isinstance(data, dict) and data.get("partial_scope")
-            )
-            if partial_names:
-                warnings.append(
-                    "Partial scope: "
-                    + ", ".join(partial_names)
-                    + " measured on incomplete potentials."
-                )
+        partial = partial_scope_qualification(state)
+        if partial:
+            warnings.append(f"Partial scope: {partial}.")
     return " · ".join(warnings) if warnings else None
 
 

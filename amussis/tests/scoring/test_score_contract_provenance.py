@@ -716,40 +716,42 @@ def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
     )
     from amussis.app.commands.helpers.queue_progress_render import format_queue_block
     from amussis.app.commands.scan.plan_reconcile_scores import (
-        _baseline_qualification,
+        _seed_plan_start_scores,
     )
     from amussis.app.commands.scan.reporting.summary import _show_score_reveal
     from amussis.state_score_snapshot import ScoreSnapshot
 
+    # Production door only: a complete dirty ``unused`` scan (strict 90)
+    # beside a clean narrowed ``dupes`` scan. The mixed measurement
+    # publishes, so seeding stamps the baseline; the fully-abstained
+    # Duplication dimension is what qualifies it. (An incomplete-only
+    # state like a narrowed-first scan never reaches this door -- the
+    # measured snapshot abstains and seeding refuses.)
     state = empty_state()
     issue = _check_issue(0, "unused")
-    issue["file"] = "src/cleanzone/a.py"
     merge_scan(
         state,
         [issue],
+        MergeScanOptions(lang="python", scan_path=".", potentials={"unused": 10}),
+    )
+    merge_scan(
+        state,
+        [],
         MergeScanOptions(
-            lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
+            lang="python", scan_path="src/sub", potentials={"dupes": 10}
         ),
     )
-    # A frozen partial baseline (seeded from a mixed measurement): the
-    # qualification keys ride beside the number exactly as seeding stamps
-    # them, and survive from there.
-    plan: dict[str, object] = {
-        "plan_start_scores": {
-            "strict": 90.0,
-            "overall": 90.0,
-            "objective": 90.0,
-            "verified": 90.0,
-            **_baseline_qualification(state),
-        }
-    }
+    plan: dict[str, object] = {}
+    assert _seed_plan_start_scores(plan, state) is True
+    assert plan["plan_start_scores"]["strict"] == 90.0  # type: ignore[index]
     assert plan["plan_start_scores"]["partial_scope"] is True  # type: ignore[index]
+    assert "Duplication" in str(plan["plan_start_scores"]["scope_qualification"])  # type: ignore[index]
 
     # Serialised qualification survives a JSON round-trip of the plan dict.
     round_tripped = json.loads(json.dumps(plan))
     qualification = plan_start_qualification(round_tripped)
     assert qualification is not None
-    assert "src/cleanzone" in qualification
+    assert "Duplication" in qualification
 
     # Score-reveal (queue cycle complete) against a now-complete current.
     reveal_state = dict(state)
@@ -759,7 +761,7 @@ def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
     _show_score_reveal(reveal_state, ScoreSnapshot(100.0, 100.0, 100.0, 100.0))  # type: ignore[arg-type]
     out = capsys.readouterr().out
     assert "Plan-start baseline partial scope" in out
-    assert "src/cleanzone" in out
+    assert "Duplication" in out
     assert "(+10.0)" in out  # arithmetic unchanged: 90.0 -> 100
 
     breakdown = SimpleNamespace(
@@ -784,7 +786,7 @@ def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
     )
     out = capsys.readouterr().out
     assert "partial-scope baseline" in out
-    assert "src/cleanzone" in out
+    assert "Duplication" in out
 
     # The next-command frozen nudge path carries the same qualification.
     from amussis.app.commands.helpers.queue_progress import QueueBreakdown
@@ -799,7 +801,7 @@ def test_partial_frozen_baseline_is_qualified_after_current_goes_full(capsys):
     assert rendered is True
     out = capsys.readouterr().out
     assert "Plan-start baseline partial scope" in out
-    assert "src/cleanzone" in out
+    assert "Duplication" in out
 
 
 def test_complete_clean_scan_stays_perfect_and_unmarked():

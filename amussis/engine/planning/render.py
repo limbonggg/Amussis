@@ -44,6 +44,7 @@ from amussis.engine.planning.render_sections import (
 )
 from amussis.engine.planning.types import PlanState
 from amussis.engine.work_queue import QueueContext, queue_context
+from amussis.engine.state_api import partial_scope_qualification
 from amussis.state_scoring import measured_score_snapshot
 from amussis.state_score_snapshot import incomplete_scope_qualification
 
@@ -54,22 +55,14 @@ def _partial_scope_note(state: PlanState) -> str | None:
     A dirty scoped measurement still publishes numbers; without this note the
     plan header would present them as a complete project measurement. The
     incomplete-only qualification names the scoped basis; otherwise the
-    dimension payloads' own partial marks name the affected dimensions.
+    mixed-state helper names every dimension fed by incomplete
+    potentials -- marked rows plus fully-abstained dimensions whose
+    clean incomplete detector left no row to mark.
     """
     qualification = incomplete_scope_qualification(state)
     if qualification:
         return qualification
-    partial_names = sorted(
-        str(name)
-        for name, data in coerce_mapping(state.get("dimension_scores")).items()
-        if isinstance(data, dict) and data.get("partial_scope")
-    )
-    if partial_names:
-        return (
-            ", ".join(partial_names)
-            + " measured on incomplete potentials"
-        )
-    return None
+    return partial_scope_qualification(state)
 
 
 def _plan_header(state: PlanState, stats: dict) -> list[str]:

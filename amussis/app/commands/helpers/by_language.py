@@ -30,6 +30,7 @@ from amussis.engine.contracts.state_reads import (
     scan_count_total,
     scan_metadata_by_lang,
 )
+from amussis.engine.state_api import partial_scope_qualification
 from amussis.languages.framework import available_langs, get_lang
 from amussis.state_score_snapshot import incomplete_scope_qualification
 from amussis.state_scoring import (
@@ -184,8 +185,8 @@ def _lang_records(
 
 def _lang_score_snapshot(
     state: StateModel, lang_name: str, records: dict[str, Any]
-) -> ScoreSnapshot | None:
-    """Score one language's slice of the doc through the scoring door.
+) -> tuple[ScoreSnapshot | None, dict[str, Any] | None]:
+    """Score one language's slice, returning ``(scores, subset)``.
 
     The subset copy carries only this language's records, potentials, and
     history rows, with prior whole-document dimension scores cleared so no
@@ -193,11 +194,13 @@ def _lang_score_snapshot(
     denominator publishes nothing measured, which reads back as ``None``
     scores here rather than the whole-document headline -- gated up front,
     because an empty subset can otherwise publish a fabricated perfect
-    score for a language nobody measured.
+    score for a language nobody measured. The recomputed subset rides
+    along so the row's scope qualification reads the same slice the
+    scores came from.
     """
     potentials = coerce_mapping(state.get("potentials"))
     if lang_name not in potentials and not records:
-        return None
+        return None, None
     # Deep copy: recompute normalizes nested maps (scan_metadata above all)
     # in place, and a row derivation must never rewrite the loaded doc --
     # the same dict feeds every later row and both output forms.
@@ -226,13 +229,13 @@ def _lang_score_snapshot(
         log_best_effort_failure(
             logger, f"derive per-language score for '{lang_name}'", exc
         )
-        return None
+        return None, subset
     # The measured snapshot, not the raw stored tuple: a language slice
     # measured only by incomplete potentials recomputes to no dimension
     # rows and the copied whole-document aggregates, and reading those
     # back would publish the whole-document (or seeded) numbers as this
     # language's row. The measured snapshot abstains there instead.
-    return measured_score_snapshot(subset)
+    return measured_score_snapshot(subset), subset
 
 
 def language_score_row(
@@ -254,19 +257,26 @@ def language_score_row(
     langs = all_langs if all_langs is not None else languages_in_state(state)
     metadata, was_scanned = _lang_scan_evidence(state, lang_name, langs)
     records = _lang_records(state, lang_name)
-    scores = (
-        _lang_score_snapshot(state, lang_name, records) if was_scanned else None
+    scores, subset = (
+        _lang_score_snapshot(state, lang_name, records)
+        if was_scanned
+        else (None, None)
     )
     coverage = coerce_optional_mapping(state.get("scan_coverage")) or {}
     lang_coverage = coverage.get(lang_name)
-    # Machine-readable scope honesty: a language measured only by incomplete
-    # potentials abstains above (None) and says why here; a dirty partial
-    # slice publishes numbers flagged partial instead of clean.
+    # Machine-readable scope honesty, read off this language's own slice:
+    # a scanned slice qualifies exactly as the whole-document aggregate
+    # would over that slice (never another language's incomplete state);
+    # an unscanned row keeps the incomplete-only note for its potentials.
     lang_potentials = coerce_mapping(
         coerce_mapping(state.get("potentials")).get(lang_name)
     )
-    qualification = incomplete_scope_qualification(
-        {"potentials": {lang_name: lang_potentials}}  # type: ignore[arg-type]
+    qualification = (
+        scope_qualification(subset)
+        if subset is not None
+        else incomplete_scope_qualification(
+            {"potentials": {lang_name: lang_potentials}}  # type: ignore[arg-type]
+        )
     )
     return {
         "language": lang_name,
@@ -313,19 +323,14 @@ def scope_qualification(state: Mapping[str, Any]) -> str | None:
     partial mark it copied from its originating scan and still feeds the
     aggregate at its recorded weight, so it counts here too: the headline
     rests partly on that partial measurement even when every fresh
-    dimension is complete.
+    dimension is complete. A dimension whose only detector abstained
+    clean leaves no row at all, so the mixed note also reads the
+    incomplete potential records themselves (via the state-api helper).
     """
     qualification = incomplete_scope_qualification(state)  # type: ignore[arg-type]
     if qualification is not None:
         return qualification
-    partial_dims = sorted(
-        str(name)
-        for name, data in coerce_mapping(state.get("dimension_scores")).items()
-        if isinstance(data, dict) and data.get("partial_scope")
-    )
-    if partial_dims:
-        return ", ".join(partial_dims) + " measured on incomplete potentials"
-    return None
+    return partial_scope_qualification(state)
 
 
 def whole_document_aggregate(

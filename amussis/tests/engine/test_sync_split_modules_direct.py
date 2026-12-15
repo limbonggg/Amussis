@@ -984,6 +984,69 @@ def test_sync_communicate_score_reinjects_after_trusted_score_import_when_sentin
     assert plan["plan_start_scores"]["strict"] == 74.5
 
 
+def test_sync_communicate_score_rebaseline_preserves_partial_qualification() -> None:
+    """A partial current measurement must not rebaseline clean.
+
+    The state mixes a marked Code quality row with a fully-abstained
+    Duplication detector; both bases qualify the new baseline, and the
+    previous baseline rides along unchanged.
+    """
+    plan = {
+        "queue_order": ["triage::observe"],
+        "plan_start_scores": {
+            "strict": 70.0,
+            "overall": 70.0,
+            "objective": 80.0,
+            "verified": 80.0,
+        },
+    }
+    state = {
+        "issues": {},
+        "dimension_scores": {
+            "Code quality": {"score": 90.0, "partial_scope": True},
+        },
+        "potentials": {
+            "python": {
+                "unused": {
+                    "value": 10,
+                    "unit": "check",
+                    "scope": "project",
+                    "scan": "2026-01-01T00:00:00+00:00",
+                    "complete": True,
+                    "scoped": None,
+                },
+                "dupes": {
+                    "value": 10,
+                    "unit": "check",
+                    "scope": "src/sub",
+                    "scan": "2026-01-01T00:00:00+00:00",
+                    "complete": False,
+                    "scoped": None,
+                },
+            }
+        },
+    }
+
+    result = sync_workflow_mod.sync_communicate_score_needed(
+        plan,
+        state,
+        current_scores=ScoreSnapshot(
+            strict=90.0,
+            overall=90.0,
+            objective=90.0,
+            verified=90.0,
+        ),
+    )
+
+    assert result.auto_resolved == ["workflow::communicate-score"]
+    assert plan["previous_plan_start_scores"]["strict"] == 70.0
+    new_baseline = plan["plan_start_scores"]
+    assert new_baseline["strict"] == 90.0
+    assert new_baseline["partial_scope"] is True
+    assert "Code quality" in str(new_baseline["scope_qualification"])
+    assert "Duplication" in str(new_baseline["scope_qualification"])
+
+
 def test_sync_communicate_score_defers_when_subjective_work_still_owed() -> None:
     plan = {
         "queue_order": ["triage::observe"],

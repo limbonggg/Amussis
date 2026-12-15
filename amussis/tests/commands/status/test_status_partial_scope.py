@@ -59,6 +59,29 @@ def _clean_complete_state() -> dict:
     return state
 
 
+def _mixed_abstained_state() -> dict:
+    """Complete dirty ``unused`` beside a clean incomplete ``dupes``.
+
+    ``dupes`` is the only Duplication detector and it is clean, so its
+    incomplete entry abstains and no Duplication dimension row exists --
+    the fully-abstained case the headline qualifier must still cover.
+    """
+    state = empty_state()
+    merge_scan(
+        state,
+        [_issue(0)],
+        MergeScanOptions(lang="python", scan_path=".", potentials={"unused": 10}),
+    )
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python", scan_path="src/sub", potentials={"dupes": 10}
+        ),
+    )
+    return state
+
+
 def test_status_json_dirty_partial_has_top_level_qualifier() -> None:
     state = _dirty_partial_state()
     payload = _status_json_payload(
@@ -220,3 +243,104 @@ def test_status_by_language_terminal_names_partial_scope(monkeypatch, capsys) ->
     # The clean terminal form stays parseable JSON-adjacent prose: the
     # aggregate row must not claim a partial basis it does not have.
     assert "Overall 100.0" in clean_out
+
+
+def test_status_json_fully_abstained_dimension_qualifies_headline() -> None:
+    state = _mixed_abstained_state()
+    # The abstained dimension has no row to carry the mark, and the
+    # evidence channel is the only trace of the gap.
+    assert "Duplication" not in state["dimension_scores"]
+    assert state["score_evidence"]["incomplete_detectors"] == ["dupes"]
+
+    payload = _status_json_payload(
+        state, state.get("stats", {}), state.get("dimension_scores", {}), [], [], {},
+        plan=None,
+    )
+    assert payload["strict_score"] == 90.0
+    assert payload["partial_scope"] is True
+    assert "Duplication" in str(payload["scope_qualification"])
+
+
+def test_status_by_language_mixed_row_agrees_with_aggregate(monkeypatch, capsys) -> None:
+    state = _mixed_abstained_state()
+    rows = language_score_rows(state)
+    aggregate = whole_document_aggregate(state, rows)
+    assert aggregate is not None
+    assert aggregate["partial_scope"] is True
+    assert "Duplication" in str(aggregate["scope_qualification"])
+    python_row = next(row for row in rows if row["language"] == "python")
+    assert python_row["partial_scope"] == aggregate["partial_scope"]
+    assert python_row["scope_qualification"] == aggregate["scope_qualification"]
+
+    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: state)
+    status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
+    out = capsys.readouterr().out
+    python_line = next(
+        line for line in out.splitlines() if line.strip().startswith("python:")
+    )
+    assert "partial scope" in python_line
+    assert "Duplication" in python_line
+
+
+def test_status_by_language_partial_does_not_leak_across_languages() -> None:
+    state = empty_state()
+    merge_scan(
+        state,
+        [_issue(0)],
+        MergeScanOptions(lang="python", scan_path=".", potentials={"unused": 10}),
+    )
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(lang="rust", scan_path="src/sub", potentials={"dupes": 10}),
+    )
+    rows = language_score_rows(state)
+    aggregate = whole_document_aggregate(state, rows)
+    assert aggregate is not None
+    assert aggregate["partial_scope"] is True
+
+    by_lang = {row["language"]: row for row in rows}
+    assert by_lang["python"]["partial_scope"] is False
+    assert by_lang["python"]["scope_qualification"] is None
+    assert by_lang["rust"]["partial_scope"] is True
+    assert "Duplication" in str(by_lang["rust"]["scope_qualification"]) or (
+        by_lang["rust"]["scope_qualification"] is not None
+    )
+
+
+def test_status_summary_line_names_fully_abstained_dimension(capsys) -> None:
+    from amussis.app.commands.status.summary import (
+        _partial_scope_line,
+        print_scan_completeness,
+    )
+
+    state = _mixed_abstained_state()
+    line = _partial_scope_line(state)
+    assert line is not None
+    assert "Partial scope" in line
+    assert "Duplication" in line
+
+    # The default (non-by-language) terminal prints this line through
+    # print_scan_completeness, so the plain status form cannot read clean.
+    print_scan_completeness(state)
+    out = capsys.readouterr().out
+    assert "Partial scope" in out
+    assert "Duplication" in out
+
+
+def test_plan_header_names_fully_abstained_dimension() -> None:
+    from amussis.engine.planning.render import _plan_header
+
+    state = _mixed_abstained_state()
+    header = "\n".join(_plan_header(state, state.get("stats", {})))
+    assert "Partial scope" in header
+    assert "Duplication" in header
+
+
+def test_scorecard_warning_names_fully_abstained_dimension() -> None:
+    from amussis.app.output.scorecard import _scorecard_scope_warning
+
+    warning = _scorecard_scope_warning(_mixed_abstained_state())
+    assert warning is not None
+    assert "Partial scope" in warning
+    assert "Duplication" in warning
