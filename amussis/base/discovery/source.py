@@ -47,7 +47,7 @@ from amussis.base.exec_resolution import (
 )
 from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.git_context import read_only_git_argv
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.base.discovery.file_paths import normalize_path_separators as _normalize_path_separators  # noqa: E501
 from amussis.base.discovery.file_paths import safe_relpath as _safe_relpath
@@ -86,8 +86,7 @@ DEFAULT_EXCLUSIONS = frozenset(
         ".ruff_cache",
         ".eggs",
         "*.egg-info",
-        ".svn",
-        ".hg",
+        ".svn", ".hg",
         ".hermes",
         ".omh",
     }
@@ -391,6 +390,7 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
             capture_output=True,
             text=False,
             timeout=_GITIGNORE_TIMEOUT_SECONDS,
+            max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
             env=build_child_env(),
             scan_root=root,
         )

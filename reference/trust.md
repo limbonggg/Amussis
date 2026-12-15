@@ -147,9 +147,15 @@ detector intentionally runs from the project's own install
 (`node_modules/.bin/knip`, `node_modules/.bin/tsc`): those are code the
 project installed, executed as trusted code. Bare tool names (`cargo`,
 `git`, `npx`, `jscpd`, `clang-tidy`, …) are never resolved from the scanned
-tree: every bare lookup goes through
+tree: the *leading* executable token of each bare lookup goes through
 `amussis.base.exec_resolution.resolve_tool_path`, which searches absolute
-`PATH` entries outside the scan root only, on every platform. The
+`PATH` entries outside the scan root only, on every platform. That scoping
+covers the leading token only. Secondary pipeline tokens (`find … | xargs
+shellcheck`, `nim check $(find …)`) are looked up by the shell itself, and
+`.cmd`/`.bat` shims (`npx.CMD`, `tsc.CMD`) run through `cmd.exe`: both are
+shell/cmd-mediated execution, governed by the operator's declared
+tool-execution consent (`--allow-tool-execution`), not by the zero-consent
+inert path. The
 `npx jscpd` fallback is pinned to an exact version (`jscpd@5.4.3`), never
 the mutable registry latest. The TypeScript unused-declaration check
 prefers the local `node_modules/.bin/tsc` and falls back to
@@ -218,13 +224,26 @@ adapter did not initiate on its behalf.
 
 ## Execution and containment bounds
 
-Bare command names are resolved outside the scanned root on every platform;
-the resolver does not search project-local executables. The bounded runner
+The leading executable token of a bare command is resolved outside the
+scanned root on every platform; the resolver does not search project-local
+executables. Secondary pipeline tokens and `.cmd`/`.bat` shims are
+shell/cmd-mediated instead (see above) and execute only under the
+operator's declared tool-execution consent. The bounded runner
 applies environment scrubbing finally, rejects `shell=True`, applies per-call
 and configured scan child-process deadlines, terminates the process group/tree
-on timeout, and bounds both output streams while draining excess output. The
-default retained prefix is 1 MiB **per stream**, not the whole child output.
-Truncation is carried on the result separately from the exit status and must
+on timeout and on interrupt (`KeyboardInterrupt`/`BaseException` during a
+wait, communicate, or drain: same tree termination with the scan root,
+drain/writer threads joined, error re-raised — an own-session child and its
+grandchildren do not outlive Ctrl-C; timeout behavior is unchanged), and
+bounds both output streams while draining excess output. The
+default retained prefix is 1 MiB **per stream**, not the whole child output;
+inherently large outputs raise it per site to 16 MiB per stream (`git
+ls-files` gitignore listings, bandit JSON, knip JSON), and the jscpd JSON
+report file is read bounded at the same 16 MiB. Over the applicable cap the
+result is still flagged truncated and degrades loudly (reduced coverage,
+warning, or an unfiltered scan) — never parsed as a clean complete result,
+and an oversize jscpd report is unmeasured, not clean. Truncation is carried
+on the result separately from the exit status and must
 not be parsed as complete output. A timeout raises a tool failure; it is not a
 successful zero issue result. `AMUSSIS_SCAN_TIMEOUT_SECONDS` establishes the
 shared scan deadline; child language scans inherit that same budget, while a
@@ -239,16 +258,30 @@ review. Timing, output caps and process-group cleanup are operational bounds,
 not an OS sandbox: explicitly permitted project code can detach its own
 processes, consume host resources, and act outside the scanner's controls.
 A per-call timeout is optional when neither a call deadline nor the configured
-scan deadline is supplied.
+scan deadline is supplied. Interrupt cleanup is integration-tested with a
+real child and grandchild on POSIX (SIGINT delivered to the test process);
+Windows has no equivalent process-group SIGINT delivery in the harness, so
+its interrupt path is covered by deterministic fake-process unit tests
+asserting tree termination and re-raise, alongside the `taskkill` timeout
+path.
 
 ## Read-only Git observations
 
 Repository discovery and history reads use bounded argv invocations with the
-project-controlled `core.fsmonitor` extension disabled and hook execution routed
-to `/dev/null`. Supported read-only probes are `rev-parse`, `log --name-only`,
-`check-ignore`, `ls-files`, and narrowly scoped `config --get` display. They
-also override `core.attributesFile=/dev/null` to prevent repository
-configuration from selecting a global attribute source.
+project-controlled `core.fsmonitor` extension disabled, hook execution and
+the attributes file routed to the null device via `os.devnull` (`/dev/null`
+on POSIX, `nul` on Windows), and `log.showSignature=false` so
+commit-signature verification cannot invoke a repo-configured signing
+program. Supported read-only probes are `rev-parse`, `log --name-only`,
+`check-ignore`, `ls-files`, and narrowly scoped `config --get` display; they
+also override `core.attributesFile` to the same null device to prevent
+repository configuration from selecting a global attribute source. The `gh`
+metadata probes (`gh repo view`, `gh pr edit`) are bounded the same way and
+receive the same neutral configuration through the
+`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` environment
+overlay, covering git subprocesses `gh` spawns itself; the overlay mirrors
+the `-c` probe keys and is not a sandbox for `gh`'s own configuration
+handling.
 
 Amussis deliberately does **not** run `git status`. That command can read
 `.git/info/attributes`, whose clean/smudge filters may run repository-selected
@@ -326,12 +359,18 @@ of the key included — has been seen, `popitem`, `|=`, `clear`, a
 subscript `|=` or `del` (or the equivalent `__setitem__`/`__delitem__`
 calls) under any key it cannot prove harmless, or a mutation of the
 env dict itself) cannot hide behind an earlier scrubbed write,
-and cannot rescue an unscrubbed one. That
+and cannot rescue an unscrubbed one. A second AST guard (spawn
+allowlist) fails any *direct* spawn call — `subprocess.*`,
+`os.system`/`os.popen`/`os.spawn*`/`os.exec*`, and
+`asyncio.create_subprocess_*`, aliases and `getattr` forms included — in
+any production module except the bounded runner
+(`amussis.base.process_runner`), the only module permitted to spawn
+directly; a direct `subprocess.run(..., env=build_child_env())` elsewhere
+still fails, because scrubbing is necessary but not sufficient. That
 guard is narrower than "every child", stated
-plainly: it does not cover other process-creation APIs such as
-`os.system` or `os.spawn*` — amussis production code uses none today, and
-one would inherit the parent environment (anchor key included), so such
-a call must never be added without its own scrubbing. The guard also
+plainly: it follows a frame's own bindings and the alias forms above, so
+a spawn reached through a computed callable it cannot prove is outside
+what it proves. The env guard also
 only inspects files that parse; an unparseable file yields no guard
 findings rather than failing closed. It tracks a frame's own
 bindings and mutations only: a dict handed to another function that

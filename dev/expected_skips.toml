@@ -641,6 +641,11 @@ platform = "win32"
 reason = "POSIX process-group kill: the timeout fixture needs POSIX process-group termination to exercise the child-tree contract."
 
 [[skip]]
+nodeid = "amussis.tests.base.test_process_runner.test_sigint_terminates_child_and_grandchild"
+platform = "win32"
+reason = "POSIX process-group SIGINT delivery only; Windows interrupt cleanup is covered by the fake-process tests in the same module."
+
+[[skip]]
 nodeid = "amussis.tests.base.test_exec_resolution.TestRunBounded.test_stdin_timeout_kills_tree_after_delivering_input"
 platform = "win32"
 reason = "POSIX process-group kill: the timed stdin fixture starts a POSIX child tree before termination."

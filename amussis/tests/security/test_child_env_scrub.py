@@ -153,6 +153,28 @@ def _is_spawn_func_expr(expr: ast.AST, module_aliases: set[str]) -> bool:
     return False
 
 
+def _binds_spawn_expr(value: ast.AST, module_aliases: set[str]) -> bool:
+    """Any-descend BoolOp/IfExp/composite operands (conservative-any).
+
+    ``r = subprocess.run if c else subprocess.Popen`` and
+    ``r, s = subprocess.run, subprocess.Popen`` bind a spawn function
+    on some path, so the target names count as spawn aliases.
+    """
+    if isinstance(value, ast.BoolOp):
+        return any(
+            _binds_spawn_expr(item, module_aliases) for item in value.values
+        )
+    if isinstance(value, ast.IfExp):
+        return _binds_spawn_expr(
+            value.body, module_aliases
+        ) or _binds_spawn_expr(value.orelse, module_aliases)
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return any(
+            _binds_spawn_expr(elt, module_aliases) for elt in value.elts
+        )
+    return _is_spawn_func_expr(value, module_aliases)
+
+
 def _subprocess_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
     """Return (module aliases, spawn-function aliases) for one module.
 
@@ -185,15 +207,16 @@ def _subprocess_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
                             module_aliases.add(target.id)
                     continue
                 # x = subprocess.run / runner = injected or subprocess.run
-                binds_spawn = _is_spawn_func_expr(value, module_aliases)
-                if isinstance(value, ast.BoolOp):
-                    binds_spawn = binds_spawn or any(
-                        _is_spawn_func_expr(v, module_aliases) for v in value.values
-                    )
-                if binds_spawn:
+                if _binds_spawn_expr(value, module_aliases):
                     for target in node.targets:
                         if isinstance(target, ast.Name):
                             func_aliases.add(target.id)
+                        elif isinstance(target, (ast.Tuple, ast.List)):
+                            func_aliases.update(
+                                elt.id
+                                for elt in target.elts
+                                if isinstance(elt, ast.Name)
+                            )
             elif isinstance(node, ast.AnnAssign) and node.value is not None:
                 value = node.value
                 if _is_module_alias(value, module_aliases) and isinstance(
@@ -201,12 +224,9 @@ def _subprocess_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
                 ):
                     module_aliases.add(node.target.id)
                     continue
-                binds_spawn = _is_spawn_func_expr(value, module_aliases)
-                if isinstance(value, ast.BoolOp):
-                    binds_spawn = binds_spawn or any(
-                        _is_spawn_func_expr(v, module_aliases) for v in value.values
-                    )
-                if binds_spawn and isinstance(node.target, ast.Name):
+                if _binds_spawn_expr(value, module_aliases) and isinstance(
+                    node.target, ast.Name
+                ):
                     func_aliases.add(node.target.id)
     return module_aliases, func_aliases
 
@@ -1676,6 +1696,292 @@ def test_all_production_subprocess_calls_scrub_child_env() -> None:
     )
 
 
+#: Modules permitted to spawn processes directly. Everything else must
+#: route through the bounded runner, whose scrubbed env, caps, and tree
+#: termination a direct spawn bypasses -- env scrubbing on a direct
+#: ``subprocess.run`` is necessary but not sufficient.
+SPAWN_ALLOWLIST_FILES = frozenset({"amussis/base/process_runner.py"})
+
+_OS_SPAWN_NAMES = frozenset({"system", "popen"})
+
+
+def _is_direct_spawn_attr(module: str, attr: str) -> bool:
+    """True when ``<module>.<attr>`` spawns a process directly."""
+    if module == "subprocess":
+        return attr in _SPAWN_FUNCS
+    if module == "os":
+        return (
+            attr in _OS_SPAWN_NAMES
+            or attr.startswith("spawn")
+            or attr.startswith("exec")
+        )
+    if module == "asyncio":
+        return attr.startswith("create_subprocess")
+    return False
+
+
+def _module_of_expr(
+    expr: ast.AST, modules: dict[str, set[str]]
+) -> str | None:
+    """Canonical spawn module (*subprocess*/*os*/*asyncio*) behind *expr*."""
+    if not isinstance(expr, ast.Name):
+        return None
+    for canonical, aliases in modules.items():
+        if expr.id in aliases:
+            return canonical
+    return None
+
+
+def _spawn_module_aliases(
+    tree: ast.AST,
+) -> tuple[dict[str, set[str]], set[str]]:
+    """(canonical module -> aliases, direct-spawn function aliases).
+
+    Tracks ``import subprocess/os/asyncio [as x]``, from-imports of
+    spawn functions, module-holding variables, and plain
+    ``x = subprocess.run`` bindings. Injected-runner delegation
+    (``runner = run_subprocess or run_bounded``) is deliberately not
+    tracked: those callables are the bounded runner by default and
+    are policed for env scrubbing by the guard above, not here.
+    """
+    modules: dict[str, set[str]] = {
+        "subprocess": set(),
+        "os": set(),
+        "asyncio": set(),
+    }
+    func_aliases: set[str] = set()
+
+    def binds_direct_spawn(value: ast.AST) -> bool:
+        """True when *value* denotes a direct spawn function."""
+        if isinstance(value, ast.BoolOp):
+            return any(binds_direct_spawn(item) for item in value.values)
+        if isinstance(value, ast.IfExp):
+            return binds_direct_spawn(value.body) or binds_direct_spawn(
+                value.orelse
+            )
+        if isinstance(value, (ast.Tuple, ast.List)):
+            return any(binds_direct_spawn(elt) for elt in value.elts)
+        if isinstance(value, ast.Attribute):
+            owner = _module_of_expr(value.value, modules)
+            return owner is not None and _is_direct_spawn_attr(owner, value.attr)
+        if isinstance(value, ast.Name):
+            return value.id in func_aliases
+        if (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "getattr"
+            and len(value.args) >= 2
+        ):
+            owner = _module_of_expr(value.args[0], modules)
+            if owner is None:
+                return False
+            attr = value.args[1]
+            if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+                return _is_direct_spawn_attr(owner, attr.value)
+            return True
+        return False
+
+    for _ in range(2):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in modules:
+                        modules[alias.name].add(alias.asname or alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module in modules:
+                for alias in node.names:
+                    if _is_direct_spawn_attr(node.module, alias.name):
+                        func_aliases.add(alias.asname or alias.name)
+            elif isinstance(node, ast.Assign):
+                canonical = _module_of_expr(node.value, modules)
+                if canonical is not None:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            modules[canonical].add(target.id)
+                    continue
+                if binds_direct_spawn(node.value):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            func_aliases.add(target.id)
+                        elif isinstance(target, (ast.Tuple, ast.List)):
+                            func_aliases.update(
+                                elt.id
+                                for elt in target.elts
+                                if isinstance(elt, ast.Name)
+                            )
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                canonical = _module_of_expr(node.value, modules)
+                if canonical is not None and isinstance(node.target, ast.Name):
+                    modules[canonical].add(node.target.id)
+                    continue
+                if binds_direct_spawn(node.value) and isinstance(
+                    node.target, ast.Name
+                ):
+                    func_aliases.add(node.target.id)
+    return modules, func_aliases
+
+
+class _DirectSpawnVisitor(ast.NodeVisitor):
+    """Flag direct spawn calls regardless of env (allowlist guard)."""
+
+    def __init__(
+        self, modules: dict[str, set[str]], func_aliases: set[str]
+    ) -> None:
+        self.modules = modules
+        self.func_aliases = func_aliases
+        self.violations: list[tuple[int, str]] = []
+        self._stack: list[str] = []
+
+    def _qualname(self) -> str:
+        return ".".join(self._stack) or "<module>"
+
+    def _scoped(self, node: ast.AST, name: str) -> None:
+        self._stack.append(name)
+        self.generic_visit(node)
+        self._stack.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._scoped(node, node.name)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._scoped(node, node.name)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._scoped(node, node.name)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self._scoped(node, "<lambda>")
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if self._is_direct_spawn(node.func):
+            self.violations.append((node.lineno, self._qualname()))
+        self.generic_visit(node)
+
+    def _is_direct_spawn(self, func: ast.AST) -> bool:
+        if isinstance(func, ast.Attribute):
+            owner = _module_of_expr(func.value, self.modules)
+            return owner is not None and _is_direct_spawn_attr(owner, func.attr)
+        if isinstance(func, ast.Name):
+            return func.id in self.func_aliases
+        if (
+            isinstance(func, ast.Call)
+            and isinstance(func.func, ast.Name)
+            and func.func.id == "getattr"
+            and len(func.args) >= 2
+        ):
+            owner = _module_of_expr(func.args[0], self.modules)
+            if owner is None:
+                return False
+            attr = func.args[1]
+            if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
+                return _is_direct_spawn_attr(owner, attr.value)
+            return True
+        return False
+
+
+def _find_direct_spawns(tree: ast.AST) -> list[tuple[int, str]]:
+    modules, func_aliases = _spawn_module_aliases(tree)
+    visitor = _DirectSpawnVisitor(modules, func_aliases)
+    visitor.visit(tree)
+    return visitor.violations
+
+
+def _collect_direct_spawn_violations(path: Path) -> list[str]:
+    rel = path.relative_to(REPO_ROOT).as_posix()
+    if rel in SPAWN_ALLOWLIST_FILES:
+        return []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except SyntaxError:
+        return []
+    return [
+        f"{rel}:{lineno} ({qualname})"
+        for lineno, qualname in _find_direct_spawns(tree)
+    ]
+
+
+def test_no_direct_spawns_outside_bounded_runner() -> None:
+    """Only the bounded runner module may spawn processes directly."""
+    violations: list[str] = []
+    for path in _production_modules():
+        violations.extend(_collect_direct_spawn_violations(path))
+    assert not violations, (
+        "direct spawns outside the bounded runner (use run_bounded):\n"
+        + "\n".join(sorted(violations))
+    )
+    assert _collect_direct_spawn_violations(
+        REPO_ROOT / "amussis/base/process_runner.py"
+    ) == []
+
+
+def test_spawn_allowlist_guard_fails_on_scrubbed_direct_spawn(
+    tmp_path: Path,
+) -> None:
+    """A scrubbed-env direct spawn still fails outside the runner module."""
+    probe = tmp_path / "probe_spawn.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "import subprocess as sp\n"
+        "from subprocess import run as direct_run\n"
+        "from amussis.base.exec_resolution import build_child_env\n"
+        "\n"
+        "def boom():\n"
+        "    subprocess.run(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_alias():\n"
+        "    runner = subprocess.run\n"
+        "    runner(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_from_import():\n"
+        "    direct_run(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_getattr():\n"
+        "    getattr(subprocess, 'run')(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_getattr_alias():\n"
+        "    runner = getattr(sp, 'Popen')\n"
+        "    runner(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_boolop_or():\n"
+        "    runner = subprocess.run or subprocess.Popen\n"
+        "    runner(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_ternary(c):\n"
+        "    runner = subprocess.run if c else subprocess.Popen\n"
+        "    runner(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_tuple():\n"
+        "    first, _second = subprocess.run, subprocess.Popen\n"
+        "    first(['tool'], env=build_child_env())\n"
+        "\n"
+        "def via_os():\n"
+        "    os.system('tool')\n"
+        "\n"
+        "def via_bounded():\n"
+        "    from amussis.base.process_runner import run_bounded\n"
+        "    return run_bounded(['tool'])\n",
+        encoding="utf-8",
+    )
+    qualnames = {
+        qualname
+        for _, qualname in _find_direct_spawns(
+            ast.parse(probe.read_text(encoding="utf-8"))
+        )
+    }
+    assert {
+        "boom",
+        "via_alias",
+        "via_from_import",
+        "via_getattr",
+        "via_getattr_alias",
+        "via_boolop_or",
+        "via_ternary",
+        "via_tuple",
+        "via_os",
+    } <= qualnames
+    assert "via_bounded" not in qualnames
+
+
 def test_guard_fails_on_synthetic_violation(tmp_path: Path) -> None:
     """Negative self-probe: the visitor bites on an unscrubbed spawn."""
     probe = tmp_path / "probe.py"
@@ -1687,7 +1993,15 @@ def test_guard_fails_on_synthetic_violation(tmp_path: Path) -> None:
         "    subprocess.run(['tool'], env={**os.environ, 'X': 'y'})\n"
         "\n"
         "def bare():\n"
-        "    subprocess.run(['tool'])\n",
+        "    subprocess.run(['tool'])\n"
+        "\n"
+        "def ternary_spawn(c):\n"
+        "    runner = subprocess.run if c else subprocess.Popen\n"
+        "    runner(['tool'])\n"
+        "\n"
+        "def tuple_spawn():\n"
+        "    first, _second = subprocess.run, subprocess.Popen\n"
+        "    first(['tool'])\n",
         encoding="utf-8",
     )
     tree = ast.parse(probe.read_text(encoding="utf-8"))
@@ -1696,6 +2010,8 @@ def test_guard_fails_on_synthetic_violation(tmp_path: Path) -> None:
     qualnames = {q for _, q in violations}
     assert "boom" in qualnames
     assert "bare" in qualnames
+    assert "ternary_spawn" in qualnames
+    assert "tuple_spawn" in qualnames
 
 
 def test_guard_fails_on_alias_runner_and_kwargs_spawns(tmp_path: Path) -> None:

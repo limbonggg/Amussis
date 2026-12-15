@@ -1,0 +1,328 @@
+"""Bounded runner: interrupt cleanup terminates the tree, timeout unchanged."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from amussis.base import process_runner as runner_mod
+from amussis.base.process_runner import run_bounded
+
+
+class _EofStream:
+    """Pipe double already at EOF, so drain threads finish immediately."""
+
+    def read1(self, _size: int = 65536) -> bytes:
+        return b""
+
+    def read(self, _size: int = 65536) -> bytes:
+        return b""
+
+    def close(self) -> None:
+        pass
+
+    def write(self, _data: bytes) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass
+
+
+class _InterruptingWaitPopen:
+    """Popen double whose first wait raises KeyboardInterrupt (drain mode)."""
+
+    pid = 424242
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        self.stdout: object = _EofStream()
+        self.stderr: object = _EofStream()
+        self.stdin: object = None
+        self.returncode: int | None = None
+        self._wait_calls = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._wait_calls += 1
+        if self._wait_calls == 1:
+            raise KeyboardInterrupt
+        self.returncode = 0
+        return 0
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        return ("", "")
+
+    def kill(self) -> None:
+        self.returncode = -signal.SIGKILL
+
+
+class _QuietPopen:
+    """Popen double with EOF pipes whose wait succeeds immediately."""
+
+    pid = 424245
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        self.stdout: object = _EofStream()
+        self.stderr: object = _EofStream()
+        self.stdin: object = None
+        self.returncode: int | None = None
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.returncode = 0
+        return 0
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        return ("", "")
+
+    def kill(self) -> None:
+        self.returncode = -signal.SIGKILL
+
+
+class _InterruptingCommunicatePopen:
+    """Popen double without pipes whose communicate raises KeyboardInterrupt."""
+
+    pid = 424243
+    stdout: object = None
+    stderr: object = None
+    stdin: object = None
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        self.returncode: int | None = None
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.returncode = 0
+        return 0
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        raise KeyboardInterrupt
+
+    def kill(self) -> None:
+        self.returncode = -signal.SIGKILL
+
+
+class _TimingOutCommunicatePopen:
+    """Popen double that times out once, then yields partial output."""
+
+    pid = 424244
+    stdout: object = None
+    stderr: object = None
+    stdin: object = None
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        self.returncode: int | None = -signal.SIGKILL
+        self._communicate_calls = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode or 0
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        self._communicate_calls += 1
+        if self._communicate_calls == 1:
+            raise subprocess.TimeoutExpired(["tool"], timeout or 0)
+        return ("partial", "")
+
+    def kill(self) -> None:
+        pass
+
+
+def test_keyboard_interrupt_during_wait_terminates_tree_and_reraises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        runner_mod,
+        "terminate_process_tree",
+        lambda proc, scan_root=None: terminated.append(scan_root),
+    )
+    joined: list[list[threading.Thread]] = []
+    real_join = runner_mod._join_drains
+
+    def _spy_join(
+        streams: list[object], threads: list[threading.Thread]
+    ) -> list[bool]:
+        joined.append(list(threads))
+        return real_join(streams, threads)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runner_mod, "_join_drains", _spy_join)
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _InterruptingWaitPopen)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], scan_root="/scan-root")
+
+    assert terminated == ["/scan-root"]
+    assert joined and joined[0]
+    assert not any(thread.is_alive() for thread in joined[0])
+
+
+def test_keyboard_interrupt_during_communicate_terminates_tree_and_reraises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        runner_mod,
+        "terminate_process_tree",
+        lambda proc, scan_root=None: terminated.append(scan_root),
+    )
+    monkeypatch.setattr(
+        runner_mod.subprocess, "Popen", _InterruptingCommunicatePopen
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], scan_root="/scan-root")
+
+    assert terminated == ["/scan-root"]
+
+
+def test_interrupt_during_drain_thread_start_reraises_keyboard_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SIGINT during drain Thread.start must not become a join RuntimeError."""
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        runner_mod,
+        "terminate_process_tree",
+        lambda proc, scan_root=None: terminated.append(scan_root),
+    )
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", _QuietPopen)
+    real_start = threading.Thread.start
+
+    def _flaky_start(self: threading.Thread) -> None:
+        if getattr(self, "_target", None) is runner_mod._drain_stream:
+            raise KeyboardInterrupt
+        real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _flaky_start)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_bounded(["tool"], scan_root="/scan-root")
+
+    assert terminated == ["/scan-root"]
+
+
+def test_join_helpers_skip_never_started_threads() -> None:
+    """Unstarted threads have nothing to join (start interrupted)."""
+    drain = threading.Thread(target=lambda: None)
+    writer = threading.Thread(target=lambda: None)
+    assert runner_mod._join_drains([], [drain]) == [True]
+    assert runner_mod._join_writer(writer, _EofStream()) is None
+    assert drain.ident is None
+    assert writer.ident is None
+
+
+def test_timeout_still_terminates_once_with_partial_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminated: list[object] = []
+    monkeypatch.setattr(
+        runner_mod,
+        "terminate_process_tree",
+        lambda proc, scan_root=None: terminated.append(scan_root),
+    )
+    monkeypatch.setattr(
+        runner_mod.subprocess, "Popen", _TimingOutCommunicatePopen
+    )
+
+    with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+        run_bounded(["tool"], timeout=5, scan_root="/scan-root")
+
+    assert terminated == ["/scan-root"]
+    assert excinfo.value.output == "partial"
+
+
+def _pid_dead(pid: int) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            if stat.rsplit(")", 1)[-1].split()[0] == "Z":
+                return True
+        except (IndexError, OSError):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_sigint_terminates_child_and_grandchild(tmp_path: Path) -> None:
+    """Real SIGINT during a wait kills the own-session child and grandchild."""
+    if os.name == "nt":
+        pytest.skip(
+            "POSIX process-group SIGINT delivery only; Windows interrupt "
+            "cleanup is covered by the fake-process tests"
+        )
+    child_pid_file = tmp_path / "child.pid"
+    grandchild_pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "gc = subprocess.Popen([sys.executable, '-P', '-c', "
+        "'import time; time.sleep(60)'])\n"
+        "with open(sys.argv[1], 'w') as fh: fh.write(str(gc.pid))\n"
+        "with open(sys.argv[2], 'w') as fh: fh.write(str(__import__('os').getpid()))\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+
+    def _send_sigint_when_ready() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if child_pid_file.exists() and grandchild_pid_file.exists():
+                time.sleep(0.2)
+                os.kill(os.getpid(), signal.SIGINT)
+                return
+            time.sleep(0.05)
+
+    timer = threading.Thread(target=_send_sigint_when_ready, daemon=True)
+    timer.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_bounded(
+                [
+                    sys.executable,
+                    "-P",
+                    "-c",
+                    script,
+                    str(grandchild_pid_file),
+                    str(child_pid_file),
+                ],
+                timeout=30,
+                scan_root=tmp_path,
+            )
+    finally:
+        timer.join(timeout=5)
+
+    def _read_pid(pid_file: Path) -> int | None:
+        try:
+            return int(pid_file.read_text())
+        except (OSError, ValueError):
+            return None
+
+    child_pid = _read_pid(child_pid_file)
+    grandchild_pid = _read_pid(grandchild_pid_file)
+    child_dead = child_pid is not None and _pid_dead(child_pid)
+    grandchild_dead = grandchild_pid is not None and _pid_dead(grandchild_pid)
+    # Cleanup only after the dead checks: the grandchild shares the
+    # child's session group (pgid == child pid), so group-kill the
+    # child and direct-kill both; a survivor fails below, unmasked.
+    if child_pid is not None:
+        try:
+            os.killpg(child_pid, signal.SIGKILL)
+        except OSError:
+            pass
+    for pid in (child_pid, grandchild_pid):
+        if pid is not None:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    assert child_dead
+    assert grandchild_dead

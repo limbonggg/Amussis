@@ -331,7 +331,7 @@ def test_scan_without_unused_linter_records_gap_and_keeps_open_findings(
     record = _reduced_channels(payload, "unused")
     assert record["status"] == "reduced"
     assert record["confidence"] == 0.0
-    assert record["reason"] == "detector_unavailable"
+    assert record["reason"] == "tool_execution_refused"
     assert record["tool"] == "ruff/pyflakes"
     remediation = record["remediation"]
     assert "pip install ruff" in remediation

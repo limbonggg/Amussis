@@ -75,6 +75,30 @@ def read_only_git_argv(git_path: str, *args: str) -> list[str]:
     return [git_path, *READ_ONLY_GIT_CONFIG, *args]
 
 
+def read_only_git_config_env() -> dict[str, str]:
+    """Env overlay neutralizing git config for non-git probes (``gh``).
+
+    ``gh`` invokes git subprocesses of its own, so the ``-c`` argv
+    overrides of :func:`read_only_git_argv` cannot reach it; the
+    ``GIT_CONFIG_COUNT``/``KEY_n``/``VALUE_n`` environment form carries
+    the same pairs (env config outranks repo-local config). Feed the
+    result to :func:`build_child_env` so scrubbing still runs last.
+    ``GIT_CONFIG_COUNT`` bounds how many entries git reads, so ambient
+    higher indices beyond the count are inert.
+    """
+    pairs = [
+        READ_ONLY_GIT_CONFIG[index + 1]
+        for index, token in enumerate(READ_ONLY_GIT_CONFIG)
+        if token == "-c"
+    ]
+    env = {"GIT_CONFIG_COUNT": str(len(pairs))}
+    for index, pair in enumerate(pairs):
+        key, _, value = pair.partition("=")
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value
+    return env
+
+
 @dataclass(frozen=True)
 class GitContext:
     available: bool
@@ -188,7 +212,7 @@ def update_pr_body(pr_number: int, body: str) -> bool:
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT * 3,
-            env=build_child_env(),
+            env=build_child_env(read_only_git_config_env()),
         )
         if getattr(result, "truncated", False):
             logger.warning("gh pr edit unavailable: output truncated")
@@ -208,5 +232,6 @@ __all__ = [
     "detect_git_context",
     "git_ignored_paths",
     "read_only_git_argv",
+    "read_only_git_config_env",
     "update_pr_body",
 ]

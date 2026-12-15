@@ -1,10 +1,8 @@
 """Bounded synchronous child-process runner.
 
-Split out of :mod:`amussis.base.exec_resolution` so the resolution/env
-helpers stay focused on lookup. This module owns the execution
-primitive: prepared spawn, scrubbed env, per-stream output caps,
-timeout tree-kill, truncation flags, and the scan-wide
-child-process deadline from the ambient runtime context.
+Split out of :mod:`amussis.base.exec_resolution` so resolution/env
+helpers stay focused on lookup. Owns: prepared spawn, scrubbed env,
+output caps, timeout/interrupt tree-kill, truncation flags, deadline.
 """
 
 from __future__ import annotations
@@ -27,6 +25,7 @@ __all__ = [
     "BoundedCompletedProcess",
     "DEFAULT_MAX_INPUT_BYTES",
     "DEFAULT_MAX_OUTPUT_BYTES",
+    "LARGE_MAX_OUTPUT_BYTES",
     "run_bounded",
     "terminate_process_tree",
 ]
@@ -34,12 +33,15 @@ __all__ = [
 #: Per-stream cap for :func:`run_bounded` (each stream; excess drained/dropped).
 DEFAULT_MAX_OUTPUT_BYTES = 1_048_576
 
+#: Raised per-stream cap for inherently large outputs (``git ls-files``
+#: listings, bandit/knip JSON); excess still flags truncated, loudly.
+LARGE_MAX_OUTPUT_BYTES = 16 * 1_048_576
+
 #: Cap for optional ``input`` payload fed to the child's stdin.
 DEFAULT_MAX_INPUT_BYTES = 1_048_576
 
 _TASKKILL_TIMEOUT_SECONDS = 10
 _DRAIN_GRACE_SECONDS = 2.0
-
 
 _OutputT = TypeVar("_OutputT")
 
@@ -48,9 +50,8 @@ class BoundedCompletedProcess(subprocess.CompletedProcess[_OutputT]):
     """Completed process flagged when a captured stream hit the cap.
 
     Callers must not parse flagged output as complete; exit code is
-    unaffected. Stdout/stderr are ``str`` (text), ``bytes`` (binary),
-    or ``None`` (``capture_output=False``; flags are then False,
-    as nothing was captured).
+    unaffected. Streams are ``str``/``bytes``, or ``None`` when not
+    capturing (flags are then False, as nothing was captured).
     """
 
     output_truncated: bool
@@ -100,12 +101,10 @@ def _write_stdin(
 ) -> None:
     """Feed pre-encoded *payload* to the child's stdin pipe in chunks.
 
-    Runs on its own thread alongside the output drains so a full pipe
-    cannot deadlock against a child that is still producing output.
-    The caller length-checks the encoded payload before spawning;
-    the byte count here is a belt-and-braces overflow guard that
-    stops the write and flags ``state["overflow"]`` instead of ever
-    returning a result computed from partial input.
+    Runs beside the drains so a full pipe cannot deadlock against a
+    child still producing output. The caller length-checks before
+    spawning; overflow here flags ``state["overflow"]`` so partial
+    input never yields a result computed from it.
     """
     written = 0
     try:
@@ -134,12 +133,11 @@ def _join_drains(
 ) -> list[bool]:
     """Join drain threads, closing pipes a survivor still holds open.
 
-    Returns per-thread still-alive flags: a survivor's stream state was
-    never published, so the caller must flag that stream truncated
-    rather than return its (absent/partial) data as if complete.
+    Per-thread still-alive flags: a survivor's stream state was
+    never published, so the caller flags it truncated, not complete.
     """
     for thread in threads:
-        thread.join(timeout=_DRAIN_GRACE_SECONDS)
+        if thread.ident is not None: thread.join(timeout=_DRAIN_GRACE_SECONDS)
     if any(thread.is_alive() for thread in threads):
         for stream in streams:
             try:
@@ -147,12 +145,13 @@ def _join_drains(
             except (AttributeError, OSError, ValueError):
                 pass
         for thread in threads:
-            thread.join(timeout=_DRAIN_GRACE_SECONDS)
-    return [thread.is_alive() for thread in threads]
+            if thread.ident is not None: thread.join(timeout=_DRAIN_GRACE_SECONDS)
+    return [thread.is_alive() or thread.ident is None for thread in threads]
 
 
 def _join_writer(writer: threading.Thread, stream: Any) -> None:
     """Join the stdin writer, closing the pipe a survivor still holds."""
+    if writer.ident is None: return
     writer.join(timeout=_DRAIN_GRACE_SECONDS)
     if writer.is_alive():
         try:
@@ -165,12 +164,9 @@ def _join_writer(writer: threading.Thread, stream: Any) -> None:
 def _universal_newlines(text: str) -> str:
     """LF-only text, as text-mode ``subprocess.run``/``Popen`` produced.
 
-    Every call site migrated to this runner previously captured with
-    ``text=True`` (universal newlines): CRLF and lone CR became LF on
-    every platform, and parsers were written against that. Decoding
-    raw pipe bytes without the translation leaked the child's CRLF
-    (a Windows child's stdout translates LF to CRLF) into results,
-    so the text contract is restored here, at decode time.
+    Parsers were written against universal newlines (CRLF/CR became
+    LF on every platform); raw pipe bytes leak a Windows child's
+    CRLF, so the translation is restored here, at decode time.
     """
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -180,9 +176,8 @@ def _capped_stream_value(
 ) -> tuple[Any, bool]:
     """Cap one captured stream to its first *limit* bytes.
 
-    Binary returns raw bytes untouched (never decode/re-encode);
-    text decodes with universal newlines. The encode branch only
-    serves injected text doubles in binary mode.
+    Binary returns raw bytes untouched; text decodes with universal
+    newlines. The encode branch serves injected text doubles only.
     """
     if value is None:
         return ("", False) if text else (b"", False)
@@ -198,11 +193,10 @@ def _capped_stream_value(
 def terminate_process_tree(
     proc: subprocess.Popen[Any], *, scan_root: str | os.PathLike[str] | None = None
 ) -> None:
-    """Best-effort kill of *proc* and its descendants (the timeout path).
+    """Best-effort kill of *proc* and descendants (timeout/interrupt).
 
-    POSIX: ``killpg`` on the child's session group. Windows: ``taskkill
-    /T`` by pid, resolved outside *scan_root* (default cwd) so a planted
-    killer never runs; unresolved falls back to the direct child.
+    POSIX: ``killpg`` on the session group. Windows: ``taskkill /T`` by
+    pid resolved outside *scan_root* (default cwd); else direct child.
     """
     if os.name == "nt":
         root = scan_root if scan_root is not None else os.getcwd()
@@ -288,25 +282,23 @@ def run_bounded(
 ) -> BoundedCompletedProcess[Any]:
     """Run *cmd* synchronously under a timeout and per-stream output caps.
 
-    *cmd* goes through :func:`prepare_spawn_command`; *env* is an overlay
-    applied by :func:`build_child_env` (scrubbed last); ``shell=True`` is
-    refused. Modes mirror ``subprocess.run``: text capture (default)
-    decodes with universal newlines; binary capture (``text=False``)
-    retains raw capped bytes untouched; ``capture_output=False``
-    inherits the live streams, result stdout/stderr are ``None``.
-    Captured streams drain concurrently keeping the first
-    *max_output_bytes* each. An explicit timeout or ambient scan
-    deadline bounds wall time; with neither, ``timeout=None`` has no
-    wall-clock bound. On timeout, the caller gets ``TimeoutExpired`` with
-    capped partial output (``None`` when not capturing), with
-    ``output_truncated``/``stderr_truncated`` attributes also set on
-    post-spawn ``CalledProcessError``. Truncation is flagged, never
-    folded into the returncode; an unfinishable drain flags its
-    stream rather than returning partial data unflagged. Optional
-    *input* (at most *max_input_bytes* encoded) is fed from a writer
-    thread; oversized input raises ``ValueError`` (before spawning
-    when knowable). Windows taskkill root: *scan_root*, else child
-    *cwd*, else the current directory.
+    *cmd* goes through :func:`prepare_spawn_command`; *env* is an
+    overlay applied by :func:`build_child_env` (scrubbed last);
+    ``shell=True`` is refused. Modes mirror ``subprocess.run``: text
+    decodes with universal newlines, binary retains raw capped
+    bytes, ``capture_output=False`` inherits live streams (result
+    ``None``). Streams drain concurrently keeping the first
+    *max_output_bytes* each. Timeout or the ambient scan deadline
+    bounds wall time; with neither, unbounded. On timeout the caller
+    gets ``TimeoutExpired`` with capped partial output and the
+    truncation attributes (also set on ``CalledProcessError``);
+    truncation is flagged, never folded into the returncode, and an
+    unfinishable drain flags its stream. *input* feeds from a writer
+    thread (at most *max_input_bytes* encoded); oversized raises
+    ``ValueError`` pre-spawn when knowable. On interrupt the tree is
+    terminated like timeout, drain/writer threads are joined, and
+    the error is re-raised. Windows taskkill root: *scan_root*, else
+    child *cwd*, else the current directory.
     """
     if max_output_bytes < 0:
         raise ValueError("max_output_bytes must be >= 0")
@@ -321,10 +313,8 @@ def run_bounded(
                 )
             input_bytes = input
         elif isinstance(input, str):
-            # Char count understates multibyte encoded length, so gate
-            # on the encoded length pre-Popen: encode
-            # once (bounded by the char pre-check) and refuse oversized
-            # payloads before anything is spawned, in both branches.
+            # Gate on encoded length pre-Popen: char count understates
+            # multibyte length, so encode once and refuse oversized early.
             if len(input) > max_input_bytes:
                 raise ValueError(
                     f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
@@ -380,72 +370,88 @@ def run_bounded(
     )
     writer: threading.Thread | None = None
     in_stream = getattr(proc, "stdin", None)
-    if (
-        use_wait and (drain_mode or not capture_output)
-        and input_bytes is not None and in_stream is not None
-    ):
-        writer = threading.Thread(
-            target=_write_stdin, daemon=True,
-            args=(in_stream, input_bytes, max_input_bytes, stdin_state),
-        )
-        writer.start()
     expired = False
-    if drain_mode:
-        threads = [
-            threading.Thread(target=_drain_stream, daemon=True,
-                             args=(out_stream, max_output_bytes, stdout_state)),
-            threading.Thread(target=_drain_stream, daemon=True,
-                             args=(err_stream, max_output_bytes, stderr_state)),
-        ]
-        for thread in threads:
-            thread.start()
-        try:
-            proc.wait(timeout=effective_timeout)
-        except subprocess.TimeoutExpired:
-            expired = True
-            terminate_process_tree(proc, scan_root=kill_root)
-            proc.wait()
-        unfinished = _join_drains([out_stream, err_stream], threads)
-        if writer is not None:
-            _join_writer(writer, in_stream)
-        if text:
-            stdout_value = _universal_newlines(
-                bytes(stdout_state.get("data", b"")).decode(encoding, errors)
+    threads: list[threading.Thread] = []
+    try:
+        if (
+            use_wait and (drain_mode or not capture_output)
+            and input_bytes is not None and in_stream is not None
+        ):
+            writer = threading.Thread(
+                target=_write_stdin, daemon=True,
+                args=(in_stream, input_bytes, max_input_bytes, stdin_state),
             )
-            stderr_value = _universal_newlines(
-                bytes(stderr_state.get("data", b"")).decode(encoding, errors)
-            )
-        else:
-            # Raw capped bytes as drained: never decode/re-encode.
-            stdout_value = bytes(stdout_state.get("data", b""))
-            stderr_value = bytes(stderr_state.get("data", b""))
-        out_truncated = bool(stdout_state.get("truncated", False)) or unfinished[0]
-        err_truncated = bool(stderr_state.get("truncated", False)) or unfinished[1]
-    elif use_wait and not capture_output:
-        # Inherited live streams: wait (with tree-kill on timeout) only;
-        # stdout_value/stderr_value stay None, as subprocess.run leaves them.
-        try:
-            proc.wait(timeout=effective_timeout)
-        except subprocess.TimeoutExpired:
-            expired = True
-            terminate_process_tree(proc, scan_root=kill_root)
-            proc.wait()
-        if writer is not None:
-            _join_writer(writer, in_stream)
-    else:
-        # Injected Popen doubles without pipes: their communicate seam,
-        # with the same cap applied to whatever they return. Input, when
-        # given, goes through the same seam as encoded bytes.
-        try:
-            if input_bytes is not None:
-                raw_out, raw_err = proc.communicate(
-                    input=input_bytes, timeout=effective_timeout
+            writer.start()
+        if drain_mode:
+            threads = [
+                threading.Thread(target=_drain_stream, daemon=True,
+                                 args=(out_stream, max_output_bytes, stdout_state)),
+                threading.Thread(target=_drain_stream, daemon=True,
+                                 args=(err_stream, max_output_bytes, stderr_state)),
+            ]
+            for thread in threads:
+                thread.start()
+            try:
+                proc.wait(timeout=effective_timeout)
+            except subprocess.TimeoutExpired:
+                expired = True
+                terminate_process_tree(proc, scan_root=kill_root)
+                proc.wait()
+            unfinished = _join_drains([out_stream, err_stream], threads)
+            if writer is not None:
+                _join_writer(writer, in_stream)
+            if text:
+                stdout_value = _universal_newlines(
+                    bytes(stdout_state.get("data", b"")).decode(encoding, errors)
+                )
+                stderr_value = _universal_newlines(
+                    bytes(stderr_state.get("data", b"")).decode(encoding, errors)
                 )
             else:
-                raw_out, raw_err = proc.communicate(timeout=effective_timeout)
-        except subprocess.TimeoutExpired as exc:
-            terminate_process_tree(proc, scan_root=kill_root)
-            raw_out, raw_err = proc.communicate()
+                # Raw capped bytes as drained: never decode/re-encode.
+                stdout_value = bytes(stdout_state.get("data", b""))
+                stderr_value = bytes(stderr_state.get("data", b""))
+            out_truncated = bool(stdout_state.get("truncated", False)) or unfinished[0]
+            err_truncated = bool(stderr_state.get("truncated", False)) or unfinished[1]
+        elif use_wait and not capture_output:
+            # Inherited live streams: wait (with tree-kill on timeout) only;
+            # stdout_value/stderr_value stay None, as subprocess.run leaves them.
+            try:
+                proc.wait(timeout=effective_timeout)
+            except subprocess.TimeoutExpired:
+                expired = True
+                terminate_process_tree(proc, scan_root=kill_root)
+                proc.wait()
+            if writer is not None:
+                _join_writer(writer, in_stream)
+        else:
+            # Injected Popen doubles without pipes: their communicate seam,
+            # with the same cap applied to whatever they return. Input, when
+            # given, goes through the same seam as encoded bytes.
+            try:
+                if input_bytes is not None:
+                    raw_out, raw_err = proc.communicate(
+                        input=input_bytes, timeout=effective_timeout
+                    )
+                else:
+                    raw_out, raw_err = proc.communicate(timeout=effective_timeout)
+            except subprocess.TimeoutExpired as exc:
+                terminate_process_tree(proc, scan_root=kill_root)
+                raw_out, raw_err = proc.communicate()
+                if capture_output:
+                    stdout_value, out_truncated = _capped_stream_value(
+                        raw_out, max_output_bytes, encoding, errors, text
+                    )
+                    stderr_value, err_truncated = _capped_stream_value(
+                        raw_err, max_output_bytes, encoding, errors, text
+                    )
+                expired_exc = subprocess.TimeoutExpired(
+                    result_args, effective_timeout or 0,
+                    output=stdout_value, stderr=stderr_value
+                )
+                setattr(expired_exc, "output_truncated", out_truncated)
+                setattr(expired_exc, "stderr_truncated", err_truncated)
+                raise expired_exc from exc
             if capture_output:
                 stdout_value, out_truncated = _capped_stream_value(
                     raw_out, max_output_bytes, encoding, errors, text
@@ -453,20 +459,17 @@ def run_bounded(
                 stderr_value, err_truncated = _capped_stream_value(
                     raw_err, max_output_bytes, encoding, errors, text
                 )
-            expired_exc = subprocess.TimeoutExpired(
-                result_args, effective_timeout or 0,
-                output=stdout_value, stderr=stderr_value
-            )
-            setattr(expired_exc, "output_truncated", out_truncated)
-            setattr(expired_exc, "stderr_truncated", err_truncated)
-            raise expired_exc from exc
-        if capture_output:
-            stdout_value, out_truncated = _capped_stream_value(
-                raw_out, max_output_bytes, encoding, errors, text
-            )
-            stderr_value, err_truncated = _capped_stream_value(
-                raw_err, max_output_bytes, encoding, errors, text
-            )
+    except subprocess.TimeoutExpired:
+        raise
+    except BaseException:
+        terminate_process_tree(proc, scan_root=kill_root)
+        try:
+            proc.wait(timeout=_DRAIN_GRACE_SECONDS)
+        except BaseException:
+            pass
+        if threads: _join_drains([out_stream, err_stream], threads)
+        if writer is not None: _join_writer(writer, in_stream)
+        raise
     if expired:
         expired_exc = subprocess.TimeoutExpired(
             result_args, effective_timeout or 0,

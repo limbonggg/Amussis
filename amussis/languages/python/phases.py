@@ -112,7 +112,7 @@ PY_ENTRY_PATTERNS = [
 
 
 _UNUSED_COVERAGE_DETECTOR = "unused"
-_UNUSED_REFUSAL_REASON = "detector_unavailable"
+_UNUSED_REFUSAL_REASON = "tool_execution_refused"
 _UNUSED_REMEDIATION = (
     "Install ruff (`pip install ruff`) or pyflakes (`pip install pyflakes`), "
     "verify with `ruff check --select F401,F841 .` or `python -m pyflakes .`, "
