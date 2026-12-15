@@ -122,11 +122,10 @@ def test_batch_resolve_ids_reattributes_verified_auto_resolved():
 
 
 # --- Clean-zero carryover intersected with current-scan evidence ---
-def test_deregistered_detector_is_not_carried_over_without_declared_set():
-    """Kills: previous-potentials keys confirming a globally deregistered
-    detector once. The registry is global (``DetectorMeta`` has no lang), so
-    this arm only drops ids no language registers any more; liveness within
-    one language's phase set is the ``declared_detectors`` gate below.
+def test_deregistered_detector_auto_resolves_as_absent():
+    """A detector no language registers any more cannot report again, so
+    its open records resolve as scan-absent instead of stranding forever.
+    Liveness within one language's phase set remains the declared gate.
     """
     state = empty_state()
     _add(state, "gone_detector::src/a.py::x", "gone_detector_xyz", lang="rust")
@@ -139,9 +138,32 @@ def test_deregistered_detector_is_not_carried_over_without_declared_set():
     )
 
     record = state["work_items"]["gone_detector::src/a.py::x"]
+    assert diff["auto_resolved"] == 1
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "scan_absent"
+    assert "no longer registered" in record["note"]
+    assert diff["suspect_detectors"] == []
+
+
+def test_deregistered_detector_stays_open_on_import_merge():
+    """Review imports carry no scan-absence evidence, so a retired detector's
+    open record must not resolve through the import door."""
+    state = empty_state()
+    _add(state, "scalac_warning::src/a.scala::x", "scalac_warning", lang="scala")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="scala",
+            potentials={"smells": 1},
+            import_merge=True,
+        ),
+    )
+
+    record = state["work_items"]["scalac_warning::src/a.scala::x"]
     assert diff["auto_resolved"] == 0
     assert record["status"] == "open"
-    assert "gone_detector_xyz" in diff["suspect_detectors"]
 
 
 def test_declared_detectors_gate_blocks_carryover_for_absent_detector():

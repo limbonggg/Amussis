@@ -1,20 +1,16 @@
-"""F# language plugin — dotnet build."""
+"""F# language plugin — tree-sitter structural analysis.
+
+Tool-less on purpose: ``dotnet build`` executes project build code and
+reports a clean run on a no-op, so the tool phase could not tell a
+verified build from an empty one.
+"""
 
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
 
 generic_tool_lang(
     name="fsharp",
     extensions=[".fs", ".fsi", ".fsx"],
-    tools=[
-        {
-            "label": "dotnet build",
-            "cmd": "dotnet build --no-restore 2>&1",
-            "fmt": "gnu",
-            "id": "fsharp_error",
-            "tier": 3,
-            "capabilities": ["reads_project_config", "executes_project_build"],
-        },
-    ],
+    tools=[],
     depth="minimal",
     detect_markers=["*.fsproj"],
 )

@@ -151,7 +151,7 @@ tree: the *leading* executable token of each bare lookup goes through
 `amussis.base.exec_resolution.resolve_tool_path`, which searches absolute
 `PATH` entries outside the scan root only, on every platform. That scoping
 covers the leading token only. Secondary pipeline tokens (`find … | xargs
-shellcheck`, `nim check $(find …)`) are looked up by the shell itself, and
+shellcheck`) are looked up by the shell itself, and
 `.cmd`/`.bat` shims (`npx.CMD`, `tsc.CMD`) run through `cmd.exe`: both are
 shell/cmd-mediated execution, governed by the operator's declared
 tool-execution consent (`--allow-tool-execution`), not by the zero-consent

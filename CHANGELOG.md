@@ -88,6 +88,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Deferred scans are marked in progression events.** `scan_complete`
+  payloads now carry `deferred: true` for mid-queue scans, so audit readers
+  can distinguish them from boundary scans without inferring from empty
+  attribution fields.
+- **`plan apply` payloads are bounded and the contract is explicit.**
+  Payload files are capped at 1 MiB, actions at 1000, ids per action at
+  1000, and total targeted ids at 10000; `plan schema` publishes the
+  limits, known-id universe, refusal catalog, and dry-run loader behavior.
+  `schema_version` now rejects non-integer values such as `1.0`.
+- **Compiler-as-linter adapter plugins are structural-only.** Scala, Zig,
+  Nim, OCaml, and F# no longer run compiler/build commands that could
+  report a clean scan on a no-op; they use tree-sitter structural analysis
+  and report linting as missing, joining Julia.
 - **Partial-scope qualification reaches every display surface.** A mixed state
   with a complete dirty detector alongside clean incomplete detectors now
   carries the top-level qualifier, aligns per-language rows with their
@@ -456,8 +469,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   the single reviewer input.
 - **Skill guide enrichment wording corrected.** The guide and enrich prompt now
   require an extension-bearing slashed path such as `src/app.py` (extensionless
-  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 51 and the
+  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 52 and the
   bundled copy is synced.
+- **Language presentation names three tiers.** Documentation now presents
+  3 deep plugins (Python, TypeScript, Rust), 5 standard plugins (C#, C++,
+  Dart, GDScript, Go), and 23 adapters; six adapters are structural-only and
+  SCSS is linter-only.
 - **Attestation is an operator audit note, not a magic phrase.** `plan
   resolve` / `plan skip` / triage confirmations no longer require the "I have
   actually … not gaming" wording or minimum character counts. A non-empty

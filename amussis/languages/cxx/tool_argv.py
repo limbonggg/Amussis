@@ -26,11 +26,10 @@ with ``shell=False`` and the hostile name as exactly one element.
 
 Residual trust boundary (not covered by this module): generic shell
 pipelines in other language adapters — e.g. bash ``find ... | xargs
-shellcheck ...`` and nim ``nim check $(find ... | head ...)`` — still
-route through the platform shell with only the leading token resolved
-outside the scanned tree. Secondary bare tokens (``find``, ``xargs``,
-``shellcheck``, ``head``) are looked up by the shell; on Windows
-``cmd.exe`` searches the scanned root first, so a repo-planted
+shellcheck ...`` — still route through the platform shell with only the
+leading token resolved outside the scanned tree. Secondary bare tokens
+(``find``, ``xargs``, ``shellcheck``) are looked up by the shell; on
+Windows ``cmd.exe`` searches the scanned root first, so a repo-planted
 secondary executable could be selected. Those pipelines still require
 operational trust in the scanned tree (and their declared consent);
 resolving every bare pipeline token belongs to the shared runner.

@@ -30,7 +30,7 @@ from amussis.base.exception_sets import (
 )
 from amussis.cli import create_parser
 from amussis.engine._state.schema import empty_state
-from amussis.engine.plan_ops import payload_schema_document
+from amussis.engine.plan_ops import MAX_PAYLOAD_BYTES, payload_schema_document
 from amussis.engine.plan_state import empty_plan, load_plan, save_plan
 
 QUEUE = (
@@ -152,6 +152,34 @@ def test_bad_json_payload_is_usage_error_naming_file(tmp_path: Path) -> None:
     assert "broken.json" in excinfo.value.message
 
 
+def test_oversized_payload_file_is_usage_error_naming_limit(
+    tmp_path: Path,
+) -> None:
+    state_file, _plan_file = _seed(tmp_path)
+    payload_file = tmp_path / "huge.json"
+    payload_file.write_bytes(b" " * (MAX_PAYLOAD_BYTES + 1))
+
+    with pytest.raises(UsageError) as excinfo:
+        cmd_plan_apply(_apply_args(payload_file, state_file))
+
+    assert excinfo.value.exit_code == EXIT_USAGE
+    assert "huge.json" in excinfo.value.message
+    assert str(MAX_PAYLOAD_BYTES) in excinfo.value.message
+
+
+def test_invalid_utf8_payload_is_usage_error_naming_file(tmp_path: Path) -> None:
+    state_file, _plan_file = _seed(tmp_path)
+    payload_file = tmp_path / "binary.json"
+    payload_file.write_bytes(b"\xff\xfe")
+
+    with pytest.raises(UsageError) as excinfo:
+        cmd_plan_apply(_apply_args(payload_file, state_file))
+
+    assert excinfo.value.exit_code == EXIT_USAGE
+    assert "binary.json" in excinfo.value.message
+    assert "UTF-8" in excinfo.value.message
+
+
 # --- validation-first + exit mapping (real engine) ------------------------
 
 
@@ -189,6 +217,23 @@ def test_unknown_plan_id_is_usage_error_and_persists_nothing(
     assert excinfo.value.exit_code == EXIT_USAGE
     assert "detector::src/z.py::gone" in excinfo.value.message
     assert plan_file.read_bytes() == before
+
+
+def test_dry_run_on_corrupt_state_documents_loader_quarantine(
+    tmp_path: Path, set_project_root, capsys
+) -> None:
+    """Dry-run writes no state or plan, but the loader may preserve a
+    corrupt primary under its quarantine name (documented in plan schema)."""
+    state_file, plan_file = _seed(tmp_path)
+    state_file.write_text("{broken", encoding="utf-8")
+    payload_file = _write_payload(tmp_path, _queue_payload(QUEUE[0]))
+
+    cmd_plan_apply(_apply_args(payload_file, state_file, dry_run=True))
+    capsys.readouterr()
+
+    assert (state_file.parent / "state.json.corrupted").exists()
+    assert not state_file.exists()
+    assert load_plan(plan_file)["queue_order"] == list(QUEUE)
 
 
 def test_synthetic_id_is_blocked_exit3_and_persists_nothing(

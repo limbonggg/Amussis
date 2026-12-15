@@ -118,7 +118,8 @@ def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> 
         # start at the frozen boundary timestamp and re-report the same
         # cycle activity on every mid-queue scan. Deferred scans report no
         # cycle attribution; the boundary scan attributes the whole window.
-        if getattr(runtime, "deferred_scan", False):
+        deferred_scan = bool(getattr(runtime, "deferred_scan", False))
+        if deferred_scan:
             execution_summary = None
             resolved_ids, skipped_ids = [], []
         else:
@@ -136,6 +137,7 @@ def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> 
                 prev_dimension_scores=getattr(runtime, "prev_dim_scores", None),
                 resolved_ids=resolved_ids or None,
                 skipped_ids=skipped_ids or None,
+                deferred=deferred_scan,
             )
         )
     except Exception:

@@ -271,7 +271,8 @@ def test_every_generic_plugin_tool_phase_declares_valid_capabilities():
             assert validate_tool_capabilities(phase.tool_capabilities) is not None, (
                 f"{name}:{label} declaration {phase.tool_capabilities!r} is invalid"
             )
-    assert checked >= 25, f"manifest check was vacuous ({checked} tool phases)"
+    # 20 after the five compiler-as-linter adapters became structural-only.
+    assert checked >= 20, f"manifest check was vacuous ({checked} tool phases)"
 
 
 def test_go_tool_phases_declare_valid_capabilities():

@@ -225,6 +225,7 @@ def build_scan_complete_event(
     prev_dimension_scores: dict[str, Any] | None = None,
     resolved_ids: list[str] | None = None,
     skipped_ids: list[str] | None = None,
+    deferred: bool = False,
 ) -> dict[str, Any]:
     from amussis.engine._state.scoring import suppression_metrics
 
@@ -241,6 +242,7 @@ def build_scan_complete_event(
         "suppressed_pct": supp.get("last_suppressed_pct", 0.0),
         "lang": lang,
         "execution_summary": execution_summary or {},
+        "deferred": bool(deferred),
     }
     if prev_dimension_scores:
         payload["prev_dimension_scores"] = prev_dimension_scores

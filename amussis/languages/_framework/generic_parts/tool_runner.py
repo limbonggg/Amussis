@@ -228,8 +228,8 @@ def _resolve_shell_command(
     """Resolve a shell-meta command's leading bare tool outside the tree.
 
     Generic tools ship commands like ``dialyzer --src -r . 2>&1`` or
-    ``nim check $(find ...) 2>&1``; the ``2>&1``/``$()`` metachars route
-    them through ``/bin/sh -c`` (``cmd.exe /c`` on Windows) with cwd at
+    ``find . -name '*.sh' | xargs shellcheck -f gcc 2>/dev/null``; the
+    shell metachars route them through ``/bin/sh -c`` (``cmd.exe /c``) with cwd at
     the scan root, where a planted ``dialyzer.exe``/``zig.exe`` would
     still win. Rewrite the leading bare token to its resolved absolute
     path before handing the string to the shell; a bare leading token
