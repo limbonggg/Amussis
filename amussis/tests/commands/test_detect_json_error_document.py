@@ -201,8 +201,7 @@ def test_the_gate_fills_only_the_predispatch_gap_for_self_emitters() -> None:
     ``--state`` is refused by ``cli.main`` itself -- so the funnel owes one.
     Once the handler has started, the self-emitting refusal paths write their
     own document and re-raise, so the funnel must stay out or one request
-    gets two documents; a handler-time refusal that does not self-emit is
-    outside this seam's contract.
+    gets two documents. Both commands now wrap every handler-time refusal.
     """
     status_json = SimpleNamespace(command="status", json=True)
     assert cli_mod._wants_error_document(status_json) is True
@@ -552,3 +551,73 @@ def test_the_error_carries_the_emission_marker() -> None:
         SimpleNamespace(command="detect", json=True),
         document_emitted=exc.document_emitted,
     ) is False
+
+
+def test_the_gate_covers_plan_resolve_predispatch_and_review_json() -> None:
+    plan_resolve = SimpleNamespace(
+        command="plan", plan_action="resolve", json=True
+    )
+    assert cli_mod._wants_error_document(plan_resolve) is True
+    assert cli_mod._wants_error_document(plan_resolve, handler_started=True) is False
+
+    review_json = SimpleNamespace(
+        command="review", format="json", json=False, coverage=False
+    )
+    assert cli_mod._wants_error_document(review_json) is True
+    assert cli_mod._wants_error_document(review_json, handler_started=True) is True
+    assert cli_mod._wants_error_document(review_json, document_emitted=True) is False
+
+
+def test_plan_resolve_json_predispatch_refusal_emits_one_document(invoke) -> None:
+    code, out, err = invoke(
+        "plan", "--state", "", "resolve", "unused::a.py::x", "--json"
+    )
+
+    assert code == EXIT_USAGE
+    error = json.loads(out)["error"]
+    assert error["code"] == "usage"
+    assert error["exit_code"] == EXIT_USAGE
+    assert out.count('"error"') == 1
+    assert "--state" in err
+
+
+def test_status_json_handler_time_refusal_emits_one_document(
+    invoke, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AMUSSIS_UNTRUSTED_PROJECT", "maybe")
+
+    code, out, err = invoke("status", "--json")
+
+    assert code == EXIT_USAGE
+    error = json.loads(out)["error"]
+    assert error["code"] == "usage"
+    assert error["exit_code"] == EXIT_USAGE
+    assert out.count('"error"') == 1
+    assert "AMUSSIS_UNTRUSTED_PROJECT" in err
+
+
+def test_review_non_coverage_json_early_refusal_emits_one_document(invoke) -> None:
+    code, out, err = invoke(
+        "review", "--format", "json", "--path", "/definitely/not/here"
+    )
+
+    assert code == EXIT_USAGE
+    error = json.loads(out)["error"]
+    assert error["code"] == "usage"
+    assert error["exit_code"] == EXIT_USAGE
+    assert out.count('"error"') == 1
+    assert "outside the active project root" in err
+
+
+def test_skill_install_json_write_refusal_emits_one_document(invoke, project) -> None:
+    blocked = project / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+
+    code, out, err = invoke("skill", "install", "--json", "--path", str(blocked))
+
+    assert code == EXIT_USAGE
+    error = json.loads(out)["error"]
+    assert error["code"] == "usage"
+    assert error["exit_code"] == EXIT_USAGE
+    assert out.count('"error"') == 1
+    assert "Could not write skill document" in err
