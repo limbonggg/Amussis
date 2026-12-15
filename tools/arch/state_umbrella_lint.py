@@ -125,9 +125,10 @@ def parse_shim(path: Path) -> tuple[list[str], list[str]]:
             for alias in node.names:
                 if alias.name == "*":
                     continue
-                # The bound name is the surface: a private implementation
-                # imported under a public alias is a deliberate promotion,
-                # and a public name bound privately is implementation detail.
+                # The bound name (asname when present, else the imported
+                # name) is the surface: a public name bound under a private
+                # alias is implementation detail, while a private name bound
+                # under a public alias is flagged unless declared in __all__.
                 imported.append(alias.asname or alias.name)
     return declared, imported
 
@@ -144,10 +145,11 @@ def collect_surface(root: Path = PKG) -> dict[str, list[str]]:
 
 
 def shim_consistency_failures(root: Path = PKG) -> list[str]:
-    """Public bindings a shim imports but does not declare are stealth exports.
+    """Public bound names a shim imports but does not declare are stealth exports.
 
-    Private helpers used only inside the facade (no public alias, no
-    ``__all__`` entry) are implementation detail, not surface.
+    The bound name is ``alias.asname or alias.name``: a public import bound
+    under a private alias is implementation detail, while a private import
+    bound under a public alias is surface and must be declared in ``__all__``.
     """
     failures: list[str] = []
     for module, filename in SHIM_FILES.items():

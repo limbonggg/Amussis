@@ -14,11 +14,19 @@ prefix: ``AMUSSIS_TEST_SANDBOX_DIR`` (hermetic sandbox marker) and
 children.
 
 Guard scope, stated plainly: it inspects ``subprocess`` spawn functions
-(direct, aliased, runner-injected, and ``getattr(subprocess, ...)`` reads)
-in files that parse. It does not cover other process-creation APIs such
-as ``os.system``/``os.spawn*``/``os.posix_spawn*`` (none used in production
-today; one would inherit the parent env unscrubbed), and a file that fails
-to parse yields no findings here rather than failing closed.
+(direct, aliased, runner-injected, ``getattr(subprocess, ...)`` reads,
+collection-subscript callables such as ``[subprocess.run][0](...)``, and
+the ``getoutput``/``getstatusoutput`` family). A second guard fails any
+*direct* spawn outside the bounded runner, including ``os.system``/
+``os.popen``/``os.spawn*``/``os.posix_spawn*``/``os.exec*``. Both guards
+fail closed: a ``from subprocess/os/asyncio import *`` star import is
+itself a violation (bound names cannot be attributed), and a production
+file that fails to parse (or cannot be read/decoded) is reported
+unparseable instead of yielding no findings. What neither guard proves:
+a spawn callable returned by an opaque factory/call (``f = make()``), or
+one reached through a container the guard cannot see into. A file using
+post-3.11-only syntax fails closed under an older interpreter's parser;
+production code must parse on every supported version regardless.
 """
 
 from __future__ import annotations
@@ -41,7 +49,17 @@ ANCHOR_KEY = "AMUSSIS_REVIEW_ANCHOR_KEY"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROD_ROOT = REPO_ROOT / "amussis"
 
-_SPAWN_FUNCS = frozenset({"Popen", "run", "check_output", "check_call", "call"})
+_SPAWN_FUNCS = frozenset(
+    {
+        "Popen",
+        "run",
+        "check_output",
+        "check_call",
+        "call",
+        "getoutput",
+        "getstatusoutput",
+    }
+)
 
 #: Lexical loop-body spans ``((start), (end))`` enclosing a spawn site,
 #: as ``(lineno, col_offset)`` positions. A conditional env write after
@@ -144,6 +162,29 @@ def _is_maybe_spawn_getattr(expr: ast.AST, module_aliases: set[str]) -> bool:
 
 def _is_spawn_func_expr(expr: ast.AST, module_aliases: set[str]) -> bool:
     """True when *expr* denotes ``subprocess.<spawn>`` (possibly via alias)."""
+    if isinstance(expr, ast.Starred):
+        return _is_spawn_func_expr(expr.value, module_aliases)
+    if isinstance(expr, ast.BoolOp):
+        return any(
+            _is_spawn_func_expr(item, module_aliases)
+            for item in expr.values
+        )
+    if isinstance(expr, ast.IfExp):
+        return _is_spawn_func_expr(
+            expr.body, module_aliases
+        ) or _is_spawn_func_expr(expr.orelse, module_aliases)
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        return any(
+            _is_spawn_func_expr(elt, module_aliases)
+            for elt in expr.elts
+        )
+    if isinstance(expr, ast.Dict):
+        return any(
+            _is_spawn_func_expr(value, module_aliases)
+            for value in expr.values
+        )
+    if isinstance(expr, ast.Subscript):
+        return _is_spawn_func_expr(expr.value, module_aliases)
     if isinstance(expr, ast.Attribute) and expr.attr in _SPAWN_FUNCS:
         return _is_module_alias(expr.value, module_aliases)
     if _is_maybe_spawn_getattr(expr, module_aliases):
@@ -1615,6 +1656,12 @@ class _SpawnVisitor(ast.NodeVisitor):
         # function is inspected exactly like the direct attribute form.
         if _is_maybe_spawn_getattr(func, self.module_aliases):
             return True
+        # [subprocess.run][0](...) -- spawn selected out of a collection.
+        if isinstance(
+            func, (ast.Subscript, ast.IfExp, ast.BoolOp, ast.Starred,
+                   ast.List, ast.Tuple, ast.Dict)
+        ) and _is_spawn_func_expr(func, self.module_aliases):
+            return True
         if isinstance(func, ast.Attribute) and func.attr in _SPAWN_FUNCS:
             # subprocess.run(...) / _proc_runtime.run(...)
             if _is_module_alias(func.value, self.module_aliases):
@@ -1629,18 +1676,43 @@ class _SpawnVisitor(ast.NodeVisitor):
         return False
 
 
+def _star_spawn_imports(tree: ast.AST) -> list[tuple[int, str]]:
+    """``from subprocess/os/asyncio import *`` sites (fail closed).
+
+    A star import binds unknown names, so a later bare ``run(...)`` /
+    ``system(...)`` call cannot be attributed to a spawn function; the
+    import itself is the violation, whatever follows it.
+    """
+    out: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module in {"subprocess", "os", "asyncio"}
+            and any(alias.name == "*" for alias in node.names)
+        ):
+            out.append((node.lineno, f"star_import:{node.module}"))
+    return out
+
+
 def _find_unscrubbed(tree: ast.AST) -> list[tuple[int, str]]:
     module_aliases, func_aliases = _subprocess_aliases(tree)
     visitor = _SpawnVisitor(module_aliases, func_aliases)
     visitor.visit(tree)
-    return visitor.violations
+    return [*_star_spawn_imports(tree), *visitor.violations]
+
+
+def _unparseable_violation(path: Path, exc: BaseException) -> list[str]:
+    """Fail-closed report for a file the guard cannot parse/read."""
+    rel = path.relative_to(REPO_ROOT).as_posix()
+    lineno = getattr(exc, "lineno", None) or 1
+    return [f"{rel}:{lineno} (unparseable)"]
 
 
 def _collect_violations(path: Path) -> list[str]:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except SyntaxError:
-        return []
+    except (OSError, SyntaxError, ValueError) as exc:
+        return _unparseable_violation(path, exc)
     rel = path.relative_to(REPO_ROOT).as_posix()
     out: list[str] = []
     for lineno, qualname in _find_unscrubbed(tree):
@@ -1656,10 +1728,12 @@ def _env_construction_violations(path: Path) -> list[str]:
 
     A dict merge over ``os.environ`` that never calls build_child_env is an
     unscrubbed child env by definition, wherever it is built.
+    Unparseable files are reported by :func:`_collect_violations`
+    (fail closed there); this collector only adds env-construction sites.
     """
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except SyntaxError:
+    except (OSError, SyntaxError, ValueError):
         return []
     rel = path.relative_to(REPO_ROOT).as_posix()
     out: list[str] = []
@@ -1753,6 +1827,8 @@ def _spawn_module_aliases(
 
     def binds_direct_spawn(value: ast.AST) -> bool:
         """True when *value* denotes a direct spawn function."""
+        if isinstance(value, ast.Starred):
+            return binds_direct_spawn(value.value)
         if isinstance(value, ast.BoolOp):
             return any(binds_direct_spawn(item) for item in value.values)
         if isinstance(value, ast.IfExp):
@@ -1761,6 +1837,11 @@ def _spawn_module_aliases(
             )
         if isinstance(value, (ast.Tuple, ast.List)):
             return any(binds_direct_spawn(elt) for elt in value.elts)
+        if isinstance(value, ast.Dict):
+            return any(binds_direct_spawn(item) for item in value.values)
+        if isinstance(value, ast.Subscript):
+            # ``f = [os.system][0]`` / ``f = {...}[key]`` computed callable.
+            return binds_direct_spawn(value.value)
         if isinstance(value, ast.Attribute):
             owner = _module_of_expr(value.value, modules)
             return owner is not None and _is_direct_spawn_attr(owner, value.attr)
@@ -1857,6 +1938,20 @@ class _DirectSpawnVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def _is_direct_spawn(self, func: ast.AST) -> bool:
+        if isinstance(func, ast.Starred):
+            return self._is_direct_spawn(func.value)
+        if isinstance(func, ast.BoolOp):
+            return any(self._is_direct_spawn(item) for item in func.values)
+        if isinstance(func, ast.IfExp):
+            return self._is_direct_spawn(func.body) or self._is_direct_spawn(
+                func.orelse
+            )
+        if isinstance(func, (ast.List, ast.Tuple)):
+            return any(self._is_direct_spawn(elt) for elt in func.elts)
+        if isinstance(func, ast.Dict):
+            return any(self._is_direct_spawn(item) for item in func.values)
+        if isinstance(func, ast.Subscript):
+            return self._is_direct_spawn(func.value)
         if isinstance(func, ast.Attribute):
             owner = _module_of_expr(func.value, self.modules)
             return owner is not None and _is_direct_spawn_attr(owner, func.attr)
@@ -1882,7 +1977,7 @@ def _find_direct_spawns(tree: ast.AST) -> list[tuple[int, str]]:
     modules, func_aliases = _spawn_module_aliases(tree)
     visitor = _DirectSpawnVisitor(modules, func_aliases)
     visitor.visit(tree)
-    return visitor.violations
+    return [*_star_spawn_imports(tree), *visitor.violations]
 
 
 def _collect_direct_spawn_violations(path: Path) -> list[str]:
@@ -1891,8 +1986,8 @@ def _collect_direct_spawn_violations(path: Path) -> list[str]:
         return []
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except SyntaxError:
-        return []
+    except (OSError, SyntaxError, ValueError) as exc:
+        return _unparseable_violation(path, exc)
     return [
         f"{rel}:{lineno} ({qualname})"
         for lineno, qualname in _find_direct_spawns(tree)
@@ -1988,6 +2083,128 @@ def test_spawn_allowlist_guard_fails_on_scrubbed_direct_spawn(
         "via_posix_spawnp",
     } <= qualnames
     assert "via_bounded" not in qualnames
+
+
+def test_guard_covers_getoutput_family(tmp_path: Path) -> None:
+    """``subprocess.getoutput``/``getstatusoutput`` spawn like ``run``."""
+    probe = tmp_path / "probe_getoutput.py"
+    probe.write_text(
+        "import subprocess\n"
+        "\n"
+        "def via_getoutput():\n"
+        "    return subprocess.getoutput('tool')\n"
+        "\n"
+        "def via_getstatusoutput():\n"
+        "    return subprocess.getstatusoutput('tool')\n",
+        encoding="utf-8",
+    )
+    tree = ast.parse(probe.read_text(encoding="utf-8"))
+    qualnames = {q for _, q in _find_unscrubbed(tree)}
+    assert "via_getoutput" in qualnames
+    assert "via_getstatusoutput" in qualnames
+    direct = {q for _, q in _find_direct_spawns(tree)}
+    assert "via_getoutput" in direct
+    assert "via_getstatusoutput" in direct
+
+
+def test_guard_fails_closed_on_star_imports(tmp_path: Path) -> None:
+    """A spawn-module star import is itself a violation in both guards."""
+    probe = tmp_path / "probe_star.py"
+    probe.write_text(
+        "from subprocess import *\n"
+        "from os import *\n"
+        "\n"
+        "def boom():\n"
+        "    run(['tool'])\n",
+        encoding="utf-8",
+    )
+    tree = ast.parse(probe.read_text(encoding="utf-8"))
+    unscrubbed = {q for _, q in _find_unscrubbed(tree)}
+    assert "star_import:subprocess" in unscrubbed
+    direct = {q for _, q in _find_direct_spawns(tree)}
+    assert "star_import:subprocess" in direct
+    assert "star_import:os" in direct
+
+
+def test_guard_fails_closed_on_unparseable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unparseable production file is reported, never silently clean."""
+    monkeypatch.setattr(
+        sys.modules[__name__], "REPO_ROOT", tmp_path, raising=False
+    )
+    probe = tmp_path / "probe_broken.py"
+    probe.write_text("def broken(:\n    subprocess.run([\n", encoding="utf-8")
+    violations = _collect_violations(probe)
+    assert violations and "unparseable" in violations[0]
+    direct = _collect_direct_spawn_violations(probe)
+    assert direct and "unparseable" in direct[0]
+
+
+def test_guard_covers_computed_subscript_callables(tmp_path: Path) -> None:
+    """Spawn selected out of a literal collection is still a spawn."""
+    probe = tmp_path / "probe_subscript.py"
+    probe.write_text(
+        "import os\n"
+        "import subprocess\n"
+        "\n"
+        "def via_list_index():\n"
+        "    return [subprocess.run][0](['tool'])\n"
+        "\n"
+        "def via_dict_index():\n"
+        "    return {'r': subprocess.run}['r'](['tool'])\n"
+        "\n"
+        "def via_bound_subscript():\n"
+        "    spawn = [subprocess.Popen][0]\n"
+        "    return spawn(['tool'])\n"
+        "\n"
+        "def via_os_subscript():\n"
+        "    spawn = [os.system][0]\n"
+        "    return spawn('tool')\n"
+        "\n"
+        "def via_nested_subscript():\n"
+        "    return [[subprocess.run]][0][0](['tool'])\n"
+        "\n"
+        "def via_ternary_container(c):\n"
+        "    return [subprocess.run if c else subprocess.Popen][0](['tool'])\n"
+        "\n"
+        "def via_boolop_container(c):\n"
+        "    return [subprocess.run or subprocess.Popen][0](['tool'])\n"
+        "\n"
+        "def via_starred_container():\n"
+        "    return [*[subprocess.run]][0](['tool'])\n"
+        "\n"
+        "def via_bound_nested():\n"
+        "    spawn = [[subprocess.run]][0][0]\n"
+        "    return spawn(['tool'])\n"
+        "\n"
+        "def via_os_nested():\n"
+        "    return [[os.system]][0][0]('tool')\n"
+        "\n"
+        "def via_os_ternary(c):\n"
+        "    return [os.system if c else os.popen][0]('tool')\n"
+        "\n"
+        "def via_os_starred():\n"
+        "    return [*[os.system]][0]('tool')\n",
+        encoding="utf-8",
+    )
+    tree = ast.parse(probe.read_text(encoding="utf-8"))
+    qualnames = {q for _, q in _find_unscrubbed(tree)}
+    assert "via_list_index" in qualnames
+    assert "via_dict_index" in qualnames
+    assert "via_bound_subscript" in qualnames
+    assert "via_nested_subscript" in qualnames
+    assert "via_ternary_container" in qualnames
+    assert "via_boolop_container" in qualnames
+    assert "via_starred_container" in qualnames
+    assert "via_bound_nested" in qualnames
+    direct = {q for _, q in _find_direct_spawns(tree)}
+    assert "via_os_subscript" in direct
+    assert "via_list_index" in direct
+    assert "via_os_nested" in direct
+    assert "via_os_ternary" in direct
+    assert "via_os_starred" in direct
+    assert "via_bound_nested" in direct
 
 
 def test_guard_fails_on_synthetic_violation(tmp_path: Path) -> None:
@@ -3400,6 +3617,31 @@ def test_case_variant_override_cannot_readd_scrubbed_key(
     monkeypatch.setenv(ANCHOR_KEY, "secret")
     env = build_child_env({"amussis_review_anchor_key": "lowercase"})
     assert not any(key.upper() == ANCHOR_KEY for key in env)
+
+
+def test_none_override_deletes_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ``None`` override deletes the key (any casing) — git-probe
+    sentinel for ambient ``GIT_DIR``/``GIT_WORK_TREE``, whose empty
+    spelling git rejects as a path."""
+    monkeypatch.setenv("SENTINEL_DELETE_ME", "present")
+    env = build_child_env({"SENTINEL_DELETE_ME": None, "X_KEEP": "1"})
+    assert "SENTINEL_DELETE_ME" not in env
+    assert env["X_KEEP"] == "1"
+    lowered = build_child_env(
+        {"GIT_DIR": None}, base={"git_dir": "/evil", "PATH": "/bin"}
+    )
+    assert "git_dir" not in lowered
+    assert lowered["PATH"] == "/bin"
+
+
+def test_string_override_replaces_case_variant_key() -> None:
+    env = build_child_env(
+        {"GIT_CONFIG_GLOBAL": "/dev/null"},
+        base={"git_config_global": "/evil", "PATH": "/bin"},
+    )
+    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert "git_config_global" not in env
+    assert env["PATH"] == "/bin"
 
 
 def test_base_honored(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -88,6 +88,40 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Partial-scope qualification reaches every display surface.** A mixed state
+  with a complete dirty detector alongside clean incomplete detectors now
+  carries the top-level qualifier, aligns per-language rows with their
+  recomputed slice, and shows the qualifier in status, plan, scorecard, scan
+  summaries, and communicate-score baselines. The terminal status line also
+  names dimensions that fully abstained alongside partially measured rows.
+  The integrity banner renders the stored scoring reason and prints both the
+  kept and synthesized denominator advice when a mixed reason names both.
+- **Sibling-owned plan members survive reconciliation.** The absence fallback
+  requires an id to be absent from the known-id union, pre-normalization
+  sibling memberships are snapshotted before load normalization by both the
+  post-scan and absent-language sweeps and restored for manual clusters
+  (falling back to the tombstone's origin cluster) without
+  fighting auto-cluster protection, and persisted subjective requests keep
+  stored queue metadata while unscored requests no longer carry a default 100
+  score.
+- **Twin occurrence pairing keeps dispositions on the surviving finding.**
+  When a shrinking occurrence group mixes open and disposition-carrying twins,
+  the disposition record takes the surviving slot, evicted open records park on
+  vacated slots, and equal-count rescans keep index order.
+- **Child-process execution cleanup is bounded and non-masking.** POSIX
+  main-thread calls route SIGTERM through the same tree cleanup and exit
+  `128 + signal`; cleanup failures never replace the original interrupt.
+  Spawn guard coverage includes `getoutput`/`getstatusoutput`,
+  nested collection/conditional callables, star imports, and unparseable
+  files (fail closed). Read-only Git probes neutralize ambient config and
+  placement keys and disable promisor lazy fetch where supported; sibling
+  state reads are bounded at 64 MiB and warn by filename when unreadable,
+  oversize, or truncated.
+- **Python unused-detector and jscpd report boundaries are explicit.**
+  Missing-linter and consent-refusal coverage both use the
+  `tool_execution_refused` reason, distinguished by their remediation text in
+  the trust reference; jscpd report paths must be regular files and share the
+  runner's 16 MiB read cap.
 - **Malformed dimension rows no longer crash reporting.** `compute_health_breakdown`
   skips non-dict dimension entries and the unscored callout treats an
   `AttributeError` as neutral, so a malformed `dimension_scores` payload
@@ -414,14 +448,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 ### Changed
 
 - **Review preparation consolidates same-collector dimensions into family
-  batches.** A default 20-dimension review now produces at most nine
-  investigation batches instead of twenty; each dimension keeps its own
-  evidence list, truncation count, and collector-error entry, and scope
-  filtering still runs before consolidation. The blind packet remains the
-  single reviewer input.
-- **Skill guide enrichment wording corrected.** The guide now says enrich
-  detail must name any slashed path (not only `src/...` or `supabase/...`);
-  `SKILL_VERSION` is 50 and the bundled copy is synced.
+  batches (pre-existing behavior, now pinned).** A default 20-dimension
+  review produces at most nine investigation batches instead of twenty;
+  family batching predates the accompanying test pin. Each dimension keeps
+  its own evidence list, truncation count, and collector-error entry, and
+  scope filtering still runs before consolidation. The blind packet remains
+  the single reviewer input.
+- **Skill guide enrichment wording corrected.** The guide and enrich prompt now
+  require an extension-bearing slashed path such as `src/app.py` (extensionless
+  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 51 and the
+  bundled copy is synced.
 - **Attestation is an operator audit note, not a magic phrase.** `plan
   resolve` / `plan skip` / triage confirmations no longer require the "I have
   actually … not gaming" wording or minimum character counts. A non-empty

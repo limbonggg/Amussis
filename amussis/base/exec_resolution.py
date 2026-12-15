@@ -25,6 +25,7 @@ capped output is never mistaken for complete output.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import ntpath
 import os
 import subprocess
@@ -57,7 +58,7 @@ _CHILD_ENV_SCRUB_KEYS_UPPER: frozenset[str] = frozenset(
 
 
 def build_child_env(
-    overrides: dict[str, str] | None = None,
+    overrides: Mapping[str, str | None] | None = None,
     *,
     base: dict[str, str] | os._Environ[str] | None = None,
 ) -> dict[str, str]:
@@ -67,10 +68,31 @@ def build_child_env(
     tool. Scrub (exact-name, case-insensitive) runs LAST: overrides apply
     first, then scrub keys are stripped unconditionally, so no caller —
     even handing in raw ``os.environ`` — can re-add one under any casing.
+    An override value of ``None`` *deletes* the key (any casing) instead
+    of setting it — the deletion mechanism for ambient keys whose empty
+    spelling is invalid (git rejects ``GIT_DIR=``/``GIT_WORK_TREE=`` as
+    paths, so only removal neutralizes them). Deletions live in the
+    overlay handed to the bounded runner, whose own ``build_child_env``
+    call applies them before ``Popen``; a pre-built env dict re-wrapped
+    as an overlay carries no deletions (absence is not a value), so
+    probe callers pass the overlay itself, never ``build_child_env(...)``
+    of it, to ``run_bounded``.
     """
     source: dict[str, str] = dict(os.environ if base is None else base)
     if overrides:
-        source.update(overrides)
+        override_ids = {key.upper() for key in overrides}
+        for existing in [
+            name for name in source if name.upper() in override_ids
+        ]:
+            source.pop(existing, None)
+        for key, value in overrides.items():
+            if value is None:
+                for existing in [
+                    name for name in source if name.upper() == key.upper()
+                ]:
+                    source.pop(existing, None)
+            else:
+                source[key] = value
     for key in [
         name for name in source if name.upper() in _CHILD_ENV_SCRUB_KEYS_UPPER
     ]:

@@ -67,7 +67,12 @@ from amussis.engine.contracts.issues import utc_now
 from amussis.state_ops import MergeScanOptions, merge_scan
 from amussis.state_io import StateModel, get_state_dir, work_items_of
 from amussis.state_ops import scan_path_of
-from amussis.engine.plan_state import load_plan, plan_lock, save_plan
+from amussis.engine.plan_state import (
+    load_plan,
+    plan_lock,
+    raw_cluster_memberships,
+    save_plan,
+)
 from amussis.languages.framework import available_langs, get_lang
 from amussis.state_io import load_state, mutate_state, save_state
 
@@ -420,12 +425,14 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     try:
         with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
             plan = load_plan(plan_path)
+            raw_members = raw_cluster_memberships(plan_path)
             known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
             changed, _resurfaced = apply_plan_reconciliation(
                 plan,
                 state,
                 known_ids=known_ids,
                 has_unreadable_sibling=has_unreadable,
+                raw_members=raw_members,
             )
             if not changed:
                 return

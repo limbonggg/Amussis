@@ -330,14 +330,16 @@ def _print_confidence_integrity(score_confidence: dict[str, Any]) -> None:
 
 
 def _print_scoring_integrity(scoring_integrity: object) -> None:
-    """Print detectors that reported findings without a scan denominator.
+    """Print the stored reason each degraded detector was marked.
 
-    ``_synthesize_denominators`` substitutes a synthesized denominator so a
-    detector with open findings cannot score a perfect 100. That keeps the score
-    honest but not exact: the denominator comes from the findings themselves, so
-    the resulting pass rate is a lower bound. Without this line the state field
-    that records the substitution has no reader and the substitution is
-    invisible.
+    Scoring classifies the degradation when it writes
+    ``scoring_integrity.reason``: a fresh detector with no denominator
+    got a synthesized one (``_synthesize_denominators`` -- a lower
+    bound, never a perfect 100), while a kept incomplete, migrated or
+    legacy denominator was recorded as-is. Render that stored reason
+    verbatim and advise the synthesized denominator only for the fresh
+    case it names; otherwise the banner would claim a scan reported
+    nothing when it reported an incomplete basis.
     """
     if not isinstance(scoring_integrity, dict):
         return
@@ -349,19 +351,43 @@ def _print_scoring_integrity(scoring_integrity: object) -> None:
     if len(names) > 3:
         preview += f", +{len(names) - 3} more"
     plural = "s" if len(names) != 1 else ""
-    print(
-        colorize(
-            f"  ⚠ {len(names)} detector{plural} reported findings without a scan "
-            f"denominator ({preview})",
-            "yellow",
+    reason = str(scoring_integrity.get("reason") or "").strip()
+    if reason:
+        print(
+            colorize(
+                f"  ⚠ {len(names)} detector{plural} ({preview}): "
+                f"{safe_display(reason, limit=0)}",
+                "yellow",
+            )
         )
-    )
-    print(
-        colorize(
-            "    Their scores use a synthesized denominator — treat them as a lower bound.",
-            "dim",
+    else:
+        print(
+            colorize(
+                f"  ⚠ {len(names)} detector{plural} reported findings without a scan "
+                f"denominator ({preview})",
+                "yellow",
+            )
         )
+    clauses = [part.strip() for part in reason.split(";") if part.strip()]
+    fresh = not clauses or any(
+        "without a scan denominator" in part for part in clauses
     )
+    kept = any("without a scan denominator" not in part for part in clauses)
+    if fresh:
+        print(
+            colorize(
+                "    Their scores use a synthesized denominator — treat them as a lower bound.",
+                "dim",
+            )
+        )
+    if kept:
+        print(
+            colorize(
+                "    The recorded denominator is kept as-is — scores sharing it "
+                "rest on incomplete evidence.",
+                "dim",
+            )
+        )
 
 
 def show_score_integrity(state: StateModel, diff: dict[str, Any]) -> None:

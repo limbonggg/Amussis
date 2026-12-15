@@ -32,6 +32,7 @@ from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
 from amussis.engine.concerns import generate_concerns
+from amussis.engine.state_api import partial_scope_qualification
 from amussis.state_io import StateModel
 from amussis.state_score_snapshot import (
     incomplete_scope_qualification,
@@ -344,7 +345,12 @@ def show_score_delta(
         new, prev_overall, prev_objective, prev_strict, prev_verified,
         non_comparable_reason,
     )
-    qualification = incomplete_scope_qualification(state)
+    # Display only: the incomplete-only control-flow branch above keeps
+    # its narrower reading; here the mixed-state helper also names
+    # fully-abstained dimensions.
+    qualification = incomplete_scope_qualification(
+        state
+    ) or partial_scope_qualification(state)
     if qualification:
         print(colorize(f"  Partial scope: {qualification}.", "yellow"))
     show_score_attribution(state)

@@ -27,6 +27,7 @@ from amussis.engine._plan.sync.reconcile_core import (
     _prune_existing_superseded_references,
     _prune_old_superseded,
     _referenced_plan_issue_ids,
+    _restore_sibling_kept_memberships,
     _supersede_dead_references,
     _supersede_nonactionable_action_references,
 )
@@ -84,7 +85,11 @@ def _member_absence_evidenced(
                 continue
             if coerce_mapping(issues[target]).get("status") in _ALIVE_STATUSES:
                 return True
-    return known_ids is not None and not has_unreadable_sibling
+    return (
+        known_ids is not None
+        and fid not in known_ids
+        and not has_unreadable_sibling
+    )
 
 
 def _complete_empty_manual_clusters(
@@ -312,6 +317,7 @@ def reconcile_plan_after_scan(
     *,
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
+    raw_members: dict[str, list[str]] | None = None,
 ) -> ReconcileResult:
     """Reconcile plan against current state after a scan.
 
@@ -327,8 +333,48 @@ def reconcile_plan_after_scan(
     readable state are still superseded. Omit both for single-state callers
     (legacy behavior).
     """
+    # Snapshot memberships before normalization: superseded ids are
+    # stripped there, ahead of every known_ids guard below. Production
+    # callers pass the raw on-disk map because load normalization already
+    # stripped them from the live plan.
+    if raw_members is not None:
+        pre_normalize_members = {
+            name: list(members) for name, members in raw_members.items()
+        }
+    else:
+        pre_normalize_members = {
+            name: [
+                fid
+                for fid in coerce_sequence(cluster.get("issue_ids"))
+                if isinstance(fid, str)
+            ]
+            for name, cluster in coerce_mapping(plan.get("clusters")).items()
+            if isinstance(cluster, dict)
+        }
     ensure_plan_defaults(plan)
     ensure_state_defaults(state)
+    # Seed from superseded entries that recorded their origin cluster:
+    # normalization strips superseded ids from cluster memberships, so
+    # the raw snapshot or tombstone origin is the only remaining proof.
+    for fid, entry in coerce_mapping(plan.get("superseded")).items():
+        if not isinstance(fid, str) or not isinstance(entry, dict):
+            continue
+        origin = entry.get("origin_cluster")
+        if not isinstance(origin, str) or not origin:
+            continue
+        cluster = coerce_mapping(plan.get("clusters")).get(origin)
+        if not isinstance(cluster, dict) or cluster.get("auto"):
+            continue
+        if not id_kept_from_other_language(
+            state,
+            fid,
+            known_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        ):
+            continue
+        members = pre_normalize_members.setdefault(origin, [])
+        if fid not in members:
+            members.append(fid)
     clear_protected_triage_artifacts(plan, state)
     result = ReconcileResult()
     now = utc_now()
@@ -340,6 +386,14 @@ def reconcile_plan_after_scan(
         result=result,
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
+    )
+    _restore_sibling_kept_memberships(
+        plan,
+        state,
+        snapshot=pre_normalize_members,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        result=result,
     )
     referenced_ids = _referenced_plan_issue_ids(plan)
 

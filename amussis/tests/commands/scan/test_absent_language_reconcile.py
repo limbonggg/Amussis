@@ -22,6 +22,7 @@ from amussis.app.commands.scan import absent_language_reconcile as mod
 from amussis.app.commands.scan.cmd import _reconcile_absent_languages
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
+from amussis.engine.plan_ops import add_to_cluster, create_cluster
 from amussis.engine.plan_state import load_plan, save_plan
 from amussis.state_io import save_state
 from amussis.tests.state.test_state import _make_raw_issue
@@ -291,6 +292,53 @@ def test_plan_references_to_swept_findings_are_superseded(
     assert "smells::gone.py::dead" in reloaded["superseded"]
     assert "smells::gone.py::dead" not in reloaded["queue_order"]
     assert "smells::keep.js::x" in reloaded["queue_order"]
+
+def test_supersede_swept_plan_restores_sibling_member_from_raw_plan(
+    tmp_path, set_project_root
+):
+    root = set_project_root
+    state_dir = root / ".amussis"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    state_path = state_dir / "state.json"
+    sibling = "smells::keep.js::x"
+    dead = "smells::gone.py::dead"
+    sibling_path = state_dir / "state-javascript.json"
+    sibling_path.write_text(
+        json.dumps(
+            {"work_items": {sibling: {"id": sibling, "status": "open"}}}
+        ),
+        encoding="utf-8",
+    )
+    state = empty_state()
+    state["last_scan"] = _SCANNED_AT
+    dead_issue = _open_issue(dead, "gone.py")
+    dead_issue["status"] = "auto_resolved"
+    state["work_items"][dead] = dead_issue
+    plan_path = state_dir / "plan.json"
+    plan = empty_plan()
+    plan["queue_order"] = [sibling, dead]
+    create_cluster(plan, "c")
+    add_to_cluster(plan, "c", [sibling, dead])
+    plan["clusters"]["c"]["execution_status"] = "active"
+    plan["superseded"][sibling] = {
+        "original_id": sibling,
+        "original_detector": "smells",
+        "original_file": "keep.js",
+        "original_summary": "",
+        "status": "superseded",
+        "superseded_at": "2026-11-01T00:00:00Z",
+        "remapped_to": None,
+        "candidates": [],
+    }
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+    mod._supersede_swept_plan(state_path, state)
+
+    reloaded = load_plan(plan_path)
+    assert sibling in reloaded["clusters"]["c"]["issue_ids"]
+    assert sibling not in reloaded["superseded"]
+    assert dead in reloaded["superseded"]
+
 
 def test_manual_disposition_in_absent_language_stays_put(tmp_path, set_project_root):
     """Deletion never flips a wontfix, with or without a scan behind it."""

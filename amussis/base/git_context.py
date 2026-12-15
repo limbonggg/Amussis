@@ -8,11 +8,7 @@ import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 
-from amussis.base.exec_resolution import (
-    build_child_env,
-    prepare_spawn_command,
-    resolve_tool_path,
-)
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.process_runner import run_bounded
 
 logger = logging.getLogger(__name__)
@@ -99,6 +95,68 @@ def read_only_git_config_env() -> dict[str, str]:
     return env
 
 
+#: Ambient git placement/config env keys a read-only probe must never
+#: inherit. ``GIT_CONFIG_PARAMETERS`` carries command-line-shaped config
+#: from the environment; ``GIT_CONFIG_GLOBAL``/``GIT_CONFIG_SYSTEM``
+#: redirect which config files git reads (repo-local
+#: config is attacker-controlled, and an ambient redirect can point git at
+#: a repo-shipped config file); ``GIT_CONFIG_NOSYSTEM`` closes the system
+#: file the same way. All are neutralized by value below (``os.devnull``
+#: for file redirects, empty for the parameter list — git treats an empty
+#: ``GIT_CONFIG_PARAMETERS`` as no parameters, verified on git 2.56).
+#: ``GIT_DIR``/``GIT_WORK_TREE`` and the other placement keys
+#: (``GIT_COMMON_DIR``, ``GIT_INDEX_FILE``, ``GIT_OBJECT_DIRECTORY``,
+#: ``GIT_ALTERNATE_OBJECT_DIRECTORIES``, ``GIT_NAMESPACE``) instead map
+#: to ``None`` — the :func:`amussis.base.exec_resolution.build_child_env`
+#: deletion sentinel: git rejects their empty spelling as an invalid path
+#: (verified: ``fatal: not a git repository: ''``), so blanking them would
+#: break every probe rather than unset them; only removal neutralizes them.
+#: ``GIT_NO_LAZY_FETCH=1`` disables promisor lazy fetch (verified on git
+#: 2.56: a blobless clone's missing blob then fails instead of fetching
+#: from the repo-configured promisor remote, whose fetch may invoke
+#: credential helpers/transport programs), so ``log --name-only`` on a
+#: partial clone cannot silently reach the network or a repo-named
+#: fetch program; the missing object simply degrades the probe.
+GIT_PROBE_ENV_OVERLAY: dict[str, str | None] = {
+    "GIT_CONFIG_PARAMETERS": "",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_NO_LAZY_FETCH": "1",
+    "GIT_DIR": None,
+    "GIT_WORK_TREE": None,
+    "GIT_COMMON_DIR": None,
+    "GIT_INDEX_FILE": None,
+    "GIT_OBJECT_DIRECTORY": None,
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES": None,
+    "GIT_NAMESPACE": None,
+}
+
+
+def read_only_git_env() -> dict[str, str | None]:
+    """Env overlay for read-only git probes: neutral config + ambient keys.
+
+    Combines the ``GIT_CONFIG_COUNT``/``KEY_n``/``VALUE_n`` pairs of
+    :func:`read_only_git_config_env` (the same ``-c`` overrides, in env
+    form) with :data:`GIT_PROBE_ENV_OVERLAY`. Pass the result *as the
+    overlay* to ``run_bounded(env=...)`` — never pre-build it with
+    ``build_child_env``: the runner rebuilds the child env from
+    ``os.environ`` plus this overlay (applying the ``None`` deletions),
+    while a pre-built dict passed as an overlay would let ambient
+    ``GIT_DIR``/``GIT_WORK_TREE`` resurrect from ``os.environ``.
+    Probe-scoped only: the ambient keys are neutralized for these
+    bounded read-only probes, never stripped from children generally.
+
+    Boundary, stated plainly: this overlay reaches only probes routed
+    through this module's helpers (and ``git_churn``). Other callers
+    that invoke :func:`read_only_git_argv` with a plain
+    ``build_child_env()`` still inherit the ambient keys above; the
+    ``-c`` argv overrides still apply there, but an ambient
+    ``GIT_DIR`` can redirect such a probe at a different repository.
+    """
+    return {**read_only_git_config_env(), **GIT_PROBE_ENV_OVERLAY}
+
+
 @dataclass(frozen=True)
 class GitContext:
     available: bool
@@ -120,7 +178,7 @@ def _run_git_command(*args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         timeout=_GIT_TIMEOUT,
-        env=build_child_env(),
+        env=read_only_git_env(),
     )
 
 
@@ -186,13 +244,18 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
             capture_output=True,
             text=False,
             timeout=_GIT_TIMEOUT,
-            env=build_child_env(),
+            env=read_only_git_env(),
             scan_root=cwd,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
         logger.debug("git check-ignore unavailable: %s", exc)
         return set()
-    if result.returncode != 0 or getattr(result, "truncated", False):
+    if getattr(result, "truncated", False):
+        logger.warning(
+            "git check-ignore output truncated; treating paths as not ignored"
+        )
+        return set()
+    if result.returncode != 0:
         return set()
     raw = result.stdout if isinstance(result.stdout, bytes) else (result.stdout or "").encode("utf-8", "replace")
     ignored = set(raw.decode("utf-8", errors="replace").split("\0"))
@@ -212,7 +275,7 @@ def update_pr_body(pr_number: int, body: str) -> bool:
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT * 3,
-            env=build_child_env(read_only_git_config_env()),
+            env=read_only_git_env(),
         )
         if getattr(result, "truncated", False):
             logger.warning("gh pr edit unavailable: output truncated")
@@ -227,11 +290,13 @@ def update_pr_body(pr_number: int, body: str) -> bool:
 
 
 __all__ = [
+    "GIT_PROBE_ENV_OVERLAY",
     "GitContext",
     "READ_ONLY_GIT_CONFIG",
     "detect_git_context",
     "git_ignored_paths",
     "read_only_git_argv",
     "read_only_git_config_env",
+    "read_only_git_env",
     "update_pr_body",
 ]

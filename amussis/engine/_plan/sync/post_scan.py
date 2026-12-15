@@ -19,7 +19,12 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
 from amussis.engine._plan.schema.constants import is_synthetic_id
-from amussis.engine._plan.persistence import load_plan, plan_lock, save_plan
+from amussis.engine._plan.persistence import (
+    load_plan,
+    plan_lock,
+    raw_cluster_memberships,
+    save_plan,
+)
 from amussis.engine._plan.lifecycle.mode import (
     carry_forward_subjective_review,
     current_lifecycle_phase,
@@ -48,6 +53,53 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _PLAN_LOCK_TIMEOUT = 30.0
+
+#: Cap for one sibling state read, mirroring the runtime text-read ceiling
+#: (``runtime_state._MAX_READ_BYTES``, 64 MiB). A sibling past the cap is
+#: unreadable (fail closed), never parsed from a partial prefix.
+_SIBLING_STATE_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _read_sibling_state(sibling: Path) -> dict[str, Any] | None:
+    """Parse one sibling doc under the read cap; ``None`` when unreadable.
+
+    Oversized, unparseable, and non-object siblings all return ``None``
+    (the caller fails closed, possibly-alive ids) and each warns naming
+    the file — a sibling that cannot be read must not degrade silently.
+    """
+    try:
+        with sibling.open("rb") as handle:
+            raw = handle.read(_SIBLING_STATE_MAX_BYTES + 1)
+    except OSError as exc:
+        logger.warning(
+            "Sibling state %s unreadable; treating its ids as possibly alive: %s",
+            sibling, exc,
+        )
+        return None
+    if len(raw) > _SIBLING_STATE_MAX_BYTES:
+        logger.warning(
+            "Sibling state %s exceeds the %s-byte read cap; treating its "
+            "ids as possibly alive",
+            sibling, _SIBLING_STATE_MAX_BYTES,
+        )
+        return None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        logger.warning(
+            "Sibling state %s unparseable; treating its ids as possibly "
+            "alive: %s",
+            sibling, exc,
+        )
+        return None
+    if not isinstance(payload, dict):
+        logger.warning(
+            "Sibling state %s is not a JSON object; treating its ids as "
+            "possibly alive",
+            sibling,
+        )
+        return None
+    return payload
 
 
 @dataclass(frozen=True)
@@ -100,12 +152,8 @@ def collect_known_issue_ids(
     for sibling in sorted(state_path.parent.glob("state-*.json")):
         if sibling.name == state_path.name:
             continue
-        try:
-            payload = json.loads(sibling.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
-            has_unreadable = True
-            continue
-        if not isinstance(payload, dict):
+        payload = _read_sibling_state(sibling)
+        if payload is None:
             has_unreadable = True
             continue
         if not isinstance(payload.get("work_items"), dict) and not isinstance(
@@ -115,6 +163,11 @@ def collect_known_issue_ids(
             # state: ids it may own stay possibly alive (fail closed),
             # mirroring the absent-language sweep's document check.
             # An empty mapping still counts as readable-but-empty.
+            logger.warning(
+                "Sibling state %s has no issue mapping; treating its ids "
+                "as possibly alive",
+                sibling,
+            )
             has_unreadable = True
             continue
         sibling_items = (
@@ -167,6 +220,7 @@ def apply_plan_reconciliation(
     *,
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
+    raw_members: dict[str, list[str]] | None = None,
 ) -> tuple[bool, int]:
     """Reconcile the plan against the scanned state.
 
@@ -181,6 +235,7 @@ def apply_plan_reconciliation(
         state,
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
+        raw_members=raw_members,
     )
     return bool(recon.changes), len(recon.resurfaced)
 
@@ -245,6 +300,7 @@ def _reconcile_plan_post_scan_locked(
     """Body of :func:`reconcile_plan_post_scan`; the plan lock is already held."""
     try:
         plan = load_plan(plan_path)
+        raw_members = raw_cluster_memberships(plan_path)
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.warning("Plan reconciliation skipped (load failed): %s", exc)
         # Nothing was reconciled, so the state the scan already saved is final.
@@ -290,6 +346,7 @@ def _reconcile_plan_post_scan_locked(
         state=state,
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
+        raw_members=raw_members,
     )
     dirty = post_scan_changed or dirty
     # Post-structural verdict is truth: a scan whose supersession drains

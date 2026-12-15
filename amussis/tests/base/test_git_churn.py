@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 from datetime import datetime, timedelta
@@ -283,3 +284,61 @@ def test_collect_file_churn_truncated_log_counts_nothing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(churn_mod, "run_bounded", _fake_run_bounded)
     assert collect_file_churn(repo) == {}
+
+
+def test_collect_file_churn_truncated_log_warns(tmp_path, monkeypatch, caplog):
+    """Truncation degrades loudly (warning), not at debug only."""
+    import amussis.base.git_churn as churn_mod
+    from amussis.base.process_runner import BoundedCompletedProcess
+
+    repo = _make_churn_repo(tmp_path)
+    monkeypatch.setattr(churn_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+
+    def _fake_run_bounded(cmd, **_kwargs):
+        if "log" in cmd:
+            return BoundedCompletedProcess(
+                cmd, 0, "src/a.py\n", "", output_truncated=True
+            )
+        return BoundedCompletedProcess(cmd, 0, "abc123\n", "")
+
+    monkeypatch.setattr(churn_mod, "run_bounded", _fake_run_bounded)
+    with caplog.at_level(logging.WARNING, logger="amussis.base.git_churn"):
+        assert collect_file_churn(repo) == {}
+    assert "truncated" in caplog.text
+
+
+def test_collect_file_churn_passes_neutral_git_env_overlay(
+    tmp_path, monkeypatch
+):
+    """Ambient git placement/config keys never reach churn probes.
+
+    The overlay handed to ``run_bounded`` carries the neutralization
+    (``None`` deletion sentinel for ``GIT_DIR``/``GIT_WORK_TREE``);
+    the runner applies it when building the Popen env (pinned at the
+    Popen layer in the git-context tests).
+    """
+    import amussis.base.git_churn as churn_mod
+
+    real_run_bounded = churn_mod.run_bounded
+    seen_envs: list[object] = []
+
+    def capturing_run(argv, **kwargs):
+        seen_envs.append(kwargs.get("env"))
+        return real_run_bounded(argv, **kwargs)
+
+    repo = _make_churn_repo(tmp_path)
+    monkeypatch.setenv("GIT_DIR", "/evil/.git")
+    monkeypatch.setenv("GIT_WORK_TREE", "/evil")
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=/evil/fs'")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/evil/system")
+    monkeypatch.setattr("amussis.base.git_churn.run_bounded", capturing_run)
+
+    assert collect_file_churn(repo) == {"src/a.py": 3, "src/b.py": 2, "src/c.py": 1}
+    assert seen_envs
+    for env in seen_envs:
+        assert env["GIT_DIR"] is None
+        assert env["GIT_WORK_TREE"] is None
+        assert env["GIT_CONFIG_PARAMETERS"] == ""
+        assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+        assert env["GIT_CONFIG_SYSTEM"] == os.devnull
+        assert env["GIT_NO_LAZY_FETCH"] == "1"

@@ -7,6 +7,7 @@ data structures, mocking only at I/O boundaries (load_plan, save_plan).
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1065,6 +1066,48 @@ def test_sibling_without_issue_mapping_fails_closed(
     )
 
     assert has_unreadable is True
+
+
+def test_sibling_failures_warn_naming_the_file(tmp_path: Path, caplog) -> None:
+    """Malformed/keyless siblings fail closed *and* warn naming the file."""
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    (tmp_path / "state-rust.json").write_text("{not json")
+    (tmp_path / "state-go.json").write_text(json.dumps({"unrelated": 1}))
+
+    with caplog.at_level(logging.WARNING, logger=post_scan_mod.__name__):
+        _known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+            state_path, {"work_items": {}}
+        )
+
+    assert has_unreadable is True
+    assert "state-rust.json" in caplog.text
+    assert "state-go.json" in caplog.text
+
+
+def test_oversized_sibling_fails_closed_without_parsing_prefix(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """A sibling past the read cap is unreadable (fail closed), warned
+    by name, and never parsed from a partial prefix — even when the
+    prefix alone is valid JSON carrying ids."""
+    assert post_scan_mod._SIBLING_STATE_MAX_BYTES == 64 * 1024 * 1024
+    monkeypatch.setattr(post_scan_mod, "_SIBLING_STATE_MAX_BYTES", 32)
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    payload = json.dumps(
+        {"work_items": {"unused::src/lib.rs::helper": {}}, "pad": "x" * 64}
+    )
+    (tmp_path / "state-rust.json").write_text(payload)
+
+    with caplog.at_level(logging.WARNING, logger=post_scan_mod.__name__):
+        known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+            state_path, {"work_items": {}}
+        )
+
+    assert has_unreadable is True
+    assert known_ids == set()
+    assert "state-rust.json" in caplog.text
 
 
 def test_sibling_with_empty_issue_mapping_is_readable(tmp_path: Path) -> None:

@@ -40,6 +40,7 @@ from amussis.engine._plan.persistence import (
     mutate_plan,
     plan_lock,
     plan_path_for_state,
+    raw_cluster_memberships,
     resolve_plan_load_status,
     save_plan,
 )
@@ -168,6 +169,7 @@ __all__ = [
     "plan_lock",
     "plan_path_for_state",
     "purge_uncommitted_ids",
+    "raw_cluster_memberships",
     "record_commit",
     "remove_rule",
     "format_constraints",

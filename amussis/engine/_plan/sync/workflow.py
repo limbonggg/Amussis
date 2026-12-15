@@ -31,6 +31,7 @@ from amussis.engine.contracts.plan_types import (
 from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.contracts.state_types import StateModel
+from amussis.engine.state_api import whole_document_scope_qualification
 
 from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from .context import has_objective_backlog
@@ -41,11 +42,7 @@ if TYPE_CHECKING:
 _PENDING_IMPORT_SCORES_KEY: Literal["pending_import_scores"] = "pending_import_scores"
 
 
-def _get_refresh_state(plan: PlanModel) -> RefreshState | None:
-    return plan["refresh_state"]
-
-
-def _ensure_refresh_state(plan: PlanModel) -> RefreshState:
+def _refresh_state(plan: PlanModel) -> RefreshState | None:
     return plan["refresh_state"]
 
 
@@ -138,7 +135,7 @@ def pending_import_scores_meta(
     state: StateModel,
 ) -> PendingImportScoresMeta | None:
     """Return queued score-import metadata without mutating the plan."""
-    refresh_state = _get_refresh_state(plan)
+    refresh_state = _refresh_state(plan)
     if refresh_state is not None:
         meta = PendingImportScoresMeta.from_mapping(
             refresh_state.get(_PENDING_IMPORT_SCORES_KEY)
@@ -196,7 +193,7 @@ def _clear_pending_import_scores(plan: PlanModel) -> None:
     order = plan["queue_order"]
     if WORKFLOW_IMPORT_SCORES_ID in order:
         order[:] = [item for item in order if item != WORKFLOW_IMPORT_SCORES_ID]
-    refresh_state = _get_refresh_state(plan)
+    refresh_state = _refresh_state(plan)
     if refresh_state is not None:
         refresh_state.pop(_PENDING_IMPORT_SCORES_KEY, None)
 
@@ -265,7 +262,7 @@ def _subjective_review_current_for_cycle(
     if not _no_unscored(state, policy):
         return False
 
-    refresh_state = _get_refresh_state(plan)
+    refresh_state = _refresh_state(plan)
     if refresh_state is None:
         return True
 
@@ -292,28 +289,17 @@ def _inject(plan: PlanModel, item_id: str) -> QueueSyncResult:
     if item_id not in order:
         order.append(item_id)
     normalize_queue_workflow_and_triage_prefix(order)
-    skipped = coerce_mapping(plan["skipped"])
-    skipped.pop(item_id, None)
+    coerce_mapping(plan["skipped"]).pop(item_id, None)
     return QueueSyncResult(injected=[item_id])
 
 
 def clear_score_communicated_sentinel(plan: PlanModel) -> None:
-    """Clear the ``previous_plan_start_scores`` sentinel.
-
-    Call this in import/scan pre-steps when a trusted import completes or
-    a cycle boundary resets.  The sentinel gates ``sync_communicate_score_needed``
-    — clearing it allows communicate-score to re-inject next cycle.
-    """
+    """Clear the ``previous_plan_start_scores`` sentinel gating communicate-score."""
     plan.pop("previous_plan_start_scores", None)
 
 
 def clear_create_plan_sentinel(plan: PlanModel) -> None:
-    """Clear the ``create_plan_resolved_this_cycle`` sentinel.
-
-    Call this at the same cycle-boundary points as
-    ``clear_score_communicated_sentinel`` so that ``sync_create_plan_needed``
-    can re-inject ``workflow::create-plan`` in the next cycle.
-    """
+    """Clear the ``create_plan_resolved_this_cycle`` sentinel gating create-plan."""
     plan.pop("create_plan_resolved_this_cycle", None)
 
 
@@ -370,8 +356,7 @@ def sync_create_plan_needed(
         if WORKFLOW_CREATE_PLAN_ID not in order:
             return _EMPTY()
         order[:] = [item for item in order if item != WORKFLOW_CREATE_PLAN_ID]
-        skipped = coerce_mapping(plan["skipped"])
-        skipped.pop(WORKFLOW_CREATE_PLAN_ID, None)
+        coerce_mapping(plan["skipped"]).pop(WORKFLOW_CREATE_PLAN_ID, None)
         return QueueSyncResult(pruned=[WORKFLOW_CREATE_PLAN_ID])
 
     if WORKFLOW_CREATE_PLAN_ID in order:
@@ -408,7 +393,7 @@ def sync_import_scores_needed(
     """
     ensure_plan_defaults(plan)
     order: list[str] = plan["queue_order"]
-    refresh_state = _ensure_refresh_state(plan)
+    refresh_state = plan["refresh_state"]
     pending_meta = PendingImportScoresMeta.from_mapping(
         refresh_state.get(_PENDING_IMPORT_SCORES_KEY)
     )
@@ -482,7 +467,7 @@ def sync_communicate_score_needed(
         return _EMPTY()
 
     if current_scores is not None:
-        _rebaseline_plan_start_scores(plan, current_scores)
+        _rebaseline_plan_start_scores(plan, current_scores, state)
     if not plan.get("previous_plan_start_scores"):
         plan["previous_plan_start_scores"] = {}
     return QueueSyncResult(auto_resolved=[WORKFLOW_COMMUNICATE_SCORE_ID])
@@ -491,8 +476,14 @@ def sync_communicate_score_needed(
 def _rebaseline_plan_start_scores(
     plan: PlanModel,
     scores: ScoreSnapshot,
+    state: StateModel,
 ) -> None:
-    """Snapshot the current score as the new baseline, preserving the old one."""
+    """Snapshot the current score as the new baseline, preserving the old one.
+
+    The qualification is re-derived from *state*, never copied from the
+    old baseline: a partial current measurement starts a cycle that
+    must not present as clean.
+    """
     old_start = plan["plan_start_scores"]
     if not isinstance(old_start, dict) or not old_start:
         return
@@ -500,15 +491,16 @@ def _rebaseline_plan_start_scores(
         return
 
     plan["previous_plan_start_scores"] = cast(PlanStartScores, dict(old_start))
-    plan["plan_start_scores"] = cast(
-        PlanStartScores,
-        {
-            "strict": scores.strict,
-            "overall": scores.overall,
-            "objective": scores.objective,
-            "verified": scores.verified,
-        },
-    )
+    new_start: dict[str, object] = {
+        "strict": scores.strict,
+        "overall": scores.overall,
+        "objective": scores.objective,
+        "verified": scores.verified,
+    }
+    if (qualification := whole_document_scope_qualification(state)) is not None:
+        new_start["partial_scope"] = True
+        new_start["scope_qualification"] = qualification
+    plan["plan_start_scores"] = cast(PlanStartScores, new_start)
 
 
 __all__ = [

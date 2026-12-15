@@ -29,6 +29,7 @@ from amussis.state_score_snapshot import (
     incomplete_scope_qualification,
     measured_score_snapshot,
 )
+from amussis.engine.state_api import partial_scope_qualification
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 from amussis.engine.scorecard import projection as scorecard_projection_mod
@@ -338,7 +339,9 @@ def print_llm_summary(
     scores = _load_scores(state)
 
     if _llm_summary_empty(scores, dim_scores):
-        qualification = incomplete_scope_qualification(state)
+        qualification = incomplete_scope_qualification(
+            state
+        ) or partial_scope_qualification(state)
         if qualification:
             print(f"Scores unavailable. Partial scope: {qualification}.")
         return

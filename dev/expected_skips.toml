@@ -626,6 +626,11 @@ platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): creating symlinks needs a privilege Windows CI does not grant."
 
 [[skip]]
+nodeid = "amussis.tests.detectors.test_jscpd_process.test_symlink_to_directory_report_is_unmeasured"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
 nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
 platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
@@ -644,6 +649,16 @@ reason = "POSIX process-group kill: the timeout fixture needs POSIX process-grou
 nodeid = "amussis.tests.base.test_process_runner.test_sigint_terminates_child_and_grandchild"
 platform = "win32"
 reason = "POSIX process-group SIGINT delivery only; Windows interrupt cleanup is covered by the fake-process tests in the same module."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_process_runner.test_sigterm_handler_restored_after_success_and_interrupt"
+platform = "win32"
+reason = "SIGTERM handler is POSIX-only by design; the test skips on Windows."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_process_runner.test_sigterm_terminates_child_and_grandchild"
+platform = "win32"
+reason = "POSIX SIGTERM delivery to the waiting parent only; the test skips on Windows."
 
 [[skip]]
 nodeid = "amussis.tests.base.test_exec_resolution.TestRunBounded.test_stdin_timeout_kills_tree_after_delivering_input"

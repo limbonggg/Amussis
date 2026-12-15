@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 from pathlib import Path
@@ -160,6 +161,81 @@ def test_git_ignored_paths_truncated_list_is_empty(monkeypatch) -> None:
 
     monkeypatch.setattr(git_mod, "run_bounded", _truncated)
     assert git_mod.git_ignored_paths(["a.py"], "/repo") == set()
+
+
+def test_git_ignored_paths_truncated_warns(monkeypatch, caplog) -> None:
+    """Truncation degrades loudly (warning), not silently."""
+    monkeypatch.setattr(git_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+
+    def _truncated(cmd, **_kwargs):
+        return BoundedCompletedProcess(
+            cmd, 0, b"a.py\x00", b"", output_truncated=True
+        )
+
+    monkeypatch.setattr(git_mod, "run_bounded", _truncated)
+    with caplog.at_level(logging.WARNING, logger="amussis.base.git_context"):
+        assert git_mod.git_ignored_paths(["a.py"], "/repo") == set()
+    assert "truncated" in caplog.text
+
+
+def test_git_probe_popen_env_neutralizes_ambient_git_keys(monkeypatch) -> None:
+    """The env handed to ``Popen`` (not just the overlay) is neutralized.
+
+    The runner rebuilds the child env from ``os.environ`` plus the
+    probe overlay, so the ``None`` deletions for ambient
+    ``GIT_DIR``/``GIT_WORK_TREE`` must survive that rebuild — asserting
+    the overlay dict alone would miss a resurrection from ``os.environ``.
+    """
+    captured_envs: list[dict[str, str]] = []
+
+    class _FakePopen:
+        stdout: object = None
+        stderr: object = None
+        stdin: object = None
+
+        def __init__(self, _cmd, **kwargs):
+            captured_envs.append(kwargs.get("env") or {})
+            self.returncode = 0
+
+        def communicate(self, input=None, timeout=None):
+            return ("abcdef1234567890\n", "")
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            self.returncode = -9
+
+    monkeypatch.setattr(git_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+    monkeypatch.setattr(subprocess, "Popen", _FakePopen)
+    monkeypatch.setenv("GIT_DIR", "/evil/.git")
+    monkeypatch.setenv("GIT_WORK_TREE", "/evil")
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=/evil/fs'")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/evil/global")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/evil/system")
+    monkeypatch.setenv("GIT_COMMON_DIR", "/evil/common")
+    monkeypatch.setenv("GIT_INDEX_FILE", "/evil/index")
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", "/evil/objects")
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", "/evil/alt")
+    monkeypatch.setenv("GIT_NAMESPACE", "evil")
+
+    ctx = git_mod.detect_git_context()
+
+    assert ctx.available is True
+    assert captured_envs
+    for env in captured_envs:
+        lowered = {key.upper(): value for key, value in env.items()}
+        assert "GIT_DIR" not in lowered
+        assert "GIT_WORK_TREE" not in lowered
+        assert lowered["GIT_CONFIG_PARAMETERS"] == ""
+        assert lowered["GIT_CONFIG_GLOBAL"] == os.devnull
+        assert lowered["GIT_CONFIG_SYSTEM"] == os.devnull
+        assert lowered["GIT_NO_LAZY_FETCH"] == "1"
+        assert "GIT_COMMON_DIR" not in lowered
+        assert "GIT_INDEX_FILE" not in lowered
+        assert "GIT_OBJECT_DIRECTORY" not in lowered
+        assert "GIT_ALTERNATE_OBJECT_DIRECTORIES" not in lowered
+        assert "GIT_NAMESPACE" not in lowered
 
 
 def test_update_pr_body_truncated_output_is_not_success(monkeypatch) -> None:

@@ -111,6 +111,80 @@ def test_objective_profile_suppresses_persisted_requests_and_all_queue_callers()
     assert state["work_items"][request["id"]]["status"] == "open"
 
 
+def _persisted_request(**overrides) -> dict:
+    request = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "file": ".",
+        "tier": 4,
+        "confidence": "low",
+        "status": "open",
+        "kind": "issue",
+        "summary": "Naming quality needs review",
+        "detail": {"dimension": "naming_quality", "reason": "stale"},
+    }
+    request.update(overrides)
+    return request
+
+
+def test_persisted_request_preserves_stored_queue_metadata() -> None:
+    """Stored queue fields win; a snapshot build must not overwrite them.
+
+    The dimension computes to 70.0 and the stale reason computes to
+    ``initial_review=False``, so every assertion below separates the
+    stored value from the computed one.
+    """
+    state = _assessed_state()
+    state["dimension_scores"]["Naming quality"]["score"] = 70.0
+    state["dimension_scores"]["Naming quality"]["strict"] = 70.0
+    request = _persisted_request(
+        subjective_score=42.0,
+        initial_review=True,
+        primary_command="amussis review --prepare",
+    )
+    items = build_subjective_items(
+        state, {request["id"]: request}, threshold=95.0
+    )
+    assert len(items) == 1
+    assert items[0]["subjective_score"] == 42.0
+    assert items[0]["initial_review"] is True
+    assert items[0]["primary_command"] == "amussis review --prepare"
+
+
+def test_persisted_unscored_request_is_not_defaulted_to_a_perfect_score() -> None:
+    """Missing fields are enriched, but unscored has no score to invent."""
+    state = empty_state()
+    request = _persisted_request(
+        detail={"dimension": "naming_quality", "reason": "unassessed"},
+    )
+    items = build_subjective_items(
+        state, {request["id"]: request}, threshold=95.0
+    )
+    # The persisted request passes through even though no dimension is
+    # currently wanted in this state.
+    assert len(items) == 1
+    assert items[0]["subjective_score"] is None
+    assert items[0]["initial_review"] is True
+    assert items[0]["action_type"] == "manual_fix"
+    assert (
+        items[0]["primary_command"]
+        == "amussis review --prepare --dimensions naming_quality"
+    )
+
+
+def test_no_wanted_dimensions_and_no_persisted_requests_skips_coverage(
+    monkeypatch,
+) -> None:
+    """The empty case must short-circuit before same-cycle coverage work."""
+    import amussis.engine._work_queue.synthetic as synthetic_mod
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("same-cycle coverage must not run on the empty case")
+
+    monkeypatch.setattr(synthetic_mod, "same_cycle_assessment_coverage", _boom)
+    assert build_subjective_items(empty_state(), {}, threshold=95.0) == []
+
+
 def test_synthetic_split_never_routes_subjective_ids_to_workflow_resolution() -> None:
     synthetic, remaining = split_synthetic_patterns(
         ["subjective::naming_quality", "workflow::create-plan"]

@@ -217,6 +217,16 @@ third-party tool that invokes Amussis again inherits the same grants. They do
 not expand the original permissions and are never persisted, so grant only the
 minimum needed for that invocation.
 
+One detector shares its refusal token across flavours, stated plainly so
+consumers do not over-read it: the Python `unused` detector records reduced
+coverage with reason `tool_execution_refused` both when consent kept its
+linters (ruff/pyflakes) from running and when neither linter is installed.
+The flavours are distinguished by the record's `remediation` text — a
+consent refusal names the exact `--allow-tool-execution` flag(s), a missing
+install gives `pip install` advice — not by the token. Treat
+`tool_execution_refused` alone as "no linter answered", never as proof that
+consent was denied.
+
 This is not a sandbox and does not prove a tool safe. It is an operator gate
 around identified execution surfaces. In particular, a permitted build is
 project code and may perform its own actions, including a network operation the
@@ -233,8 +243,8 @@ applies environment scrubbing finally, rejects `shell=True`, applies per-call
 and configured scan child-process deadlines, terminates the process group/tree
 on timeout and on interrupt (`KeyboardInterrupt`/`BaseException` during a
 wait, communicate, or drain: same tree termination with the scan root,
-drain/writer threads joined, error re-raised — an own-session child and its
-grandchildren do not outlive Ctrl-C; timeout behavior is unchanged), and
+drain/writer threads joined, error re-raised, and cleanup failures never
+mask the original interrupt; timeout behavior is unchanged), and
 bounds both output streams while draining excess output. The
 default retained prefix is 1 MiB **per stream**, not the whole child output;
 inherently large outputs raise it per site to 16 MiB per stream (`git
@@ -259,11 +269,25 @@ not an OS sandbox: explicitly permitted project code can detach its own
 processes, consume host resources, and act outside the scanner's controls.
 A per-call timeout is optional when neither a call deadline nor the configured
 scan deadline is supplied. Interrupt cleanup is integration-tested with a
-real child and grandchild on POSIX (SIGINT delivered to the test process);
-Windows has no equivalent process-group SIGINT delivery in the harness, so
-its interrupt path is covered by deterministic fake-process unit tests
-asserting tree termination and re-raise, alongside the `taskkill` timeout
-path.
+real child and grandchild on POSIX (SIGINT delivered to the test process).
+The Windows Ctrl-C claim is narrower, stated plainly: a Windows child runs
+in its own process group and never receives console Ctrl-C; cleanup there
+is parent-mediated — the parent's `KeyboardInterrupt` drives the `taskkill`
+tree termination. Windows has no equivalent process-group SIGINT delivery
+in the harness, so its interrupt path is covered by deterministic
+fake-process unit tests asserting tree termination and re-raise, alongside
+the `taskkill` timeout path.
+
+SIGTERM cleanup (POSIX): a bounded-runner call executing on the main thread
+installs a `SIGTERM` handler for the call's duration; SIGTERM routes
+through the same interrupt cleanup (tree terminated, threads joined,
+previous handler restored on every exit) and exits `128 + signum` (143 for
+SIGTERM) — integration-tested with a real child and grandchild. Residuals,
+stated plainly: calls from worker threads (detector pools) cannot install
+a handler, so SIGTERM to the parent still orphans their own-session
+children; and a SIGTERM landing inside `Popen` construction itself (child
+forked, handle not yet returned to the runner) can likewise escape
+cleanup. There is no SIGTERM handler path on Windows.
 
 ## Read-only Git observations
 
@@ -272,7 +296,18 @@ project-controlled `core.fsmonitor` extension disabled, hook execution and
 the attributes file routed to the null device via `os.devnull` (`/dev/null`
 on POSIX, `nul` on Windows), and `log.showSignature=false` so
 commit-signature verification cannot invoke a repo-configured signing
-program. Supported read-only probes are `rev-parse`, `log --name-only`,
+program. Probes routed through the shared read-only helpers additionally
+neutralize ambient git environment keys — probe-scoped, never a global
+`GIT_*` strip: `GIT_CONFIG_PARAMETERS` is blanked, `GIT_CONFIG_GLOBAL`/
+`GIT_CONFIG_SYSTEM` are redirected to the null device
+with `GIT_CONFIG_NOSYSTEM=1`, `GIT_DIR`/`GIT_WORK_TREE` are removed
+(git rejects their empty spelling as a path, so blanking would break
+rather than unset them), and `GIT_NO_LAZY_FETCH=1` disables promisor lazy
+fetch so a partial clone's `log` cannot fetch missing objects from the
+repo-configured promisor remote (missing objects degrade the probe
+instead). Direct callers that still pass a plain `build_child_env()`
+env inherit the ambient keys; their `-c` argv overrides still apply.
+Supported read-only probes are `rev-parse`, `log --name-only`,
 `check-ignore`, `ls-files`, and narrowly scoped `config --get` display; they
 also override `core.attributesFile` to the same null device to prevent
 repository configuration from selecting a global attribute source. The `gh`
@@ -334,9 +369,11 @@ setting the key does not enforce it.
 While the key is set, amussis itself holds it in the parent process
 environment, and every child it spawns for tooling through the
 `subprocess` APIs it uses (`run`, `Popen`, `check_output`, `check_call`,
-`call` — direct, aliased, injected-runner, and `getattr(subprocess, …)`
-forms alike) gets an environment scrubbed of the key — the strip applies
-after any caller-supplied overrides and matches the name under any casing.
+`call`, `getoutput`, `getstatusoutput` — direct, aliased,
+injected-runner, `getattr(subprocess, …)`, and literal-collection
+subscript forms alike) gets an environment scrubbed of the key — the strip
+applies after any caller-supplied overrides and matches the name under
+any casing.
 A test-suite AST guard enforces this over the production modules: each
 such spawn's `env` must provably come from `build_child_env`, judged on
 the final effective value when a `**kwargs` dict's `env` is overwritten
@@ -364,15 +401,17 @@ allowlist) fails any *direct* spawn call — `subprocess.*`,
 `os.system`/`os.popen`/`os.spawn*`/`os.posix_spawn*`/`os.exec*`, and
 `asyncio.create_subprocess_*`, aliases and `getattr` forms included — in
 any production module except the bounded runner
-(`amussis.base.process_runner`), the only module permitted to spawn
-directly; a direct `subprocess.run(..., env=build_child_env())` elsewhere
+(`amussis.base.process_runner`), the only module permitted to spawn directly; a direct `subprocess.run(..., env=build_child_env())` elsewhere
 still fails, because scrubbing is necessary but not sufficient. That
 guard is narrower than "every child", stated
-plainly: it follows a frame's own bindings and the alias forms above, so
-a spawn reached through a computed callable it cannot prove is outside
-what it proves. The env guard also
-only inspects files that parse; an unparseable file yields no guard
-findings rather than failing closed. It tracks a frame's own
+plainly: it follows a frame's own bindings and the alias forms above
+(including computed callables provable from literal collections and
+non-literal `getattr` reads), so a spawn reached through an opaque
+factory-returned callable is outside what it proves. Both guards fail
+closed instead: a spawn-module star import (`from subprocess/os/asyncio
+import *`) is itself a violation, and a production file that fails to
+parse (or cannot be read/decoded) is reported unparseable rather than
+yielding no findings. It tracks a frame's own
 bindings and mutations only: a dict handed to another function that
 mutates it, reached through a container element holding it, or
 mutated through a computed callable (such as a `getattr`-selected

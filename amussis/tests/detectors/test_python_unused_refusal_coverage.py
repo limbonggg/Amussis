@@ -531,6 +531,31 @@ def test_both_refused_records_consent_remediation_not_install(
     assert lang.coverage_warnings == [record]
 
 
+def test_unused_token_shared_across_flavours_remediation_distinguishes(
+    tmp_path, monkeypatch
+):
+    """Documented mapping (reference/trust.md): the ``unused`` coverage
+    ``reason`` token is ``tool_execution_refused`` for BOTH the consent
+    flavour and the missing-linter flavour; only ``remediation``
+    distinguishes them. Pinning the sharing stops a future reader from
+    treating the token alone as proof consent was denied."""
+    _stub_checked(monkeypatch, ([], 3, _REFUSAL))
+    missing_lang = _lang()
+    phase_unused(tmp_path, missing_lang)
+    missing = missing_lang.detector_coverage["unused"]
+
+    _stub_checked(monkeypatch, ([], 3, _CONSENT))
+    consent_lang = _lang()
+    phase_unused(tmp_path, consent_lang)
+    consent = consent_lang.detector_coverage["unused"]
+
+    assert missing["reason"] == consent["reason"] == "tool_execution_refused"
+    assert missing["remediation"] == _REFUSAL
+    assert "pip install ruff" in missing["remediation"]
+    assert consent["remediation"] == _CONSENT
+    assert "--allow-tool-execution" in consent["remediation"]
+
+
 def test_truncated_ruff_falls_back_to_pyflakes_findings(tmp_path, monkeypatch):
     """A truncated ruff report is incomplete, so pyflakes answers instead:
     the findings are measured and no refusal is announced."""

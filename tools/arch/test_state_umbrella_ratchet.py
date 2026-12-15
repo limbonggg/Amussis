@@ -58,9 +58,9 @@ def test_state_score_snapshot_has_no_stealth_exception(tmp_path) -> None:
     surface = (baseline.get("surface") or {}).get("amussis.state_score_snapshot")
     assert lint.collect_surface()["amussis.state_score_snapshot"] == surface
 
-    # The bound name is the surface: a public name bound privately is
-    # implementation detail, while a private name promoted publicly is
-    # declared surface.
+    # The bound name (asname or imported name) is the surface: a public name
+    # bound privately is implementation detail, while a private name bound
+    # publicly is flagged unless declared in __all__.
     probe = tmp_path / "state_score_snapshot.py"
     probe.write_text(
         "from amussis.engine.contracts.state_reads import (\n"
