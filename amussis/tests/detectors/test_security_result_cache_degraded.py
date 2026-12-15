@@ -198,6 +198,32 @@ def test_fingerprint_handles_missing_file(tmp_path):
     assert isinstance(fingerprint, str) and fingerprint
 
 
+def test_fingerprint_tracks_zone_when_included(tmp_path):
+    """A zone change must invalidate a zone-sensitive cache entry."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "app.py").write_text("print('hi')\n")
+    zone_map = {"src/app.py": SimpleNamespace(value="production")}
+    baseline = _file_fingerprint(
+        scan_root=tmp_path,
+        files=["src/app.py"],
+        zone_map=zone_map,
+        include_zone=True,
+    )
+
+    zone_map["src/app.py"] = SimpleNamespace(value="test")
+
+    assert (
+        _file_fingerprint(
+            scan_root=tmp_path,
+            files=["src/app.py"],
+            zone_map=zone_map,
+            include_zone=True,
+        )
+        != baseline
+    )
+
+
 def test_security_result_is_recomputed_after_mtime_preserving_edit(tmp_path):
     """An edit hidden behind a preserved mtime must invalidate the cache."""
     src = tmp_path / "src"
