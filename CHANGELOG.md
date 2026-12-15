@@ -88,6 +88,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **JSON refusals answer with one error document.** `detect --json`,
+  `backlog --format json`, `status --json`, `next --format json`,
+  `review --format json`, `plan resolve --json`, `skill --json`, and
+  `dev workflow --json` now emit the standard error envelope for refusals
+  that previously left stdout empty, including pre-dispatch and dispatcher
+  refusals; self-emitting paths mark the exception so exactly one document
+  reaches stdout. `skill install --force` replaces an unreadable target.
 - **Deferred scans are marked in progression events.** `scan_complete`
   payloads now carry `deferred: true` for mid-queue scans, so audit readers
   can distinguish them from boundary scans without inferring from empty
