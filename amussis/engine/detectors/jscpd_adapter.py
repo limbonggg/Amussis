@@ -36,6 +36,7 @@ from amussis.base.discovery.source import (
 
 )
 from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES
 from amussis.base.output.fallbacks import warn_best_effort
 from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.base.config import operator_scope_overrides
@@ -69,7 +70,8 @@ _DEFAULT_JSCPD_TIMEOUT_SECONDS = 120
 
 #: Bounded read for the jscpd JSON report file: an oversize report is
 #: unmeasured (degraded), never parsed as a clean complete report.
-_JSCPD_REPORT_MAX_BYTES = 16 * 1024 * 1024
+#: Shares the runner's large-output cap so the two bounds cannot drift.
+_JSCPD_REPORT_MAX_BYTES = LARGE_MAX_OUTPUT_BYTES
 
 
 def _jscpd_timeout_seconds(default: int = _DEFAULT_JSCPD_TIMEOUT_SECONDS) -> int:
@@ -419,7 +421,10 @@ def detect_with_jscpd_result(path: Path) -> JscpdResult:
             return JscpdResult(entries=None)
 
         report_file = Path(tmpdir) / "jscpd-report.json"
-        if not report_file.exists():
+        if not report_file.is_file():
+            # A directory/FIFO/symlink-to-non-file at the report path is
+            # not a report: ``exists()`` would pass it to ``open()``
+            # (a FIFO would block). Unmeasured, like a missing report.
             warn_best_effort(
                 "Boilerplate duplication detection skipped: jscpd produced no report."
             )
