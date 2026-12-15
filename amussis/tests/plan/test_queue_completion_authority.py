@@ -724,10 +724,10 @@ def test_repair_dropped_member_blocks_cluster_completion() -> None:
     plan = _plan_with_cluster(["a", "b"])
     state = _state_with({"a": "fixed"})
     result = reconcile_plan_after_scan(plan, state)
-    # b dropped by load-repair: absent from state with no resolution
-    # evidence and no cross-state union vouching its absence. Supersession
-    # still records it, but the scan must not complete the cluster on
-    # repair evidence alone.
+    # Engine-direct dialect (known_ids=None): b dropped by load-repair is
+    # absent from state with no resolution evidence and no cross-state
+    # union vouching its absence. Supersession still records it, but the
+    # scan must not complete the cluster on repair evidence alone.
     assert "b" in plan["superseded"]
     assert plan["clusters"]["c"]["execution_status"] == "active"
     assert result.clusters_completed == []
