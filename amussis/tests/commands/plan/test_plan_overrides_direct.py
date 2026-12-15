@@ -2366,6 +2366,65 @@ def test_cmd_plan_skip_print_names_when_resurfacing_is_checked(
     assert "only boundary scans advance" in out
 
 
+def test_cmd_plan_skip_stamps_the_folded_lifecycle_count(monkeypatch) -> None:
+    runtime = SimpleNamespace(
+        state={"scan_count": 5, "issues": {}}, state_path=None
+    )
+    fresh_state = {
+        "scan_metadata": {
+            "python": {
+                "scan_count": 5,
+                "deferred_scans_since_boundary": 2,
+            }
+        },
+        "issues": {},
+    }
+    plan = {"queue_order": ["i1"]}
+    stamps: list[object] = []
+
+    monkeypatch.setattr(override_skip_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        override_skip_mod, "require_issue_inventory", lambda _state: True
+    )
+    monkeypatch.setattr(override_skip_mod, "load_plan", lambda _plan_file=None: plan)
+    monkeypatch.setattr(
+        override_skip_mod, "resolve_ids_from_patterns", lambda *_a, **_k: ["i1"]
+    )
+    monkeypatch.setattr(
+        override_skip_mod, "_apply_state_skip_resolution", lambda **_k: None
+    )
+    monkeypatch.setattr(
+        override_skip_mod,
+        "skip_items",
+        lambda *_a, **kwargs: stamps.append(kwargs.get("scan_count")) or 1,
+    )
+    monkeypatch.setattr(override_skip_mod, "append_log_entry", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        override_skip_mod, "invalidate_postflight_scan", lambda *_a, **_k: False
+    )
+    monkeypatch.setattr(
+        override_skip_mod,
+        "plan_state_transaction",
+        lambda fn, **_kwargs: fn(fresh_state, plan),
+    )
+    monkeypatch.setattr(override_skip_mod, "print_agent_guidance", lambda _msg: None)
+
+    override_skip_mod.cmd_plan_skip(
+        argparse.Namespace(
+            patterns=["i1"],
+            reason=None,
+            review_after=3,
+            permanent=False,
+            false_positive=False,
+            note=None,
+            attest=None,
+            confirm=False,
+        )
+    )
+
+    assert stamps == [3]
+
+
 def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
     runtime_state = {"issues": {}, "subjective_integrity": {"target_score": 90.0}}
     fresh_state = {

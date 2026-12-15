@@ -73,6 +73,23 @@ Deferred disposition is part of the `scan` boundary, not a separate cycle
 phase. If deferred temporary skips exist, they block the scan step until the
 user reactivates or permanently dispositions them.
 
+## Skip and Wontfix Counters
+
+- A temporary skip's `skipped_at_scan` stamp is the folded
+  `lifecycle_scan_count`, not the raw per-language scan total. Resurfacing
+  compares that same folded count against `skipped_at_scan + review_after`,
+  so deferred mid-queue scans neither advance the stamp nor age the skip.
+- A scan that re-detects a `wontfix` finding does not reopen it. The scan
+  keeps the operator's disposition and raises a `stale_wontfix` advisory
+  issue for re-triage; reopening remains an explicit operator action.
+- Wontfix decay keys off the raw per-language scan counter: a deferred scan
+  refreshes mechanical truth and counts toward decay, while lifecycle ticks
+  (skip resurfacing and the cycle boundary) wait for a boundary scan.
+- The project lifecycle count is the sum of the per-language folded
+  counters. Two languages each scanned once read as two lifecycle scans;
+  skip/resurface thresholds use that project-wide cadence. Per-language
+  display reads the most-scanned language's ledger.
+
 ## Persisted Phase vs Safety Net
 
 The current lifecycle phase is persisted in `plan.refresh_state.lifecycle_phase`

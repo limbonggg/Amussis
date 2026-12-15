@@ -688,6 +688,25 @@ class TestApplyDeferStateParity:
         assert entry["kind"] == "temporary"
         assert entry["skipped_at_scan"] == 7
 
+    def test_apply_defer_stamps_the_folded_lifecycle_count(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(pipeline_module, "reconcile_plan", lambda *a, **k: None)
+        plan = _plan_with_queue("a")
+        state = _state_with_open(["a"], scan_count=5)
+        state["scan_metadata"]["python"]["deferred_scans_since_boundary"] = 2
+
+        apply_plan_payload(
+            plan,
+            _defer_payload(["a"], note="parked"),
+            repo_root=REPO_ROOT,
+            state=state,  # type: ignore[arg-type]
+            target_strict=95.0,
+        )
+
+        entry = coerce_mapping(plan.get("skipped"))["a"]
+        assert entry["skipped_at_scan"] == 3
+
     def test_apply_defer_preserves_existing_reason_attestation(self):
         plan = _plan_with_queue("b")
         plan["skipped"] = {
