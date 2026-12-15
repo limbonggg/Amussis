@@ -304,7 +304,7 @@ Practical notes:
   mutable state belongs on `LangRun`, never on `LangConfig`. Issue IDs are
   `detector::relpath::name`, built by `engine/contracts/issues.py::make_issue`.
 - **State ownership.** Persisted schema is owned by `engine/_state/`
-  (`CURRENT_VERSION = 5`) and `engine/_plan/schema/` (`PLAN_VERSION = 8`); the
+  (`CURRENT_VERSION = 6`) and `engine/_plan/schema/` (`PLAN_VERSION = 8`); the
   root `state*.py` modules are compatibility facades. **Command modules never
   introduce ad-hoc persisted fields.** Everything the tool remembers lives
   under `.amussis/`; durability guarantees are enumerated in

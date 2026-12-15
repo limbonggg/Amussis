@@ -255,7 +255,7 @@ Everything the tool remembers is under `.amussis/` at the project root
 
 | Path | Owner | Contents |
 | --- | --- | --- |
-| `state.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 5`) | work items, scores, per-language scan metadata — one project-wide file for every language; legacy `state-<lang>.json` files consolidate into it on load and stay addressable when named explicitly with `--state` |
+| `state.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 6`) | work items, scores, per-language scan metadata — one project-wide file for every language; legacy `state-<lang>.json` files consolidate into it on load and stay addressable when named explicitly with `--state` |
 | `state.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
 | `state.json.lock` | same | advisory lock held across read-modify-write; the one lock serializes every language |
 | `cache.json` | `engine/_state/persistence.py` | detector caches with lang-keyed payloads (per-function metadata, near pairs, boilerplate samples, security entries) beside the state file, written under the same lock; per-language fingerprints, atomic but not fsynced, safe to delete |
