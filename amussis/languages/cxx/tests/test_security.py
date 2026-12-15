@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import shlex
 import time
 from types import SimpleNamespace
+
+import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.base.types import LangSecurityResult
@@ -9,6 +12,20 @@ from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import CxxConfig
 from amussis.languages.cxx.detectors import security_tools as security_tools_mod
 from amussis.languages.cxx.detectors.security import detect_cxx_security
+
+
+@pytest.fixture(autouse=True)
+def _argv_route_uses_result_fake(monkeypatch):
+    """Route the Windows argv seam through the module's result seam."""
+
+    def _fake_argv(tool, args, path, parser, **kwargs):
+        return security_tools_mod.run_tool_result(
+            shlex.join([tool, *args]), path, parser, **kwargs
+        )
+
+    monkeypatch.setattr(
+        security_tools_mod, "run_tool_argv", _fake_argv, raising=False
+    )
 
 
 def test_detect_cxx_security_falls_back_to_regex_with_reduced_coverage_when_tools_missing(

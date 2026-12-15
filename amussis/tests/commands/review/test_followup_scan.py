@@ -195,25 +195,24 @@ def test_followup_scan_bounded_child_output_stays_visible(
     for key, value in sandbox_env.items():
         monkeypatch.setenv(key, value)
     marker_key = next(iter(sandbox_env))
-
-    wrapper = tmp_path / "fake_python"
-    wrapper.write_text(
-        "#!"
-        + sys.executable
-        + "\nimport os, sys\n"
-        + f"if {marker_key!r} not in os.environ: sys.exit(9)\n"
-        + "print('followup-live-stdout')\n"
-        + "print('followup-live-stderr', file=sys.stderr)\n"
-        + f"sys.exit({exit_code})\n",
-        encoding="utf-8",
+    child_code = (
+        "import os, sys\n"
+        f"if {marker_key!r} not in os.environ: sys.exit(9)\n"
+        "print('followup-live-stdout')\n"
+        "print('followup-live-stderr', file=sys.stderr)\n"
+        f"sys.exit({exit_code})\n"
     )
-    wrapper.chmod(0o755)
+    seen: list[tuple[list[str], dict[str, object]]] = []
+
+    def _live_runner(cmd, **kwargs):
+        seen.append((list(cmd), dict(kwargs)))
+        return run_bounded([sys.executable, "-P", "-c", child_code], **kwargs)
 
     deps = FollowupScanDeps(
         project_root=tmp_path,
         timeout_seconds=10,
-        python_executable=str(wrapper),
-        subprocess_run=run_bounded,
+        python_executable=sys.executable,
+        subprocess_run=_live_runner,
         timeout_error=subprocess.TimeoutExpired,
         colorize_fn=lambda text, _tone: text,
     )
@@ -221,5 +220,7 @@ def test_followup_scan_bounded_child_output_stays_visible(
 
     captured = capfd.readouterr()
     assert code == exit_code
+    assert seen[0][0][:4] == [sys.executable, "-P", "-m", "amussis"]
+    assert seen[0][1]["capture_output"] is False
     assert "followup-live-stdout" in captured.out
     assert "followup-live-stderr" in captured.err

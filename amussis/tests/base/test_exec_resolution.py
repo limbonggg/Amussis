@@ -751,8 +751,8 @@ class TestRunBounded:
         )
         captured = capfd.readouterr()
 
-        assert captured.out == "live-out\nNone\n"
-        assert captured.err == "live-err\n"
+        assert captured.out.replace("\r\n", "\n") == "live-out\nNone\n"
+        assert captured.err.replace("\r\n", "\n") == "live-err\n"
         assert result.returncode == 0
         assert result.stdout is None
         assert result.stderr is None
@@ -802,7 +802,7 @@ class TestRunBounded:
 
         assert excinfo.value.output is None
         assert excinfo.value.stderr is None
-        assert capfd.readouterr().out == "live-partial\n"
+        assert capfd.readouterr().out.replace("\r\n", "\n") == "live-partial\n"
 
     def test_unfinished_drain_flags_stream_truncated(self) -> None:
         # Deterministic: the reader returns one chunk, then blocks

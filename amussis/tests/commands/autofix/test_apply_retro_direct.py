@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.app.commands.autofix.apply_retro as retro_mod
 from amussis.languages._framework.base.types import FixResult
 
@@ -67,6 +69,7 @@ def test_warn_uncommitted_changes_prints_checkpoint_without_probing(
     assert calls == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="planted shell script needs POSIX")
 def test_warn_uncommitted_changes_ignores_info_attributes_filter(
     tmp_path: Path, capsys
 ) -> None:

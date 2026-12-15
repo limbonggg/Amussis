@@ -245,11 +245,10 @@ def test_collect_file_churn_ignores_repo_signature_verification_config(
         ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
         check=True,
         capture_output=True,
-        text=True,
         env=_git_env(),
         timeout=30,
-        input=content,
-    ).stdout.strip()
+        input=content.encode("utf-8"),
+    ).stdout.decode("ascii").strip()
     _run_git(repo, "update-ref", "HEAD", signed)
 
     marker = tmp_path / "gpg-ran"

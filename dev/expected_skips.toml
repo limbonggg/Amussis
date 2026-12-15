@@ -651,6 +651,26 @@ platform = "win32"
 reason = "The planted git executable is a POSIX shell script; the override probe runs on POSIX only."
 
 [[skip]]
+nodeid = "amussis.tests.commands.test_review_coordinator.test_git_baseline_ignores_repo_fsmonitor_config"
+platform = "win32"
+reason = "The planted shell-script executable is a POSIX shell script; the hostile-config probe runs it on POSIX only."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_review_coordinator.test_git_baseline_ignores_info_attributes_clean_filter"
+platform = "win32"
+reason = "The planted shell-script executable is a POSIX shell script; the hostile-config probe runs it on POSIX only."
+
+[[skip]]
+nodeid = "amussis.tests.commands.autofix.test_apply_retro_direct.test_warn_uncommitted_changes_ignores_info_attributes_filter"
+platform = "win32"
+reason = "The planted clean-filter executable is a POSIX shell script; the positive-control git status runs it only on POSIX."
+
+[[skip]]
+nodeid = "amussis.tests.core.test_git_context.test_detect_git_context_ignores_info_attributes_clean_filter"
+platform = "win32"
+reason = "The planted clean-filter executable is a POSIX shell script; the positive-control git status runs it only on POSIX."
+
+[[skip]]
 nodeid = "amussis.tests.lang.common.test_tool_runner_diagnostics.test_backslash_spelled_interpreter_is_not_direct_on_posix"
 platform = "win32"
 reason = "The backslash-spelled path must remain a non-interpreter on POSIX; this path-identity assertion is POSIX-specific."

@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import amussis.base.git_context as git_mod
 from amussis.base.process_runner import BoundedCompletedProcess
 
@@ -363,6 +365,7 @@ def test_detect_git_context_ignores_repo_attributes_file_filter(
     assert not marker.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="planted shell script needs POSIX")
 def test_detect_git_context_ignores_info_attributes_clean_filter(
     tmp_path: Path, monkeypatch
 ) -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -396,6 +397,11 @@ def test_cppcheck_name_drops_line(tmp_path, monkeypatch, set_project_root):
             )
 
         monkeypatch.setattr(cxx_phases, "run_tool_result", _fake, raising=False)
+
+        def _fake_argv(tool, args, path, parser, **kw):
+            return _fake(shlex.join([tool, *args]), path, parser, **kw)
+
+        monkeypatch.setattr(cxx_phases, "run_tool_argv", _fake_argv, raising=False)
         lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
         issues, _ = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
         assert len(issues) == 1
