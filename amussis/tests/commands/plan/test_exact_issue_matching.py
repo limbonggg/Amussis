@@ -181,3 +181,48 @@ def test_native_plan_commands_update_only_selected_exact_id(tmp_path, command, l
     if command == "skip":
         assert set(saved_plan["skipped"]) == {target}
     assert sibling in saved_plan["queue_order"]
+
+
+def test_resolve_ids_from_patterns_matches_literal_synthetic_queue_id(monkeypatch):
+    state = empty_state()
+
+    monkeypatch.setattr(
+        plan_patterns,
+        "build_work_queue",
+        lambda *_args, **_kwargs: {"items": [{"id": "subjective::design_coherence"}]},
+    )
+
+    result = plan_patterns.resolve_ids_from_patterns(
+        state,
+        ["subjective::design_coherence"],
+        plan={},
+    )
+
+    assert result == ["subjective::design_coherence"]
+
+
+def test_resolve_ids_from_patterns_matches_wildcard_synthetic_queue_ids(monkeypatch):
+    state = empty_state()
+
+    monkeypatch.setattr(
+        plan_patterns,
+        "build_work_queue",
+        lambda *_args, **_kwargs: {
+            "items": [
+                {"id": "subjective::design_coherence"},
+                {"id": "subjective::error_consistency"},
+                {"id": "workflow::create-plan"},
+            ]
+        },
+    )
+
+    result = plan_patterns.resolve_ids_from_patterns(
+        state,
+        ["subjective::*"],
+        plan={},
+    )
+
+    assert result == [
+        "subjective::design_coherence",
+        "subjective::error_consistency",
+    ]
