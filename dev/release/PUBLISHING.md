@@ -10,7 +10,9 @@ pushing a version tag.
 - `main` is green on every required CI job, including `package-smoke`.
 - `CHANGELOG.md` has the release section finalized and no unreleased entries
   that belong to the release.
-- `pyproject.toml` version is `X.Y.Z` and the annotated tag is `vX.Y.Z`.
+- `pyproject.toml` version is `X.Y.Z` and the annotated tag is `vX.Y.Z`;
+  the publish workflow fails closed unless the tag equals `v` + the
+  `pyproject.toml` version.
 - The external honest-cycle evidence is recorded under `local/reports/` (or
   linked from the release PR) with zero force flags and a strict score that
   reflects only verified work.
@@ -39,8 +41,11 @@ pushing a version tag.
    git push origin vX.Y.Z
    ```
 
-4. `.github/workflows/pypi-publish.yml` builds the sdist and wheel, runs
-   `twine check`, and publishes with `pypa/gh-action-pypi-publish` via OIDC.
+4. `.github/workflows/pypi-publish.yml` verifies the tag/version match,
+   runs `make package-smoke`, builds the sdist and wheel with
+   `--no-isolation` from the pinned `setuptools`/`wheel` in
+   `requirements/ci.txt`, runs `twine check`, and publishes with
+   `pypa/gh-action-pypi-publish` via OIDC.
 5. Verify from a clean environment:
 
    ```bash
