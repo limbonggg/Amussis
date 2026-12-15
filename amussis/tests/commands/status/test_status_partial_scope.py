@@ -82,6 +82,42 @@ def _mixed_abstained_state() -> dict:
     return state
 
 
+def _mixed_partial_row_and_abstained_state() -> dict:
+    """Complete security, incomplete dirty unused, incomplete clean dupes."""
+    state = empty_state()
+    security_issue = _issue(0)
+    security_issue.update(
+        {
+            "id": "security-0",
+            "detector": "security",
+            "tier": 4,
+            "file": "src/a.py",
+        }
+    )
+    merge_scan(
+        state,
+        [security_issue],
+        MergeScanOptions(
+            lang="python", scan_path=".", potentials={"security": 10}
+        ),
+    )
+    merge_scan(
+        state,
+        [_issue(1)],
+        MergeScanOptions(
+            lang="python", scan_path="src/sub", potentials={"unused": 10}
+        ),
+    )
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python", scan_path="src/clean", potentials={"dupes": 10}
+        ),
+    )
+    return state
+
+
 def test_status_json_dirty_partial_has_top_level_qualifier() -> None:
     state = _dirty_partial_state()
     payload = _status_json_payload(
@@ -303,9 +339,27 @@ def test_status_by_language_partial_does_not_leak_across_languages() -> None:
     assert by_lang["python"]["partial_scope"] is False
     assert by_lang["python"]["scope_qualification"] is None
     assert by_lang["rust"]["partial_scope"] is True
-    assert "Duplication" in str(by_lang["rust"]["scope_qualification"]) or (
-        by_lang["rust"]["scope_qualification"] is not None
+    assert by_lang["rust"]["scope_qualification"] == (
+        "only a scoped scan of src/sub has been measured — "
+        "no complete project scan yet"
     )
+
+
+def test_status_summary_line_merges_abstained_dimension_with_partial_row() -> None:
+    from amussis.app.commands.status.summary import _partial_scope_line
+    from amussis.engine.state_api import whole_document_scope_qualification
+
+    state = _mixed_partial_row_and_abstained_state()
+    qualification = whole_document_scope_qualification(state)
+    assert qualification is not None
+    assert "Code quality" in qualification
+    assert "Duplication" in qualification
+
+    line = _partial_scope_line(state)
+    assert line is not None
+    assert "Code quality" in line
+    assert "Duplication" in line
+    assert "src/sub" in line
 
 
 def test_status_summary_line_names_fully_abstained_dimension(capsys) -> None:

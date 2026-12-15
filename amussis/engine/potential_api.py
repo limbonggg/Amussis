@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from amussis.engine._scoring.potential_records import (
     incomplete_only_detector_scopes,
+    incomplete_scope_qualification,
     only_incomplete_potentials,
     updated_potential_record,
 )
 
 __all__ = [
     "incomplete_only_detector_scopes",
+    "incomplete_scope_qualification",
     "only_incomplete_potentials",
     "updated_potential_record",
 ]

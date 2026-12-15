@@ -11,7 +11,10 @@ from amussis.engine.contracts.state_reads import (
     scan_count_total,
     scan_path_of,
 )
-from amussis.engine.state_api import partial_scope_qualification
+from amussis.engine.state_api import (
+    partial_scope_dimensions,
+    partial_scope_qualification,
+)
 from amussis.state_ops import open_scope_breakdown
 from amussis.state_score_snapshot import incomplete_scope_qualification
 from amussis.state_io import work_items_of
@@ -216,10 +219,11 @@ def _partial_scope_line(state: dict) -> str | None:
                 and scope not in ("unknown", "project")
             )
     if not names:
-        # Fully-abstained dimensions leave no row above; the mixed-state
-        # helper still names them from the incomplete records.
         qualification = partial_scope_qualification(state)
         return f"Partial scope: {qualification}" if qualification else None
+    for name in sorted(partial_scope_dimensions(state)):
+        if name and name not in names:
+            names.append(name)
     head = f"Partial scope: {', '.join(names)}"
     if scopes:
         head += f" measured on {', '.join(sorted(scopes))} only"

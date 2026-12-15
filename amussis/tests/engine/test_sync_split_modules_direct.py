@@ -1047,6 +1047,42 @@ def test_sync_communicate_score_rebaseline_preserves_partial_qualification() -> 
     assert "Duplication" in str(new_baseline["scope_qualification"])
 
 
+def test_rebaseline_incomplete_only_uses_whole_document_qualification() -> None:
+    plan = {
+        "plan_start_scores": {
+            "strict": 70.0,
+            "overall": 70.0,
+            "objective": 80.0,
+            "verified": 80.0,
+        }
+    }
+    state = {
+        "potentials": {
+            "python": {
+                "unused": {
+                    "value": 10,
+                    "unit": "check",
+                    "scope": "src/sub",
+                    "scan": "2026-01-01T00:00:00+00:00",
+                    "complete": False,
+                    "scoped": None,
+                }
+            }
+        }
+    }
+
+    sync_workflow_mod._rebaseline_plan_start_scores(
+        plan,
+        ScoreSnapshot(strict=90.0, overall=90.0, objective=90.0, verified=90.0),
+        state,
+    )
+    baseline = plan["plan_start_scores"]
+    assert baseline["partial_scope"] is True
+    assert "only a scoped scan of src/sub has been measured" in str(
+        baseline["scope_qualification"]
+    )
+
+
 def test_sync_communicate_score_defers_when_subjective_work_still_owed() -> None:
     plan = {
         "queue_order": ["triage::observe"],

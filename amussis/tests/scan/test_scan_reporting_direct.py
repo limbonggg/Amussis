@@ -542,6 +542,34 @@ def test_show_score_integrity_renders_stored_kept_denominator_reason(capsys):
     assert "lower bound" not in out
 
 
+def test_show_score_integrity_mixed_reason_prints_both_advice_lines(capsys):
+    reason = (
+        "detector reported findings without a scan denominator; "
+        "detector reported findings with only an incomplete scoped denominator"
+    )
+    integrity_report_mod.show_score_integrity(
+        state={
+            "stats": {
+                "open": 1,
+                "wontfix": 0,
+                "fixed": 0,
+                "auto_resolved": 0,
+                "false_positive": 0,
+            },
+            "scoring_integrity": {
+                "degraded": True,
+                "unscored_detectors": {"mystery": 3, "dupes": 10},
+                "reason": reason,
+            },
+        },
+        diff={"ignored": 0, "ignore_patterns": 0},
+    )
+    out = capsys.readouterr().out
+    assert reason in out
+    assert "synthesized denominator" in out
+    assert "recorded denominator is kept as-is" in out
+
+
 def test_show_score_integrity_silent_when_scoring_is_clean(capsys):
     integrity_report_mod.show_score_integrity(
         state={

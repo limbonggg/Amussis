@@ -432,11 +432,44 @@ def updated_potential_record(
     return {**headline, "scoped": scoped_new}
 
 
+def incomplete_scope_qualification(
+    potentials: Mapping[str, object],
+) -> str | None:
+    """Visible scope note for a state measured only by incomplete headlines.
+
+    Names the recorded scopes when they are paths, so a narrowed scan says
+    what it actually measured; an unconfirmed/project scope or an unknown
+    one only proves the measurement was incomplete, and the note says
+    exactly that and no more.
+    """
+    if not only_incomplete_potentials(potentials):
+        return None
+    scopes = sorted(
+        {
+            scope
+            for detector_scopes in incomplete_only_detector_scopes(
+                potentials
+            ).values()
+            for scope in detector_scopes
+            if scope and scope != "unknown"
+        }
+    )
+    named = [scope for scope in scopes if scope != "project"]
+    if named:
+        joined = ", ".join(named)
+        return (
+            f"only a scoped scan of {joined} has been measured — "
+            "no complete project scan yet"
+        )
+    return "no complete project measurement yet (incomplete potentials only)"
+
+
 __all__ = [
     "build_score_evidence",
     "complete_detector_ids",
     "incomplete_entry_scopes",
     "incomplete_only_detector_scopes",
+    "incomplete_scope_qualification",
     "is_complete_potential",
     "normalize_potential_record",
     "only_incomplete_potentials",

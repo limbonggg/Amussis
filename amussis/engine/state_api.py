@@ -67,6 +67,7 @@ from amussis.engine._state.resolution import (
     normalize_resolution_status,
     normalize_verdict_reason,
 )
+from amussis.engine.potential_api import incomplete_scope_qualification
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,
@@ -125,6 +126,17 @@ def _incomplete_record_dimensions(potentials: Mapping[str, object]) -> set[str]:
     return dims
 
 
+def partial_scope_dimensions(state: Mapping[str, Any]) -> set[str]:
+    """Dimensions whose basis includes incomplete potential records."""
+    dims = {
+        str(name)
+        for name, data in coerce_mapping(state.get("dimension_scores")).items()
+        if isinstance(data, dict) and data.get("partial_scope")
+    }
+    dims |= _incomplete_record_dimensions(coerce_mapping(state.get("potentials")))
+    return dims
+
+
 def partial_scope_qualification(state: Mapping[str, Any]) -> str | None:
     """Mixed-state scope note: dimensions fed by incomplete potentials.
 
@@ -137,15 +149,17 @@ def partial_scope_qualification(state: Mapping[str, Any]) -> str | None:
     scan paths) stays with ``state_score_snapshot``; callers that need
     the whole-document note compose the two.
     """
-    dims = {
-        str(name)
-        for name, data in coerce_mapping(state.get("dimension_scores")).items()
-        if isinstance(data, dict) and data.get("partial_scope")
-    }
-    dims |= _incomplete_record_dimensions(coerce_mapping(state.get("potentials")))
+    dims = partial_scope_dimensions(state)
     if not dims:
         return None
     return ", ".join(sorted(dims)) + " measured on incomplete potentials"
+
+
+def whole_document_scope_qualification(state: Mapping[str, Any]) -> str | None:
+    """Whole-document scope note: incomplete-only or mixed partial scope."""
+    return incomplete_scope_qualification(
+        coerce_mapping(state.get("potentials"))
+    ) or partial_scope_qualification(state)
 
 
 __all__ = [
@@ -179,10 +193,12 @@ __all__ = [
     "normalize_operator_verdict",
     "normalize_resolution_status",
     "normalize_verdict_reason",
+    "partial_scope_dimensions",
     "partial_scope_qualification",
     "path_scoped_issues",
     "potential_value",
     "scan_metrics_available",
     "utc_now",
+    "whole_document_scope_qualification",
     "work_items_of",
 ]

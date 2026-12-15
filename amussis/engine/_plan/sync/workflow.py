@@ -31,7 +31,7 @@ from amussis.engine.contracts.plan_types import (
 from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.contracts.state_types import StateModel
-from amussis.engine.state_api import partial_scope_qualification
+from amussis.engine.state_api import whole_document_scope_qualification
 
 from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from .context import has_objective_backlog
@@ -497,7 +497,7 @@ def _rebaseline_plan_start_scores(
         "objective": scores.objective,
         "verified": scores.verified,
     }
-    if (qualification := partial_scope_qualification(state)) is not None:
+    if (qualification := whole_document_scope_qualification(state)) is not None:
         new_start["partial_scope"] = True
         new_start["scope_qualification"] = qualification
     plan["plan_start_scores"] = cast(PlanStartScores, new_start)

@@ -9,7 +9,7 @@ from amussis.engine.contracts.state_reads import (
     scan_metrics_available as _scan_metrics_available,
 )
 from amussis.engine.potential_api import (
-    incomplete_only_detector_scopes as _incomplete_only_detector_scopes,
+    incomplete_scope_qualification as _incomplete_scope_qualification,
     only_incomplete_potentials as _only_incomplete_potentials,
 )
 from amussis.engine._state.schema_scores import (
@@ -66,37 +66,10 @@ def _only_incomplete_measurement(state: Mapping[str, Any]) -> bool:
 
 
 def incomplete_scope_qualification(state: Mapping[str, Any]) -> str | None:
-    """Visible scope note for a state measured only by incomplete headlines.
-
-    Names the recorded scopes when they are paths, so a narrowed scan says
-    what it actually measured; an unconfirmed/project scope or an unknown
-    one only proves the measurement was incomplete, and the note says
-    exactly that and no more.
-    """
+    """Visible scope note for a state measured only by incomplete headlines."""
     from amussis.base.coercions import coerce_mapping
 
-    potentials = coerce_mapping(state.get("potentials"))
-    if not _only_incomplete_potentials(potentials):
-        return None
-    scopes = sorted(
-        {
-            scope
-            for detector_scopes in _incomplete_only_detector_scopes(
-                potentials
-            ).values()
-            for scope in detector_scopes
-            if scope and scope != "unknown"
-        }
-    )
-    named = [scope for scope in scopes if scope != "project"]
-    if named:
-        joined = ", ".join(named)
-        return (
-            f"only a scoped scan of {joined} has been measured — "
-            "no complete project scan yet"
-        )
-    return "no complete project measurement yet (incomplete potentials only)"
-
+    return _incomplete_scope_qualification(coerce_mapping(state.get("potentials")))
 
 __all__ = [
     "ScoreSnapshot",

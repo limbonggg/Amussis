@@ -368,14 +368,19 @@ def _print_scoring_integrity(scoring_integrity: object) -> None:
                 "yellow",
             )
         )
-    if not reason or "without a scan denominator" in reason:
+    clauses = [part.strip() for part in reason.split(";") if part.strip()]
+    fresh = not clauses or any(
+        "without a scan denominator" in part for part in clauses
+    )
+    kept = any("without a scan denominator" not in part for part in clauses)
+    if fresh:
         print(
             colorize(
                 "    Their scores use a synthesized denominator — treat them as a lower bound.",
                 "dim",
             )
         )
-    else:
+    if kept:
         print(
             colorize(
                 "    The recorded denominator is kept as-is — scores sharing it "
