@@ -1961,6 +1961,7 @@ class TestBoundaryDeferral:
             payload = event.get("payload") or {}
             assert not payload.get("resolved_ids")
             assert not payload.get("execution_summary")
+            assert payload.get("deferred") is True
 
         # The boundary scan attributes the accumulated window exactly once.
         plan["queue_order"] = ["workflow::run-scan"]
@@ -1977,6 +1978,7 @@ class TestBoundaryDeferral:
         assert events
         payload = events[-1].get("payload") or {}
         assert payload.get("resolved_ids") == ["orphaned::mod.py::helper"]
+        assert payload.get("deferred") is False
 
     def test_mid_queue_scan_defers_skip_resurfacing(self, tmp_path, monkeypatch):
         """A deferred skip resurfaces only at the boundary, not mid-queue."""
@@ -2015,6 +2017,21 @@ class TestBoundaryDeferral:
 
         saved = self._read_plan(tmp_path)
         assert "issue-1" in saved.get("skipped", {})
+
+        # The next boundary scan recovers the deferred skip: the lag is
+        # one scan, not permanent.
+        boundary_plan = self._read_plan(tmp_path)
+        boundary_plan["queue_order"] = []
+        self._write_plan(tmp_path, boundary_plan)
+        boundary_state = _make_state(scan_count=2)
+        boundary_state["issues"] = {"issue-1": _make_issue(status="open")}
+        boundary_state["scan_metadata"] = {"source": "scan"}
+        reconcile_mod.reconcile_plan_post_scan(
+            self._runtime_obj(tmp_path, boundary_state)
+        )
+        recovered = self._read_plan(tmp_path)
+        assert "issue-1" not in recovered.get("skipped", {})
+        assert "issue-1" in recovered.get("queue_order", [])
 
     def test_queue_empty_scan_resurfaces_due_skip(self, tmp_path, monkeypatch):
         plan = empty_plan()

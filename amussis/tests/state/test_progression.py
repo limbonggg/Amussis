@@ -823,3 +823,21 @@ class TestConditionalHelpers:
         assert len(events) == 1
         assert events[0]["phase_before"] == "execute"
         assert events[0]["phase_after"] == "execute"
+        assert events[0]["payload"]["deferred"] is False
+
+    def test_scan_complete_records_deferred_marker(
+        self, progression_file: Path
+    ) -> None:
+        state = _mock_state()
+        event = build_scan_complete_event(
+            state,
+            {"new": 0, "auto_resolved": 0, "reopened": 0, "total_current": 5},
+            lang="python",
+            phase_before="execute",
+            phase_after="execute",
+            execution_summary=None,
+            deferred=True,
+        )
+        append_progression_event(event, path=progression_file)
+        events = load_progression(progression_file)
+        assert events[0]["payload"]["deferred"] is True
