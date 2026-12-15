@@ -37,6 +37,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -583,7 +584,7 @@ def test_facade_budgets_match_the_architecture_record() -> None:
     )
 
 
-RATCHET_TESTS = frozenset(
+_RATCHET_BOUNDARY_TESTS = frozenset(
     {
         "test_runtime_scope_has_no_cross_layer_import_cycles",
         "test_runtime_scope_cycle_ratchet",
@@ -609,16 +610,28 @@ RATCHET_TESTS = frozenset(
         "test_cycle_budgets_match_the_architecture_record",
         "test_root_edge_budgets_match_the_architecture_record",
         "test_facade_budgets_match_the_architecture_record",
-        "test_state_umbrella_surface_is_pinned",
+        "test_ratchet_tests_are_collected_and_executed",
+    }
+)
+_RATCHET_STATE_UMBRELLA_TESTS = frozenset(
+    {"test_state_umbrella_surface_is_pinned"}
+)
+_RATCHET_FILESIZE_TESTS = frozenset(
+    {
         "test_filesize_ratchet",
         "test_filesize_baseline_lives_beside_its_linter",
         "test_filesize_baseline_entries_are_honest",
         "test_filesize_baseline_size_does_not_grow",
         "test_filesize_limit_matches_the_convention",
         "test_filesize_verdict_flags_new_grown_and_stale",
-        "test_ratchet_tests_are_collected_and_executed",
     }
 )
+_RATCHET_MODULES = {
+    "tools/arch/test_arch_boundaries.py": _RATCHET_BOUNDARY_TESTS,
+    "tools/arch/test_state_umbrella_ratchet.py": _RATCHET_STATE_UMBRELLA_TESTS,
+    "tools/arch/test_filesize_ratchet.py": _RATCHET_FILESIZE_TESTS,
+}
+RATCHET_TESTS = frozenset().union(*_RATCHET_MODULES.values())
 
 
 def test_ratchet_assertions_still_exist() -> None:
@@ -664,40 +677,81 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
     proving each listed test is collected, executed, and not skipped on this
     tree.  The child excludes this test to avoid recursing into itself.
     """
-    junit = tmp_path / "ratchet.xml"
-    files = [
-        str(TOOLS / "test_arch_boundaries.py"),
-        str(TOOLS / "test_state_umbrella_ratchet.py"),
-        str(TOOLS / "test_filesize_ratchet.py"),
-    ]
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "-k",
-            "not test_ratchet_tests_are_collected_and_executed",
-            f"--junitxml={junit}",
-            *files,
-        ],
-        cwd=REPO,
-        env={**os.environ, **child_sandbox_env()},
-        capture_output=True,
-        text=True,
-        timeout=120,
+    rel_files = list(_RATCHET_MODULES)
+    configured = set(
+        tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))[
+            "tool"
+        ]["pytest"]["ini_options"]["testpaths"]
     )
+    missing_paths = sorted(set(rel_files) - configured)
+    assert not missing_paths, (
+        "ratchet guard file(s) missing from pyproject.toml testpaths: "
+        f"{missing_paths}"
+    )
+
+    assert len(RATCHET_TESTS) == sum(
+        len(names) for names in _RATCHET_MODULES.values()
+    ), "ratchet guard partition overlaps"
+    expected = {
+        name: rel.removesuffix(".py").replace("/", ".")
+        for rel, names in _RATCHET_MODULES.items()
+        for name in names
+        if name != "test_ratchet_tests_are_collected_and_executed"
+    }
+    expected_names = RATCHET_TESTS - {"test_ratchet_tests_are_collected_and_executed"}
+    assert set(expected) == expected_names, (
+        "ratchet guard module map is incomplete: "
+        f"{sorted(expected_names - set(expected))}"
+    )
+
+    junit = tmp_path / "ratchet.xml"
+    files = [str(REPO / rel) for rel in rel_files]
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-k",
+                "not test_ratchet_tests_are_collected_and_executed",
+                f"--junitxml={junit}",
+                *files,
+            ],
+            cwd=REPO,
+            env={**os.environ, **child_sandbox_env()},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError(
+            f"ratchet guard run timed out after {exc.timeout}s for "
+            f"{', '.join(rel_files)}\nstdout:\n{exc.stdout}\nstderr:\n{exc.stderr}"
+        ) from exc
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    executed: set[str] = set()
+
+    executed: set[tuple[str, str]] = set()
+    skipped: set[tuple[str, str]] = set()
     for case in ET.parse(junit).iter("testcase"):
         base = case.attrib.get("name", "").split("[", 1)[0]
-        if any(child.tag in {"failure", "error", "skipped"} for child in case):
+        key = (case.attrib.get("classname", ""), base)
+        if any(child.tag in {"failure", "error"} for child in case):
             continue
-        executed.add(base)
-    expected = RATCHET_TESTS - {"test_ratchet_tests_are_collected_and_executed"}
-    missing = sorted(expected - executed)
+        if any(child.tag == "skipped" for child in case):
+            skipped.add(key)
+            continue
+        executed.add(key)
+
+    expected_keys = {(module, name) for name, module in expected.items()}
+    skipped_expected = sorted(expected_keys & skipped)
+    assert not skipped_expected, (
+        f"{len(skipped_expected)} architecture guard(s) were skipped: "
+        f"{skipped_expected}.  A skipped guard is decoration."
+    )
+    missing = sorted(expected_keys - executed)
     assert not missing, (
         f"{len(missing)} architecture guard(s) were not executed: {missing}.  "
         "A guard that is not collected or is skipped is decoration."
