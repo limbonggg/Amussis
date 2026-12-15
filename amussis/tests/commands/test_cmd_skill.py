@@ -135,6 +135,31 @@ class TestSkillInstall:
         cmd_skill(_install_args(tmp_path, force=True))
         assert target.read_bytes() == _bundled_bytes()
 
+    def test_unreadable_target_refused_without_force_and_replaced_with_force(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        from amussis.app.commands.skill import cmd_skill
+
+        target = _target(tmp_path / ".agents" / "skills")
+        target.parent.mkdir(parents=True)
+        target.write_text("existing", encoding="utf-8")
+        original_read_bytes = Path.read_bytes
+
+        def flaky_read_bytes(self: Path) -> bytes:
+            if self == target:
+                raise OSError("permission denied")
+            return original_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", flaky_read_bytes)
+
+        with pytest.raises(UsageError) as excinfo:
+            cmd_skill(_install_args(tmp_path))
+        assert "unreadable" in str(excinfo.value)
+
+        cmd_skill(_install_args(tmp_path, force=True))
+        assert original_read_bytes(target) == _bundled_bytes()
+
     def test_path_option_honored(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

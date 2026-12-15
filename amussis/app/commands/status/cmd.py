@@ -94,22 +94,24 @@ def cmd_status(args: argparse.Namespace) -> None:
     """Show score dashboard.
 
     In JSON mode every handler-time refusal self-emits its error document
-    before raising (scan-required and the pre-gate flag/language refusals
-    alike), because the CLI funnel deliberately stays out once the handler
-    has started -- a second document would corrupt stdout. The pre-gate
-    refusals used to raise bare, leaving ``status --json`` stdout empty
-    .
+    before raising, because the CLI funnel deliberately stays out once the
+    handler has started -- a second document would corrupt stdout.
     """
     json_mode = bool(getattr(args, "json", False))
     try:
-        if getattr(args, "by_language", False):
-            _refuse_flags_by_language_ignores(args)
-        else:
-            _refuse_unknown_explicit_lang(args)
+        _cmd_status(args)
     except CommandError as exc:
         if json_mode:
             emit_document(_status_error_payload(exc))
         raise
+
+
+def _cmd_status(args: argparse.Namespace) -> None:
+    json_mode = bool(getattr(args, "json", False))
+    if getattr(args, "by_language", False):
+        _refuse_flags_by_language_ignores(args)
+    else:
+        _refuse_unknown_explicit_lang(args)
 
     if getattr(args, "by_language", False):
         _cmd_status_by_language(args)
@@ -118,7 +120,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     state = runtime.state
     settings = runtime.settings
 
-    _require_scan_inventory(state, json_mode=json_mode)
+    require_issue_inventory(state)
 
     stats = coerce_mapping(state["stats"])
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
@@ -156,27 +158,6 @@ def cmd_status(args: argparse.Namespace) -> None:
         subjective_measures=subjective_measures,
         suppression=suppression,
     )
-
-
-def _require_scan_inventory(state: StateModel, *, json_mode: bool) -> None:
-    """Refuse a status request when no scan has produced an issue inventory.
-
-    Both output forms share this one gate, so ``status --json`` cannot answer
-    an unscanned project with exit ``0`` and a payload of nulls -- a shape a
-    script cannot tell from "scanned, measured nothing". The refusal is
-    ``ScanRequiredError``: exit ``3`` (blocked), the remedy on stderr.
-
-    In JSON mode the refusal is also written to stdout as a JSON document, so
-    ``status --json | jq`` stays parseable and can read *why* the request was
-    refused; the prose remedy still reaches stderr through the
-    ``CommandError`` funnel.
-    """
-    try:
-        require_issue_inventory(state)
-    except ScanRequiredError as exc:
-        if json_mode:
-            emit_document(_status_error_payload(exc))
-        raise
 
 
 def _status_error_payload(exc: CommandError) -> dict[str, object]:
@@ -227,12 +208,9 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
     rows = language_score_rows(state, state_file=state_file)
 
     if not rows:
-        refusal = ScanRequiredError(
+        raise ScanRequiredError(
             "No per-language scans yet. Run: amussis scan --by-language"
         )
-        if getattr(args, "json", False):
-            emit_document(_status_error_payload(refusal))
-        raise refusal
 
     aggregate = whole_document_aggregate(state, rows)
     if getattr(args, "json", False):

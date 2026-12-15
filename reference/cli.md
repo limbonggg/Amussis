@@ -185,6 +185,9 @@ completion authority stays with `plan resolve` / `plan skip
 | `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
 | `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
 
+Commands with both spellings accept `--json` as an alias for `--format json`;
+`plan resolve` and `skill` expose only `--json`.
+
 For `show`, `next`, and `backlog`, `--status` accepts `all`, `open`, `fixed`,
 `auto_resolved`, `wontfix`, `deferred`, `triaged_out`, and `false_positive`.
 These are persisted issue-state filters; `fixed`, `auto_resolved`, and `wontfix`
@@ -194,16 +197,21 @@ remain auditable rather than silently disappearing.
 in JSON mode is answered with one error document on stdout — `error.code`,
 `error.exit_code`, `error.message`, `error.details` — and the human-readable
 remedy on stderr, so a consumer never has to scrape prose. This single-document
-discipline also applies to `review --coverage --format json` refusals,
-`plan resolve --json` refusals, and `dev workflow --format json` refusals.
+discipline also applies to `review --format json` refusals (including the
+refusal of non-coverage modes), `plan resolve --json` refusals,
+`dev workflow --format json` refusals, and `skill --json` refusals.
 `status --json` answers refusals the same way, including its flag-combination
-refusals (`--lang` with `--by-language`, an unknown `--lang`).
+refusals (`--lang` with `--by-language`, an unknown `--lang`) and handler-time
+refusals such as an invalid `AMUSSIS_UNTRUSTED_PROJECT` value. `export
+--format sarif`, `plan apply`, and `plan schema` keep their refusal prose on
+stderr with empty stdout; `show --output FILE` writes its payload to the file.
 
 **Argparse exception:** a *syntax* error that argparse rejects before any
 command runs (an unknown flag, a missing required argument) never emits the
 JSON envelope — exit `2` with usage text on stderr and empty stdout, on every
 surface including the `--json` ones. No invocation was ever accepted, so there
-is no document to refuse; branch on the exit code. The envelope covers every
+is no document to refuse; branch on the exit code. For the JSON-output
+commands that accept `--json` or `--format json`, the envelope covers every
 refusal raised *after* argument parsing succeeds.
 
 **Broken pipe / full disk:** when the payload channel itself fails (stdout

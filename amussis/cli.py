@@ -295,19 +295,6 @@ def _warn_if_running_installed_package_from_checkout() -> None:
     )
 
 
-def _wants_review_coverage_document(args: argparse.Namespace) -> bool:
-    """Whether this review invocation asked for the coverage JSON document.
-
-    ``--json`` is an alias for ``--format json``; both spellings are read
-    here so the funnel answers correctly however the namespace was built.
-    """
-    if not getattr(args, "coverage", False):
-        return False
-    return bool(getattr(args, "json", False)) or getattr(
-        args, "format", "terminal"
-    ) == "json"
-
-
 def _wants_error_document(
     args: argparse.Namespace,
     *,
@@ -345,9 +332,11 @@ def _wants_error_document(
     marks the exception; every other refusal of that mode -- a mode conflict
     after dispatch, an untrusted target or state entry, a config load failure
     -- is the funnel's, so stdout holds exactly one document instead of
-    staying empty. The other review modes keep their existing stdout
-    behavior (no funnel document), and ``document_emitted`` keeps the
-    self-emitted scan gate from receiving a second envelope.
+    staying empty. Non-coverage review modes refuse JSON in-handler with
+    ``document_emitted=True``; early refusals before that check still get
+    the funnel's envelope. ``plan resolve --json`` self-emits handler-time
+    refusals and marks the exception; dispatcher refusals raised before
+    delegation still get the funnel's envelope.
     """
     if document_emitted:
         return False
@@ -361,7 +350,14 @@ def _wants_error_document(
     if command == "next":
         return not handler_started and getattr(args, "format", "terminal") == "json"
     if command == "review":
-        return _wants_review_coverage_document(args)
+        return bool(getattr(args, "json", False)) or getattr(
+            args, "format", "terminal"
+        ) == "json"
+    if command == "plan":
+        return (
+            getattr(args, "plan_action", None) == "resolve"
+            and bool(getattr(args, "json", False))
+        )
     if command == "dev":
         # ``dev workflow --json`` publishes a metrics document; its
         # handler-time failures belong to the funnel (the handler emits no

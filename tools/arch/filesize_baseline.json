@@ -19,7 +19,7 @@
   "amussis/base/config/zone_scope.py": 612,
   "amussis/base/discovery/source.py": 724,
   "amussis/base/registry/catalog_entries.py": 507,
-  "amussis/cli.py": 748,
+  "amussis/cli.py": 744,
   "amussis/engine/_plan/schema/normalize.py": 738,
   "amussis/engine/_plan/sync/pipeline.py": 589,
   "amussis/engine/_plan/sync/workflow.py": 516,

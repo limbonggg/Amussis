@@ -96,7 +96,15 @@ def _skill_install(args: argparse.Namespace) -> None:
         # so a binary foreign file reads as foreign (refused, or replaced
         # under --force) instead of crashing the decode before --force is
         # even consulted.
-        existing = target.read_bytes().decode("utf-8", errors="replace")
+        try:
+            existing = target.read_bytes().decode("utf-8", errors="replace")
+        except OSError as exc:
+            if not force:
+                raise _refuse(
+                    f"Existing skill target is unreadable at {target}: {exc}. "
+                    "Check its permissions, or choose another --path."
+                ) from exc
+            existing = ""
         existing_version = _target_version(existing)
         if existing_version is not None and existing_version == bundled_version:
             changed = False
@@ -122,7 +130,13 @@ def _skill_install(args: argparse.Namespace) -> None:
             )
 
     if changed:
-        safe_write_text(target, content)
+        try:
+            safe_write_text(target, content)
+        except OSError as exc:
+            raise _refuse(
+                f"Could not write skill document to {target}: {exc}. "
+                "Choose a writable --path."
+            ) from exc
 
     resolved = str(target.resolve())
     if getattr(args, "json", False):
