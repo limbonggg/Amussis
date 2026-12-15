@@ -37,6 +37,7 @@ import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -615,6 +616,7 @@ RATCHET_TESTS = frozenset(
         "test_filesize_baseline_size_does_not_grow",
         "test_filesize_limit_matches_the_convention",
         "test_filesize_verdict_flags_new_grown_and_stale",
+        "test_ratchet_tests_are_collected_and_executed",
     }
 )
 
@@ -651,6 +653,54 @@ def test_ratchet_assertions_still_exist() -> None:
         f"{len(missing)} architecture guard(s) disappeared: {missing}.  Deleting a "
         "ratchet is how a ratchet becomes decoration — if the budget genuinely "
         "went away, remove the name from RATCHET_TESTS in the same commit."
+    )
+
+
+def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
+    """Every listed guard must run, not merely exist as source text.
+
+    ``test_ratchet_assertions_still_exist`` checks ``def name(`` text; this
+    runs the ratchet modules in a child pytest and reads its JUnit report,
+    proving each listed test is collected, executed, and not skipped on this
+    tree.  The child excludes this test to avoid recursing into itself.
+    """
+    junit = tmp_path / "ratchet.xml"
+    files = [
+        str(TOOLS / "test_arch_boundaries.py"),
+        str(TOOLS / "test_state_umbrella_ratchet.py"),
+        str(TOOLS / "test_filesize_ratchet.py"),
+    ]
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-k",
+            "not test_ratchet_tests_are_collected_and_executed",
+            f"--junitxml={junit}",
+            *files,
+        ],
+        cwd=REPO,
+        env={**os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    executed: set[str] = set()
+    for case in ET.parse(junit).iter("testcase"):
+        base = case.attrib.get("name", "").split("[", 1)[0]
+        if any(child.tag in {"failure", "error", "skipped"} for child in case):
+            continue
+        executed.add(base)
+    expected = RATCHET_TESTS - {"test_ratchet_tests_are_collected_and_executed"}
+    missing = sorted(expected - executed)
+    assert not missing, (
+        f"{len(missing)} architecture guard(s) were not executed: {missing}.  "
+        "A guard that is not collected or is skipped is decoration."
     )
 
 
