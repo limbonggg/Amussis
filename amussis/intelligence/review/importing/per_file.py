@@ -12,7 +12,7 @@ from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.contracts.state_types import StateModel
-from amussis.engine.state_api import MergeScanOptions, merge_scan
+from amussis.engine.state_api import MergeScanOptions, merge_scan, potential_value
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
 from amussis.intelligence.review.importing.assessments import store_assessments
 from amussis.intelligence.review.importing.cache import (
@@ -191,7 +191,7 @@ def import_review_issues(
             import_merge=True,
             ignore=ignore,
             ignore_metadata=ignore_metadata,
-            potentials={"review": potentials.get("review", 0)},
+            potentials={"review": potential_value(potentials.get("review"))},
             merge_potentials=True,
             record_scan=False,
         ),

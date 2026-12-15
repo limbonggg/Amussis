@@ -79,6 +79,43 @@ def test_generate_pr_body_includes_score_delta(monkeypatch) -> None:
     assert "Remove dead code" in body
 
 
+def test_generate_pr_body_qualifies_a_partial_scope_baseline(monkeypatch) -> None:
+    """A scoped plan-start baseline keeps its caveat in the PR delta line."""
+    from amussis.engine._scoring.results import core as scoring_core
+
+    monkeypatch.setattr(
+        scoring_core,
+        "compute_health_score",
+        lambda _dim, score_key="strict": 95.0,
+    )
+    plan = {
+        "commit_log": [
+            {
+                "sha": "abcdef123456",
+                "issue_ids": ["issue::a"],
+                "note": "cleanup",
+                "recorded_at": "2026-03-03T10:00:00+00:00",
+            }
+        ],
+        "plan_start_scores": {
+            "strict": 90.0,
+            "partial_scope": True,
+            "scope_qualification": (
+                "only a scoped scan of src/cleanzone has been measured"
+            ),
+        },
+    }
+    state = {
+        "issues": {"issue::a": {"summary": "Remove dead code"}},
+        "dimension_scores": {"code_quality": {"strict": 95.0}},
+    }
+
+    body = commit_tracking_mod.generate_pr_body(plan, state)
+    assert "Score: 90.0 → 95.0 strict (+5.0)" in body
+    assert "plan-start baseline partial scope" in body
+    assert "src/cleanzone" in body
+
+
 def test_generate_pr_body_survives_a_corrupt_plan_start_strict(monkeypatch) -> None:
     """``plan_start_scores`` is persisted input; a corrupt value must not crash
     PR-body generation, only suppress the score line.

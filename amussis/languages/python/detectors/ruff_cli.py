@@ -43,9 +43,10 @@ Repository-authored inputs are closed, each by an explicit flag or exclusion:
 Exit codes are part of the contract: ``ruff check`` exits 0 for "no
 violations" and 1 for "violations found"; every other code (a bad selector, an
 unreadable path, an internal error) means ruff never reported a result. A
-report that cannot be decoded is the same thing. :class:`RuffReport` keeps that
-distinction, so no caller can read "ruff did not answer" as "ruff found
-nothing".
+report that cannot be decoded is the same thing, and so is a capture truncated
+at the shared runner's per-stream cap: its prefix must never parse as a clean
+report. :class:`RuffReport` keeps that distinction, so no caller can read
+"ruff did not answer" as "ruff found nothing".
 """
 
 from __future__ import annotations
@@ -54,13 +55,18 @@ import json
 import logging
 import re
 import subprocess  # nosec B404
+import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.source import collect_gitignore_exclude_paths
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.process_runner import run_bounded
+from amussis.base.tool_execution_policy import (
+    TOOL_EXECUTION_REFUSED_KIND,
+    tool_execution_refusal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +77,15 @@ ISOLATION_FLAGS: tuple[str, ...] = (
     "--no-cache",
     "--no-respect-gitignore",
 )
+
+# --untrusted-project consent: --isolated makes ruff read no project
+# configuration, and a binary prefix resolves outside the tree, so BINARY
+# launches are inert (RUFF_CAPABILITIES). A module-launcher prefix runs
+# ``sys.executable -m ruff``, whose site-packages resolution can execute
+# project-venv-installed code, so those launches gate on
+# executes_project_tool (RUFF_MODULE_CAPABILITIES).
+RUFF_CAPABILITIES: tuple[str, ...] = ()
+RUFF_MODULE_CAPABILITIES = ("executes_project_tool",)
 
 _CLEAN_EXIT = 0
 _VIOLATIONS_EXIT = 1
@@ -87,6 +102,7 @@ RuffStatus = Literal[
     "timeout",
     "parse_error",
     "execution_error",
+    "tool_execution_refused",
 ]
 
 
@@ -95,9 +111,10 @@ class RuffReport:
     """One ``ruff check --output-format json`` run, decoded.
 
     ``diagnostics`` is ``None`` unless ruff actually reported: a missing
-    launcher, a timeout, a non-zero exit or an undecodable report all leave it
-    ``None`` and ``status`` says which. An empty list means ruff ran and found
-    nothing -- the only shape a caller may treat as clean.
+    launcher, a timeout, a consent refusal, a truncated capture, a non-zero
+    exit or an undecodable report all leave it ``None`` and ``status`` says
+    which. An empty list means ruff ran and found nothing -- the only shape a
+    caller may treat as clean.
     """
 
     status: RuffStatus
@@ -168,14 +185,24 @@ def run_check(
         path=path,
         gitignore_exclude_paths=gitignore_exclude_paths,
     )
+    effective_capabilities = (
+        RUFF_MODULE_CAPABILITIES
+        if list(prefix) == [sys.executable, "-P", "-m", "ruff"]
+        else RUFF_CAPABILITIES
+    )
+    refusal = tool_execution_refusal(effective_capabilities)
+    if refusal is not None:
+        report = RuffReport(TOOL_EXECUTION_REFUSED_KIND, detail=refusal)
+        _log_failure(report)
+        return report
     try:
-        result = subprocess.run(  # nosec B603
-            prepare_spawn_command(cmd),
+        result = run_bounded(
+            cmd,
             capture_output=True,
             text=True,
             cwd=cwd,
             timeout=timeout,
-            env=build_child_env(),
+            scan_root=cwd,
         )
     except FileNotFoundError:
         report = RuffReport("missing_tool", detail=str(cmd[0]))
@@ -208,6 +235,14 @@ def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
 
     if _missing_ruff_module(result.stderr):
         return RuffReport("missing_tool", detail="ruff module is not importable")
+    if (
+        getattr(result, "output_truncated", False) is True
+        or getattr(result, "stderr_truncated", False) is True
+        or getattr(result, "truncated", False) is True
+    ):
+        return RuffReport(
+            "parse_error", detail=f"output truncated on {exit_note}"
+        )
     if result.returncode not in (_CLEAN_EXIT, _VIOLATIONS_EXIT):
         return RuffReport("execution_error", detail=exit_note)
     if not stdout:

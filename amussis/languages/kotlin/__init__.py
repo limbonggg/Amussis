@@ -16,6 +16,7 @@ _config = generic_tool_lang(
             "id": "ktlint_violation",
             "tier": 2,
             "fix_cmd": "ktlint --format --log-level=none",
+            "capabilities": ["reads_project_config"],
         },
     ],
     exclude=["build"],

@@ -16,6 +16,7 @@ from amussis.app.commands.helpers.state import state_path
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import colorize
 import amussis.intelligence.narrative.core as narrative_mod
+from amussis.state_score_snapshot import measured_score_snapshot
 
 from .apply_retro import (
     _cascade_unused_import_cleanup,
@@ -197,7 +198,10 @@ def _apply_and_report(
     # symbols that matched no record.
     _print_unmatched_fixed_symbols(unmatched)
 
-    new = state_mod.score_snapshot(state)
+    # Measured for the query payload below: autofix resolves records but
+    # does not re-measure, so stored placeholders on an incomplete-only
+    # state must not be re-asserted. Prev stays raw (delta-only).
+    new = measured_score_snapshot(state)
     print(f"\n  Auto-resolved {len(resolved_ids)} issues in state")
     show_score_with_plan_context(cast(dict, state), prev)
 

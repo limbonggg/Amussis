@@ -147,7 +147,10 @@ def _build_generic_phases(
     )
 
     phases = [
-        make_tool_phase(tool["label"], tool["cmd"], tool["fmt"], tool["id"], tool["tier"])
+        make_tool_phase(
+            tool["label"], tool["cmd"], tool["fmt"], tool["id"], tool["tier"],
+            capabilities=tool.get("capabilities"),
+        )
         for tool in tool_specs
     ]
     phases.append(_make_structural_phase(ts_spec if has_treesitter else None))

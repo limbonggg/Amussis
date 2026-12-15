@@ -34,6 +34,7 @@ from amussis.state_ops import (
     matched_ignore_pattern,
 )
 from amussis.state_io import utc_now, work_items_of
+from amussis.state_score_snapshot import measured_score_snapshot
 import amussis.intelligence.narrative.core as narrative_mod
 from amussis.state_io import get_state_file
 
@@ -138,7 +139,11 @@ def cmd_suppress(args: argparse.Namespace) -> None:
         state,
         context=narrative_mod.NarrativeContext(lang=lang_name, command="suppress"),
     )
-    scores = state_mod.score_snapshot(state)
+    # The measured snapshot for the persisted payload: suppress does not
+    # re-measure, so a state measured only incompletely must not have its
+    # stored placeholders re-asserted into query.json. The prev reads above
+    # stay raw — they feed the stored-to-stored delta only.
+    scores = measured_score_snapshot(state)
     write_query(
         {
             "command": "suppress",

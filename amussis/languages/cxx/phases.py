@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
 import tempfile
 
 from amussis.base.output.terminal import log
+from amussis.base.runtime_state import current_runtime_context
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.engine.contracts.issues import make_issue
 from amussis.languages._framework.base.shared_phases import (
@@ -20,7 +22,9 @@ from amussis.languages._framework.generic_parts.parsers import PARSERS
 from amussis.languages._framework.generic_parts.tool_factories import _record_tool_failure_coverage
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult, run_tool_result
 from amussis.languages.cxx._helpers import build_cxx_dep_graph
+from amussis.languages.cxx.detectors.security_tools import CPPCHECK_CAPABILITIES
 from amussis.languages.cxx.extractors import CXX_HEADER_EXTENSIONS, find_cxx_files
+from amussis.languages.cxx.tool_argv import run_tool_argv
 from amussis.state_io import Issue
 
 CXX_COMPLEXITY_SIGNALS = [
@@ -38,18 +42,23 @@ CXX_COMPLEXITY_SIGNALS = [
 
 _CPPCHECK_BATCH_SIZE = 25
 _CPPCHECK_SMELL_ID = "cppcheck_issue"
-_CPPCHECK_CMD_PREFIX = (
-    "cppcheck --template='{file}:{line}: {severity}: {message}' "
-    "--enable=all --check-level=exhaustive --inline-suppr "
-    "--language=c++ --std=c++17 --suppress=missingIncludeSystem --quiet"
-)
+_CPPCHECK_ARGV_PREFIX = [
+    "--template={file}:{line}: {severity}: {message}",
+    "--enable=all",
+    "--check-level=exhaustive",
+    "--inline-suppr",
+    "--language=c++",
+    "--std=c++17",
+    "--suppress=missingIncludeSystem",
+    "--quiet",
+]
 
 
-def _cppcheck_file_args(files: list[str]) -> str:
-    return " ".join(shlex.quote(filepath.replace('\\', '/')) for filepath in files)
+def _cppcheck_file_argv(files: list[str]) -> list[str]:
+    return [filepath.replace('\\', '/') for filepath in files]
 
 
-def _cppcheck_include_args(files: list[str], extra_dirs: list[str] | None = None) -> str:
+def _cppcheck_include_argv(files: list[str], extra_dirs: list[str] | None = None) -> list[str]:
     include_dirs = sorted(
         {
             str(Path(filepath.replace('\\', '/')).parent)
@@ -59,7 +68,7 @@ def _cppcheck_include_args(files: list[str], extra_dirs: list[str] | None = None
     )
     if extra_dirs:
         include_dirs = sorted(set(include_dirs) | set(extra_dirs))
-    return " ".join(shlex.quote(f"-I{include_dir}") for include_dir in include_dirs)
+    return [f"-I{include_dir}" for include_dir in include_dirs]
 
 
 def _compile_db_include_dirs(scan_root: Path, files: list[str]) -> list[str]:
@@ -100,11 +109,35 @@ def _compile_db_include_dirs(scan_root: Path, files: list[str]) -> list[str]:
     return sorted(include_dirs)
 
 
-def _run_cppcheck_batch(scan_root: Path, files: list[str], include_args: str):
+def _scan_deadline_exhausted() -> bool:
+    remaining = current_runtime_context().remaining_child_process_seconds()
+    return remaining is not None and remaining <= 0
+
+
+def _scan_deadline_failure() -> ToolRunResult:
+    return ToolRunResult(
+        entries=[],
+        status="error",
+        error_kind="tool_timeout",
+        message="scan child-process deadline exhausted before cppcheck",
+    )
+
+
+def _run_cppcheck_batch(scan_root: Path, files: list[str], include_argv: list[str]):
+    argv_tail = [*_CPPCHECK_ARGV_PREFIX, *include_argv, *_cppcheck_file_argv(files)]
+    # Windows: cmd.exe cannot parse the POSIX single-quoted string the
+    # POSIX route builds, so a metacharacter in a repo filename would
+    # become a shell operator. Spawn the literal argv list there.
+    if os.name == "nt":
+        return run_tool_argv(
+            "cppcheck", argv_tail, scan_root, PARSERS["gnu"],
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
     return run_tool_result(
-        f"{_CPPCHECK_CMD_PREFIX} {include_args} {_cppcheck_file_args(files)}",
+        shlex.join(["cppcheck", *argv_tail]),
         scan_root,
         PARSERS["gnu"],
+        capabilities=CPPCHECK_CAPABILITIES,
     )
 
 
@@ -123,10 +156,21 @@ def _run_cppcheck_whole_program(scan_root: Path, files: list[str]):
                                "-c", str((scan_root / file).resolve())]}
                 for file in files
             ]), encoding="utf-8")
+            argv_tail = [
+                "--template={file}:{line}: {severity}: {id}: {message}",
+                "--enable=unusedFunction,information",
+                "--quiet",
+                f"--project={database}",
+            ]
+            if os.name == "nt":
+                return run_tool_argv(
+                    "cppcheck", argv_tail, scan_root, PARSERS["gnu"],
+                    capabilities=CPPCHECK_CAPABILITIES,
+                )
             return run_tool_result(
-                "cppcheck --template='{file}:{line}: {severity}: {id}: {message}' "
-                f"--enable=unusedFunction,information --quiet --project={shlex.quote(str(database))}",
+                shlex.join(["cppcheck", *argv_tail]),
                 scan_root, PARSERS["gnu"],
+                capabilities=CPPCHECK_CAPABILITIES,
             )
     except OSError as error:
         return ToolRunResult(
@@ -159,21 +203,34 @@ def phase_cppcheck_issue(
     if not files:
         return [], {}
 
-    include_args = _cppcheck_include_args(files, _compile_db_include_dirs(path, files))
+    include_argv = _cppcheck_include_argv(files, _compile_db_include_dirs(path, files))
     entries: list[dict] = []
-    failure_result = None
+    failure_result = _scan_deadline_failure() if _scan_deadline_exhausted() else None
     for idx in range(0, len(files), _CPPCHECK_BATCH_SIZE):
+        if _scan_deadline_exhausted():
+            if failure_result is None:
+                failure_result = _scan_deadline_failure()
+            break
         batch = files[idx : idx + _CPPCHECK_BATCH_SIZE]
-        batch_result = _run_cppcheck_batch(path, batch, include_args)
+        batch_result = _run_cppcheck_batch(path, batch, include_argv)
         if batch_result.status != "error" or len(batch) == 1:
             entries.extend(batch_result.entries)
             if batch_result.status == "error" and failure_result is None:
                 failure_result = batch_result
             continue
 
+        if _scan_deadline_exhausted():
+            if failure_result is None:
+                failure_result = batch_result
+            continue
         recovered = True
         for filepath in batch:
-            single_result = _run_cppcheck_batch(path, [filepath], include_args)
+            if _scan_deadline_exhausted():
+                recovered = False
+                if failure_result is None:
+                    failure_result = batch_result
+                break
+            single_result = _run_cppcheck_batch(path, [filepath], include_argv)
             if single_result.status == "error":
                 recovered = False
                 if failure_result is None:
@@ -183,22 +240,29 @@ def phase_cppcheck_issue(
         if not recovered and failure_result is None:
             failure_result = batch_result
 
+    if _scan_deadline_exhausted() and failure_result is None and entries:
+        failure_result = _scan_deadline_failure()
     if any(_is_unused_function(entry) for entry in entries):
+        # Per-file unusedFunction hits are provisional until the
+        # whole-program run confirms them; drop them unconditionally
+        # here so a skipped whole-program run (deadline) cannot emit
+        # unconfirmed diagnostics.
         entries = [entry for entry in entries if not _is_unused_function(entry)]
-        whole = _run_cppcheck_whole_program(path, files)
-        configuration_ids = {"missingInclude", "missingIncludeSystem", "syntaxError", "unknownMacro", "preprocessorErrorDirective"}
-        incomplete = any(
-            len(fields := entry["message"].split(": ", 2)) == 3 and fields[1] in configuration_ids
-            for entry in whole.entries
-        )
-        if whole.status == "error" or incomplete:
-            if failure_result is None:
-                failure_result = whole if whole.status == "error" else ToolRunResult(
-                    entries=[], status="error", error_kind="tool_configuration",
-                    message="Whole-program unused-function analysis has configuration/parser notices",
-                )
-        else:
-            entries.extend(entry for entry in whole.entries if _is_unused_function(entry))
+        if not _scan_deadline_exhausted():
+            whole = _run_cppcheck_whole_program(path, files)
+            configuration_ids = {"missingInclude", "missingIncludeSystem", "syntaxError", "unknownMacro", "preprocessorErrorDirective"}
+            incomplete = any(
+                len(fields := entry["message"].split(": ", 2)) == 3 and fields[1] in configuration_ids
+                for entry in whole.entries
+            )
+            if whole.status == "error" or incomplete:
+                if failure_result is None:
+                    failure_result = whole if whole.status == "error" else ToolRunResult(
+                        entries=[], status="error", error_kind="tool_configuration",
+                        message="Whole-program unused-function analysis has configuration/parser notices",
+                    )
+            else:
+                entries.extend(entry for entry in whole.entries if _is_unused_function(entry))
 
     if failure_result is not None:
         _record_tool_failure_coverage(

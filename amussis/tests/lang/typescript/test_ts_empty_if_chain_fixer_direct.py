@@ -5,7 +5,9 @@ from pathlib import Path
 from amussis.languages.typescript.fixers.if_chain import fix_empty_if_chain
 
 
-def test_same_line_else_chain_is_removed_completely(tmp_path: Path) -> None:
+def test_same_line_else_chain_is_removed_completely(
+    tmp_path: Path, set_project_root: Path
+) -> None:
     target = tmp_path / "test.ts"
     target.write_text("if (x) {\n} else {\n}\n", encoding="utf-8")
 

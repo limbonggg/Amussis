@@ -184,7 +184,7 @@ class SecurityTargetTests(SyntheticProject):
             calls.append((command, options))
             return bandit_output(command)
 
-        with patch.object(bandit.subprocess, "run", side_effect=run):
+        with patch.object(bandit, "run_bounded", side_effect=run):
             result = bandit.detect_with_bandit_result(self.root, None, files=["beta.py", "alpha.py", "alpha.py"])
         self.assertEqual(len(calls), 1)
         command, _ = calls[0]
@@ -194,7 +194,7 @@ class SecurityTargetTests(SyntheticProject):
         self.assertEqual(result.status.state, "ok")
 
     def test_empty_discovery_does_not_start_a_process(self):
-        with patch.object(bandit.subprocess, "run") as run:
+        with patch.object(bandit, "run_bounded") as run:
             result = bandit.detect_with_bandit_result(self.root, None, files=[])
         run.assert_not_called()
         self.assertEqual(result.files_scanned, 0)
@@ -210,7 +210,7 @@ class SecurityTargetTests(SyntheticProject):
 
         with (
             patch.object(bandit, "_TARGET_BYTES_PER_BATCH", 1),
-            patch.object(bandit.subprocess, "run", side_effect=run),
+            patch.object(bandit, "run_bounded", side_effect=run),
         ):
             result = bandit.detect_with_bandit_result(self.root, None, files=["alpha.py", "beta.py"])
         self.assertEqual(len(calls), 2)
@@ -232,7 +232,7 @@ class SecurityTargetTests(SyntheticProject):
         with (
             patch.object(bandit, "_TARGET_BYTES_PER_BATCH", 1),
             patch.object(bandit.time, "monotonic", side_effect=[100, 101, 102]),
-            patch.object(bandit.subprocess, "run", side_effect=run),
+            patch.object(bandit, "run_bounded", side_effect=run),
         ):
             result = bandit.detect_with_bandit_result(
                 self.root, None, timeout=10, files=["alpha.py", "beta.py", "gamma.py"],
@@ -247,7 +247,7 @@ class SecurityTargetTests(SyntheticProject):
         with (
             patch.object(bandit, "_TARGET_BYTES_PER_BATCH", 1),
             patch.object(bandit.time, "monotonic", side_effect=[100, 101, 115]),
-            patch.object(bandit.subprocess, "run", side_effect=lambda command, **options: bandit_output(command)) as run,
+            patch.object(bandit, "run_bounded", side_effect=lambda command, **options: bandit_output(command)) as run,
         ):
             result = bandit.detect_with_bandit_result(self.root, None, timeout=10, files=["alpha.py", "beta.py"])
         self.assertEqual(run.call_count, 1)
@@ -255,7 +255,7 @@ class SecurityTargetTests(SyntheticProject):
         self.assertEqual(result.status.state, "timeout")
 
     def test_legacy_recursive_call_without_discovery_is_preserved(self):
-        with patch.object(bandit.subprocess, "run", return_value=bandit_output([str(self.root / "alpha.py")])) as run:
+        with patch.object(bandit, "run_bounded", return_value=bandit_output([str(self.root / "alpha.py")])) as run:
             result = bandit.detect_with_bandit_result(self.root, None)
         command = run.call_args.args[0]
         self.assertIn("-r", command)

@@ -33,7 +33,7 @@ from amussis.engine.contracts.issues import (
 )
 from amussis.engine._state.id_migration import (
     migrate_v3_to_v4,
-    migrate_v4_to_v5,
+    migrate_v4_to_v5, migrate_v5_to_v6,
     normalize_v5_scan_metadata,
     validate_lang_scan_entries,
 )
@@ -136,7 +136,7 @@ def get_state_file() -> Path:
     return get_state_dir() / "state.json"
 
 
-CURRENT_VERSION = 5
+CURRENT_VERSION = 6
 
 
 def empty_state() -> StateModel:
@@ -239,17 +239,17 @@ STATE_MIGRATIONS: tuple[StateMigration, ...] = (
     StateMigration(1, 3, migrate_state_keys),
     StateMigration(2, 3, migrate_state_keys),
     StateMigration(3, 4, migrate_v3_to_v4),
-    StateMigration(4, CURRENT_VERSION, migrate_v4_to_v5),
+    StateMigration(4, 5, migrate_v4_to_v5),
+    StateMigration(5, CURRENT_VERSION, migrate_v5_to_v6),
 )
 
 def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport:
     """Advance ``state["version"]`` through the ladder, stamping after each step.
 
-    Nothing else may advance the version. ``ensure_state_defaults`` used to
-    relabel any payload below ``CURRENT_VERSION`` *before* any migration ran,
-    which made the number false rather than merely decorative: a v1 file was
-    stamped v3 with v1's shape intact, so the next migration could not tell
-    them apart.
+    Nothing else may advance the version: relabeling a payload below
+    ``CURRENT_VERSION`` before any migration ran made the number false — a
+    v1 file stamped v3 kept v1's shape, so the next migration could not
+    tell them apart.
     """
     start = _coerce_version(state)
     applied: list[str] = []

@@ -15,6 +15,7 @@ generic_tool_lang(
             "id": "eslint_warning",
             "tier": 2,
             "fix_cmd": "npx --no-install eslint . --fix --no-error-on-unmatched-pattern",
+            "capabilities": ["reads_project_config", "executes_project_tool"],
         },
     ],
     exclude=["node_modules", "dist", "build", ".next", "coverage"],

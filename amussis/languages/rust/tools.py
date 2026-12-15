@@ -14,6 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.process_runner import run_bounded
+from amussis.base.runtime_state import (
+    ChildProcessDeadlineExceeded,
+    cap_child_process_timeout,
+)
+from amussis.base.tool_execution_policy import (
+    TOOL_EXECUTION_REFUSED_KIND,
+    tool_execution_refusal,
+)
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
@@ -22,6 +31,7 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     run_tool_result,
 )
 from amussis.languages.rust.support_manifest import (
+    _extract_workspace_rustdoc_packages,
     find_manifest_dir,
     find_workspace_root,
 )
@@ -95,14 +105,6 @@ CARGO_ERROR_DEFAULT_FEATURES_CMD = (
     "cargo check --workspace --all-targets --message-format=json 2>&1"
 )
 
-def _nearest_manifest_owner(package_roots: list[Path], target: Path) -> Path | None:
-    """Package root nearest to ``target`` (longest containing prefix)."""
-    resolved = target.resolve()
-    candidates = [root for root in package_roots if resolved.is_relative_to(root)]
-    if not candidates:
-        return None
-    return max(candidates, key=lambda root: len(root.parts))
-
 RUSTDOC_WARNING_CMD = (
     "cargo rustdoc --package {package} --all-features --lib --message-format=json "
     "-- -W rustdoc::broken_intra_doc_links "
@@ -130,8 +132,8 @@ _RUSTDOC_PHASE_BUDGET_ENV = "AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS"
 _DEFAULT_RUSTDOC_PHASE_BUDGET_SECONDS = 600.0
 
 _CARGO_METADATA_CMD = "cargo metadata --format-version=1 --no-deps"
-
-_LIB_TARGET_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+CARGO_METADATA_CAPABILITIES = ("reads_project_config",)
+CARGO_BUILD_CAPABILITIES = ("reads_project_config", "executes_project_build")
 
 
 def build_rustdoc_warning_cmd(package: str) -> str:
@@ -175,7 +177,10 @@ def scope_cargo_command(command: str, scan_path: Path) -> str:
 def _resolve_cargo_timeout(
     override: float | None,
 ) -> tuple[float | None, ToolRunResult | None]:
-    """Resolve the per-invocation Cargo timeout; an explicit override wins."""
+    """Resolve the per-invocation Cargo timeout; an explicit override wins.
+
+    Capped to the remaining scan budget; exhaustion is ``tool_timeout``.
+    """
     if override is not None:
         if not math.isfinite(override) or override <= 0:
             return None, ToolRunResult(
@@ -184,17 +189,25 @@ def _resolve_cargo_timeout(
                 error_kind="tool_configuration",
                 message="cargo timeout must be a positive number of seconds",
             )
-        return float(override), None
+        timeout = float(override)
+    else:
+        try:
+            timeout = float(os.environ.get("AMUSSIS_RUST_TOOL_TIMEOUT", "120"))
+            if not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError("timeout must be finite and positive")
+        except ValueError:
+            return None, ToolRunResult(
+                entries=[],
+                status="error",
+                error_kind="tool_configuration",
+                message="AMUSSIS_RUST_TOOL_TIMEOUT must be a positive number of seconds",
+            )
     try:
-        timeout = float(os.environ.get("AMUSSIS_RUST_TOOL_TIMEOUT", "120"))
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("timeout must be finite and positive")
-    except ValueError:
+        timeout = cap_child_process_timeout(timeout)
+    except ChildProcessDeadlineExceeded:
         return None, ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="tool_configuration",
-            message="AMUSSIS_RUST_TOOL_TIMEOUT must be a positive number of seconds",
+            entries=[], status="error", error_kind="tool_timeout",
+            message="scan child-process deadline exhausted before cargo",
         )
     return timeout, None
 
@@ -216,7 +229,7 @@ def run_cargo_result(
         assert timeout_error is not None
         return timeout_error
 
-    runner = run_subprocess or subprocess.run
+    runner = run_subprocess or run_bounded
     partial_output = ""
 
     def run(args, **kwargs):
@@ -238,6 +251,7 @@ def run_cargo_result(
         find_workspace_root(scan_path),
         lambda output, _: parser(output, scan_path),
         run_subprocess=run,
+        capabilities=CARGO_BUILD_CAPABILITIES,
     )
     if result.error_kind == "tool_timeout" and partial_output:
         parsed = parser(partial_output, scan_path)
@@ -280,65 +294,13 @@ def _filter_existing_rustdoc_entries(
     return [entry for entry in entries if _entry_file_exists(entry, workspace_root)]
 
 
-def _extract_workspace_rustdoc_packages(
-    payload: dict[str, Any], scan_path: Path | None = None
-) -> list[str]:
-    workspace_members = set(payload.get("workspace_members") or [])
-    # Collect every member root first so ancestry inclusion can apply
-    # nearest-manifest ownership (§7.1): scan inside a nested member
-    # must not leak its ancestor package.
-    member_roots: list[Path] = []
-    if scan_path is not None:
-        for package in payload.get("packages") or []:
-            if not isinstance(package, dict) or package.get("id") not in workspace_members:
-                continue
-            manifest_path = package.get("manifest_path")
-            if isinstance(manifest_path, str) and manifest_path.strip():
-                member_roots.append(Path(manifest_path).resolve().parent)
-    owner_root = _nearest_manifest_owner(member_roots, scan_path) if scan_path is not None and member_roots else None
-    packages: list[str] = []
-    for package in payload.get("packages") or []:
-        if not isinstance(package, dict) or package.get("id") not in workspace_members:
-            continue
-        if scan_path is not None:
-            manifest_path = package.get("manifest_path")
-            if not isinstance(manifest_path, str):
-                continue
-            package_root = Path(manifest_path).resolve().parent
-            scan_root = scan_path.resolve()
-            inside_scan = package_root.is_relative_to(scan_root)
-            # Ancestry only when this package is the nearest owner of the
-            # scan path (scan inside ws/a/src → a, not also ws/root).
-            owned_by_me = (
-                owner_root is not None and package_root == owner_root
-            )
-            if not (inside_scan or owned_by_me):
-                continue
-        name = package.get("name")
-        if not isinstance(name, str) or not name.strip():
-            continue
-        targets = package.get("targets") or []
-        has_lib_target = False
-        for target in targets:
-            if not isinstance(target, dict):
-                continue
-            kinds = {str(kind) for kind in target.get("kind") or []}
-            crate_types = {str(kind) for kind in target.get("crate_types") or []}
-            if kinds & _LIB_TARGET_KINDS or crate_types & _LIB_TARGET_KINDS:
-                has_lib_target = True
-                break
-        if has_lib_target:
-            packages.append(name.strip())
-    return sorted(dict.fromkeys(packages))
-
-
 def _run_cargo_metadata(
     scan_path: Path,
     *,
     run_subprocess: SubprocessRun | None = None,
     timeout_seconds: float = 120,
 ) -> tuple[ToolRunResult | None, list[str], list[str], dict[str, str]]:
-    runner: Callable[..., subprocess.CompletedProcess[str]] = run_subprocess or subprocess.run
+    runner: Callable[..., subprocess.CompletedProcess[str]] = run_subprocess or run_bounded
     workspace_root = find_workspace_root(scan_path)
     metadata_argv = resolve_command_argv(
         _CARGO_METADATA_CMD, scan_root=workspace_root
@@ -354,6 +316,21 @@ def _run_cargo_metadata(
             [],
             [],
             {},
+        )
+    try:
+        timeout_seconds = cap_child_process_timeout(timeout_seconds)
+    except ChildProcessDeadlineExceeded:
+        return (
+            ToolRunResult(
+                entries=[], status="error", error_kind="tool_timeout",
+                message="scan child-process deadline exhausted before cargo metadata",
+            ), [], [], {},
+        )
+    refusal = tool_execution_refusal(CARGO_METADATA_CAPABILITIES)
+    if refusal is not None:
+        return (
+            ToolRunResult(entries=[], status="error", error_kind=TOOL_EXECUTION_REFUSED_KIND, message=refusal),
+            [], [], {},
         )
     try:
         result = runner(
@@ -390,6 +367,19 @@ def _run_cargo_metadata(
             {},
         )
 
+    if getattr(result, "truncated", False):
+        return (
+            ToolRunResult(
+                entries=[],
+                status="error",
+                error_kind="output_truncated",
+                message="cargo metadata output exceeded the size cap and was truncated",
+                returncode=result.returncode,
+            ),
+            [],
+            [],
+            {},
+        )
     output = (result.stdout or "") + (result.stderr or "")
     if result.returncode not in (0, None):
         preview = " ".join(output.split())
@@ -614,6 +604,13 @@ def run_rustdoc_result(
     if budget_error is not None or budget is None:
         assert budget_error is not None
         return budget_error
+    try:
+        budget = cap_child_process_timeout(budget)
+    except ChildProcessDeadlineExceeded:
+        return ToolRunResult(
+            entries=[], status="error", error_kind="tool_timeout",
+            message="scan child-process deadline exhausted before cargo metadata",
+        )
     deadline = time.monotonic() + budget
     metadata_remaining = deadline - time.monotonic()
     if metadata_remaining <= 0:

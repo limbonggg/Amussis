@@ -26,7 +26,10 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from amussis.base.process_runner import BoundedCompletedProcess
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.contracts.issues import make_issue
+from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.framework import get_lang, make_lang_run
 from amussis.languages.python.detectors import unused as unused_mod
 from amussis.languages.python.phases import phase_unused
@@ -34,7 +37,16 @@ from amussis.state import MergeScanOptions, empty_state, merge_scan
 
 _REFUSAL = (
     "neither ruff nor pyflakes could run, so unused symbols were never checked "
-    "(install ruff or pyflakes)"
+    "(install ruff: pip install ruff, or pyflakes: pip install pyflakes; "
+    "verify with `ruff check --select F401,F841 .` or `python -m pyflakes .`, "
+    "then rerun the scan)"
+)
+
+_CONSENT = (
+    "tool execution refused in --untrusted-project mode: this tool requires "
+    "allowed capabilities (executes_project_tool); rerun with "
+    "--allow-tool-execution executes_project_tool to allow it; the tool was "
+    "not run"
 )
 
 
@@ -99,16 +111,55 @@ def _pyflakes_finds_module(monkeypatch) -> None:
 
 
 def _pyflakes_run(
-    monkeypatch, *, returncode: int, stdout: str = "", stderr: str = ""
+    monkeypatch,
+    *,
+    returncode: int,
+    stdout: str = "",
+    stderr: str = "",
+    output_truncated: bool = False,
+    stderr_truncated: bool = False,
 ) -> None:
     """Replace the external process; only its output shape is ours to classify."""
     monkeypatch.setattr(
-        unused_mod.subprocess,
-        "run",
+        unused_mod,
+        "run_bounded",
         lambda *args, **kwargs: SimpleNamespace(
-            returncode=returncode, stdout=stdout, stderr=stderr
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            output_truncated=output_truncated,
+            stderr_truncated=stderr_truncated,
+            truncated=output_truncated or stderr_truncated,
         ),
     )
+
+
+def _find_spec(monkeypatch, *, ruff: bool, pyflakes: bool) -> None:
+    """Control which linter modules the availability gates can see."""
+
+    class _Util:
+        @staticmethod
+        def find_spec(name):
+            if name == "ruff":
+                return object() if ruff else None
+            if name == "pyflakes":
+                return object() if pyflakes else None
+            return None
+
+    class _Importlib:
+        util = _Util()
+
+    monkeypatch.setattr(unused_mod, "importlib", _Importlib())
+
+
+def _untrusted():
+    return RuntimeContext(
+        untrusted_project=True, allowed_tool_capabilities=frozenset()
+    )
+
+
+def _must_not_spawn(*args, **kwargs):
+    raise AssertionError("a refused linter must not be spawned")
 
 
 def test_a_refused_scan_records_one_reduced_unused_record(tmp_path, monkeypatch):
@@ -380,4 +431,132 @@ def test_non_unused_pyflakes_diagnostics_are_a_completed_run(
     assert unused_mod._try_pyflakes(tmp_path, "all") == []
     entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")
     assert entries == []
+    assert reason is None
+
+
+def test_truncated_pyflakes_report_is_a_refusal(tmp_path, monkeypatch):
+    """Findings cut at the capture cap are a prefix, not a completed run."""
+    _find_spec(monkeypatch, ruff=False, pyflakes=True)
+    _pyflakes_run(
+        monkeypatch,
+        returncode=1,
+        stdout="src/app.py:1:1: 'os' imported but unused\n",
+        output_truncated=True,
+    )
+
+    assert unused_mod._try_pyflakes(tmp_path, "imports") is None
+
+
+def test_ruff_refused_and_pyflakes_missing_surfaces_consent(
+    tmp_path, monkeypatch
+):
+    """The ruff module launcher is refused and pyflakes is absent: the reason
+    is the consent detail, never install advice for a policy denial."""
+    (tmp_path / "app.py").write_text("import os\n", encoding="utf-8")
+    _find_spec(monkeypatch, ruff=True, pyflakes=False)
+    monkeypatch.setattr(ruff_cli, "run_bounded", _must_not_spawn)
+    monkeypatch.setattr(unused_mod, "run_bounded", _must_not_spawn)
+
+    with runtime_scope(_untrusted()):
+        entries, total, reason = unused_mod.detect_unused_result(tmp_path, "all")
+
+    assert entries == []
+    assert total == 1
+    assert reason == _CONSENT
+
+
+def test_ruff_missing_and_pyflakes_refused_surfaces_consent(
+    tmp_path, monkeypatch
+):
+    """No ruff binary resolves and pyflakes is refused: the reason is the
+    pyflakes consent detail, not a generic missing-linter message."""
+    (tmp_path / "app.py").write_text("import os\n", encoding="utf-8")
+    _find_spec(monkeypatch, ruff=False, pyflakes=True)
+    monkeypatch.setattr(
+        unused_mod, "resolve_tool_path", lambda tool, root, **k: None
+    )
+    monkeypatch.setattr(unused_mod, "run_bounded", _must_not_spawn)
+
+    with runtime_scope(_untrusted()):
+        entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")
+
+    assert entries == []
+    assert reason == _CONSENT
+
+
+def test_a_refused_ruff_falls_back_to_a_pyflakes_answer(tmp_path, monkeypatch):
+    """One linter refused, the other answered: the scan is measured by the
+    fallback, so the reason is None -- a refusal never poisons a real run."""
+    entry = {
+        "file": "src/app.py",
+        "line": 1,
+        "col": 1,
+        "name": "os",
+        "category": "imports",
+    }
+    monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
+    monkeypatch.setattr(
+        unused_mod, "_try_pyflakes", lambda path, category: [dict(entry)]
+    )
+
+    with runtime_scope(_untrusted()):
+        entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")
+
+    assert entries == [entry]
+    assert reason is None
+
+
+def test_both_refused_records_consent_remediation_not_install(
+    tmp_path, monkeypatch
+):
+    """Real launchers, both refused: the phase record carries the consent
+    detail as remediation, publishes no potential, and never reads clean."""
+    (tmp_path / "app.py").write_text("import os\n", encoding="utf-8")
+    _find_spec(monkeypatch, ruff=True, pyflakes=True)
+    monkeypatch.setattr(ruff_cli, "run_bounded", _must_not_spawn)
+    monkeypatch.setattr(unused_mod, "run_bounded", _must_not_spawn)
+    lang = _lang()
+
+    with runtime_scope(_untrusted()):
+        issues, potentials = phase_unused(tmp_path, lang)
+
+    assert issues == []
+    assert potentials == {}
+    record = lang.detector_coverage["unused"]
+    assert record["status"] == "reduced"
+    assert record["confidence"] == 0.0
+    assert record["reason"] == "detector_unavailable"
+    assert record["remediation"] == _CONSENT
+    assert "pip install" not in record["remediation"]
+    assert lang.coverage_warnings == [record]
+
+
+def test_truncated_ruff_falls_back_to_pyflakes_findings(tmp_path, monkeypatch):
+    """A truncated ruff report is incomplete, so pyflakes answers instead:
+    the findings are measured and no refusal is announced."""
+    _find_spec(monkeypatch, ruff=True, pyflakes=True)
+    monkeypatch.setattr(
+        ruff_cli,
+        "run_bounded",
+        lambda cmd, **kw: BoundedCompletedProcess(
+            cmd, 0, "[]", "", output_truncated=True
+        ),
+    )
+    _pyflakes_run(
+        monkeypatch,
+        returncode=1,
+        stdout="src/app.py:1:1: 'os' imported but unused\n",
+    )
+
+    entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "imports")
+
+    assert entries == [
+        {
+            "file": "src/app.py",
+            "line": 1,
+            "col": 1,
+            "name": "os",
+            "category": "imports",
+        }
+    ]
     assert reason is None

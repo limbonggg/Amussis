@@ -11,9 +11,12 @@ the Windows loader step is proved by the properties the helper guarantees
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +31,7 @@ from amussis.base.exec_resolution import (
     shim_argv,
     shim_command_line,
 )
+from amussis.base.process_runner import run_bounded, terminate_process_tree
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.python.detectors import unused as unused_mod
@@ -412,10 +416,12 @@ class TestPrepareSpawnCommand:
             assert prepare_spawn_command([]) == []
 
     def test_ruff_cli_spawn_wraps_cmd_shim(self, tmp_path: Path, monkeypatch) -> None:
-        """ruff_cli passes its argv through the shared shim at the seam.
+        """The Ruff argv reaches the shared runner, which prepares its spawn.
 
-        The consumer swap forces the Windows form without patching
-        ``os.name``; fail-pre the bare list reached ``subprocess.run``.
+        ``run_bounded`` owns spawn preparation internally. Capture its input,
+        then pass the real argv through that preparation under the Windows
+        branch; a raw path ending in ``.CMD`` must become a guarded command string,
+        while Ruff's normal empty JSON result still decodes.
         """
         captured: dict[str, object] = {}
 
@@ -423,21 +429,586 @@ class TestPrepareSpawnCommand:
             captured["cmd"] = cmd
             return subprocess.CompletedProcess(cmd, 0, "[]", "")
 
-        monkeypatch.setattr(ruff_cli, "prepare_spawn_command", shim_command_line)
-        with patch.object(ruff_cli.subprocess, "run", _fake_run):
-            report = ruff_cli.run_check(
-                [r"C:\Program Files\ruff\ruff.CMD"],
-                select="F401",
-                path=tmp_path,
-                cwd=tmp_path,
-                gitignore_exclude_paths=[],
-            )
+        monkeypatch.setattr(ruff_cli, "run_bounded", _fake_run)
+        report = ruff_cli.run_check(
+            [r"C:\Program Files\ruff\ruff.CMD"],
+            select="F401",
+            path=tmp_path,
+            cwd=tmp_path,
+            gitignore_exclude_paths=[],
+        )
         assert report.diagnostics == []
-        spawn = captured["cmd"]
+        raw = captured["cmd"]
+        assert isinstance(raw, list)
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            spawn = prepare_spawn_command(raw)
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')  # type: ignore[attr-defined]
+        assert spawn.startswith('cmd.exe /d /s /c "')
 
     def test_prepare_is_identity_off_windows(self) -> None:
         with patch("amussis.base.exec_resolution.os.name", "posix"):
             cmd = [r"C:\Program Files\nodejs\npx.CMD", "tsc"]
             assert prepare_spawn_command(cmd) is cmd
+
+
+class TestRunBounded:
+    """The shared bounded runner: caps, timeout tree-kill, scrubbed env."""
+
+    def test_caps_both_streams_and_flags_truncation(self) -> None:
+        result = run_bounded(
+            [
+                sys.executable,
+                "-P",
+                "-c",
+                "import sys; sys.stdout.write('x' * 100000); "
+                "sys.stderr.write('y' * 50000)",
+            ],
+            timeout=15,
+            max_output_bytes=1024,
+        )
+
+        assert result.returncode == 0
+        assert result.stdout == "x" * 1024
+        assert result.stderr == "y" * 1024
+        assert result.output_truncated
+        assert result.stderr_truncated
+        assert result.truncated
+
+    def test_small_output_is_not_truncated(self) -> None:
+        result = run_bounded(
+            [sys.executable, "-P", "-c", "print('ok')"], timeout=10
+        )
+
+        assert result.returncode == 0
+        assert result.stdout == "ok\n"
+        assert result.stderr == ""
+        assert not result.truncated
+
+    def test_crlf_and_cr_output_is_normalized_to_lf(self) -> None:
+        # Explicit CRLF/CR bytes on any host: text-mode subprocess.run
+        # (universal newlines) is the contract every migrated caller
+        # was written against, so parsers must see LF line endings
+        # even when a Windows child emits CRLF.
+        code = (
+            "import sys; sys.stdout.buffer.write(b'ok\\r\\nnext\\rthird\\n'); "
+            "sys.stderr.buffer.write(b'err\\r\\n')"
+        )
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code], timeout=10
+        )
+
+        assert result.returncode == 0
+        assert result.stdout == "ok\nnext\nthird\n"
+        assert result.stderr == "err\n"
+        assert not result.truncated
+
+    def test_nonzero_returncode_preserved_and_check_raises(self) -> None:
+        cmd = [
+            sys.executable,
+            "-P",
+            "-c",
+            "import sys; sys.stderr.write('boom'); sys.exit(3)",
+        ]
+
+        result = run_bounded(cmd, timeout=10)
+        assert result.returncode == 3
+        assert result.stderr == "boom"
+
+        with pytest.raises(subprocess.CalledProcessError) as excinfo:
+            run_bounded(cmd, timeout=10, check=True)
+        assert excinfo.value.returncode == 3
+        assert excinfo.value.stderr == "boom"
+
+    def test_missing_executable_raises_oserror(self) -> None:
+        with pytest.raises(FileNotFoundError):
+            run_bounded(["/nonexistent/amussis-no-such-tool"], timeout=5)
+
+    def test_child_env_anchor_never_reaches_child(self, monkeypatch) -> None:
+        monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", "secret")
+
+        result = run_bounded(
+            [
+                sys.executable,
+                "-P",
+                "-c",
+                "import os; print(os.environ.get('AMUSSIS_REVIEW_ANCHOR_KEY'))",
+            ],
+            timeout=10,
+        )
+        assert result.stdout.strip() == "None"
+
+        result = run_bounded(
+            [
+                sys.executable,
+                "-P",
+                "-c",
+                "import os; print(os.environ.get('AMUSSIS_REVIEW_ANCHOR_KEY'))",
+            ],
+            timeout=10,
+            env={"AMUSSIS_REVIEW_ANCHOR_KEY": "evil"},
+        )
+        assert result.stdout.strip() == "None"
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX process-group kill")
+    def test_timeout_kills_child_process(self, tmp_path: Path) -> None:
+        marker = tmp_path / "child-alive"
+        script = tmp_path / "parent.py"
+        script.write_text(
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-P', '-c', "
+            "'import sys, time; time.sleep(2); "
+            "open(sys.argv[1], \"w\").write(\"alive\")', sys.argv[1]])\n"
+            "time.sleep(30)\n"
+        )
+
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_bounded(
+                [sys.executable, "-P", str(script), str(marker)], timeout=1
+            )
+
+        # The child would write the marker at ~2s if it survived the
+        # parent's timeout kill; well past that point it must be absent.
+        time.sleep(2.5)
+        assert not marker.exists()
+
+    def test_scan_deadline_exhausted_refuses_before_spawn(self, tmp_path: Path) -> None:
+        marker = tmp_path / "spawned"
+        code = f"open({str(marker)!r}, 'w').write('spawned')"
+        runtime = RuntimeContext(
+            project_root=tmp_path,
+            child_process_deadline=time.monotonic() - 1,
+        )
+        with runtime_scope(runtime):
+            with pytest.raises(subprocess.TimeoutExpired):
+                run_bounded([sys.executable, "-P", "-c", code], timeout=10)
+        assert not marker.exists()
+
+    def test_scan_deadline_caps_effective_timeout(self, tmp_path: Path) -> None:
+        runtime = RuntimeContext(
+            project_root=tmp_path,
+            child_process_deadline=time.monotonic() + 0.3,
+        )
+        started = time.monotonic()
+        with runtime_scope(runtime):
+            with pytest.raises(subprocess.TimeoutExpired):
+                run_bounded(
+                    [sys.executable, "-P", "-c", "import time; time.sleep(30)"],
+                    timeout=30,
+                )
+        assert time.monotonic() - started < 5
+
+    def test_stdin_text_is_fed_to_child(self) -> None:
+        code = (
+            "import sys; data = sys.stdin.read(); "
+            "sys.stdout.write(data.upper() + '|' + str(len(data)))"
+        )
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code],
+            input="hello\nworld",
+            timeout=10,
+        )
+        assert result.returncode == 0
+        assert result.stdout == "HELLO\nWORLD|11"
+
+    def test_stdin_oversized_input_refused_before_spawn(self, tmp_path: Path) -> None:
+        marker = tmp_path / "spawned"
+        code = f"open({str(marker)!r}, 'w').write('spawned')"
+        with pytest.raises(ValueError, match="input"):
+            run_bounded(
+                [sys.executable, "-P", "-c", code],
+                input="x" * 100,
+                max_input_bytes=10,
+                timeout=10,
+            )
+        assert not marker.exists()
+        with pytest.raises(ValueError, match="input"):
+            run_bounded(
+                [sys.executable, "-P", "-c", code],
+                input=b"x" * 100,
+                max_input_bytes=10,
+                timeout=10,
+            )
+        assert not marker.exists()
+        # Multibyte text: 6 chars encode to 12 utf-8 bytes > cap 10.
+        with pytest.raises(ValueError, match="input"):
+            run_bounded(
+                [sys.executable, "-P", "-c", code],
+                input="é" * 6,
+                max_input_bytes=10,
+                timeout=10,
+            )
+        assert not marker.exists()
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX process-group kill")
+    def test_stdin_timeout_kills_tree_after_delivering_input(
+        self, tmp_path: Path
+    ) -> None:
+        received = tmp_path / "received"
+        grandchild_marker = tmp_path / "grandchild-alive"
+        script = tmp_path / "parent.py"
+        script.write_text(
+            "import subprocess, sys, time\n"
+            "data = sys.stdin.read()\n"
+            "open(sys.argv[1], 'w').write(data)\n"
+            "subprocess.Popen([sys.executable, '-P', '-c', "
+            "'import sys, time; time.sleep(2); "
+            "open(sys.argv[1], \"w\").write(\"alive\")', sys.argv[2]])\n"
+            "time.sleep(30)\n"
+        )
+        with pytest.raises(subprocess.TimeoutExpired):
+            run_bounded(
+                [sys.executable, "-P", str(script), str(received), str(grandchild_marker)],
+                input="fed-stdin",
+                timeout=2,
+            )
+        assert received.read_text() == "fed-stdin"
+        time.sleep(2.5)
+        assert not grandchild_marker.exists()
+
+    def test_shell_true_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="shell"):
+            run_bounded("echo hi", shell=True)
+
+    def test_binary_capture_preserves_raw_bytes(self) -> None:
+        code = (
+            "import sys; sys.stdout.buffer.write(b'\\xff\\xfe\\r\\nok\\x00end'); "
+            "sys.stdout.buffer.flush(); "
+            "sys.stderr.buffer.write(b'\\x80err\\rsecond'); "
+            "sys.stderr.buffer.flush()"
+        )
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code], timeout=10, text=False
+        )
+
+        assert result.returncode == 0
+        assert result.stdout == b"\xff\xfe\r\nok\x00end"
+        assert result.stderr == b"\x80err\rsecond"
+        assert not result.truncated
+
+    def test_binary_capture_caps_and_flags(self) -> None:
+        code = (
+            "import sys; sys.stdout.buffer.write(bytes([255]) * 10); "
+            "sys.stderr.buffer.write(bytes([254]) * 3)"
+        )
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code],
+            timeout=10, text=False, max_output_bytes=4,
+        )
+
+        assert result.returncode == 0
+        assert result.stdout == b"\xff" * 4
+        assert result.stderr == b"\xfe" * 3
+        assert result.output_truncated
+        assert not result.stderr_truncated
+        assert result.truncated
+
+    def test_binary_timeout_carries_raw_partial_bytes(self) -> None:
+        code = (
+            "import sys, time; "
+            "sys.stdout.buffer.write(b'\\xffpartial'); sys.stdout.buffer.flush(); "
+            "sys.stderr.buffer.write(b'\\xfeerr'); sys.stderr.buffer.flush(); "
+            "time.sleep(30)"
+        )
+        with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+            run_bounded(
+                [sys.executable, "-P", "-c", code], timeout=2, text=False
+            )
+
+        assert excinfo.value.output == b"\xffpartial"
+        assert excinfo.value.stderr == b"\xfeerr"
+        assert excinfo.value.output_truncated is False
+        assert excinfo.value.stderr_truncated is False
+
+    def test_binary_check_failure_carries_raw_bytes(self) -> None:
+        code = (
+            "import sys; sys.stdout.buffer.write(b'\\xffout'); "
+            "sys.stdout.buffer.flush(); "
+            "sys.stderr.buffer.write(b'\\xfeerr'); sys.stderr.buffer.flush(); "
+            "sys.exit(3)"
+        )
+        with pytest.raises(subprocess.CalledProcessError) as excinfo:
+            run_bounded(
+                [sys.executable, "-P", "-c", code],
+                timeout=10, text=False, check=True,
+            )
+
+        assert excinfo.value.returncode == 3
+        assert excinfo.value.output == b"\xffout"
+        assert excinfo.value.stderr == b"\xfeerr"
+
+    def test_no_capture_inherits_live_streams_and_scrubs_env(
+        self, capfd, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", "secret")
+        code = (
+            "import os, sys; print('live-out'); "
+            "print(os.environ.get('AMUSSIS_REVIEW_ANCHOR_KEY')); "
+            "print('live-err', file=sys.stderr)"
+        )
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code],
+            timeout=10, capture_output=False,
+        )
+        captured = capfd.readouterr()
+
+        assert captured.out.replace("\r\n", "\n") == "live-out\nNone\n"
+        assert captured.err.replace("\r\n", "\n") == "live-err\n"
+        assert result.returncode == 0
+        assert result.stdout is None
+        assert result.stderr is None
+        assert not result.truncated
+
+    def test_no_capture_stdin_input_fed_and_oversized_refused(
+        self, capfd, tmp_path: Path
+    ) -> None:
+        code = "import sys; sys.stdout.write(sys.stdin.read().upper())"
+        result = run_bounded(
+            [sys.executable, "-P", "-c", code],
+            timeout=10, capture_output=False, input="fed-in",
+        )
+        assert result.stdout is None
+        assert capfd.readouterr().out == "FED-IN"
+
+        marker = tmp_path / "spawned"
+        spawned_code = f"open({str(marker)!r}, 'w').write('spawned')"
+        with pytest.raises(ValueError, match="input"):
+            run_bounded(
+                [sys.executable, "-P", "-c", spawned_code],
+                timeout=10, capture_output=False,
+                input="x" * 100, max_input_bytes=10,
+            )
+        assert not marker.exists()
+
+    def test_no_capture_check_failure_has_none_streams(self, capfd) -> None:
+        code = "import sys; sys.stderr.write('boom'); sys.exit(3)"
+        with pytest.raises(subprocess.CalledProcessError) as excinfo:
+            run_bounded(
+                [sys.executable, "-P", "-c", code],
+                timeout=10, capture_output=False, check=True,
+            )
+
+        assert excinfo.value.returncode == 3
+        assert excinfo.value.output is None
+        assert excinfo.value.stderr is None
+        assert capfd.readouterr().err == "boom"
+
+    def test_no_capture_timeout_has_none_streams(self, capfd) -> None:
+        code = "import time; print('live-partial', flush=True); time.sleep(30)"
+        with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+            run_bounded(
+                [sys.executable, "-P", "-c", code],
+                timeout=2, capture_output=False,
+            )
+
+        assert excinfo.value.output is None
+        assert excinfo.value.stderr is None
+        assert capfd.readouterr().out.replace("\r\n", "\n") == "live-partial\n"
+
+    def test_unfinished_drain_flags_stream_truncated(self) -> None:
+        # Deterministic: the reader returns one chunk, then blocks
+        # before EOF until released after the assertions, and close()
+        # does not unblock it, so it is still alive after the grace
+        # path — its already-read bytes must survive, flagged.
+        class BlockingStream:
+            def __init__(self) -> None:
+                self.released = threading.Event()
+                self.parked = threading.Event()
+                self.calls = 0
+
+            def read(self, size: int = -1) -> bytes:
+                self.calls += 1
+                if self.calls == 1:
+                    return b"partial"
+                self.parked.set()
+                self.released.wait()
+                return b""
+
+            def close(self) -> None:
+                pass
+
+        class FakeProc:
+            def __init__(self, stream: BlockingStream) -> None:
+                self.stdout = stream
+                self.stderr = io.BytesIO(b"err-data")
+                self.stdin = None
+                self.pid = 4242
+                self.returncode = 0
+
+            def wait(self, timeout=None) -> int:
+                # Return only once the reader thread is parked in its
+                # second read, i.e. after the first chunk is published;
+                # the grace joins then deterministically expire.
+                self.stdout.parked.wait(timeout=10)
+                return 0
+
+        stream = BlockingStream()
+        try:
+            with (
+                patch("amussis.base.process_runner._DRAIN_GRACE_SECONDS", 0.05),
+                patch(
+                    "amussis.base.process_runner.subprocess.Popen",
+                    return_value=FakeProc(stream),
+                ),
+            ):
+                result = run_bounded(["fake-tool"], timeout=5)
+        finally:
+            stream.released.set()
+
+        assert result.returncode == 0
+        assert result.stdout == "partial"
+        assert result.output_truncated
+        assert result.truncated
+        assert result.stderr == "err-data"
+        assert not result.stderr_truncated
+
+
+class TestTerminateProcessTreeWindows:
+    """Windows termination resolves taskkill outside the scanned tree."""
+
+    class _Proc:
+        pid = 4242
+        returncode = None
+
+        def __init__(self) -> None:
+            self.killed = False
+
+        def kill(self) -> None:
+            self.killed = True
+
+    def test_taskkill_is_resolved_outside_root(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        _executable(tools / "taskkill")
+        monkeypatch.setenv("PATH", str(tools))
+        monkeypatch.delenv("PATHEXT", raising=False)
+        calls: list = []
+
+        class Killer:
+            def communicate(self, timeout=None):
+                calls.append(("communicate", timeout))
+                return "", ""
+
+            def kill(self) -> None:
+                calls.append(("killer-kill",))
+
+            def wait(self, timeout=None) -> int:
+                calls.append(("killer-wait", timeout))
+                return 0
+
+        def fake_popen(cmd, **kwargs):
+            calls.append(("popen", cmd, kwargs))
+            return Killer()
+
+        proc = self._Proc()
+        with (
+            patch("amussis.base.process_runner.os.name", "nt"),
+            patch(
+                "amussis.base.process_runner.subprocess.Popen",
+                side_effect=fake_popen,
+            ),
+        ):
+            terminate_process_tree(proc, scan_root=repo)
+
+        popen_calls = [c for c in calls if c[0] == "popen"]
+        assert len(popen_calls) == 1
+        argv = popen_calls[0][1]
+        assert argv[0] == os.path.abspath(tools / "taskkill")
+        assert argv[1:] == ["/PID", "4242", "/T", "/F"]
+        assert proc.killed is True
+
+    def test_in_tree_taskkill_is_never_used(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _executable(repo / "taskkill")
+        monkeypatch.setenv("PATH", str(repo))
+        monkeypatch.delenv("PATHEXT", raising=False)
+        calls: list = []
+
+        def fake_popen(cmd, **kwargs):
+            calls.append(cmd)
+            raise AssertionError("taskkill spawn attempted")
+
+        proc = self._Proc()
+        with (
+            patch("amussis.base.process_runner.os.name", "nt"),
+            patch(
+                "amussis.base.process_runner.subprocess.Popen",
+                side_effect=fake_popen,
+            ),
+        ):
+            terminate_process_tree(proc, scan_root=repo)
+
+        assert calls == []
+        assert proc.killed is True
+
+    def test_run_bounded_timeout_kill_root_follows_child_cwd(
+        self, tmp_path: Path
+    ) -> None:
+        # Fake resolution/spawn only: no planted executable runs. The
+        # kill root must be the explicit child cwd when scan_root is
+        # omitted, falling back to the process cwd when both are.
+        explicit_cwd = tmp_path / "child-cwd"
+        explicit_cwd.mkdir()
+        roots: list = []
+
+        class Killer:
+            def communicate(self, timeout=None):
+                return "", ""
+
+            def kill(self) -> None:
+                pass
+
+            def wait(self, timeout=None) -> int:
+                return 0
+
+        class Child:
+            pid = 4242
+
+            def __init__(self) -> None:
+                self.stdout = io.BytesIO(b"out")
+                self.stderr = io.BytesIO(b"err")
+                self.stdin = None
+                self.returncode = None
+
+            def wait(self, timeout=None) -> int:
+                if self.returncode is None:
+                    raise subprocess.TimeoutExpired(["fake-tool"], timeout)
+                return self.returncode
+
+            def kill(self) -> None:
+                self.returncode = -9
+
+        def fake_resolve(tool, root):
+            roots.append((tool, root))
+            return "/fake/taskkill.exe"
+
+        def fake_popen(cmd, **kwargs):
+            if cmd[0] == "/fake/taskkill.exe":
+                return Killer()
+            return Child()
+
+        here = os.getcwd()
+        with (
+            patch("amussis.base.process_runner.os.name", "nt"),
+            patch(
+                "amussis.base.process_runner.resolve_tool_path",
+                side_effect=fake_resolve,
+            ),
+            patch(
+                "amussis.base.process_runner.subprocess.Popen",
+                side_effect=fake_popen,
+            ),
+        ):
+            with pytest.raises(subprocess.TimeoutExpired) as excinfo:
+                run_bounded(["fake-tool"], timeout=5, cwd=explicit_cwd)
+            assert excinfo.value.output == "out"
+            with pytest.raises(subprocess.TimeoutExpired):
+                run_bounded(["fake-tool"], timeout=5)
+
+        assert roots == [("taskkill", explicit_cwd), ("taskkill", here)]

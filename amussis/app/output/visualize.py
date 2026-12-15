@@ -20,7 +20,7 @@ from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
 from amussis.base.output.write_result import write_text_result
 from amussis.base.rounding import display_score
-from amussis.state_scoring import score_snapshot
+from amussis.state_scoring import measured_score_snapshot
 
 __all__ = [
     "TreeTextOptions",
@@ -57,7 +57,7 @@ def generate_visualization(
             1 for fs in issues_by_file.values() for f in fs if f.get("status") == Status.OPEN
         )
         if state:
-            scores = score_snapshot(state)
+            scores = measured_score_snapshot(state)
             overall_score = scores.overall
             objective_score = scores.objective
             strict_score = scores.strict

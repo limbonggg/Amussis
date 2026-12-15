@@ -152,7 +152,14 @@ class TestScoreAntiGaming:
         assert reloaded["dimension_scores"]["Naming quality"]["score"] == 95.0
         assert reloaded["dimension_scores"]["Logic clarity"]["score"] == 95.0
 
-    def test_manual_fixed_improves_verified_only_when_scan_confirms(self):
+    def test_unverified_manual_fixed_keeps_both_strict_channels_until_scan_confirms(self):
+        """Strict and verified-strict charge unverified resolutions alike.
+
+        A manual ``fixed`` is unattested debt in *both* strict channels (the
+        channels are equal by deliberate policy), so it improves neither
+        score; only a scan corroboration — the finding staying gone on the
+        next merge — lifts both together.
+        """
         from amussis.state import resolve_issues
 
         st = empty_state()
@@ -172,7 +179,7 @@ class TestScoreAntiGaming:
             note="removed symbol",
             attestation="I have actually fixed this and I am not gaming the score.",
         )
-        assert st["strict_score"] > before_strict
+        assert st["strict_score"] == before_strict
         assert st["verified_strict_score"] == before_verified
 
         merge_scan(

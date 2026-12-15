@@ -165,7 +165,7 @@ class PythonConfig(LangConfig):
             file_finder=find_py_files,
             large_threshold=500,
             complexity_threshold=25,
-            default_scan_profile="full",
+            default_scan_profile="objective",
             detect_markers=["pyproject.toml", "setup.py", "setup.cfg"],
             external_test_dirs=["tests", "test"],
             test_file_extensions=[".py"],

@@ -7,11 +7,113 @@ from collections.abc import Iterable
 from amussis.base.enums import Status
 
 __all__ = [
+    "FORBIDDEN_CALLER_EVIDENCE_FIELDS",
+    "VERDICT_REASON_TOKEN",
     "coerce_assessment_score",
     "match_issues",
+    "normalize_operator_verdict",
+    "normalize_resolution_status",
+    "normalize_verdict_reason",
     "resolve_issue_ids",
     "resolve_issues",
 ]
+
+VERDICT_REASON_TOKEN = "strict_is_corroborated"
+"""Canonical verdict-reason token: a scan must corroborate the verdict
+before either strict channel grants credit for it."""
+
+_OPERATOR_VERDICT_ALIASES: dict[str, str] = {
+    Status.FIXED: Status.FIXED,
+    Status.FALSE_POSITIVE: Status.FALSE_POSITIVE,
+    "false-positive": Status.FALSE_POSITIVE,
+}
+
+_VERDICT_REASON_ALIASES = frozenset({VERDICT_REASON_TOKEN, "strict-is-corroborated"})
+
+_OPERATOR_RESOLUTION_STATUSES = frozenset(
+    {
+        Status.OPEN,
+        Status.WONTFIX,
+        Status.DEFERRED,
+        Status.TRIAGED_OUT,
+        Status.QUARANTINED,
+    }
+)
+
+FORBIDDEN_CALLER_EVIDENCE_FIELDS = frozenset(
+    {
+        "resolution_kind",
+        "resolution_attestation",
+        "scan_verified",
+        "scan_verified_at",
+        "settled_kind",
+        "duplicate_of",
+    }
+)
+"""Record fields only reconciliation may write. Caller payloads and
+command namespaces carrying them are injection attempts, not input:
+a pre-stamped scan-corroboration would mint strict credit no scan
+ever earned."""
+
+
+def normalize_operator_verdict(value: object) -> str:
+    """Canonicalize a typed operator verdict to its snake_case token.
+
+    Exactly ``fixed``, ``false_positive``, and ``false-positive`` are
+    accepted — no case folding, no trimming, no other types. Anything
+    else (bool/int/list/dict, ``auto_resolved``, merger outcome names,
+    misspellings) raises :class:`ValueError` naming the remedy, so an
+    invalid preset can never degrade into a neutral status entry.
+    """
+    if isinstance(value, str) and value in _OPERATOR_VERDICT_ALIASES:
+        return _OPERATOR_VERDICT_ALIASES[value]
+    raise ValueError(
+        f"invalid operator verdict {value!r}: expected 'fixed' or "
+        "'false_positive' ('false-positive' accepted). "
+        "'auto_resolved' and other merger outcome names are not "
+        "operator verdicts."
+    )
+
+
+def normalize_verdict_reason(value: object) -> str:
+    """Canonicalize the required verdict-reason token to snake_case.
+
+    Only the exact tokens ``strict-is-corroborated`` and
+    ``strict_is_corroborated`` are accepted. The token records that the
+    operator knows strict credit still waits for a covering scan; it
+    never substitutes for that scan.
+    """
+    if isinstance(value, str) and value in _VERDICT_REASON_ALIASES:
+        return VERDICT_REASON_TOKEN
+    raise ValueError(
+        f"invalid verdict reason {value!r}: this verdict requires the "
+        f"exact reason '{VERDICT_REASON_TOKEN}' "
+        "('strict-is-corroborated' accepted)."
+    )
+
+
+def normalize_resolution_status(value: object) -> str:
+    """Validate a caller-supplied resolution target status.
+
+    Operator verdicts normalize through :func:`normalize_operator_verdict`;
+    the remaining lifecycle statuses pass through unchanged. Merger-owned
+    ``auto_resolved`` and every non-string or unrecognized value raise
+    :class:`ValueError` before any record is touched.
+    """
+    if isinstance(value, Status):
+        token: object = value.value
+    else:
+        token = value
+    if isinstance(token, str) and token in _OPERATOR_VERDICT_ALIASES:
+        return _OPERATOR_VERDICT_ALIASES[token]
+    if isinstance(token, str) and token in _OPERATOR_RESOLUTION_STATUSES:
+        return token
+    raise ValueError(
+        f"invalid resolution status {value!r}: expected an operator "
+        "verdict ('fixed', 'false_positive'/'false-positive') or one of "
+        f"{sorted(_OPERATOR_RESOLUTION_STATUSES)}. 'auto_resolved' is "
+        "written only by reconciliation during a scan."
+    )
 
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.text_utils import is_numeric
@@ -138,6 +240,7 @@ def resolve_issues(
     attestation: str | None = None,
     *,
     reattribute_auto_resolved: bool = False,
+    verdict_reason: str | None = None,
 ) -> list[str]:
     """Set issue status for matches and return affected issue IDs.
 
@@ -145,12 +248,23 @@ def resolve_issues(
     verified ``auto_resolved`` record's evidence across the reattribution:
     operator disposition outranks tree evidence, but it must not *downgrade*
     it — see :func:`_resolve_matches`.
+
+    ``status`` is normalized by :func:`normalize_resolution_status`
+    before anything is touched: verdict spellings canonicalize, and
+    merger-owned or unrecognized statuses raise ``ValueError``.
+    ``verdict_reason`` (typed-verdict door only) must be the exact
+    corroboration token when supplied and is recorded on the
+    attestation; it grants no strict credit by itself.
     """
+    canonical_status = normalize_resolution_status(status)
+    canonical_reason = (
+        normalize_verdict_reason(verdict_reason) if verdict_reason is not None else None
+    )
     status_filter = (
         "all"
-        if status == Status.OPEN
+        if canonical_status == Status.OPEN
         or (
-            status == Status.FIXED
+            canonical_status == Status.FIXED
             and bool(attestation)
         )
         else Status.OPEN
@@ -159,10 +273,11 @@ def resolve_issues(
     return _resolve_matches(
         state,
         matches,
-        status,
+        canonical_status,
         note,
         attestation,
         reattribute_auto_resolved=reattribute_auto_resolved,
+        verdict_reason=canonical_reason,
     )
 
 
@@ -174,13 +289,20 @@ def resolve_issue_ids(
     attestation: str | None = None,
     *,
     reattribute_auto_resolved: bool = False,
+    verdict_reason: str | None = None,
 ) -> list[str]:
     """Resolve exact IDs as one batch, recomputing statistics and validating once.
 
     Unknown IDs, duplicates, suppressed issues, and ineligible current statuses
     are ignored. Unlike ``resolve_issues``, IDs are never treated as patterns.
-    Affected IDs retain their input order.
+    Affected IDs retain their input order. Status and verdict reason are
+    validated before the batch is touched, so a bad preset in a durable
+    skip/false-positive batch fails closed with no partial write.
     """
+    status = normalize_resolution_status(status)
+    canonical_reason = (
+        normalize_verdict_reason(verdict_reason) if verdict_reason is not None else None
+    )
     ensure_state_defaults(state)
     issues = state["work_items"]
 
@@ -211,6 +333,7 @@ def resolve_issue_ids(
         note,
         attestation,
         reattribute_auto_resolved=reattribute_auto_resolved,
+        verdict_reason=canonical_reason,
     )
 
 
@@ -222,6 +345,7 @@ def _resolve_matches(
     attestation: str | None,
     *,
     reattribute_auto_resolved: bool = False,
+    verdict_reason: str | None = None,
 ) -> list[str]:
     """Apply the shared resolution semantics and finalize a complete batch."""
     now = utc_now()
@@ -294,6 +418,8 @@ def _resolve_matches(
             "attested_at": now,
             "scan_verified": False,
         }
+        if verdict_reason is not None:
+            resolution_attestation["verdict_reason"] = verdict_reason
         if previous_status == Status.AUTO_RESOLVED:
             resolution_attestation["previous_status"] = previous_status
         # Attested reattribution preserves verified evidence: a record the

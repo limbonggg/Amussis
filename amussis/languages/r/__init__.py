@@ -16,6 +16,7 @@ generic_tool_lang(
             "id": "air_format",
             "tier": 1,
             "fix_cmd": "air format .",
+            "capabilities": ["reads_project_config"],
         },
         {
             "label": "jarl",
@@ -24,6 +25,7 @@ generic_tool_lang(
             "id": "jarl_lint",
             "tier": 2,
             "fix_cmd": "jarl check . --fix --allow-dirty",
+            "capabilities": ["reads_project_config"],
         },
         {
             "label": "lintr",
@@ -33,6 +35,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "lintr_lint",
             "tier": 3,
+            "capabilities": ["reads_project_config", "executes_project_tool"],
         },
     ],
     exclude=[".Rhistory", ".RData", ".Rproj.user", "renv", "packrat"],

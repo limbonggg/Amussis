@@ -507,7 +507,7 @@ def test_focus_line_labels_a_single_detector_delta_with_its_scope(capsys, monkey
     """A detector-scoped delta cannot be read as the dimension-total gain.
 
     The dimension reports six strict failures, but the best estimate comes from
-    fixing only ``unused``'s two. Pairing "+45.0 pts" with "fix 6 items" would
+    fixing only ``unused``'s two. Pairing "+46.7 pts" with "fix 6 items" would
     mislabel the number; the line names the detector and shows both counts.
     """
     dim_scores = {
@@ -532,4 +532,4 @@ def test_focus_line_labels_a_single_detector_delta_with_its_scope(capsys, monkey
     out = _render_focus(capsys, monkeypatch, dim_scores, state)
     assert f"Focus: {DIMENSION} (50.0%)" in out
     assert "fix 2 unused issues of 6 (strict view)" in out
-    assert "for +45.0 pts" in out
+    assert "for +46.7 pts" in out

@@ -12,10 +12,18 @@ synthesis in :mod:`amussis.engine._scoring.state_integration_denominators`."""
 from __future__ import annotations
 
 from typing import Any, cast
-from amussis.base.coercions import coerce_count, coerce_mapping
+from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import issue_status_tokens
 from amussis.base.rounding import display_score
-from amussis.engine._scoring.detection import detector_stats_by_mode, merge_potentials
+from amussis.engine._scoring.detection import (
+    build_score_evidence,
+    complete_detector_ids,
+    detector_stats_by_mode,
+    incomplete_entry_scopes,
+    merge_potentials,
+    potential_value,
+    scorable_potentials,
+)
 from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._scoring.results.core import compute_score_bundle
 from amussis.engine._scoring.state_integration_denominators import (
@@ -31,6 +39,7 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _carried_forward_dimension as _carried_forward_dimension,
     _carried_score as _carried_score,
     _carry_prior_mechanical_dimensions,
+    _mark_partial_scope_dimensions,
     _materialize_dimension_scores,
     _measured_subjective_dimensions,
 )
@@ -41,6 +50,7 @@ from amussis.engine._scoring.state_integration_subjective import (
 )
 from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.state_reads import (
+    scan_metadata_by_lang,
     scan_source,
     work_items_of,
 )
@@ -107,13 +117,13 @@ def _can_contribute_to_score(detector: str) -> bool:
 def _coerce_potential(value: object) -> int:
     """Read a persisted detector potential as a non-negative int.
 
-    The value is persisted input, so it can be any JSON value.  ``coerce_count``
-    is the codebase's one count rule — the same reader ``merge_potentials``,
-    ``_carried_forward_checks`` and ``_dimension_checks`` use on this field —
-    so a non-finite float (``NaN``/``Infinity``), a negative or an unreadable
-    value reads as absent instead of raising ``ValueError``/``OverflowError``.
+    The value is persisted input, so it can be any JSON value — a legacy
+    int, a numeric string, or a two-slot record whose headline ``value``
+    is the count. ``potential_value`` is the one reader ``merge_potentials``
+    uses on this field, so a non-finite float, a negative or an unreadable
+    value reads as absent instead of raising.
     """
-    return coerce_count(value) or 0
+    return potential_value(value)
 
 def rebuild_strict_dimension_payload(
     state: StateModel,
@@ -158,8 +168,7 @@ def rebuild_strict_dimension_payload(
 
     rebuilt: dict[str, dict] = {}
     total_failing = 0
-    total_weighted = 0.0
-    total_checks = 0
+    pass_rates: list[float] = []
     for detector, meta in detectors.items():
         if not isinstance(meta, dict):
             continue
@@ -178,14 +187,14 @@ def rebuild_strict_dimension_payload(
             "weighted_failures": weighted,
         }
         total_failing += failing
-        total_weighted += weighted
-        total_checks += potential
+        pass_rates.append(pass_rate)
 
-    if total_checks <= 0:
+    if not pass_rates:
         return None
-    score = display_score(
-        max(0.0, (total_checks - total_weighted) / total_checks) * 100
-    )
+    # The dimension score is the mean of per-detector pass rates, the same
+    # formula the writer used; pooling raw units here would refuse every
+    # multi-detector dimension whose stored score came from the mean.
+    score = display_score((sum(pass_rates) / len(pass_rates)) * 100)
     if score != display_score(float(stored_strict)):
         return None
     return {
@@ -246,6 +255,16 @@ def _update_objective_health(
 ) -> None:
     """Compute canonical score tuple from current detector issues/potentials."""
     pots = coerce_mapping(state.get("potentials"))
+    # Evidence is read directly from the persisted records on every
+    # recompute: measured volume counts complete headlines only, while the
+    # dimension payloads below may still carry synthesized/incomplete
+    # denominators for sample computations.
+    declared_by_lang = {
+        lang: entry.get("declared_detectors")
+        for lang, entry in scan_metadata_by_lang(state).items()
+    }
+    evidence = build_score_evidence(pots, declared_by_lang)
+    cast(dict[str, Any], state)["score_evidence"] = evidence
     if not pots:
         _reset_scoring_integrity(state)
         _publish_nothing_measured(state)
@@ -263,7 +282,36 @@ def _update_objective_health(
         if not is_scoring_excluded_detector(detector)
     }
 
-    merged, unscored_detectors = _synthesize_denominators(merged, issues)
+    # Incomplete headlines never certify a clean pass: an incomplete entry
+    # (a narrowed first scan, an unconfirmed detector, a legacy wrap)
+    # contributes its scoped denominator only while its detector carries
+    # counted findings, where synthesis below marks the basis degraded.
+    # Clean, it abstains from the vote entirely instead of voting a
+    # subtree's perfect pass rate into a project headline — per entry, so
+    # a complete headline in one language neither inflates from nor
+    # blesses an incomplete sibling in another.
+    active_findings = _active_findings_by_detector(issues)
+    incomplete_scopes = incomplete_entry_scopes(pots)
+    if incomplete_scopes:
+        merged = {
+            detector: count
+            for detector, count in merge_potentials(
+                scorable_potentials(
+                    pots,
+                    detectors_with_findings=set(active_findings),
+                )
+            ).items()
+            if not is_scoring_excluded_detector(detector)
+        }
+
+    merged_before_synthesis = set(merged)
+    merged, unscored_detectors = _synthesize_denominators(
+        merged,
+        issues,
+        eligible_detectors=complete_detector_ids(pots) - set(incomplete_scopes),
+        active_findings=active_findings,
+    )
+    evidence["synthesized_detectors"] = sorted(unscored_detectors)
     state["scoring_integrity"] = {
         "degraded": bool(unscored_detectors),
         "unscored_detectors": dict(unscored_detectors),
@@ -304,6 +352,20 @@ def _update_objective_health(
         allowed_subjective_dimensions=allowed_dimensions,
     )
     _materialize_dimension_scores(state, bundle)
+    # Stamp only a genuinely incomplete basis: a kept incomplete headline,
+    # or a denominator synthesis inserted. A plain legacy int the synthesis
+    # marking also names keeps its measured status — it is not a record
+    # whose incompleteness disqualifies it here.
+    _mark_partial_scope_dimensions(
+        state,
+        {
+            detector
+            for detector in unscored_detectors
+            if detector in incomplete_scopes
+            or detector not in merged_before_synthesis
+        },
+        incomplete_scopes,
+    )
 
 def recompute_stats(
     state: StateModel,

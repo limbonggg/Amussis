@@ -8,13 +8,13 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 48 -->
+<!-- amussis-skill-version: 49 -->
 
 # Amussis
 
 ## 1. Your Job
 
-Maximise the **strict score** honestly. Your main cycle: **scan → review → plan start → triage → execute → scan**. Follow the scan output's **INSTRUCTIONS FOR AGENTS** — don't substitute your own analysis.
+Maximise the **strict score** honestly. Follow the execution queue: the default path is **scan → execute mechanical findings → rescan**. Subjective reviews introduce more work when you request/import them; planning and optional triage stages shape work before execution when needed. Follow the output's **INSTRUCTIONS FOR AGENTS** — don't substitute your own analysis.
 
 **Don't be lazy.** Do large refactors and small detailed fixes with equal energy. If it takes touching 20 files, touch 20 files. If it's a one-line change, make it. No task is too big or too small — fix things properly, not minimally.
 
@@ -44,13 +44,13 @@ export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env 
 Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "<reason>"` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
 
 ```bash
-amussis scan --path .       # analyse the codebase
+amussis scan --path .       # mechanical-first; no subjective-review placeholders
 amussis status              # check scores — are we at target?
 ```
 
 After scanning, **always run `amussis next`** — it tells you exactly what to do, in order. Don't interpret the scan output yourself or ask the user what to do. Just run `next` and follow its instructions.
 
-The scan will tell you if subjective dimensions need review. Follow its instructions. To trigger a review manually:
+Default shipped scan profiles are `objective`: they run the same mechanical detectors as `full` but do not synthesize subjective-review placeholders. `next` therefore leads to real findings. Use `--profile full` to opt into review placeholders, or request a subjective review directly at any time:
 ```bash
 amussis review --prepare                # writes a blind packet (score anchors stripped)
 # review every investigation batch in the blind packet it prints — never query.json,
@@ -167,6 +167,7 @@ unfinished, no scan has run this cycle, a cluster guard or a protected review
 item blocked it. Read the printed gate, clear it, then run the resolve again.
 Exit **2** means the invocation itself was wrong (missing note/attestation, unknown pattern);
 exit **0** is the only code that means the item was resolved.
+A typed verdict — `amussis plan resolve <pat> --verdict fixed|false_positive --verdict-reason strict-is-corroborated` (`strict_is_corroborated` accepted) — requires that exact reason token, and strict credit still waits for a covering scan to corroborate the disappearance.
 
 **Working a cluster out of queue order:** if the item `next` surfaces is not the
 cluster you are working, the resolve guard refuses with exit 3
@@ -204,14 +205,14 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 - **Subjective pool**: design quality review — naming, error handling, abstractions, clarity. Dimensions you haven't reviewed carry **zero weight**, not 0% — they don't count against you until assessed. The scan tells you when a review is needed.
 - **No subjective assessment yet**: `Score recipe (objective-only): overall = 100% mechanical` — the overall score is just the mechanical pool average.
 - **After a subjective review**: `overall = 25% mechanical + 75% subjective` (both pool averages printed). If the mechanical pool is empty, it prints `overall = 100% subjective`.
-- **Strict score** is the north star: wontfix items count as open. The gap between overall and strict is your wontfix debt.
-- **Score types**: overall (lenient), strict (wontfix counts), objective (mechanical only), verified (confirmed fixes only — an unattested `fixed` or `false_positive` still counts, and so does an `auto_resolved` finding whose resolution the merge could not establish directly, i.e. one with no verified `resolution_kind`).
+- **Strict score** is the north star: accepted debt (`wontfix` or suppression) stays charged, and self-reported resolutions require scan corroboration before they improve strict.
+- **Score types**: overall (lenient), strict (wontfix/suppression and unsupported resolutions count), objective (mechanical only), verified (the same confirmation rules as strict after a full recompute; cached channels can differ beforehand). A `fixed`, `false_positive`, or merge-unverified `auto_resolved` does not improve strict or verified until the scan establishes it.
 
 ### Reviews
 
 The review flow is deterministic; the reviewing agent is yours to choose:
 
-- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped) plus its SHA-256. Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Each batch for a mapped scored dimension carries an `evidence_files` list: use it as that dimension's reading list and report what you actually read under `dimension_coverage`. The list is dimension-curated: dimensions sharing a collector family rerank the shared pool by their own rubric signals and keep only their strongest files (at most half the pool, at most 25), so sibling dimensions in one family usually hand you overlapping but distinct reading lists — this is deliberate, not a truncation accident; `evidence_files_truncated` discloses how many pool files each dimension did not receive. Copy the printed blind-packet SHA-256 into `reviewed_packet.packet_sha256` so the import can bind coverage to the exact packet you reviewed. Write ALL findings to one `issues.json` in the documented format.
+- **Prepare**: `amussis review --prepare` writes `query.json` and announces a blind packet (score-anchoring fields stripped) plus its SHA-256. Review every batch in the blind packet only — do not open `query.json`, because its score anchors contaminate the review. Batches sharing evidence collectors are consolidated into one family batch; evaluate **every** entry in that batch's `dimensions`, not just the first. Read each dimension's own `evidence_by_dimension[dimension]` list and `evidence_truncated_by_dimension[dimension]` disclosure; legacy single-dimension batches retain `evidence_files`/`evidence_files_truncated`. Report per-dimension files actually read under `dimension_coverage`; batch-level collector errors omit only the affected dimension's expected coverage, not its siblings. Copy the printed blind-packet SHA-256 into `reviewed_packet.packet_sha256` so the import can bind coverage to the exact packet reviewed. Write ALL findings to one `issues.json` in the documented format.
 - **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
 - **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that expire at the second scan after import. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
@@ -327,6 +328,7 @@ amussis plan reorder <a> <b> top        # mix clusters + findings in one reorder
 amussis plan reorder <pat> before -t X  # position relative to another item/cluster
 amussis plan cluster reorder a,b top    # reorder multiple clusters as one block
 amussis plan resolve <pat> --attest "..."   # mark complete (attestation required)
+amussis plan resolve <pat> --verdict false_positive --verdict-reason strict-is-corroborated --attest "..."  # typed verdict; strict credit waits for a covering scan
 amussis plan reopen <pat>               # reopen
 amussis plan schema [--output FILE]     # print the plan apply payload contract as JSON
 amussis plan apply payload.json [--dry-run]  # bulk-organize from a payload (one transaction)

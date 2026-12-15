@@ -6,6 +6,7 @@ import argparse
 import logging
 
 from .arg_types import positive_int
+from amussis.base.tool_execution_policy import KNOWN_TOOL_CAPABILITIES
 from .output_options import add_output_options
 from .parser_groups_admin_review import _add_review_parser  # noqa: F401 (re-export)
 from .target_path_help import TARGET_PATH_HELP
@@ -49,6 +50,21 @@ def _add_detect_parser(sub, detector_names: list[str]) -> None:
         default=None,
         metavar="KEY=VALUE",
         help="Language runtime option override (repeatable)",
+    )
+    p_detect.add_argument(
+        "--untrusted-project",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Treat the project as untrusted (global --untrusted-project copy)",
+    )
+    p_detect.add_argument(
+        "--allow-tool-execution",
+        action="append",
+        dest="allow_tool_execution_sub",
+        default=argparse.SUPPRESS,
+        choices=sorted(KNOWN_TOOL_CAPABILITIES),
+        metavar="CAPABILITY",
+        help="Allow one tool-execution capability (repeatable; global copy)",
     )
 
 
@@ -345,6 +361,21 @@ def _add_autofix_parser(sub, langs: list[str]) -> None:
         "--dry-run",
         action="store_true",
         help="Show what would change without modifying files",
+    )
+    p_autofix.add_argument(
+        "--untrusted-project",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Treat the project as untrusted (global --untrusted-project copy)",
+    )
+    p_autofix.add_argument(
+        "--allow-tool-execution",
+        action="append",
+        dest="allow_tool_execution_sub",
+        default=argparse.SUPPRESS,
+        choices=sorted(KNOWN_TOOL_CAPABILITIES),
+        metavar="CAPABILITY",
+        help="Allow one tool-execution capability (repeatable; global copy)",
     )
 
 

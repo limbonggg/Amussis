@@ -116,14 +116,14 @@ def test_collect_file_churn_times_out_to_empty(tmp_path, monkeypatch):
     """A subprocess timeout degrades churn to empty, deterministically.
 
     Never time-dependent: real 1ms budgets finish or don't depending on
-    host load, so the TimeoutExpired raise is simulated at the spawn.
+    host load, so the TimeoutExpired raise is simulated at the bounded runner.
     """
     repo = _make_churn_repo(tmp_path)
 
     def _boom(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd=["git"], timeout=0.001)
 
-    monkeypatch.setattr("amussis.base.git_churn.subprocess.run", _boom)
+    monkeypatch.setattr("amussis.base.git_churn.run_bounded", _boom)
 
     assert collect_file_churn(repo, timeout_s=0.001) == {}
 
@@ -140,3 +140,146 @@ def test_collect_file_churn_cached_until_head_moves(tmp_path):
     refreshed = collect_file_churn(repo)
     assert refreshed["src/c.py"] == 3
     assert refreshed["src/a.py"] == 3
+
+
+def test_collect_file_churn_ignores_repo_fsmonitor_and_hooks_config(
+    tmp_path, monkeypatch
+):
+    """Hostile repo-local executable config must not run, data still returns."""
+    repo = _make_churn_repo(tmp_path)
+    fsmonitor_marker = tmp_path / "fsmonitor-ran"
+    hook_marker = tmp_path / "hook-ran"
+    fsmonitor = tmp_path / "fsmonitor.sh"
+    fsmonitor.write_text(
+        f'#!/bin/sh\necho ran >> "{fsmonitor_marker}"\n', encoding="utf-8"
+    )
+    fsmonitor.chmod(0o755)
+    hooks_dir = tmp_path / "evilhooks"
+    hooks_dir.mkdir()
+    hook = hooks_dir / "post-index-change"
+    hook.write_text(f'#!/bin/sh\necho ran >> "{hook_marker}"\n', encoding="utf-8")
+    hook.chmod(0o755)
+    _run_git(repo, "config", "core.fsmonitor", str(fsmonitor))
+    _run_git(repo, "config", "core.fsmonitorHookVersion", "1")
+    _run_git(repo, "config", "core.hooksPath", str(hooks_dir))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+    churn = collect_file_churn(repo)
+
+    assert churn == {"src/a.py": 3, "src/b.py": 2, "src/c.py": 1}
+    assert not fsmonitor_marker.exists()
+    assert not hook_marker.exists()
+
+
+def test_collect_file_churn_passes_read_only_config_overrides(tmp_path, monkeypatch):
+    """Every churn subprocess argv carries the read-only config seam."""
+    repo = _make_churn_repo(tmp_path)
+    seen: list[str] = []
+    from amussis.base.process_runner import run_bounded as real_run_bounded
+
+    def capturing_run(argv, **kwargs):
+        seen.append(argv if isinstance(argv, str) else " ".join(argv))
+        return real_run_bounded(argv, **kwargs)
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setattr("amussis.base.git_churn.run_bounded", capturing_run)
+
+    assert collect_file_churn(repo) == {"src/a.py": 3, "src/b.py": 2, "src/c.py": 1}
+    assert seen
+    for argv in seen:
+        assert "core.fsmonitor=false" in argv
+        assert f"core.hooksPath={os.devnull}" in argv
+        assert "log.showSignature=false" in argv
+        assert f"core.attributesFile={os.devnull}" in argv
+        assert not any(str(arg).startswith("--attr-source=") for arg in argv.split())
+
+
+def test_collect_file_churn_ignores_repo_signature_verification_config(
+    tmp_path, monkeypatch
+):
+    """A crafted gpgsig HEAD plus showSignature config must not run gpg.
+
+    The signed commit is built with plumbing (``hash-object``) so the test
+    needs no real key; it reuses the parent tree, so churn counts are
+    unchanged. Its timestamp is now so the ``--since`` window includes it.
+    """
+    repo = _make_churn_repo(tmp_path)
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+        timeout=30,
+    ).stdout.strip()
+    parent = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_git_env(),
+        timeout=30,
+    ).stdout.strip()
+    stamp = int(datetime.now().astimezone().timestamp())
+    sig_lines = [
+        "-----BEGIN PGP SIGNATURE-----",
+        "",
+        "fake-signature-bytes",
+        "-----END PGP SIGNATURE-----",
+    ]
+    # gpgsig continuation lines carry one leading space.
+    content = (
+        f"tree {tree}\n"
+        f"parent {parent}\n"
+        f"author Amussis Test <test@example.invalid> {stamp} +0000\n"
+        f"committer Amussis Test <test@example.invalid> {stamp} +0000\n"
+        "gpgsig -----BEGIN PGP SIGNATURE-----\n"
+        + "".join(
+            f" {line}\n" if line else " \n" for line in sig_lines[1:]
+        )
+        + "\nsigned head\n"
+    )
+    signed = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        check=True,
+        capture_output=True,
+        env=_git_env(),
+        timeout=30,
+        input=content.encode("utf-8"),
+    ).stdout.decode("ascii").strip()
+    _run_git(repo, "update-ref", "HEAD", signed)
+
+    marker = tmp_path / "gpg-ran"
+    evil_gpg = tmp_path / "evil-gpg.sh"
+    evil_gpg.write_text(f'#!/bin/sh\necho ran >> "{marker}"\n', encoding="utf-8")
+    evil_gpg.chmod(0o755)
+    _run_git(repo, "config", "log.showSignature", "true")
+    _run_git(repo, "config", "gpg.program", str(evil_gpg))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+    churn = collect_file_churn(repo)
+
+    assert churn == {"src/a.py": 3, "src/b.py": 2, "src/c.py": 1}
+    assert not marker.exists()
+
+
+def test_collect_file_churn_truncated_log_counts_nothing(tmp_path, monkeypatch):
+    """Capped ``git log`` output must not count a partial entry list."""
+    import amussis.base.git_churn as churn_mod
+    from amussis.base.process_runner import BoundedCompletedProcess
+
+    repo = _make_churn_repo(tmp_path)
+    monkeypatch.setattr(churn_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+
+    def _fake_run_bounded(cmd, **_kwargs):
+        if "log" in cmd:
+            return BoundedCompletedProcess(
+                cmd, 0, "src/a.py\n", "", output_truncated=True
+            )
+        return BoundedCompletedProcess(cmd, 0, "abc123\n", "")
+
+    monkeypatch.setattr(churn_mod, "run_bounded", _fake_run_bounded)
+    assert collect_file_churn(repo) == {}

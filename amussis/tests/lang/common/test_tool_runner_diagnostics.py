@@ -10,13 +10,23 @@ eslint had printed "ESLint couldn't find an eslint.config.* file".
 
 from __future__ import annotations
 
+import json
+import os
+import shlex
 import subprocess
+import sys
+import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
-from amussis.languages._framework.generic_parts.tool_runner import run_tool_result
+from amussis.languages._framework.generic_parts.tool_runner import (
+    resolve_command_argv,
+    run_tool_result,
+)
 
 
 def _completed(stdout: str, stderr: str = "", returncode: int = 2):
@@ -102,3 +112,172 @@ def test_a_preview_does_not_change_the_status(tmp_path, stdout):
 
     assert result.status == "error"
     assert result.returncode == 2
+
+
+def test_explicit_fake_runner_kwargs_are_preserved(tmp_path):
+    captured: dict = {}
+
+    def fake_run(args, **kwargs):
+        captured.update(kwargs)
+        captured["args"] = args
+        return _completed('[{"file": "a.py", "line": 1, "message": "bad"}]\n', "", 0)
+
+    result = run_tool_result(
+        "/bin/true",
+        tmp_path,
+        lambda output, _path: json.loads(output),
+        run_subprocess=fake_run,
+    )
+
+    assert result.status == "ok"
+    assert result.entries == [{"file": "a.py", "line": 1, "message": "bad"}]
+    assert captured["shell"] is False
+    assert captured["cwd"] == str(tmp_path)
+    assert captured["capture_output"] is True
+    assert captured["text"] is True
+    assert captured["encoding"] == "utf-8"
+    assert captured["errors"] == "replace"
+    assert captured["timeout"] == 120
+    assert "env" in captured
+
+
+def test_real_runner_output_over_cap_is_truncated_error(tmp_path):
+    code = (
+        "import json,sys; sys.stdout.write(json.dumps("
+        "[{'file':'a.py','line':1,'message':'x'*5000} for _ in range(400)]))"
+    )
+    cmd = f"{shlex.quote(sys.executable)} -P -c {shlex.quote(code)}"
+    result = run_tool_result(
+        cmd,
+        tmp_path,
+        lambda output, _path: json.loads(output),
+    )
+
+    assert result.status == "error"
+    assert result.error_kind == "output_truncated"
+    assert result.entries == []
+
+
+def test_interpreter_payload_with_shell_meta_is_direct_argv_under_windows_rules(
+    tmp_path,
+):
+    # The -c payload is data, not a shell script: its ';'/'()' must not
+    # route the command through cmd.exe, which cannot parse the POSIX
+    # single-quoted string these producers build. Simulated Windows
+    # (os.name) on this POSIX host; a fake runner captures the argv
+    # spawn would receive, so no shell is ever executed.
+    code = "import json; print('[]')"
+    cmd = f"{shlex.quote(sys.executable)} -P -c {shlex.quote(code)}"
+    captured: dict = {}
+
+    def fake_run(argv, **kwargs):
+        captured["argv"] = argv
+        return _completed("[]\n", "", 0)
+
+    with patch(
+        "amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"
+    ):
+        result = run_tool_result(
+            cmd,
+            tmp_path,
+            lambda output, _path: json.loads(output),
+            run_subprocess=fake_run,
+        )
+
+    assert captured["argv"] == [sys.executable, "-P", "-c", code]
+    assert result.status == "empty"
+    assert result.error_kind is None
+
+
+def test_quoted_windows_interpreter_path_is_direct_argv_not_bare_or_shell(
+    tmp_path, monkeypatch
+):
+    # Both dialects producers emit --- POSIX shlex.quote and Windows
+    # list2cmdline --- must normalize to the same direct argv. The
+    # quoted path (spaces included) is the running interpreter, not an
+    # ordinary bare name for _resolve_shell_command to rewrite or
+    # refuse, and never a cmd.exe payload.
+    win_exe = r"C:\Program Files\Python311\python.exe"
+    code = "import json; print('[]')"
+    monkeypatch.setattr(sys, "executable", win_exe)
+    posix_cmd = f"{shlex.quote(win_exe)} -P -c {shlex.quote(code)}"
+    windows_cmd = subprocess.list2cmdline([win_exe, "-P", "-c", code])
+
+    with patch(
+        "amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"
+    ):
+        assert resolve_command_argv(posix_cmd, scan_root=tmp_path) == [
+            win_exe,
+            "-P",
+            "-c",
+            code,
+        ]
+        assert resolve_command_argv(windows_cmd, scan_root=tmp_path) == [
+            win_exe,
+            "-P",
+            "-c",
+            code,
+        ]
+
+
+def test_interpreter_with_unquoted_shell_operator_stays_shell_routed():
+    # Only *quoted* payload metacharacters are data. An unquoted
+    # operator makes the string a real shell command, so the direct
+    # path must not swallow `2>&1` as a literal interpreter argument.
+    code = "import json; print('[]')"
+    cmd = f"{shlex.quote(sys.executable)} -P -c {shlex.quote(code)} 2>&1"
+
+    argv = resolve_command_argv(cmd)
+
+    if os.name == "nt":
+        assert argv == ["cmd.exe", "/d", "/s", "/c", cmd]
+    else:
+        assert argv == ["/bin/sh", "-c", cmd]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX path identity only")
+def test_backslash_spelled_interpreter_is_not_direct_on_posix():
+    # ntpath forms must not leak into POSIX verification: a
+    # backslash-spelled copy of the POSIX interpreter path is not
+    # the running interpreter here, so quoted-meta payload handling
+    # stays on the shell arm instead of going direct.
+    code = "import json; print('[]')"
+    backslash_exe = sys.executable.replace("/", "\\")
+    cmd = f"{shlex.quote(backslash_exe)} -P -c {shlex.quote(code)}"
+
+    argv = resolve_command_argv(cmd)
+
+    assert argv == ["/bin/sh", "-c", cmd]
+
+
+def test_bare_python_name_with_meta_payload_is_not_direct_interpreter(tmp_path):
+    # The direct-argv path is only for the verified running
+    # interpreter path. A bare `python` can be a repo-planted binary
+    # under the scan cwd on Windows, so it keeps the existing
+    # shell/unresolvable handling instead of executing directly.
+    code = "import json; print('[]')"
+    cmd = f"python -c {shlex.quote(code)}"
+
+    with patch(
+        "amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"
+    ):
+        argv = resolve_command_argv(cmd, scan_root=tmp_path)
+
+    assert argv != ["python", "-c", code]
+    assert argv[0] != "python"
+
+
+def test_scan_deadline_exhausted_refuses_before_spawn(tmp_path):
+    marker = tmp_path / "spawned"
+    code = f"open({str(marker)!r}, 'w').write('spawned')"
+    cmd = f"{shlex.quote(sys.executable)} -P -c {shlex.quote(code)}"
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() - 1,
+    )
+    with runtime_scope(runtime):
+        result = run_tool_result(cmd, tmp_path, lambda _o, _p: [])
+
+    assert result.status == "error"
+    assert result.error_kind == "tool_timeout"
+    assert not marker.exists()

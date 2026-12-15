@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import amussis.app.commands.scan.reporting.summary as summary_mod
+from amussis.base.rounding import display_score_int
 import amussis.engine._state.merge as merge_mod
 from amussis.engine.contracts.issues import make_issue
 from amussis.state import MergeScanOptions, empty_state
@@ -196,10 +197,10 @@ def test_score_line_itself_is_unchanged(capsys):
     state = _two_scan_fixture()
     out = _render(state, capsys)
     expected = (
-        f"  Scores: overall {state['overall_score']:.1f}/100"
+        f"  Scores: strict {display_score_int(state['strict_score'])}/100"
     )
     assert expected in out
-    assert "objective 95.0/100 (+4.8)" in out
+    assert "objective 95/100 (+4.8)" in out
 
 
 def test_malformed_attribution_payload_never_crashes(capsys):

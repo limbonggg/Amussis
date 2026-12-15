@@ -39,7 +39,11 @@ from amussis.engine.scorecard.projection import (
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
 from amussis.state_io import load_state
 from amussis.engine.plan_state import load_plan
-from amussis.engine.contracts.state_reads import scan_path_of
+from amussis.engine.state_api import build_score_evidence
+from amussis.engine.contracts.state_reads import (
+    scan_metadata_by_lang,
+    scan_path_of,
+)
 
 from .flow import render_terminal_status
 
@@ -282,6 +286,7 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "verified_strict_score": None,
         "dimension_scores": {},
         "score_breakdown": None,
+        "score_evidence": None,
         "scorecard_dimensions": [],
         "subjective_measures": [],
         "potentials": None,
@@ -330,6 +335,13 @@ def _status_json_payload(
         verified_strict_score=scores.verified,
         dimension_scores=dim_scores,
         score_breakdown=compute_health_breakdown(dim_scores) if dim_scores else None,
+        score_evidence=build_score_evidence(
+            coerce_mapping(state.get("potentials")),
+            {
+                lang: entry.get("declared_detectors")
+                for lang, entry in scan_metadata_by_lang(state).items()
+            },
+        ),
         scorecard_dimensions=scorecard_dims,
         subjective_measures=subjective_measures,
         potentials=state.get("potentials"),

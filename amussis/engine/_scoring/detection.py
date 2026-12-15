@@ -6,6 +6,20 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from amussis.engine._scoring.potential_records import (
+    _potential_entries,
+    _potential_number,
+    build_score_evidence,
+    complete_detector_ids,
+    incomplete_entry_scopes,
+    incomplete_only_detector_scopes,
+    is_complete_potential,
+    normalize_potential_record,
+    only_incomplete_potentials,
+    potential_value,
+    scorable_potentials,
+)
+
 from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.base.enums import Confidence
 from amussis.base.scoring_constants import CONFIDENCE_WEIGHTS
@@ -27,21 +41,23 @@ _FILE_CAP_MID = 1.5
 _FILE_CAP_LOW = 1.0
 
 
-def merge_potentials(potentials_by_lang: dict[str, dict[str, int]]) -> dict[str, int]:
-    """Sum potentials across languages per detector.
+def merge_potentials(potentials_by_lang: Mapping[str, object]) -> dict[str, int]:
+    """Sum headline potentials across languages per detector.
 
-    ``potentials`` is persisted input, so a per-detector count can be a string,
-    ``null``, or a container. A count that is not a number contributes nothing
+    ``potentials`` is persisted input, so a per-detector index can be a legacy
+    int, a numeric string, or a two-slot record. A record contributes its
+    headline ``value`` only. An index that is not a number contributes nothing
     (the detector's potential is unknown, not zero-and-clean); a numeric string
-    contributes the number it spells.
+    contributes the number it spells. Both nested per-language maps and flat
+    per-detector maps are accepted, and the result is always a plain
+    ``dict[str, int]`` — records never leak to terminal consumers.
     """
     merged: dict[str, int] = {}
-    for lang_potentials in coerce_mapping(potentials_by_lang).values():
-        for detector, count in coerce_mapping(lang_potentials).items():
-            number = coerce_number(count)
-            if number is None:
-                continue
-            merged[detector] = merged.get(detector, 0) + int(number)
+    for detector, index in _potential_entries(potentials_by_lang):
+        number = _potential_number(index)
+        if number is None:
+            continue
+        merged[detector] = merged.get(detector, 0) + int(number)
     return merged
 
 
@@ -88,12 +104,21 @@ def _iter_scoring_candidates(
     detector: str,
     issues: dict[str, Issue],
     excluded_zones: frozenset[str],
+    *,
+    mode: ScoreMode = "lenient",
 ):
-    """Yield in-scope issues for a detector (zone-filtered)."""
+    """Yield in-scope issues for a detector in one score mode.
+
+    Suppressed findings are excluded only from the lenient population.
+    Strict populations include them so ``is_failure`` still decides:
+    a suppressed open/wontfix finding remains strict debt, and a
+    suppressed ``fixed``/``false_positive`` counts until a scan
+    corroborates it. Zone policy is mode-independent.
+    """
     for issue in issues.values():
-        if issue.get("suppressed"):
-            continue
         if issue.get("detector") != detector:
+            continue
+        if mode == "lenient" and issue.get("suppressed"):
             continue
         if issue_scoring_zone(issue) in excluded_zones:
             continue
@@ -193,14 +218,16 @@ def _file_based_failures_by_mode(
     """
     accum: dict[ScoreMode, _ModeAccum] = {mode: _ModeAccum() for mode in SCORING_MODES}
 
-    for issue in _iter_scoring_candidates(detector, issues, policy.excluded_zones):
-        for mode in SCORING_MODES:
+    for mode in SCORING_MODES:
+        a = accum[mode]
+        for issue in _iter_scoring_candidates(
+            detector, issues, policy.excluded_zones, mode=mode
+        ):
             if not is_failure(issue, mode):
                 continue
 
             weight = _issue_weight(issue, use_loc_weight=policy.use_loc_weight)
             file_key = issue.get("file", "")
-            a = accum[mode]
             a.by_file[file_key] = a.by_file.get(file_key, 0.0) + weight
             if policy.use_loc_weight:
                 if _charges_many_files(issue):
@@ -254,13 +281,13 @@ def detector_stats_by_mode(
             mode: 0.0 for mode in SCORING_MODES
         }
 
-        for issue in _iter_scoring_candidates(
-            detector, issues, policy.excluded_zones
-        ):
-            weight = _issue_weight(issue, use_loc_weight=False)
-            for mode in SCORING_MODES:
+        for mode in SCORING_MODES:
+            for issue in _iter_scoring_candidates(
+                detector, issues, policy.excluded_zones, mode=mode
+            ):
                 if not is_failure(issue, mode):
                     continue
+                weight = _issue_weight(issue, use_loc_weight=False)
                 issue_count[mode] += 1
                 weighted_failures[mode] += weight
 
@@ -293,7 +320,16 @@ def detector_pass_rate(
 
 
 __all__ = [
+    "build_score_evidence",
+    "complete_detector_ids",
     "detector_pass_rate",
     "detector_stats_by_mode",
+    "incomplete_entry_scopes",
+    "incomplete_only_detector_scopes",
+    "is_complete_potential",
     "merge_potentials",
+    "normalize_potential_record",
+    "only_incomplete_potentials",
+    "potential_value",
+    "scorable_potentials",
 ]

@@ -171,7 +171,7 @@ class TestFixers:
             args="fake", returncode=1, stdout="a.x:1: some error\n", stderr="",
         )
         with patch(
-            "amussis.languages._framework.generic_parts.tool_runner.subprocess.run",
+            "amussis.languages._framework.generic_parts.tool_runner.run_bounded",
             return_value=mock_result,
         ):
             entries = fixer.detect(Path("."))
@@ -186,7 +186,7 @@ class TestFixers:
         fixer = make_generic_fixer(tool)
         entries = [{"file": "a.x", "line": 1}]
         with patch(
-            "amussis.languages._framework.generic_parts.tool_factories.subprocess.run",
+            "amussis.languages._framework.generic_parts.tool_factories.run_bounded",
             side_effect=FileNotFoundError,
         ):
             result = fixer.fix(entries, dry_run=False, path=Path("."))

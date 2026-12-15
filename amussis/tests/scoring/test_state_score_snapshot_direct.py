@@ -64,3 +64,75 @@ def test_measured_score_snapshot_returns_scores_after_a_scan() -> None:
         state[key] = value
 
     assert state_score_snapshot_mod.measured_score_snapshot(state) == (85.0, 88.0, 80.0, 78.0)
+
+
+def _incomplete_record(value: int, scope: str = "src/cleanzone") -> dict:
+    return {
+        "value": value,
+        "unit": "check",
+        "scope": scope,
+        "scan": "2026-11-21T12:00:00+00:00",
+        "complete": False,
+        "scoped": {"value": value, "unit": "check", "scope": scope, "scan": "t"},
+    }
+
+
+def test_measured_score_snapshot_abstains_on_incomplete_only_potentials() -> None:
+    """A first narrowed scan's stored scores are placeholders, not a 100.
+
+    The stored aggregates were seeded by ``empty_state`` and never
+    overwritten by a measurement (no dimension rows exist), so the
+    display-grade snapshot must abstain exactly as it does for a
+    never-scanned state — and name the scoped basis.
+    """
+    from amussis.engine._state.schema import empty_state
+
+    state = empty_state()
+    state["last_scan"] = "2026-11-21T12:00:00+00:00"
+    state["scan_metadata"] = {"source": "scan"}
+    state["potentials"] = {"python": {"unused": _incomplete_record(10)}}
+    for key in ("overall_score", "objective_score", "strict_score", "verified_strict_score"):
+        state[key] = 100.0
+    state["dimension_scores"] = {}
+
+    assert state_score_snapshot_mod.measured_score_snapshot(state) == (None, None, None, None)
+    qualification = state_score_snapshot_mod.incomplete_scope_qualification(state)
+    assert qualification is not None
+    assert "src/cleanzone" in qualification
+
+
+def test_measured_score_snapshot_stays_readable_with_dimension_rows() -> None:
+    """Carried/measured dimension rows are a real, qualified measurement."""
+    from amussis.engine._state.schema import empty_state
+
+    state = empty_state()
+    state["last_scan"] = "2026-11-21T12:00:00+00:00"
+    state["scan_metadata"] = {"source": "scan"}
+    state["potentials"] = {"python": {"unused": _incomplete_record(10)}}
+    state["strict_score"] = 90.0
+    state["overall_score"] = 90.0
+    state["objective_score"] = 90.0
+    state["verified_strict_score"] = 90.0
+    state["dimension_scores"] = {"Code quality": {"score": 90.0}}
+
+    assert state_score_snapshot_mod.measured_score_snapshot(state).strict == 90.0
+
+
+def test_incomplete_scope_qualification_absent_for_complete_state() -> None:
+    from amussis.engine._state.schema import empty_state
+
+    state = empty_state()
+    state["potentials"] = {
+        "python": {
+            "unused": {
+                "value": 10,
+                "unit": "check",
+                "scope": "project",
+                "scan": "t",
+                "complete": True,
+                "scoped": None,
+            }
+        }
+    }
+
+    assert state_score_snapshot_mod.incomplete_scope_qualification(state) is None

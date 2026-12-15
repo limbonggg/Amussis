@@ -19,6 +19,10 @@ from amussis.base.config import (
 from amussis.cli import _apply_persisted_exclusions, create_parser
 from amussis.cli import main as cli_main
 from amussis.engine.contracts.state_reads import scan_count_total, scan_path_of
+from amussis.state_score_snapshot import (
+    incomplete_scope_qualification,
+    measured_score_snapshot,
+)
 
 _SMOKE_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "cli_smoke_project"
 
@@ -179,7 +183,9 @@ class TestApplyPersistedExclusions:
 
 
 class TestCliSmokeBaseline:
-    def test_smoke_fixture_scan_and_followup_commands(self, tmp_path, monkeypatch):
+    def test_smoke_fixture_scan_and_followup_commands(
+        self, tmp_path, monkeypatch, capsys
+    ):
         """Run a real scan over the checked-in fixture, then parse follow-ups.
 
         The fixture is the only end-to-end baseline in the suite. Copy it into
@@ -201,6 +207,7 @@ class TestCliSmokeBaseline:
                 "--lang",
                 "python",
                 "--path",
+
                 "src",
                 "--state",
                 ".amussis/state.json",
@@ -210,16 +217,41 @@ class TestCliSmokeBaseline:
         )
         cli_main()
 
+        scan_out = capsys.readouterr().out
+        # A first-ever narrowed scan does not certify the project: the
+        # clean votes abstain and the scores stay unavailable.
+        assert "Scores unavailable" in scan_out
+        assert "only a scoped scan of src has been measured" in scan_out
+
         assert state_file.is_file()
         state = json.loads(state_file.read_text(encoding="utf-8"))
         work_items = state["work_items"]
         assert scan_count_total(state) == 1
         assert scan_path_of(state) == "src"
         assert state["stats"]["total"] == len(work_items)
-        assert work_items
-        assert state["dimension_scores"]
-        assert 0.0 <= state["overall_score"] <= 100.0
-        assert 0.0 <= state["strict_score"] <= 100.0
+        # Legitimate zero work, explained rather than bare ``{}``: the
+        # fixture is mechanically clean and the default objective
+        # profile synthesizes no subjective placeholders, so the scan
+        # contract is an empty work set. The scan was narrowed to
+        # ``src`` on a first-ever run, so its only potentials are
+        # incomplete-scoped headlines: their clean votes abstain from
+        # the scoring feed, no dimension rows are measured, and the
+        # seeded placeholder tuple stays unprinted and out of the
+        # scan history. The executed ``next --format json`` follow-up
+        # at the end of this test pins the contract-shaped zero-work
+        # document.
+        assert work_items == {}
+        assert state["stats"]["total"] == 0
+        assert not state.get("dimension_scores")
+        assert measured_score_snapshot(state) == (None, None, None, None)
+        qualification = incomplete_scope_qualification(state)
+        assert qualification is not None
+        assert "src" in qualification
+        history_row = state["scan_history"][-1]
+        assert history_row["overall_score"] is None
+        assert history_row["objective_score"] is None
+        assert history_row["strict_score"] is None
+        assert history_row["verified_strict_score"] is None
         assert state["tool_version"]
         for item_id, item in work_items.items():
             assert item["id"] == item_id
@@ -249,3 +281,24 @@ class TestCliSmokeBaseline:
         )
         assert review_args.command == "review"
         assert review_args.prepare is True
+
+        # Execute the follow-up for real (not parser-only): zero work
+        # still yields the contract-shaped JSON document, never a bare
+        # ``{}``. The queue total mirrors the served items exactly.
+        capsys.readouterr()
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["amussis", "next", "--format", "json", "--state", str(state_file)],
+        )
+        cli_main()
+        captured = capsys.readouterr().out
+        payload = json.loads(captured[captured.index("{") :])
+        assert payload["command"] == "next"
+        assert isinstance(payload["items"], list)
+        assert payload["queue"]["total"] == len(payload["items"]) == 0
+        assert payload["items"] == []
+        assert all(
+            isinstance(item.get("id"), str) and item["id"] for item in payload["items"]
+        )
+        assert all("detector" in item for item in payload["items"])

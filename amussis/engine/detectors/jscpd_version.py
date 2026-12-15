@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import logging
 import re
-import subprocess  # nosec B404
 
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.process_runner import run_bounded
 
 _JSCPD_PINNED_VERSION = "5.4.3"
 _JSCPD_VERSION_TIMEOUT_SECONDS = 5
@@ -62,16 +61,21 @@ def _probe_jscpd_version(path: str) -> str | None:
         return _jscpd_version_cache[path]
     version: str | None = None
     try:
-        result = subprocess.run(  # nosec B603
-            prepare_spawn_command([path, "--version"]),
-            capture_output=True,
-            text=True,
+        # Bounded runner: direct argv (shim wrapping and env scrubbing
+        # happen inside), capped streams, ambient deadline, tree kill
+        # on timeout. The probe has no scanned root of its own — *path*
+        # is an already-resolved tool — so the runner's default
+        # taskkill resolution root applies.
+        result = run_bounded(
+            [path, "--version"],
             timeout=_JSCPD_VERSION_TIMEOUT_SECONDS,
             check=False,
-            env=build_child_env(),
         )
-        output = (result.stdout or "") + (result.stderr or "")
-        version = _parse_jscpd_version_output(output)
+        # A truncated stream is not evidence of a version: degrade to
+        # unknown instead of parsing a kept prefix as advisory metadata.
+        if not getattr(result, "truncated", False):
+            output = (result.stdout or "") + (result.stderr or "")
+            version = _parse_jscpd_version_output(output)
     except Exception:
         version = None
     _jscpd_version_cache[path] = version

@@ -1255,3 +1255,116 @@ def test_persist_known_zero_expected_replaces_known_expectation():
     entry = state["dimension_coverage"]["naming_quality"]
     assert entry["files_expected"] == 0
     assert entry["expected_evidence_files"] == []
+
+
+def test_merged_family_batch_fans_out_by_dimension_not_family(tmp_path):
+    """Per-dimension evidence joins by dimension, never by family/first dim."""
+    packet = {
+        "investigation_batches": [
+            {
+                "name": "abstractions",
+                "dimensions": [
+                    "type_safety",
+                    "logic_clarity",
+                    "dependency_health",
+                    "contract_coherence",
+                ],
+                "evidence_collector": "abstractions",
+                "evidence_by_dimension": {
+                    "type_safety": ["src/a.py"],
+                    "logic_clarity": ["src/a.py", "src/b.py"],
+                    "dependency_health": ["src/d.py"],
+                    "contract_coherence": ["../escape.py"],
+                },
+                "evidence_truncated_by_dimension": {"type_safety": 2},
+                "evidence_error_by_dimension": {
+                    "dependency_health": "RuntimeError: boom"
+                },
+            }
+        ]
+    }
+
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
+
+    assert extraction.evidence == {
+        "type_safety": (["src/a.py"], 2),
+        "logic_clarity": (["src/a.py", "src/b.py"], 0),
+    }
+    assert "abstractions" not in extraction.evidence
+    assert "dependency_health" not in extraction.evidence
+    assert "contract_coherence" not in extraction.evidence
+    assert len(extraction.warnings) == 1
+    assert "contract_coherence" in extraction.warnings[0]
+
+
+def test_merged_batch_bad_truncation_drops_only_that_dimension(tmp_path):
+    packet = {
+        "investigation_batches": [
+            {
+                "name": "abstractions",
+                "dimensions": ["type_safety", "logic_clarity"],
+                "evidence_by_dimension": {
+                    "type_safety": ["src/a.py"],
+                    "logic_clarity": ["src/b.py"],
+                },
+                "evidence_truncated_by_dimension": {
+                    "type_safety": -1,
+                    "logic_clarity": 3,
+                },
+            }
+        ]
+    }
+
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
+
+    assert extraction.evidence == {"logic_clarity": (["src/b.py"], 3)}
+    assert len(extraction.warnings) == 1
+    assert "type_safety" in extraction.warnings[0]
+    assert "truncated" in extraction.warnings[0]
+
+
+def test_repeated_dimension_batches_union_without_collapsing(tmp_path):
+    """Chunk batches for one dimension join as a union, never overwritten."""
+    packet = {
+        "investigation_batches": [
+            {
+                "dimensions": ["type_safety"],
+                "evidence_files": ["src/a.py"],
+                "evidence_files_truncated": 1,
+            },
+            {
+                "dimensions": ["type_safety"],
+                "evidence_files": ["src/b.py"],
+                "evidence_files_truncated": 2,
+            },
+        ]
+    }
+
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
+
+    assert extraction.evidence == {"type_safety": (["src/a.py", "src/b.py"], 3)}
+    assert extraction.warnings == []
+
+
+def test_invalid_later_chunk_keeps_previously_joined_expectation(tmp_path):
+    """A bad chunk drops its own join; the earlier good chunk still counts."""
+    packet = {
+        "investigation_batches": [
+            {
+                "dimensions": ["logic_clarity"],
+                "evidence_files": ["src/a.py"],
+            },
+            {
+                "dimensions": ["logic_clarity"],
+                "evidence_files": ["src/b.py"],
+                "evidence_files_truncated": -1,
+            },
+        ]
+    }
+
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
+
+    assert extraction.evidence == {"logic_clarity": (["src/a.py"], 0)}
+    assert len(extraction.warnings) == 1
+    assert "logic_clarity" in extraction.warnings[0]
+    assert "keeping the previously joined expectation" in extraction.warnings[0]

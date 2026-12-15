@@ -139,7 +139,22 @@ def _score_delta_line(plan: PlanModel, state: StateModel) -> str:
 
     delta = current_strict - start_strict
     sign = "+" if delta >= 0 else ""
-    return f"Score: {start_strict:.1f} → {current_strict:.1f} strict ({sign}{delta:.1f})"
+    # Seeding stamps partial-scope baselines; the PR body must not present a
+    # scoped start as a full-project baseline. Engine-local read of the same
+    # stamped keys (this layer cannot import the app display helper).
+    qualification = start.get("scope_qualification")
+    if not (isinstance(qualification, str) and qualification.strip()):
+        qualification = (
+            "measured on incomplete potentials"
+            if start.get("partial_scope") is True
+            else None
+        )
+    suffix = (
+        f" (plan-start baseline partial scope: {qualification.strip()})"
+        if isinstance(qualification, str) and qualification.strip()
+        else ""
+    )
+    return f"Score: {start_strict:.1f} → {current_strict:.1f} strict ({sign}{delta:.1f}){suffix}"
 
 
 def generate_pr_body(plan: PlanModel, state: StateModel) -> str:

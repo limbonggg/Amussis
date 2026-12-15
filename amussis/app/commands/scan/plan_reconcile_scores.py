@@ -18,9 +18,37 @@ from amussis.engine.plan_ops import (
 from amussis.engine.plan_state import WORKFLOW_COMMUNICATE_SCORE_ID
 from amussis.engine.plan_triage import current_unscored_ids
 from amussis.engine.work_queue import build_deferred_disposition_item
-from amussis.state_score_snapshot import measured_score_snapshot
+from amussis.state_score_snapshot import (
+    incomplete_scope_qualification,
+    measured_score_snapshot,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _baseline_qualification(state: state_mod.StateModel) -> dict[str, object]:
+    """Scope qualification stamped into a frozen cycle baseline.
+
+    A dirty scoped measurement seeds numeric baselines; without these keys
+    every later frozen-baseline display (Δ from plan start, north-star
+    compare) presents the scoped number as a clean cycle baseline. Readers
+    tolerate the extra keys — ``get_plan_start_*`` reads by name.
+    """
+    qualification = incomplete_scope_qualification(state)
+    if qualification is None:
+        partial_dims = sorted(
+            str(name)
+            for name, data in coerce_mapping(state.get("dimension_scores")).items()
+            if isinstance(data, dict) and data.get("partial_scope")
+        )
+        if partial_dims:
+            qualification = (
+                ", ".join(partial_dims) + " measured on incomplete potentials"
+            )
+    if qualification is None:
+        return {}
+    return {"partial_scope": True, "scope_qualification": qualification}
+
 
 def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel) -> bool:
     """Set plan_start_scores when beginning a new queue cycle."""
@@ -40,6 +68,7 @@ def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel
         "overall": scores.overall,
         "objective": scores.objective,
         "verified": scores.verified,
+        **_baseline_qualification(state),
     }
     if not preserve_score_sentinel:
         clear_score_communicated_sentinel(plan)
@@ -77,6 +106,7 @@ def _refresh_plan_start_baseline(
         "overall": scores.overall,
         "objective": scores.objective,
         "verified": scores.verified,
+        **_baseline_qualification(state),
     }
     plan.pop("scan_gate_skipped", None)
     plan["scan_count_at_plan_start"] = lifecycle_scan_count(state)

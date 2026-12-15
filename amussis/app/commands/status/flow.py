@@ -18,6 +18,7 @@ from amussis.app.commands.helpers.queue_progress import (
     format_queue_block,
     get_plan_start_strict,
     plan_aware_queue_breakdown,
+    plan_start_qualification,
     print_frozen_score_with_queue_context,
     print_objective_drained_banner,
     score_display_mode,
@@ -167,6 +168,7 @@ def print_score_section(
             breakdown,
             frozen_strict=plan_start_strict,
             live_score=scores.strict,
+            frozen_qualification=plan_start_qualification(plan),
         )
     else:
         for line, style in score_summary_lines(
@@ -195,7 +197,12 @@ def print_score_section(
             for text, style in block:
                 print(colorize(text, style))
         if mode is ScoreDisplayMode.PHASE_TRANSITION:
-            print_objective_drained_banner(plan_start_strict, breakdown.queue_total, breakdown)
+            print_objective_drained_banner(
+                plan_start_strict,
+                breakdown.queue_total,
+                breakdown,
+                frozen_qualification=plan_start_qualification(plan),
+            )
     return breakdown
 
 

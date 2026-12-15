@@ -102,6 +102,8 @@ cppcheck --version
 
 If `cppcheck` is missing or times out, the scan still completes, but detector coverage for `cppcheck_issue` is reduced.
 
+On Windows, cppcheck and clang-tidy are spawned as a literal argv list (tool resolved outside the scanned tree, no shell): a hostile filename such as `x&calc.exe&.cpp` stays one argument instead of becoming a `cmd.exe` operator. The `cppcheck_issue` phase passes `--inline-suppr`, so suppression comments in scanned sources are honoured there. Generic shell pipelines in other language adapters (for example `find ... | xargs shellcheck ...` and `nim check $(find ... | head ...)`) are not covered by this: they still run through the platform shell with only the leading command resolved outside the tree, so their secondary bare commands (`find`, `xargs`, `head`) can be selected from the scanned root on Windows and those scans require trust in the tree.
+
 ### 4. Python environment
 
 Amussis installs from source; there is no package index release. Requires Python 3.11+. Until the repository is publicly readable, the environment that runs the scan may need access permission for Git subprocesses; after launch, no authentication is needed.

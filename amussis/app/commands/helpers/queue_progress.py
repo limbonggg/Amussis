@@ -9,15 +9,22 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from amussis.app.commands.helpers.dynamic_loaders import load_score_update_module
+from amussis.app.commands.helpers.queue_frozen_scores import (
+    get_plan_start_strict,
+    plan_scores_qualification,
+    plan_start_qualification,
+    print_frozen_score_with_queue_context,
+    print_objective_drained_banner,
+)
 from amussis.app.commands.helpers.queue_progress_render import (
+    format_partial_baseline_note,
     format_plan_delta,
     format_queue_block,
     format_queue_headline,
 )
-from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
+from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
-from amussis.base.output.terminal import colorize
 from amussis.state_ops import objective_backlog_count, scan_path_of
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import PlanModel
@@ -379,84 +386,6 @@ def _snapshot_item_ids(snapshot: object) -> set[str] | None:
     return item_ids
 
 
-def get_plan_start_strict(plan: Mapping[str, Any] | None) -> float | None:
-    """Extract the frozen plan-start strict score, or None if unset.
-
-    ``plan_start_scores`` is persisted input: a hand-edited plan.json, a corrupt
-    write, or an older version can put a string, a boolean or an out-of-domain
-    number there, and ``format_plan_delta`` would either TypeError or print a
-    fabricated delta. Reading through ``coerce_percent`` treats anything that
-    is not a real percentage as "no frozen score" -- the same honest fallback
-    every score reader already uses.
-    """
-    if not plan:
-        return None
-    raw: object = plan.get("plan_start_scores")
-    if not isinstance(raw, dict):
-        return None
-    if raw.get("reset"):
-        return None
-    return coerce_percent(raw.get("strict"))
-
-
-def print_frozen_score_with_queue_context(
-    breakdown: QueueBreakdown,
-    *,
-    frozen_strict: float,
-    live_score: float | None = None,
-) -> None:
-    """Show frozen plan-start score + queue progress.
-
-    Only call from a ``ScoreDisplayMode.FROZEN`` path — assumes objective
-    work remains in the queue.
-    """
-    block = format_queue_block(breakdown, frozen_score=frozen_strict, live_score=live_score)
-    print()
-    for text, style in block:
-        print(colorize(text, style))
-    moved = live_score is not None and format_plan_delta(live_score, frozen_strict)
-    if moved:
-        print(colorize(
-            "  Live score above reflects changes since plan start; the final"
-            " verified score is measured when the queue is clear and you run"
-            " `amussis scan`.",
-            "dim",
-        ))
-    else:
-        print(colorize(
-            "  The live score updates as imports and scans land; the final"
-            " verified score is measured when the queue is clear and you run"
-            " `amussis scan`.",
-            "dim",
-        ))
-
-
-def print_objective_drained_banner(
-    frozen_strict: float,
-    remaining: int,
-    breakdown: QueueBreakdown,
-) -> None:
-    """Show a phase-transition banner when objective work is drained."""
-    kind_labels: list[str] = []
-    if breakdown.subjective > 0:
-        kind_labels.append("subjective")
-    if breakdown.workflow > 0:
-        kind_labels.append("workflow")
-    kind_desc = " + ".join(kind_labels) if kind_labels else "non-objective"
-    verb = "remains" if remaining == 1 else "remain"
-    noun = "item" if remaining == 1 else "items"
-    print(colorize(
-        f"\n  Objective queue complete (plan-start was {frozen_strict:.1f})."
-        f" {remaining} {kind_desc} {noun} {verb}.",
-        "cyan",
-    ))
-    print(colorize(
-        "  Run `amussis next` for remaining work,"
-        " then `amussis scan` to finalize.",
-        "dim",
-    ))
-
-
 def print_execution_or_reveal(
     state: StateModel,
     prev: ScoreSnapshot,
@@ -481,6 +410,7 @@ def print_execution_or_reveal(
             breakdown,
             frozen_strict=frozen_strict,
             live_score=measured_score_snapshot(state).strict,
+            frozen_qualification=plan_start_qualification(plan),
         )
         return
 
@@ -489,7 +419,12 @@ def print_execution_or_reveal(
 
     if mode is ScoreDisplayMode.PHASE_TRANSITION:
         assert frozen_strict is not None and breakdown is not None
-        print_objective_drained_banner(frozen_strict, breakdown.queue_total, breakdown)
+        print_objective_drained_banner(
+            frozen_strict,
+            breakdown.queue_total,
+            breakdown,
+            frozen_qualification=plan_start_qualification(plan),
+        )
 
 
 def show_score_with_plan_context(state: StateModel, prev: ScoreSnapshot) -> None:
@@ -510,10 +445,13 @@ __all__ = [
     "QueueBreakdown",
     "ScoreDisplayMode",
     "cluster_absent_from_execution_reason",
+    "format_partial_baseline_note",
     "format_plan_delta",
     "format_queue_block",
     "format_queue_headline",
     "get_plan_start_strict",
+    "plan_scores_qualification",
+    "plan_start_qualification",
     "plan_aware_queue_breakdown",
     "plan_ordered_in_queue",
     "print_execution_or_reveal",

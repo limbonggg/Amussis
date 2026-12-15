@@ -1,16 +1,13 @@
-"""`verified_strict` charges only work no scan has confirmed.
+"""Strict channels charge only work no scan has confirmed.
 
-The mode is the verification channel. Its correct shape is
-
-    verified_strict failures = strict failures
-                               + unverified `fixed`/`false_positive`
-                               - resolutions carrying direct evidence
-
-and nothing else. It was inverted in both directions: it charged corroborated
-`fixed`/`false_positive` work (harsher than strict on verified work) while
-exempting `auto_resolved` outright (more lenient than strict on pure
-absence-inference), so a green suite said nothing about what "Verified score"
-meant. These pins fix both directions and the mechanics that keep them honest:
+`strict` and `verified_strict` share one failure predicate: open work,
+wontfix/quarantine/deferral, unconfirmed absence, and unverified
+`fixed`/`false_positive` all count in both, while scan-corroborated
+resolutions and the verified auto-resolution kinds pass both. Lenient
+keeps its narrower status semantics. Suppressed findings are excluded
+only from lenient scoring; the strict channels still charge them until
+a scan corroborates the disposition. These pins fix both directions
+and the mechanics that keep them honest:
 
 * the predicate's evidence rule (`is_failure`),
 * the score channels (`compute_score_bundle` / a real two-scan merge),
@@ -23,6 +20,8 @@ from __future__ import annotations
 
 import pytest
 
+from amussis.engine._scoring.attribution import compute_score_attribution
+from amussis.engine._scoring.detection import detector_stats_by_mode
 from amussis.engine._scoring.policy.core import (
     ATTESTED_RESOLUTION_STATUSES,
     SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS,
@@ -143,14 +142,62 @@ class TestVerifiedStrictPredicate:
         record["resolution_kind"] = kind
         assert is_failure(record, "verified_strict") is True
 
-    def test_lenient_and_strict_keep_their_status_semantics(self) -> None:
+    def test_lenient_passes_unverified_resolutions_strict_charges_them(self) -> None:
         for status in ("fixed", "false_positive", "auto_resolved"):
             assert is_failure({"status": status}, "lenient") is False
-        assert is_failure({"status": "fixed"}, "strict") is False
-        assert is_failure({"status": "false_positive"}, "strict") is False
+        assert is_failure({"status": "fixed"}, "strict") is True
+        assert is_failure({"status": "false_positive"}, "strict") is True
         assert is_failure({"status": "auto_resolved"}, "strict") is True
         for status in ("open", "wontfix", "deferred", "triaged_out"):
             assert is_failure({"status": status}, "verified_strict") is True
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            "open",
+            "wontfix",
+            "quarantined",
+            "deferred",
+            "triaged_out",
+            "fixed",
+            "false_positive",
+            "auto_resolved",
+        ],
+    )
+    @pytest.mark.parametrize("scan_verified", [None, False, True])
+    @pytest.mark.parametrize(
+        "kind",
+        [None, "because_i_said_so", *sorted(SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS), *sorted(VERIFIED_RESOLUTION_KINDS)],
+    )
+    def test_strict_and_verified_agree_on_every_evidence_shape(
+        self, status: str, scan_verified: bool | None, kind: str | None
+    ) -> None:
+        record = _record(status, scan_verified=scan_verified, kind=kind)
+        assert is_failure(record, "strict") == is_failure(record, "verified_strict")
+
+    @pytest.mark.parametrize("status", sorted(ATTESTED_RESOLUTION_STATUSES))
+    def test_detector_stats_strict_matches_verified_until_corroborated(
+        self, status: str
+    ) -> None:
+        issues = {
+            "a": _scored_issue("a.py"),
+            "b": _scored_issue("b.py", status=status),
+        }
+        stats = detector_stats_by_mode("unused", issues, 10)
+        assert stats["strict"] == stats["verified_strict"]
+        assert stats["strict"][1] == 2
+        assert stats["lenient"][1] == 1
+        corroborated = {
+            "a": _scored_issue("a.py"),
+            "b": _scored_issue(
+                "b.py",
+                status=status,
+                resolution_attestation=_attestation(scan_verified=True),
+            ),
+        }
+        stats = detector_stats_by_mode("unused", corroborated, 10)
+        assert stats["strict"] == stats["verified_strict"]
+        assert stats["strict"][1] == 1
 
 
 class TestVerifiedStrictScore:
@@ -167,11 +214,11 @@ class TestVerifiedStrictScore:
                 resolution_attestation=_attestation(scan_verified=True),
             ),
         )
-        assert bundle.verified_strict_score <= bundle.strict_score
+        assert bundle.verified_strict_score == bundle.strict_score
         for dimension, row in bundle.strict_dimension_scores.items():
             assert (
                 bundle.verified_strict_dimension_scores[dimension]["score"]
-                <= row["score"]
+                == row["score"]
             ), dimension
 
     def test_absence_inference_is_charged_by_both_strict_and_verified(self) -> None:
@@ -188,7 +235,7 @@ class TestVerifiedStrictScore:
         assert after.verified_strict_score < before.verified_strict_score
         assert after.verified_strict_score == after.strict_score
 
-    def test_adding_a_corroborated_resolution_raises_the_verified_score(self) -> None:
+    def test_adding_a_corroborated_resolution_raises_both_strict_scores(self) -> None:
         unverified = _bundle(
             _scored_issue("a.py"),
             _scored_issue("b.py", status="fixed", resolution_attestation=_attestation(scan_verified=False)),
@@ -197,8 +244,88 @@ class TestVerifiedStrictScore:
             _scored_issue("a.py"),
             _scored_issue("b.py", status="fixed", resolution_attestation=_attestation(scan_verified=True)),
         )
+        assert unverified.strict_score == unverified.verified_strict_score < 100.0
         assert corroborated.verified_strict_score > unverified.verified_strict_score
-        assert corroborated.strict_score == unverified.strict_score
+        assert corroborated.strict_score > unverified.strict_score
+        assert corroborated.strict_score == corroborated.verified_strict_score
+
+    @pytest.mark.parametrize(
+        "status,scan_verified,expected_strict_failing",
+        [
+            ("open", None, 2),
+            ("wontfix", None, 2),
+            ("fixed", False, 2),
+            ("false_positive", False, 2),
+            ("fixed", True, 1),
+            ("false_positive", True, 1),
+        ],
+    )
+    def test_suppressed_findings_still_count_in_strict_channels(
+        self, status: str, scan_verified: bool | None, expected_strict_failing: int
+    ) -> None:
+        suppressed = _scored_issue("b.py", status=status, suppressed=True)
+        if scan_verified is not None:
+            suppressed["resolution_attestation"] = _attestation(
+                scan_verified=scan_verified
+            )
+        bundle = _bundle(_scored_issue("a.py"), suppressed)
+        assert bundle.strict_score == bundle.verified_strict_score
+        stats = detector_stats_by_mode(
+            "unused", {"a": _scored_issue("a.py"), "b": suppressed}, 10
+        )
+        assert stats["strict"][1] == expected_strict_failing
+        assert stats["verified_strict"][1] == expected_strict_failing
+        assert stats["lenient"][1] == 1
+        assert bundle.overall_score == 90.0
+
+    def test_strict_attribution_tracks_the_strict_score(self) -> None:
+        def item(status="open", *, suppressed=False, scan_verified=False):
+            return {
+                "id": "a",
+                "detector": "cycles",
+                "status": status,
+                "file": "a.py",
+                "zone": "production",
+                "confidence": "medium",
+                "suppressed": suppressed,
+                "resolution_kind": None,
+                "resolution_attestation": {"scan_verified": scan_verified},
+                "detail": {},
+            }
+
+        potentials = {"cycles": 10}
+        for mode in ("strict", "verified_strict"):
+            suppressed = compute_score_attribution(
+                {"a": item()}, {"a": item(suppressed=True)}, potentials, potentials, mode=mode
+            )
+            assert suppressed.score_after == suppressed.score_before
+            assert suppressed.failing_delta_by_detector == {}
+            assert suppressed.resolved_findings == 0
+            assert suppressed.suppressed == 1
+
+            unverified = compute_score_attribution(
+                {"a": item()}, {"a": item(status="fixed")}, potentials, potentials, mode=mode
+            )
+            assert unverified.score_after == unverified.score_before
+            assert unverified.failing_delta_by_detector == {}
+            assert unverified.resolved_findings == 0
+            assert unverified.transitions == {("open", "fixed_unverified"): 1}
+
+            corroborated = compute_score_attribution(
+                {"a": item(suppressed=True)},
+                {"a": item(status="fixed", suppressed=True, scan_verified=True)},
+                potentials,
+                potentials,
+                mode=mode,
+            )
+            assert corroborated.score_after > corroborated.score_before
+            assert corroborated.failing_delta_by_detector["cycles"].delta == -1
+            assert corroborated.resolved_findings == 1
+
+        lenient = compute_score_attribution(
+            {"a": item()}, {"a": item(suppressed=True)}, potentials, potentials
+        )
+        assert lenient.score_after > lenient.score_before
 
     def test_confirmed_detector_absence_stops_charging_scores(self) -> None:
         """A confirmed detector that ran and no longer reports the finding
@@ -257,6 +384,7 @@ class TestOutOfScopeEvidence:
         assert (resolved, out_of_scope) == (0, 1)
         assert detectors == {"smells"}
         assert is_failure(issue, "verified_strict") is True
+        assert is_failure(issue, "strict") is True
 
     def test_repeating_the_same_narrowed_scan_is_not_new_evidence(self) -> None:
         issue = _manual_record()
@@ -281,6 +409,8 @@ class TestOutOfScopeEvidence:
     def test_in_scope_absence_records_corroboration(self) -> None:
         issue = _manual_record()
         existing = {issue["id"]: issue}
+        assert is_failure(issue, "strict") is True
+        assert is_failure(issue, "verified_strict") is True
 
         resolved, _lang, out_of_scope, _detectors = verify_disappeared(
             existing,
@@ -297,6 +427,7 @@ class TestOutOfScopeEvidence:
         assert issue["resolution_kind"] == "scan_corroborated"
         assert issue["resolution_attestation"]["scan_verified"] is True
         assert is_failure(issue, "verified_strict") is False
+        assert is_failure(issue, "strict") is False
 
     def test_earlier_corroboration_survives_a_narrowed_scan(self) -> None:
         issue = _manual_record(scan_verified=True, resolution_kind="scan_corroborated")

@@ -4,47 +4,13 @@ from __future__ import annotations
 
 from typing import NotRequired, TypedDict, overload
 
-from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
-from amussis.base.text_utils import is_numeric
-from amussis.engine._scoring.policy.core import (
-    MECHANICAL_DIMENSION_WEIGHTS,
-    MIN_SAMPLE,
-    subjective_pool_fraction,
-)
 from amussis.base.rounding import display_score
-from amussis.engine.contracts.review_dimensions.metadata import (
-    DISPLAY_NAMES,
-    dimension_weight,
+from amussis.engine._scoring.policy.core import subjective_pool_fraction
+from amussis.engine._scoring.results.health_rows import (  # noqa: F401
+    _DimensionRow,
+    _categorize_dimension_row,
+    _dimension_checks,
 )
-
-# Display name -> canonical key, for the rows whose display name is not the
-# title-cased key ("High elegance" -> ``high_level_elegance``). A bare
-# ``dimension_weight(display)`` returns the 1.0 default for those rows, so
-# the subjective average underweighted elegance/contracts/abstraction by
-# using 1.0 instead of their configured weights.
-_SUBJECTIVE_KEY_BY_DISPLAY = {
-    display.lower(): key for key, display in DISPLAY_NAMES.items()
-}
-
-
-class _DimensionRow(TypedDict, total=False):
-    """A per-dimension row before pool shares are known.
-
-    ``total=False`` because the two builders write different subsets: a
-    subjective row has no ``checks`` at all, while a mechanical row always has
-    one — as a number, or as ``None`` when the sample size is unknown.  Spelling
-    the keys out is what keeps ``row["score"]`` a ``float`` instead of a
-    ``float | str | None`` that every reader would have to re-narrow.
-    """
-
-    name: str
-    score: float
-    checks: float | None
-    sample_factor: float | None
-    configured_weight: float
-    effective_weight: float
-    carried_forward: bool
-    status: str
 
 
 class HealthBreakdownEntry(TypedDict):
@@ -62,6 +28,7 @@ class HealthBreakdownEntry(TypedDict):
     overall_contribution: float
     overall_drag: float
     carried_forward: bool
+    partial_scope: bool
     status: NotRequired[str]
 
 
@@ -76,38 +43,6 @@ class HealthBreakdown(TypedDict):
     entries: list[HealthBreakdownEntry]
 
 
-def _normalize_dimension_name(name: str) -> str:
-    return " ".join(str(name).strip().lower().split())
-
-
-def _mechanical_dimension_weight(name: str) -> float:
-    return float(
-        MECHANICAL_DIMENSION_WEIGHTS.get(
-            _normalize_dimension_name(name),
-            1.0,
-        )
-    )
-
-
-def _subjective_dimension_weight(name: str, data: dict) -> float:
-    subjective_meta = coerce_mapping(
-        coerce_mapping(data.get("detectors")).get("subjective_assessment")
-    )
-    configured: object = subjective_meta.get("configured_weight")
-    # isinstance narrows object; is_numeric owns the bool and finite policy.
-    if isinstance(configured, (int, float)) and is_numeric(configured):
-        return max(0.0, float(configured))
-
-    # No persisted weight: resolve the display name to its canonical key
-    # first ("High elegance" -> ``high_level_elegance``), because the
-    # metadata registry is keyed by canonical key and a display-name lookup
-    # silently defaults those dimensions to 1.0.
-    key = _SUBJECTIVE_KEY_BY_DISPLAY.get(name.lower())
-    if key is not None:
-        return dimension_weight(key)
-    return dimension_weight(name)
-
-
 def _empty_health_breakdown() -> HealthBreakdown:
     return {
         "overall_score": 100.0,
@@ -117,152 +52,6 @@ def _empty_health_breakdown() -> HealthBreakdown:
         "subjective_avg": None,
         "entries": [],
     }
-
-
-def _subjective_row(name: str, score: float, configured: float) -> _DimensionRow:
-    return {
-        "name": str(name),
-        "score": score,
-        "configured_weight": configured,
-        "effective_weight": configured,
-    }
-
-def _dimension_checks(data: dict) -> float | None:
-    """Return a dimension's check count, recovering it from detector potentials.
-
-    A dimension's ``checks`` is exactly the sum of its detector potentials
-    (``results/core.py``).  Callers that rebuild a dimension payload with only
-    ``score``/``tier``/``detectors`` therefore still describe a full sample;
-    reading the missing field as zero silently dropped the dimension's effective
-    weight to 0.0 and made every ``compute_score_impact`` estimate read 0.0.
-
-    ``None`` means *unknown*: neither the field nor any detector potential
-    records a sample size.  That is a different fact from ``0.0`` ("measured,
-    and the sample was empty") and the two must not share an encoding.  An
-    unknown count read as zero made the dimension weightless, which left a
-    non-empty pool with no weight at all and let ``_pool_average`` answer its
-    empty-pool default of ``100.0``: a carried 40% dimension then produced a
-    perfect headline with nothing on screen to explain it.
-    """
-    checks = coerce_number(data.get("checks"))
-    if checks is not None and checks >= 0:
-        return checks
-    detectors = data.get("detectors")
-    if not isinstance(detectors, dict):
-        return None
-    total = 0.0
-    found = False
-    for detector_meta in detectors.values():
-        if not isinstance(detector_meta, dict):
-            continue
-        potential = coerce_number(detector_meta.get("potential"))
-        if potential is not None and potential >= 0:
-            found = True
-            total += potential
-    return total if found else None
-
-def _mechanical_row(name: str, score: float, data: dict) -> _DimensionRow:
-    checks = _dimension_checks(data)
-    configured = max(0.0, _mechanical_dimension_weight(name))
-    if checks is None:
-        sample_factor: float | None = None
-        effective = configured
-    else:
-        sample_factor = min(1.0, checks / MIN_SAMPLE) if checks > 0 else 0.0
-        effective = configured * sample_factor
-    return {
-        "name": str(name),
-        "score": score,
-        "checks": checks,
-        "sample_factor": sample_factor,
-        "configured_weight": configured,
-        "effective_weight": effective,
-    }
-
-
-def _dimension_carried_forward(data: dict) -> bool:
-    """Whether a persisted dimension payload is a prior-scan value.
-
-    ``state_integration._carried_forward_dimension`` writes the boolean and the
-    ``"carried_forward"`` status token together; either one present means this
-    scan did not measure the dimension. Reading both keeps a sparse payload
-    that kept only half of the pair disclosed, and a measured dimension —
-    which carries neither — stays unmarked. The token is spelled here, not
-    imported: the writer imports this module's package, so the dependency
-    cannot run the other way.
-    """
-    return bool(data.get("carried_forward")) or data.get("status") == "carried_forward"
-
-
-def _fallback_score(data: dict, score_key: str) -> object:
-    """The persisted value a missing ``score_key`` falls back to.
-
-    The channels are nested — lenient >= strict >= verified-strict — so the
-    fallback must never read *up* the ladder: a dimension persisted without
-    ``verified_strict_score`` (a legacy payload, or one the carry path did
-    not backfill) read its lenient ``score`` as its verified score and the
-    verified aggregate exceeded the strict one it is supposed to sit under.
-    A missing verified value therefore resolves to the strict value, and a
-    missing strict value to the lenient one. When both neighbours are
-    missing the chain reaches the lenient value directly, but the strict
-    channel resolves to that same lenient value, so the two aggregates
-    still agree (equal, never inverted). ``score_key="score"`` has nothing
-    below it and keeps its own default.
-
-    Only *missing* keys fall back: a present-but-corrupt field resolves
-    through ``coerce_percent`` to the per-field absent default 0.0 in its
-    own channel. ``_categorize_dimension_row`` then clamps the row to the
-    channel below (verified rows to the strict-resolved value, strict rows
-    to the lenient value), so per-dimension nesting holds even beside a
-    corrupt neighbour — and the breakdown entries, which carry the clamped
-    row score, reconcile with the headline. Recorded values are never
-    rewritten; the clamp lives only in the row the aggregate reads.
-    """
-    if score_key == "verified_strict_score":
-        return data.get("strict", data.get("score", 0.0))
-    return data.get("score", 0.0)
-
-
-def _resolve_channel_score(data: dict, score_key: str) -> float:
-    """One channel's value for a row: missing-key ladder, then 0.0 if corrupt."""
-    resolved = coerce_percent(
-        data.get(score_key, _fallback_score(data, score_key))
-    )
-    return 0.0 if resolved is None else resolved
-
-
-def _categorize_dimension_row(
-    name: str,
-    data: dict,
-    *,
-    score_key: str,
-    enforce_channel_ordering: bool = True,
-) -> tuple[str, _DimensionRow]:
-    score = _resolve_channel_score(data, score_key)
-    if enforce_channel_ordering:
-        # Clamp down the ladder so the row itself never inverts — a corrupt
-        # strict beside a readable verified (or corrupt lenient beside a
-        # readable strict) resolves the lower channel to 0.0 and higher
-        # rows follow it down, transitively (verified follows strict follows
-        # lenient). Clamping the row (not just the aggregate) keeps
-        # breakdown entries summing to the headline.
-        if score_key == "verified_strict_score":
-            strict_resolved = min(
-                _resolve_channel_score(data, "strict"),
-                _resolve_channel_score(data, "score"),
-            )
-            score = min(score, strict_resolved)
-        elif score_key == "strict":
-            score = min(score, _resolve_channel_score(data, "score"))
-    if "subjective_assessment" in coerce_mapping(data.get("detectors")):
-        configured = max(0.0, _subjective_dimension_weight(name, data))
-        pool, row = "subjective", _subjective_row(name, score, configured)
-    else:
-        pool, row = "mechanical", _mechanical_row(name, score, data)
-    row["carried_forward"] = _dimension_carried_forward(data)
-    if row["carried_forward"]:
-        row["status"] = "carried_forward"
-    return pool, row
 
 
 @overload
@@ -297,9 +86,8 @@ def _pool_fractions(
     assessed share of the configured subjective weight
     (:func:`subjective_pool_fraction`); the remainder renormalizes to the
     mechanical pool. With no assessed weight there is no subjective pool
-    (100% mechanical), and with no mechanical weight the score is 100%
-    subjective regardless of coverage. Assessing every configured
-    dimension restores the full 25/75 split exactly.
+    (100% mechanical), and with no mechanical weight it is 100% subjective.
+    Assessing every configured dimension restores the full 25/75 split.
     """
     if subjective_avg is None or assessed_subjective_weight <= 0:
         return 1.0, 0.0
@@ -388,6 +176,7 @@ def _breakdown_entry(
         "overall_contribution": per_point * score,
         "overall_drag": per_point * (100.0 - score),
         "carried_forward": bool(row.get("carried_forward", False)),
+        "partial_scope": bool(row.get("partial_scope", False)),
     }
     status = row.get("status")
     if status is not None:

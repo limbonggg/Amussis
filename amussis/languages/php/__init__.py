@@ -68,6 +68,7 @@ generic_tool_lang(
             "fmt": "phpstan",
             "id": "phpstan_error",
             "tier": 2,
+            "capabilities": ["reads_project_config", "executes_project_build"],
         },
     ],
     exclude=[

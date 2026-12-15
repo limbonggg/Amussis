@@ -44,6 +44,7 @@ from amussis.engine._plan.sync.pipeline import (
 )
 from amussis.engine._plan.sync.workflow import clear_score_communicated_sentinel
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
+from amussis.engine.work_queue import has_executable_objective_work, queue_boundary_ready
 
 
 def _issue(issue_id: str, detector: str = "unused") -> dict:
@@ -722,6 +723,38 @@ def test_pipeline_fallback_scan_runs_on_reset_boundary_without_unscored() -> Non
             ),
             LIFECYCLE_PHASE_REVIEW_INITIAL,
         ),
+        (
+            # Queued but suppressed: alive in state, never served.
+            lambda: (
+                {
+                    "queue_order": ["unused::a"],
+                    "plan_start_scores": {"strict": 80.0},
+                },
+                {
+                    "issues": {
+                        "unused::a": {**_issue("unused::a"), "suppressed": True},
+                    },
+                },
+            ),
+            LIFECYCLE_PHASE_SCAN,
+        ),
+        (
+            # Queued but outside the state's scan path: the snapshot
+            # universe is path-scoped, so the queued id is unserved.
+            lambda: (
+                {
+                    "queue_order": ["unused::a"],
+                    "plan_start_scores": {"strict": 80.0},
+                },
+                {
+                    "issues": {
+                        "unused::a": {**_issue("unused::a"), "file": "other/b.py"},
+                    },
+                    "scan_path": "src",
+                },
+            ),
+            LIFECYCLE_PHASE_SCAN,
+        ),
     ],
 )
 def test_phase_derivation_equivalence_matrix(build_case, expected_phase) -> None:
@@ -732,6 +765,168 @@ def test_phase_derivation_equivalence_matrix(build_case, expected_phase) -> None
 
     assert result.lifecycle_phase == expected_phase
     assert snapshot.phase == expected_phase
+
+
+@pytest.mark.parametrize("status", ["fixed", "wontfix", "false_positive"])
+def test_queued_closed_id_does_not_hold_execute_phase(status: str) -> None:
+    """A queued id the snapshot cannot serve must not persist execute.
+
+    Queue membership alone made the pipeline derive execute for closed
+    state records while the snapshot derived scan for the same plan.
+    """
+    issue = _issue("unused::a")
+    issue["status"] = status
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {"issues": {"unused::a": issue}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
+    assert plan["refresh_state"]["lifecycle_phase"] == "plan"
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+
+
+def test_queued_suppressed_open_id_does_not_hold_execute_phase() -> None:
+    issue = _issue("unused::a")
+    issue["suppressed"] = True
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {"issues": {"unused::a": issue}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+
+
+def test_queued_absent_id_does_not_hold_execute_phase() -> None:
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::ghost"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state: dict = {"issues": {}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+
+
+def test_mixed_queued_closed_and_open_ids_stay_execute() -> None:
+    """Live queued work still owns execute alongside a closed queue entry."""
+    closed = _issue("unused::a")
+    closed["status"] = "fixed"
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a", "unused::b"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = {
+        "issues": {
+            "unused::a": closed,
+            "unused::b": _issue("unused::b"),
+        }
+    }
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert [item["id"] for item in snapshot.execution_items] == ["unused::b"]
+
+
+def _queued_plan(issue_id: str):
+    plan = empty_plan()
+    plan["queue_order"] = [issue_id]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    return plan
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda iss: iss.update(status="fixed"),
+        lambda iss: iss.update(status="wontfix"),
+        lambda iss: iss.update(suppressed=True),
+    ],
+)
+def test_boundary_ready_when_only_queued_id_is_unserved(mutate) -> None:
+    """Unserved queued ids must not defer the boundary forever.
+
+    Structural supersession prunes closed ids, but suppressed-open ids
+    survive it; plan-only emptiness would defer every later scan.
+    """
+    issue = _issue("unused::a")
+    mutate(issue)
+    state = {"issues": {"unused::a": issue}}
+
+    assert queue_boundary_ready(state, _queued_plan("unused::a")) is True
+
+
+def test_boundary_not_ready_while_queued_work_is_served() -> None:
+    state = {"issues": {"unused::a": _issue("unused::a")}}
+
+    assert queue_boundary_ready(state, _queued_plan("unused::a")) is False
+
+
+def test_boundary_ready_when_queued_id_outside_scan_path() -> None:
+    issue = _issue("unused::a")
+    issue["file"] = "other/b.py"
+    state = {"issues": {"unused::a": issue}, "scan_path": "src"}
+
+    assert queue_boundary_ready(state, _queued_plan("unused::a")) is True
+
+
+def test_boundary_not_ready_for_foreign_or_unreadable_absent_ids() -> None:
+    """Absent ids owned elsewhere (or possibly owned) fail closed."""
+    plan = _queued_plan("unused::foreign")
+    state: dict = {"issues": {}}
+
+    assert queue_boundary_ready(state, plan) is True
+    assert (
+        queue_boundary_ready(state, plan, other_state_ids={"unused::foreign"})
+        is False
+    )
+    assert queue_boundary_ready(state, plan, has_unreadable_sibling=True) is False
+
+
+def test_boundary_not_ready_for_protected_queued_review() -> None:
+    """Held review work stays mid-cycle: queued protected ids are served."""
+    plan = _queued_plan("review::held")
+    plan["epic_triage_meta"] = {"protected_review_issue_ids": ["review::held"]}
+    state = {"issues": {"review::held": _issue("review::held", detector="review")}}
+
+    assert queue_boundary_ready(state, plan) is False
+
+
+def test_boundary_ready_for_suppressed_canonical_request_only() -> None:
+    """A suppressing profile hides persisted requests from every lane."""
+    request = _unassessed_request()
+    plan = _queued_plan(request["id"])
+    state = {
+        "issues": {request["id"]: request},
+        "work_items": {request["id"]: dict(request)},
+        "scan_metadata": {"python": {"profile": "objective"}},
+    }
+
+    assert queue_boundary_ready(state, plan) is True
+
+
+def test_reconcile_boundary_pipeline_fires_for_suppressed_queue() -> None:
+    """The boundary block runs when the only queued id is unserved."""
+    issue = _issue("unused::a")
+    issue["suppressed"] = True
+    plan = _queued_plan("unused::a")
+    state = {"issues": {"unused::a": issue}}
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+
+    assert result.communicate_score is not None or result.create_plan is not None
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_SCAN
 
 
 def test_auto_cluster_issues_is_noop_mid_cycle() -> None:
@@ -1319,3 +1514,209 @@ def test_promoted_execution_survives_unscored_review_resurfacing() -> None:
     backlog_ids = {item["id"] for item in snapshot.backlog_items}
     assert subjective_id not in backlog_ids
     assert assessment_id in backlog_ids
+
+
+_T4_ID = "smells::src/app.py::eval_exec"
+
+
+def _objective_mechanical_state() -> dict:
+    issue = {
+        "id": _T4_ID,
+        "detector": "smells",
+        "status": "open",
+        "file": "src/app.py",
+        "tier": 4,
+        "confidence": "high",
+        "summary": "eval() call",
+        "detail": {},
+    }
+    return {
+        "work_items": {issue["id"]: issue},
+        "issues": {issue["id"]: issue},
+        "scan_count": 1,
+        "dimension_scores": {
+            "Naming quality": {
+                "score": 0.0,
+                "strict": 0.0,
+                "failing": 0,
+                "checks": 1,
+                "detectors": {
+                    "subjective_assessment": {
+                        "dimension_key": "naming_quality",
+                        "placeholder": True,
+                    }
+                },
+            }
+        },
+        "subjective_assessments": {
+            "naming_quality": {"score": 0.0, "placeholder": True}
+        },
+        "scan_metadata": {
+            "source": "scan",
+            "python": {
+                "scan_profile": "objective",
+                "last_scan": "2026-01-01T00:00:00+00:00",
+                "scan_count": 1,
+            },
+        },
+    }
+
+
+def test_objective_queue_empty_t4_serves_first_without_subjective_synthesis() -> None:
+    state = _objective_mechanical_state()
+    plan = empty_plan()
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert snapshot.execution_items[0]["id"] == _T4_ID
+    presented = [
+        *snapshot.execution_items,
+        *snapshot.all_initial_review_items,
+        *snapshot.all_postflight_assessment_items,
+    ]
+    assert all(item["detector"] != "subjective_review" for item in presented)
+    assert snapshot.subjective_initial_count == 0
+
+
+def test_objective_queue_empty_pipeline_snapshot_and_persisted_agree() -> None:
+    """Fresh unqueued mechanical work is real work for the pipeline too."""
+    state = _objective_mechanical_state()
+    plan = empty_plan()
+    assert plan["queue_order"] == []
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert snapshot.execution_items[0]["id"] == _T4_ID
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
+    assert plan["refresh_state"]["lifecycle_phase"] == "execute"
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert _T4_ID in {item["id"] for item in snapshot.execution_items}
+
+
+def test_objective_workflow_only_queue_pipeline_and_snapshot_agree() -> None:
+    state = _objective_mechanical_state()
+    plan = empty_plan()
+    plan["queue_order"] = [WORKFLOW_CREATE_PLAN_ID]
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
+    assert plan["refresh_state"]["lifecycle_phase"] == "execute"
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert _T4_ID in {item["id"] for item in snapshot.execution_items}
+
+
+def test_objective_config_zone_only_work_is_not_execution() -> None:
+    """A sole config-zone smells finding is zone-excluded from the snapshot.
+
+    The pipeline must not call it real work either: ``build_issue_items``
+    skips detectors their stored zone excludes, so neither surface may
+    present execute for work nothing serves.
+    """
+    state = _objective_mechanical_state()
+    state["work_items"][_T4_ID]["zone"] = "config"
+    plan = empty_plan()
+    assert has_executable_objective_work(state, plan) is False
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert _T4_ID not in {item["id"] for item in snapshot.execution_items}
+    assert snapshot.phase != LIFECYCLE_PHASE_EXECUTE
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    assert result.lifecycle_phase != LIFECYCLE_PHASE_EXECUTE
+    assert plan["refresh_state"]["lifecycle_phase"] != "execute"
+    assert build_queue_snapshot(state, plan=plan).phase == result.lifecycle_phase
+
+
+def test_objective_low_confidence_threshold_and_forced_queue_exception() -> None:
+    """Below-threshold confidence hides unqueued work; live queue forces it.
+
+    ``smells`` declares a medium standalone threshold, so a low-confidence
+    finding is builder-ineligible until it is live-queued, where the
+    forced-ids exception keeps it served.
+    """
+    state = _objective_mechanical_state()
+    state["work_items"][_T4_ID]["confidence"] = "low"
+    plan = empty_plan()
+    assert has_executable_objective_work(state, plan) is False
+    unqueued = build_queue_snapshot(state, plan=plan)
+    assert _T4_ID not in {item["id"] for item in unqueued.execution_items}
+    plan["queue_order"] = [_T4_ID]
+    assert has_executable_objective_work(state, plan) is True
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert [item["id"] for item in snapshot.execution_items] == [_T4_ID]
+
+
+def test_objective_review_board_gate_excludes_untriaged_objective() -> None:
+    """An active review board owns execution; untriaged objectives wait.
+
+    With triage current and an executable review finding, the snapshot
+    filters explicit objectives to board/triaged IDs — the sole T4 here is
+    untriaged, so neither surface may call this execute. Triaging the T4
+    makes it executable again.
+    """
+    review_id = "review::src/app.py::own"
+    state = _objective_mechanical_state()
+    review = {
+        "id": review_id,
+        "detector": "review",
+        "status": "open",
+        "file": "src/app.py",
+        "tier": 3,
+        "confidence": "high",
+        "summary": "ownership defect",
+        "detail": {"dimension": "design_coherence"},
+    }
+    state["work_items"][review_id] = review
+    state["issues"][review_id] = review
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {
+        "last_completed_at": "2026-01-01T00:00:00Z",
+        "triaged_ids": [review_id],
+    }
+    assert has_executable_objective_work(state, plan) is False
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert _T4_ID not in {item["id"] for item in snapshot.execution_items}
+    assert snapshot.phase != LIFECYCLE_PHASE_EXECUTE
+
+    plan["epic_triage_meta"]["triaged_ids"] = [review_id, _T4_ID]
+    assert has_executable_objective_work(state, plan) is True
+    plan["epic_triage_meta"]["triaged_ids"] = [review_id]
+
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    assert result.lifecycle_phase != LIFECYCLE_PHASE_EXECUTE
+    assert plan["refresh_state"]["lifecycle_phase"] != "execute"
+    assert build_queue_snapshot(state, plan=plan).phase == result.lifecycle_phase
+
+
+def test_objective_pipeline_snapshot_and_persisted_phase_agree_on_execute() -> None:
+    state = _objective_mechanical_state()
+    plan = empty_plan()
+    plan["queue_order"] = [_T4_ID, WORKFLOW_CREATE_PLAN_ID]
+    plan["refresh_state"] = {"lifecycle_phase": "plan"}
+    result = reconcile_plan(plan, state, target_strict=95.0)
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
+    assert plan["refresh_state"]["lifecycle_phase"] == "execute"
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert _T4_ID in {item["id"] for item in snapshot.execution_items}
+    assert _T4_ID in plan["queue_order"]
+
+
+def test_objective_profile_keeps_imported_review_judgement_executable() -> None:
+    review_id = "review::src/app.py::ownership"
+    state = _objective_mechanical_state()
+    review = {
+        "id": review_id,
+        "detector": "review",
+        "status": "open",
+        "file": "src/app.py",
+        "tier": 3,
+        "confidence": "high",
+        "summary": "Ownership defect",
+        "detail": {"dimension": "design_coherence"},
+    }
+    state["work_items"][review_id] = review
+    state["issues"] = state["work_items"]
+    plan = empty_plan()
+    plan["queue_order"] = [review_id]
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert review_id in {item["id"] for item in snapshot.execution_items}
+    assert snapshot.all_initial_review_items == ()

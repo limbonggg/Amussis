@@ -17,10 +17,13 @@ from amussis.engine._plan.policy.subjective import (
     compute_subjective_visibility,
 )
 from amussis.engine.contracts.plan_types import PlanModel
-from amussis.engine.contracts.state_reads import scan_path_of
+from amussis.engine.contracts.state_reads import (
+    scan_path_of,
+    subjective_synthesis_suppressed,
+    work_items_of,
+)
 from amussis.engine._plan.schema import executable_objective_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
-from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 
 from .context import has_objective_backlog, is_mid_cycle
@@ -106,10 +109,14 @@ def decide_triage_start(
     if state is None:
         return TriageStartDecision(action="inject", reason="no_state_available")
 
-    has_objective = _has_existing_repairs_before_triage(plan, state, policy)
     refresh_state = plan.get("refresh_state")
     planning_mode = isinstance(refresh_state, dict) and refresh_state.get("lifecycle_phase") == "plan"
-    if not planning_mode and is_mid_cycle(plan) and has_objective:
+    if (
+        not planning_mode
+        and (not explicit_start or not subjective_synthesis_suppressed(state))
+        and is_mid_cycle(plan)
+        and _has_existing_repairs_before_triage(plan, state, policy)
+    ):
         if explicit_start and attested_override:
             return TriageStartDecision(action="inject", reason="attested_override")
         return TriageStartDecision(action="defer", reason="objective_backlog_mid_cycle")

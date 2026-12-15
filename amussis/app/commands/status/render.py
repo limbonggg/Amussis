@@ -67,7 +67,7 @@ def _render_dimension_legend(
 ) -> None:
     """Print the legend footer and, when actionable, the stale rerun command."""
     print(
-        colorize("  Health = open penalized | Strict = open + wontfix penalized", "dim")
+        colorize("  Health = lenient penalized | Strict = unsupported resolutions penalized", "dim")
     )
     print(
         colorize(

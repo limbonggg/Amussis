@@ -12,6 +12,7 @@ import pytest
 
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.exec_resolution import shim_command_line
+from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.base.runtime_state import runtime_scope
 from amussis.languages import get_lang
 from amussis.languages._framework.generic_parts.parsers import (
@@ -148,7 +149,7 @@ def _fail_ktlint(monkeypatch, exc):
         del argv, kwargs
         raise exc
 
-    monkeypatch.setattr(tool_runner.subprocess, "run", run)
+    monkeypatch.setattr(tool_runner, "run_bounded", run)
 
 def test_failed_ktlint_is_refused_for_a_detect_command(kotlin_project, monkeypatch):
     """`detect ktlint_violation` must not report a tool failure as clean.
@@ -206,7 +207,7 @@ def test_detect_outside_the_project_root_is_refused(
 
     from amussis.languages._framework.generic_parts import tool_runner
 
-    monkeypatch.setattr(tool_runner.subprocess, "run", run)
+    monkeypatch.setattr(tool_runner, "run_bounded", run)
     monkeypatch.setattr(
         tool_runner,
         "resolve_tool_path",
@@ -234,7 +235,7 @@ def test_detect_inside_the_project_root_reports_findings(kotlin_project, monkeyp
 
     from amussis.languages._framework.generic_parts import tool_runner
 
-    monkeypatch.setattr(tool_runner.subprocess, "run", run)
+    monkeypatch.setattr(tool_runner, "run_bounded", run)
     monkeypatch.setattr(
         tool_runner,
         "resolve_tool_path",
@@ -258,7 +259,7 @@ def test_concurrent_source_change_is_preserved(kotlin_project, monkeypatch):
         source.write_text(edited)
         return subprocess.CompletedProcess(argv, 0, "fun sample() = Unit\n" if "--format" in argv else "", "[]")
 
-    monkeypatch.setattr(fixers.subprocess, "run", run)
+    monkeypatch.setattr(fixers, "run_bounded", run)
     monkeypatch.setattr(
         fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint"
     )
@@ -268,6 +269,61 @@ def test_concurrent_source_change_is_preserved(kotlin_project, monkeypatch):
     assert result.entries == []
     assert result.skip_reasons == {"file_changed": 1}
     assert source.read_text() == edited
+
+
+def test_format_pass_output_truncation_is_tool_failed(kotlin_project, monkeypatch):
+    from amussis.languages.kotlin import fixers
+
+    root, files = kotlin_project
+    source = files["Example.kt"]
+    original = source.read_bytes()
+    seen_inputs: list = []
+
+    def run(argv, **kwargs):
+        seen_inputs.append(kwargs.get("input"))
+        return BoundedCompletedProcess(
+            argv, 0, "fun sample() = Unit\n", "", output_truncated=True
+        )
+
+    monkeypatch.setattr(fixers, "run_bounded", run)
+    monkeypatch.setattr(fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint")
+    result = get_lang("kotlin").fixers["ktlint-violation"].fix(
+        [{"file": str(source), "line": 1}]
+    )
+    # Truncated formatting output must never be written or counted clean.
+    assert seen_inputs == [original.decode("utf-8")]
+    assert result.entries == []
+    assert result.skip_reasons == {"tool_failed": 1}
+    assert source.read_bytes() == original
+
+
+def test_report_pass_truncation_is_tool_failed_and_stdin_threaded(
+    kotlin_project, monkeypatch
+):
+    from amussis.languages.kotlin import fixers
+
+    root, files = kotlin_project
+    source = files["Example.kt"]
+    original = source.read_bytes()
+    seen_inputs: list = []
+
+    def run(argv, **kwargs):
+        seen_inputs.append(kwargs.get("input"))
+        if "--format" in argv:
+            return subprocess.CompletedProcess(argv, 0, "fun sample() = Unit\n", "")
+        return BoundedCompletedProcess(argv, 0, "[]", "", output_truncated=True)
+
+    monkeypatch.setattr(fixers, "run_bounded", run)
+    monkeypatch.setattr(fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint")
+    result = get_lang("kotlin").fixers["ktlint-violation"].fix(
+        [{"file": str(source), "line": 1}]
+    )
+    # Pass 2 stdin is pass 1 stdout; a truncated JSON report is a tool
+    # failure, never a clean "all violations removed" verdict.
+    assert seen_inputs == [original.decode("utf-8"), "fun sample() = Unit\n"]
+    assert result.entries == []
+    assert result.skip_reasons == {"tool_failed": 1}
+    assert source.read_bytes() == original
 
 
 requires_ktlint = pytest.mark.skipif(shutil.which("ktlint") is None, reason="ktlint is not installed")

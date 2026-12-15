@@ -1,31 +1,26 @@
 """Resolve tool executables without letting the scanned tree answer.
 
-``shutil.which`` is the wrong lookup for any tool executed with the scan
-root as the working directory: on Windows it prepends the current directory
-to the search, and ``CreateProcess`` tries the current directory before
-``PATH``, so a repository shipping ``ruff.exe`` (or ``git.exe``,
-``lint-imports``) at the scan root would have its binary executed. Empty,
-``.``, and relative ``PATH`` entries mean "the current directory" to the OS
-loader on every platform, which is the same hole without Windows.
+``shutil.which`` is the wrong lookup for a tool executed with the scan
+root as cwd: on Windows it prepends cwd and ``CreateProcess`` tries cwd
+before ``PATH``, so a repo shipping ``ruff.exe``/``git.exe`` at its root
+gets its binary executed. Empty, ``.``, and relative ``PATH`` entries
+mean "here" to the OS loader on every platform — the same hole.
 
-:func:`resolve_tool_path` is the replacement: it searches ``PATH`` entries
-only, skips every entry that could mean "here", and refuses anything at or
-inside the scan root, so a hostile repository can neither plant the binary
-nor the directory it is found in. Anything the function cannot reason about
--- an unresolvable root, an entry it cannot stat -- fails closed to ``None``.
+:func:`resolve_tool_path` searches absolute ``PATH`` entries only, skips
+every entry that could mean "here", and refuses anything at or inside
+the scan root; anything it cannot reason about fails closed to ``None``.
+Callers with a ``sys.executable -m`` launcher should prefer it (no
+``PATH`` consulted); use this only for tools with no module arm.
 
-Callers that have a ``sys.executable -m`` launcher should still prefer it:
-the launcher never consults ``PATH`` at all. Use this helper only for tools
-with no module arm (``git``), or as the second choice behind the launcher.
+``resolve_tool_path`` may answer a batch shim (``npx.CMD``), which
+``CreateProcess`` cannot run (WinError 193) as bare ``argv[0]``;
+:func:`prepare_spawn_command` rewrites shims for ``cmd.exe`` and passes
+everything else through, so POSIX behaviour is identical.
 
-``resolve_tool_path`` may legitimately answer a batch shim (``npx.CMD``)
-on Windows. ``CreateProcess`` runs PE images only, so such a shim fails
-with ``ERROR_BAD_EXE_FORMAT`` (WinError 193) when passed bare as
-``argv[0]``. :func:`prepare_spawn_command` is the spawn-side half of the
-contract: every caller that executes a resolved tool passes its argv
-through it immediately before spawning. Detected batch shims are
-rewritten for ``cmd.exe``; everything else passes through unchanged, so
-POSIX behaviour is identical. Timeout/kill semantics stay with callers.
+The bounded synchronous runner lives in
+:mod:`amussis.base.process_runner`: prepared spawn, scrubbed env,
+per-stream output caps, timeout tree-kill, and truncation flags so
+capped output is never mistaken for complete output.
 """
 
 from __future__ import annotations
@@ -43,20 +38,17 @@ __all__ = [
     "resolve_tool_path",
     "shim_argv",
     "shim_command_line",
+    "split_windows_command",
 ]
 
 #: ``prctl`` option making the calling process non-dumpable (Linux).
 _PR_SET_DUMPABLE = 4
 
 #: Env keys never handed to a spawned child tool. ``AMUSSIS_REVIEW_ANCHOR_KEY``
-#: is the operator-held HMAC anchor for review artifacts: a child tool runs
-#: with the scanned repository as its working directory, so a hostile
-#: repository's tool config could read the child env and exfiltrate the
-#: anchor, enabling forged review artifacts. Exact-name scrub (matched
-#: case-insensitively, since Windows env blocks are case-insensitive),
-#: NOT prefix: the hermetic sandbox marker and the operator-config
-#: override MUST survive into children (only the anchor key above is
-#: removed).
+#: is the operator-held HMAC anchor: a child tool runs with the scanned
+#: repo as cwd, so a hostile repo's tool config could exfiltrate it and
+#: forge review artifacts. Exact-name scrub (case-insensitive, since
+#: Windows env blocks are), NOT prefix: sandbox/operator markers survive.
 CHILD_ENV_SCRUB_KEYS: frozenset[str] = frozenset({"AMUSSIS_REVIEW_ANCHOR_KEY"})
 
 _CHILD_ENV_SCRUB_KEYS_UPPER: frozenset[str] = frozenset(
@@ -71,14 +63,10 @@ def build_child_env(
 ) -> dict[str, str]:
     """Child process env: *base* (or ``os.environ``) plus *overrides*, minus scrub keys.
 
-    Every production spawn builds its child env here so the review anchor
-    key never reaches an external tool. The scrub is exact-name (see
-    :data:`CHILD_ENV_SCRUB_KEYS`, matched case-insensitively) and runs
-    LAST: caller overrides are applied first, then scrub keys are
-    stripped from the final env unconditionally, so no caller —
-    including one handing in raw ``os.environ`` — can re-add a scrubbed
-    key under any casing. Children are untrusted tool processes;
-    nothing legitimate needs the anchor key.
+    Every spawn builds its env here so the review anchor never reaches a
+    tool. Scrub (exact-name, case-insensitive) runs LAST: overrides apply
+    first, then scrub keys are stripped unconditionally, so no caller —
+    even handing in raw ``os.environ`` — can re-add one under any casing.
     """
     source: dict[str, str] = dict(os.environ if base is None else base)
     if overrides:
@@ -93,25 +81,17 @@ def build_child_env(
 def harden_process_against_environ_readback() -> bool:
     """Make this process non-dumpable when a scrub key is in its env.
 
-    Scrubbing child envs (see :func:`build_child_env`) stops passive
-    inheritance, but on Linux a spawned tool running as the same user
-    can still read the anchor back from ``/proc/<ppid>/environ``.
-    Popping ``os.environ`` does not help: the proc file is a snapshot
-    of the initial process stack. ``prctl(PR_SET_DUMPABLE, 0)`` makes
-    the kernel refuse same-uid non-root readers of this process's
-    ``/proc`` entries, closing that readback channel.
+    Child-env scrubbing stops passive inheritance, but on Linux a spawned
+    same-uid tool can still read the anchor from ``/proc/<ppid>/environ``
+    (a snapshot of the initial stack — popping ``os.environ`` does not
+    help). ``prctl(PR_SET_DUMPABLE, 0)`` makes the kernel refuse same-uid
+    non-root readers of this process's ``/proc`` entries.
 
-    Linux only, deliberately: other platforms have no ``/proc``
-    environ file, and this call claims no protection there (macOS
-    ``ps eww`` exposes a parent environment in the same class and is
-    NOT covered). The debugging tradeoff — same-uid ptrace/core-dump
-    access to a non-dumpable process is refused — is paid only when a
-    scrub key is actually present, and only in the amussis parent.
-
-    Returns ``True`` when the hardening was applied (idempotent: a
-    second call re-applies and returns ``True`` again); ``False`` when
-    it is a no-op — non-Linux platform, no scrub key in
-    ``os.environ``, or ``prctl`` unavailable/failing. Never raises.
+    Linux only, deliberately: other platforms have no ``/proc`` environ
+    file and this claims no protection there (macOS ``ps eww`` is NOT
+    covered). The ptrace/core-dump tradeoff is paid only when a scrub
+    key is present. Returns ``True`` when applied (idempotent), else
+    ``False`` (no-op or ``prctl`` unavailable/failing). Never raises.
     """
     if sys.platform != "linux":
         return False
@@ -134,32 +114,22 @@ def resolve_tool_path(
 ) -> str | None:
     """Resolve *tool* to an absolute path outside *scan_root*, or ``None``.
 
-    Only absolute ``PATH`` entries are searched: empty entries, ``.``, and
-    relative entries all mean "the current directory" to the OS loader, so
-    they are skipped on every platform -- not just on Windows, where
-    ``shutil.which`` additionally prepends the working directory itself.
+    Only absolute ``PATH`` entries are searched: empty, ``.``, and relative
+    entries mean "here" to the OS loader on every platform, so they are
+    skipped — not just on Windows. A candidate (or ``PATH`` entry) at or
+    inside *scan_root* after symlink resolution is refused: the repo owns
+    that tree, so nothing in it is a trustworthy answer.
 
-    A candidate is refused when it is at or inside *scan_root* after symlink
-    resolution, and so is any ``PATH`` entry at or inside *scan_root*: the
-    repository owns that tree, so nothing in it is a trustworthy answer.
+    *tool* must be a bare name; a directory part, drive syntax, or NUL is
+    rejected (resolving a path would smuggle the tree back into the
+    lookup). *path* overrides ``PATH``; ``PATHEXT`` suffixes are tried
+    for extensionless tools (the Windows ``ruff`` -> ``ruff.exe`` step,
+    testable off Windows via the environment).
 
-    *tool* must be a bare command name (``"ruff"``, ``"git"``). Anything
-    carrying a directory part, drive syntax, or NUL is rejected: resolving a
-    path would let the caller smuggle the scanned tree back into the lookup
-    this function exists to prevent.
-
-    *path* overrides ``PATH`` (as in :func:`shutil.which`); ``PATHEXT``
-    suffixes are tried when *tool* has no extension, which is what makes the
-    Windows ``ruff`` -> ``ruff.exe`` step work -- and what makes it testable
-    off Windows by setting ``PATHEXT`` in the environment.
-
-    Returns the candidate spelling (absolute ``PATH entry`` + name), not
-    its realpath: multi-call binaries dispatch on ``argv[0]`` basename
-    (rustup's ``cargo`` shim is a symlink to ``rustup`` — executing the
-    realpath would run ``rustup metadata`` instead of ``cargo metadata``),
-    so the judged spelling is returned with the realpath check applied
-    to its target. Callers execute exactly the checked string; a symlink
-    hop back into the tree is still refused via the realpath test.
+    Returns the candidate spelling, not its realpath: multi-call binaries
+    dispatch on ``argv[0]`` basename (rustup's ``cargo`` is a symlink to
+    ``rustup``), so the judged spelling is returned with the realpath
+    check applied to its target; a symlink hop into the tree is refused.
     """
     if not _is_bare_name(tool):
         return None
@@ -204,11 +174,7 @@ def _is_bare_name(tool: str) -> bool:
 
 
 def _at_or_inside(candidate_real: str, root_real: str) -> bool:
-    """True when resolved *candidate_real* is at or inside *root_real*.
-
-    ``normcase`` makes the comparison case-insensitive where the platform
-    is; the separator boundary keeps ``<root>-evil`` from matching ``<root>``.
-    """
+    """True when *candidate_real* is at/inside *root_real* (normcase + separator boundary)."""
     candidate = os.path.normcase(candidate_real)
     root = os.path.normcase(root_real)
     if candidate == root:
@@ -221,14 +187,10 @@ def _at_or_inside(candidate_real: str, root_real: str) -> bool:
 def _candidate_spellings(tool: str) -> list[str]:
     """``PATHEXT`` spellings first on Windows, exact name first elsewhere.
 
-    Extensionless is the only executable shape on POSIX, so the bare name
-    leads there. On Windows the bare extensionless file is almost never a
-    PE image — the Node.js distribution, for example, ships the POSIX
-    launcher as ``npx`` beside the executable ``npx.CMD`` — so a bare-first
-    order resolves a file ``CreateProcess`` cannot run (WinError 193)
-    while the runnable sibling sits unconsidered. Windows therefore tries
-    every ``PATHEXT`` spelling first, keeping the bare name as last
-    resort for a genuinely extensionless executable.
+    POSIX executables are extensionless, so the bare name leads. On
+    Windows it is almost never a PE image (Node ships bare ``npx``
+    beside runnable ``npx.CMD``), so try ``PATHEXT`` spellings first
+    and keep the bare name as last resort (else WinError 193).
     """
     if "." in tool:
         return [tool]
@@ -246,44 +208,28 @@ def _candidate_spellings(tool: str) -> list[str]:
 
 
 def _is_batch_shim(argv0: str) -> bool:
-    """True when *argv0* names a ``.cmd``/``.bat`` batch shim.
-
-    Windows path semantics (``ntpath``) so the probe is correct for
-    resolved Windows spellings even when the tests — or this code —
-    run on a POSIX host.
-    """
+    """True when *argv0* names a ``.cmd``/``.bat`` shim (``ntpath`` semantics, POSIX-host safe)."""
     return ntpath.splitext(argv0)[1].lower() in {".cmd", ".bat"}
 
 
 def shim_command_line(cmd: list[str]) -> str:
     """One raw command line for a ``.cmd``/``.bat`` shim under ``cmd.exe``.
 
-    ``CreateProcess`` runs PE images only; a batch shim (``npx.CMD``)
-    fails with ``ERROR_BAD_EXE_FORMAT`` when passed as ``argv[0]``.
-    ``cmd.exe /d /s /c`` interprets it instead. The line is passed to
-    ``Popen``/``run`` as a *single string* so ``CreateProcess``
-    receives it verbatim: a list-form argv would be re-escaped by
-    ``list2cmdline``, turning the inner double quotes into ``\\"``
-    sequences ``cmd.exe`` does not unescape the same way. The whole
-    ``/c`` payload is wrapped in one pair of quotes (the shape
-    ``cmd.exe /s`` preserves), and each argument inside is
-    ``list2cmdline``-quoted (double quotes) — POSIX ``shlex.quote``
-    would single-quote, which ``cmd.exe`` treats literally. The
-    resolved shim path stays first — resolution judged that exact
-    path outside the scan root; no PATH re-lookup, no ``shell=True``.
+    ``CreateProcess`` runs PE images only, so a shim as bare ``argv[0]``
+    fails (WinError 193); ``cmd.exe /d /s /c`` interprets it instead. The
+    line goes to the spawn as a *single string* so ``CreateProcess``
+    receives it verbatim — a list argv would re-escape the inner quotes
+    (``\\"``) that ``cmd.exe`` does not unescape the same way. The ``/c``
+    payload is wrapped in one quote pair (the shape ``cmd.exe /s``
+    preserves) with ``list2cmdline``-quoted arguments. The resolved shim
+    path stays first: no PATH re-lookup, no ``shell=True``.
     """
     inner = subprocess.list2cmdline(cmd)
     return f'cmd.exe /d /s /c "{inner}"'
 
 
 def shim_argv(cmd: list[str]) -> list[str]:
-    """List-form ``cmd.exe`` wrapper for a batch-shim argv.
-
-    Kept distinct from :func:`shim_command_line` (the raw string the
-    real spawn uses) so tests can pin both the argv shape and the
-    exact string ``cmd.exe`` receives. Non-shim argv passes through
-    unchanged.
-    """
+    """List-form ``cmd.exe`` wrapper (distinct from the raw string spawn uses)."""
     if not cmd:
         return cmd
     if not _is_batch_shim(cmd[0]):
@@ -291,21 +237,101 @@ def shim_argv(cmd: list[str]) -> list[str]:
     return ["cmd.exe", "/d", "/s", "/c", subprocess.list2cmdline(cmd)]
 
 
+def split_windows_command(cmd: str) -> list[str]:
+    """Tokenize a Windows command *string* without invoking a shell.
+
+    The inverse of :func:`subprocess.list2cmdline` for the strings
+    producers here build, plus the POSIX single-quote dialect
+    ``shlex.quote`` producers emit on every platform (existing
+    command-string builders do not switch dialects per platform, so
+    discarding that dialect on Windows would break them):
+
+    - Double-quoted segments follow MSVC rules: a run of backslashes
+      before a double quote halves (``\\"`` is a literal quote,
+      ``\\\\"`` ends the segment after one literal backslash);
+      backslashes anywhere else are literal, preserving paths like
+      ``C:\\Tools\\tool.exe``.
+    - Single-quoted segments are literal until the closing quote, so
+      adjacent segments concatenate into one token --- which is how
+      the POSIX ``'"'"'`` escape for an embedded single quote parses
+      back to a single argument instead of shattering at spaces.
+    - Adjacent quoted/unquoted segments form one token; whitespace
+      outside quotes separates tokens; an unterminated quote raises
+      ``ValueError`` (callers fall back to the shell argv, as with
+      ``shlex.split``).
+    """
+    argv: list[str] = []
+    parts: list[str] = []
+    in_token = False
+    state: str | None = None  # None, '"', or "'"
+    i = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if state == "'":
+            if ch == "'":
+                state = None
+            else:
+                parts.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            j = i
+            while j < len(cmd) and cmd[j] == "\\":
+                j += 1
+            run = j - i
+            if j < len(cmd) and cmd[j] == '"':
+                parts.append("\\" * (run // 2))
+                in_token = True
+                if run % 2:
+                    parts.append('"')
+                else:
+                    state = None if state == '"' else '"'
+                i = j + 1
+            else:
+                parts.append("\\" * run)
+                in_token = True
+                i = j
+            continue
+        if state == '"':
+            if ch == '"':
+                state = None
+            else:
+                parts.append(ch)
+            i += 1
+            continue
+        if ch in " \t\r\n":
+            if in_token:
+                argv.append("".join(parts))
+                parts = []
+                in_token = False
+            i += 1
+            continue
+        if ch in "\"'":
+            state = ch
+            in_token = True
+            i += 1
+            continue
+        parts.append(ch)
+        in_token = True
+        i += 1
+    if state is not None:
+        raise ValueError("No closing quotation")
+    if in_token:
+        argv.append("".join(parts))
+    return argv
+
+
 def prepare_spawn_command(cmd: list[str]) -> list[str] | str:
     """Return the spawnable form of a resolved-tool argv.
 
-    On Windows, a ``.cmd``/``.bat`` shim (``npx.CMD``, ``tsc.CMD``) is
-    rewritten as the single raw ``cmd.exe /d /s /c "..."`` string
-    :func:`shim_command_line` builds, because ``CreateProcess``
-    cannot execute a batch file directly (WinError 193). Every other
-    argv — PE executables, extensionless scripts, module launchers,
-    and everything on POSIX — passes through unchanged: the returned
-    list is the caller's own object, so POSIX behaviour is invisible
-    to the shim. Timeout and process-group/kill semantics stay with
-    the caller; this helper only rewrites the command line.
+    Windows ``.cmd``/``.bat`` shims become the raw ``cmd.exe`` string
+    :func:`shim_command_line` builds; every other argv (PE executables,
+    launchers, all POSIX) passes through unchanged — the caller's own
+    list object. Timeout/tree-kill live in ``process_runner.run_bounded``.
     """
     if os.name != "nt" or not cmd:
         return cmd
     if not _is_batch_shim(cmd[0]):
         return cmd
     return shim_command_line(cmd)
+

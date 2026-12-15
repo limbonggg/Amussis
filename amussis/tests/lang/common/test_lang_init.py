@@ -290,6 +290,34 @@ def test_all_languages_have_valid_default_scan_profile():
         assert cfg.default_scan_profile in {"objective", "full", "ci"}
 
 
+def test_full_depth_languages_default_to_objective_profile():
+    """Shipped full-depth languages scan mechanical-first by default."""
+    for lang_name in ("python", "typescript", "go", "dart", "gdscript", "rust"):
+        assert get_lang(lang_name).default_scan_profile == "objective", lang_name
+
+
+def test_objective_profile_preserves_mechanical_detector_inventory():
+    """Objective drops only subjective-review detectors, never mechanical ones."""
+    from amussis.engine.scan import _select_phases
+    from amussis.languages.framework import make_lang_run
+
+    for lang_name in ("python", "typescript", "go", "dart", "gdscript", "rust"):
+        run = make_lang_run(get_lang(lang_name))
+
+        def _detectors(profile: str) -> set[str]:
+            return {
+                detector_id
+                for phase in _select_phases(run, include_slow=True, profile=profile)
+                for detector_id in phase.detector_ids
+            }
+
+        full = _detectors("full")
+        objective = _detectors("objective")
+        assert objective - full == set(), lang_name
+        assert full - objective == {"subjective_review"}, (lang_name, full - objective)
+        assert {"test_coverage", "security", "dupes"} <= objective, lang_name
+
+
 def test_csharp_config_includes_test_coverage_phase():
     """C# plugin should include shared test coverage phase like other first-party languages."""
     cfg = get_lang("csharp")

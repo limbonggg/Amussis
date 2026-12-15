@@ -38,6 +38,7 @@ a refusal the handler never saw.
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -434,6 +435,11 @@ def test_a_cxx_tool_failure_answers_with_exactly_one_document(
         return _failed_tool_result("main.c")
 
     monkeypatch.setattr(cxx_commands, "run_tool_result", fake_run)
+
+    def fake_argv(tool, args, scan_path, parser, **kwargs):
+        return fake_run(shlex.join([tool, *args]), scan_path, parser, **kwargs)
+
+    monkeypatch.setattr(cxx_commands, "run_tool_argv", fake_argv)
 
     code, out, err = invoke(
         "--lang", "cxx", "detect", "cppcheck", "--json", "--path", str(root)

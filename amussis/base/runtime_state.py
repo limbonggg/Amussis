@@ -5,8 +5,10 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import time
 
 from collections import OrderedDict
+from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -203,6 +205,25 @@ class RuntimeContext:
     )
     respect_gitignore: bool = True
     gitignore_cache: dict[str, frozenset[str] | None] = field(default_factory=dict)
+    child_process_deadline: float | None = None
+    # Operator tool-execution consent for --untrusted-project mode.
+    # ``None`` means no command runtime has established a decision yet
+    # (legacy/direct callers; the gate treats it as trusted), while
+    # ``False`` is an established trusted decision. The distinction is
+    # what lets a by-language child sweep keep the top-level decision
+    # instead of re-deriving (and possibly resetting) it per language.
+    untrusted_project: bool | None = None
+    allowed_tool_capabilities: frozenset[str] = frozenset()
+
+    def remaining_child_process_seconds(
+        self, *, now: float | None = None
+    ) -> float | None:
+        """Seconds left before the scan child-process deadline, if one is set."""
+        if self.child_process_deadline is None:
+            return None
+        return self.child_process_deadline - (
+            time.monotonic() if now is None else now
+        )
 
     def __post_init__(self) -> None:
         if isinstance(self.file_text_cache, FileTextCache):
@@ -229,10 +250,17 @@ _RUNTIME_CONTEXT: ContextVar[RuntimeContext | None] = ContextVar(
 )
 
 
-def make_runtime_context(*, source_file_cache_max_entries: int = 16) -> RuntimeContext:
+def make_runtime_context(
+    *,
+    source_file_cache_max_entries: int = 16,
+    untrusted_project: bool | None = None,
+    allowed_tool_capabilities: Iterable[str] = (),
+) -> RuntimeContext:
     """Create an isolated runtime context."""
     return RuntimeContext(
-        source_file_cache=SourceFileCache(max_entries=source_file_cache_max_entries)
+        source_file_cache=SourceFileCache(max_entries=source_file_cache_max_entries),
+        untrusted_project=untrusted_project,
+        allowed_tool_capabilities=frozenset(allowed_tool_capabilities),
     )
 
 
@@ -251,6 +279,28 @@ def resolve_runtime_context(runtime: RuntimeContext | None = None) -> RuntimeCon
     return current_runtime_context()
 
 
+class ChildProcessDeadlineExceeded(TimeoutError):
+    """The scan child-process deadline was exhausted before a spawn."""
+
+
+def cap_child_process_timeout(
+    timeout: float, *, runtime: RuntimeContext | None = None
+) -> float:
+    """Cap *timeout* to the remaining scan child-process budget.
+
+    Raises :class:`ChildProcessDeadlineExceeded` when the budget is
+    already exhausted; with no deadline set, *timeout* passes through.
+    """
+    remaining = resolve_runtime_context(runtime).remaining_child_process_seconds()
+    if remaining is None:
+        return timeout
+    if remaining <= 0:
+        raise ChildProcessDeadlineExceeded(
+            "scan child-process deadline exhausted"
+        )
+    return min(timeout, remaining)
+
+
 @contextmanager
 def runtime_scope(runtime: RuntimeContext | None = None):
     """Run code with an isolated runtime context."""
@@ -263,10 +313,12 @@ def runtime_scope(runtime: RuntimeContext | None = None):
 
 
 __all__ = [
+    "ChildProcessDeadlineExceeded",
     "FileTextReadResult",
     "FileTextCache",
     "RuntimeContext",
     "SourceFileCache",
+    "cap_child_process_timeout",
     "current_runtime_context",
     "gitignore_cache_key",
     "make_runtime_context",

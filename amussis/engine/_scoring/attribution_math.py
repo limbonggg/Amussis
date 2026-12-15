@@ -165,6 +165,8 @@ class _DetectorRow:
     potential: float
     weighted: float
     checks: float
+    pass_rate: float
+    detector_count: int
 
 
 def _detector_rows(dimensions: Mapping[str, dict]) -> dict[str, _DetectorRow]:
@@ -172,18 +174,28 @@ def _detector_rows(dimensions: Mapping[str, dict]) -> dict[str, _DetectorRow]:
     for name, dimension in dimensions.items():
         checks = coerce_number(coerce_mapping(dimension).get("checks"))
         check_count = float(checks) if checks is not None and checks > 0 else 0.0
-        for detector, meta in coerce_mapping(
-            coerce_mapping(dimension).get("detectors")
-        ).items():
+        detectors = coerce_mapping(coerce_mapping(dimension).get("detectors"))
+        for detector, meta in detectors.items():
             if not isinstance(meta, Mapping):
                 continue
             potential = coerce_number(meta.get("potential"))
             weighted = coerce_number(meta.get("weighted_failures"))
+            potential_value = float(potential) if potential is not None else 0.0
+            weighted_value = float(weighted) if weighted is not None else 0.0
+            pass_rate = coerce_number(meta.get("pass_rate"))
+            if pass_rate is None:
+                pass_rate = (
+                    max(0.0, (potential_value - weighted_value) / potential_value)
+                    if potential_value > 0
+                    else 0.0
+                )
             rows[str(detector)] = _DetectorRow(
                 dimension=str(name),
-                potential=float(potential) if potential is not None else 0.0,
-                weighted=float(weighted) if weighted is not None else 0.0,
+                potential=potential_value,
+                weighted=weighted_value,
                 checks=check_count,
+                pass_rate=float(pass_rate),
+                detector_count=len(detectors),
             )
     return rows
 
@@ -215,15 +227,13 @@ def _movement_effects(
 ) -> dict[str, float]:
     """Each detector's contribution to the overall score, in points.
 
-    The dimension score is ``100 * (checks - weighted) / checks``. Its change is
-    decomposed exactly, per detector, as
-
-        numerator    = -(weighted_after - weighted_before) / checks_before
-        denominator  =  weighted_after * (1/checks_before - 1/checks_after)
-
-    (the sequential split: numerator first, then the denominator at the after
-    weight, so the two terms sum to the true dimension delta). The result is
-    projected through the dimension's ``overall_per_point``.
+    The dimension score is ``100 * mean(pass_rate)`` over its participating
+    detectors. Its change is decomposed exactly, per detector, as the
+    change in that detector's share of the mean —
+    ``after_pass_rate / n_after - before_pass_rate / n_before`` (an absent
+    side contributes 0) — so the terms sum to the true dimension delta
+    however the participating set moved. The result is projected through
+    the dimension's ``overall_per_point``.
 
     A dimension whose score is clamped at zero absorbs part of its detectors'
     movement; when that happens the dimension's canonical delta is smaller than
@@ -259,17 +269,12 @@ def _movement_effects(
         before = before_rows.get(detector)
         after = after_rows.get(detector)
         dimension = (before or after).dimension  # type: ignore[union-attr]
-        checks_before = before.checks if before else 0.0
-        checks_after = after.checks if after else 0.0
-        weighted_before = before.weighted if before else 0.0
-        weighted_after = after.weighted if after else 0.0
-        reference = checks_before if checks_before > 0 else checks_after
-        points = 0.0
-        if reference > 0:
-            points -= (weighted_after - weighted_before) / reference * 100.0
-        if checks_before > 0 and checks_after > 0 and checks_before != checks_after:
-            points += weighted_after * (1.0 / checks_before - 1.0 / checks_after) * 100.0
-        dimension_points[detector] = points
+        share = 0.0
+        if after is not None and after.detector_count > 0:
+            share += after.pass_rate / after.detector_count
+        if before is not None and before.detector_count > 0:
+            share -= before.pass_rate / before.detector_count
+        dimension_points[detector] = share * 100.0
         dimension_of[detector] = dimension
         by_dimension.setdefault(dimension, []).append(detector)
 

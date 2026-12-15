@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import log
+from amussis.base.tool_execution_policy import (
+    TOOL_EXECUTION_REFUSED_KIND,
+    tool_execution_refusal,
+)
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.languages._framework.base.shared_phases import (
     run_coupling_phase,
     run_structural_phase,
 )
-from amussis.languages._framework.base.types import LangRuntimeContract
-from amussis.languages.csharp.detectors.deps import build_dep_graph
+from amussis.languages._framework.base.shared_phases_helpers import (
+    _record_detector_coverage,
+)
+from amussis.languages._framework.base.types import (
+    DetectorCoverageStatus,
+    LangRuntimeContract,
+)
+from amussis.languages.csharp.detectors.deps import ROSLYN_CAPABILITIES, build_dep_graph
 from amussis.languages.csharp.extractors import extract_csharp_classes
 from amussis.state_io import Issue
 
@@ -180,7 +191,38 @@ def phase_coupling(
     path: Path, lang: LangRuntimeContract
 ) -> tuple[list[Issue], dict[str, int]]:
     """Run coupling-oriented detectors on the C# dependency graph."""
-    roslyn_cmd = str(lang.runtime_option("roslyn_cmd", "") or "")
+    roslyn_cmd = str(lang.runtime_option("roslyn_cmd", "") or "").strip()
+    if not roslyn_cmd:
+        # deps._build_dep_graph_roslyn also resolves this operator env;
+        # mirror it so an env-only Roslyn refusal records coverage too.
+        roslyn_cmd = os.environ.get("AMUSSIS_CSHARP_ROSLYN_CMD", "").strip()
+    if roslyn_cmd:
+        refusal = tool_execution_refusal(ROSLYN_CAPABILITIES)
+        if refusal is not None:
+            # The static graph below still runs, but the operator-configured
+            # Roslyn graph did not: say so instead of presenting the
+            # fallback as the configured analysis.
+            for detector in ("single_use", "cycles", "orphaned"):
+                _record_detector_coverage(
+                    lang,
+                    DetectorCoverageStatus(
+                        detector=detector,
+                        status="reduced",
+                        confidence=0.5,
+                        summary=(
+                            "Roslyn dependency graph was refused in "
+                            "--untrusted-project mode; the static graph was "
+                            "used instead."
+                        ),
+                        impact=(
+                            "Coupling results may differ from the configured "
+                            "Roslyn analysis for this scan."
+                        ),
+                        remediation=refusal,
+                        tool="roslyn_cmd",
+                        reason=TOOL_EXECUTION_REFUSED_KIND,
+                    ),
+                )
 
     def _build(p):
         return build_dep_graph(p, roslyn_cmd=(roslyn_cmd or None))

@@ -18,6 +18,7 @@ from amussis.app.commands.review.prepare import do_prepare as _do_prepare
 from amussis.app.commands.review.runtime.setup import setup_lang_concrete as _setup_lang
 from amussis.base.exception_sets import CommandError
 from amussis.engine.contracts.zones import Zone, ZoneRule
+from amussis.engine.state_api import potential_value
 from amussis.intelligence.review import (
     import_holistic_issues,
     import_review_issues,
@@ -893,7 +894,11 @@ class TestAutoResolveOnReImport:
         pots = state["potentials"]["typescript"]
         assert pots["unused"] == 12
         assert pots["smells"] == 40
-        assert pots.get("review", 0) > 0
+        review = pots.get("review")
+        assert potential_value(review) > 0
+        assert review["unit"] == "file"
+        assert review["scope"] == "project"
+        assert review["complete"] is True
 
     def test_holistic_auto_resolve_on_reimport(self):
         state = build_empty_state()

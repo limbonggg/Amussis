@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,11 +9,6 @@ from typing import TYPE_CHECKING
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.enums import Status
-from amussis.base.exec_resolution import (
-    build_child_env,
-    prepare_spawn_command,
-    resolve_tool_path,
-)
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
 
@@ -105,33 +99,38 @@ def _print_unmatched_fixed_symbols(unmatched: int) -> None:
 
 
 def _warn_uncommitted_changes(path: Path | None = None) -> None:
-    try:
-        git_path = resolve_tool_path("git", path if path is not None else Path.cwd())
-        if not git_path:
-            return
-        result = subprocess.run(
-            prepare_spawn_command([git_path, "status", "--porcelain"]),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env=build_child_env(),
-        )  # nosec B603
-        if result.stdout.strip():
-            print(colorize("\n  ⚠ You have uncommitted changes. Consider running:", "yellow"))
-            print(
-                colorize(
-                    "    git add -A && git commit -m 'pre-fix checkpoint' && git push",
-                    "yellow",
-                )
-            )
-            print(
-                colorize(
-                    "    This ensures you can revert if the fixer produces unexpected results.\n",
-                    "dim",
-                )
-            )
-    except (OSError, subprocess.TimeoutExpired):
-        return
+    """Recommend an operator-made pre-fix checkpoint; never probe dirt.
+
+    Safety decision: Amussis no longer runs ``git status`` to decide
+    whether this warning applies, because ``status`` can execute a
+    repo-defined clean filter (named e.g. by
+    ``$GIT_DIR/info/attributes``, which no override disables). The
+    checkpoint recommendation is therefore shown unconditionally —
+    it is appropriate whether or not the tree is dirty — and the
+    operator reviews/commits themselves. *path* is retained for
+    call compatibility and deliberately unused: no git probe runs.
+    """
+    print(
+        colorize(
+            "\n  ⚠ Amussis does not probe working-tree cleanliness "
+            "(to avoid executing repository-defined clean/smudge filters "
+            "via `git status`). Review your working tree and commit a "
+            "checkpoint yourself before fixing if needed. Consider running:",
+            "yellow",
+        )
+    )
+    print(
+        colorize(
+            "    git add -A && git commit -m 'pre-fix checkpoint' && git push",
+            "yellow",
+        )
+    )
+    print(
+        colorize(
+            "    This ensures you can revert if the fixer produces unexpected results.\n",
+            "dim",
+        )
+    )
 
 
 def _cascade_unused_import_cleanup(
@@ -188,6 +187,10 @@ _SKIP_REASON_LABELS = {
     "out_of_range": "line out of range (stale data?)",
     "other": "other patterns (needs manual review)",
     "tool_unavailable": "fix tool not found or timed out",
+    "tool_execution_refused": (
+        "tool execution refused in --untrusted-project mode "
+        "(add --allow-tool-execution <capability>)"
+    ),
     "recheck_failed": "could not re-run the check after fixing (see `amussis scan`)",
     "manifest_missing": "referenced Cargo.toml does not exist",
     "manifest_unparseable": "Cargo.toml does not parse (refusing to edit it)",

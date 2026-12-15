@@ -7,15 +7,25 @@ from typing import Any
 
 from amussis import state as state_mod
 import amussis.state_scoring as scoring_mod
+from amussis.app.commands.helpers.queue_progress import (
+    format_partial_baseline_note,
+    plan_scores_qualification,
+)
 from amussis.app.commands.helpers.score_update import (
     is_score_confidence_reduced,
     print_strict_target_nudge,
 )
 from amussis.base.output.terminal import format_score_delta
-from amussis.base.rounding import display_score
+from amussis.base.rounding import display_score, display_score_int
 from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.scan.reporting.agent_context import is_agent_environment
 from amussis.app.commands.scan.reporting.attribution import show_score_attribution
+from amussis.app.commands.scan.reporting.unscored_callout import (  # noqa: F401
+    _subjective_score_composition,
+    _subjective_unscored_counts,
+    _unscored_subjective_callout,
+    _unscored_subjective_message,
+)
 from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
 from amussis.app.commands.helpers.rendering import format_strict_target_progress
 from amussis.base.coercions import coerce_mapping, coerce_percent
@@ -23,6 +33,10 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
 from amussis.engine.concerns import generate_concerns
 from amussis.state_io import StateModel
+from amussis.state_score_snapshot import (
+    incomplete_scope_qualification,
+    measured_score_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +89,11 @@ def _show_score_reveal(
     bar = "=" * 50
     print(colorize(f"  {bar}", "cyan"))
     print(colorize("  SCORE UPDATE — Queue cycle complete!", "bold"))
-    print(colorize(f"  Plan-start: strict {old_strict:.1f}/100", "dim"))
-    print(colorize(f"  Updated:    strict {new_strict:.1f}/100{delta_str}", "cyan"))
+    print(colorize(f"  Plan-start: strict {display_score_int(old_strict)}/100", "dim"))
+    qualification = plan_scores_qualification(plan_start)
+    if qualification:
+        print(colorize(format_partial_baseline_note(qualification), "yellow"))
+    print(colorize(f"  Updated:    strict {display_score_int(new_strict)}/100{delta_str}", "cyan"))
     if target_strict is not None:
         target_gap = round(target_strict - new_strict, 1)
         if target_gap > 0:
@@ -111,9 +128,11 @@ def show_diff_summary(diff: dict[str, Any]) -> None:
         )
         print(
             colorize(
-                "    ↳ Rerun a full scan with the tool available; if the code is "
-                "already fixed, `scan --force-resolve` or `plan resolve` retires "
-                "the finding.",
+                "    ↳ Rerun a full scan with the tool available. "
+                "`scan --force-resolve` does not bypass unconfirmed detector "
+                "coverage: the finding stays OPEN until a confirmed detector "
+                "runs and its absence is observed. If the detector confirms "
+                "on rerun, the absence auto-resolves it as usual.",
                 "dim",
             )
         )
@@ -126,142 +145,6 @@ def _has_complete_scores(new: state_mod.ScoreSnapshot) -> bool:
         or new.strict is None
         or new.verified is None
     )
-
-
-def _unscored_subjective_callout(state: StateModel) -> None:
-    """Print a callout when subjective dimensions are unassessed, clarifying score composition."""
-    dim_scores = coerce_mapping(state.get("dimension_scores"))
-    if not dim_scores:
-        return
-
-    total_subj, unscored_subj = _subjective_unscored_counts(dim_scores)
-    if unscored_subj == 0 or total_subj == 0:
-        return
-
-    print(colorize(_unscored_subjective_message(dim_scores, total_subj, unscored_subj), "yellow"))
-
-
-def _subjective_unscored_counts(dim_scores: dict[str, Any]) -> tuple[int, int]:
-    total_subj = 0
-    unscored_subj = 0
-    for data in dim_scores.values():
-        if not isinstance(data, dict):
-            continue
-        detectors = coerce_mapping(data.get("detectors"))
-        if "subjective_assessment" not in detectors:
-            continue
-        total_subj += 1
-        meta = coerce_mapping(detectors.get("subjective_assessment"))
-        if meta.get("placeholder"):
-            unscored_subj += 1
-    return total_subj, unscored_subj
-
-
-def _subjective_score_composition(
-    dim_scores: dict[str, Any],
-) -> tuple[int | None, int, int]:
-    """Return ``(subjective_fraction_percent, carrying, excluded)``.
-
-    ``carrying`` counts unassessed dimensions that still hold weight in the
-    blend, so they really do contribute a zero.  ``excluded`` counts the rest:
-    the scanner stores ``configured_weight = 0`` on a placeholder, so the
-    scoring engine leaves that dimension out of its pool entirely.
-
-    Both counts come from the engine's own breakdown rather than from a rule
-    restated here, so the callout cannot describe a score different from the
-    one printed beside it.
-
-    The first element is ``None`` when the breakdown cannot be computed.  The
-    caller must then stay neutral: defaulting to ``0`` would turn a failed read
-    into an assertion that these dimensions are excluded, which is a claim
-    about a number nobody managed to read.
-    """
-    unassessed: set[str] = set()
-    for name, data in dim_scores.items():
-        if not isinstance(data, dict):
-            continue
-        meta = coerce_mapping(
-            coerce_mapping(data.get("detectors")).get("subjective_assessment")
-        )
-        if meta.get("placeholder"):
-            unassessed.add(str(name))
-    if not unassessed:
-        return 0, 0, 0
-
-    try:
-        import amussis.state_scoring as scoring_mod
-
-        breakdown = scoring_mod.compute_health_breakdown(dim_scores)
-    except (ImportError, TypeError, ValueError):
-        return None, 0, 0
-
-    try:
-        subj_pct = round(float(breakdown.get("subjective_fraction", 0.0) or 0.0) * 100)
-    except (TypeError, ValueError):
-        return None, 0, 0
-
-    weights: dict[str, float] = {}
-    for entry in breakdown.get("entries", ()):
-        try:
-            weights[str(entry.get("name"))] = float(
-                entry.get("effective_weight") or 0.0
-            )
-        except (TypeError, ValueError):
-            continue
-
-    carrying = sum(1 for name in unassessed if weights.get(name, 0.0) > 0.0)
-    return subj_pct, carrying, len(unassessed) - carrying
-
-
-def _unscored_subjective_message(
-    dim_scores: dict[str, Any],
-    total_subj: int,
-    unscored_subj: int,
-) -> str:
-    """Describe unassessed dimensions the way the score actually treats them.
-
-    The scanner stores ``configured_weight = 0`` on a placeholder, so the
-    scoring engine *excludes* an unassessed dimension from its pool instead of
-    blending in a zero.  Calling these dimensions "scored as 0" therefore
-    describes a score the engine never computed, and contradicts the recipe
-    printed on the same screen.
-    """
-    subj_pct, carrying, excluded = _subjective_score_composition(dim_scores)
-    subject_word = "dimensions" if unscored_subj != 1 else "dimension"
-    verb = "are" if unscored_subj != 1 else "is"
-
-    if unscored_subj != total_subj:
-        assessed = total_subj - unscored_subj
-        head = (
-            f"  ⚠ {unscored_subj} of {total_subj} subjective {subject_word} {verb} "
-            f"unassessed ({assessed} assessed)"
-        )
-    else:
-        head = f"  ⚠ {unscored_subj} subjective {subject_word} {verb} unassessed"
-
-    if subj_pct is None:
-        return f"{head}. Run `amussis review --prepare` to assess."
-
-    if excluded == unscored_subj and not carrying:
-        msg = f"{head} and excluded from the subjective pool. "
-    elif carrying or excluded:
-        detail: list[str] = []
-        if excluded:
-            detail.append(f"{excluded} excluded from the subjective pool")
-        if carrying:
-            detail.append(
-                f"{carrying} {'carries' if carrying == 1 else 'carry'} weight and "
-                f"{'counts' if carrying == 1 else 'count'} as 0 in the blend"
-            )
-        msg = f"{head}; {'; '.join(detail)}. "
-    else:
-        msg = f"{head}. "
-
-    if subj_pct:
-        msg += f"Subjective weight in the score: {subj_pct}%. "
-    else:
-        msg += "The score reflects mechanical detectors only. "
-    return msg + "Run `amussis review --prepare` to assess."
 
 
 def _print_score_guide(state: StateModel) -> None:
@@ -351,19 +234,19 @@ def _print_score_quartet(
     print(
         "  Scores: "
         + colorize(
-            f"overall {display_score(new.overall):.1f}/100{overall_delta_str}",
-            overall_color,
-        )
-        + colorize(
-            f"  objective {display_score(new.objective):.1f}/100{objective_delta_str}",
-            objective_color,
-        )
-        + colorize(
-            f"  strict {display_score(new.strict):.1f}/100{strict_delta_str}",
+            f"strict {display_score_int(new.strict)}/100{strict_delta_str}",
             strict_color,
         )
         + colorize(
-            f"  verified {display_score(new.verified):.1f}/100{verified_delta_str}",
+            f"  overall {display_score_int(new.overall)}/100{overall_delta_str}",
+            overall_color,
+        )
+        + colorize(
+            f"  objective {display_score_int(new.objective)}/100{objective_delta_str}",
+            objective_color,
+        )
+        + colorize(
+            f"  verified {display_score_int(new.verified)}/100{verified_delta_str}",
             verified_color,
         )
     )
@@ -415,16 +298,45 @@ def show_score_delta(
 ) -> None:
     """Print the canonical score quartet with deltas."""
     stats = state["stats"]
-    new = state_mod.score_snapshot(state)
+    new = measured_score_snapshot(state)
 
     if not _has_complete_scores(new):
-        print(
-            colorize(
-                "  Scores unavailable — run a full scan with language detectors enabled.",
-                "yellow",
-            )
+        qualification = incomplete_scope_qualification(state)
+        # A delta against a previous scan is still reportable from the raw
+        # stored tuple when that tuple is complete, a previous score exists
+        # to compare against, and the abstention is not the incomplete-only
+        # one: the non-comparability reason is exactly what the reader needs
+        # beside the numbers. Without a previous score (or with only
+        # incomplete potentials) the stored tuple stays unprinted.
+        raw = state_mod.score_snapshot(state)
+        has_prev = any(
+            prev is not None
+            for prev in (prev_overall, prev_objective, prev_strict, prev_verified)
         )
-        return
+        if (
+            qualification is None
+            and non_comparable_reason
+            and has_prev
+            and _has_complete_scores(raw)
+        ):
+            new = raw
+        else:
+            print(
+                colorize(
+                    "  Scores unavailable — run a full scan with language detectors enabled.",
+                    "yellow",
+                )
+            )
+            if qualification:
+                print(colorize(f"  Partial scope: {qualification}.", "yellow"))
+            if non_comparable_reason:
+                print(
+                    colorize(
+                        f"  Δ non-comparable: {non_comparable_reason.strip()}",
+                        "yellow",
+                    )
+                )
+            return
 
     _show_score_reveal(state, new, target_strict=target_strict)
 
@@ -432,6 +344,9 @@ def show_score_delta(
         new, prev_overall, prev_objective, prev_strict, prev_verified,
         non_comparable_reason,
     )
+    qualification = incomplete_scope_qualification(state)
+    if qualification:
+        print(colorize(f"  Partial scope: {qualification}.", "yellow"))
     show_score_attribution(state)
 
     _unscored_subjective_callout(state)

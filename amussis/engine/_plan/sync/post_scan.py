@@ -30,7 +30,6 @@ from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
-    live_planned_queue_empty,
     reconcile_plan,
 )
 from amussis.engine._plan.sync.workflow import (
@@ -279,7 +278,17 @@ def _reconcile_plan_post_scan_locked(
     # flips that prediction, ``on_boundary_verdict`` corrects the stamps
     # the merge wrote here, before the boundary pipeline or any tick
     # reads the folded lifecycle count.
-    boundary_crossed = live_planned_queue_empty(plan) or force_rescan
+    from amussis.engine.work_queue import queue_boundary_ready
+
+    boundary_crossed = (
+        queue_boundary_ready(
+            state,
+            plan,
+            other_state_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        )
+        or force_rescan
+    )
     if not boundary_announced:
         on_boundary_verdict(boundary_crossed)
     statuses_after = {

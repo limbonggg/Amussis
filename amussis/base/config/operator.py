@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -56,8 +57,14 @@ from typing import Any, TypeVar
 
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
+from amussis.base.exec_resolution import (
+    build_child_env,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.file_lock import exclusive_file_lock
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.process_runner import run_bounded
 
 from .zone_scope import ZoneOverrideView, read_zone_overrides
 
@@ -67,6 +74,7 @@ from .operator_policy import (  # noqa: F401  (re-exported: one identity)
     MIGRATION_REFUSED_REMEDIES,
     OPERATOR_SCOPE_KEYS,
 )
+from .operator_paths import _containment_root_text, _default_operator_config_path
 
 logger = logging.getLogger(__name__)
 
@@ -223,35 +231,24 @@ def _find_repository_root(root: str) -> Path | None:
     A missing or in-tree resolution reads as "no repository", the same answer
     an absent git already produces.
     """
-    try:
-        import subprocess
-        from amussis.base.exec_resolution import build_child_env, prepare_spawn_command, resolve_tool_path  # noqa: E501
-    except ImportError:  # pragma: no cover - stdlib is always present
-        return None
     git = resolve_tool_path("git", root)
     if git is None:
         return None
     try:
-        proc = subprocess.run(
+        proc = run_bounded(
             prepare_spawn_command([git, "rev-parse", "--show-toplevel"]),
-            cwd=root, capture_output=True, text=True, timeout=5, check=False, env=build_child_env(),
+            cwd=root, capture_output=True, text=True, timeout=5, check=False,
+            env=build_child_env(), scan_root=root,
         )
-        top = proc.stdout.strip() if proc.returncode == 0 else ""
+        if getattr(proc, "truncated", False):
+            return None
+        top = (proc.stdout or "").strip() if proc.returncode == 0 else ""
         return Path(top) if top else None
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         log_best_effort_failure(
             logger, "probe git repository root for operator-config containment", exc
         )
     return None
-
-
-def _default_operator_config_path() -> Path:
-    """Return the standard user-level location, ignoring the env override."""
-    if sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config").expanduser()
-    return (base / "amussis" / "config.json").resolve()
 
 
 def operator_config_path() -> Path:
@@ -295,16 +292,6 @@ def _warn_if_inside_project(resolved: Path, raw: str) -> None:
         OPERATOR_CONFIG_ENV,
         _default_operator_config_path(),
     )
-
-
-def _containment_root_text() -> str:
-    """Best-effort description of the tree the config was found inside."""
-    try:
-        from amussis.base.discovery.paths import get_project_root
-
-        return str(get_project_root())
-    except Exception:  # pragma: no cover - defensive
-        return "the scanned tree"
 
 
 def _read_operator_document(p: Path) -> dict[str, Any]:

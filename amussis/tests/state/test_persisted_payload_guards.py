@@ -1096,21 +1096,18 @@ def test_dimension_checks_reads_potentials_like_the_carried_helper() -> None:
 
 
 def test_an_unknown_sample_size_never_reads_as_a_perfect_dimension() -> None:
-    """A non-empty pool with no weight must not answer the empty-pool default.
+    """Missing evidence volume earns no pool weight — and says so.
 
-    ``_pool_average(..., empty_default=100.0)`` is the documented first-scan
-    result: nothing measured, so nothing drags the score.  A carried-forward
-    dimension whose sample size could not be recovered used to take the same
-    branch — ``_dimension_checks`` answered ``0.0`` for "no count and no
-    potential", the row's effective weight fell to ``0.0``, the pool went
-    weightless and the headline read a perfect ``100.0`` while the dimension
-    table beside it printed ``40.0%``.  Nothing on screen explained the gap.
-
-    The three encodings are different facts and now get three answers: an
-    unknown size carries full weight, a recovered count carries its own weight,
-    and a pool with no dimensions at all still reads ``100.0``.
+    A dimension payload with no recoverable sample size (``checks`` absent
+    or corrupt, no detector potentials) is *unknown*, a different fact from
+    a measured zero. Unknown never receives the full pool weight a measured
+    clean dimension earns: it contributes nothing, its entry is marked
+    ``evidence_missing``, and when every mechanical weight vanishes the
+    headline falls back to the guarded ``100.0`` *with that status on the
+    record* — the fallback is explained, never silent. A recovered count
+    (``checks: 400``) carries its own weight and decides the headline.
     """
-    def headline(prior: dict) -> tuple[float, float | None]:
+    def headline(prior: dict) -> tuple[float, float | None, str | None]:
         state = empty_state()
         state["potentials"] = {"python": {"unused": 0}}
         state["dimension_scores"] = {"File health": prior}
@@ -1120,23 +1117,29 @@ def test_an_unknown_sample_size_never_reads_as_a_perfect_dimension() -> None:
             for e in compute_health_breakdown(state["dimension_scores"])["entries"]
             if e["name"] == "File health"
         )
-        return state["overall_score"], entry["checks"]
+        return state["overall_score"], entry["checks"], entry.get("status")
 
-    unknown_score, unknown_checks = headline({"score": 40.0, "detectors": {}})
+    unknown_score, unknown_checks, unknown_status = headline(
+        {"score": 40.0, "detectors": {}}
+    )
     assert unknown_checks is None
-    assert unknown_score == 40.0
-    assert unknown_score != 100.0
+    assert unknown_status == "evidence_missing"
+    assert unknown_score == 100.0
 
-    recovered_score, recovered_checks = headline(
+    recovered_score, recovered_checks, recovered_status = headline(
         {"score": 40.0, "checks": 400, "detectors": {}}
     )
     assert recovered_checks == 400.0
-    assert recovered_score == unknown_score == 40.0
+    assert recovered_status != "evidence_missing"
+    assert recovered_score == 40.0
 
     for corrupt in ("x", -5, True, None):
-        score, checks = headline({"score": 40.0, "checks": corrupt, "detectors": {}})
+        score, checks, status = headline(
+            {"score": 40.0, "checks": corrupt, "detectors": {}}
+        )
         assert checks is None, corrupt
-        assert score == 40.0, corrupt
+        assert status == "evidence_missing", corrupt
+        assert score == 100.0, corrupt
 
     empty = empty_state()
     empty["potentials"] = {"python": {"unused": 0}}

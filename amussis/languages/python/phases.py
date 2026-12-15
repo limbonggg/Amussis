@@ -120,7 +120,11 @@ _UNUSED_REMEDIATION = (
 )
 
 
-def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
+def _record_unused_refusal(
+    lang: LangRuntimeContract,
+    total_files: int,
+    refusal: str | None = None,
+) -> None:
     """Record that no unused linter could answer for a non-empty tree.
 
     ``detect_unused_result`` distinguishes "a linter ran and found nothing"
@@ -129,6 +133,11 @@ def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
     clean ``unused`` detector scored against the discovered file count. That
     both hid the gap and let merge absence inference auto-resolve existing
     unused findings.
+
+    The detector's own refusal reason is surfaced verbatim as the
+    remediation: install/verify advice when no linter is installed, or the
+    actual consent detail (naming the exact ``--allow-tool-execution`` flag)
+    when consent kept both linters from running.
 
     ``confidence`` is 0.0 because no file was measured. An empty tree stays
     quiet: there is no population left unmeasured, so the repository is not
@@ -149,7 +158,7 @@ def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
             "cannot be inferred and an existing unused issue must not be "
             "treated as absent."
         ),
-        remediation=_UNUSED_REMEDIATION,
+        remediation=refusal or _UNUSED_REMEDIATION,
         tool="ruff/pyflakes",
         reason=_UNUSED_REFUSAL_REASON,
     )
@@ -166,7 +175,7 @@ def phase_unused(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     """
     entries, total_files, refusal = unused_detector_mod.detect_unused_result(path)
     if refusal is not None:
-        _record_unused_refusal(lang, total_files)
+        _record_unused_refusal(lang, total_files, refusal)
         return [], {}
     return make_unused_issues(entries, log), {
         _UNUSED_COVERAGE_DETECTOR: adjust_potential(lang.zone_map, total_files),

@@ -29,11 +29,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from amussis.app.commands.scan.coverage import persist_scan_coverage
+from amussis.base.process_runner import BoundedCompletedProcess
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages.python.detectors.ruff_cli import RuffReport, _decode
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.phases_quality import phase_smells
 
 _RUN_CHECK = "amussis.languages.python.detectors.ruff_smells.ruff_cli.run_check"
+_RUN_BOUNDED = "amussis.languages.python.detectors.ruff_cli.run_bounded"
 _DETECT_SMELLS = "amussis.languages.python.phases_quality.smells_detector_mod.detect_smells"
 
 _REFUSALS = (
@@ -85,15 +88,18 @@ def _completed(*, returncode: int = 0, stdout: str = "") -> MagicMock:
     result.returncode = returncode
     result.stdout = stdout
     result.stderr = ""
+    result.output_truncated = False
+    result.stderr_truncated = False
+    result.truncated = False
     return result
 
 
 def _patch_ruff_run(exc, returncode: int, stdout: str):
     """Patch the ruff subprocess with the refusal or report under test."""
     if exc is not None:
-        return patch("subprocess.run", side_effect=exc)
+        return patch(_RUN_BOUNDED, side_effect=exc)
     return patch(
-        "subprocess.run",
+        _RUN_BOUNDED,
         return_value=_completed(returncode=returncode, stdout=stdout),
     )
 
@@ -169,7 +175,7 @@ def test_the_status_seam_gates_a_missing_ruff_module(tmp_path):
     error; the gate must report the absent dependency it is, without
     launching, so the phase records missing_dependency and its install hint."""
     with patch.object(importlib.util, "find_spec", return_value=None), patch(
-        "subprocess.run"
+        _RUN_BOUNDED
     ) as run:
         result = _run_seam(tmp_path)
 
@@ -194,7 +200,7 @@ def test_the_gate_treats_a_broken_spec_lookup_as_missing(tmp_path):
     broken_spec = patch.object(
         importlib.util, "find_spec", side_effect=ValueError("broken spec")
     )
-    with broken_spec, patch("subprocess.run") as run:
+    with broken_spec, patch(_RUN_BOUNDED) as run:
         result = _run_seam(tmp_path)
 
     assert run.call_count == 0
@@ -291,7 +297,7 @@ def test_a_completed_run_records_no_gap_for_clean_or_finding(tmp_path):
     diagnostic = _ruff_diagnostic(tmp_path)
 
     with _ruff_module_present(), patch(
-        "subprocess.run",
+        _RUN_BOUNDED,
         return_value=_completed(returncode=1, stdout=json.dumps([diagnostic])),
     ):
         finding = _run_seam(tmp_path)
@@ -301,7 +307,7 @@ def test_a_completed_run_records_no_gap_for_clean_or_finding(tmp_path):
     assert [entry["id"] for entry in finding.entries] == ["bare_except"]
 
     with _ruff_module_present(), patch(
-        "subprocess.run", return_value=_completed(stdout="[]")
+        _RUN_BOUNDED, return_value=_completed(stdout="[]")
     ):
         clean = _run_seam(tmp_path)
 
@@ -324,12 +330,12 @@ def test_tolerant_api_still_returns_none_for_every_refusal(
 
 
 def test_tolerant_api_keeps_its_none_empty_and_entries_contract(tmp_path):
-    with patch("subprocess.run", return_value=_completed(stdout="[]")):
+    with patch(_RUN_BOUNDED, return_value=_completed(stdout="[]")):
         assert detect_with_ruff_smells(tmp_path) == []
 
     diagnostic = _ruff_diagnostic(tmp_path)
     with patch(
-        "subprocess.run",
+        _RUN_BOUNDED,
         return_value=_completed(returncode=1, stdout=json.dumps([diagnostic])),
     ):
         entries = detect_with_ruff_smells(tmp_path)
@@ -343,7 +349,7 @@ def test_tolerant_api_still_launches_when_the_ruff_module_is_missing(tmp_path):
     tests that fake the subprocess must not depend on the host's install. Only
     the status seam checks availability."""
     with patch.object(importlib.util, "find_spec", return_value=None), patch(
-        "subprocess.run", return_value=_completed(stdout="[]")
+        _RUN_BOUNDED, return_value=_completed(stdout="[]")
     ) as run:
         assert detect_with_ruff_smells(tmp_path) == []
 
@@ -399,7 +405,7 @@ def test_phase_records_the_module_gate_as_missing_dependency(tmp_path):
     with (
         patch(_DETECT_SMELLS, return_value=(_custom_entries(tmp_path), 7)),
         patch.object(importlib.util, "find_spec", return_value=None),
-        patch("subprocess.run") as run,
+        patch(_RUN_BOUNDED) as run,
     ):
         issues, potentials = phase_smells(tmp_path, lang)
 
@@ -441,7 +447,7 @@ def test_completed_clean_run_keeps_custom_work_and_records_no_gap(tmp_path):
     with (
         patch(_DETECT_SMELLS, return_value=(custom, 7)),
         _ruff_module_present(),
-        patch("subprocess.run", return_value=_completed(stdout="[]")) as run,
+        patch(_RUN_BOUNDED, return_value=_completed(stdout="[]")) as run,
     ):
         issues, potentials = phase_smells(tmp_path, lang)
 
@@ -460,7 +466,7 @@ def test_completed_finding_run_merges_ruff_entries_and_records_no_gap(tmp_path):
         patch(_DETECT_SMELLS, return_value=(custom, 7)),
         _ruff_module_present(),
         patch(
-            "subprocess.run",
+            _RUN_BOUNDED,
             return_value=_completed(
                 returncode=1,
                 stdout=json.dumps([_ruff_diagnostic(tmp_path)]),
@@ -476,3 +482,93 @@ def test_completed_finding_run_merges_ruff_entries_and_records_no_gap(tmp_path):
     assert potentials == {"smells": 7}
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
+
+
+def _untrusted():
+    return RuntimeContext(
+        untrusted_project=True, allowed_tool_capabilities=frozenset()
+    )
+
+
+def test_consent_refusal_is_distinct_and_names_the_flag(tmp_path):
+    """An untrusted-mode refusal must not read as a broken ruff install: the
+    report carries the shared refusal token, nothing launches, and the
+    remediation is the refusal detail naming --allow-tool-execution."""
+    with (
+        runtime_scope(_untrusted()),
+        _ruff_module_present(),
+        patch(_RUN_BOUNDED) as run,
+    ):
+        result = _run_seam(tmp_path)
+
+    assert run.call_count == 0
+    assert result.report.status == "tool_execution_refused"
+    assert result.entries is None
+
+    record = result.coverage()
+
+    assert record is not None
+    assert record.detector == "smells"
+    assert record.status == "reduced"
+    assert record.reason == "tool_execution_refused"
+    assert record.confidence == 0.6
+    assert "--allow-tool-execution executes_project_tool" in record.remediation
+    assert "pip install" not in record.remediation
+    assert "Verify `ruff check` runs manually" not in record.remediation
+    assert "custom smell detectors still ran" in record.summary
+
+
+def test_phase_records_consent_refusal_and_keeps_custom_work(tmp_path):
+    lang = _lang()
+
+    with (
+        runtime_scope(_untrusted()),
+        patch(_DETECT_SMELLS, return_value=(_custom_entries(tmp_path), 7)),
+        _ruff_module_present(),
+        patch(_RUN_BOUNDED) as run,
+    ):
+        issues, potentials = phase_smells(tmp_path, lang)
+
+    assert run.call_count == 0
+    assert [issue["detail"]["smell_id"] for issue in issues] == ["long_function"]
+    assert potentials == {"smells": 7}
+
+    record = lang.detector_coverage["smells"]
+    assert record["status"] == "reduced"
+    assert record["reason"] == "tool_execution_refused"
+    assert record["confidence"] == 0.6
+    assert "--allow-tool-execution executes_project_tool" in record["remediation"]
+    assert "pip install" not in record["remediation"]
+    assert lang.coverage_warnings == [record]
+
+
+@pytest.mark.parametrize(
+    "truncated_kwargs",
+    [
+        {"output_truncated": True},
+        {"stderr_truncated": True},
+    ],
+    ids=["stdout-truncated", "stderr-truncated"],
+)
+def test_truncated_ruff_capture_is_incomplete_not_clean(
+    tmp_path, truncated_kwargs
+):
+    """A clean-looking ``[]`` cut at the runner cap is not a completed run:
+    the prefix must never parse as a clean report."""
+    completed = BoundedCompletedProcess(
+        ["ruff"], 0, "[]", "", **truncated_kwargs
+    )
+
+    with _ruff_module_present(), patch(_RUN_BOUNDED, return_value=completed):
+        result = _run_seam(tmp_path)
+
+    assert result.report.status == "parse_error"
+    assert result.report.diagnostics is None
+    assert result.entries is None
+
+    record = result.coverage()
+
+    assert record is not None
+    assert record.status == "reduced"
+    assert record.reason == "parse_error"
+    assert "truncated" in record.summary

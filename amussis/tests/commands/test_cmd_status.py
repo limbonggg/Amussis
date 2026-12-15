@@ -51,10 +51,10 @@ class TestStatusModuleSanity:
         )
         assert len(lines) == 3
         text, style = lines[0]
-        assert "85.0" in text
-        assert "90.0" in text
-        assert "80.0" in text
-        assert "75.0" in text
+        assert "strict 80/100" in text
+        assert "overall 85/100" in text
+        assert "objective 90/100" in text
+        assert "verified 75/100" in text
         assert style == "bold"
         assert "Score guide:" in lines[1][0]
         assert "north star" in lines[2][0]
@@ -273,8 +273,8 @@ class TestScoreSummaryRounding:
             verified_strict_score=99.96,
         )
         headline = lines[0][0]
-        assert "100.0/100" not in headline
-        assert "99.9/100" in headline
+        assert "100/100" not in headline
+        assert "strict 99/100" in headline
 
     def test_an_actually_perfect_score_still_reads_perfect(self):
         lines = score_summary_lines(
@@ -283,7 +283,7 @@ class TestScoreSummaryRounding:
             strict_score=100.0,
             verified_strict_score=100.0,
         )
-        assert "100.0/100" in lines[0][0]
+        assert "strict 100/100" in lines[0][0]
 
     def test_reduced_confidence_suppresses_reached(self):
         lines = score_summary_lines(

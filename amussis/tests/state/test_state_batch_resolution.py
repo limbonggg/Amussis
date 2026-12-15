@@ -77,7 +77,14 @@ def test_batch_respects_existing_status_and_suppression_filters(target):
         assert [issue["status"] for issue in issues[1:]] == _STATUSES[1:]
 
 
-@pytest.mark.parametrize("target", _STATUSES)
+# ``auto_resolved`` stays in ``_STATUSES`` as a seeded prior status (records
+# reconciliation wrote), but it is not an operator target: the public
+# resolve door refuses caller-origin ``auto_resolved`` because only a
+# covering scan may mint it. Batch and pattern doors refuse identically.
+_OPERATOR_TARGETS = [status for status in _STATUSES if status != "auto_resolved"]
+
+
+@pytest.mark.parametrize("target", _OPERATOR_TARGETS)
 def test_batch_matches_canonical_resolution_semantics(monkeypatch, target):
     monkeypatch.setattr(resolution, "utc_now", lambda: _NOW)
     state = state_mod.empty_state()
@@ -143,6 +150,24 @@ def test_batch_matches_canonical_resolution_semantics(monkeypatch, target):
         assert mechanical["resolved_at"] is None
         assert "wontfix_snapshot" not in mechanical
         assert mechanical["resolution_attestation"]["previous_status"] == "wontfix"
+
+
+def test_auto_resolved_target_refused_by_both_doors_without_mutation():
+    state = state_mod.empty_state()
+    issue = _add(state, "target")
+    before = copy.deepcopy(state)
+
+    with pytest.raises(ValueError, match="auto_resolved"):
+        state_mod.resolve_issue_ids(
+            state, [issue["id"]], "auto_resolved", attestation="reviewed"
+        )
+    assert state == before
+
+    with pytest.raises(ValueError, match="auto_resolved"):
+        state_mod.resolve_issues(
+            state, issue["id"], "auto_resolved", attestation="reviewed"
+        )
+    assert state == before
 
 
 def test_batch_reopen_duplicates_increment_once():

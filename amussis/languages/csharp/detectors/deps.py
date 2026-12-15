@@ -11,7 +11,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
-from amussis.base.exec_resolution import build_child_env
+from amussis.base.process_runner import run_bounded
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.engine.detectors.graph import finalize_graph
 from amussis.languages.csharp.detectors.deps_support_metadata import (
     expand_namespace_matches as _expand_namespace_matches,
@@ -49,6 +50,10 @@ from amussis.languages.csharp.extractors import (
 
 logger = logging.getLogger(__name__)
 
+# The Roslyn command is a configured CLI wrapper: its argv comes from the
+# operator's ``roslyn_cmd`` template (env / --lang-opt), not a fixed
+# built-in descriptor, so ``cli`` is the consent an untrusted scan needs.
+ROSLYN_CAPABILITIES = ("cli",)
 _DEFAULT_ROSLYN_TIMEOUT_SECONDS = 20
 _MIB_BYTES = 1 << 20
 _DEFAULT_ROSLYN_MAX_OUTPUT_BYTES = 5 * _MIB_BYTES
@@ -162,6 +167,8 @@ def _build_dep_graph_roslyn(
     cmd = _build_roslyn_command(roslyn_cmd, path)
     if not cmd:
         return None
+    if tool_execution_refusal(ROSLYN_CAPABILITIES) is not None:
+        return None
     timeout_seconds = _resolve_env_int(
         "AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS",
         _DEFAULT_ROSLYN_TIMEOUT_SECONDS,
@@ -171,21 +178,31 @@ def _build_dep_graph_roslyn(
         _DEFAULT_ROSLYN_MAX_OUTPUT_BYTES,
     )
     try:
-        proc = subprocess.run(
+        # Bounded byte capture: the cap is enforced while draining, so
+        # memory stays within the report budget instead of allocating
+        # the whole stream and rejecting it afterwards. Shim wrapping
+        # and env scrubbing happen inside the runner; ``scan_root`` is
+        # the scanned tree, so Windows taskkill resolves outside it.
+        proc = run_bounded(
             cmd,
             shell=False,
             check=False,
-            capture_output=True,
             text=False,
             timeout=timeout_seconds,
-            env=build_child_env(),
-        )  # nosec B603
+            max_output_bytes=max_output_bytes,
+            scan_root=path,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
         return None
     stdout_bytes = proc.stdout or b""
-    if len(stdout_bytes) > max_output_bytes:
+    # Truncation means the kept bytes are a prefix, not the report:
+    # never parse it (a complete JSON document inside the budget
+    # followed by excess bytes must not become a graph) — fall back
+    # to the heuristic path exactly like an oversize report. The
+    # length check remains for runners that return uncapped bytes.
+    if getattr(proc, "output_truncated", False) or len(stdout_bytes) > max_output_bytes:
         return None
     payload_text = stdout_bytes.decode("utf-8", errors="replace").strip()
     if not payload_text:

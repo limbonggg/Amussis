@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.process_runner import run_bounded
 from amussis.base.exception_sets import CommandError
+from amussis.base.tool_execution_policy import (
+    TOOL_EXECUTION_REFUSED_KIND,
+    tool_execution_refusal,
+)
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
 )
@@ -84,6 +89,13 @@ def _record_tool_failure_coverage(
     if result.status != "error":
         return
 
+    # A consent refusal's remediation is the refusal itself: it names the
+    # exact --allow-tool-execution flag(s) that would let the tool run.
+    remediation = (
+        result.message
+        if result.error_kind == TOOL_EXECUTION_REFUSED_KIND and result.message
+        else "Install/fix the tool command and rerun scan."
+    )
     _record_detector_coverage(
         lang,
         DetectorCoverageStatus(
@@ -92,7 +104,7 @@ def _record_tool_failure_coverage(
             confidence=0.0,
             summary=f"{label} tooling unavailable ({result.error_kind or 'error'})",
             impact="Detector results may be under-reported for this scan.",
-            remediation="Install/fix the tool command and rerun scan.",
+            remediation=remediation,
             tool=label,
             reason=result.error_kind or "tool_error",
         ),
@@ -108,13 +120,24 @@ def make_tool_phase(
     *,
     confidence: str = "medium",
     cwd_fn: Callable[[Path, Any], Path] | None = None,
+    capabilities: tuple[str, ...] | list[str] | set[str] | frozenset[str] | None = None,
 ) -> DetectorPhase:
-    """Create a DetectorPhase that runs an external tool and parses output."""
+    """Create a DetectorPhase that runs an external tool and parses output.
+
+    *capabilities* is forwarded to :func:`run_tool_result` and recorded
+    on the phase (empty tuple = explicitly inert tool; ``None`` = no
+    declaration, refused in untrusted mode, unchanged in trusted mode).
+    """
     parser = PARSERS[fmt]
+    declared: tuple[str, ...] | None = (
+        tuple(capabilities)
+        if isinstance(capabilities, (list, tuple, set, frozenset))
+        else None
+    )
 
     def run(path: Path, lang: Any) -> tuple[list[Issue], dict[str, int]]:
         run_path = cwd_fn(path, lang).resolve() if cwd_fn is not None else path
-        run_result = run_tool_result(cmd, run_path, parser)
+        run_result = run_tool_result(cmd, run_path, parser, capabilities=capabilities)
         if run_result.status == "error":
             _record_tool_failure_coverage(
                 lang,
@@ -151,7 +174,9 @@ def make_tool_phase(
         ]
         return issues, {smell_id: potential if potential > 0 else len(entries)}
 
-    return DetectorPhase(label, run, detector_ids=(smell_id,))
+    return DetectorPhase(
+        label, run, detector_ids=(smell_id,), tool_capabilities=declared
+    )
 
 
 def tool_failure_message(cmd: str, result: ToolRunResult) -> str:
@@ -170,6 +195,7 @@ def make_detect_fn(
     parser: ToolParser,
     *,
     run_subprocess: SubprocessRun | None = None,
+    capabilities: tuple[str, ...] | list[str] | set[str] | frozenset[str] | None = None,
 ) -> Callable:
     """Create a detect function that runs a tool with an optional injected runner.
 
@@ -187,7 +213,10 @@ def make_detect_fn(
         del kwargs
         from_command = not isinstance(path, Path)
         scan_path = _coerce_detect_path(path)
-        result = run_tool_result(cmd, scan_path, parser, run_subprocess=run_subprocess)
+        result = run_tool_result(
+            cmd, scan_path, parser,
+            run_subprocess=run_subprocess, capabilities=capabilities,
+        )
         if from_command and result.status == "error":
             raise CommandError(tool_failure_message(cmd, result))
         return list(result.entries)
@@ -214,10 +243,15 @@ def make_generic_fixer(
     if fix_cmd is None:
         raise ValueError("make_generic_fixer requires tool['fix_cmd'] to be provided")
     parser = PARSERS[tool["fmt"]]
+    # Hand-built specs in older tests may omit the key entirely; ``.get``
+    # keeps trusted behaviour unchanged for them while untrusted mode
+    # refuses the missing declaration at the gate.
+    capabilities = tool.get("capabilities")
     detect = make_detect_fn(
         tool["cmd"],
         parser,
         run_subprocess=run_subprocess,
+        capabilities=capabilities,
     )
 
     def fix(
@@ -236,7 +270,14 @@ def make_generic_fixer(
             )
         if not path:
             raise ValueError("generic fixers need the scan path to run their tool")
-        runner = run_subprocess or subprocess.run
+        # The fix command is invoked directly below (not via
+        # run_tool_result), so it needs its own gate immediately before
+        # the spawn — including when the runner is an injected fake.
+        if tool_execution_refusal(capabilities) is not None:
+            return FixResult(
+                entries=[], skip_reasons={"tool_execution_refused": len(entries)}
+            )
+        runner = run_subprocess or run_bounded
         fix_argv = resolve_command_argv(fix_cmd, scan_root=path)
         if is_unresolvable_argv(fix_argv):
             return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
@@ -252,7 +293,10 @@ def make_generic_fixer(
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
-        recheck = run_tool_result(tool["cmd"], path, parser, run_subprocess=run_subprocess)
+        recheck = run_tool_result(
+            tool["cmd"], path, parser,
+            run_subprocess=run_subprocess, capabilities=capabilities,
+        )
         if recheck.status == "error":
             return FixResult(entries=[], skip_reasons={"recheck_failed": len(entries)})
         after = Counter(e["file"] for e in recheck.entries)

@@ -485,7 +485,7 @@ def _record_attempt(
         logger.debug("command_attempt funnel capture failed: %s", exc)
 
 
-_GLOBAL_VALUE_OPTIONS = frozenset({"--lang", "--exclude", "--log-level"})
+_GLOBAL_VALUE_OPTIONS = frozenset({"--lang", "--exclude", "--log-level", "--allow-tool-execution"})
 
 
 def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object]) -> str | None:

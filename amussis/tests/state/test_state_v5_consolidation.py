@@ -106,7 +106,7 @@ class TestV4ToV5Ladder:
 
         migrate_state_version(doc)
 
-        assert doc["version"] == 5
+        assert doc["version"] == 6
         assert "last_scan" not in doc
         assert "scan_count" not in doc
         assert "scan_path" not in doc
@@ -143,7 +143,7 @@ class TestV4ToV5Ladder:
 
         migrate_state_version(doc)
 
-        assert doc["version"] == 5
+        assert doc["version"] == 6
         assert "last_scan" not in doc and "scan_count" not in doc
         assert doc["scan_metadata"] == {"source": "empty"}
 
@@ -159,9 +159,9 @@ class TestV4ToV5Ladder:
         assert _entry(doc, "typescript")["scan_count"] == 7
         assert _entry(doc, "typescript")["scan_path"] == "src"
 
-    def test_current_version_is_five(self) -> None:
-        assert CURRENT_VERSION == 5
-        assert empty_state()["version"] == 5
+    def test_current_version_is_six(self) -> None:
+        assert CURRENT_VERSION == 6
+        assert empty_state()["version"] == 6
         assert "last_scan" not in empty_state()
         assert "scan_count" not in empty_state()
 
@@ -333,7 +333,10 @@ class TestSiblingConsolidation:
         assert "potentials:python" in err
         assert err.count("scan_metadata:python") == 1
         # Per-lang maps: target wins per key, siblings fill the rest.
-        assert loaded["potentials"] == {"python": {"det_a": 10}, "typescript": {"det_b": 5}}
+        # Legacy ints arrive wrapped as incomplete v6 records on load.
+        assert loaded["potentials"]["python"]["det_a"]["value"] == 10
+        assert loaded["potentials"]["python"]["det_a"]["complete"] is False
+        assert loaded["potentials"]["typescript"]["det_b"]["value"] == 5
         assert loaded["codebase_metrics"] == {
             "python": {"total_files": 5}, "typescript": {"total_files": 2}}
         assert loaded["scan_completeness"] == {"python": "full", "typescript": "full"}
@@ -1140,8 +1143,8 @@ class TestDifferingCollisionBlocksRotation:
         loaded = load_state(target)
         err = capsys.readouterr().err
 
-        assert loaded["potentials"]["python"] == {"det": 1}
-        assert loaded["potentials"]["typescript"] == {"det": 3}
+        assert loaded["potentials"]["python"]["det"]["value"] == 1
+        assert loaded["potentials"]["typescript"]["det"]["value"] == 3
         assert sibling.exists()
         assert "state-python.json" in err
         assert "potentials" in err

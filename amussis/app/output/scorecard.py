@@ -31,7 +31,10 @@ from amussis.app.output.scorecard_parts.theme import (
 )
 from amussis.base.discovery.file_paths import atomic_write_bytes
 from amussis.base.discovery.paths import get_project_root
-from amussis.state_score_snapshot import measured_score_snapshot
+from amussis.state_score_snapshot import (
+    incomplete_scope_qualification,
+    measured_score_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         project_name,
         package_version,
         resolve_scorecard_lang(state),
-        _scorecard_ignore_warning(state),
+        _scorecard_scope_warning(state),
         scan_date,
         unassessed_count=unassessed_count,
     )
@@ -184,6 +187,37 @@ def get_badge_config(args, config: ConfigView | None = None) -> tuple[Path | Non
     if not path.is_absolute() and not is_root_anchored:
         path = get_project_root() / path
     return path, False
+
+
+def _scorecard_scope_warning(state: dict) -> str | None:
+    """Warning line for ignore-suppression or partial-scope measurement.
+
+    A dimension fed by incomplete potentials is measured on a scoped or
+    otherwise incomplete basis; the badge must say so beside its numbers
+    instead of presenting them as a complete project measurement.
+    """
+    warnings: list[str] = []
+    ignore = _scorecard_ignore_warning(state)
+    if ignore:
+        warnings.append(ignore)
+    qualification = incomplete_scope_qualification(state)
+    if qualification:
+        warnings.append(f"Partial scope: {qualification}.")
+    else:
+        dimensions = state.get("dimension_scores") if isinstance(state, dict) else None
+        if isinstance(dimensions, dict):
+            partial_names = sorted(
+                str(name)
+                for name, data in dimensions.items()
+                if isinstance(data, dict) and data.get("partial_scope")
+            )
+            if partial_names:
+                warnings.append(
+                    "Partial scope: "
+                    + ", ".join(partial_names)
+                    + " measured on incomplete potentials."
+                )
+    return " · ".join(warnings) if warnings else None
 
 
 def _scorecard_ignore_warning(state: dict) -> str | None:

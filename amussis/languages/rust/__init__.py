@@ -142,7 +142,7 @@ class RustConfig(LangConfig):
             large_threshold=500,
             complexity_threshold=15,
             boilerplate_min_lines=8,
-            default_scan_profile="full",
+            default_scan_profile="objective",
             detect_markers=["Cargo.toml"],
             external_test_dirs=["tests"],
             test_file_extensions=[".rs"],

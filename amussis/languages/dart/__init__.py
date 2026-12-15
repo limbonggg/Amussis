@@ -93,7 +93,7 @@ class DartConfig(LangConfig):
             file_finder=find_dart_files,
             large_threshold=500,
             complexity_threshold=16,
-            default_scan_profile="full",
+            default_scan_profile="objective",
             detect_markers=["pubspec.yaml"],
             external_test_dirs=["test", "integration_test"],
             test_file_extensions=[".dart"],

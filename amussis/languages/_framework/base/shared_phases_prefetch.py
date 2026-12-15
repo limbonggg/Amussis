@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.engine.detectors.jscpd_adapter import detect_with_jscpd
+from amussis.engine.detectors.jscpd_adapter import detect_with_jscpd_result
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.base.shared_phases_cache import (
     _FUNCTION_CACHE_ATTR,
@@ -344,7 +344,7 @@ def prewarm_review_phase_detectors(
         )
         if cached_entries is None and _PREFETCH_BOILERPLATE_KEY not in futures:
             futures[_PREFETCH_BOILERPLATE_KEY] = _submit_with_context(
-                detect_with_jscpd,
+                detect_with_jscpd_result,
                 path,
             )
         _stash_detector_inputs(

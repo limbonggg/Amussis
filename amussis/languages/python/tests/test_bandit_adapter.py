@@ -201,7 +201,7 @@ def test_detect_with_bandit_shares_one_noqa_index_across_findings(monkeypatch, t
             }
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     opens = 0
     original_open = Path.open
@@ -242,7 +242,7 @@ def test_detect_with_bandit_recursive_shares_one_noqa_index(monkeypatch, tmp_pat
     class _FakeCompleted:
         stdout = json.dumps({"results": [finding(1), finding(2)], "metrics": {}})
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     opens = 0
     original_open = Path.open
@@ -273,7 +273,7 @@ def test_detect_with_bandit_uses_absolute_scan_path(monkeypatch):
         captured["kwargs"] = kwargs
         return _FakeCompleted()
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
 
     result = adapter_mod.detect_with_bandit_result(
         Path("."),
@@ -331,7 +331,7 @@ def test_detect_with_bandit_discovered_files_batches_without_duplicates(monkeypa
         commands.append(cmd)
         return _FakeCompleted(targets)
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
 
     result = adapter_mod.detect_with_bandit_result(
         Path("."),
@@ -371,7 +371,7 @@ def test_detect_with_bandit_discovered_files_dedupes_entries_by_name(monkeypatch
             }
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
@@ -405,7 +405,7 @@ def test_detect_with_bandit_keeps_same_code_at_two_lines(monkeypatch, tmp_path):
             }
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
@@ -446,7 +446,7 @@ def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeou
             raise subprocess.TimeoutExpired("bandit", 120)
         return _FakeCompleted()
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=files)
 
@@ -468,7 +468,7 @@ def test_detect_with_bandit_discovered_files_skips_subprocess_for_empty_input(mo
     def _unexpected_run(*_args, **_kwargs):
         raise AssertionError("Bandit should not run for an empty source list")
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", _unexpected_run)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _unexpected_run)
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[])
 
@@ -489,7 +489,7 @@ def test_detect_with_bandit_discovered_files_marks_bandit_errors_as_reduced_cove
             }
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
@@ -529,7 +529,7 @@ def test_partial_bandit_run_reports_incomplete_coverage_not_skipped(
         )
 
     monkeypatch.setattr(
-        adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted()
+        adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted()
     )
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[broken, good])
@@ -558,7 +558,7 @@ def test_detect_with_bandit_discovered_files_rejects_empty_output(monkeypatch, t
         returncode = 0
         stdout = ""
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
@@ -580,7 +580,7 @@ def test_detect_with_bandit_discovered_files_rejects_fatal_bandit_exit(monkeypat
             }
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
@@ -596,7 +596,7 @@ def test_recursive_run_with_status_one_and_no_output_is_not_clean(monkeypatch):
         returncode = 1
         stdout = ""
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None)
 
@@ -612,7 +612,7 @@ def test_recursive_run_with_status_zero_and_no_output_stays_clean(monkeypatch):
         returncode = 0
         stdout = ""
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None)
 
@@ -625,7 +625,7 @@ def test_detect_with_bandit_discovered_files_rejects_missing_target_metrics(monk
     class _FakeCompleted:
         stdout = json.dumps({"errors": [], "metrics": {}, "results": []})
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
 
@@ -679,7 +679,7 @@ def test_detect_with_bandit_discovered_files_flags_silently_skipped_target(monke
             }
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
 
     result = adapter_mod.detect_with_bandit_result(Path("."), None, files=files)
 
@@ -740,7 +740,7 @@ def test_detect_python_security_keeps_targets_under_similarly_named_dirs(monkeyp
             stderr="",
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
     monkeypatch.setattr(_security, "load_config", lambda: {"exclude": []})
     monkeypatch.setattr(_security, "_load_bandit_skip_tests", lambda: None)
 
@@ -838,7 +838,7 @@ def test_invocation_uses_an_owned_ini(tmp_path: Path, monkeypatch: pytest.Monkey
             returncode=0, stdout=json.dumps({"results": [], "metrics": {}}), stderr=""
         )
 
-    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
 
     with _under(project):
         result = adapter_mod.detect_with_bandit_result(project, None)
@@ -860,7 +860,7 @@ def test_ini_creation_failure_is_a_detector_error(
         raise PermissionError("read-only temp directory")
 
     monkeypatch.setattr(adapter_mod, "_owned_bandit_ini", _cannot_create)
-    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *args, **kwargs: calls.append(args))
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *args, **kwargs: calls.append(args))
 
     with _under(tmp_path):
         result = adapter_mod.detect_with_bandit_result(tmp_path, None)
@@ -869,3 +869,72 @@ def test_ini_creation_failure_is_a_detector_error(
     assert result.status.state == "error"
     assert "bandit ini" in result.status.detail
     assert result.status.coverage() is not None
+
+
+def test_truncated_bandit_output_is_incomplete_not_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A capture cut at the runner cap may carry valid-looking JSON prefix;
+    it is incomplete measurement, and the owned ini is still cleaned up."""
+    from amussis.base.process_runner import BoundedCompletedProcess
+
+    project = tmp_path / "project"
+    project.mkdir()
+    captured: dict[str, object] = {}
+
+    def _fake_run(cmd, **_kwargs):
+        captured["ini_path"] = Path(cmd[cmd.index("--ini") + 1])
+        return BoundedCompletedProcess(
+            cmd,
+            0,
+            json.dumps({"results": [], "metrics": {}, "errors": []}),
+            "",
+            output_truncated=True,
+        )
+
+    monkeypatch.setattr(adapter_mod, "run_bounded", _fake_run)
+
+    with _under(project):
+        result = adapter_mod.detect_with_bandit_result(project, None)
+
+    assert result.entries == []
+    assert result.status.state == "parse_error"
+    assert "truncated" in result.status.detail
+    coverage = result.status.coverage()
+    assert coverage is not None
+    assert coverage.status == "reduced"
+    assert coverage.reason == "parse_error"
+    assert "truncated" in coverage.summary
+    ini_path = captured["ini_path"]
+    assert not ini_path.exists(), "the owned ini must not outlive a truncated run"
+
+
+def test_refusal_cleans_up_the_owned_ini(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.py").write_text("x = 1\n")
+    captured: dict[str, object] = {}
+    real_owned_ini = adapter_mod._owned_bandit_ini
+
+    def _owned_ini_spy():
+        path = real_owned_ini()
+        captured["ini_path"] = path
+        return path
+
+    monkeypatch.setattr(adapter_mod, "_owned_bandit_ini", _owned_ini_spy)
+    monkeypatch.setattr(
+        adapter_mod,
+        "run_bounded",
+        lambda *a, **k: pytest.fail("bandit must not run when refused"),
+    )
+
+    with runtime_scope(
+        RuntimeContext(project_root=project, untrusted_project=True)
+    ):
+        result = adapter_mod._run_bandit([project / "a.py"], None)
+
+    assert result.status.state == "refused"
+    ini_path = captured["ini_path"]
+    assert not ini_path.exists(), "the owned ini must not outlive a refusal"

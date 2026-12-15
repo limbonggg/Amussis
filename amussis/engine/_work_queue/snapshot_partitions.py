@@ -1,9 +1,6 @@
 """Item and partition derivation for the canonical queue snapshot.
 
-Split from ``amussis.engine._work_queue.snapshot``: the
-item/partition derivation cluster lives here; that module stays the facade
-for phase resolution and snapshot assembly and imports only the helpers it
-calls.
+Split from ``amussis.engine._work_queue.snapshot``, which stays the facade.
 """
 
 from __future__ import annotations
@@ -11,7 +8,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from amussis.engine.plan_state import PlanModel
+from amussis.engine.plan_state import SUBJECTIVE_PREFIX, PlanModel
+from amussis.engine.plan_state import executable_objective_ids as _executable_objective_ids
+from amussis.engine.plan_state import live_planned_queue_ids as _live_planned_queue_ids
 
 if TYPE_CHECKING:
     from amussis.state_io import StateModel
@@ -19,35 +18,30 @@ if TYPE_CHECKING:
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine.contracts.issues import (
-    counts_toward_objective_backlog,
-    is_assessment_request,
-    is_review_work_item,
+    counts_toward_objective_backlog, is_assessment_request, is_review_work_item,
+)
+from amussis.engine._work_queue.execution_merge import (
+    _executable_review_issue_items, _merge_execution_candidates,
+    _review_board_active,
 )
 from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
-    review_blockers,
-    scored_dimensions,
+    review_blockers, scored_dimensions,
 )
-from amussis.engine.contracts.state_reads import scan_path_of
+from amussis.engine.contracts.state_reads import (
+    scan_path_of,
+    subjective_synthesis_suppressed,
+)
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.synthetic import (
-    build_subjective_items,
-    build_triage_stage_items,
+    build_subjective_items, build_triage_stage_items,
 )
 from amussis.engine._work_queue.synthetic_workflow import (
-    build_communicate_score_item,
-    build_create_plan_item,
-    build_deferred_disposition_item,
-    build_import_scores_item,
-    build_run_scan_item,
-    build_score_checkpoint_item,
+    build_communicate_score_item, build_create_plan_item,
+    build_deferred_disposition_item, build_import_scores_item,
+    build_run_scan_item, build_score_checkpoint_item,
 )
 from amussis.engine._work_queue.types import WorkQueueItem
-from amussis.engine.plan_state import (
-    SUBJECTIVE_PREFIX,
-    executable_objective_ids as _executable_objective_ids,
-    live_planned_queue_ids as _live_planned_queue_ids,
-)
 from amussis.engine.plan_triage import build_triage_snapshot, protected_review_issue_ids
 
 def _option_value(options: object | None, name: str, default: Any) -> Any:
@@ -86,8 +80,7 @@ def _review_issue_items(
 ) -> list[WorkQueueItem]:
     """Return review findings visible to automation and queue views.
 
-    A protected review ID stays open in state for user-owned follow-up, but
-    is intentionally absent from the automated work queue.
+    Protected IDs stay open in state but absent from the automated queue.
     """
     protected_ids = protected_review_issue_ids(plan)
     return [
@@ -118,8 +111,7 @@ def _all_cluster_issue_ids(plan: PlanModel | None) -> set[str]:
 def _queued_work_ids(plan: PlanModel | None) -> set[str]:
     """Return live ``queue_order`` entries.
 
-    Retired ``subjective::*`` dimension mirrors are excluded even when a
-    legacy plan still carries them, so they can never gate or serve work.
+    Retired ``subjective::*`` mirrors are excluded so they never serve work.
     """
     if not isinstance(plan, dict):
         return set()
@@ -134,115 +126,114 @@ def _queued_work_ids(plan: PlanModel | None) -> set[str]:
     }
 
 
-def _merge_execution_candidates(
-    *,
-    all_issue_items: list[WorkQueueItem],
-    explicit_objective_items: list[WorkQueueItem],
-    plan: PlanModel | None,
-    state: StateModel | None,
-    review_issue_ids: set[str],
-    assessment_request_ids: set[str],
-    executable_review_ids: set[str] | None = None,
-) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
-    """Merge queue-owned execution items with objective defaults.
+def has_executable_objective_work(
+    state: StateModel, plan: PlanModel | None
+) -> bool:
+    """Whether *state* holds mechanical work the snapshot would serve.
 
-    These are the state-backed items the plan queued. Queued synthetic review
-    units are added by non-execute work phases in ``build_queue_snapshot``;
-    a persisted execute phase keeps its historical gate (reconcile strips
-    synthetic entries before serving execute work).
+    Reuses ``build_issue_items`` (zone/confidence eligibility) plus the
+    objective partition and review-board gate at default scope/chronic.
     """
-    explicit_queue_ids = _live_planned_queue_ids(plan)
-    triaged_ids = set(
-        (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
+    skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
+    items = build_issue_items(
+        state,
+        scan_path=scan_path_of(state),
+        status_filter="open",
+        scope=None,
+        chronic=False,
+        forced_ids=_live_planned_queue_ids(plan),
     )
-    review_ids = executable_review_ids or set()
-    board_triage = (
-        build_triage_snapshot(plan, state)
-        if isinstance(plan, dict) and isinstance(state, dict)
-        else None
-    )
-    review_board_active = bool(executable_review_ids) and bool(
-        (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("last_completed_at")
-    ) and (
-        board_triage is None
-        or (
-            board_triage.triage_has_run
-            and not board_triage.has_triage_in_queue
-            and not board_triage.is_triage_stale
+    objective_ids = {
+        str(item.get("id", ""))
+        for item in items
+        if _is_objective_item(item, skipped_ids=skipped_ids)
+    }
+    executable_ids = _executable_objective_ids(objective_ids, plan)
+    executable_review_ids = {
+        str(item.get("id", ""))
+        for item in _executable_review_issue_items(
+            plan, state, _review_issue_items(items, plan)
         )
-    )
-
-
-    def _allowed_while_review_active(item_id: str) -> bool:
-        """Triage owns execution: only the board and triaged objectives run."""
-        return item_id in review_ids or item_id in triaged_ids
-
-    queued_non_review_items = [
-        item
-        for item in all_issue_items
-        if item.get("id", "") in explicit_queue_ids
-        and item.get("id", "") not in assessment_request_ids
-        and not (
-            review_board_active
-            and not _allowed_while_review_active(item.get("id", ""))
+    }
+    if _review_board_active(plan, state, executable_review_ids):
+        # Mirror the snapshot merge: an active board serves only board
+        # review findings and triaged objectives.
+        triaged_ids = set(
+            coerce_mapping((plan or {}).get("epic_triage_meta")).get(
+                "triaged_ids", []
+            )
+            or []
         )
-    ]
-
-    if review_board_active:
-        explicit_objective_items = [
-            item
-            for item in explicit_objective_items
-            if _allowed_while_review_active(item.get("id", ""))
-        ]
-
-    execution_candidates: list[WorkQueueItem] = []
-    seen_execution_ids: set[str] = set()
-    for item in [*explicit_objective_items, *queued_non_review_items]:
-        item_id = str(item.get("id", ""))
-        if not item_id or item_id in seen_execution_ids:
-            continue
-        seen_execution_ids.add(item_id)
-        execution_candidates.append(item)
-
-    anchored_execution_items = [
-        item
-        for item in execution_candidates
-        if item.get("id", "") in explicit_queue_ids
-    ]
-    return execution_candidates, anchored_execution_items
+        executable_ids &= triaged_ids | executable_review_ids
+    if isinstance(plan, dict) and not _live_planned_queue_ids(plan):
+        executable_ids -= _all_cluster_issue_ids(plan)
+    return bool(executable_ids)
 
 
-def _executable_review_issue_items(
-    plan: PlanModel | None,
-    state: StateModel,
-    review_issue_items: list[WorkQueueItem],
+def served_queued_items(
+    state: StateModel, plan: PlanModel | None
 ) -> list[WorkQueueItem]:
-    """Return review findings the execution surface may serve.
+    """Live queued items present in the snapshot's servable universe.
 
-    The triage gate owns *unlisted* findings: they stay hidden until triage is
-    current for the live issue set. An explicitly queued open finding is
-    different — the import puts it in ``queue_order`` precisely so default
-    ``next``/``plan queue`` surfaces show it, and the queue is the single
-    source of truth. Hiding a queued finding behind triage staleness is the
-    "queued but not served" half of the reconciliation defect.
+    Same input the snapshot partitions build from: open items at the
+    state's scan path with the live queue forced. Queued ids whose
+    records are closed, suppressed, zone-skipped, or outside the scan
+    path are absent, as are persisted assessment requests under a
+    suppressing profile (presentation-only there). Membership alone
+    does not mean the snapshot's execute lane serves the item; callers
+    that need execution specifically filter assessment requests out.
     """
-    if not review_issue_items or not isinstance(plan, dict):
-        return review_issue_items
-
-    triage_snapshot = build_triage_snapshot(plan, state)
-    triage_is_current = not (
-        triage_snapshot.has_triage_in_queue
-        or triage_snapshot.is_triage_stale
-        or not triage_snapshot.triage_has_run
-    )
-    if triage_is_current:
-        return review_issue_items
     queued_ids = _live_planned_queue_ids(plan)
+    if not queued_ids:
+        return []
+    suppressed = subjective_synthesis_suppressed(state)
     return [
         item
-        for item in review_issue_items
+        for item in build_issue_items(
+            state,
+            scan_path=scan_path_of(state),
+            status_filter="open",
+            scope=None,
+            chronic=False,
+            forced_ids=queued_ids,
+        )
         if str(item.get("id", "")) in queued_ids
+        and not (suppressed and is_assessment_request(item))
     ]
+
+
+def queue_boundary_ready(
+    state: StateModel,
+    plan: PlanModel | None,
+    *,
+    other_state_ids: set[str] | None = None,
+    has_unreadable_sibling: bool = False,
+) -> bool:
+    """Whether no served work remains in the live queue (cycle boundary).
+
+    A queued id absent from *state* may be live work owned by a sibling
+    language state: it stays substantive when named in
+    ``other_state_ids`` or when a sibling state is unreadable (fail
+    closed). Ids present in *state* but unserved (closed, suppressed,
+    out of scope) never hold the boundary.
+    """
+    if served_queued_items(state, plan):
+        return False
+    queued_ids = _live_planned_queue_ids(plan)
+    if not queued_ids:
+        return True
+    present_ids = set(
+        (
+            coerce_mapping(state.get("work_items"))
+            or coerce_mapping(state.get("issues"))
+        ).keys()
+    )
+    foreign_ids = other_state_ids or set()
+    return not any(
+        issue_id not in present_ids
+        and (issue_id in foreign_ids or has_unreadable_sibling)
+        for issue_id in queued_ids
+    )
 
 
 def _subjective_partitions(
@@ -254,8 +245,7 @@ def _subjective_partitions(
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
     """Split canonical assessment requests into initial/postflight lanes."""
     candidates = build_subjective_items(
-        state, scoped_issues, threshold=threshold, plan=plan
-    )
+        state, scoped_issues, threshold=threshold, plan=plan)
     initial = [item for item in candidates if item.get("initial_review")]
     postflight = [item for item in candidates if not item.get("initial_review")]
     return initial, postflight
@@ -268,22 +258,14 @@ def _workflow_partitions(
     if not isinstance(plan, dict):
         return [], [], []
     scan_items: list[WorkQueueItem] = [
-        item
-        for item in (
-            build_deferred_disposition_item(plan),
-            build_run_scan_item(plan),
-        )
+        item for item in (build_deferred_disposition_item(plan), build_run_scan_item(plan))
         if item is not None
     ]
     postflight_workflow: list[WorkQueueItem] = [
-        item
-        for item in (
-            build_score_checkpoint_item(plan, state),
-            build_import_scores_item(plan, state),
-            build_communicate_score_item(plan, state),
-            build_create_plan_item(plan, state),
-        )
-        if item is not None
+        item for item in (
+            build_score_checkpoint_item(plan, state), build_import_scores_item(plan, state),
+            build_communicate_score_item(plan, state), build_create_plan_item(plan, state),
+        ) if item is not None
     ]
     triage_items = build_triage_stage_items(plan, state)
     return scan_items, postflight_workflow, triage_items
@@ -337,9 +319,7 @@ def _build_item_partitions(
         if _is_objective_item(item, skipped_ids=skipped_ids)
     ]
     executable_objective_ids = _executable_objective_ids(
-        {item.get("id", "") for item in objective_items},
-        effective_plan,
-    )
+        {item.get("id", "") for item in objective_items}, effective_plan)
     all_clustered_ids = _all_cluster_issue_ids(effective_plan)
     if (
         isinstance(effective_plan, dict)
@@ -348,29 +328,21 @@ def _build_item_partitions(
     ):
         executable_objective_ids -= all_clustered_ids
     explicit_objective_items = [
-        item
-        for item in objective_items
+        item for item in objective_items
         if item.get("id", "") in executable_objective_ids
     ]
 
     review_issue_items = _review_issue_items(all_issue_items, effective_plan)
     assessment_request_items_list = _assessment_request_items(all_issue_items)
     executable_review_items = _executable_review_issue_items(
-        effective_plan,
-        state,
-        review_issue_items,
-    )
+        effective_plan, state, review_issue_items)
     review_issue_ids = {item.get("id", "") for item in review_issue_items}
     assessment_request_ids = {
-        item.get("id", "") for item in assessment_request_items_list
-    }
+        item.get("id", "") for item in assessment_request_items_list}
 
     initial_review_items, subjective_postflight_items = _subjective_partitions(
-        state,
-        scoped_issues=scoped_issues,
-        threshold=target_strict,
-        plan=effective_plan,
-    )
+        state, scoped_issues=scoped_issues, threshold=target_strict,
+        plan=effective_plan)
     explicit_queue_items, anchored_execution_items = _merge_execution_candidates(
         all_issue_items=all_issue_items,
         explicit_objective_items=explicit_objective_items,
@@ -399,7 +371,14 @@ def _build_item_partitions(
             continue
         _seen_assessment_ids.add(_item_id)
         postflight_assessment_items.append(_item)
-    for _item in assessment_request_items_list:
+    # Persisted assessment requests are presentation, not execution: an
+    # objective/CI profile does not present them (rows stay in state).
+    persisted_requests = (
+        []
+        if subjective_synthesis_suppressed(state)
+        else assessment_request_items_list
+    )
+    for _item in persisted_requests:
         _item_id = str(_item.get("id", ""))
         if _item_id and _item_id in _seen_assessment_ids:
             continue
@@ -408,20 +387,16 @@ def _build_item_partitions(
     postflight_review_items = list(executable_review_items)
     triage_in_queue = bool(
         isinstance(effective_plan, dict)
-        and build_triage_snapshot(effective_plan, state).has_triage_in_queue
-    )
+        and build_triage_snapshot(effective_plan, state).has_triage_in_queue)
     if not triage_in_queue:
         postflight_review_items += [
-            item
-            for item in objective_items
+            item for item in objective_items
             if isinstance(item.get("detail"), dict)
             and str(item["detail"].get("dimension", "")).strip()
         ]
 
     scan_items, postflight_workflow_items, triage_items = _workflow_partitions(
-        effective_plan,
-        state,
-    )
+        effective_plan, state)
 
     triage_meta = coerce_mapping((effective_plan or {}).get("epic_triage_meta"))
     blocker_triage_snapshot = (

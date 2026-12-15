@@ -7,10 +7,10 @@ check as clean. The distinction has to hold in both directions: a tool that ran
 and found nothing is still a clean, exit-0 result, and a run that did find
 something must still show those findings.
 
-The stubs go in at `subprocess.run` inside `rust.tools`, because that is the
-one seam all three runners share -- the command closures capture their runner
-by value when the registry is built, so patching the module attribute would
-miss `rustdoc_warning`.
+The stubs go in at `run_bounded` inside `rust.tools`, because that is the
+one seam all three runners share -- the command closures capture the
+cargo/rustdoc runners by value when the registry is built, so patching
+those module attributes would miss `rustdoc_warning`.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def install_tool(
             args, tool.returncode, tool.stdout, tool.stderr
         )
 
-    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    monkeypatch.setattr("amussis.languages.rust.tools.run_bounded", runner)
     return calls
 
 
@@ -246,7 +246,7 @@ def test_rustdoc_without_a_library_target_says_nothing_was_checked(
         calls.append(list(args))
         return subprocess.CompletedProcess(args, 0, bin_only, "")
 
-    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    monkeypatch.setattr("amussis.languages.rust.tools.run_bounded", runner)
 
     rust_commands.cmd_rustdoc_warning(args_for(workspace, json_flag=json_flag))
 

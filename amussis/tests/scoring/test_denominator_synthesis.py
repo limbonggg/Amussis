@@ -259,14 +259,14 @@ def test_synthesize_denominators_counts_wontfix_findings():
 
 @pytest.mark.parametrize("status", ["fixed", "false_positive"])
 def test_verified_only_resolutions_synthesize(status):
-    """Unverified resolutions are verified-channel debt and need a denominator.
+    """Unverified resolutions are strict-channel debt and need a denominator.
 
-    ``is_failure(issue, "verified_strict")`` charges a ``fixed``/
+    ``is_failure(issue, "strict")`` charges a ``fixed``/
     ``false_positive`` record until a scan corroborates it, so the synthesis
     (which keys on ``is_failure`` across all three modes) counts it: without
-    a denominator the detector is skipped in every channel and verified
+    a denominator the detector is skipped in every channel and strict
     reads a perfect 100 over unattested debt. A *scan-corroborated*
-    resolution passes verified and synthesizes nothing — see
+    resolution passes both strict channels and synthesizes nothing — see
     ``test_scan_corroborated_resolution_does_not_synthesize`` in
     ``test_channel_correctness.py``.
     """
@@ -278,14 +278,29 @@ def test_verified_only_resolutions_synthesize(status):
     assert state["scoring_integrity"]["unscored_detectors"] == {"dupes": 1}
     assert state["verified_strict_score"] < 100.0
     assert state["overall_score"] == 100.0
-    assert state["strict_score"] == 100.0
+    assert state["strict_score"] == state["verified_strict_score"]
 
-def test_suppressed_findings_do_not_synthesize():
-    suppressed = _item("b", detector="dupes", status="wontfix")
+@pytest.mark.parametrize("status", ["open", "wontfix", "fixed", "false_positive"])
+def test_suppressed_strict_debt_synthesizes(status):
+    """Suppressed findings that strict charges still need a denominator."""
+    suppressed = _item("b", detector="dupes", status=status)
     suppressed["suppressed"] = True
     state = _scored({"python": {"dupes": 0}}, (suppressed,))
 
+    assert state["scoring_integrity"]["degraded"] is True
+    assert state["scoring_integrity"]["unscored_detectors"] == {"dupes": 1}
+    assert state["strict_score"] == state["verified_strict_score"] < 100.0
+
+
+def test_suppressed_corroborated_resolution_does_not_synthesize():
+    suppressed = _item("b", detector="dupes", status="fixed")
+    suppressed["suppressed"] = True
+    suppressed["resolution_attestation"] = {"scan_verified": True}
+    state = _scored({"python": {"dupes": 0}}, (suppressed,))
+
     assert state["scoring_integrity"]["degraded"] is False
+    assert state["strict_score"] == 100.0
+    assert state["verified_strict_score"] == 100.0
 
 
 def test_excluded_zone_findings_do_not_synthesize_a_denominator():

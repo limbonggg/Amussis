@@ -12,6 +12,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "zig_error",
             "tier": 3,
+            "capabilities": ["reads_project_config", "executes_project_build"],
         },
     ],
     depth="minimal",

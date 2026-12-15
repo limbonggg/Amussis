@@ -253,11 +253,11 @@ def test_agent_score_lines_never_print_a_fabricated_100(capsys):
         verified_strict_score=99.95,
     )
     out = capsys.readouterr().out
-    assert "Overall score:   99.9/100" in out
-    assert "Objective score: 100.0/100" in out
-    assert "Strict score:    99.9/100" in out
-    assert "Verified score:  99.9/100" in out
-    assert "100.0/100" == out.split("Objective score: ")[1].split("\n")[0]
+    assert "Strict score:    99/100" in out
+    assert "Overall score:   99/100" in out
+    assert "Objective score: 100/100" in out
+    assert "Verified score:  99/100" in out
+    assert "100/100" == out.split("Objective score: ")[1].split("\n")[0]
 
 
 def test_agent_drag_summary_rounds_score_but_not_estimates(
@@ -336,6 +336,9 @@ def test_plan_header_rounds_the_headline_scores():
     header = "\n".join(
         _plan_header(
             {
+                # Scan evidence: the header reads the measured snapshot.
+                "last_scan": "2026-01-01T00:00:00+00:00",
+                "scan_metadata": {"source": "scan"},
                 "overall_score": 99.96,
                 "objective_score": 100.0,
                 "strict_score": 99.9,
@@ -350,7 +353,16 @@ def test_plan_header_rounds_the_headline_scores():
 
 
 def test_plan_header_fallback_line_rounds():
-    header = "\n".join(_plan_header({"overall_score": 99.96}, {}))
+    header = "\n".join(
+        _plan_header(
+            {
+                "last_scan": "2026-01-01T00:00:00+00:00",
+                "scan_metadata": {"source": "scan"},
+                "overall_score": 99.96,
+            },
+            {},
+        )
+    )
     assert "**Score: 99.9/100**" in header
 
 

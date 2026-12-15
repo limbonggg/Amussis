@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from amussis.state_io import StateModel
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
+from amussis.base.rounding import display_delta, display_score
 from amussis.engine.plan_state import (
     WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_CREATE_PLAN_ID,
@@ -177,9 +178,13 @@ def _strict_claim(
     strict = _measured_strict_score(state)
     if strict is None:
         return f"{label}: strict score unavailable — run `amussis scan`", None, None
-    delta = round(strict - plan_start, 1) if plan_start is not None else None
+    # The claim carries its own delta, so the score keeps the one-decimal
+    # precision the delta is measured between: 76.4 against a 75.0 start
+    # reads "(+1.4)", and truncating the headline to 76 would contradict it.
+    # ``detail`` keeps the raw float either way.
+    delta = display_delta(strict, plan_start) if plan_start is not None else None
     delta_str = f" ({'+' if delta > 0 else ''}{delta:.1f})" if delta else ""
-    return f"{label}: strict {strict:.1f}/100{delta_str}", strict, delta
+    return f"{label}: strict {display_score(strict):.1f}/100{delta_str}", strict, delta
 
 
 def build_score_checkpoint_item(

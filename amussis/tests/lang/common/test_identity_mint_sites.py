@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -101,7 +102,10 @@ def test_generic_tool_issue_detail_carries_line(tmp_path, set_project_root, monk
     from amussis.languages._framework.generic_parts.parsers import parse_gnu
     from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 
-    def _fake_run(cmd, path, parser):
+    seen_capabilities = []
+
+    def _fake_run(cmd, path, parser, *, capabilities=None):
+        seen_capabilities.append(capabilities)
         output = "src/main.c:12:5: unused thing\nsrc/main.c:3:1: unused thing\n"
         return ToolRunResult(
             entries=parser(output, path), status="ok", returncode=0
@@ -112,6 +116,7 @@ def test_generic_tool_issue_detail_carries_line(tmp_path, set_project_root, monk
     lang = MagicMock()
     lang.exclusions = ()
     issues, _ = phase.run(tmp_path, lang)
+    assert seen_capabilities == [None]
     digest = hashlib.sha1("unused thing".encode()).hexdigest()[:8]
     assert [i["id"] for i in issues] == [f"gnu_issue::src/main.c::gnu_issue::{digest}"] * 2
     assert [i["detail"]["line"] for i in issues] == [12, 3]
@@ -392,6 +397,11 @@ def test_cppcheck_name_drops_line(tmp_path, monkeypatch, set_project_root):
             )
 
         monkeypatch.setattr(cxx_phases, "run_tool_result", _fake, raising=False)
+
+        def _fake_argv(tool, args, path, parser, **kw):
+            return _fake(shlex.join([tool, *args]), path, parser, **kw)
+
+        monkeypatch.setattr(cxx_phases, "run_tool_argv", _fake_argv, raising=False)
         lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
         issues, _ = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
         assert len(issues) == 1

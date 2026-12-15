@@ -11,6 +11,7 @@ from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_delta
 from amussis.state_ops import is_assessment_request
 from amussis.state_io import StateModel
+from amussis.state_score_snapshot import measured_score_snapshot
 from amussis.engine.plan_state import has_living_plan, load_plan
 import amussis.intelligence.narrative.core as narrative_mod
 
@@ -388,7 +389,7 @@ def show_score_integrity(state: StateModel, diff: dict[str, Any]) -> None:
     ):
         return
 
-    scores = state_mod.score_snapshot(state)
+    scores = measured_score_snapshot(state)
     overall = scores.overall
     strict = scores.strict
     strict_gap = (

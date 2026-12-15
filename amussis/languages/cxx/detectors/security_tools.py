@@ -5,9 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exec_resolution import resolve_tool_path
@@ -15,8 +13,29 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     ToolRunResult,
     run_tool_result,
 )
+from amussis.languages.cxx.detectors.security_results import (
+    CxxToolScanResult,
+    ToolState,
+    _merge_tool_scan_results,
+    _scan_deadline_exhausted,
+    _scan_deadline_result,
+)
 
 from amussis.languages.cxx.cppcheck_diagnostics import configuration_checked_result
+from amussis.languages.cxx.tool_argv import run_tool_argv
+
+# Consent declarations for --untrusted-project mode. clang-tidy loads the
+# project's compile database (-p .) and .clang-tidy configuration and runs
+# the compiler frontend over project sources; cppcheck runs with fixed
+# arguments over source text only and reads no project configuration.
+# Honest boundary: the phase runner passes --inline-suppr, so cppcheck
+# suppression comments in the scanned sources are honoured there (no
+# code executes; findings can be silenced by the source author). On
+# Windows both tools spawn a literal argv list (see tool_argv) instead
+# of a POSIX-quoted shell string, so a hostile repo filename stays one
+# argument and no repo-local executable is selected.
+CLANG_TIDY_CAPABILITIES = ("reads_project_config", "executes_project_build")
+CPPCHECK_CAPABILITIES: tuple[str, ...] = ()
 
 _SOURCE_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".cxx"})
 
@@ -66,32 +85,6 @@ _REMEDIATIONS = {
         "Use a modern hash or password-hashing algorithm appropriate to the use case."
     ),
 }
-
-
-
-ToolState = Literal[
-    "ok",
-    "empty",
-    "missing_tool",
-    "timeout",
-    "error",
-    "parse_error",
-]
-
-
-
-@dataclass(frozen=True)
-class CxxToolScanResult:
-    """Normalized execution result for one C/C++ security tool."""
-
-    tool: str
-    state: ToolState
-    entries: list[dict]
-    detail: str = ""
-    covered_files: tuple[str, ...] = ()
-
-    def is_success(self) -> bool:
-        return self.state in {"ok", "empty"}
 
 
 
@@ -296,13 +289,11 @@ def _scan_root_from_files(files: list[str]) -> Path | None:
 
 
 
-def _relative_tool_args(files: list[str], scan_root: Path) -> str:
-    return " ".join(
-        shlex.quote(
-            str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
-        )
+def _relative_tool_argv(files: list[str], scan_root: Path) -> list[str]:
+    return [
+        str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
         for filepath in files
-    )
+    ]
 
 
 
@@ -324,12 +315,22 @@ def _tool_result_state(result: ToolRunResult) -> ToolState:
 def _run_clang_tidy_invocation(
     scan_root: Path, source_files: list[str]
  ) -> CxxToolScanResult:
-    file_args = _relative_tool_args(source_files, scan_root)
-    result = run_tool_result(
-        f"clang-tidy -p . --quiet -checks=-*,clang-analyzer-security*,cert-* {file_args}",
-        scan_root,
-        _parse_clang_tidy_output,
-    )
+    argv_tail = [
+        "-p", ".", "--quiet", "-checks=-*,clang-analyzer-security*,cert-*",
+        *_relative_tool_argv(source_files, scan_root),
+    ]
+    if os.name == "nt":
+        result = run_tool_argv(
+            "clang-tidy", argv_tail, scan_root, _parse_clang_tidy_output,
+            capabilities=CLANG_TIDY_CAPABILITIES,
+        )
+    else:
+        result = run_tool_result(
+            shlex.join(["clang-tidy", *argv_tail]),
+            scan_root,
+            _parse_clang_tidy_output,
+            capabilities=CLANG_TIDY_CAPABILITIES,
+        )
     state = _tool_result_state(result)
     return CxxToolScanResult(
         tool="clang-tidy",
@@ -337,42 +338,6 @@ def _run_clang_tidy_invocation(
         entries=_normalize_tool_entries(result.entries),
         detail=result.message or result.error_kind or "",
         covered_files=tuple(source_files) if state in {"ok", "empty"} else (),
-    )
-
-
-
-def _merge_tool_scan_results(tool: str, results: list[CxxToolScanResult]) -> CxxToolScanResult:
-    successful = [result for result in results if result.is_success()]
-    failed = [result for result in results if not result.is_success()]
-    if successful:
-        entries = [entry for result in successful for entry in result.entries]
-        covered_files = tuple(
-            filepath for result in successful for filepath in result.covered_files
-        )
-        if failed:
-            first_failure = next((result for result in failed if result.detail), failed[0])
-            return CxxToolScanResult(
-                tool=tool,
-                state=first_failure.state,
-                entries=entries,
-                detail=first_failure.detail,
-                covered_files=covered_files,
-            )
-        return CxxToolScanResult(
-            tool=tool,
-            state="ok" if entries else "empty",
-            entries=entries,
-            detail="",
-            covered_files=covered_files,
-        )
-
-    first_failure = next((result for result in failed if result.detail), results[0])
-    return CxxToolScanResult(
-        tool=tool,
-        state=first_failure.state,
-        entries=[],
-        detail=first_failure.detail,
-        covered_files=(),
     )
 
 
@@ -388,14 +353,29 @@ def _run_clang_tidy(scan_root: Path, files: list[str]) -> CxxToolScanResult:
         return CxxToolScanResult(tool="clang-tidy", state="empty", entries=[])
 
     results: list[CxxToolScanResult] = []
+    deadline_recorded = False
     for idx in range(0, len(source_files), _CLANG_TIDY_BATCH_SIZE):
+        if _scan_deadline_exhausted():
+            if not deadline_recorded:
+                results.append(_scan_deadline_result("clang-tidy"))
+                deadline_recorded = True
+            break
         batch = source_files[idx : idx + _CLANG_TIDY_BATCH_SIZE]
         batch_result = _run_clang_tidy_invocation(scan_root, batch)
         if batch_result.is_success() or len(batch) == 1:
             results.append(batch_result)
             continue
+        batch_pos = len(results)
         results.append(batch_result)
         for filepath in batch:
+            if _scan_deadline_exhausted():
+                # Remaining retries/batches are not spawned; the one
+                # deadline result replaces the failed batch as the
+                # recorded failure (successful singles already appended
+                # keep their entries and covered files).
+                results[batch_pos] = _scan_deadline_result("clang-tidy")
+                deadline_recorded = True
+                break
             results.append(_run_clang_tidy_invocation(scan_root, [filepath]))
 
     return _merge_tool_scan_results("clang-tidy", results)
@@ -403,15 +383,24 @@ def _run_clang_tidy(scan_root: Path, files: list[str]) -> CxxToolScanResult:
 
 
 def _run_cppcheck_invocation(scan_root: Path, files: list[str]) -> CxxToolScanResult:
-    file_args = _relative_tool_args(files, scan_root)
-    result = run_tool_result(
-        (
-            "cppcheck --template='{file}:{line}:{severity}:{id}:{message}' "
-            f"--enable=all --quiet {file_args}"
-        ),
-        scan_root,
-        _parse_cppcheck_output,
-    )
+    argv_tail = [
+        "--template={file}:{line}:{severity}:{id}:{message}",
+        "--enable=all",
+        "--quiet",
+        *_relative_tool_argv(files, scan_root),
+    ]
+    if os.name == "nt":
+        result = run_tool_argv(
+            "cppcheck", argv_tail, scan_root, _parse_cppcheck_output,
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
+    else:
+        result = run_tool_result(
+            shlex.join(["cppcheck", *argv_tail]),
+            scan_root,
+            _parse_cppcheck_output,
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
     result = configuration_checked_result(result)
     state = _tool_result_state(result)
     return CxxToolScanResult(
@@ -432,14 +421,25 @@ def _run_cppcheck(scan_root: Path, files: list[str]) -> CxxToolScanResult:
         return CxxToolScanResult(tool="cppcheck", state="empty", entries=[])
 
     results: list[CxxToolScanResult] = []
+    deadline_recorded = False
     for idx in range(0, len(files), _CPPCHECK_BATCH_SIZE):
+        if _scan_deadline_exhausted():
+            if not deadline_recorded:
+                results.append(_scan_deadline_result("cppcheck"))
+                deadline_recorded = True
+            break
         batch = files[idx : idx + _CPPCHECK_BATCH_SIZE]
         batch_result = _run_cppcheck_invocation(scan_root, batch)
         if batch_result.is_success() or len(batch) == 1:
             results.append(batch_result)
             continue
+        batch_pos = len(results)
         results.append(batch_result)
         for filepath in batch:
+            if _scan_deadline_exhausted():
+                results[batch_pos] = _scan_deadline_result("cppcheck")
+                deadline_recorded = True
+                break
             results.append(_run_cppcheck_invocation(scan_root, [filepath]))
 
     return _merge_tool_scan_results("cppcheck", results)

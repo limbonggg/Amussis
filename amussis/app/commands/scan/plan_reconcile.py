@@ -37,10 +37,11 @@ from amussis.engine.plan_ops import (
     ReconcileResult as ReconcileResult,
     active_false_positive_skip_ids,
     append_log_entry,
-    live_planned_queue_empty,
+    collect_known_issue_ids,
     plan_path_for_state_path,
     reconcile_plan_post_scan as _engine_reconcile_plan_post_scan,
 )
+from amussis.engine.work_queue import queue_boundary_ready
 from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine.plan_state import load_plan, plan_lock
 from amussis.state_ops import (
@@ -70,20 +71,24 @@ def load_scan_false_positive_skip_ids(state_path: Path | None) -> frozenset[str]
 def peek_scan_deferred(runtime: Any) -> bool:
     """True when this scan is not a cycle boundary (pre-merge peek).
 
-    A plain scan whose queue still holds substantive work defers every
-    lifecycle tick: its ``scan_count`` increment folds out of
-    ``lifecycle_scan_count``. (Provisional expiry is not a lifecycle
-    tick: it runs on every genuine scan regardless of this verdict.)
-    ``--force-rescan`` always crosses the boundary. The plan read runs
-    under the plan lock (the state lock is already held by the merge
-    mutator, preserving the state -> plan order); any failure to read the
-    plan fails closed — deferred — so a degraded read can never fire
-    lifecycle ticks mid-cycle. A missing plan reads as empty through the
-    loader, which is the boundary case.
+    A plain scan whose queue still holds served substantive work defers
+    every lifecycle tick: its ``scan_count`` increment folds out of
+    ``lifecycle_scan_count``. Queued ids the snapshot cannot serve
+    (closed, suppressed, or outside the scan path in the pre-merge
+    state) do not hold the boundary. (Provisional expiry is not a
+    lifecycle tick: it runs on every genuine scan regardless of this
+    verdict.) ``--force-rescan`` always crosses the boundary. The plan
+    read runs under the plan lock (the state lock is already held by
+    the merge mutator, preserving the state -> plan order); any failure
+    to read the plan fails closed — deferred — so a degraded read can
+    never fire lifecycle ticks mid-cycle. A missing plan reads as empty
+    through the loader, which is the boundary case. Without a readable
+    runtime state the scan stays deferred rather than boundary.
     """
     if bool(getattr(runtime, "force_rescan", False)):
         return False
-    plan_path = plan_path_for_state_path(getattr(runtime, "state_path", None))
+    state_path = getattr(runtime, "state_path", None)
+    plan_path = plan_path_for_state_path(state_path)
     try:
         with plan_lock(plan_path):
             plan = load_plan(plan_path)
@@ -93,7 +98,17 @@ def peek_scan_deferred(runtime: Any) -> bool:
             exc_info=True,
         )
         return True
-    return not live_planned_queue_empty(plan)
+    state = getattr(runtime, "state", None)
+    if not isinstance(state, dict):
+        # No loaded state to prove served work against: fail closed
+        # (deferred) rather than reading an unknown queue as boundary.
+        return True
+    known_ids, unreadable_sibling = collect_known_issue_ids(
+        Path(state_path) if state_path else None, state
+    )
+    return not queue_boundary_ready(
+        state, plan, other_state_ids=known_ids, has_unreadable_sibling=unreadable_sibling
+    )
 
 
 def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> None:
@@ -150,12 +165,15 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
     wrote must match truth before the boundary pipeline or the
     seed/postflight ticks in ``sync_cycle_meta`` read the folded count,
     so this runs immediately after the verdict: a truth-boundary scan
-    clears the entry's deferred markers, pops the flat legacy keys and
-    advances the entry's ``last_scan``; a truth-deferred scan restores
-    the pre-scan fold (from the runtime's ``state_baseline`` snapshot)
-    and freezes the entry's ``last_scan``. Both flips also mirror the
-    writer's ``unknown``-bucket absorb (boundary zeroes its deferred
-    counter; deferred restores the baseline count) — live other-lang
+    clears the entry's deferred markers, pops the flat legacy keys,
+    advances the entry's ``last_scan`` and stamps the governing
+    profile/declared set the deferred merge withheld; a truth-deferred
+    scan restores the pre-scan fold (from the runtime's
+    ``state_baseline`` snapshot), freezes the entry's ``last_scan`` and
+    restores the predecessor's governing profile/declared stamps.
+    Both flips also mirror the writer's ``unknown``-bucket absorb
+    (boundary zeroes its deferred counter; deferred restores the baseline
+    count) — live other-lang
     counters stay untouched. Structural reconciliation runs before the
     verdict by necessity: its readers (skip resurfacing) consume the
     peek-stamped fold before this correction can run, so a drain-flip
@@ -195,6 +213,27 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
             entry["last_scan"] = now_ts
         for legacy_key in _LEGACY_STAMP_KEYS:
             metadata.pop(legacy_key, None)
+        # The peeked-deferred merge withheld the boundary stamps: write
+        # this scan's governing profile/declared set exactly as the
+        # boundary writer would, so the predecessor boundary's stamps do
+        # not keep governing a cycle this scan actually opened.
+        profile = getattr(runtime, "profile", None)
+        if isinstance(profile, str) and profile.strip().lower() in {
+            "objective",
+            "full",
+            "ci",
+        }:
+            entry["scan_profile"] = profile.strip().lower()
+            entry.pop("profile", None)
+        declared = getattr(runtime, "declared_detectors", None)
+        if declared is not None:
+            entry["declared_detectors"] = sorted(
+                {
+                    item.strip()
+                    for item in declared
+                    if isinstance(item, str) and item.strip()
+                }
+            )
         if key != "unknown":
             unknown_entry = entries.get("unknown")
             if unknown_entry is not None:
@@ -219,6 +258,14 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
         if isinstance(now_ts, str):
             entry["last_deferred_scan"] = now_ts
         entry["last_scan"] = prev_entry.get("last_scan")
+        # The peeked-boundary merge stamped this scan's profile/declared;
+        # truth-deferred means the predecessor boundary's govern, so
+        # restore them (or their absence) from the baseline snapshot.
+        for stamp_key in ("scan_profile", "profile", "declared_detectors"):
+            if stamp_key in prev_entry:
+                entry[stamp_key] = prev_entry[stamp_key]
+            else:
+                entry.pop(stamp_key, None)
         if key != "unknown":
             unknown_entry = entries.get("unknown")
             prev_unknown = prev_meta.get("unknown") if isinstance(prev_meta, dict) else None

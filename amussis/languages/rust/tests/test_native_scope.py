@@ -122,7 +122,7 @@ def test_phase_keeps_partial_findings_but_direct_command_refuses(
     def runner(args, **kwargs):
         return subprocess.CompletedProcess(args, 101, diagnostic("a/src/lib.rs"), "")
 
-    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    monkeypatch.setattr("amussis.languages.rust.tools.run_bounded", runner)
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     issues, potentials = tool_phase_clippy().run(workspace / "a", lang)
     assert len(issues) == 1
@@ -143,7 +143,7 @@ def test_clean_tool_run_publishes_zero_potential(workspace, monkeypatch):
     def runner(args, **kwargs):
         return subprocess.CompletedProcess(args, 0, "", "")
 
-    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    monkeypatch.setattr("amussis.languages.rust.tools.run_bounded", runner)
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     issues, potentials = tool_phase_clippy().run(workspace / "a", lang)
     assert issues == []
@@ -156,7 +156,7 @@ def test_failed_tool_run_publishes_no_potential(workspace, monkeypatch):
     def runner(args, **kwargs):
         return subprocess.CompletedProcess(args, 101, "", "")
 
-    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    monkeypatch.setattr("amussis.languages.rust.tools.run_bounded", runner)
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     issues, potentials = tool_phase_clippy().run(workspace / "a", lang)
     assert issues == []

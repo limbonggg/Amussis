@@ -183,9 +183,12 @@ class TestVerifiedAutoResolution:
             issue = {"status": "auto_resolved", "resolution_kind": kind}
             assert not is_failure(issue, "verified_strict"), kind
 
-    def test_missing_kind_behaves_as_before(self):
+    def test_missing_evidence_still_fails_strict(self):
         assert is_failure({"status": "auto_resolved"}, "strict")
-        assert not is_failure({"status": "fixed"}, "strict")
+        assert is_failure({"status": "fixed"}, "strict")
+        assert is_failure({"status": "false_positive"}, "strict")
+        assert not is_failure({"status": "fixed"}, "lenient")
+        assert not is_failure({"status": "false_positive"}, "lenient")
 
 
 class TestSkipStatusMapping:

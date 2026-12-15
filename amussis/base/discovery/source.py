@@ -46,10 +46,13 @@ from amussis.base.exec_resolution import (
     resolve_tool_path,
 )
 from amussis.base.discovery.file_paths import matches_exclusion
+from amussis.base.git_context import read_only_git_argv
+from amussis.base.process_runner import run_bounded
 from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.base.discovery.file_paths import normalize_path_separators as _normalize_path_separators  # noqa: E501
 from amussis.base.discovery.file_paths import safe_relpath as _safe_relpath
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.git_ancestor import _has_git_ancestor
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.runtime_state import (
     FileTextReadResult,
     RuntimeContext,
@@ -294,32 +297,6 @@ def _is_excluded_dir(name: str, rel_path: str, extra: tuple[str, ...]) -> bool:
     return in_default_exclusions or is_virtualenv_dir or matches_extra_exclusion
 
 
-def _has_git_ancestor(path: Path) -> bool:
-    """True when *path* sits inside a tree carrying a ``.git`` entry.
-
-    This is only an optimisation guard that keeps the git subprocess off
-    the (very common) non-repository case; git itself remains the
-    authority whenever it runs. ``GIT_DIR``/``GIT_WORK_TREE`` can point
-    git at a worktree with no ``.git`` entry above *path*, so their
-    presence always defers to git.
-    """
-    if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
-        return True
-    # Resolve first, mirroring git canonicalising its cwd: an external
-    # symlink to a repo subdirectory has no ``.git`` above its lexical
-    # path, but its resolved ancestors include the worktree root.
-    try:
-        candidate = path.resolve()
-    except (OSError, RuntimeError):
-        candidate = Path(os.path.abspath(str(path)))
-    while True:
-        if os.path.lexists(os.path.join(str(candidate), ".git")):
-            return True
-        if candidate.parent == candidate:
-            return False
-        candidate = candidate.parent
-
-
 def _warn_gitignore_unavailable(root: Path, reason: str) -> None:
     """Make a degraded (unfiltered) gitignore classification visible.
 
@@ -397,21 +374,25 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
         _warn_gitignore_unavailable(root, "git executable not found")
         return None
     try:
-        result = subprocess.run(  # nosec B603
-            prepare_spawn_command([
-                git_path,
-                "-C",
-                str(root),
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--directory",
-                "--exclude-standard",
-                "-z",
-            ]),
+        result = run_bounded(
+            prepare_spawn_command(
+                read_only_git_argv(
+                    git_path,
+                    "-C",
+                    str(root),
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--directory",
+                    "--exclude-standard",
+                    "-z",
+                )
+            ),
             capture_output=True,
+            text=False,
             timeout=_GITIGNORE_TIMEOUT_SECONDS,
             env=build_child_env(),
+            scan_root=root,
         )
     except subprocess.TimeoutExpired:
         _warn_gitignore_unavailable(
@@ -421,6 +402,11 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
         return None
     except OSError as exc:
         _warn_gitignore_unavailable(root, str(exc))
+        return None
+    if getattr(result, "truncated", False):
+        _warn_gitignore_unavailable(
+            root, "git ls-files output exceeded the size cap"
+        )
         return None
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", errors="surrogateescape").strip()
@@ -573,24 +559,19 @@ def _find_source_files_cached(
     all_exclusions = (
         (resolved_options.exclusions or ()) + resolved_options.extra_exclusions
     )
-    ext_set = set(extensions)
     ignored_relpaths = _ignored_relpaths_for_root(
-        root,
-        runtime=resolved_runtime,
-        respect_gitignore=effective_respect_gitignore,
+        root, runtime=resolved_runtime, respect_gitignore=effective_respect_gitignore
     )
     ignored_dir_prefixes = (
         tuple(p for p in ignored_relpaths if p.endswith("/"))
-        if ignored_relpaths
-        else ()
+        if ignored_relpaths else ()
     )
-    # Collapsed ``dir/`` entries, without the trailing slash, for O(1)
-    # pruning of ``dirnames`` below: a wholly ignored tree is never
-    # descended just to filter its files one by one. Only prefixes git
+    # Collapsed ``dir/`` entries for O(1) pruning below; only prefixes git
     # itself emitted belong here (see ``_git_ignored_relpaths``).
     ignored_dirs = frozenset(
         prefix.removesuffix("/") for prefix in ignored_dir_prefixes
     )
+    resolved_scan_root = Path(os.path.realpath(str(root)))
     files: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = _normalize_path_separators(
@@ -598,8 +579,7 @@ def _find_source_files_cached(
         )
         rel_scan_dir = (
             _normalize_path_separators(os.path.relpath(dirpath, str(root)))
-            if ignored_dirs
-            else ""
+            if ignored_dirs else ""
         )
         kept_dirs: list[str] = []
         for dirname in dirnames:
@@ -616,7 +596,7 @@ def _find_source_files_cached(
             kept_dirs.append(dirname)
         dirnames[:] = sorted(kept_dirs)
         for fname in filenames:
-            if any(fname.endswith(ext) for ext in ext_set):
+            if fname.endswith(extensions):
                 full = os.path.join(dirpath, fname)
                 rel_file = _normalize_path_separators(
                     _safe_relpath(full, resolved_project_root)
@@ -632,6 +612,10 @@ def _find_source_files_cached(
                         continue
                 if all_exclusions and any(
                     matches_exclusion(rel_file, ex) for ex in all_exclusions
+                ):
+                    continue
+                if os.path.islink(full) and not is_within(
+                    Path(os.path.realpath(full)), resolved_scan_root
                 ):
                     continue
                 files.append(rel_file)

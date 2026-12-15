@@ -46,16 +46,21 @@ class TestKnipAdapter:
         which: str | None = "/usr/bin/npx",
         side_effect: BaseException | None = None,
     ):
-        """Patch subprocess.run to return a synthetic Knip result."""
+        """Patch knip_adapter.run_bounded to return a synthetic Knip result."""
         self._install_knip(path if install_root is None else install_root)
         mock_result = MagicMock()
         mock_result.stdout = stdout
         mock_result.stderr = stderr
         mock_result.returncode = returncode
+        mock_result.truncated = False
         with patch(
             "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value=which,
-        ), patch("subprocess.run", return_value=mock_result, side_effect=side_effect):
+        ), patch(
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
+            return_value=mock_result,
+            side_effect=side_effect,
+        ):
             return detect_with_knip_result(path)
 
     def _report(self, root: Path, **issue_fields) -> str:
@@ -194,15 +199,24 @@ class TestRuffSmellsAdapter:
         mock_result.stdout = stdout
         mock_result.returncode = returncode
 
-        with patch("subprocess.run", return_value=mock_result):
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            return_value=mock_result,
+        ):
             return detect_with_ruff_smells(Path("/fake/project"))
 
     def test_returns_none_when_ruff_not_installed(self):
-        with patch("subprocess.run", side_effect=FileNotFoundError("ruff not found")):
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=FileNotFoundError("ruff not found"),
+        ):
             assert detect_with_ruff_smells(Path("/fake/project")) is None
 
     def test_returns_none_on_timeout(self):
-        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("ruff", 60)):
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=subprocess.TimeoutExpired("ruff", 60),
+        ):
             assert detect_with_ruff_smells(Path("/fake/project")) is None
 
     def test_returns_empty_on_no_diagnostics(self):
@@ -359,11 +373,17 @@ class TestBanditAdapter:
         mock_result.returncode = 0
         path = tmp_path or Path("/fake/project")
 
-        with patch("subprocess.run", return_value=mock_result):
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             return detect_with_bandit_result(path, zone_map=None)
 
     def test_returns_missing_tool_status_when_bandit_not_installed(self, tmp_path):
-        with patch("subprocess.run", side_effect=FileNotFoundError("bandit not found")):
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            side_effect=FileNotFoundError("bandit not found"),
+        ):
             result = detect_with_bandit_result(tmp_path, zone_map=None)
         assert result.status.state == "missing_tool"
         coverage = result.status.coverage()
@@ -372,7 +392,10 @@ class TestBanditAdapter:
         assert coverage.status == "reduced"
 
     def test_returns_timeout_status_on_timeout(self, tmp_path):
-        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("bandit", 120)):
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            side_effect=subprocess.TimeoutExpired("bandit", 120),
+        ):
             result = detect_with_bandit_result(tmp_path, zone_map=None)
         assert result.status.state == "timeout"
         assert result.status.coverage() is not None
@@ -391,7 +414,10 @@ class TestBanditAdapter:
     def test_returns_parse_error_on_invalid_json(self):
         mock_result = MagicMock()
         mock_result.stdout = "not-json"
-        with patch("subprocess.run", return_value=mock_result):
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_bandit_result(Path("/fake"), zone_map=None)
         assert result.status.state == "parse_error"
         assert result.entries == []
@@ -520,7 +546,10 @@ class TestBanditAdapter:
             mock_result.stdout = self._bandit_result([])
             return mock_result
 
-        with patch("subprocess.run", side_effect=_capture_run):
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            side_effect=_capture_run,
+        ):
             detect_with_bandit_result(
                 Path("/project"),
                 zone_map=None,
@@ -543,7 +572,10 @@ class TestBanditAdapter:
             mock_result.stdout = self._bandit_result([])
             return mock_result
 
-        with patch("subprocess.run", side_effect=_capture_run):
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            side_effect=_capture_run,
+        ):
             detect_with_bandit_result(Path("/project"), zone_map=None, exclude_dirs=[])
 
         assert "--exclude" not in captured_cmd
@@ -592,7 +624,7 @@ from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _reason_text,
     _run_jscpd_command,
     _jscpd_timeout_seconds,
-    detect_with_jscpd,
+    detect_with_jscpd_result,
 )
 from amussis.engine.detectors.jscpd_version import (  # noqa: E402
     _parse_jscpd_version_output,
@@ -633,7 +665,7 @@ class TestJscpdAdapter:
             assert cmd[1] == "--version"
             return subprocess.CompletedProcess(cmd, 0, stdout="3.5.0\n", stderr="")
 
-        monkeypatch.setattr(jscpd_version.subprocess, "run", _fake_run)
+        monkeypatch.setattr(jscpd_version, "run_bounded", _fake_run)
         try:
             assert _probe_jscpd_version(str(script)) == "3.5.0"
             assert _probe_jscpd_version(str(script)) == "3.5.0"
@@ -647,8 +679,8 @@ class TestJscpdAdapter:
         script.write_text("fake", encoding="utf-8")
         jscpd_version._jscpd_version_cache.pop(str(script), None)
         monkeypatch.setattr(
-            jscpd_version.subprocess,
-            "run",
+            jscpd_version,
+            "run_bounded",
             lambda cmd, **kwargs: subprocess.CompletedProcess(
                 cmd, 0, stdout="3.5.0\n", stderr=""
             ),
@@ -669,8 +701,8 @@ class TestJscpdAdapter:
         script.write_text("fake", encoding="utf-8")
         jscpd_version._jscpd_version_cache.pop(str(script), None)
         monkeypatch.setattr(
-            jscpd_version.subprocess,
-            "run",
+            jscpd_version,
+            "run_bounded",
             lambda cmd, **kwargs: subprocess.CompletedProcess(
                 cmd, 0, stdout="5.4.9\n", stderr=""
             ),
@@ -693,7 +725,7 @@ class TestJscpdAdapter:
         def _boom(cmd, **kwargs):
             raise OSError("cannot execute")
 
-        monkeypatch.setattr(jscpd_version.subprocess, "run", _boom)
+        monkeypatch.setattr(jscpd_version, "run_bounded", _boom)
         monkeypatch.setattr(
             jscpd_adapter, "resolve_tool_path", lambda *_a, **_k: str(script)
         )
@@ -709,7 +741,7 @@ class TestJscpdAdapter:
             "amussis.engine.detectors.jscpd_adapter._resolve_jscpd_command",
             return_value=None,
         ):
-            assert detect_with_jscpd(tmp_path) is None
+            assert detect_with_jscpd_result(tmp_path).entries is None
 
     def test_returns_none_on_timeout(self, tmp_path):
         with patch(
@@ -719,7 +751,7 @@ class TestJscpdAdapter:
             "amussis.engine.detectors.jscpd_adapter._run_jscpd_command",
             side_effect=subprocess.TimeoutExpired("npx", 120),
         ):
-            assert detect_with_jscpd(tmp_path) is None
+            assert detect_with_jscpd_result(tmp_path).entries is None
 
     def test_detect_uses_environment_timeout_override(self, tmp_path, monkeypatch):
         report_file = tmp_path / "jscpd-report.json"
@@ -741,7 +773,7 @@ class TestJscpdAdapter:
         ) as mock_td:
             mock_td.return_value.__enter__.return_value = str(tmp_path)
             mock_td.return_value.__exit__.return_value = None
-            assert detect_with_jscpd(tmp_path) == []
+            assert detect_with_jscpd_result(tmp_path).entries == []
 
     def test_windows_shim_wraps_spaced_cmd_path_double_quoted(self):
         """A spaced ``.CMD`` shim wraps for ``cmd.exe`` with Windows quoting.
@@ -889,7 +921,7 @@ class TestJscpdAdapter:
             assert killpg.call_args.args[0] == 9876
 
     def _detect_capturing_env(self, tmp_path, prefix, monkeypatch):
-        """Run detect_with_jscpd with a fake runner; return captured kwargs."""
+        """Run detect_with_jscpd_result with a fake runner; return captured kwargs."""
         report_file = tmp_path / "jscpd-report.json"
         report_file.write_text(json.dumps({"duplicates": []}))
         captured = {}
@@ -907,7 +939,7 @@ class TestJscpdAdapter:
         ), patch("tempfile.TemporaryDirectory") as mock_td:
             mock_td.return_value.__enter__.return_value = str(tmp_path)
             mock_td.return_value.__exit__.return_value = None
-            assert detect_with_jscpd(tmp_path) == []
+            assert detect_with_jscpd_result(tmp_path).entries == []
         return captured
 
     def test_npx_path_gets_prefer_offline_env(self, tmp_path, monkeypatch):
@@ -958,7 +990,7 @@ class TestJscpdAdapter:
         ) as mock_td:
             mock_td.return_value.__enter__.return_value = str(tmp_path)
             mock_td.return_value.__exit__.return_value = None
-            result = detect_with_jscpd(tmp_path)
+            result = detect_with_jscpd_result(tmp_path).entries
 
         assert result is None
         assert warn.called
@@ -974,7 +1006,7 @@ class TestJscpdAdapter:
         ), patch("tempfile.TemporaryDirectory") as mock_td:
             mock_td.return_value.__enter__.return_value = str(tmp_path)
             mock_td.return_value.__exit__.return_value = None
-            result = detect_with_jscpd(tmp_path)
+            result = detect_with_jscpd_result(tmp_path).entries
         assert result is None
 
     def test_clusters_pairs_with_same_fragment_hash(self, tmp_path):
@@ -1139,7 +1171,7 @@ class TestJscpdAdapter:
         ) as mock_td:
             mock_td.return_value.__enter__.return_value = str(tmp_path)
             mock_td.return_value.__exit__.return_value = None
-            result = detect_with_jscpd(tmp_path)
+            result = detect_with_jscpd_result(tmp_path).entries
         assert result == []
 
     def test_detect_command_disables_jscpd_threshold_failure(self, tmp_path):
@@ -1159,7 +1191,7 @@ class TestJscpdAdapter:
         ), patch("tempfile.TemporaryDirectory") as mock_td:
             mock_td.return_value.__enter__.return_value = str(tmp_path)
             mock_td.return_value.__exit__.return_value = None
-            result = detect_with_jscpd(tmp_path)
+            result = detect_with_jscpd_result(tmp_path).entries
 
         assert result == []
 
@@ -1171,7 +1203,10 @@ class TestRuffSmellsAdapterExtended:
         mock_result = MagicMock()
         mock_result.stdout = stdout
         mock_result.returncode = 0
-        with patch("subprocess.run", return_value=mock_result):
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            return_value=mock_result,
+        ):
             return detect_with_ruff_smells(Path("/fake/project"))
 
     def test_parses_e722_bare_except(self):
@@ -1271,7 +1306,8 @@ class TestImportLinterAdapter:
     def test_reports_missing_tool_when_exec_raises_file_not_found(self, tmp_path):
         self._write_config(tmp_path)
         with self._patch_tool(), patch(
-            "subprocess.run", side_effect=FileNotFoundError("lint-imports not found")
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            side_effect=FileNotFoundError("lint-imports not found"),
         ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
@@ -1310,7 +1346,10 @@ class TestImportLinterAdapter:
             "Contracts: 1 kept, 0 broken.\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
         assert result.status.state == "ran"
@@ -1325,7 +1364,10 @@ class TestImportLinterAdapter:
             "    foo.engine.detectors.coupling imports foo.languages.typescript\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
         assert len(result.entries) == 1
@@ -1343,7 +1385,10 @@ class TestImportLinterAdapter:
             "    foo.engine.c imports foo.languages.d\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert len(result.entries) == 2
         assert result.entries[0]["source_pkg"] == "a"
@@ -1371,7 +1416,10 @@ class TestImportLinterAdapter:
             "-   pkg.engine.core -> pkg.ui (l.1)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
         assert len(result.entries) == 1
@@ -1401,7 +1449,10 @@ class TestImportLinterAdapter:
             "-   pkg.storage.db -> pkg.ui (l.2, l.9)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
         assert [(e["file"], e["line"]) for e in result.entries] == [
@@ -1429,7 +1480,10 @@ class TestImportLinterAdapter:
             "-   foo.modern.core -> foo.ui (l.5)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
         assert [(e["source_pkg"], e["target_pkg"]) for e in result.entries] == [
@@ -1452,7 +1506,10 @@ class TestImportLinterAdapter:
         mock_result.returncode = 1
         mock_result.stdout = "Some diagnostic:\n    foo.a imports foo.b\n"
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
         assert result.status.state == "parse_error"
@@ -1464,7 +1521,10 @@ class TestImportLinterAdapter:
         mock_result.returncode = 1
         mock_result.stdout = "Traceback (most recent call last):\n  File x, line 1\n"
         mock_result.stderr = "ImportError: no module named pkg\n"
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
         assert result.status.state == "parse_error"
@@ -1486,7 +1546,10 @@ class TestImportLinterAdapter:
             "\x1b[31m-   pkg.engine.core -> pkg.ui (l.1)\x1b[0m\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
         assert len(result.entries) == 1
@@ -1509,7 +1572,10 @@ class TestImportLinterAdapter:
             "    pkg.engine.core imports pkg.ui\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
 
         assert result.status.state == "ran"
@@ -1529,7 +1595,10 @@ class TestImportLinterAdapter:
         mock_result.returncode = 2
         mock_result.stdout = "Traceback\x1b]0;owned\x07\u202e\n"
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
 
         coverage = result.status.coverage()
@@ -1584,7 +1653,10 @@ class TestImportLinterAdapter:
             "deeply_nested_implementation_module -> pkg.ui (l.1)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
 
         assert result.status.state == "ran"
@@ -1615,7 +1687,10 @@ class TestImportLinterAdapter:
             "-   pkg.engine.core -> pkg.ui (l.1)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert [e["file"] for e in result.entries] == [str(core.resolve())]
 
@@ -1633,7 +1708,10 @@ class TestImportLinterAdapter:
             "-   pkg.engine.core -> pkg.ui (l.1)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert [e["file"] for e in result.entries] == [str(core.resolve())]
         assert Path(result.entries[0]["file"]).is_file()
@@ -1651,7 +1729,10 @@ class TestImportLinterAdapter:
             "-   pkg.engine -> pkg.ui (l.1)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert [e["file"] for e in result.entries] == [str(init.resolve())]
 
@@ -1665,7 +1746,8 @@ class TestImportLinterAdapter:
         mock_result.stdout = "Contracts: 1 kept, 0 broken.\n"
         mock_result.stderr = ""
         with self._patch_tool(), patch(
-            "subprocess.run", return_value=mock_result
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
         ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
@@ -1689,7 +1771,10 @@ class TestImportLinterAdapter:
         mock_result.returncode = 0
         mock_result.stdout = "Contracts: 1 kept, 0 broken.\n"
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
 
@@ -1727,7 +1812,10 @@ class TestImportLinterAdapter:
             "             & pkg.ui (l.7)\n\n"
         )
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
 
         pairs = [(e["source_pkg"], e["target_pkg"]) for e in result.entries]
@@ -1741,7 +1829,8 @@ class TestImportLinterAdapter:
     def test_reports_timeout_distinctly_from_missing_tool(self, tmp_path):
         self._write_config(tmp_path)
         with self._patch_tool(), patch(
-            "subprocess.run", side_effect=subprocess.TimeoutExpired("lint-imports", 60)
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            side_effect=subprocess.TimeoutExpired("lint-imports", 60),
         ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
@@ -1758,7 +1847,10 @@ class TestImportLinterAdapter:
         mock_result.returncode = 2
         mock_result.stdout = "Error: could not import root package foo\n"
         mock_result.stderr = ""
-        with self._patch_tool(), patch("subprocess.run", return_value=mock_result):
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
         assert result.status.state == "parse_error"
@@ -1770,7 +1862,8 @@ class TestImportLinterAdapter:
     def test_reports_execution_error_as_coverage_gap(self, tmp_path):
         self._write_config(tmp_path)
         with self._patch_tool(), patch(
-            "subprocess.run", side_effect=PermissionError("permission denied")
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            side_effect=PermissionError("permission denied"),
         ):
             result = detect_with_import_linter_result(tmp_path)
         assert result.entries == []
@@ -1796,7 +1889,9 @@ class TestImportLinterAdapter:
             "type=evil\n"
         )
         (tmp_path / "evil.py").write_text("CANARY = True\n")
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.entries == []
@@ -1820,7 +1915,9 @@ class TestImportLinterAdapter:
             "name=pwn\n"
             "type=evil\n"
         )
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1834,7 +1931,9 @@ class TestImportLinterAdapter:
             "[importlinter]\nroot_packages=pkg\n\n"
             "[importlinter:contract:1]\nname=pwn\ntype=evil\n"
         )
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1846,7 +1945,9 @@ class TestImportLinterAdapter:
             "[importlinter]\nroot_packages=pkg.evil\n\n"
             "[importlinter:contract:1]\nname=Layers\ntype=layers\nlayers=pkg\n"
         )
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1862,7 +1963,9 @@ class TestImportLinterAdapter:
             'name = "pwn"\n'
             'type = "evil"\n'
         )
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1875,7 +1978,9 @@ class TestImportLinterAdapter:
         with patch(
             "amussis.languages.python.detectors.import_linter_adapter.shutil.which",
             return_value=repo_tool,
-        ), patch("subprocess.run") as run_mock:
+        ), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1884,7 +1989,9 @@ class TestImportLinterAdapter:
     def test_top_level_sitecustomize_is_refused(self, tmp_path):
         self._write_config(tmp_path)
         (tmp_path / "sitecustomize.py").write_text("x = 1\n")
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1896,7 +2003,9 @@ class TestImportLinterAdapter:
         (tmp_path / ".importlinter").write_text(
             "[importlinter]\ncontract_types = evil: evil.EvilContract\n"
         )
-        with self._patch_tool(), patch("subprocess.run") as run_mock:
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert run_mock.call_count == 0
         assert result.status.state == "refused"
@@ -1912,7 +2021,8 @@ class TestImportLinterAdapter:
         mock_result.stdout = "Contracts: 1 kept, 0 broken.\n"
         mock_result.stderr = ""
         with self._patch_tool(), patch(
-            "subprocess.run", return_value=mock_result
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
         ) as run_mock:
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
@@ -1947,7 +2057,10 @@ class TestImportLinterAdapter:
         with patch(
             "amussis.languages.python.detectors.import_linter_adapter.shutil.which",
             side_effect=fake_which,
-        ), patch("subprocess.run", return_value=mock_result), patch.dict(
+        ), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ), patch.dict(
             os.environ, {"PATH": dirty_path}
         ):
             result = detect_with_import_linter_result(tmp_path)
@@ -2218,7 +2331,7 @@ class TestJscpdNpxOperatorGate:
         )
         monkeypatch.setenv("PATH", str(stub.parent))
 
-        assert detect_with_jscpd(proj) is None
+        assert detect_with_jscpd_result(proj).entries is None
         assert not marker.exists(), "npx stub was spawned despite the default deny"
         assert "allow_jscpd_npx" in capsys.readouterr().err
 
@@ -2238,7 +2351,7 @@ class TestJscpdNpxOperatorGate:
         )
         monkeypatch.setenv("PATH", str(stub.parent))
 
-        assert detect_with_jscpd(proj) is None
+        assert detect_with_jscpd_result(proj).entries is None
         assert not marker.exists(), "repo-local config opened the npx gate"
 
     def test_operator_config_enables_pinned_npx(self, tmp_path, monkeypatch):

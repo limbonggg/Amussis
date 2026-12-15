@@ -164,6 +164,105 @@ under the scan path before tools run. It is a warning, not a consent gate:
 treat a Rust workspace you would not `cargo check` as a workspace you
 should not scan until you trust it. There is no implicit sandbox.
 
+## Scoped tool-execution consent
+
+`--untrusted-project` enables a separate, restrictive execution mode. Without
+this flag, familiar trusted-tool execution and its preflight warnings remain
+available. Shared execution and metadata-safety bounds apply in either mode.
+The flag deliberately does not silently opt a normal scan out of language
+detectors: every external tool must have an accurate capability declaration.
+Missing or invalid declarations fail closed; an empty tuple means an
+intentionally inert tool, not a missing declaration.
+
+Grant only the capability classes needed by a particular invocation, with a
+repeatable `--allow-tool-execution` flag:
+
+| Capability | What the operator is consenting to |
+| --- | --- |
+| `reads_project_config` | Tool interpretation of dynamic configuration that can load or steer code |
+| `executes_project_tool` | Execution of project-installed tools and their plugins |
+| `executes_project_build` | Compilation/build evaluation, including project build scripts and macros |
+| `network` | An explicitly declared registry/network fetch by the tool adapter |
+| `cli` | A project-selected command wrapper, such as a Roslyn command template |
+
+For example:
+
+```bash
+amussis scan --path . --untrusted-project \
+  --allow-tool-execution reads_project_config \
+  --allow-tool-execution executes_project_tool
+```
+
+Both flags are global scan options, are also accepted on applicable
+`detect`/`autofix`/`review` operations, and can be placed at either global or
+supported subcommand position. `AMUSSIS_UNTRUSTED_PROJECT` and
+`AMUSSIS_ALLOW_TOOL_EXECUTION` (a comma-separated capability list) are the
+operator-environment equivalents. Invalid booleans and unknown capabilities
+are rejected. `.amussis/config.json` cannot supply this consent.
+
+A refused tool was not spawned; consent probes themselves are also gated. The
+result is explicitly reduced coverage (or a fixer refusal with its remedy), not
+complete empty output that looks clean. A review follow-up child scan receives
+only the consent already established by its operator-parent, both through
+sanitized environment and explicit child arguments; it never grants additional
+capabilities from repository data. Operator consent environment variables are
+also inherited by other children in that process tree; an explicitly permitted
+third-party tool that invokes Amussis again inherits the same grants. They do
+not expand the original permissions and are never persisted, so grant only the
+minimum needed for that invocation.
+
+This is not a sandbox and does not prove a tool safe. It is an operator gate
+around identified execution surfaces. In particular, a permitted build is
+project code and may perform its own actions, including a network operation the
+adapter did not initiate on its behalf.
+
+## Execution and containment bounds
+
+Bare command names are resolved outside the scanned root on every platform;
+the resolver does not search project-local executables. The bounded runner
+applies environment scrubbing finally, rejects `shell=True`, applies per-call
+and configured scan child-process deadlines, terminates the process group/tree
+on timeout, and bounds both output streams while draining excess output. The
+default retained prefix is 1 MiB **per stream**, not the whole child output.
+Truncation is carried on the result separately from the exit status and must
+not be parsed as complete output. A timeout raises a tool failure; it is not a
+successful zero issue result. `AMUSSIS_SCAN_TIMEOUT_SECONDS` establishes the
+shared scan deadline; child language scans inherit that same budget, while a
+fresh top-level scan starts a new one.
+
+Static-analysis review and fixers still require their declared capability gate;
+stdin does not create an exception to bounded execution. File-based fixer
+operations resolve scan-root containment before reading or writing requested
+paths and reject escapes. These controls reduce accidental host impact; they
+do not turn untrusted code into trusted code or replace meaningful operator
+review. Timing, output caps and process-group cleanup are operational bounds,
+not an OS sandbox: explicitly permitted project code can detach its own
+processes, consume host resources, and act outside the scanner's controls.
+A per-call timeout is optional when neither a call deadline nor the configured
+scan deadline is supplied.
+
+## Read-only Git observations
+
+Repository discovery and history reads use bounded argv invocations with the
+project-controlled `core.fsmonitor` extension disabled and hook execution routed
+to `/dev/null`. Supported read-only probes are `rev-parse`, `log --name-only`,
+`check-ignore`, `ls-files`, and narrowly scoped `config --get` display. They
+also override `core.attributesFile=/dev/null` to prevent repository
+configuration from selecting a global attribute source.
+
+Amussis deliberately does **not** run `git status`. That command can read
+`.git/info/attributes`, whose clean/smudge filters may run repository-selected
+commands; `--attr-source` does not override that file. Consequently
+`has_uncommitted` can be `None` (not measured), rather than `True` or `False`,
+and a stored review baseline compares HEAD when available but carries no
+working-tree status hash. These metadata observations are advisory only: an
+unmeasured status is not a clean status and is not itself a trust signal.
+Autofix prints a general checkpoint reminder instead of executing a status
+probe. Branch, repository root, commit history and recorded commit identifiers
+remain observable through the other bounded reads. These safeguards concern
+repository-provided configuration; operator configuration and trusted
+executables outside the tree are not a sandboxed adversary.
+
 ## Review packets
 
 `.amussis/review_packets/` lives inside the scanned tree, so like everything

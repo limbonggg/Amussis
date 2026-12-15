@@ -22,8 +22,8 @@ def test_both_scan_integrity_notices_point_at_the_published_blind_packet(
 ):
     """Neither scan notice names a file; both carry the same pointer sentence."""
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=89.0,
             objective=92.0,
@@ -100,13 +100,15 @@ def test_show_diff_summary_prints_changes_and_suspects(capsys):
     assert "3 reopened" in out
     assert "Skipped auto-resolve for: unused, smells" in out
     assert "scan --force-resolve" in out
-    assert "plan resolve" in out
+    assert "does not bypass" in out
+    assert "stays OPEN" in out
+    assert "retires the finding" not in out
 
 
 def test_show_score_delta_handles_unavailable_scores(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=None,
             objective=None,
@@ -127,8 +129,8 @@ def test_show_score_delta_handles_unavailable_scores(monkeypatch, capsys):
 
 def test_show_score_delta_prints_scores_and_wontfix_gap(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=90.0,
             objective=88.0,
@@ -145,17 +147,17 @@ def test_show_score_delta_prints_scores_and_wontfix_gap(monkeypatch, capsys):
         prev_verified=78.0,
     )
     out = capsys.readouterr().out
-    assert "overall 90.0/100" in out
-    assert "objective 88.0/100" in out
-    assert "strict 80.0/100" in out
-    assert "verified 79.0/100" in out
+    assert "overall 90/100" in out
+    assert "objective 88/100" in out
+    assert "strict 80/100" in out
+    assert "verified 79/100" in out
     assert "gap between overall and strict" in out
 
 
 def test_show_score_delta_prints_legend_on_first_scan(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=90.0,
             objective=88.0,
@@ -179,8 +181,8 @@ def test_show_score_delta_prints_legend_on_first_scan(monkeypatch, capsys):
 
 def test_show_score_delta_hides_legend_on_subsequent_scans(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=95.0,
             objective=94.0,
@@ -204,8 +206,8 @@ def test_show_score_delta_hides_legend_on_subsequent_scans(monkeypatch, capsys):
 def test_show_score_delta_shows_legend_in_agent_environment(monkeypatch, capsys):
     """Agent environments always see the score legend, even on subsequent scans."""
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=95.0,
             objective=94.0,
@@ -229,8 +231,8 @@ def test_show_score_delta_shows_legend_in_agent_environment(monkeypatch, capsys)
 
 def test_show_score_delta_prints_scores_without_open_breakdown(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=95.0,
             objective=95.0,
@@ -254,14 +256,14 @@ def test_show_score_delta_prints_scores_without_open_breakdown(monkeypatch, caps
         prev_verified=90.0,
     )
     out = capsys.readouterr().out
-    assert "overall 95.0/100" in out
+    assert "overall 95/100" in out
     assert "open (in-scope)" not in out
 
 
 def test_show_score_delta_surfaces_subjective_integrity_penalty(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=89.0,
             objective=92.0,
@@ -293,8 +295,8 @@ def test_show_score_delta_escalates_repeated_subjective_integrity_penalty(
     monkeypatch, capsys
 ):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=89.0,
             objective=92.0,
@@ -441,8 +443,8 @@ def test_show_post_scan_analysis_warns_when_scan_coverage_reduced(monkeypatch, c
 
 def test_show_score_integrity_surfaces_wontfix_and_ignored(monkeypatch, capsys):
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        integrity_report_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=92.0,
             objective=None,
@@ -563,8 +565,8 @@ def test_print_llm_summary_respects_env_and_includes_dimension_table(
     monkeypatch.setenv("AMUSSIS_AGENT", "1")
     monkeypatch.delenv("CLAUDE_CODE", raising=False)
     monkeypatch.setattr(
-        state_mod,
-        "score_snapshot",
+        scan_reporting_llm_mod,
+        "measured_score_snapshot",
         lambda _state: state_mod.ScoreSnapshot(
             overall=91.0,
             objective=90.0,
@@ -621,7 +623,10 @@ def test_print_llm_summary_respects_env_and_includes_dimension_table(
     out = capsys.readouterr().out
     assert "INSTRUCTIONS FOR AGENTS" in out
     assert "Lifecycle: scan → review → workflow → triage (`amussis plan triage`) → execute via `amussis next`" in out
-    assert "Overall score:   91.0/100" in out
+    assert "Strict score:    88/100" in out
+    assert "Overall score:   91/100" in out
+    assert "Objective score: 90/100" in out
+    assert "Verified score:  87/100" in out
     assert "| Dimension | Health | Strict | Issues | Tier | Action |" in out
     assert "| **Subjective Dimensions** |" in out
     assert "Ignored: 4 (by 2 patterns)" in out

@@ -14,6 +14,7 @@ import amussis.languages._framework.base.shared_phases_prefetch as prefetch_mod
 import amussis.languages._framework.base.shared_phases_structural as structural_mod
 import amussis.languages._framework.generic_support.structural as generic_structural_mod
 from amussis.engine.contracts.zones import Zone
+from amussis.engine.detectors.jscpd_adapter import JscpdResult
 from amussis.languages._framework.base.types import LangSecurityResult
 
 
@@ -53,7 +54,11 @@ def test_phase_dupes_filters_non_production_functions(monkeypatch) -> None:
 
 def test_phase_boilerplate_duplication_handles_none_and_entries(monkeypatch) -> None:
     lang = SimpleNamespace(zone_map=None)
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: None)
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=None),
+    )
     issues, potentials = review_mod.phase_boilerplate_duplication(Path("."), lang)
     assert issues == []
     assert potentials == {}
@@ -70,7 +75,11 @@ def test_phase_boilerplate_duplication_handles_none_and_entries(monkeypatch) -> 
             ],
         }
     ]
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: entries)
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=entries),
+    )
     monkeypatch.setattr(review_mod, "_filter_boilerplate_entries_by_zone", lambda items, _zone, **_kwargs: items)
 
     issues, potentials = review_mod.phase_boilerplate_duplication(Path("."), lang)
@@ -95,7 +104,11 @@ def test_phase_boilerplate_duplication_honors_language_minimum(monkeypatch) -> N
         for window in (7, 8)
     ]
     lang = SimpleNamespace(zone_map=None, boilerplate_min_lines=8)
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: entries)
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=entries),
+    )
 
     issues, _potentials = review_mod.phase_boilerplate_duplication(Path("."), lang)
 
@@ -128,9 +141,9 @@ def test_phase_boilerplate_duplication_reuses_cached_entries(monkeypatch, tmp_pa
 
     def _fake_detect(_path):
         calls["count"] += 1
-        return entries
+        return JscpdResult(entries=entries)
 
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", _fake_detect)
+    monkeypatch.setattr(review_mod, "detect_with_jscpd_result", _fake_detect)
     monkeypatch.setattr(review_mod, "_filter_boilerplate_entries_by_zone", lambda items, _zone, **_kwargs: items)
 
     first_issues, first_potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
@@ -175,13 +188,19 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
     monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
     monkeypatch.setattr(
         prefetch_mod,
-        "detect_with_jscpd",
-        lambda _path: (calls.__setitem__("count", calls["count"] + 1), entries)[1],
+        "detect_with_jscpd_result",
+        lambda _path: (
+            calls.__setitem__("count", calls["count"] + 1),
+            JscpdResult(entries=entries),
+        )[1],
     )
     monkeypatch.setattr(
         review_mod,
-        "detect_with_jscpd",
-        lambda _path: (calls.__setitem__("count", calls["count"] + 1), entries)[1],
+        "detect_with_jscpd_result",
+        lambda _path: (
+            calls.__setitem__("count", calls["count"] + 1),
+            JscpdResult(entries=entries),
+        )[1],
     )
     monkeypatch.setattr(review_mod, "_filter_boilerplate_entries_by_zone", lambda items, _zone, **_kwargs: items)
 
@@ -200,12 +219,12 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
 def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasured(
     monkeypatch, tmp_path
 ) -> None:
-    """A prefetch that resolved to ``None`` must not be re-run synchronously.
+    """A prefetch that resolved unmeasured must not be re-run synchronously.
 
-    ``detect_with_jscpd`` returns ``None`` when jscpd produced no report. Before
-    the sentinel, ``_consume_prefetch_result`` returned ``None`` for both "no
-    future" and "future resolved to None", so the phase ran the external tool a
-    second time (up to another 120s) and re-printed the warning.
+    ``detect_with_jscpd_result`` returns ``entries=None`` when jscpd produced
+    no report. Before the sentinel, ``_consume_prefetch_result`` conflated "no
+    future" with "future resolved unmeasured", so the phase ran the external
+    tool a second time (up to another 120s) and re-printed the warning.
     """
 
     class _ImmediateExecutor:
@@ -227,13 +246,19 @@ def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasur
     monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
     monkeypatch.setattr(
         prefetch_mod,
-        "detect_with_jscpd",
-        lambda _path: (calls.__setitem__("count", calls["count"] + 1), None)[1],
+        "detect_with_jscpd_result",
+        lambda _path: (
+            calls.__setitem__("count", calls["count"] + 1),
+            JscpdResult(entries=None),
+        )[1],
     )
     monkeypatch.setattr(
         review_mod,
-        "detect_with_jscpd",
-        lambda _path: (calls.__setitem__("count", calls["count"] + 1), None)[1],
+        "detect_with_jscpd_result",
+        lambda _path: (
+            calls.__setitem__("count", calls["count"] + 1),
+            JscpdResult(entries=None),
+        )[1],
     )
 
     prefetch_mod.prewarm_review_phase_detectors(
@@ -290,10 +315,10 @@ def test_phase_boilerplate_duplication_runs_jscpd_when_prefetch_failed(
 
     def _fake_detect(_path):
         calls["count"] += 1
-        return entries
+        return JscpdResult(entries=entries)
 
     monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _FailingExecutor())
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", _fake_detect)
+    monkeypatch.setattr(review_mod, "detect_with_jscpd_result", _fake_detect)
     monkeypatch.setattr(
         review_mod,
         "_filter_boilerplate_entries_by_zone",
@@ -315,6 +340,73 @@ def test_phase_boilerplate_duplication_runs_jscpd_when_prefetch_failed(
     assert calls["count"] == 1
     assert len(issues) == 1
     assert potentials == {"boilerplate_duplication": 2}
+
+def test_phase_boilerplate_duplication_prefetched_refusal_records_remedy(
+    monkeypatch, tmp_path
+) -> None:
+    """A prefetched consent refusal reaches the phase as refusal coverage.
+
+    The future resolves to a refusal ``JscpdResult``: the phase must not
+    re-run jscpd synchronously, must not cache the non-result, and must
+    record the exact policy remedy under the refusal reason.
+    """
+
+    class _ImmediateExecutor:
+        def submit(self, fn, *args, **kwargs):
+            future: concurrent.futures.Future = concurrent.futures.Future()
+            future.set_result(fn(*args, **kwargs))
+            return future
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("print('a')\n")
+    calls = {"count": 0}
+    refusal = (
+        "tool execution refused in --untrusted-project mode: this tool "
+        "requires allowed capabilities (reads_project_config); rerun with "
+        "--allow-tool-execution reads_project_config to allow it; the tool "
+        "was not run"
+    )
+    refused = JscpdResult(entries=None, refusal=refusal)
+    lang = SimpleNamespace(
+        zone_map=None,
+        name="python",
+        review_cache={},
+        file_finder=lambda _path: ["src/a.py"],
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    def _fake_detect(_path):
+        calls["count"] += 1
+        return refused
+
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    monkeypatch.setattr(prefetch_mod, "detect_with_jscpd_result", _fake_detect)
+    monkeypatch.setattr(review_mod, "detect_with_jscpd_result", _fake_detect)
+
+    prefetch_mod.prewarm_review_phase_detectors(
+        tmp_path,
+        lang,
+        [
+            SimpleNamespace(
+                label="Boilerplate duplication",
+                run=review_mod.phase_boilerplate_duplication,
+            )
+        ],
+    )
+    assert calls["count"] == 1
+    issues, potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
+
+    assert calls["count"] == 1
+    assert issues == []
+    assert potentials == {}
+    record = lang.detector_coverage["boilerplate_duplication"]
+    assert record["reason"] == "tool_execution_refused"
+    assert record["confidence"] == 0.0
+    assert record["remediation"] == refusal
+    assert "refused" in record["summary"]
+    assert cache_mod._boilerplate_cache(lang.review_cache, "python") == {}
+
 
 def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
     """Prewarm-derived file lists + fingerprints must not be recomputed."""
@@ -346,7 +438,11 @@ def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
         "_filter_boilerplate_entries_by_zone",
         lambda items, _zone, **_kwargs: items,
     )
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: [])
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=[]),
+    )
 
     phases = [
         SimpleNamespace(label="Security", run=review_mod.phase_security),

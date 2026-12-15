@@ -1029,7 +1029,8 @@ class TestRealJavascriptPluginDetect:
     def _patch_runtime(monkeypatch, stdout: str):
         import subprocess
 
-        monkeypatch.setattr(subprocess, "run", _fake_tool_run(stdout))
+        import amussis.languages._framework.generic_parts.tool_runner as _tr
+        monkeypatch.setattr(_tr, "run_bounded", _fake_tool_run(stdout))
         monkeypatch.setattr(
             detect_mod, "command_runtime", lambda args: SimpleNamespace(config={}, settings=ConfigView.from_mapping({}))
         )

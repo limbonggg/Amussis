@@ -252,8 +252,8 @@ def _doc(path: Path) -> dict[str, Any]:
 
 
 class TestLadderV3ToV4:
-    def test_current_version_is_5(self):
-        assert CURRENT_VERSION == 5
+    def test_current_version_is_6(self):
+        assert CURRENT_VERSION == 6
 
     def test_ladder_has_v3_to_v4_step(self):
         steps = {(s.from_version, s.to_version) for s in STATE_MIGRATIONS}
@@ -262,8 +262,8 @@ class TestLadderV3ToV4:
     def test_v3_advances_and_rekeys_in_memory(self):
         state = _v3_state()
         report = migrate_state_version(state)
-        assert report.applied == ["v3->v4", "v4->v5"]
-        assert state["version"] == 5
+        assert report.applied == ["v3->v4", "v4->v5", "v5->v6"]
+        assert state["version"] == 6
         assert "unused::src/calculator.py::os" in state["work_items"]
 
     def test_v4_is_noop(self):
@@ -384,7 +384,7 @@ class TestPlanRewrite:
     def test_state_file_migrated_and_persisted(self, tmp_path: Path):
         state_path, _plan_path = _migrate(tmp_path)
         document = _doc(state_path)
-        assert document["version"] == 5
+        assert document["version"] == 6
         assert "unused::src/calculator.py::os" in document["work_items"]
 
     def test_failure_leaves_both_files_unmigrated(self, tmp_path: Path,
@@ -419,7 +419,7 @@ class TestPlanRewrite:
         # documents, never stamp v4 over v3 plan refs.
         state_path, plan_path = _seed(tmp_path)
         mutate_state(lambda s: None, state_path)
-        assert _doc(state_path)["version"] == 5
+        assert _doc(state_path)["version"] == 6
         plan = _doc(plan_path)
         assert plan["queue_order"][0] == "unused::src/calculator.py::os"
         assert plan["execution_log"][0]["issue_ids"] == \
@@ -445,7 +445,7 @@ class TestPlanRewrite:
         before_plan = plan_path.read_text(encoding="utf-8")
         mutate_state_and_plan(lambda s, p: None, state_path, plan_path=plan_path)
         after_state = _doc(state_path)
-        assert after_state["version"] == 5
+        assert after_state["version"] == 6
         assert "unused::src/calculator.py::os" in after_state["work_items"]
         # plan bytes may differ only by the door's own save; refs unchanged
         assert _load_plan(plan_path)["queue_order"][0] == \

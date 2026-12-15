@@ -219,9 +219,9 @@ def test_csharp_scan_uses_roslyn_cmd_override_from_lang_config(monkeypatch):
     captured: dict[str, object] = {}
 
     def _fake_run(*args, **kwargs):
-        # subprocess.run is one globally shared function object, so this patch
-        # sees every subprocess in the scan (including discovery's git
-        # enumeration). Keep only the roslyn invocation this test is about.
+        # Keep only the roslyn invocation this test is about: the
+        # deps.run_bounded seam sees just the Roslyn call, but the
+        # cmd[0] filter keeps the capture scoped to it regardless.
         cmd = args[0] if args else []
         if isinstance(cmd, list) and cmd and "roslyn" in str(cmd[0]):
             captured["args"] = args
@@ -229,7 +229,7 @@ def test_csharp_scan_uses_roslyn_cmd_override_from_lang_config(monkeypatch):
         return _Proc()
 
     monkeypatch.setattr(
-        "amussis.languages.csharp.detectors.deps.subprocess.run", _fake_run
+        "amussis.languages.csharp.detectors.deps.run_bounded", _fake_run
     )
 
     config = CSharpConfig()

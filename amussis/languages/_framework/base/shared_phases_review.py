@@ -11,12 +11,14 @@ from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.detectors.dupes import detect_duplicates
-from amussis.engine.detectors.jscpd_adapter import detect_with_jscpd
+from amussis.engine.detectors.jscpd_adapter import (
+    JscpdResult,
+    detect_with_jscpd_result,
+)
 from amussis.engine.detectors.security.detector import (
     detect_security_issues as _engine_detect_security_issues,
 )
 from amussis.engine.detectors.test_coverage.degradation import (
-    HookDegradationTracker,
     hook_degradation_tracker,
 )
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
@@ -42,6 +44,11 @@ from amussis.languages._framework.base.shared_phases_prefetch import (
     _PREFETCH_SECURITY_KEY,
     _consume_detector_inputs,
     _consume_prefetch_result,
+)
+from amussis.languages._framework.base.shared_phases_review_coverage import (
+    _record_boilerplate_unavailable,
+    _record_dupes_truncation_coverage,
+    _record_test_coverage_degradation,
 )
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
@@ -95,39 +102,6 @@ def _filter_typed_detector_entries(
     """
     return filter_entries(zone_map, cast(list[dict[str, Any]], entries), detector)
 
-
-
-
-def _record_dupes_truncation_coverage(
-    lang: LangRuntimeContract, truncated_pairs: int
-) -> None:
-    """Surface cache-cap pair loss as reduced dupes coverage."""
-    if truncated_pairs <= 0:
-        return
-    _record_detector_coverage(
-        lang,
-        DetectorCoverageStatus(
-            detector="dupes",
-            status="reduced",
-            confidence=0.95,
-            summary=(
-                f"Duplicates near-pair cache truncated {truncated_pairs} "
-                "pair(s) at the 20,000-pair cap; cold and warm scans can "
-                "report different duplicate clusters."
-            ),
-            impact=(
-                "Duplicate-cluster evidence is incomplete: pairs beyond "
-                "the cache cap are not replayed on warm rescans."
-            ),
-            remediation=(
-                "Raise the workspace's effective pair volume below the cap "
-                "(fewer near-duplicate functions) or accept the reduced "
-                "coverage; the cap bounds detector-cache size."
-            ),
-            tool="dupes",
-            reason="near_pair_truncation",
-        ),
-    )
 
 
 def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
@@ -189,12 +163,24 @@ def phase_boilerplate_duplication(
         if isinstance(cache, dict)
         else None
     )
+    refusal: str | None = None
     if entries is None:
         prefetched = _consume_prefetch_result(lang, _PREFETCH_BOILERPLATE_KEY)
-        if prefetched is _NO_PREFETCH:
-            entries = detect_with_jscpd(path)
-        else:
-            entries = prefetched if isinstance(prefetched, list) else None
+        raw_result = (
+            detect_with_jscpd_result(path)
+            if prefetched is _NO_PREFETCH
+            else prefetched
+        )
+        # A future that resolved to a non-result shape ran the tool but
+        # measured nothing: keep it authoritative (no synchronous re-run),
+        # mirroring the old non-list -> None consumption.
+        result = (
+            raw_result
+            if isinstance(raw_result, JscpdResult)
+            else JscpdResult(entries=None)
+        )
+        entries = result.entries
+        refusal = result.refusal
         if isinstance(cache, dict) and entries is not None:
             _store_cached_boilerplate_entries(
                 cache,
@@ -202,29 +188,7 @@ def phase_boilerplate_duplication(
                 entries=entries,
             )
     if entries is None:
-        _record_detector_coverage(
-            lang,
-            DetectorCoverageStatus(
-                detector="boilerplate_duplication",
-                status="reduced",
-                confidence=0.0,
-                summary=(
-                    "Boilerplate duplication was not measured: jscpd produced "
-                    "no usable report."
-                ),
-                impact=(
-                    "Repeated code blocks in this language are unreported, so "
-                    "duplication evidence and the duplication score may be "
-                    "incomplete."
-                ),
-                remediation=(
-                    "Verify that jscpd can run on this path and emit its JSON "
-                    "report, then rerun the scan."
-                ),
-                tool="jscpd",
-                reason="jscpd_unavailable",
-            ),
-        )
+        _record_boilerplate_unavailable(lang, refusal)
         return [], {}
     entries = _filter_boilerplate_entries_by_zone(
         entries, lang.zone_map, scan_root=path
@@ -456,74 +420,6 @@ def phase_security(
         )
 
     return results, {"security": potential}
-
-
-def _record_test_coverage_degradation(
-    lang: LangRuntimeContract,
-    degradation: HookDegradationTracker,
-) -> None:
-    """Report test-coverage hook degradation through the scan-coverage channel.
-
-    A missing or failing language hook does not make the detector quiet, it makes
-    it generic: ``has_testable_logic`` falls back to "everything is testable", so
-    the untested count inflates and the score drops with no visible cause. Both
-    failure modes are reported once per phase through ``_record_detector_coverage``
-    so they reach the existing "Score Integrity" / coverage-warning surfaces.
-
-    A language that simply has no hook is ``absent``, not degraded, and reports
-    nothing — that is the intended behaviour for 23 of the 33 languages.
-    """
-    for lang_name, error in degradation.load_failures.items():
-        lookups = degradation.load_failure_counts.get(lang_name, 0)
-        lookup_text = f"{lookups} lookup{'s' if lookups != 1 else ''}"
-        detail = f" ({error})" if error else ""
-        _record_detector_coverage(
-            lang,
-            DetectorCoverageStatus(
-                detector="test_coverage",
-                status="reduced",
-                confidence=0.5,
-                summary=(
-                    f"Language hook '{lang_name}' failed to load after {lookup_text}"
-                    f"{detail}; generic heuristics treated every production file as "
-                    "testable."
-                ),
-                impact=(
-                    "Untested-file counts are inflated and the coverage score is "
-                    "lower than the codebase justifies."
-                ),
-                remediation=(
-                    f"Fix the '{lang_name}' language module import error and rerun the scan."
-                ),
-                tool="",
-                reason="hook_load_failed",
-            ),
-        )
-
-    for hook_name, count in degradation.execution_failure_counts.items():
-        files = degradation.execution_failures.get(hook_name, [])
-        file_text = f" (first: {', '.join(files)})" if files else ""
-        _record_detector_coverage(
-            lang,
-            DetectorCoverageStatus(
-                detector="test_coverage",
-                status="reduced",
-                confidence=0.6,
-                summary=(
-                    f"'{hook_name}' hook raised on {count} file"
-                    f"{'s' if count != 1 else ''}{file_text}; the generic fallback "
-                    "was used instead."
-                ),
-                impact=(
-                    "Affected files were classified without the language-aware hook."
-                ),
-                remediation=(
-                    f"Fix the '{hook_name}' hook in the language module and rerun the scan."
-                ),
-                tool="",
-                reason="hook_execution_failed",
-            ),
-        )
 
 
 def phase_test_coverage(

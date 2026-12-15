@@ -281,7 +281,7 @@ def test_update_living_plan_after_resolve_reconciles_when_queue_drains(
         living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: None
     )
     monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
-    monkeypatch.setattr(living_plan_mod, "live_planned_queue_empty", lambda _plan: True)
+    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
     monkeypatch.setattr(
         living_plan_mod,
         "target_strict_for_state",
@@ -333,7 +333,7 @@ def test_update_living_plan_after_resolve_skips_reconcile_without_state(
         living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: None
     )
     monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
-    monkeypatch.setattr(living_plan_mod, "live_planned_queue_empty", lambda _plan: True)
+    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
     monkeypatch.setattr(
         living_plan_mod,
         "reconcile_plan",
@@ -377,7 +377,7 @@ def test_update_living_plan_after_resolve_reconciles_once_when_invalidated_and_d
         living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: True
     )
     monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
-    monkeypatch.setattr(living_plan_mod, "live_planned_queue_empty", lambda _plan: True)
+    monkeypatch.setattr(living_plan_mod, "queue_boundary_ready", lambda *_a, **_k: True)
     monkeypatch.setattr(
         living_plan_mod,
         "target_strict_for_state",
@@ -408,6 +408,116 @@ def test_update_living_plan_after_resolve_reconciles_once_when_invalidated_and_d
         ("target", state, {}),
         ("reconcile", 97.0),
     ]
+
+
+def _living_resolve_mocks(monkeypatch, plan, seen):
+    monkeypatch.setattr(living_plan_mod, "has_living_plan", lambda _p=None: True)
+    monkeypatch.setattr(living_plan_mod, "load_plan", lambda _p=None: plan)
+
+    def _purge(_plan, ids):
+        _plan["queue_order"] = [
+            item for item in _plan["queue_order"] if item not in set(ids)
+        ]
+        return 1
+
+    monkeypatch.setattr(living_plan_mod, "purge_ids", _purge)
+    monkeypatch.setattr(living_plan_mod, "auto_complete_steps", lambda _plan, **_kw: [])
+    monkeypatch.setattr(living_plan_mod, "append_log_entry", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        living_plan_mod, "add_uncommitted_issues", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        living_plan_mod, "invalidate_postflight_scan", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(living_plan_mod, "save_plan", lambda _plan, _p=None: None)
+    monkeypatch.setattr(
+        living_plan_mod,
+        "target_strict_for_state",
+        lambda state, config=None: 97.0,
+    )
+    monkeypatch.setattr(
+        living_plan_mod,
+        "reconcile_plan",
+        lambda *_a, **_k: seen.append("reconcile"),
+    )
+    monkeypatch.setattr(
+        living_plan_mod,
+        "maybe_append_execution_drain",
+        lambda *_a, **_k: seen.append("drain"),
+    )
+    monkeypatch.setattr(
+        living_plan_mod,
+        "maybe_append_entered_planning",
+        lambda *_a, **_k: seen.append("planning"),
+    )
+
+
+def _queued_issue(issue_id: str, *, status: str) -> dict:
+    return {
+        "id": issue_id,
+        "detector": "unused",
+        "status": status,
+        "file": "src/a.py",
+        "tier": 1,
+        "confidence": "high",
+        "summary": issue_id,
+        "detail": {},
+    }
+
+
+def test_update_living_plan_reconciles_when_remaining_queued_id_is_closed(
+    monkeypatch,
+) -> None:
+    """A closed queued record left behind must not stall the boundary.
+
+    Resolving ``unused::a`` purges it; ``unused::b`` stays queued but is
+    already fixed in state, so the resolve still reconciles and appends
+    the execution drain.
+    """
+    plan = {"queue_order": ["unused::a", "unused::b"], "overrides": {}, "clusters": {}}
+    seen: list[str] = []
+    _living_resolve_mocks(monkeypatch, plan, seen)
+    state = {
+        "issues": {
+            "unused::a": _queued_issue("unused::a", status="open"),
+            "unused::b": _queued_issue("unused::b", status="fixed"),
+        }
+    }
+
+    living_plan_mod.update_living_plan_after_resolve(
+        args=_args(status="fixed", note="done"),
+        all_resolved=["unused::a"],
+        attestation="attest",
+        state=state,
+    )
+
+    assert "reconcile" in seen
+    assert "drain" in seen
+
+
+def test_update_living_plan_holds_boundary_for_absent_id_with_unreadable_sibling(
+    monkeypatch, tmp_path
+) -> None:
+    """An absent queued id beside an unreadable sibling state stays held."""
+    (tmp_path / "state-rust.json").write_text("not json", encoding="utf-8")
+    plan = {
+        "queue_order": ["unused::a", "unused::foreign"],
+        "overrides": {},
+        "clusters": {},
+    }
+    seen: list[str] = []
+    _living_resolve_mocks(monkeypatch, plan, seen)
+    state = {"issues": {"unused::a": _queued_issue("unused::a", status="open")}}
+
+    living_plan_mod.update_living_plan_after_resolve(
+        args=_args(status="fixed", note="done"),
+        all_resolved=["unused::a"],
+        attestation="attest",
+        state=state,
+        state_file=tmp_path / "state.json",
+    )
+
+    assert seen == []
 
 
 def test_update_living_plan_after_resolve_handles_plan_exceptions(

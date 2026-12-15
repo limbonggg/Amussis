@@ -13,6 +13,7 @@ import pytest
 import amussis.base.discovery.source as _discovery_source_mod
 from amussis.engine._scoring.detection import detector_pass_rate
 from amussis.engine._scoring.policy.core import HOLISTIC_POTENTIAL
+from amussis.engine.state_api import potential_value
 from amussis.intelligence.narrative.core import _count_open_by_detector
 from amussis.intelligence.review import (
     DIMENSION_PROMPTS,
@@ -881,7 +882,11 @@ class TestImportHolisticIssues:
         _call_import_holistic_issues(issues_data, state, "python")
 
         pots = state.get("potentials", {})
-        assert pots.get("python", {}).get("review") == HOLISTIC_POTENTIAL
+        review = pots.get("python", {}).get("review")
+        assert potential_value(review) == HOLISTIC_POTENTIAL
+        assert review["unit"] == "file"
+        assert review["scope"] == "project"
+        assert review["complete"] is True
 
     def test_issue_id_contains_holistic(self):
         state = empty_state()

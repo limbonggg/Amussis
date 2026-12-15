@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.python.detectors import unused as unused_mod
 
 
@@ -37,8 +38,8 @@ class TestMissingLinterIsNotACleanResult:
     def test_pyflakes_module_absent_is_unavailable(self, tmp_path, monkeypatch):
         _no_module_installed(monkeypatch)
         monkeypatch.setattr(
-            unused_mod.subprocess,
-            "run",
+            unused_mod,
+            "run_bounded",
             lambda *a, **k: pytest.fail("pyflakes must not be invoked when absent"),
         )
 
@@ -48,8 +49,8 @@ class TestMissingLinterIsNotACleanResult:
         monkeypatch.setattr(unused_mod, "resolve_tool_path", lambda tool, root, **k: None)
         _no_module_installed(monkeypatch)
         monkeypatch.setattr(
-            unused_mod.subprocess,
-            "run",
+            ruff_cli,
+            "run_bounded",
             lambda *a, **k: pytest.fail("ruff must not be invoked when absent"),
         )
 

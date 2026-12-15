@@ -336,7 +336,7 @@ def test_block_with_frozen_score():
     block = format_queue_block(b, frozen_score=74.4)
     texts = [text for text, _style in block]
     joined = "\n".join(texts)
-    assert "74.4" in joined
+    assert "strict 74/100" in joined
     assert "frozen at plan start" in joined
 
 
@@ -721,7 +721,7 @@ def test_frozen_score_prints_score_and_queue(capsys):
     breakdown = QueueBreakdown(queue_total=10)
     print_frozen_score_with_queue_context(breakdown, frozen_strict=74.4)
     output = capsys.readouterr().out
-    assert "74.4" in output
+    assert "strict 74/100" in output
     assert "10" in output
     assert "will not update" not in output
     assert "final verified score is measured" in output
@@ -731,7 +731,7 @@ def test_frozen_score_with_breakdown(capsys):
     b = QueueBreakdown(queue_total=100, plan_ordered=50)
     print_frozen_score_with_queue_context(b, frozen_strict=80.0)
     output = capsys.readouterr().out
-    assert "80.0" in output
+    assert "strict 80/100" in output
     assert "Queue:" in output
     assert "100 items" in output
 
@@ -745,7 +745,7 @@ def test_reveal_uses_frozen_path_when_plan_active_and_queue_remaining(capsys):
     ):
         print_execution_or_reveal({}, MagicMock(), plan)
     output = capsys.readouterr().out
-    assert "80.0" in output
+    assert "strict 80/100" in output
     assert "Queue:" in output
 
 
@@ -867,7 +867,7 @@ def test_reveal_shows_frozen_when_objective_remains(capsys):
     ):
         print_execution_or_reveal({}, MagicMock(), plan)
     output = capsys.readouterr().out
-    assert "80.0" in output
+    assert "strict 80/100" in output
     assert "Queue:" in output
     assert "Objective queue complete" not in output
 
@@ -876,7 +876,7 @@ def test_frozen_reveal_with_live_delta_does_not_claim_score_is_pinned(capsys):
     """A live score that moved since plan start must not sit above "will not update".
 
     Measured: a review import recomputes strict immediately, so the block shows
-    ``Score: strict 82.8/100 (plan start: 97.1, -14.3)`` while the old guidance
+    ``Score: strict 82/100 (plan start: 97, -14.3)`` while the old guidance
     sentence claimed the score would not update until a scan. The guidance now
     names what actually locks in: the final verified measurement at scan time.
     """
@@ -891,7 +891,7 @@ def test_frozen_reveal_with_live_delta_does_not_claim_score_is_pinned(capsys):
     ):
         print_execution_or_reveal(state, MagicMock(), plan)
     output = capsys.readouterr().out
-    assert "Score: strict 82.8/100 (plan start: 97.1, -14.3)" in output
+    assert "Score: strict 82/100 (plan start: 97, -14.3)" in output
     assert "Score will not update until" not in output
     assert "final verified score is measured" in output
 

@@ -997,7 +997,10 @@ class TestWontfixAutoResolution:
         pots = st["potentials"]["python"]
         assert pots["unused"] == 10
         assert pots["smells"] == 20
-        assert pots["review"] == 3
+        # Fresh writes are two-slot records (schema v6); preserved entries
+        # keep the shape they arrived in.
+        assert pots["review"]["value"] == 3
+        assert pots["review"]["complete"] is True
 
     def test_zero_active_checks_defaults_objective_to_neutral(self):
         """When all detector potentials are zero and no assessments exist,

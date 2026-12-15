@@ -460,19 +460,35 @@ def test_next_lint_uses_installed_version(tmp_path, monkeypatch, version, eslint
     _write(tmp_path, "node_modules/next/package.json", json.dumps({"version": version}))
     calls = []
 
-    def fake_phase(label, cmd, *args, **kwargs):
+    capabilities_seen = []
+
+    def fake_phase(
+        label, cmd, _fmt, tool_id, _tier, *, confidence="medium", capabilities=None
+    ):
+        capabilities_seen.append(capabilities)
+
         def run(root, lang):
             calls.append((cmd, root))
             return [], {"next_lint": 1}
+
         return SimpleNamespace(
             label=label,
             run=run,
             slow=False,
-            detector_ids=("next_lint",),
+            detector_ids=(tool_id,),
+            tool_capabilities=(
+                tuple(capabilities)
+                if isinstance(capabilities, (list, tuple, set, frozenset))
+                else None
+            ),
         )
 
     monkeypatch.setattr(phases, "make_tool_phase", fake_phase)
     phase = phases._framework_tool_phase(NEXTJS_SPEC, NEXTJS_SPEC.tools[0])
+    assert phase.tool_capabilities == NEXTJS_SPEC.tools[0].capabilities
+    assert capabilities_seen and all(
+        seen == NEXTJS_SPEC.tools[0].capabilities for seen in capabilities_seen
+    )
     assert phase.run(tmp_path, _FakeLang()) == ([], {"next_lint": 1})
     expected = (
         'npx --no-install eslint "**/*.{js,jsx,ts,tsx}" --format json'

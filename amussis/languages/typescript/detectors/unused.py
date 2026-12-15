@@ -17,15 +17,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
-from amussis.base.exec_resolution import (
-    build_child_env,
-    prepare_spawn_command,
-    resolve_tool_path,
-)
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, print_table
+from amussis.base.process_runner import run_bounded
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages.typescript.detectors.unused_fallback import (
     _contains_deno_markers,
     _extract_import_names,
@@ -42,7 +40,12 @@ TS6192_RE = re.compile(
     r"^(.+)\((\d+),(\d+)\): error TS6192: All imports in import declaration are unused\."
 )
 logger = logging.getLogger(__name__)
-_proc_runtime = subprocess
+
+# tsc is project-installed code here (``node_modules/.bin/tsc`` wins, then
+# ``npx --no-install tsc`` against the local install) and it interprets the
+# project's tsconfig chain. Both capabilities are the operator consent an
+# --untrusted-project scan needs before either tsc spawn below.
+TSC_CAPABILITIES = ("executes_project_tool", "reads_project_config")
 
 _detect_unused_fallback = detect_unused_fallback
 _should_use_deno_fallback = should_use_deno_fallback
@@ -107,6 +110,9 @@ def _run_tsc_unused_check(
     Prefers the nearest ancestor's `node_modules/.bin/tsc`, then
     `npx --no-install tsc`, then bare `tsc`.
     """
+    refusal = tool_execution_refusal(TSC_CAPABILITIES)
+    if refusal is not None:
+        raise CommandError(refusal)
     cmd = _tsc_prefix(project_root)
 
     with TemporaryDirectory(prefix="amussis-tsc-") as scratch:
@@ -126,33 +132,41 @@ def _run_tsc_unused_check(
             "false",
             *options,
         ]
-        return _proc_runtime.run(  # nosec B603
-            prepare_spawn_command(full_cmd),
-            capture_output=True,
-            text=True,
+        # Bounded runner: direct argv (shim wrapping and env scrubbing
+        # happen inside), per-stream caps, ambient scan deadline, and
+        # process-tree termination on timeout. ``scan_root`` is the
+        # project the compiler runs against, so Windows taskkill
+        # resolves outside the scanned tree.
+        return run_bounded(
+            full_cmd,
             cwd=project_root,
             timeout=120,
-            env=build_child_env(),
+            scan_root=project_root,
         )
 
 
 def _show_config(project_root: Path, tsconfig_path: Path) -> str | None:
     """Ask tsc to resolve JSONC/extends for one config, best effort."""
+    if tool_execution_refusal(TSC_CAPABILITIES) is not None:
+        return None
     try:
-        shown = _proc_runtime.run(  # nosec B603
-            prepare_spawn_command([
+        shown = run_bounded(
+            [
                 *_tsc_prefix(project_root),
                 "--project",
                 str(tsconfig_path),
                 "--showConfig",
-            ]),
-            capture_output=True,
-            text=True,
+            ],
             cwd=project_root,
             timeout=120,
-            env=build_child_env(),
+            scan_root=project_root,
         )
-    except (_proc_runtime.SubprocessError, OSError):
+    except (subprocess.SubprocessError, OSError):
+        return None
+    # A truncated config is not a resolved config: best effort already
+    # degrades a failed --showConfig to no references, so a cut stream
+    # takes the same path instead of feeding partial JSON downstream.
+    if getattr(shown, "truncated", False):
         return None
     return getattr(shown, "stdout", "") or ""
 
@@ -217,12 +231,21 @@ def _project_diagnostics(config: Path) -> tuple[list[str], list[Path]]:
         safe_write_text(tmp_path, json.dumps(payload, indent=2))
         try:
             result = _run_tsc_unused_check(config.parent, tmp_path)
-        except (_proc_runtime.SubprocessError, OSError) as exc:
+        except (subprocess.SubprocessError, OSError) as exc:
             raise CommandError(
                 f"Cannot check unused declarations in TypeScript project {config}: {exc}"
             ) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
+    # Truncated compiler output is an incomplete diagnostic set: the
+    # located lines in the kept prefix would read as a measured subset
+    # (or a clean zero), so fail through the same CommandError channel
+    # as an invocation failure instead of extracting partial findings.
+    if getattr(result, "truncated", False):
+        raise CommandError(
+            f"TypeScript unused check failed for {config}: tsc output "
+            f"exceeded the size cap and was truncated\n{result.stdout}{result.stderr}".strip()
+        )
     lines = result.stdout.splitlines() + result.stderr.splitlines()
     located = [
         match

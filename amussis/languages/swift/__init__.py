@@ -13,6 +13,7 @@ generic_tool_lang(
             "id": "swiftlint_violation",
             "tier": 2,
             "fix_cmd": "swiftlint --fix",
+            "capabilities": ["reads_project_config"],
         },
     ],
     depth="shallow",

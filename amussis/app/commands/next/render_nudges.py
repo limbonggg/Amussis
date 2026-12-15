@@ -18,7 +18,7 @@ from amussis.base.enums import Status
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
-from amussis.base.rounding import display_score
+from amussis.base.rounding import display_score, display_score_int
 from amussis.base.output.agent_guidance import (
     SUBJECTIVE_REVIEW_GUIDANCE,
     print_agent_guidance,
@@ -107,6 +107,7 @@ def _render_frozen_queue_status(
     strict_score: float | None,
     plan_start_strict: float | None,
     breakdown: QueueBreakdown | None,
+    plan_start_qualification: str | None = None,
 ) -> bool:
     """Render frozen-score status. Returns True if score was rendered as frozen."""
     mode = score_display_mode(breakdown, plan_start_strict)
@@ -116,6 +117,7 @@ def _render_frozen_queue_status(
         breakdown,
         frozen_strict=plan_start_strict,
         live_score=strict_score,
+        frozen_qualification=plan_start_qualification,
     )
     return True
 
@@ -127,19 +129,21 @@ def _render_north_star(
 ) -> None:
     if strict_score is None:
         return
+    # The gap stays on the one-decimal display value (the truthful distance
+    # to target); only the lead numeral formats as the integer.
     strict_shown = display_score(float(strict_score))
     gap = round(float(target_strict_score) - strict_shown, 1)
     if gap > 0:
         print(
             colorize(
-                f"\n  North star: strict {strict_shown:.1f}/100 → target {target_strict_score:.1f} (+{gap:.1f} needed)",
+                f"\n  North star: strict {display_score_int(strict_shown)}/100 → target {target_strict_score:.1f} (+{gap:.1f} needed)",
                 "cyan",
             )
         )
         return
     print(
         colorize(
-            f"\n  North star: strict {strict_shown:.1f}/100 meets target {target_strict_score:.1f}",
+            f"\n  North star: strict {display_score_int(strict_shown)}/100 meets target {target_strict_score:.1f}",
             "green",
         )
     )
@@ -233,6 +237,7 @@ def render_followup_nudges(
     target_strict_score: float,
     queue_total: int = 0,
     plan_start_strict: float | None = None,
+    plan_start_qualification: str | None = None,
     breakdown: QueueBreakdown | None = None,
 ) -> None:
     subjective_threshold = target_strict_score
@@ -249,6 +254,7 @@ def render_followup_nudges(
         strict_score=strict_score,
         plan_start_strict=plan_start_strict,
         breakdown=breakdown,
+        plan_start_qualification=plan_start_qualification,
     )
     if not rendered_frozen:
         _render_north_star(

@@ -59,6 +59,7 @@ def test_null_optional_mappings_stay_none() -> None:
             "potentials": None,
             "scan_coverage": None,
             "zone_distribution": None,
+            "score_evidence": None,
         }
     )
     for key in (
@@ -68,6 +69,7 @@ def test_null_optional_mappings_stay_none() -> None:
         "potentials",
         "scan_coverage",
         "zone_distribution",
+        "score_evidence",
     ):
         assert payload[key] is None, key
 
@@ -83,6 +85,7 @@ def test_corrupt_mappings_degrade_to_empty_dict_not_the_raw_value() -> None:
             "potentials": [],
             "scan_coverage": "corrupt",
             "zone_distribution": 3,
+            "score_evidence": "corrupt",
         }
     )
     for key in (
@@ -93,8 +96,26 @@ def test_corrupt_mappings_degrade_to_empty_dict_not_the_raw_value() -> None:
         "potentials",
         "scan_coverage",
         "zone_distribution",
+        "score_evidence",
     ):
         assert payload[key] == {}, key
+
+
+def test_score_evidence_passes_through_in_the_status_dialect() -> None:
+    """Null scores beside measured evidence: the consumer can see why."""
+    evidence = {
+        "measured_checks": 0,
+        "coverage": 0.0,
+        "incomplete_detectors": ["unused"],
+        "measured_detectors": [],
+    }
+    payload = _build({"issues": {}, "stats": {}, "score_evidence": evidence})
+    assert payload["score_evidence"] == evidence
+
+
+def test_absent_score_evidence_stays_none() -> None:
+    payload = _build({"issues": {}, "stats": {}})
+    assert payload["score_evidence"] is None
 
 
 def test_absent_stats_reads_as_empty_mapping() -> None:

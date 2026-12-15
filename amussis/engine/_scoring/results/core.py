@@ -7,7 +7,7 @@ from functools import partial
 from typing import TypedDict
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._scoring.detection import detector_stats_by_mode
+from amussis.engine._scoring.detection import detector_stats_by_mode, potential_value
 from amussis.engine._scoring.policy.core import (
     DIMENSIONS,
     SCORING_MODES,
@@ -46,6 +46,7 @@ class _ModeTotals(TypedDict):
     checks: int
     failing: int
     weighted_failures: float
+    pass_rates: list[float]
     detectors: dict[str, dict]
 
 
@@ -65,13 +66,14 @@ def compute_dimension_scores_by_mode(
                 "checks": 0,
                 "failing": 0,
                 "weighted_failures": 0.0,
+                "pass_rates": [],
                 "detectors": {},
             }
             for mode in SCORING_MODES
         }
 
         for detector in dim.detectors:
-            potential = potentials.get(detector, 0)
+            potential = potential_value(potentials.get(detector))
             if potential <= 0:
                 continue
 
@@ -81,6 +83,10 @@ def compute_dimension_scores_by_mode(
                 totals[mode]["checks"] += potential
                 totals[mode]["failing"] += failing
                 totals[mode]["weighted_failures"] += weighted
+                # Bounded per-detector pass rates enter the dimension mean;
+                # raw potential units are never pooled across detectors, so
+                # one detector's volume cannot swamp another's collapse.
+                totals[mode]["pass_rates"].append(pass_rate)
                 totals[mode]["detectors"][detector] = {
                     "potential": potential,
                     "pass_rate": pass_rate,
@@ -90,15 +96,10 @@ def compute_dimension_scores_by_mode(
 
         for mode in SCORING_MODES:
             total_checks = totals[mode]["checks"]
-            if total_checks <= 0:
+            pass_rates = totals[mode]["pass_rates"]
+            if total_checks <= 0 or not pass_rates:
                 continue
-            dim_score = (
-                max(
-                    0.0,
-                    (total_checks - totals[mode]["weighted_failures"]) / total_checks,
-                )
-                * 100
-            )
+            dim_score = (sum(pass_rates) / len(pass_rates)) * 100
             rounded_score = display_score(dim_score)
             results[mode][dim.name] = {
                 "score": rounded_score,

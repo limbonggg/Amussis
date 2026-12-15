@@ -37,6 +37,7 @@ from amussis.app.commands.scan.coverage import (
 from amussis.app.commands.status.render_io import StatusQueryRequest
 from amussis.app.commands.status.summary import print_scan_completeness
 from amussis.base.config import ConfigView
+from amussis.engine.detectors.jscpd_adapter import JscpdResult
 from amussis.engine.scan import (
     PHASE_FAILURE_REASON,
     _run_phases,
@@ -596,11 +597,15 @@ def test_phase_failures_falls_back_to_coverage_for_legacy_runtime() -> None:
 def test_unavailable_jscpd_records_reduced_boilerplate_coverage(
     tmp_path, monkeypatch
 ) -> None:
-    """Kills: returning no record when ``detect_with_jscpd`` reports ``None``."""
+    """Kills: returning no record when ``detect_with_jscpd_result`` reports no entries."""
     config = PythonConfig()
     config.file_finder = lambda _path: []
     lang = make_lang_run(config)
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: None)
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=None),
+    )
 
     issues, potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
 
@@ -627,7 +632,11 @@ def test_completed_empty_jscpd_report_stays_full(tmp_path, monkeypatch) -> None:
     config = PythonConfig()
     config.file_finder = lambda _path: []
     lang = make_lang_run(config)
-    monkeypatch.setattr(review_mod, "detect_with_jscpd", lambda _path: [])
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=[]),
+    )
 
     issues, potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
 
@@ -638,6 +647,52 @@ def test_completed_empty_jscpd_report_stays_full(tmp_path, monkeypatch) -> None:
     persisted = _persist(lang)
     assert persisted["status"] == "full"
     assert persisted["warnings"] == []
+
+
+def test_refused_jscpd_records_refusal_remedy_not_generic_advice(
+    tmp_path, monkeypatch
+) -> None:
+    """Kills: collapsing a consent refusal into the generic unavailable record.
+
+    A refused jscpd is not missing or broken: the coverage record must carry
+    the exact policy remedy, the refusal reason token, and files-not-measured
+    impact at zero confidence — never "verify jscpd can run" advice.
+    """
+    config = PythonConfig()
+    config.file_finder = lambda _path: []
+    lang = make_lang_run(config)
+    refusal = (
+        "tool execution refused in --untrusted-project mode: this tool "
+        "requires allowed capabilities (reads_project_config); rerun with "
+        "--allow-tool-execution reads_project_config to allow it; the tool "
+        "was not run"
+    )
+    monkeypatch.setattr(
+        review_mod,
+        "detect_with_jscpd_result",
+        lambda _path: JscpdResult(entries=None, refusal=refusal),
+    )
+
+    issues, potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
+
+    assert issues == []
+    assert potentials == {}
+    record = lang.detector_coverage["boilerplate_duplication"]
+    assert record["status"] == "reduced"
+    assert record["confidence"] == 0.0
+    assert record["tool"] == "jscpd"
+    assert record["reason"] == "tool_execution_refused"
+    assert record["remediation"] == refusal
+    assert "refused" in record["summary"]
+    assert "untrusted" in record["summary"]
+    assert "Verify that jscpd can run" not in record["remediation"]
+    assert str(record["impact"]).strip()
+    assert lang.coverage_warnings == [record]
+
+    persisted = _persist(lang)
+    assert persisted["status"] == "reduced"
+    assert persisted["detectors"]["boilerplate_duplication"] == record
+    assert persisted["warnings"] == [persisted["detectors"]["boilerplate_duplication"]]
 
 
 def _status_state(**fields) -> dict:

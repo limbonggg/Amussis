@@ -5,6 +5,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from amussis.base.config import ConfigView
+from amussis.base.rounding import display_score_int
 
 import pytest
 
@@ -159,8 +160,8 @@ def test_first_scan_outputs_and_baseline_use_existing_skip_disposition(
         result.prev_verified,
     )
     output = capsys.readouterr().out
-    assert f"overall {expected_snapshot.overall:.1f}/100" in output
-    assert f"strict {expected_snapshot.strict:.1f}/100" in output
+    assert f"overall {display_score_int(expected_snapshot.overall)}/100" in output
+    assert f"strict {display_score_int(expected_snapshot.strict)}/100" in output
 
 
 def test_midcycle_scan_preserves_frozen_baseline_but_saves_live_scores(scan_fixture):
@@ -177,12 +178,35 @@ def test_midcycle_scan_preserves_frozen_baseline_but_saves_live_scores(scan_fixt
 
 
 def test_expired_temporary_skip_is_reopened_and_persisted(scan_fixture):
+    """An expired temporary skip defers mid-queue and reopens at the boundary.
+
+    The queued owner must be *served* pre-merge work for the peek to
+    defer: state-aware boundary readiness holds the boundary only
+    while the snapshot can serve a queued id from the on-disk state
+    the merge reloads (an absent/unserved queued id does not defer —
+    see ``queue_boundary_ready``). Seed that prior-scan state here:
+    the active owner persisted as an open work item under a
+    ``source='scan'`` stamp, so plan-reconstruction on load preserves
+    it instead of discarding work items from a never-scanned state.
+    """
     runtime, plan, skipped, active = scan_fixture
     plan["skipped"][skipped["id"]] = {
         "kind": "temporary",
         "skipped_at_scan": 0,
         "review_after": 1,
     }
+    runtime.state["work_items"][active["id"]] = deepcopy(active)
+    runtime.state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "last_scan": "2026-01-01T00:00:00Z",
+            "scan_count": 0,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        },
+    }
+    workflow_reporting.save_state(runtime.state, runtime.state_path)
     _, saved_plan = run_merge(runtime, plan, skipped, active)
     # mid-queue scan: provisional expiry defers with the boundary
     assert runtime.state["work_items"][skipped["id"]]["status"] == "deferred"

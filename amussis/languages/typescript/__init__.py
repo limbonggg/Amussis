@@ -239,11 +239,11 @@ class TypeScriptConfig(LangConfig):
             boundaries=[
                 BoundaryRule("shared/", "tools/", "shared→tools"),
             ],
-            typecheck_cmd="npx tsc --noEmit",
+            typecheck_cmd="npx --no-install tsc --noEmit",
             file_finder=list_typescript_sources,
             large_threshold=TS_LARGE_THRESHOLD,
             complexity_threshold=TS_COMPLEXITY_THRESHOLD,
-            default_scan_profile="full",
+            default_scan_profile="objective",
             detect_markers=["package.json"],
             external_test_dirs=["tests", "test", "__tests__"],
             test_file_extensions=[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],

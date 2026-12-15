@@ -44,12 +44,37 @@ from amussis.engine.planning.render_sections import (
 )
 from amussis.engine.planning.types import PlanState
 from amussis.engine.work_queue import QueueContext, queue_context
-from amussis.state_scoring import score_snapshot
+from amussis.state_scoring import measured_score_snapshot
+from amussis.state_score_snapshot import incomplete_scope_qualification
+
+
+def _partial_scope_note(state: PlanState) -> str | None:
+    """Machine/human qualification for a headline fed by incomplete potentials.
+
+    A dirty scoped measurement still publishes numbers; without this note the
+    plan header would present them as a complete project measurement. The
+    incomplete-only qualification names the scoped basis; otherwise the
+    dimension payloads' own partial marks name the affected dimensions.
+    """
+    qualification = incomplete_scope_qualification(state)
+    if qualification:
+        return qualification
+    partial_names = sorted(
+        str(name)
+        for name, data in coerce_mapping(state.get("dimension_scores")).items()
+        if isinstance(data, dict) and data.get("partial_scope")
+    )
+    if partial_names:
+        return (
+            ", ".join(partial_names)
+            + " measured on incomplete potentials"
+        )
+    return None
 
 
 def _plan_header(state: PlanState, stats: dict) -> list[str]:
     """Build the plan header: title, score line, and codebase metrics."""
-    scores = score_snapshot(state)
+    scores = measured_score_snapshot(state)
     overall_score = scores.overall
     objective_score = scores.objective
     strict_score = scores.strict
@@ -89,10 +114,12 @@ def _plan_header(state: PlanState, stats: dict) -> list[str]:
     }
     deferred_total = counts["deferred"] + counts["triaged_out"]
     deferred_segment = f" | {deferred_total} deferred" if deferred_total else ""
+    partial_note = _partial_scope_note(state)
+    partial_segment = f" · Partial scope: {partial_note}" if partial_note else ""
     lines = [
         f"# Amussis Plan — {date.today().isoformat()}",
         "",
-        f"{header_score} | "
+        f"{header_score}{partial_segment} | "
         f"{counts['open']} open | "
         f"{counts['fixed']} fixed | "
         f"{counts['wontfix']} wontfix | "
@@ -135,6 +162,8 @@ def _plan_dimension_row(
     checks_cell = format_count_cell(ds.get("checks")) if show_checks else "—"
     issues_cell = format_count_cell(ds.get("failing"))
     bold = "**" if score_val is not None and display_score(score_val) < 93 else ""
+    if ds.get("partial_scope"):
+        action = f"{action} (partial scope)"
     return (
         f"| {bold}{name}{bold} | T{tier} | {checks_cell} | {issues_cell} | "
         f"{format_percent_cell(score_val)} | {format_percent_cell(strict_val)} | {action} |"

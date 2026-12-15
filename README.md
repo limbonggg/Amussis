@@ -49,14 +49,14 @@ You install it; your agent runs it. Amussis is for agent-assisted development on
 
 ## Demo
 
-Real output from a two-file Python fixture (6 lines of code), not this
+Real output from a two-file Python fixture (5 lines of code), not this
 repository. `…` marks omitted lines.
 
 **Scan** — the score, plus an honest note on what the number excludes:
 
 ```console
 $ amussis scan --path .
-  Scores: overall 100.0/100 (+100.0)  objective 100.0/100 (+100.0)  strict 100.0/100 (+100.0)  verified 100.0/100 (+100.0)
+  Scores: strict 91/100 (+91.6)  overall 91/100 (+91.6)  objective 91/100 (+91.6)  verified 91/100 (+91.6)
   ⚠ 20 subjective dimensions are unassessed and excluded from the subjective pool. The score reflects mechanical detectors only. Run `amussis review --prepare` to assess.
 ```
 
@@ -67,21 +67,24 @@ $ amussis status
   …
   Dimension               Checks  Health  Strict  Bar                    Tier  Action
   ──────────────────────────────────────────────────────────────────────────────────────
-  Code quality                 9   100.0%   100.0%  ████████████████████  T3  manual ←
-  Security                     3   100.0%   100.0%  ████████████████████  T4  move
-  File health                  1   100.0%   100.0%  ████████████████████  T3  refactor
+  Code quality                23    91.7%    91.7%  ██████████████████░░  T4  manual
+  Security                     4    82.5%    82.5%  ████████████████░░░░  T4  move ←
+  File health                  2   100.0%   100.0%  ████████████████████  T3  refactor
+  Health = lenient penalized | Strict = unsupported resolutions penalized
 ```
 
 **Next** — the one item your agent should do now:
 
 ```console
 $ amussis next
-  Queue: 1 of 2 items
+  Queue: 1 of 3 items
+  Phase: execute
   Next item  (#1 in queue)
-  (Initial subjective review, 20 issues)
+  (high confidence)
   ────────────────────────────────────────────────────────────
-  Initial review of 20 unscored subjective dimensions
-  …
+  Self-admitted technical debt: TODO x1 (1 total)
+  File: trivia.py
+  ID:   satd::trivia.py…
 ```
 
 <p align="center">
@@ -91,7 +94,7 @@ $ amussis next
   </picture>
 </p>
 <p align="center">
-  <sub>Scan → review → plan → execute → rescan. The rescan is what verifies a fix.</sub>
+  <sub>Scan → execute → rescan. Reviews and planning/triage are opt-in; the rescan is what verifies a fix.</sub>
 </p>
 
 ## Quickstart
@@ -181,10 +184,11 @@ Goal: the highest honest strict score (`amussis status` shows it; the default
 target is operator-configurable; 85 is the built-in default). Loop exactly as
 the skill describes: `amussis next`, do the one item it prints, run the
 resolve command it prints, then `amussis next` again.
-Do not skip or batch items, and never self-initiate a
-review the queue did not offer. Scans are safe mid-queue — findings
-refresh without breaking your queue; the cycle boundary fires when the
-queue drains. A resolve exiting 3 is a workflow gate to
+Do not skip or batch individual resolutions. The default scan leads to real
+mechanical findings; use `amussis scan --profile full` to request review
+placeholders, or `amussis review --prepare` when you want a subjective review
+directly. Scans are safe mid-queue — findings refresh without breaking your
+queue; the cycle boundary fires when the queue drains. A resolve exiting 3 is a workflow gate to
 clear, not a blocker. Stop when `amussis next` reports no matching items and
 `amussis status --json` shows `strict_target.state` at or above; report genuine
 blockers instead of working around them.
@@ -194,9 +198,9 @@ The full workflow and its gates live in the operating skill: [docs/SKILL.md](doc
 
 ## How the loop works
 
-1. **Scan** — mechanical detectors score five dimensions and write state to `.amussis/`.
-2. **Review** — a reviewing agent of your choice scores 20 subjective dimensions; before that, the score is mechanical-only.
-3. **Plan and triage** — the agent observes, reflects, clusters, and enriches findings; triage orders the execution queue, while `next` also surfaces lifecycle work such as the initial review before triage.
+1. **Scan** — mechanical detectors score five dimensions and write state to `.amussis/`. Default profiles do not synthesize subjective-review placeholders.
+2. **Review (opt-in)** — `amussis review --prepare`, or `--profile full` when placeholders are desired, lets a reviewing agent score 20 subjective dimensions; before that, the score is mechanical-only.
+3. **Plan and triage (as needed)** — `plan apply`, clusters, and optional staged triage shape ordering. The queue no longer inserts review/workflow placeholders on the mechanical-first path.
 4. **Execute** — `next` → fix → `plan resolve` → `next`.
 5. **Rescan** — a new scan verifies the fix, catches cascading effects, and refreshes the score.
 
@@ -222,7 +226,7 @@ State persists in `.amussis/`, so work carries across sessions. Rescanning is wh
 
 A score only means something when it is hard to raise dishonestly. Three design choices make gaming expensive:
 
-- **Strict and lenient diverge.** Wontfix findings count against the strict score but not the lenient one; dismissing work does not raise the strict score. The gap between the two is the debt you have accepted.
+- **Strict and lenient diverge.** Wontfix and suppressed findings remain strict debt, and self-reported `fixed`/`false_positive` resolutions do not improve strict until a covering scan corroborates them. Verdicts, exclusion kinds, and cached-channel limitations are documented rather than hidden as free fixes.
 - **Overrides are gated.** `suppress`, `exclude`, finding-removing zone changes, and scoring-threshold settings require a written attestation, are logged, and mark the score stale (`needs_rescan`).
 - **Review can lower the score.** A fresh assessment replaces the stored one and is scored as written; reviewers are told not to anchor on the target.
 

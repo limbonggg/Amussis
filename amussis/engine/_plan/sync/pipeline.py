@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine.contracts.state_reads import scan_path_of, work_items_of
+from amussis.engine.contracts.state_reads import (
+    scan_path_of,
+    subjective_synthesis_suppressed,
+    work_items_of,
+)
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
 from amussis.engine._plan.schema.constants import (
@@ -40,6 +43,7 @@ from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
+from amussis.engine._plan.sync.pipeline_result import ReconcileResult
 from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.sync.workflow import (
     sync_communicate_score_needed,
@@ -51,72 +55,19 @@ from amussis.engine.contracts.issues import is_assessment_request
 from amussis.engine.contracts.issues import is_defect_work_item
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
-_SCAN_PHASE_WORKFLOW_IDS = {
-    WORKFLOW_DEFERRED_DISPOSITION_ID,
-    WORKFLOW_RUN_SCAN_ID,
-}
+_SCAN_PHASE_WORKFLOW_IDS = {WORKFLOW_DEFERRED_DISPOSITION_ID, WORKFLOW_RUN_SCAN_ID}
 _POSTFLIGHT_WORKFLOW_IDS = (PRE_REVIEW_WORKFLOW_IDS - _SCAN_PHASE_WORKFLOW_IDS) | {
-    WORKFLOW_SCORE_CHECKPOINT_ID,
-    WORKFLOW_COMMUNICATE_SCORE_ID,
-    WORKFLOW_CREATE_PLAN_ID,
+    WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_COMMUNICATE_SCORE_ID, WORKFLOW_CREATE_PLAN_ID
 }
-
-
-@dataclass
-class ReconcileResult:
-    """Mutation summary for one boundary-triggered reconcile pass."""
-
-    subjective: QueueSyncResult | None = None
-    auto_cluster_changes: int = 0
-    communicate_score: QueueSyncResult | None = None
-    create_plan: QueueSyncResult | None = None
-    triage: QueueSyncResult | None = None
-    lifecycle_phase: str = ""
-    lifecycle_phase_changed: bool = False
-    queue_entries_pruned: list[str] | None = None
-    phase_cleanup_pruned: list[str] | None = None
-    checkpoint_plan_start: dict | None = None
-    checkpoint_prev_start: dict | None = None
-    protected_triage_flipped: list[str] = field(default_factory=list)
-
-    @property
-    def dirty(self) -> bool:
-        return any(
-            (
-                self.subjective is not None and bool(self.subjective.changes),
-                self.auto_cluster_changes > 0,
-                self.communicate_score is not None and bool(self.communicate_score.changes),
-                self.create_plan is not None and bool(self.create_plan.changes),
-                self.triage is not None
-                and bool(
-                    self.triage.changes or getattr(self.triage, "deferred", False)
-                ),
-                self.lifecycle_phase_changed,
-                bool(self.queue_entries_pruned) or bool(self.phase_cleanup_pruned),
-                bool(self.protected_triage_flipped),
-            )
-        )
-
-    @property
-    def workflow_injected_ids(self) -> list[str]:
-        injected: list[str] = []
-        for result in (self.communicate_score, self.create_plan):
-            if result is None:
-                continue
-            injected.extend(list(result.injected))
-        return injected
 
 
 def _current_scores(state: StateModel) -> ScoreSnapshot:
     """Current scores for a baseline write -- measured ones only.
 
-    ``score_snapshot`` answers with ``empty_state()``'s seeded ``0``
-    placeholders on a ``plan_reconstruction`` state, and the downstream
-    ``scores.strict is None`` abstention in ``_rebaseline_plan_start_scores``
-    then never fires: a real ``plan_start_scores`` baseline was overwritten
-    with zeros and persisted. ``measured_score_snapshot`` is all-``None``
-    unless a scan measured the scores, which is the same abstention contract
-    the writer already encodes.
+    ``score_snapshot`` would return seeded ``0`` placeholders on a
+    ``plan_reconstruction`` state, defeating the downstream ``strict is None``
+    abstention and overwriting a real baseline with zeros. The measured
+    snapshot abstains (all-``None``) unless a scan measured the scores.
     """
     return measured_score_snapshot(state)
 
@@ -156,20 +107,16 @@ def _resolve_reconcile_display_phase(
     # rather than retired ``subjective::*`` mirrors (which load-time
     # migration strips and queue gating ignores).
     if policy is None:
-        policy = compute_subjective_visibility(
-            state, target_strict=95.0, plan=plan
-        )
+        policy = compute_subjective_visibility(state, target_strict=95.0, plan=plan)
+    # Objective/CI suppresses subjective lanes outright, including the
+    # persisted-request fallback below.
+    suppressed = subjective_synthesis_suppressed(state)
     unscored_ids = set(getattr(policy, "unscored_ids", ()) or ())
-    has_initial_review = bool(unscored_ids)
-    # Unscored dimensions are fresh-boundary evidence: the snapshot
-    # derivation synthesizes their canonical requests and treats
-    # initial-review presence as a fresh boundary.
+    has_initial_review = bool(unscored_ids) and not suppressed
     fresh_boundary = fresh_boundary or has_initial_review
-    if not has_initial_review:
-        # Fallback scan for persisted canonical requests whose dimension
-        # has no ``dimension_scores`` entry for the policy to see: request
-        # presence alone counts as initial review (queue_order membership
-        # is irrelevant), matching the snapshot partitions.
+    if not has_initial_review and not suppressed:
+        # Fallback scan for persisted canonical requests whose dimension has
+        # no ``dimension_scores`` entry: presence alone counts as initial review.
         issues_for_review = work_items_of(state) or coerce_mapping(state.get("issues"))
         initial_review_ids = {
             str(issue_id)
@@ -180,14 +127,17 @@ def _resolve_reconcile_display_phase(
         }
         has_initial_review = bool(initial_review_ids)
         fresh_boundary = fresh_boundary or bool(initial_review_ids)
-    has_postflight_assessment = bool(
-        set(getattr(policy, "stale_ids", ()) or ())
-        | set(getattr(policy, "under_target_ids", ()) or ())
-    ) and not has_initial_review
+    has_postflight_assessment = (
+        bool(
+            set(getattr(policy, "stale_ids", ()) or ())
+            | set(getattr(policy, "under_target_ids", ()) or ())
+        )
+        and not has_initial_review
+        and not suppressed
+    )
     prefer_scan = any(item in _SCAN_PHASE_WORKFLOW_IDS for item in order)
     has_workflow = bool(result.workflow_injected_ids) or any(
-        item in _POSTFLIGHT_WORKFLOW_IDS for item in order
-    )
+        item in _POSTFLIGHT_WORKFLOW_IDS for item in order)
     has_triage = bool(
         (result.triage and (result.triage.injected or result.triage.deferred))
         or any(item.startswith("triage::") for item in order)
@@ -195,15 +145,13 @@ def _resolve_reconcile_display_phase(
 
     triage_snapshot = build_triage_snapshot(plan, state)
     triage_gated_review = (
-        triage_snapshot.triage_has_run
-        and not triage_snapshot.has_triage_in_queue
+        triage_snapshot.triage_has_run and not triage_snapshot.has_triage_in_queue
         and not triage_snapshot.is_triage_stale
         and bool(triage_snapshot.live_open_ids)
     )
 
     execution_ids = {
-        item
-        for item in order
+        item for item in order
         if not item.startswith(("subjective::", "workflow::", "triage::"))
         and item not in (coerce_mapping(plan["skipped"]))
     }
@@ -217,12 +165,28 @@ def _resolve_reconcile_display_phase(
             and not is_assessment_request(issue)
         ):
             promoted_execution_ids.add(issue_id)
-    has_real_work = bool(execution_ids)
+    # Queue membership alone is not execution work: a queued id the
+    # snapshot universe cannot serve (closed, suppressed, zone-skipped,
+    # or outside the scan path) must not hold the persisted phase in
+    # execute while the snapshot derives scan. Assessment requests are
+    # review-lane work, never execute-lane work.
+    from amussis.engine.work_queue import served_queued_items
+
+    has_real_work = any(
+        not is_assessment_request(item)
+        for item in served_queued_items(state, plan)
+    )
+    if suppressed and not has_real_work:
+        # Fresh mechanical work is not queued yet; mirror the snapshot,
+        # which serves executable objectives regardless of queue_order.
+        from amussis.engine.work_queue import has_executable_objective_work
+
+        has_real_work = has_executable_objective_work(state, plan)
     has_review_postflight = triage_gated_review or (
         not has_real_work and bool(triage_open_review_ids(plan, state))
     )
 
-    if preserve_triaged_execution:
+    if preserve_triaged_execution or (suppressed and has_real_work):
         prefer_scan = False
         has_initial_review = False
         has_postflight_assessment = False
@@ -239,8 +203,7 @@ def _resolve_reconcile_display_phase(
         and not triage_snapshot.is_triage_stale
     ):
         # Deferred through the public queue facade: importing the queue
-        # package at call time keeps the sync -> queue edge out of the
-        # module graph (no intra-L4 cycle) and adds no facade bypass.
+        # package at call time keeps the sync -> queue edge out of the module graph.
         from amussis.engine.work_queue import (
             build_issue_items,
             review_blockers,
@@ -270,7 +233,8 @@ def _resolve_reconcile_display_phase(
             has_execution=has_real_work,
             fresh_boundary=fresh_boundary,
             prefer_scan=prefer_scan,
-            has_reassessment_blockers=bool(ready_blockers),
+            has_reassessment_blockers=bool(ready_blockers)
+            and not (suppressed and has_real_work),
             has_promoted_execution=has_promoted_execution_candidate(
                 plan,
                 promoted_execution_ids,
@@ -407,8 +371,7 @@ def _persisted_execute_board_active(
 def live_planned_queue_empty(plan: PlanModel) -> bool:
     """Return True when queue_order has no remaining substantive items.
 
-    Overrides and clusters are ownership metadata — they must never expand
-    the live queue.  Only explicit ``queue_order`` entries count.
+    Overrides/clusters are ownership metadata and never expand the live queue.
     """
     order = coerce_sequence(plan["queue_order"])
     skipped = coerce_mapping(plan.get("skipped"))
@@ -526,7 +489,17 @@ def reconcile_plan(
         if result.subjective.changes:
             _log_gate_changes(plan, "sync_subjective", {"changes": True})
 
-    at_queue_boundary = live_planned_queue_empty(policy_plan) or force_rescan
+    from amussis.engine.work_queue import queue_boundary_ready
+
+    at_queue_boundary = (
+        queue_boundary_ready(
+            state,
+            policy_plan,
+            other_state_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        )
+        or force_rescan
+    )
     if at_queue_boundary:
         result.auto_cluster_changes = int(
             auto_cluster_issues(

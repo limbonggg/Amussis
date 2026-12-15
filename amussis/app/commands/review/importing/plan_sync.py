@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
+from amussis.app.commands.helpers.queue_progress import plan_start_qualification
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.review.importing.flags import imported_assessment_keys
 from amussis.base.coercions import coerce_mapping
@@ -16,34 +17,26 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine.plan_ops import append_log_entry, lifecycle_scan_count
-from amussis.engine.plan_state import (
-    has_living_plan,
-    load_plan,
-    plan_path_for_state,
-    save_plan,
-)
-from amussis.state_io import work_items_of
-from amussis.engine.plan_state import plan_lock
-from amussis.engine.plan_ops import (
-    current_lifecycle_phase,
-    mark_subjective_review_completed,
-)
 from amussis.engine.plan_ops import (
     ReconcileResult,
-    live_planned_queue_empty,
-    reconcile_plan,
-)
-from amussis.engine.plan_ops import (
     ReviewImportSyncResult,
-    sync_plan_after_review_import,
-)
-from amussis.engine.plan_ops import refresh_generated_description
-from amussis.engine.plan_ops import (
+    append_log_entry,
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
+    collect_known_issue_ids,
+    current_lifecycle_phase,
+    lifecycle_scan_count,
+    mark_subjective_review_completed,
+    reconcile_plan,
+    refresh_generated_description,
+    sync_import_scores_needed,
+    sync_plan_after_review_import,
 )
-from amussis.engine.plan_ops import sync_import_scores_needed
+from amussis.engine.plan_state import (
+    has_living_plan, load_plan, plan_lock, plan_path_for_state, save_plan,
+)
+from amussis.state_io import work_items_of
+from amussis.engine.work_queue import queue_boundary_ready
 from amussis.state_ops import (
     execution_log_ids_since,
     extract_review_payload_detail,
@@ -225,8 +218,10 @@ def _print_auto_resolved_workflow_message(plan: dict, result: ReconcileResult) -
     if not result.communicate_score or not result.communicate_score.auto_resolved:
         return
     strict = (coerce_mapping(plan.get("plan_start_scores"))).get("strict")
+    qualification = plan_start_qualification(plan)
     if isinstance(strict, (int, float)):
-        message = f"  Plan: score checkpoint saved (strict: {strict:.1f})."
+        suffix = f"; partial-scope baseline: {qualification}" if qualification else ""
+        message = f"  Plan: score checkpoint saved (strict: {strict:.1f}{suffix})."
     else:
         message = "  Plan: score checkpoint saved."
     print(colorize(message, "dim"))
@@ -484,7 +479,12 @@ def sync_plan_after_import(
             phase_before = current_lifecycle_phase(plan)
             sync_inputs = _build_import_sync_inputs(diff, import_payload)
             trusted = assessment_mode in TRUSTED_ASSESSMENT_MODES
-            was_boundary_ready = live_planned_queue_empty(plan)
+            known_ids, unreadable_sibling = collect_known_issue_ids(
+                Path(state_file) if state_file else None, state
+            )
+            was_boundary_ready = queue_boundary_ready(
+                state, plan, other_state_ids=known_ids, has_unreadable_sibling=unreadable_sibling
+            )
 
             transition = _apply_import_plan_transitions(
                 plan,

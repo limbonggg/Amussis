@@ -6,7 +6,7 @@ aggregate over them. Pure functions of the state mappings they are handed."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set as AbstractSet
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
@@ -303,6 +303,48 @@ def _materialize_dimension_scores(
         },
     )
     _publish_aggregate_scores(state, state["dimension_scores"])
+
+def _mark_partial_scope_dimensions(
+    state: StateModel,
+    partial_detectors: AbstractSet[str] | set[str],
+    scopes_by_detector: Mapping[str, object],
+) -> None:
+    """Mark freshly measured dimensions fed by incomplete potentials.
+
+    A dimension whose participating detectors include one whose denominator
+    was an incomplete headline (kept for its counted findings) or a
+    synthesized substitute does not describe a complete project
+    measurement, so the payload states that basis where every reader of
+    ``dimension_scores`` can see it: ``partial_scope`` plus the detector
+    and scope lists behind it. Carried-forward rows keep their own mark
+    (and any partial keys a prior payload already carries, copied by the
+    carry), so only rows this recompute measured are stamped here.
+    """
+    if not partial_detectors:
+        return
+    wanted = set(partial_detectors)
+    for data in coerce_mapping(state.get("dimension_scores")).values():
+        if not isinstance(data, dict) or data.get("carried_forward"):
+            continue
+        hits = sorted(
+            name
+            for name in _detector_payload(data.get("detectors"))
+            if name in wanted
+        )
+        if not hits:
+            continue
+        scopes = sorted(
+            {
+                str(scope)
+                for detector in hits
+                for scope in coerce_mapping(scopes_by_detector).get(detector, ())
+                if isinstance(scope, str) and scope
+            }
+        )
+        data["partial_scope"] = True
+        data["partial_detectors"] = hits
+        data["partial_scopes"] = scopes
+
 
 def _carry_prior_mechanical_dimensions(state: StateModel) -> bool:
     """Re-report prior mechanical dimensions when this scan measured nothing.

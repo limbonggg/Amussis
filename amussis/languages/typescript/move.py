@@ -10,7 +10,7 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.discovery.paths import get_src_path
 from amussis.languages._framework.base.move_helpers import dedup_replacements
 
-VERIFY_HINT = "npx tsc --noEmit"
+VERIFY_HINT = "npx --no-install tsc --noEmit"
 logger = logging.getLogger(__name__)
 
 

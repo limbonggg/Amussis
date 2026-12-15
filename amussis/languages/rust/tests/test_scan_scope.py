@@ -389,3 +389,182 @@ def test_rustdoc_metadata_failure_is_not_hidden(tmp_path):
     result = run_rustdoc_result(workspace, run_subprocess=runner)
     assert result.status == "error"
     assert "manifest could not be loaded" in result.message
+
+
+def test_scan_deadline_caps_cargo_timeout_with_fake_runner(tmp_path, monkeypatch):
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.rust.tools import run_cargo_result
+    from amussis.languages.rust.tools_messages import parse_clippy_messages
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    monkeypatch.setenv("AMUSSIS_RUST_TOOL_TIMEOUT", "120")
+    monkeypatch.delenv("AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS", raising=False)
+    captured: dict = {}
+
+    def runner(args, **kwargs):
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() + 5,
+    )
+    with runtime_scope(runtime):
+        result = run_cargo_result(
+            CLIPPY_WARNING_CMD,
+            workspace,
+            parse_clippy_messages,
+            run_subprocess=runner,
+            timeout_seconds=120,
+        )
+
+    assert result.status == "empty"
+    assert 0 < captured["timeout"] <= 5
+
+
+def test_scan_deadline_exhausted_refuses_cargo_before_spawn(tmp_path):
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.rust.tools import run_cargo_result
+    from amussis.languages.rust.tools_messages import parse_clippy_messages
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+
+    def runner(args, **kwargs):
+        raise AssertionError("cargo must not run after the scan deadline")
+
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() - 1,
+    )
+    with runtime_scope(runtime):
+        result = run_cargo_result(
+            CLIPPY_WARNING_CMD,
+            workspace,
+            parse_clippy_messages,
+            run_subprocess=runner,
+        )
+
+    assert result.status == "error"
+    assert result.error_kind == "tool_timeout"
+
+
+def test_rustdoc_metadata_timeout_capped_by_scan_deadline(tmp_path, monkeypatch):
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    monkeypatch.delenv("AMUSSIS_RUST_TOOL_TIMEOUT", raising=False)
+    monkeypatch.setenv("AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS", "600")
+    captured: dict = {}
+
+    def runner(args, **kwargs):
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(args, 1, "", "manifest could not be loaded")
+
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() + 7,
+    )
+    with runtime_scope(runtime):
+        result = run_rustdoc_result(workspace, run_subprocess=runner)
+
+    assert result.status == "error"
+    assert 0 < captured["timeout"] <= 7
+
+
+def _untrusted_runtime(allowed=()):
+    from amussis.base.runtime_state import RuntimeContext
+
+    return RuntimeContext(
+        untrusted_project=True, allowed_tool_capabilities=frozenset(allowed)
+    )
+
+
+@pytest.mark.parametrize(
+    "allowed",
+    [(), ("reads_project_config",), ("executes_project_build",)],
+)
+def test_untrusted_cargo_refused_before_fake_runner(tmp_path, allowed):
+    """Denied or partially allowed capabilities never reach the runner."""
+    from amussis.base.runtime_state import runtime_scope
+    from amussis.languages.rust.tools import run_cargo_result
+    from amussis.languages.rust.tools_messages import parse_clippy_messages
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    calls: list = []
+
+    def runner(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with runtime_scope(_untrusted_runtime(allowed)):
+        result = run_cargo_result(
+            CLIPPY_WARNING_CMD, workspace, parse_clippy_messages,
+            run_subprocess=runner,
+        )
+
+    assert calls == []
+    assert result.status == "error"
+    assert result.error_kind == "tool_execution_refused"
+    assert result.entries == []
+    assert "--allow-tool-execution" in result.message
+
+
+def test_untrusted_cargo_allowed_invokes_existing_runner(tmp_path):
+    from amussis.base.runtime_state import runtime_scope
+    from amussis.languages.rust.tools import run_cargo_result
+    from amussis.languages.rust.tools_messages import parse_clippy_messages
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    calls: list = []
+
+    def runner(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with runtime_scope(
+        _untrusted_runtime(("reads_project_config", "executes_project_build"))
+    ):
+        result = run_cargo_result(
+            CLIPPY_WARNING_CMD, workspace, parse_clippy_messages,
+            run_subprocess=runner,
+        )
+
+    assert calls and result.status == "empty"
+
+
+def test_untrusted_rustdoc_metadata_refused_before_fake_runner(tmp_path):
+    from amussis.base.runtime_state import runtime_scope
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    calls: list = []
+
+    def runner(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with runtime_scope(_untrusted_runtime()):
+        result = run_rustdoc_result(workspace, run_subprocess=runner)
+
+    assert calls == []
+    assert result.status == "error"
+    assert result.error_kind == "tool_execution_refused"
+    assert "--allow-tool-execution reads_project_config" in result.message
+
+
+def test_untrusted_clippy_phase_records_reduced_coverage(tmp_path):
+    """A refused clippy run is reduced coverage, never a verified-clean zero."""
+    from types import SimpleNamespace
+
+    from amussis.base.runtime_state import runtime_scope
+    from amussis.languages.rust.phases import tool_phase_clippy
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    with runtime_scope(_untrusted_runtime()):
+        issues, potentials = tool_phase_clippy().run(workspace, lang)
+
+    assert issues == [] and potentials == {}
+    record = lang.detector_coverage["clippy_warning"]
+    assert record["status"] == "reduced"
+    assert record["reason"] == "tool_execution_refused"
+    assert "--allow-tool-execution executes_project_build" in record["remediation"]

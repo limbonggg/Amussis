@@ -30,9 +30,14 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     run_tool_result,
 )
 from amussis.languages.cxx._helpers import build_cxx_dep_graph
+from amussis.languages.cxx.detectors.security_tools import (
+    CLANG_TIDY_CAPABILITIES,
+    CPPCHECK_CAPABILITIES,
+)
 from amussis.languages.cxx.compile_commands import load_compile_commands
 from amussis.languages.cxx.extractors import CXX_EXTENSIONS, CXX_SOURCE_EXTENSIONS, extract_all_cxx_functions, find_cxx_files
 from amussis.languages.cxx.phases import CXX_COMPLEXITY_SIGNALS
+from amussis.languages.cxx.tool_argv import run_tool_argv
 
 cmd_large = make_cmd_large(
     find_cxx_files,
@@ -232,11 +237,24 @@ def _unconfigured_reason(scan_root: Path, files: list[str]) -> str | None:
     )
 
 def cmd_cppcheck(args) -> None:
-    result = run_tool_result(
-        "cppcheck --template='{file}:{line}: {severity}: {message}' --enable=all --quiet .",
-        Path(args.path),
-        PARSERS["gnu"],
-    )
+    argv_tail = [
+        "--template={file}:{line}: {severity}: {message}",
+        "--enable=all",
+        "--quiet",
+        ".",
+    ]
+    if os.name == "nt":
+        result = run_tool_argv(
+            "cppcheck", argv_tail, Path(args.path), PARSERS["gnu"],
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
+    else:
+        result = run_tool_result(
+            shlex.join(["cppcheck", *argv_tail]),
+            Path(args.path),
+            PARSERS["gnu"],
+            capabilities=CPPCHECK_CAPABILITIES,
+        )
     _emit_tool_entries(args, label="cppcheck", result=result)
 
 
@@ -253,15 +271,25 @@ def cmd_clang_tidy(args) -> None:
         )
         return
 
-    file_args = " ".join(
-        shlex.quote(str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/"))
-        for filepath in files
-    )
-    result = run_tool_result(
-        f"clang-tidy -p . --quiet {file_args}",
-        scan_root,
-        PARSERS["gnu"],
-    )
+    argv_tail = [
+        "-p", ".", "--quiet",
+        *(
+            str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
+            for filepath in files
+        ),
+    ]
+    if os.name == "nt":
+        result = run_tool_argv(
+            "clang-tidy", argv_tail, scan_root, PARSERS["gnu"],
+            capabilities=CLANG_TIDY_CAPABILITIES,
+        )
+    else:
+        result = run_tool_result(
+            shlex.join(["clang-tidy", *argv_tail]),
+            scan_root,
+            PARSERS["gnu"],
+            capabilities=CLANG_TIDY_CAPABILITIES,
+        )
     if result.status != "error":
         reason = _unconfigured_reason(scan_root, files)
         if reason is not None:

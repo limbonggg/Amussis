@@ -57,11 +57,11 @@ def _scored(potentials, items=(), assessments=None):
 
 @pytest.mark.parametrize("status", ["fixed", "false_positive"])
 def test_unverified_resolution_only_detector_gets_a_denominator(status):
-    """An unverified fixed/false_positive is verified debt and needs a denominator.
+    """An unverified fixed/false_positive is strict debt and needs a denominator.
 
     The detector published no potential, so without synthesis it was skipped
-    in every channel: verified read a perfect 100 with no integrity warning
-    even though the verified channel exists to charge exactly these records.
+    in every channel: strict read a perfect 100 with no integrity warning
+    even though the strict channels exist to charge exactly these records.
     """
     state = _scored(
         {"python": {"logs": 100}},
@@ -71,7 +71,7 @@ def test_unverified_resolution_only_detector_gets_a_denominator(status):
     assert state["scoring_integrity"]["degraded"] is True
     assert state["verified_strict_score"] < 100.0
     assert state["overall_score"] == 100.0
-    assert state["strict_score"] == 100.0
+    assert state["strict_score"] == state["verified_strict_score"]
 
 
 def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
@@ -95,6 +95,7 @@ def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
     }
     assert state["scoring_integrity"]["degraded"] is True
     assert state["verified_strict_score"] < 100.0
+    assert state["strict_score"] == state["verified_strict_score"]
 
 
 def test_scan_corroborated_resolution_does_not_synthesize():
@@ -108,6 +109,7 @@ def test_scan_corroborated_resolution_does_not_synthesize():
     state = _scored({"python": {"logs": 100}}, (issue,))
     assert state["scoring_integrity"]["degraded"] is False
     assert state["verified_strict_score"] == 100.0
+    assert state["strict_score"] == 100.0
 
 
 def test_verified_only_charge_matches_open_sibling_denominator():
@@ -123,10 +125,98 @@ def test_verified_only_charge_matches_open_sibling_denominator():
         {"python": {"logs": 100}},
         (_item("a", status="fixed"), _item("b", status="open", file="b.py")),
     )
-    assert fixed_only["verified_strict_score"] == 99.0
-    assert with_open["verified_strict_score"] == 98.0
+    # Dimension scores are per-detector means: the clean ``logs`` detector
+    # (pass rate 1.0) and the synthesized ``unused`` detector (0.0) mean to
+    # 50.0 in both cases — the second record deepens ``unused``'s own rate,
+    # which is already saturated, so the mean does not move.
+    assert fixed_only["verified_strict_score"] == 50.0
+    assert with_open["verified_strict_score"] == 50.0
+    assert fixed_only["strict_score"] == fixed_only["verified_strict_score"]
+    assert with_open["strict_score"] == with_open["verified_strict_score"]
     assert fixed_only["verified_strict_score"] < 100.0
     assert with_open["scoring_integrity"]["unscored_detectors"] == {"unused": 2}
+
+
+@pytest.mark.parametrize(
+    "status,scan_verified,expected_strict_failing",
+    [
+        ("open", None, 2),
+        ("wontfix", None, 2),
+        ("fixed", False, 2),
+        ("false_positive", False, 2),
+        ("fixed", True, 1),
+        ("false_positive", True, 1),
+    ],
+)
+def test_suppressed_findings_count_in_strict_channels_only(
+    status, scan_verified, expected_strict_failing
+):
+    """Suppression alone does not settle strict debt.
+
+    Lenient scoring excludes suppressed findings; strict and verified
+    include them and let the evidence predicate decide, so a suppressed
+    open/wontfix or unverified resolution still charges both strict
+    channels while a scan-corroborated suppressed resolution passes.
+    """
+    suppressed = _item("b", status=status, file="b.py", suppressed=True)
+    if scan_verified is not None:
+        suppressed["resolution_attestation"] = {"scan_verified": scan_verified}
+    issues = {"a": _item("a"), "b": suppressed}
+    stats = detector_stats_by_mode("unused", issues, 10)
+    assert stats["strict"][1] == expected_strict_failing
+    assert stats["verified_strict"] == stats["strict"]
+    assert stats["lenient"][1] == 1
+
+    state = _scored({"python": {"unused": 10}}, tuple(issues.values()))
+    assert state["strict_score"] == state["verified_strict_score"]
+    assert state["overall_score"] == 90.0
+    assert (state["strict_score"] == 80.0) == (expected_strict_failing == 2)
+
+
+def test_suppressed_only_strict_debt_synthesizes_a_denominator():
+    """A detector whose only strict debt is suppressed still gets scored."""
+    state = _scored(
+        {"python": {"logs": 100}},
+        (_item("a", status="wontfix", suppressed=True),),
+    )
+    assert state["scoring_integrity"]["unscored_detectors"] == {"unused": 1}
+    assert state["strict_score"] == state["verified_strict_score"] < 100.0
+    assert state["overall_score"] == 100.0
+
+
+def test_legacy_strict_payload_stays_until_full_recompute():
+    """Cached strict channels are not migrated in place.
+
+    A stored payload written before unverified resolutions charged strict
+    keeps its old strict value: the rebuild-from-findings refuses it
+    because it cannot reproduce the stored score under the current
+    predicate, so the caller keeps the trusted stored channel. A full
+    recompute then publishes strict equal to verified below 100.
+    """
+    from amussis.engine._scoring.state_integration import (
+        rebuild_strict_dimension_payload,
+    )
+
+    state = _scored({"python": {"unused": 10}}, (_item("a", status="fixed"),))
+    assert state["strict_score"] == state["verified_strict_score"] < 100.0
+
+    dimension = state["dimension_scores"]["Code quality"]
+    legacy = {
+        key: value
+        for key, value in dimension.items()
+        if key not in ("strict_failing", "strict_detectors")
+    }
+    legacy["strict"] = 100.0
+    state["dimension_scores"]["Code quality"] = legacy
+    state["strict_score"] = 100.0
+
+    assert rebuild_strict_dimension_payload(state, legacy) is None
+    assert state["dimension_scores"]["Code quality"]["strict"] == 100.0
+    assert state["strict_score"] == 100.0
+
+    recompute_stats(state)
+    assert state["strict_score"] == state["verified_strict_score"] < 100.0
+    assert state["dimension_scores"]["Code quality"]["strict"] == state["strict_score"]
 
 
 # ---------------------------------------------------------------- Aggregate channel clamp

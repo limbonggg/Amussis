@@ -358,14 +358,14 @@ class TestParsePhpstan:
 class TestMakeToolPhase:
     def test_missing_tool_returns_no_issues(self):
         phase = make_tool_phase("test", "nonexistent_tool_xyz_123", "gnu", "test_id", 2)
-        with patch("subprocess.run", side_effect=FileNotFoundError):
+        with patch("amussis.languages._framework.generic_parts.tool_runner.run_bounded", side_effect=FileNotFoundError):
             issues, signals = phase.run(Path("."), None)
         assert issues == []
         assert signals == {}
 
     def test_timeout_returns_no_issues(self):
         phase = make_tool_phase("test", "sleep 999", "gnu", "test_id", 2)
-        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 120)):
+        with patch("amussis.languages._framework.generic_parts.tool_runner.run_bounded", side_effect=subprocess.TimeoutExpired("cmd", 120)):
             issues, signals = phase.run(Path("."), None)
         assert issues == []
         assert signals == {}
@@ -373,7 +373,7 @@ class TestMakeToolPhase:
     def test_missing_tool_records_coverage_degradation(self):
         phase = make_tool_phase("test", "nonexistent_tool_xyz_123", "gnu", "test_id", 2)
         lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
-        with patch("subprocess.run", side_effect=FileNotFoundError):
+        with patch("amussis.languages._framework.generic_parts.tool_runner.run_bounded", side_effect=FileNotFoundError):
             issues, signals = phase.run(Path("."), lang)
         assert issues == []
         assert signals == {}
@@ -388,7 +388,7 @@ class TestMakeToolPhase:
             stdout="src/foo.go:10: something wrong\nsrc/bar.go:20: another issue\n",
             stderr="",
         )
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("amussis.languages._framework.generic_parts.tool_runner.run_bounded", return_value=mock_result):
             issues, signals = phase.run(Path("."), None)
         assert len(issues) == 2
         assert signals == {"test_lint": 2}
@@ -400,7 +400,7 @@ class TestMakeToolPhase:
         mock_result = subprocess.CompletedProcess(
             args="fake", returncode=0, stdout="", stderr=""
         )
-        with patch("subprocess.run", return_value=mock_result):
+        with patch("amussis.languages._framework.generic_parts.tool_runner.run_bounded", return_value=mock_result):
             issues, signals = phase.run(Path("."), None)
         assert issues == []
         assert signals == {}
@@ -1003,7 +1003,7 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
     def fake_run(argv, **_kwargs):
         return subprocess.CompletedProcess(argv, 0, stdout=output, stderr="")
 
-    monkeypatch.setattr(tool_runner_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
     monkeypatch.setattr(tool_exclusions_mod, "get_exclusions", lambda: ("vendor",))
     monkeypatch.setattr(source_mod, "get_exclusions", lambda **_: ("vendor",))
 

@@ -102,8 +102,23 @@ def render_objective_dimensions(
         focus = colorize(" ←", "yellow") if dim.name == lowest_name else "  "
         checks_str = format_count_cell(ds.get("checks"), width=7)
         action = dimension_action_type(dim.name, state=state)
+        partial_tag = ""
+        if ds.get("partial_scope"):
+            raw_scopes = ds.get("partial_scopes")
+            scopes = [
+                str(scope)
+                for scope in (raw_scopes if isinstance(raw_scopes, (list, tuple)) else ())
+                if isinstance(scope, str)
+                and scope
+                and scope not in ("unknown", "project")
+            ]
+            if scopes:
+                joined = ", ".join(safe_display(s, limit=0) for s in scopes)
+                partial_tag = colorize(f"  [partial scope: {joined}]", "yellow")
+            else:
+                partial_tag = colorize("  [incomplete measurement]", "yellow")
         print(
-            f"  {dim.name:<22} {checks_str}  {format_percent_cell(score_val, width=6)}  {format_percent_cell(strict_val, width=6)}  {bar}  T{dim.tier}  {action}{focus}"
+            f"  {dim.name:<22} {checks_str}  {format_percent_cell(score_val, width=6)}  {format_percent_cell(strict_val, width=6)}  {bar}  T{dim.tier}  {action}{focus}{partial_tag}"
         )
 
 

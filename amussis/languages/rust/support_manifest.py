@@ -274,3 +274,67 @@ def _clear_toml_dict_cache() -> None:
 
 
 setattr(_load_toml_dict, "cache_clear", _clear_toml_dict_cache)
+
+
+_LIB_TARGET_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+
+
+def _nearest_manifest_owner(package_roots: list[Path], target: Path) -> Path | None:
+    """Package root nearest to ``target`` (longest containing prefix)."""
+    resolved = target.resolve()
+    candidates = [root for root in package_roots if resolved.is_relative_to(root)]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda root: len(root.parts))
+
+
+def _extract_workspace_rustdoc_packages(
+    payload: dict[str, Any], scan_path: Path | None = None
+) -> list[str]:
+    workspace_members = set(payload.get("workspace_members") or [])
+    # Collect every member root first so ancestry inclusion can apply
+    # nearest-manifest ownership (§7.1): scan inside a nested member
+    # must not leak its ancestor package.
+    member_roots: list[Path] = []
+    if scan_path is not None:
+        for package in payload.get("packages") or []:
+            if not isinstance(package, dict) or package.get("id") not in workspace_members:
+                continue
+            manifest_path = package.get("manifest_path")
+            if isinstance(manifest_path, str) and manifest_path.strip():
+                member_roots.append(Path(manifest_path).resolve().parent)
+    owner_root = _nearest_manifest_owner(member_roots, scan_path) if scan_path is not None and member_roots else None
+    packages: list[str] = []
+    for package in payload.get("packages") or []:
+        if not isinstance(package, dict) or package.get("id") not in workspace_members:
+            continue
+        if scan_path is not None:
+            manifest_path = package.get("manifest_path")
+            if not isinstance(manifest_path, str):
+                continue
+            package_root = Path(manifest_path).resolve().parent
+            scan_root = scan_path.resolve()
+            inside_scan = package_root.is_relative_to(scan_root)
+            # Ancestry only when this package is the nearest owner of the
+            # scan path (scan inside ws/a/src → a, not also ws/root).
+            owned_by_me = (
+                owner_root is not None and package_root == owner_root
+            )
+            if not (inside_scan or owned_by_me):
+                continue
+        name = package.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        targets = package.get("targets") or []
+        has_lib_target = False
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            kinds = {str(kind) for kind in target.get("kind") or []}
+            crate_types = {str(kind) for kind in target.get("crate_types") or []}
+            if kinds & _LIB_TARGET_KINDS or crate_types & _LIB_TARGET_KINDS:
+                has_lib_target = True
+                break
+        if has_lib_target:
+            packages.append(name.strip())
+    return sorted(dict.fromkeys(packages))

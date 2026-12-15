@@ -55,11 +55,21 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     package_file.write_text(json.dumps({"version": version}))
     calls = []
 
-    def fake_make_tool_phase(label, command, _fmt, tool_id, _tier, **kwargs):
+    capabilities_seen = []
+
+    def fake_make_tool_phase(
+        label, command, _fmt, tool_id, _tier, *, confidence="medium", capabilities=None
+    ):
+        capabilities_seen.append(capabilities)
         return SimpleNamespace(
             label=label,
             slow=False,
             detector_ids=(tool_id,),
+            tool_capabilities=(
+                tuple(capabilities)
+                if isinstance(capabilities, (list, tuple, set, frozenset))
+                else None
+            ),
             run=lambda root, lang: (calls.append((command, root)) or ([], {})),
         )
 
@@ -68,6 +78,10 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     phase = framework_phases._framework_tool_phase(NEXTJS_SPEC, tool)
 
     assert phase.detector_ids == ("next_lint",)
+    assert phase.tool_capabilities == tool.capabilities
+    assert capabilities_seen and all(
+        seen == tool.capabilities for seen in capabilities_seen
+    )
     assert phase.run(project_root, SimpleNamespace()) == ([], {})
     assert calls == [(expected_command, project_root.resolve())]
 
@@ -155,7 +169,7 @@ def test_next_lint_tool_phase_emits_issues_and_potential(monkeypatch, tmp_path):
         assert Path(cwd).resolve() == scan_path.resolve()
         return subprocess.CompletedProcess(argv, 0, stdout=output, stderr="")
 
-    monkeypatch.setattr(tool_runner_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
 
     phase = make_tool_phase(
         "Next.js lint",
@@ -186,7 +200,7 @@ def test_next_lint_tool_phase_reports_potential_when_clean(monkeypatch, tmp_path
     def fake_run(argv, *, shell, cwd, capture_output, text, timeout, **_kwargs):
         return subprocess.CompletedProcess(argv, 0, stdout=output, stderr="")
 
-    monkeypatch.setattr(tool_runner_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
 
     phase = make_tool_phase(
         "Next.js lint",
@@ -208,7 +222,7 @@ def test_next_lint_tool_phase_records_coverage_warning_on_tool_missing(monkeypat
     def fake_run(*_args, **_kwargs):
         raise FileNotFoundError("missing tool")
 
-    monkeypatch.setattr(tool_runner_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
 
     phase = make_tool_phase(
         "Next.js lint",
@@ -232,7 +246,7 @@ def test_next_lint_tool_phase_records_coverage_warning_on_parser_error(monkeypat
     def fake_run(argv, *, shell, cwd, capture_output, text, timeout, **_kwargs):
         return subprocess.CompletedProcess(argv, 0, stdout="not json", stderr="")
 
-    monkeypatch.setattr(tool_runner_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
 
     phase = make_tool_phase(
         "Next.js lint",
@@ -263,11 +277,13 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
         {"file": "app/build/generated/b.kt", "line": 2, "message": "build output"},
         {"file": "vendor/c.kt", "line": 3, "message": "language exclusion"},
     ]
-    monkeypatch.setattr(
-        factories_mod,
-        "run_tool_result",
-        lambda cmd, path, parser: ToolRunResult(entries=list(entries), status="ok"),
-    )
+    seen_capabilities = []
+
+    def _fake_run(cmd, path, parser, *, capabilities=None):
+        seen_capabilities.append(capabilities)
+        return ToolRunResult(entries=list(entries), status="ok")
+
+    monkeypatch.setattr(factories_mod, "run_tool_result", _fake_run)
     monkeypatch.setattr(
         exclusions_mod, "get_exclusions", lambda: (".claude/worktrees",)
     )
@@ -276,5 +292,6 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[], exclusions=["vendor"])
     issues, signals = phase.run(tmp_path, lang)
 
+    assert seen_capabilities == [None]
     assert [issue["summary"] for issue in issues] == ["kept"]
     assert signals == {"lint_id": 1}

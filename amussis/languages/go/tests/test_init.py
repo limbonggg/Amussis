@@ -46,8 +46,9 @@ def test_has_core_phases():
 def test_golangci_lint_uses_v2_json_output(monkeypatch, tmp_path: Path):
     captured = {}
 
-    def fake_run_tool_result(cmd, path, parser):
+    def fake_run_tool_result(cmd, path, parser, **_kwargs):
         captured["cmd"] = cmd
+        captured["capabilities"] = _kwargs.get("capabilities")
         return ToolRunResult(entries=[], status="empty")
 
     monkeypatch.setattr(tool_factories, "run_tool_result", fake_run_tool_result)
@@ -60,6 +61,7 @@ def test_golangci_lint_uses_v2_json_output(monkeypatch, tmp_path: Path):
     assert captured["cmd"] == (
         "golangci-lint run --output.json.path stdout --show-stats=false"
     )
+    assert captured["capabilities"] == ("reads_project_config", "executes_project_build")
 
 
 def test_integration_depth_full():

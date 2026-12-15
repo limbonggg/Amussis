@@ -1,9 +1,26 @@
 from __future__ import annotations
 
+import shlex
+import time
 from types import SimpleNamespace
 
+import pytest
+
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import phases as cxx_phases
+
+
+@pytest.fixture(autouse=True)
+def _argv_route_uses_result_fake(monkeypatch):
+    """Route the Windows argv seam through the module's result seam."""
+
+    def _fake_argv(tool, args, path, parser, **kwargs):
+        return cxx_phases.run_tool_result(
+            shlex.join([tool, *args]), path, parser, **kwargs
+        )
+
+    monkeypatch.setattr(cxx_phases, "run_tool_argv", _fake_argv, raising=False)
 
 
 def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypatch):
@@ -181,3 +198,97 @@ def test_compile_db_include_dirs_missing_or_broken_db(tmp_path):
     assert cxx_phases._compile_db_include_dirs(tmp_path, ["src/a.cpp"]) == []
     (tmp_path / "compile_commands.json").write_text("{not json")
     assert cxx_phases._compile_db_include_dirs(tmp_path, ["src/a.cpp"]) == []
+
+
+def test_phase_cppcheck_scan_deadline_exhausted_skips_tools(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cxx_phases,
+        "find_cxx_files",
+        lambda _path: ["src/a.cpp", "src/b.cpp"],
+        raising=False,
+    )
+    calls: list[str] = []
+
+    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
+        calls.append(cmd)
+        return ToolRunResult(entries=[], status="empty", returncode=0)
+
+    monkeypatch.setattr(
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=False
+    )
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    runtime = RuntimeContext(
+        project_root=tmp_path,
+        child_process_deadline=time.monotonic() - 1,
+    )
+    with runtime_scope(runtime):
+        issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
+
+    assert calls == []
+    assert issues == []
+    assert signals == {}
+    assert lang.detector_coverage["cppcheck_issue"]["status"] == "reduced"
+    assert lang.detector_coverage["cppcheck_issue"]["reason"] == "tool_timeout"
+
+
+def test_phase_cppcheck_drops_unconfirmed_unused_when_deadline_flips(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cxx_phases, "find_cxx_files", lambda _path: ["src/a.cpp"], raising=False
+    )
+    runtime = RuntimeContext(project_root=tmp_path)
+    calls: list[str] = []
+
+    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
+        calls.append(cmd)
+        runtime.child_process_deadline = time.monotonic() - 1
+        return ToolRunResult(
+            entries=[
+                {
+                    "file": "src/a.cpp",
+                    "line": 3,
+                    "message": "error: unusedFunction: 'helper' is never used",
+                }
+            ],
+            status="ok",
+            returncode=0,
+        )
+
+    monkeypatch.setattr(
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=False
+    )
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    with runtime_scope(runtime):
+        issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
+
+    # Whole-program confirmation was skipped (deadline), so the
+    # provisional per-file unusedFunction entry must not be emitted.
+    assert len(calls) == 1
+    assert issues == []
+    assert signals == {}
+    assert lang.detector_coverage["cppcheck_issue"]["reason"] == "tool_timeout"
+
+
+def test_phase_cppcheck_stops_before_later_batches_after_deadline(tmp_path, monkeypatch):
+    files = [f"src/file_{index}.cpp" for index in range(30)]
+    monkeypatch.setattr(
+        cxx_phases, "find_cxx_files", lambda _path: files, raising=False
+    )
+    runtime = RuntimeContext(project_root=tmp_path)
+    calls: list[str] = []
+
+    def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
+        calls.append(cmd)
+        runtime.child_process_deadline = time.monotonic() - 1
+        return ToolRunResult(entries=[], status="empty", returncode=0)
+
+    monkeypatch.setattr(
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=False
+    )
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    with runtime_scope(runtime):
+        issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
+
+    assert len(calls) == 1
+    assert issues == []
+    assert signals == {}
+    assert lang.detector_coverage["cppcheck_issue"]["reason"] == "tool_timeout"

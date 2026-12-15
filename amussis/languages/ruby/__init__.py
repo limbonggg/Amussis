@@ -18,6 +18,7 @@ generic_tool_lang(
             "id": "rubocop_offense",
             "tier": 2,
             "fix_cmd": "rubocop --auto-correct",
+            "capabilities": ["reads_project_config"],
         },
     ],
     exclude=[

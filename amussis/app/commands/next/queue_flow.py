@@ -11,6 +11,7 @@ from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import (
     cluster_absent_from_execution_reason,
+    plan_start_qualification,
 )
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
@@ -281,6 +282,7 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
         queue,
         strict_score,
         plan_start_strict=plan_start_strict,
+        plan_start_qualification=plan_start_qualification(plan_for_queue),
         target_strict=target_strict,
         scope=opts.scope,
         cluster=cluster_filter,
@@ -337,6 +339,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         queue,
         strict_score,
         plan_start_strict=plan_start_strict,
+        plan_start_qualification=plan_start_qualification(plan_for_queue),
         target_strict=target_strict,
     ):
         return
@@ -364,6 +367,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
             target_strict_score=target_strict,
             queue_total=queue_total,
             plan_start_strict=plan_start_strict,
+            plan_start_qualification=plan_start_qualification(plan_for_queue),
             breakdown=breakdown,
         )
     print()
@@ -597,10 +601,7 @@ def build_and_render_execution_queue(
         state,
         config,
         view=EXECUTION_QUEUE_VIEW,
-        deps=deps
-        or QueueRenderDeps(
-            build_work_queue_fn=build_execution_queue,
-        ),
+        deps=deps or QueueRenderDeps(build_work_queue_fn=build_execution_queue),
     )
 
 
@@ -617,10 +618,7 @@ def build_and_render_backlog_queue(
         state,
         config,
         view=BACKLOG_QUEUE_VIEW,
-        deps=deps
-        or QueueRenderDeps(
-            build_work_queue_fn=build_backlog_queue,
-        ),
+        deps=deps or QueueRenderDeps(build_work_queue_fn=build_backlog_queue),
     )
 
 

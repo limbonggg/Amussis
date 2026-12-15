@@ -15,6 +15,8 @@ from amussis.base.exec_resolution import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.process_runner import run_bounded
+from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages._framework.base.types import FixerConfig, FixResult
 from amussis.languages._framework.generic_parts.parsers import (
     ToolParserError,
@@ -29,6 +31,11 @@ from amussis.languages._framework.generic_parts.tool_runner import (
 )
 
 KTLINT_COMMAND = "ktlint --reporter=json --log-level=none"
+
+# Matches the generic kotlin descriptor in ``kotlin/__init__.py``: ktlint is
+# a fixed binary outside the tree, but it interprets the project's
+# .editorconfig chain while linting/formatting.
+KTLINT_CAPABILITIES = ("reads_project_config",)
 
 
 def _format_source(
@@ -47,27 +54,50 @@ def _format_source(
     ktlint_path = resolve_tool_path("ktlint", root)
     if not ktlint_path:
         return None
-    runner = run_subprocess or subprocess.run
-    common = [ktlint_path, "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
-    options = {
-        "cwd": str(root),
-        "capture_output": True,
-        "text": True,
-        "timeout": 120,
-        "env": build_child_env(),
-    }
-    formatted = runner(
-        prepare_spawn_command([*common, "--format"]),
-        input=source,
-        **options,
-    )
-    if formatted.returncode not in (0, 1) or not formatted.stdout:
+    # Both stdin passes below invoke ktlint directly, so the consent
+    # gate sits here, immediately before the first spawn — fake runners
+    # included. W4 consent/refusal behavior is unchanged.
+    if tool_execution_refusal(KTLINT_CAPABILITIES) is not None:
         return None
-    checked = runner(
-        prepare_spawn_command([*common, "--reporter=json"]),
-        input=formatted.stdout,
-        **options,
-    )
+    common = [ktlint_path, "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
+
+    def run_pass(argv_tail: list[str], payload: str):
+        if run_subprocess is not None:
+            # Explicit fake: today's exact call shape and kwargs.
+            return run_subprocess(
+                prepare_spawn_command([*common, *argv_tail]),
+                input=payload,
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=build_child_env(),
+            )
+        # Default: bounded runner (stdin fed under the input cap,
+        # per-stream output caps, timeout tree-kill, scrubbed env).
+        return run_bounded(
+            [*common, *argv_tail],
+            input=payload,
+            timeout=120,
+            cwd=str(root),
+        )
+
+    try:
+        formatted = run_pass(["--format"], source)
+        # Truncated formatting output is not the formatted source:
+        # refuse it instead of writing a prefix as if complete.
+        if getattr(formatted, "truncated", False):
+            return None
+        if formatted.returncode not in (0, 1) or not formatted.stdout:
+            return None
+        checked = run_pass(["--reporter=json"], formatted.stdout)
+        # A truncated JSON report must never parse as "clean".
+        if getattr(checked, "truncated", False):
+            return None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Oversized stdin, spawn IO errors, and timeouts all surface as
+        # the fixer's existing tool_failed skip, never a clean verdict.
+        return None
     report = checked.stdout if checked.stdout.strip() else checked.stderr
     remaining = parse_ktlint(report, root)
     if (
@@ -113,7 +143,8 @@ def make_ktlint_fixer(
                 )
         eligible = eligible_files(scan_path)
         result = run_tool_result(
-            KTLINT_COMMAND, scan_path, parse_ktlint, run_subprocess=run_subprocess
+            KTLINT_COMMAND, scan_path, parse_ktlint,
+            run_subprocess=run_subprocess, capabilities=KTLINT_CAPABILITIES,
         )
         if from_command and result.status == "error":
             raise CommandError(tool_failure_message(KTLINT_COMMAND, result))
@@ -137,6 +168,15 @@ def make_ktlint_fixer(
                 skipped["excluded_file"] += 1
                 continue
             grouped.setdefault(filepath, []).append(entry)
+
+        # Consent gate once for the whole fix: a refusal is its own
+        # skip bucket naming the remedy, not a misleading tool failure.
+        # (_format_source re-checks as defence in depth.)
+        if tool_execution_refusal(KTLINT_CAPABILITIES) is not None:
+            refused_total = sum(len(items) for items in grouped.values())
+            if refused_total:
+                skipped["tool_execution_refused"] = refused_total
+            return FixResult(entries=[], skip_reasons=dict(skipped))
 
         results = []
         for filepath, file_entries in grouped.items():

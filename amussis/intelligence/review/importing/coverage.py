@@ -35,14 +35,17 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
-from typing import TypeGuard
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from amussis.intelligence.review.dimensions import normalize_dimension_name
+from amussis.intelligence.review.importing.evidence_fanout import (
+    _is_non_negative_int,
+    _join_expected_dimension,
+    _normalize_file_entry,
+    _packet_evidence_pairs,
+)
 from amussis.intelligence.review.runtime.paths import review_packet_dir
-
-_WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
 _DIMENSION_COVERAGE_SHAPE_ERROR = "dimension_coverage must be an object when provided"
 _RUNNER_USAGE_SHAPE_ERROR = "runner_usage must be an object when provided"
@@ -95,64 +98,6 @@ def _resolved_project_root(project_root: Path | str) -> Path | None:
         return Path(project_root).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-
-
-def _normalize_file_entry(
-    value: object,
-    *,
-    project_root: Path,
-    resolve_aliases: bool = True,
-) -> tuple[str | None, str | None]:
-    """Return ``(path_identity, None)`` or ``(None, reason)`` for one entry.
-
-    Lexical validation runs first (relative, no dot segments), then real
-    resolution proves containment -- that half never changes, because a
-    symlink escape must fail closed no matter whose spelling this is.
-
-    What is returned differs by caller, because the two input classes mean
-    different things:
-
-    * ``resolve_aliases=True`` (a reviewer's ``files_read``) returns the
-      *resolved* project-relative POSIX spelling. The reviewer reports what
-      it physically read, in the filesystem as it exists at review time:
-      ``src//real.py`` collapses to ``src/real.py`` and an in-project
-      symlink names its target, so one physical file carries exactly one
-      identity no matter how the reviewer spelled it.
-    * ``resolve_aliases=False`` (a packet's frozen ``evidence_files``)
-      returns the *lexically normalized* spelling -- separators collapsed,
-      aliases unfollowed. The packet's list is a frozen expectation written
-      at prepare time: re-resolving it against the import-time filesystem
-      would let a later retarget (``src/real.py`` replaced by a symlink to
-      ``src/other.py``) silently move the expectation onto whatever the
-      reviewer happened to read, fabricating a perfect coverage ratio.
-    """
-    if not isinstance(value, str):
-        return None, "must be a string"
-    text = value.strip().replace("\\", "/")
-    if not text:
-        return None, "is empty"
-    if (
-        text.startswith("/")
-        or Path(text).is_absolute()
-        or _WINDOWS_DRIVE_PATTERN.match(text)
-    ):
-        return None, "must be relative to the project root"
-    if any(part in {".", ".."} for part in text.split("/")):
-        return None, "must not contain '.' or '..' segments"
-    try:
-        resolved = (project_root / text).resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None, "could not be resolved"
-    if not resolved.is_relative_to(project_root):
-        return None, "resolves outside the project root"
-    if resolved == project_root:
-        return None, "resolves to the project root itself"
-    if resolve_aliases:
-        return resolved.relative_to(project_root).as_posix(), None
-    # Dot segments are already refused and absolutes never reach here, so the
-    # pure-path collapse is exactly the duplicate-separator normalization --
-    # no component is resolved through the filesystem.
-    return PurePosixPath(text).as_posix(), None
 
 
 def _contained_file_identity(
@@ -273,10 +218,6 @@ def validate_dimension_coverage(
             files.append(normalized)
         cleaned[canonical] = {"files_read": files}
     return cleaned, problems
-
-
-def _is_non_negative_int(value: object) -> TypeGuard[int]:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _is_finite_non_negative_number(value: object) -> bool:
@@ -443,22 +384,12 @@ def expected_evidence_from_packet(
     *,
     project_root: Path | str,
 ) -> ExpectedEvidenceExtraction:
-    """Return validated evidence lists/tails from single-dimension batches.
+    """Return validated evidence lists/tails keyed by dimension.
 
-    A dimension batch is one whose ``dimensions`` is exactly a single-element
-    list (the sweep batch never matches). Packet evidence is trusted pipeline
-    data, but a legacy, corrupt, or pre-fix packet can still carry unsafe
-    spellings. Each list therefore passes the same project-relative resolved
-    containment contract as reviewer-supplied ``files_read`` before it is
-    persisted -- resolution is used *only* for that containment proof. The
-    persisted identity is the packet's own lexically normalized spelling
-    (separators collapsed, aliases unfollowed), never a re-resolution against
-    the import-time filesystem: the expectation was frozen at prepare time,
-    and a symlink retargeted afterwards must not drag it onto whatever the
-    reviewer happened to read. If any entry in one dimension's list is
-    unsafe -- including one whose target now escapes the project -- only that
-    dimension's join is dropped to unknown and a warning is disclosed; other
-    dimensions keep their valid evidence.
+    Both packet shapes join: legacy single-dimension batches and merged
+    family batches (fanned out per dimension, never keyed by family). The
+    full sweep never matches. See ``_join_expected_dimension`` for the
+    containment contract: one unsafe entry drops only its own dimension.
     """
     root = _resolved_project_root(project_root)
     if root is None:
@@ -479,57 +410,19 @@ def expected_evidence_from_packet(
     for batch in batches:
         if not isinstance(batch, dict):
             continue
-        dimensions = batch.get("dimensions")
-        if (
-            not isinstance(dimensions, list)
-            or len(dimensions) != 1
-            or not isinstance(dimensions[0], str)
+        for dimension, files, truncated, source, trunc_label in _packet_evidence_pairs(
+            batch
         ):
-            continue
-        dimension = normalize_dimension_name(dimensions[0])
-        if not dimension:
-            continue
-        if "evidence_collector_error" in batch:
-            continue
-        evidence_files = batch.get("evidence_files")
-        if not isinstance(evidence_files, list):
-            continue
-
-        invalid_reason: str | None = None
-        truncated = batch.get("evidence_files_truncated", 0)
-        if not _is_non_negative_int(truncated):
-            invalid_reason = (
-                "evidence_files_truncated must be a non-negative integer: "
-                f"{truncated!r}"
+            _join_expected_dimension(
+                expected,
+                warnings,
+                dimension,
+                files,
+                truncated,
+                root=root,
+                source_label=source,
+                truncated_label=trunc_label,
             )
-            extra = 0
-        else:
-            extra = truncated
-
-        files: list[str] = []
-        seen_files: set[str] = set()
-        if invalid_reason is None:
-            for index, raw_file in enumerate(evidence_files):
-                normalized, reason = _normalize_file_entry(
-                    raw_file, project_root=root, resolve_aliases=False
-                )
-                if normalized is None:
-                    invalid_reason = (
-                        f"evidence_files[{index}] {reason}: {raw_file!r}"
-                    )
-                    break
-                if normalized in seen_files:
-                    continue
-                seen_files.add(normalized)
-                files.append(normalized)
-
-        if invalid_reason is not None:
-            warnings.append(
-                f"expected evidence for dimension {dimension!r} was dropped: "
-                f"{invalid_reason}; recording its coverage expectation as unknown"
-            )
-            continue
-        expected[dimension] = (files, extra)
     return ExpectedEvidenceExtraction(evidence=expected, warnings=warnings)
 
 

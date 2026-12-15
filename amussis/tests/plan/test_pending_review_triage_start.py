@@ -94,6 +94,53 @@ def test_existing_queued_mechanical_repair_still_blocks():
     assert decide(state, plan).reason == "objective_backlog_mid_cycle"
 
 
+def test_explicit_triage_starts_in_objective_profile_with_backlog():
+    state, plan, _issue = fixture()
+    state["scan_metadata"]["python"] = {
+        "profile": "objective",
+        "last_scan": "2026-12-14T00:00:00Z",
+    }
+    repair = make_issue(
+        "structural",
+        "src/large.py",
+        "large",
+        tier=3,
+        confidence="high",
+        summary="Queued mechanical repair",
+        detail={},
+    )
+    state["work_items"][repair["id"]] = repair
+    plan["queue_order"].append(repair["id"])
+    assert decide(state, plan).action == "inject"
+
+
+def test_auto_sync_still_defers_in_objective_profile_with_backlog():
+    state, plan, _issue = fixture()
+    state["scan_metadata"]["python"] = {
+        "profile": "objective",
+        "last_scan": "2026-12-14T00:00:00Z",
+    }
+    repair = make_issue(
+        "structural",
+        "src/large.py",
+        "large",
+        tier=3,
+        confidence="high",
+        summary="Queued mechanical repair",
+        detail={},
+    )
+    state["work_items"][repair["id"]] = repair
+    plan["queue_order"].append(repair["id"])
+    deferred = decide_triage_start(
+        plan,
+        state,
+        policy=caller_policy(state, plan),
+        explicit_start=False,
+    )
+    assert deferred.action == "defer"
+    assert deferred.reason == "objective_backlog_mid_cycle"
+
+
 def test_unqueued_judgment_backlog_defers_triage_mid_cycle():
     """Unqueued *judgment* backlog is live repair work and defers triage.
 

@@ -12,6 +12,7 @@ generic_tool_lang(
             "fmt": "json",
             "id": "clj_kondo_issue",
             "tier": 2,
+            "capabilities": ["reads_project_config"],
         },
     ],
     depth="minimal",

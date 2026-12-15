@@ -260,6 +260,20 @@ Practical notes:
   bounded `ThreadPoolExecutor` pools + `subprocess` for external tools and the
   optional review follow-up scan. Runtime scoping uses `contextvars`
   (`base/runtime_state.py::runtime_scope`, `RuntimeContext`).
+- **Bounded subprocess execution.** External tool commands use
+  `base/process_runner.py::run_bounded()` (not a fresh invocation helper): it
+  processes bounded stdin/output, drains pipes, and kills the process tree at
+  per-call or shared scan deadlines. Timeouts/degraded/truncated output must
+  not become clean-zero findings. Bare executables resolve outside the scan
+  root; `shell=True` stays refused.
+- **Tool-execution declarations.** Every external-tool phase declares the
+  actual `tool_capabilities` it uses (or an explicit empty tuple for inert
+  tools). Missing/invalid declarations fail closed under
+  `--untrusted-project`; the per-invocation
+  `--allow-tool-execution <capability>` grants come only from the operator,
+  never scanned-project configuration. The vocabulary and gate live in
+  `base/tool_execution_policy.py`; follow-up scans preserve only established
+  parent consent. Descriptors and guards are audited by test.
 - **Imports.** Plain imports by default. Function-local imports are the normal
   way to break a cycle (e.g. `registry.py::_build_handlers` imports all
   `cmd_*` inside the function); `importlib` is reserved for genuinely dynamic

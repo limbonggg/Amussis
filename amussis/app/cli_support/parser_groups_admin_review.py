@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 
+from amussis.base.tool_execution_policy import KNOWN_TOOL_CAPABILITIES
+
 from .parser_groups_admin_review_options_core import _add_core_options
 from .parser_groups_admin_review_options_trust_post import (
     _add_postprocessing_options,
@@ -31,6 +33,21 @@ examples:
 
     _add_core_options(p_review)
     _add_trust_options(p_review)
+    p_review.add_argument(
+        "--untrusted-project",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Treat the project as untrusted (global --untrusted-project copy)",
+    )
+    p_review.add_argument(
+        "--allow-tool-execution",
+        action="append",
+        dest="allow_tool_execution_sub",
+        default=argparse.SUPPRESS,
+        choices=sorted(KNOWN_TOOL_CAPABILITIES),
+        metavar="CAPABILITY",
+        help="Allow one tool-execution capability (repeatable; global copy)",
+    )
     _add_postprocessing_options(p_review)
     p_review.add_argument(
         "--format",

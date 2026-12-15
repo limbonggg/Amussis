@@ -141,6 +141,11 @@ def _integrity_state() -> dict:
         "overall_score": 99.958,
         "strict_score": 92.9,
         "dimension_scores": {},
+        # Scan provenance a loaded measured state carries: without it the
+        # measured snapshot abstains (unscanned placeholder read) and the
+        # integrity gap falls back to the absent-score default.
+        "last_scan": "2026-11-21T12:00:00+00:00",
+        "scan_metadata": {"source": "scan"},
     }
 
 def test_integrity_report_strict_gap_agrees_with_agent_context(capsys):

@@ -17,6 +17,7 @@ from amussis.engine._scoring.policy.core import (
 )
 from amussis.engine._scoring.results.core import compute_dimension_scores
 from amussis.engine._scoring.state_integration import recompute_stats
+from amussis.engine.state_api import potential_value
 from amussis.intelligence.review import (
     import_holistic_issues,
     import_review_issues,
@@ -135,7 +136,11 @@ class TestImportReviewIssues:
         pots = empty_state["potentials"]["typescript"]
         assert pots["unused"] == 10
         assert pots["smells"] == 25
-        assert pots.get("review", 0) > 0
+        review = pots.get("review")
+        assert potential_value(review) > 0
+        assert review["unit"] == "file"
+        assert review["scope"] == "project"
+        assert review["complete"] is True
 
     def test_import_preserves_wontfix_issues(self, empty_state, sample_issues_data):
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
