@@ -24,7 +24,7 @@ from typing import Literal
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
@@ -311,6 +311,7 @@ def _run_knip(
             ],
             cwd=str(run_root),
             timeout=timeout,
+            max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
             scan_root=run_root,
         )
     except FileNotFoundError:

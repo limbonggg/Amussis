@@ -30,6 +30,7 @@ from amussis.engine._scoring.state_integration_denominators import (
     _active_findings_by_detector as _active_findings_by_detector,
     _drop_unmeasured_subjective_dimensions,
     _loc_weight_denominator as _loc_weight_denominator,
+    _scoring_integrity_reason,
     _subjective_pool,
     _synthesize_denominators,
 )
@@ -247,6 +248,8 @@ def _publish_nothing_measured(state: StateModel) -> None:
     if _perfect_score_is_honest(state):
         _set_perfect_scores(state)
 
+
+
 def _update_objective_health(
     state: StateModel,
     issues: dict,
@@ -304,21 +307,23 @@ def _update_objective_health(
             if not is_scoring_excluded_detector(detector)
         }
 
-    merged_before_synthesis = set(merged)
+    complete_detectors = complete_detector_ids(pots)
+    merged_before_synthesis = dict(merged)
     merged, unscored_detectors = _synthesize_denominators(
         merged,
         issues,
-        eligible_detectors=complete_detector_ids(pots) - set(incomplete_scopes),
+        eligible_detectors=complete_detectors - set(incomplete_scopes),
         active_findings=active_findings,
     )
     evidence["synthesized_detectors"] = sorted(unscored_detectors)
     state["scoring_integrity"] = {
         "degraded": bool(unscored_detectors),
         "unscored_detectors": dict(unscored_detectors),
-        "reason": (
-            "detector reported findings without a scan denominator"
-            if unscored_detectors
-            else ""
+        "reason": _scoring_integrity_reason(
+            unscored_detectors,
+            incomplete_scopes,
+            merged_before_synthesis,
+            complete_detectors,
         ),
     }
 
@@ -352,17 +357,19 @@ def _update_objective_health(
         allowed_subjective_dimensions=allowed_dimensions,
     )
     _materialize_dimension_scores(state, bundle)
-    # Stamp only a genuinely incomplete basis: a kept incomplete headline,
-    # or a denominator synthesis inserted. A plain legacy int the synthesis
+    # Stamp only a genuinely incomplete basis: every incomplete entry --
+    # kept for its counted findings or abstained clean -- plus a
+    # denominator synthesis inserted. A plain legacy int the synthesis
     # marking also names keeps its measured status — it is not a record
-    # whose incompleteness disqualifies it here.
+    # whose incompleteness disqualifies it here, and it is not carried by
+    # the incomplete set either.
     _mark_partial_scope_dimensions(
         state,
-        {
+        set(incomplete_scopes)
+        | {
             detector
             for detector in unscored_detectors
-            if detector in incomplete_scopes
-            or detector not in merged_before_synthesis
+            if detector not in merged_before_synthesis
         },
         incomplete_scopes,
     )

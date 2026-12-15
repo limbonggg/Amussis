@@ -300,7 +300,7 @@ def _report_dry_run(
         for question in [
             "Do the sample changes look correct? Any false positives?",
             "Are the skipped items truly unfixable, or could the fixer be improved?",
-            "Ready to run without --dry-run? (git push first!)",
+            "Ready to run without --dry-run? (commit a checkpoint first!)",
         ]:
             print(colorize(f"  - {question}", "dim"))
 

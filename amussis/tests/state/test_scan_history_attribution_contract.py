@@ -48,11 +48,12 @@ def test_a_malformed_attribution_is_dropped_on_load() -> None:
 
 
 def test_narrowed_first_scan_history_records_no_measured_scores() -> None:
-    """An incomplete-only first scan must not persist the seeded 0 scores.
+    """An incomplete-only first scan must not persist display scores.
 
     ``empty_state`` seeds numeric 0 placeholders; the history/progression
-    writers now record the measured snapshot, so an unmeasured scan reads
-    None (unavailable) while a dirty partial measurement keeps its number.
+    writers record the measured snapshot, so an incomplete-only scan reads
+    None (unavailable) even when a dirty detector leaves dimension rows.
+    Raw partial numbers remain in the stored state and drill-down.
     """
     from amussis.engine._state.merge import MergeScanOptions, merge_scan
     from amussis.engine._state.progression_events import (
@@ -109,5 +110,7 @@ def test_narrowed_first_scan_history_records_no_measured_scores() -> None:
             lang="python", scan_path="src/cleanzone", potentials={"unused": 10}
         ),
     )
-    assert dirty["scan_history"][-1]["strict_score"] == 90.0
-    assert _checkpoint_scores(dirty)["strict"] == 90.0
+    assert dirty["scan_history"][-1]["strict_score"] is None
+    assert _checkpoint_scores(dirty)["strict"] is None
+    assert dirty["strict_score"] == 90.0
+    assert dirty["dimension_scores"]

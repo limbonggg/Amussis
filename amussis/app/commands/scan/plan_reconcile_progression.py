@@ -8,6 +8,7 @@ engine outcome and appends the postflight progression event.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_mapping
@@ -18,10 +19,11 @@ from amussis.state_ops import (
 )
 from amussis.engine.plan_ops import (
     ReconcileResult,
+    collect_known_issue_ids,
     lifecycle_scan_count,
-    live_planned_queue_empty,
 )
 from amussis.engine.plan_triage import is_mid_cycle
+from amussis.engine.work_queue import queue_boundary_ready
 
 logger = logging.getLogger(__name__)
 
@@ -137,8 +139,27 @@ def _append_postflight_scan_progression(
         logger.warning("Failed to append postflight_scan_completed progression event", exc_info=True)
 
 
-def _is_mid_cycle_scan(plan: dict[str, object], state: state_mod.StateModel) -> bool:
-    """Return True when a plan cycle is active and queue items remain."""
+def _is_mid_cycle_scan(
+    plan: dict[str, object],
+    state: state_mod.StateModel,
+    state_path: Path | str | None = None,
+) -> bool:
+    """Return True when a plan cycle is active and served queue work remains.
+
+    Queued ids the snapshot cannot serve (fixed, suppressed, or out of
+    scope in *state*) do not claim a mid-cycle skip: the verdict is the
+    shared boundary predicate the scan peek uses, with readable sibling
+    state ids (and the fail-closed unreadable-sibling flag) collected
+    from *state_path* when available.
+    """
     if not is_mid_cycle(plan):
         return False
-    return not live_planned_queue_empty(plan)
+    known_ids, unreadable_sibling = collect_known_issue_ids(
+        Path(state_path) if state_path else None, state
+    )
+    return not queue_boundary_ready(
+        state,
+        plan,
+        other_state_ids=known_ids,
+        has_unreadable_sibling=unreadable_sibling,
+    )

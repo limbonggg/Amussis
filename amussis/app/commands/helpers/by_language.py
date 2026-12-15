@@ -300,6 +300,34 @@ def language_score_rows(
     ]
 
 
+def scope_qualification(state: Mapping[str, Any]) -> str | None:
+    """The visible scope note for a whole-document headline, or ``None``.
+
+    An incomplete-only measurement names its recorded scopes (or states
+    that no complete measurement exists); a mixed measurement names the
+    dimensions fed by incomplete potentials. ``None`` means the headline
+    rests on complete measurements alone. This is the one logic behind
+    every surface that publishes the whole-document score, so the JSON
+    envelope, the aggregate row and a frozen baseline cannot disagree
+    about whether a number is partial. A carried-forward row keeps the
+    partial mark it copied from its originating scan and still feeds the
+    aggregate at its recorded weight, so it counts here too: the headline
+    rests partly on that partial measurement even when every fresh
+    dimension is complete.
+    """
+    qualification = incomplete_scope_qualification(state)  # type: ignore[arg-type]
+    if qualification is not None:
+        return qualification
+    partial_dims = sorted(
+        str(name)
+        for name, data in coerce_mapping(state.get("dimension_scores")).items()
+        if isinstance(data, dict) and data.get("partial_scope")
+    )
+    if partial_dims:
+        return ", ".join(partial_dims) + " measured on incomplete potentials"
+    return None
+
+
 def whole_document_aggregate(
     state: Mapping[str, Any], rows: list[dict[str, object]]
 ) -> dict[str, object] | None:
@@ -321,16 +349,7 @@ def whole_document_aggregate(
         return None
     scores = measured_score_snapshot(state)  # type: ignore[arg-type]
     stats = coerce_mapping(state.get("stats"))
-    qualification = incomplete_scope_qualification(state)  # type: ignore[arg-type]
-    partial_dims = sorted(
-        str(name)
-        for name, data in coerce_mapping(state.get("dimension_scores")).items()
-        if isinstance(data, dict) and data.get("partial_scope")
-    )
-    if qualification is None and partial_dims:
-        qualification = (
-            ", ".join(partial_dims) + " measured on incomplete potentials"
-        )
+    qualification = scope_qualification(state)
     return {
         "method": "whole_document",
         "language_count": scanned,
@@ -445,5 +464,6 @@ __all__ = [
     "reduced_coverage_entries",
     "reduced_coverage_message",
     "scan_totals",
+    "scope_qualification",
     "whole_document_aggregate",
 ]

@@ -459,6 +459,45 @@ def test_git_truncated_listing_warns_and_scans_unfiltered(
     assert "gitignore" in warnings[0].getMessage().lower()
 
 
+def test_ls_files_cap_is_raised_and_truncation_stays_loud(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The listing cap reaches the runner; over-cap degrades visibly."""
+    _write(git_repo, ".gitignore", "ignored.py\n")
+    _write(git_repo, "ignored.py")
+    _write(git_repo, "kept.py")
+
+    import amussis.base.discovery.source as source_mod
+    from amussis.base.process_runner import BoundedCompletedProcess
+
+    captured: dict[str, object] = {}
+
+    def capped_run(argv, **kwargs):  # type: ignore[no-untyped-def]
+        captured["cap"] = kwargs["max_output_bytes"]
+        payload = b"ignored.py\x00"
+        cap = kwargs["max_output_bytes"]
+        return BoundedCompletedProcess(
+            argv, 0, payload[:cap], b"", output_truncated=len(payload) > cap
+        )
+
+    monkeypatch.setattr(source_mod, "run_bounded", capped_run)
+
+    monkeypatch.setattr(source_mod, "LARGE_MAX_OUTPUT_BYTES", 1024)
+    assert find_py_files(git_repo) == ["kept.py"]
+    assert captured["cap"] == 1024
+
+    monkeypatch.setattr(source_mod, "LARGE_MAX_OUTPUT_BYTES", 4)
+    with caplog.at_level(logging.WARNING, logger="amussis.base.discovery.source"):
+        assert find_py_files(git_repo) == ["ignored.py", "kept.py"]
+    assert captured["cap"] == 4
+    messages = [
+        record.getMessage().lower()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ]
+    assert any("gitignore" in msg and "size cap" in msg for msg in messages)
+
+
 def test_force_tracked_inside_ignored_dir_still_scanned(git_repo: Path) -> None:
     _write(git_repo, ".gitignore", "target/\n")
     _write(git_repo, "target/forced.py")

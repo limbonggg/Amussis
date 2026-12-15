@@ -461,6 +461,42 @@ class TestFixNarrativeReminders:
         context = captured_kwargs["context"]
         assert context.command == "autofix"
 
+    def test_report_dry_run_review_prompt_suggests_no_egress(
+        self, monkeypatch, capsys
+    ) -> None:
+        """The skipped-entries review prompt must not advise pushing."""
+        from types import SimpleNamespace
+
+        import amussis.app.commands.autofix.apply_flow as fix_mod
+        import amussis.intelligence.narrative.core as narrative_mod
+        from amussis.app.commands.helpers.command_runtime import CommandRuntime
+
+        monkeypatch.setattr(fix_mod, "write_query", lambda _payload: None)
+        monkeypatch.setattr(fix_mod, "resolve_lang", lambda _args: None)
+        monkeypatch.setattr(
+            narrative_mod, "compute_narrative", lambda _state, **_kw: {"reminders": []}
+        )
+
+        args = SimpleNamespace(
+            runtime=CommandRuntime(
+                config={"review_max_age_days": 10},
+                state={},
+                state_path=None,
+            ),
+            lang=None,
+            path=".",
+        )
+        fix_mod._report_dry_run(
+            args,
+            fixer_name="unused-imports",
+            entries=[{"file": "a.ts", "name": "foo"}, {"file": "b.ts", "name": "bar"}],
+            results=[{"file": "a.ts", "removed": ["foo"]}],
+            total_items=1,
+        )
+        out = capsys.readouterr().out
+        assert "Ready to run without --dry-run? (commit a checkpoint first!)" in out
+        assert "git push" not in out
+
 
 class TestToolBackedFixers:
     """cmd_autofix runs tool-backed fixers with the scan path and reports per file."""

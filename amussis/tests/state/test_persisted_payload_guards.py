@@ -1930,7 +1930,7 @@ def test_a_corrupt_queue_count_cannot_take_down_the_work_queue() -> None:
 
     for count in (0, 1, 2**53 + 1):
         assert item_explain(_queue_item(count))["count"] == count
-        assert item_sort_key(_queue_item(count))[5] == -count
+        assert item_sort_key(_queue_item(count))[6] == -count
 
 
 def test_a_corrupt_queue_count_does_not_raise_in_the_queue_builder() -> None:

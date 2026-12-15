@@ -42,6 +42,38 @@ def test_state_umbrella_surface_is_pinned() -> None:
     assert state_umbrella_lint.main(["--check"]) == 0
 
 
+def test_state_score_snapshot_has_no_stealth_exception(tmp_path) -> None:
+    """The snapshot shim binds its engine helpers privately, not as surface.
+
+    ``scan_metrics_available`` / ``incomplete_only_detector_scopes`` /
+    ``only_incomplete_potentials`` are used inside the facade only, bound
+    under private names, so no stealth exception is pinned for the module
+    and the declared ``__all__`` surface is unchanged.
+    """
+    import state_umbrella_lint as lint
+
+    assert "amussis.state_score_snapshot" not in lint.STEALTH_EXCEPTIONS
+    assert lint.shim_consistency_failures() == []
+    baseline = lint.load_baseline()
+    surface = (baseline.get("surface") or {}).get("amussis.state_score_snapshot")
+    assert lint.collect_surface()["amussis.state_score_snapshot"] == surface
+
+    # The bound name is the surface: a public name bound privately is
+    # implementation detail, while a private name promoted publicly is
+    # declared surface.
+    probe = tmp_path / "state_score_snapshot.py"
+    probe.write_text(
+        "from amussis.engine.contracts.state_reads import (\n"
+        "    scan_metrics_available as _scan_metrics_available,\n"
+        ")\n"
+        "__all__ = ['score_snapshot']\n",
+        encoding="utf-8",
+    )
+    declared, imported = lint.parse_shim(probe)
+    assert declared == ["score_snapshot"]
+    assert imported == ["_scan_metrics_available"]
+
+
 def test_state_umbrella_ratchet_flags_growth(tmp_path, monkeypatch) -> None:
     """Self-probe: a new umbrella export or importer must be reported.
 

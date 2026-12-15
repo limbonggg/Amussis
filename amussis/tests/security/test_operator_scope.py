@@ -1061,6 +1061,30 @@ class TestOperatorConfigContainment:
         )
         assert op_mod._find_repository_root("/repo/pkg") is None
 
+    def test_find_repository_root_uses_neutralized_git_argv(self, monkeypatch):
+        """The toplevel probe carries the read-only ``-c`` overrides."""
+        import os
+
+        from amussis.base.config import operator as op_mod
+        from amussis.base.process_runner import BoundedCompletedProcess
+
+        seen: list[list[str]] = []
+        monkeypatch.setattr(
+            op_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git"
+        )
+
+        def _run(cmd, **_k):
+            seen.append(list(cmd))
+            return BoundedCompletedProcess(cmd, 0, "/repo\n", "")
+
+        monkeypatch.setattr(op_mod, "run_bounded", _run)
+        assert op_mod._find_repository_root("/repo/pkg") == Path("/repo")
+        assert seen and "-c" in seen[0]
+        assert "core.fsmonitor=false" in seen[0]
+        assert "log.showSignature=false" in seen[0]
+        assert f"core.hooksPath={os.devnull}" in seen[0]
+        assert seen[0][-2:] == ["rev-parse", "--show-toplevel"]
+
     def test_save_refuses_to_write_inside_the_tree(self, set_project_root, monkeypatch):
         """The operator's own command must not plant the file.
 

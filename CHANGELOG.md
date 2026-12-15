@@ -10,6 +10,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `status --json` and `status --by-language --json` now expose top-level
+  `partial_scope` and `scope_qualification`; the terminal by-language view
+  prints the same qualifier on the aggregate and per-row lines. A clean
+  detector that abstains from an incomplete dimension marks that dimension
+  partial, and a carried-forward partial dimension keeps qualifying the
+  headline.
 - `scan --profile {objective,full,ci}` makes the queue shape explicit.
   The default invocation (omitting the flag) is `objective`: mechanical
   findings are executable without synthesized subjective-review/workflow/triage
@@ -82,6 +88,57 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Malformed dimension rows no longer crash reporting.** `compute_health_breakdown`
+  skips non-dict dimension entries and the unscored callout treats an
+  `AttributeError` as neutral, so a malformed `dimension_scores` payload
+  cannot fail scan or status output after the scan succeeded.
+- **Incomplete-only score snapshots abstain from the headline.**
+  `measured_score_snapshot` returns unavailable whenever every readable
+  potential is incomplete, even when dimension rows exist; raw stored
+  numbers and the dimension drill-down remain available. A dirty
+  narrowed-first scan therefore no longer publishes a pool-collapse score
+  as a project measurement.
+- **Partial-scope reasons and disclosure match the measurement.** Scoring
+  integrity distinguishes a missing denominator from incomplete migrated,
+  scoped, legacy, or complete-plus-incomplete denominators; clean abstained
+  detectors mark their policy dimension partial; carried-forward partial rows
+  still qualify the aggregate, and by-language JSON falls back to a partial
+  row's qualification when no aggregate exists. The score guide now reads
+  verified = strict today (unverified resolutions stay charged).
+- **Queue boundaries include readable sibling state files.** Readable
+  `state-*.json` siblings contribute their issue ids to queue-boundary and
+  reconciliation decisions, while unreadable or malformed siblings fail
+  closed. The mid-cycle display gate uses the shared queue-boundary predicate
+  with the state path, persisted open assessment requests remain queued even
+  when no dimension is currently wanted, and the postflight display phase
+  agrees with the snapshot.
+- **Interrupts terminate the child process tree.** `run_bounded` now
+  terminates the process tree on `KeyboardInterrupt`/`BaseException` during
+  wait, communicate, or drain, joins drain/writer threads, and re-raises;
+  never-started threads are skipped during joins. POSIX coverage uses a real
+  child and grandchild; Windows uses deterministic fake-process tests and
+  documents the platform limit.
+- **Large tool outputs stay bounded and loud on overflow.** `git ls-files`
+  gitignore listings, bandit JSON, and knip JSON use a raised 16 MiB
+  per-stream cap; jscpd report files are read bounded at 16 MiB. Over-cap
+  output still degrades loudly (reduced coverage, warning, or unmeasured)
+  and is never parsed as clean complete output.
+- **Direct spawns outside the bounded runner are rejected by the test guard.**
+  The spawn allowlist covers aliases, `getattr` call sites, and ternary/tuple
+  bindings; the child-env scrub guard closes the same conditional/alias
+  shapes. `gh` metadata probes receive the read-only git-config environment
+  overlay, and the operator repository-root probe uses the read-only git
+  argv.
+- **Python unused-tool refusals use one machine reason.** The refusal reason
+  token is now `tool_execution_refused` (previously `detector_unavailable`),
+  matching the tool-execution policy vocabulary.
+- **Autofix checkpoint guidance no longer advises pushing.** Dry-run and
+  pre-fix reminders tell the operator to commit or stash a checkpoint
+  themselves instead of printing a `git add -A && git commit && git push`
+  recipe.
+- **Tree-sitter is bounded below 0.28.** The optional dependency range is now
+  `tree-sitter>=0.25,<0.28`, avoiding an unverified future major-line update
+  in the extras.
 - **Tool execution preserves portable text and argument semantics.** Bounded
   stdout/stderr decoding restores universal newlines, including CRLF and lone
   CR from child tools. Verified invocations of the running Python interpreter
@@ -356,6 +413,15 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **Review preparation consolidates same-collector dimensions into family
+  batches.** A default 20-dimension review now produces at most nine
+  investigation batches instead of twenty; each dimension keeps its own
+  evidence list, truncation count, and collector-error entry, and scope
+  filtering still runs before consolidation. The blind packet remains the
+  single reviewer input.
+- **Skill guide enrichment wording corrected.** The guide now says enrich
+  detail must name any slashed path (not only `src/...` or `supabase/...`);
+  `SKILL_VERSION` is 50 and the bundled copy is synced.
 - **Attestation is an operator audit note, not a magic phrase.** `plan
   resolve` / `plan skip` / triage confirmations no longer require the "I have
   actually … not gaming" wording or minimum character counts. A non-empty
@@ -380,8 +446,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   to treat synthetic review/triage items as execution ownership, so once only
   those remained queued, security and other judgment findings never surfaced
   — deadlocking the documented loop. Judgment detectors now stay executable
-  behind promoted trivia, and an end-to-end honest cycle runs with zero
-  `--force` flags.
+  behind promoted trivia, judgment detectors rank ahead of all non-judgment
+  detectors in natural ranking regardless of estimated impact, and an
+  end-to-end honest cycle runs with zero `--force` flags.
 - **Provisional subjective credit expires on every scan.** Expiry no longer
   waits for a queue-empty boundary (a never-empty queue made provisional
   scores permanent), and a malformed or zero expiry stamp now resets instead

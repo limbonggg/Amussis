@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from amussis.engine.contracts.state_reads import scan_metrics_available
+from amussis.engine.contracts.state_reads import (
+    scan_metrics_available as _scan_metrics_available,
+)
 from amussis.engine.potential_api import (
-    incomplete_only_detector_scopes,
-    only_incomplete_potentials,
+    incomplete_only_detector_scopes as _incomplete_only_detector_scopes,
+    only_incomplete_potentials as _only_incomplete_potentials,
 )
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
@@ -40,7 +42,7 @@ def measured_score_snapshot(state: Mapping[str, Any]) -> ScoreSnapshot:
     visible case: its issues are rebuilt from a saved plan, no scan has run, and
     the header contradicted the metrics line printed right beneath it.
     """
-    if not scan_metrics_available(state):
+    if not _scan_metrics_available(state):
         return ScoreSnapshot(None, None, None, None)
     if _only_incomplete_measurement(state):
         return ScoreSnapshot(None, None, None, None)
@@ -50,17 +52,17 @@ def measured_score_snapshot(state: Mapping[str, Any]) -> ScoreSnapshot:
 def _only_incomplete_measurement(state: Mapping[str, Any]) -> bool:
     """Whether the headline rests on incomplete potentials alone.
 
-    A first-ever narrowed scan records only incomplete headlines and (after
-    the scoring feed abstains on their clean votes) no dimension rows, so
-    the stored aggregates are still the seeded placeholder the snapshot
-    exists to keep off display surfaces. Carried or measured dimension
-    rows are a real, already-qualified measurement and stay readable.
+    Abstain whenever every readable entry is incomplete, regardless of
+    dimension rows: a dirty narrowed-first scan still produces dimension
+    rows from its single dirty detector, and letting those rows make the
+    headline readable would publish a pool-collapse score (one detector
+    at 100% of the mechanical pool) as a project measurement. The raw
+    stored numbers stay in ``score_snapshot`` and the dimension drill-down;
+    the display-grade snapshot answers ``None``.
     """
     from amussis.base.coercions import coerce_mapping
 
-    if coerce_mapping(state.get("dimension_scores")):
-        return False
-    return only_incomplete_potentials(coerce_mapping(state.get("potentials")))
+    return _only_incomplete_potentials(coerce_mapping(state.get("potentials")))
 
 
 def incomplete_scope_qualification(state: Mapping[str, Any]) -> str | None:
@@ -74,12 +76,12 @@ def incomplete_scope_qualification(state: Mapping[str, Any]) -> str | None:
     from amussis.base.coercions import coerce_mapping
 
     potentials = coerce_mapping(state.get("potentials"))
-    if not only_incomplete_potentials(potentials):
+    if not _only_incomplete_potentials(potentials):
         return None
     scopes = sorted(
         {
             scope
-            for detector_scopes in incomplete_only_detector_scopes(
+            for detector_scopes in _incomplete_only_detector_scopes(
                 potentials
             ).values()
             for scope in detector_scopes

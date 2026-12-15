@@ -229,6 +229,48 @@ def test_item_sort_key_review_uses_confidence():
     )
 
 
+def test_item_sort_key_judgment_beats_non_judgment_items():
+    """Judgment findings lead non-judgment detectors regardless of impact."""
+    judgment = {
+        "detector": "smells",
+        "confidence": "high",
+        "estimated_impact": 0.0,
+        "id": "smells::src/app.py::eval_exec",
+    }
+    trivia = {
+        "detector": "satd",
+        "confidence": "high",
+        "estimated_impact": 1.0,
+        "id": "satd::src/trivia.py",
+    }
+    assert work_queue_ranking.item_sort_key(judgment) < work_queue_ranking.item_sort_key(
+        trivia
+    )
+
+
+def test_item_sort_key_mixed_subjective_and_judgment_ties_sort():
+    """Exact subjective/judgment ties sort without a tuple-type crash."""
+    judgment = {
+        "detector": "smells",
+        "confidence": "high",
+        "estimated_impact": 0.0,
+        "id": "smells::src/app.py::eval_exec",
+    }
+    subjective = {
+        "is_subjective": True,
+        "estimated_impact": 0.0,
+        "subjective_score": 0.0,
+        "id": "subjective::src/app.py",
+    }
+    ordered = sorted(
+        [subjective, judgment], key=work_queue_ranking.item_sort_key
+    )
+    assert [item["id"] for item in ordered] == [
+        "smells::src/app.py::eval_exec",
+        "subjective::src/app.py",
+    ]
+
+
 def test_group_queue_items_by_detector():
     """group_queue_items groups items by detector field."""
     items = [

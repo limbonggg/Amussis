@@ -67,6 +67,10 @@ _ARTIFACT_PREFIXES = ("build/", "dist/", ".amussis/", ".claude/")
 _BUILD_MIRROR_PREFIX = "build/lib/"
 _DEFAULT_JSCPD_TIMEOUT_SECONDS = 120
 
+#: Bounded read for the jscpd JSON report file: an oversize report is
+#: unmeasured (degraded), never parsed as a clean complete report.
+_JSCPD_REPORT_MAX_BYTES = 16 * 1024 * 1024
+
 
 def _jscpd_timeout_seconds(default: int = _DEFAULT_JSCPD_TIMEOUT_SECONDS) -> int:
     """Return the jscpd timeout, allowing local long-scan overrides."""
@@ -423,7 +427,18 @@ def detect_with_jscpd_result(path: Path) -> JscpdResult:
             return JscpdResult(entries=None)
 
         try:
-            report = json.loads(report_file.read_text(encoding="utf-8"))
+            with report_file.open("rb") as handle:
+                raw_report = handle.read(_JSCPD_REPORT_MAX_BYTES + 1)
+            if len(raw_report) > _JSCPD_REPORT_MAX_BYTES:
+                warn_best_effort(
+                    "Boilerplate duplication detection skipped: jscpd report "
+                    "exceeded the size cap; treating as unmeasured."
+                )
+                logger.debug(
+                    "jscpd: report exceeded the size cap — treating as unmeasured"
+                )
+                return JscpdResult(entries=None)
+            report = json.loads(raw_report.decode("utf-8"))
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
             warn_best_effort(
                 "Boilerplate duplication detection skipped: jscpd report "

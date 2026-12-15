@@ -938,3 +938,43 @@ def test_refusal_cleans_up_the_owned_ini(
     assert result.status.state == "refused"
     ini_path = captured["ini_path"]
     assert not ini_path.exists(), "the owned ini must not outlive a refusal"
+
+
+def test_bandit_cap_is_raised_and_truncation_is_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A raised cap still flags overflow as reduced coverage, never clean."""
+    from amussis.base.process_runner import BoundedCompletedProcess
+
+    assert adapter_mod.LARGE_MAX_OUTPUT_BYTES == 16 * 1024 * 1024
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.py").write_text("x = 1\n")
+    payload = json.dumps({"results": [], "metrics": {}, "errors": []})
+    captured: dict[str, object] = {}
+
+    def _capped_run(cmd, **kwargs):
+        captured["cap"] = kwargs["max_output_bytes"]
+        cap = kwargs["max_output_bytes"]
+        return BoundedCompletedProcess(
+            cmd, 0, payload[:cap], "", output_truncated=len(payload) > cap
+        )
+
+    monkeypatch.setattr(adapter_mod, "run_bounded", _capped_run)
+
+    monkeypatch.setattr(adapter_mod, "LARGE_MAX_OUTPUT_BYTES", 1024)
+    with _under(project):
+        within = adapter_mod._run_bandit([project / "a.py"], None)
+    assert captured["cap"] == 1024
+    assert within.status.state == "ok"
+    assert within.entries == []
+
+    monkeypatch.setattr(adapter_mod, "LARGE_MAX_OUTPUT_BYTES", 8)
+    with _under(project):
+        over = adapter_mod._run_bandit([project / "a.py"], None)
+    assert captured["cap"] == 8
+    assert over.status.state == "parse_error"
+    assert "truncated" in over.status.detail
+    coverage = over.status.coverage()
+    assert coverage is not None
+    assert coverage.status == "reduced"

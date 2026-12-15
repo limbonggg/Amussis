@@ -289,7 +289,7 @@ def test_nextjs_phase_recognizes_utf8_bom_in_directives(
         issues,
         MergeScanOptions(
             lang="typescript",
-            scan_path="app",
+            scan_path=".",
             project_root=str(tmp_path),
             potentials=potentials,
         ),
@@ -352,7 +352,7 @@ def test_nextjs_bom_directives_survive_windows_default_encoding(
         issues,
         MergeScanOptions(
             lang="typescript",
-            scan_path="app",
+            scan_path=".",
             project_root=str(tmp_path),
             potentials=potentials,
         ),

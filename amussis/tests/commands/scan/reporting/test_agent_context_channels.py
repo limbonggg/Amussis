@@ -288,6 +288,25 @@ def test_score_guide_zero_subjective_prints_measured_split_not_fallback():
     assert not any("no dimension scores measured" in line for line in guide)
 
 
+def test_score_guide_verified_line_charges_unverified_resolutions() -> None:
+    """Strict also requires scan-established relief for a resolution.
+
+    The old line implied strict credits unverified resolutions and only
+    verified withheld that credit; both strict channels charge an
+    unverified resolution until a scan corroborates it.
+    """
+    guide = presentation_mod.score_guide_lines(
+        {"dimension_scores": {}},
+        scoring_mod=scoring_mod,
+    )
+    joined = "\n".join(guide)
+    assert "only credits scan-verified fixes" not in joined
+    assert any(
+        "verified = strict today: unverified resolutions stay charged "
+        "until a scan corroborates them" in line for line in guide
+    )
+
+
 def test_workflow_guide_unmeasured_split_discloses_instead_of_asserting_budget(
     capsys,
 ):

@@ -54,16 +54,9 @@ CANONICAL_DOORS = (
 # Public bindings the doors import for the engine's single state adapter, or
 # use internally, without declaring them in ``__all__``.  Pinned so a new
 # stealth export fails; an entry here is a published exception, not surface
-# growth (see the ``state_ops`` / ``state_score_snapshot`` module docstrings).
+# growth (see the ``state_ops`` module docstring).
 STEALTH_EXCEPTIONS: dict[str, frozenset[str]] = {
     "amussis.state_ops": frozenset({"recompute_stats", "work_items_of"}),
-    "amussis.state_score_snapshot": frozenset(
-        {
-            "incomplete_only_detector_scopes",
-            "only_incomplete_potentials",
-            "scan_metrics_available",
-        }
-    ),
 }
 
 
@@ -132,12 +125,10 @@ def parse_shim(path: Path) -> tuple[list[str], list[str]]:
             for alias in node.names:
                 if alias.name == "*":
                     continue
-                public = alias.asname or alias.name
-                # A private implementation imported under a public alias is a
-                # deliberate promotion; the declared name is the alias.
-                imported.append(
-                    public if alias.asname and alias.name.startswith("_") else alias.name
-                )
+                # The bound name is the surface: a private implementation
+                # imported under a public alias is a deliberate promotion,
+                # and a public name bound privately is implementation detail.
+                imported.append(alias.asname or alias.name)
     return declared, imported
 
 

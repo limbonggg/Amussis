@@ -14,6 +14,7 @@ from amussis.base.project_root import get_project_root
 from amussis.base.registry import DETECTORS
 from amussis.base.text_utils import slugify
 from amussis.engine.plan_triage import TRIAGE_STAGE_ORDER
+from amussis.engine.plan_state import is_judgment_detector
 from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
 from amussis.engine._state.filtering import path_scoped_issues
@@ -279,6 +280,11 @@ def build_issue_items(
     return out
 
 
+def _judgment_preference(item: WorkQueueItem) -> int:
+    """Rank judgment detectors ahead of all non-judgment detectors."""
+    return 0 if is_judgment_detector(str(item.get("detector", ""))) else 1
+
+
 def _natural_sort_key(item: WorkQueueItem) -> tuple:
     """Compute natural (non-plan-aware) ranking for queue items."""
     kind = item.get("kind", "issue")
@@ -312,6 +318,7 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
     if kind == "subjective_dimension" or item.get("is_subjective") or is_subjective_issue(item):
         return (
             _RANK_ISSUE,
+            _judgment_preference(item),
             -impact,
             subjective_score_value(item),
             0,
@@ -323,6 +330,7 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
     review_weight = float(item.get("review_weight", 0.0) or 0.0)
     return (
         _RANK_ISSUE,
+        _judgment_preference(item),
         -impact,
         CONFIDENCE_ORDER.get(item.get("confidence", "low"), 9),
         -review_weight,

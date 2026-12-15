@@ -224,7 +224,7 @@ def test_raising_materializer_rolls_back_transaction(
         plan["queue_order"] = list(reversed(plan["queue_order"]))
         raise PlanGateBlockedError("injected refusal after mutation")
 
-    monkeypatch.setattr(plan_ops, "apply_plan_payload", fake_apply, raising=False)
+    monkeypatch.setattr(plan_ops, "apply_plan_payload", fake_apply, raising=True)
     payload_file = _write_payload(tmp_path, _queue_payload(QUEUE[2]))
 
     with pytest.raises(PlanGateBlockedError) as excinfo:

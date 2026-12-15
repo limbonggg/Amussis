@@ -209,7 +209,7 @@ class TestReferentialIntegrity:
             holistic_mod,
             "load_dimensions_for_lang",
             lambda _name: ([], {"naming_quality": {}}, "sys"),
-            raising=False,
+            raising=True,
         )
         state: dict = {"issues": {}, "potentials": {}, "review_cache": {}}
         diff = holistic_mod.import_holistic_issues(
@@ -228,7 +228,7 @@ class TestReferentialIntegrity:
             holistic_mod,
             "load_dimensions_for_lang",
             lambda _name: ([], {"naming_quality": {}}, "sys"),
-            raising=False,
+            raising=True,
         )
 
         class _Concern:
@@ -258,7 +258,7 @@ class TestReferentialIntegrity:
             holistic_mod,
             "load_dimensions_for_lang",
             lambda _name: ([], {"naming_quality": {}}, "sys"),
-            raising=False,
+            raising=True,
         )
         state: dict = {"issues": {}, "potentials": {}, "review_cache": {}}
         with caplog.at_level("WARNING", logger=holistic_mod.logger.name):

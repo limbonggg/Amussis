@@ -38,7 +38,7 @@ from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
@@ -52,8 +52,7 @@ _TARGET_BYTES_PER_BATCH = 32768
 
 _CROSS_LANG_OVERLAP = frozenset(
     {
-        "B105",
-        "B106",
+        "B105", "B106",
         "B107",
         "B501",
         "B502",
@@ -377,6 +376,7 @@ def _run_bandit(
                 text=True,
                 cwd=get_project_root(),
                 timeout=timeout,
+                max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
                 scan_root=get_project_root(),
             )
         finally:

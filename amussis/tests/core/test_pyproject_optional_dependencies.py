@@ -73,3 +73,20 @@ def test_treesitter_language_pack_is_pinned_to_the_verified_major_line() -> None
     ]
 
     assert language_pack_specs == ["tree-sitter-language-pack>=1.29,<2.0"]
+
+
+def test_tree_sitter_runtime_is_capped_in_both_extras() -> None:
+    """The host ``tree-sitter`` runtime stays inside the verified range.
+
+    The language pack passes host-native bindings through, so an
+    unverified future host release must not be admitted silently by
+    either extra that declares it.
+    """
+    optional = _optional_dependencies()
+    for extra_name in ("treesitter", "full"):
+        specs = optional.get(extra_name)
+        assert isinstance(specs, list), f"optional extra {extra_name!r} must be a list"
+        runtime_specs = [
+            str(spec) for spec in specs if str(spec).startswith("tree-sitter>")
+        ]
+        assert runtime_specs == ["tree-sitter>=0.25,<0.28"], extra_name

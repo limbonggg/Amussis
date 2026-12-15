@@ -13,7 +13,7 @@ from amussis.base.exec_resolution import (
     prepare_spawn_command,
     resolve_tool_path,
 )
-from amussis.base.git_context import read_only_git_argv
+from amussis.base.git_context import read_only_git_argv, read_only_git_config_env
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.process_runner import run_bounded
 
@@ -51,7 +51,7 @@ def resolve_project_name(project_root: Path) -> str:
                 cwd=str(project_root),
                 text=True,
                 timeout=_TIMEOUT,
-                env=build_child_env(),
+                env=build_child_env(read_only_git_config_env()),
                 check=True,
                 scan_root=project_root,
             )

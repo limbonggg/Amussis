@@ -1151,9 +1151,9 @@ def _point_cli_at(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
 
 
 def _patch_small_walk_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 8, raising=False)
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 16, raising=False)
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 1000, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 8, raising=True)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 16, raising=True)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 1000, raising=True)
 
 
 def test_state_walk_budgets_are_the_frozen_values() -> None:
@@ -1181,7 +1181,7 @@ def test_directory_budget_refuses_the_third_unique_directory(
     """
     project = tmp_path / "project"
     (project / ".amussis" / "a" / "b").mkdir(parents=True)
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 2, raising=True)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1205,7 +1205,7 @@ def test_directory_budget_allows_the_start_and_one_more_directory(
     """Two unique directories fit a budget of two; the handler still runs."""
     project = tmp_path / "project"
     (project / ".amussis" / "a").mkdir(parents=True)
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 2, raising=True)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1226,7 +1226,7 @@ def test_depth_budget_refuses_the_third_level_directory(
     """
     project = tmp_path / "project"
     (project / ".amussis" / "a" / "b" / "c").mkdir(parents=True)
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 2, raising=True)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1253,7 +1253,7 @@ def test_depth_budget_allows_a_depth_two_tree(
     """
     project = tmp_path / "project"
     (project / ".amussis" / "a" / "b").mkdir(parents=True)
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 2, raising=True)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1276,7 +1276,7 @@ def test_top_level_entry_budget_allows_two_and_refuses_the_third(
     state_dir.mkdir(parents=True)
     for name in ("a.txt", "b.txt"):
         (state_dir / name).write_text("x", encoding="utf-8")
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 2, raising=True)
 
     state_tree_containment.refuse_untrusted_state_top_level(project)
 
@@ -1310,7 +1310,7 @@ def test_nested_entry_budget_allows_two_and_refuses_the_third(
     state_dir.mkdir(parents=True)
     for name in ("a.txt", "b.txt"):
         (state_dir / name).write_text("x", encoding="utf-8")
-    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 2, raising=True)
 
     state_tree_containment.refuse_nested_state_entries(project)
 

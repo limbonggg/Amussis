@@ -173,6 +173,62 @@ def test_update_pr_body_truncated_output_is_not_success(monkeypatch) -> None:
     assert git_mod.update_pr_body(42, "body") is False
 
 
+def test_read_only_git_config_env_mirrors_argv_pairs() -> None:
+    env = git_mod.read_only_git_config_env()
+    pair_values = git_mod.READ_ONLY_GIT_CONFIG[1::2]
+    assert env["GIT_CONFIG_COUNT"] == str(len(pair_values))
+    for index, pair in enumerate(pair_values):
+        key, _, value = pair.partition("=")
+        assert env[f"GIT_CONFIG_KEY_{index}"] == key
+        assert env[f"GIT_CONFIG_VALUE_{index}"] == value
+    assert env["GIT_CONFIG_KEY_2"] == "log.showSignature"
+    assert env["GIT_CONFIG_VALUE_2"] == "false"
+
+
+def test_update_pr_body_passes_neutral_git_config_env(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _run(cmd, **kwargs):
+        captured.update(kwargs)
+        return _completed(cmd, "", returncode=0)
+
+    monkeypatch.setattr(git_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/gh")
+    monkeypatch.setattr(git_mod, "run_bounded", _run)
+    monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", "secret")
+    assert git_mod.update_pr_body(42, "body") is True
+    env = captured["env"]
+    assert env["GIT_CONFIG_COUNT"] == "4"  # type: ignore[index]
+    assert env["GIT_CONFIG_KEY_0"] == "core.fsmonitor"  # type: ignore[index]
+    assert env["GIT_CONFIG_KEY_2"] == "log.showSignature"  # type: ignore[index]
+    assert "AMUSSIS_REVIEW_ANCHOR_KEY" not in env  # type: ignore[operator]
+
+
+def test_gh_repo_view_passes_neutral_git_config_env(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import amussis.app.output.scorecard_parts.meta as meta
+
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        meta,
+        "resolve_tool_path",
+        lambda tool, _root, **_k: "/usr/bin/gh" if tool == "gh" else None,
+    )
+
+    def _run(cmd, **kwargs):
+        captured.update(kwargs)
+        return BoundedCompletedProcess(cmd, 0, "owner/repo\n", "")
+
+    monkeypatch.setattr(meta, "run_bounded", _run)
+    monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", "secret")
+    assert meta.resolve_project_name(tmp_path) == "owner/repo"
+    env = captured["env"]
+    assert env["GIT_CONFIG_COUNT"] == "4"  # type: ignore[index]
+    assert env["GIT_CONFIG_KEY_1"] == "core.hooksPath"  # type: ignore[index]
+    assert env["GIT_CONFIG_VALUE_1"] == os.devnull  # type: ignore[index]
+    assert "AMUSSIS_REVIEW_ANCHOR_KEY" not in env  # type: ignore[operator]
+
+
 def _repo_git_env() -> dict[str, str]:
     return {
         **os.environ,

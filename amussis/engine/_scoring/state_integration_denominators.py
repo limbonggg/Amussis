@@ -311,3 +311,95 @@ def _drop_unmeasured_subjective_dimensions(state: StateModel) -> bool:
         del dimensions[name]
         dropped = True
     return dropped
+
+
+def _scoring_integrity_reason(
+    unscored_detectors: dict[str, int],
+    incomplete_scopes: dict[str, list[str]],
+    merged_before_synthesis: dict[str, int],
+    complete_detectors: set[str],
+) -> str:
+    """Truthful ``scoring_integrity.reason`` for the synthesized detectors.
+
+    Classification follows the synthesis branch, not just key presence: a
+    detector with no positive pre-synthesis denominator was synthesized fresh;
+    a positive denominator came from a kept incomplete record, a plain legacy
+    integer, or a complete headline plus an incomplete sibling. A migrated
+    v5 integer is the incomplete case with recorded scope ``"unknown"`` and
+    no scan stamp: its provenance is unknown history, not a scan that failed
+    to report a denominator.
+    """
+    if not unscored_detectors:
+        return ""
+    parts: list[str] = []
+    fresh = {
+        detector
+        for detector in unscored_detectors
+        if merged_before_synthesis.get(detector, 0) <= 0
+    }
+    if fresh:
+        parts.append("detector reported findings without a scan denominator")
+    kept = set(unscored_detectors) - fresh
+
+    def _migrated(detector: str) -> bool:
+        scopes = incomplete_scopes.get(detector)
+        return scopes is not None and set(scopes) == {"unknown"}
+
+    mixed_migrated = {
+        detector
+        for detector in kept
+        if detector in complete_detectors
+        and detector in incomplete_scopes
+        and _migrated(detector)
+    }
+    mixed_scoped = {
+        detector
+        for detector in kept
+        if detector in complete_detectors
+        and detector in incomplete_scopes
+        and not _migrated(detector)
+    }
+    migrated = {
+        detector
+        for detector in kept
+        if detector in incomplete_scopes
+        and detector not in complete_detectors
+        and _migrated(detector)
+    }
+    scoped = {
+        detector
+        for detector in kept
+        if detector in incomplete_scopes
+        and detector not in complete_detectors
+        and not _migrated(detector)
+    }
+    legacy = {
+        detector
+        for detector in kept
+        if detector not in incomplete_scopes and detector not in complete_detectors
+    }
+    if mixed_migrated:
+        parts.append(
+            "detector reported findings with a complete headline and a "
+            "migrated incomplete sibling (legacy record, no scan provenance)"
+        )
+    if mixed_scoped:
+        parts.append(
+            "detector reported findings with a complete headline and an "
+            "incomplete scoped sibling"
+        )
+    if migrated:
+        parts.append(
+            "detector reported findings with only an incomplete migrated "
+            "denominator (legacy record, no scan provenance)"
+        )
+    if scoped:
+        parts.append(
+            "detector reported findings with only an incomplete scoped denominator"
+        )
+    if legacy:
+        parts.append(
+            "detector reported findings with only a legacy denominator "
+            "(no scan provenance)"
+        )
+    return "; ".join(parts)

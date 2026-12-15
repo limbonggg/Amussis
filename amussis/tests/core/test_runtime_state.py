@@ -153,7 +153,7 @@ def test_file_text_cache_read_result_refuses_oversized_file(tmp_path, monkeypatc
     """A regular file beyond the read budget must degrade, not exhaust memory."""
     big_path = tmp_path / "big.py"
     big_path.write_text("x" * 128)
-    monkeypatch.setattr(runtime_state, "_MAX_READ_BYTES", 16, raising=False)
+    monkeypatch.setattr(runtime_state, "_MAX_READ_BYTES", 16, raising=True)
     cache = runtime_state.FileTextCache()
 
     result = cache.read_result(str(big_path))

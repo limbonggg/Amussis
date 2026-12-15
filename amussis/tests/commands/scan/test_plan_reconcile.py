@@ -10,11 +10,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.constants import QueueSyncResult
 from amussis.engine._state.progression import append_progression_event, load_progression
+from amussis.engine.work_queue import queue_boundary_ready
 
 
 def _runtime(*, state=None, config=None, force_rescan=False) -> SimpleNamespace:
@@ -471,9 +474,78 @@ class TestIsMidCycleScan:
         plan = empty_plan()
         plan["plan_start_scores"] = {"strict": 80.0}
         plan["queue_order"] = ["workflow::communicate-score", "issue-1"]
-        state = _make_state()
+        state = _make_state(
+            issues={
+                "issue-1": {
+                    "id": "issue-1",
+                    "detector": "unused",
+                    "file": "src/app.py",
+                    "status": "open",
+                    "tier": 1,
+                    "confidence": "high",
+                    "summary": "issue-1",
+                    "detail": {},
+                }
+            }
+        )
 
         assert reconcile_mod._is_mid_cycle_scan(plan, state) is True
+
+    def test_false_when_queued_id_is_unserved_in_state(self):
+        """A queued fixed/suppressed id must not claim a mid-cycle skip.
+
+        The display gate shares the scan peek's boundary predicate:
+        queued ids the snapshot cannot serve do not hold the cycle, so
+        the scan is the boundary scan even though the raw queue string
+        list is non-empty.
+        """
+        for mutate in (
+            lambda issue: issue.update(status="fixed"),
+            lambda issue: issue.update(suppressed=True),
+        ):
+            plan = empty_plan()
+            plan["plan_start_scores"] = {"strict": 80.0}
+            plan["queue_order"] = ["issue-1"]
+            issue = {
+                "id": "issue-1",
+                "detector": "unused",
+                "file": "src/app.py",
+                "status": "open",
+                "tier": 1,
+                "confidence": "high",
+                "summary": "issue-1",
+                "detail": {},
+            }
+            mutate(issue)
+            state = _make_state(issues={"issue-1": issue})
+
+            assert reconcile_mod._is_mid_cycle_scan(plan, state) is False
+
+    def test_true_when_queued_id_owned_by_readable_sibling(self, tmp_path: Path):
+        """A queued id in a readable sibling state holds the display gate."""
+        plan = empty_plan()
+        plan["plan_start_scores"] = {"strict": 80.0}
+        plan["queue_order"] = ["unused::src/lib.rs::helper"]
+        state_path = tmp_path / "state-python.json"
+        state_path.write_text(json.dumps({"work_items": {}}))
+        (tmp_path / "state-rust.json").write_text(
+            json.dumps(
+                {
+                    "work_items": {
+                        "unused::src/lib.rs::helper": {
+                            "id": "unused::src/lib.rs::helper",
+                            "detector": "unused",
+                            "file": "src/lib.rs",
+                            "status": "open",
+                        }
+                    }
+                }
+            )
+        )
+        state = _make_state()
+
+        assert reconcile_mod._is_mid_cycle_scan(plan, state) is False
+        assert reconcile_mod._is_mid_cycle_scan(plan, state, state_path) is True
 
 
 class TestSyncPlanStartScoresAndLog:
@@ -865,6 +937,147 @@ def test_deeply_nested_sibling_state_is_unreadable_not_a_crash(tmp_path: Path) -
     assert known_ids == set()
     assert has_unreadable is True
     assert sibling.read_bytes() == before
+
+
+def test_readable_sibling_ids_join_known_ids(tmp_path: Path) -> None:
+    """Readable ``state-<lang>.json`` siblings contribute their issue ids."""
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {"unused::src/app.py::a": {}}}))
+    (tmp_path / "state-rust.json").write_text(
+        json.dumps(
+            {
+                "work_items": {
+                    "unused::src/lib.rs::helper": {},
+                    "": {},
+                }
+            }
+        )
+    )
+    (tmp_path / "state-go.json").write_text(
+        json.dumps({"issues": {"unused::main.go::helper": {}}})
+    )
+
+    known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+        state_path, {"work_items": {"unused::src/app.py::a": {}}}
+    )
+
+    assert known_ids == {
+        "unused::src/app.py::a",
+        "unused::src/lib.rs::helper",
+        "unused::main.go::helper",
+    }
+    assert has_unreadable is False
+
+
+def test_readable_sibling_queued_id_holds_queue_boundary(tmp_path: Path) -> None:
+    """Production wiring: collect + boundary share the sibling layout.
+
+    One plan is shared across per-language state files, so a queued id
+    this state's document never heard of but a readable sibling owns
+    must hold the cycle boundary — the pre-fix own-ids-only wiring
+    read the same queue as drained.
+    """
+    queued_id = "unused::src/lib.rs::helper"
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    (tmp_path / "state-rust.json").write_text(
+        json.dumps(
+            {
+                "work_items": {
+                    queued_id: {
+                        "id": queued_id,
+                        "detector": "unused",
+                        "file": "src/lib.rs",
+                        "status": "open",
+                    }
+                }
+            }
+        )
+    )
+    plan = empty_plan()
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["queue_order"] = [queued_id]
+    state = {"issues": {}, "work_items": {}}
+
+    known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+        state_path, state
+    )
+
+    assert has_unreadable is False
+    assert (
+        queue_boundary_ready(
+            state,
+            plan,
+            other_state_ids=known_ids,
+            has_unreadable_sibling=has_unreadable,
+        )
+        is False
+    )
+    # Contrast pin: own-state ids alone cannot see the sibling's work.
+    assert queue_boundary_ready(state, plan, other_state_ids=set()) is True
+
+
+def test_malformed_sibling_fails_closed_at_the_boundary(tmp_path: Path) -> None:
+    """An unparseable sibling keeps absent queued ids substantive."""
+    queued_id = "unused::src/lib.rs::helper"
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    (tmp_path / "state-rust.json").write_text("{not json")
+    plan = empty_plan()
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["queue_order"] = [queued_id]
+    state = {"issues": {}, "work_items": {}}
+
+    known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+        state_path, state
+    )
+
+    assert has_unreadable is True
+    assert (
+        queue_boundary_ready(
+            state,
+            plan,
+            other_state_ids=known_ids,
+            has_unreadable_sibling=has_unreadable,
+        )
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    "sibling_payload",
+    [{}, {"unrelated": 1}, {"work_items": "not-a-mapping"}],
+)
+def test_sibling_without_issue_mapping_fails_closed(
+    tmp_path: Path, sibling_payload: dict
+) -> None:
+    """A parsed sibling with no issue mapping is not a readable state.
+
+    It may own queued ids this state cannot see, so the boundary
+    fails closed. An empty mapping is readable-but-empty by contrast.
+    """
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    (tmp_path / "state-rust.json").write_text(json.dumps(sibling_payload))
+
+    _known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+        state_path, {"work_items": {}}
+    )
+
+    assert has_unreadable is True
+
+
+def test_sibling_with_empty_issue_mapping_is_readable(tmp_path: Path) -> None:
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    (tmp_path / "state-rust.json").write_text(json.dumps({"work_items": {}}))
+
+    known_ids, has_unreadable = post_scan_mod.collect_known_issue_ids(
+        state_path, {"work_items": {}}
+    )
+
+    assert known_ids == set()
+    assert has_unreadable is False
 
 
 class TestPersistStateOnlyAfterStatusSync:

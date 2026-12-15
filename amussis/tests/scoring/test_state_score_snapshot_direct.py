@@ -101,8 +101,15 @@ def test_measured_score_snapshot_abstains_on_incomplete_only_potentials() -> Non
     assert "src/cleanzone" in qualification
 
 
-def test_measured_score_snapshot_stays_readable_with_dimension_rows() -> None:
-    """Carried/measured dimension rows are a real, qualified measurement."""
+def test_measured_score_snapshot_abstains_even_with_dimension_rows() -> None:
+    """Dimension rows from a dirty narrowed-first scan must not publish.
+
+    Every readable potential is incomplete, so the headline rests on a
+    pool-collapse measurement (the single dirty detector at 100% of the
+    mechanical pool) even though dimension rows exist. The display-grade
+    snapshot abstains; the raw stored numbers and dimension drill-down
+    stay readable through ``score_snapshot`` and the persisted rows.
+    """
     from amussis.engine._state.schema import empty_state
 
     state = empty_state()
@@ -115,7 +122,14 @@ def test_measured_score_snapshot_stays_readable_with_dimension_rows() -> None:
     state["verified_strict_score"] = 90.0
     state["dimension_scores"] = {"Code quality": {"score": 90.0}}
 
-    assert state_score_snapshot_mod.measured_score_snapshot(state).strict == 90.0
+    assert state_score_snapshot_mod.measured_score_snapshot(state) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert state_score_snapshot_mod.score_snapshot(state).strict == 90.0
+    assert state["dimension_scores"]["Code quality"]["score"] == 90.0
 
 
 def test_incomplete_scope_qualification_absent_for_complete_state() -> None:

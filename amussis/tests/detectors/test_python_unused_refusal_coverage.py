@@ -175,7 +175,7 @@ def test_a_refused_scan_records_one_reduced_unused_record(tmp_path, monkeypatch)
     record = lang.detector_coverage["unused"]
     assert record["status"] == "reduced"
     assert record["confidence"] == 0.0
-    assert record["reason"] == "detector_unavailable"
+    assert record["reason"] == "tool_execution_refused"
     assert record["tool"] == "ruff/pyflakes"
     assert "unused" in record["summary"]
     assert "3" in record["summary"]
@@ -359,7 +359,7 @@ def test_a_missing_pyflakes_module_is_a_refusal_not_a_clean_run(
     assert potentials == {}
     record = lang.detector_coverage["unused"]
     assert record["status"] == "reduced"
-    assert record["reason"] == "detector_unavailable"
+    assert record["reason"] == "tool_execution_refused"
     assert lang.coverage_warnings == [record]
 
 
@@ -525,7 +525,7 @@ def test_both_refused_records_consent_remediation_not_install(
     record = lang.detector_coverage["unused"]
     assert record["status"] == "reduced"
     assert record["confidence"] == 0.0
-    assert record["reason"] == "detector_unavailable"
+    assert record["reason"] == "tool_execution_refused"
     assert record["remediation"] == _CONSENT
     assert "pip install" not in record["remediation"]
     assert lang.coverage_warnings == [record]

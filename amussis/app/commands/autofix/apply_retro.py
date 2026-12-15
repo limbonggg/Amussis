@@ -114,14 +114,14 @@ def _warn_uncommitted_changes(path: Path | None = None) -> None:
         colorize(
             "\n  ⚠ Amussis does not probe working-tree cleanliness "
             "(to avoid executing repository-defined clean/smudge filters "
-            "via `git status`). Review your working tree and commit a "
-            "checkpoint yourself before fixing if needed. Consider running:",
+            "via `git status`). Review your working tree before fixing.",
             "yellow",
         )
     )
     print(
         colorize(
-            "    git add -A && git commit -m 'pre-fix checkpoint' && git push",
+            "    If you use version control, commit or stash a pre-fix "
+            "checkpoint yourself before fixing.",
             "yellow",
         )
     )

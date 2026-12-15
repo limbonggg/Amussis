@@ -63,6 +63,7 @@ from amussis.base.exec_resolution import (
     resolve_tool_path,
 )
 from amussis.base.file_lock import exclusive_file_lock
+from amussis.base.git_context import read_only_git_argv
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.process_runner import run_bounded
 
@@ -115,8 +116,7 @@ __all__ = [
 ]
 
 REMOVED_AGENT_STEERING_KEYS: tuple[str, ...] = (
-    "hermes_enabled",
-    "hermes_models",
+    "hermes_enabled", "hermes_models",
     "transition_messages",
 )
 
@@ -236,7 +236,7 @@ def _find_repository_root(root: str) -> Path | None:
         return None
     try:
         proc = run_bounded(
-            prepare_spawn_command([git, "rev-parse", "--show-toplevel"]),
+            prepare_spawn_command(read_only_git_argv(git, "rev-parse", "--show-toplevel")),
             cwd=root, capture_output=True, text=True, timeout=5, check=False,
             env=build_child_env(), scan_root=root,
         )

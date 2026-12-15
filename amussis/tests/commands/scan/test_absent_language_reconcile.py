@@ -61,17 +61,12 @@ def _record(state_path: Path, issue_id: str) -> dict:
     return document["work_items"][issue_id]
 
 def _patch_finder_empty(monkeypatch) -> None:
-    """Force the present-language probe to finder-empty on both spellings.
-
-    The sweep reads the detailed probe after the M2 fix and the plain probe
-    before it; patching both keeps one pin runnable against either tree.
-    """
-    monkeypatch.setattr(mod, "detect_present_languages", lambda path: [], raising=False)
+    """Force the present-language probe to finder-empty."""
     monkeypatch.setattr(
         mod,
         "detect_present_languages_detailed",
         lambda path: ([], {}),
-        raising=False,
+        raising=True,
     )
 
 def test_absent_language_state_resolves_deleted_file_findings(

@@ -21,7 +21,15 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.registry import DETECTORS
 from amussis.base.text_utils import slugify
+from amussis.engine._work_queue.helpers import (
+    is_review_issue,
+    is_subjective_issue,
+    primary_command_for_issue,
+    review_issue_weight,
+    supported_fixers_for_item,
+)
 from amussis.engine.plan_triage import (
     build_triage_snapshot,
     confirmed_triage_stage_names,
@@ -236,6 +244,40 @@ def _suppressed_same_cycle_refresh(
     )
 
 
+def _enriched_persisted_request(
+    state: StateModel, issue_id: object, issue: dict[str, Any],
+    unscored_dims: set[str], subjective_scores: dict[str, float],
+) -> WorkQueueItem:
+    """Return a persisted assessment request with normal queue metadata."""
+    item = cast(WorkQueueItem, dict(issue))
+    item.setdefault("id", str(issue_id))
+    item.setdefault("kind", "issue")
+    detail = coerce_mapping(issue.get("detail"))
+    dimension = str(detail.get("dimension", "")).strip().lower()
+    reason = str(detail.get("reason", "")).strip().lower()
+    item["initial_review"] = reason == "unassessed" or dimension in unscored_dims
+    meta = DETECTORS.get(str(item.get("detector", "")))
+    item["action_type"] = meta.action_type if meta is not None else "manual_fix"
+    item["is_review"] = is_review_issue(item)
+    item["is_subjective"] = is_subjective_issue(item)
+    item["review_weight"] = review_issue_weight(item) if item["is_review"] else None
+    dim_name = str(detail.get("dimension_name", ""))
+    dim_key = str(detail.get("dimension", "")) or slugify(dim_name)
+    score = subjective_scores.get(
+        dim_key, subjective_scores.get(dim_name.lower(), 100.0)
+    )
+    item["subjective_score"] = score if item["is_subjective"] else None
+    item["primary_command"] = primary_command_for_issue(
+        item, supported_fixers=supported_fixers_for_item(state, item)
+    )
+    if (
+        item["action_type"] == "auto_fix"
+        and not item["primary_command"].startswith("amussis autofix ")
+    ):
+        item["action_type"] = "manual_fix"
+    return item
+
+
 def build_subjective_items(
     state: StateModel,
     issues: dict,
@@ -316,8 +358,9 @@ def build_subjective_items(
         )
         if strict_val is None or strict_val < threshold:
             wanted_dims.add(key)
-    if not wanted_dims:
-        return []
+    # Persisted open requests pass through below even when no dimension
+    # is currently wanted (their persisted reason splits the lanes);
+    # only synthesis is gated by ``wanted_dims``.
 
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     entries = all_subjective_entries(
@@ -338,6 +381,7 @@ def build_subjective_items(
     skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
     existing_dims: set[str] = set()
     items: list[WorkQueueItem] = []
+    subjective_scores = subjective_strict_scores(state)
     for issue_id, issue in (issues or {}).items():
         if not isinstance(issue, dict) or not is_assessment_request(issue):
             continue
@@ -349,14 +393,11 @@ def build_subjective_items(
         dimension = str(detail.get("dimension", "")).strip().lower()
         if dimension:
             existing_dims.add(dimension)
-        existing_item = cast(WorkQueueItem, dict(issue))
-        existing_item.setdefault("id", str(issue_id))
-        existing_item.setdefault("kind", "issue")
-        existing_item["initial_review"] = (
-            str(detail.get("reason", "")).strip().lower() == "unassessed"
-            or dimension in unscored_dims
+        items.append(
+            _enriched_persisted_request(
+                state, issue_id, issue, unscored_dims, subjective_scores
+            )
         )
-        items.append(existing_item)
 
     covered_revisions, legacy_latest_audit_ts = same_cycle_assessment_coverage(
         cast(dict[str, Any], state),

@@ -390,6 +390,53 @@ def test_knip_truncated_output_is_error_not_clean(tmp_path):
     assert "truncated" in status.detail
 
 
+def test_knip_cap_is_raised_and_truncation_is_error_not_clean(
+    tmp_path, monkeypatch
+):
+    """Within-cap parses; over-cap is a loud error, never a clean report."""
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    payload = '{"issues": []}'
+    captured: dict[str, object] = {}
+
+    def _capped_run(cmd, **kwargs):
+        captured["cap"] = kwargs["max_output_bytes"]
+        cap = kwargs["max_output_bytes"]
+        return BoundedCompletedProcess(
+            cmd, 0, payload[:cap], "", output_truncated=len(payload) > cap
+        )
+
+    monkeypatch.setattr(
+        "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+        lambda *_a, **_k: "/usr/bin/npx",
+    )
+    monkeypatch.setattr(
+        "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
+        _capped_run,
+    )
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    monkeypatch.setattr(
+        "amussis.languages.typescript.detectors.knip_adapter.LARGE_MAX_OUTPUT_BYTES",
+        1024,
+    )
+    data, status, _root = _run_knip(tmp_path)
+    assert captured["cap"] == 1024
+    assert status.state == "ok"
+    assert data == {"issues": []}
+
+    monkeypatch.setattr(
+        "amussis.languages.typescript.detectors.knip_adapter.LARGE_MAX_OUTPUT_BYTES",
+        4,
+    )
+    data, status, _root = _run_knip(tmp_path)
+    assert captured["cap"] == 4
+    assert data is None
+    assert status.state == "error"
+    assert "truncated" in status.detail
+    assert status.coverage() is not None
+
+
 def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
     """Report paths are relative to the run root, not to the scan path twice."""
     src_dir = tmp_path / "src"

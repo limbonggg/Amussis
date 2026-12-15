@@ -243,7 +243,7 @@ def test_tool_version_change_invalidates_security_cache(tmp_path, monkeypatch):
         cache_mod,
         "_probe_tool_identity",
         lambda _tool, *_a, **kw: next(versions),
-        raising=False,
+        raising=True,
     )
 
     first, _ = phase_security(
@@ -271,7 +271,7 @@ def test_detector_tool_key_is_memoized_per_scan(monkeypatch):
         probed["count"] += 1
         return original(tool, *args, **kwargs)
 
-    monkeypatch.setattr(cache_mod, "_probe_tool_identity", _counting, raising=False)
+    monkeypatch.setattr(cache_mod, "_probe_tool_identity", _counting, raising=True)
     lang = _lang({}, available={"bandit": True}, calls={"count": 0})
 
     first = cache_mod._security_tool_key(lang)

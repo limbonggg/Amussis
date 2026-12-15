@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
+from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
@@ -112,7 +113,7 @@ PY_ENTRY_PATTERNS = [
 
 
 _UNUSED_COVERAGE_DETECTOR = "unused"
-_UNUSED_REFUSAL_REASON = "detector_unavailable"
+_UNUSED_REFUSAL_REASON = TOOL_EXECUTION_REFUSED_KIND
 _UNUSED_REMEDIATION = (
     "Install ruff (`pip install ruff`) or pyflakes (`pip install pyflakes`), "
     "verify with `ruff check --select F401,F841 .` or `python -m pyflakes .`, "

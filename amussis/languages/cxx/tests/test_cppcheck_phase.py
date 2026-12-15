@@ -20,7 +20,7 @@ def _argv_route_uses_result_fake(monkeypatch):
             shlex.join([tool, *args]), path, parser, **kwargs
         )
 
-    monkeypatch.setattr(cxx_phases, "run_tool_argv", _fake_argv, raising=False)
+    monkeypatch.setattr(cxx_phases, "run_tool_argv", _fake_argv, raising=True)
 
 
 def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypatch):
@@ -29,7 +29,7 @@ def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypat
         cxx_phases,
         "find_cxx_files",
         lambda _path: ["src/unsafe_a.cpp", "src/unsafe_b.cpp"],
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, path, parser, **_kwargs):
@@ -64,7 +64,7 @@ def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypat
         cxx_phases,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
@@ -84,7 +84,7 @@ def test_phase_cppcheck_records_reduced_coverage_when_single_file_retry_still_fa
         cxx_phases,
         "find_cxx_files",
         lambda _path: ["src/unsafe_a.cpp", "src/unsafe_b.cpp"],
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(cmd, _path, _parser, **_kwargs):
@@ -112,7 +112,7 @@ def test_phase_cppcheck_records_reduced_coverage_when_single_file_retry_still_fa
         cxx_phases,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
@@ -129,7 +129,7 @@ def test_phase_cppcheck_uses_unique_issue_ids_for_same_line(tmp_path, monkeypatc
         cxx_phases,
         "find_cxx_files",
         lambda _path: ["src/unsafe.cpp"],
-        raising=False,
+        raising=True,
     )
 
     def _fake_run_tool_result(_cmd, _path, _parser, **_kwargs):
@@ -154,7 +154,7 @@ def test_phase_cppcheck_uses_unique_issue_ids_for_same_line(tmp_path, monkeypatc
         cxx_phases,
         "run_tool_result",
         _fake_run_tool_result,
-        raising=False,
+        raising=True,
     )
 
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
@@ -205,7 +205,7 @@ def test_phase_cppcheck_scan_deadline_exhausted_skips_tools(tmp_path, monkeypatc
         cxx_phases,
         "find_cxx_files",
         lambda _path: ["src/a.cpp", "src/b.cpp"],
-        raising=False,
+        raising=True,
     )
     calls: list[str] = []
 
@@ -214,7 +214,7 @@ def test_phase_cppcheck_scan_deadline_exhausted_skips_tools(tmp_path, monkeypatc
         return ToolRunResult(entries=[], status="empty", returncode=0)
 
     monkeypatch.setattr(
-        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=False
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
     )
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     runtime = RuntimeContext(
@@ -233,7 +233,7 @@ def test_phase_cppcheck_scan_deadline_exhausted_skips_tools(tmp_path, monkeypatc
 
 def test_phase_cppcheck_drops_unconfirmed_unused_when_deadline_flips(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        cxx_phases, "find_cxx_files", lambda _path: ["src/a.cpp"], raising=False
+        cxx_phases, "find_cxx_files", lambda _path: ["src/a.cpp"], raising=True
     )
     runtime = RuntimeContext(project_root=tmp_path)
     calls: list[str] = []
@@ -254,7 +254,7 @@ def test_phase_cppcheck_drops_unconfirmed_unused_when_deadline_flips(tmp_path, m
         )
 
     monkeypatch.setattr(
-        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=False
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
     )
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     with runtime_scope(runtime):
@@ -271,7 +271,7 @@ def test_phase_cppcheck_drops_unconfirmed_unused_when_deadline_flips(tmp_path, m
 def test_phase_cppcheck_stops_before_later_batches_after_deadline(tmp_path, monkeypatch):
     files = [f"src/file_{index}.cpp" for index in range(30)]
     monkeypatch.setattr(
-        cxx_phases, "find_cxx_files", lambda _path: files, raising=False
+        cxx_phases, "find_cxx_files", lambda _path: files, raising=True
     )
     runtime = RuntimeContext(project_root=tmp_path)
     calls: list[str] = []
@@ -282,7 +282,7 @@ def test_phase_cppcheck_stops_before_later_batches_after_deadline(tmp_path, monk
         return ToolRunResult(entries=[], status="empty", returncode=0)
 
     monkeypatch.setattr(
-        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=False
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
     )
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     with runtime_scope(runtime):

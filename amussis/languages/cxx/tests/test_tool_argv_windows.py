@@ -61,7 +61,7 @@ def test_phase_cppcheck_windows_argv_keeps_hostile_filename_literal(
     monkeypatch.setattr(cxx_phases, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(cxx_phases, "run_tool_result", _must_not_use_shell_string)
     monkeypatch.setattr(
-        cxx_phases, "find_cxx_files", lambda _path: [HOSTILE], raising=False
+        cxx_phases, "find_cxx_files", lambda _path: [HOSTILE], raising=True
     )
     captured = _capture_argv(monkeypatch)
 
@@ -90,7 +90,7 @@ def test_security_cppcheck_windows_argv_keeps_hostile_filename_literal(
         security_tools_mod,
         "resolve_tool_path",
         lambda cmd, *_a, **_k: FAKE_EXE if cmd == "cppcheck" else None,
-        raising=False,
+        raising=True,
     )
     output = f"{HOSTILE}:5:warning:dangerousFunctionSystem:Using 'system' can be unsafe\n"
     captured = _capture_argv(monkeypatch, stdout=output)
@@ -153,7 +153,7 @@ def test_cmd_clang_tidy_windows_uses_direct_argv(tmp_path, monkeypatch):
         cxx_commands,
         "find_cxx_files",
         lambda _root: [str(source.resolve())],
-        raising=False,
+        raising=True,
     )
     monkeypatch.setattr(cxx_commands, "run_tool_argv", fake_run_tool_argv)
     monkeypatch.setattr(cxx_commands, "run_tool_result", _must_not_use_shell_string)

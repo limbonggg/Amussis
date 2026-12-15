@@ -431,7 +431,7 @@ def test_check_tool_staleness_reports_unreadable_files(tmp_path, monkeypatch):
             raise OSError("permission denied")
         return original_read_bytes(path_obj)
 
-    monkeypatch.setattr(Path, "read_bytes", _patched_read_bytes, raising=False)
+    monkeypatch.setattr(Path, "read_bytes", _patched_read_bytes, raising=True)
     monkeypatch.setattr(tooling_mod, "TOOL_DIR", tool_dir)
 
     result = check_tool_staleness({"tool_hash": "aaaaaaaaaaaa"}, deep=True)

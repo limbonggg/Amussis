@@ -891,6 +891,40 @@ def test_show_score_integrity_does_not_invent_a_gap_from_a_missing_score(capsys)
     assert "Biggest gaps" not in out
     assert "pts)" not in out
 
+def test_subjective_callout_tolerates_malformed_dimension_entry() -> None:
+    """A non-mapping dimension entry must not crash the unscored callout.
+
+    The placeholder dimension still reports as unassessed, the malformed
+    entry is skipped by the breakdown, and the composition stays a real
+    read rather than a crash or a fabricated exclusion.
+    """
+    from amussis.app.commands.scan.reporting.unscored_callout import (
+        _subjective_score_composition,
+        _subjective_unscored_counts,
+        _unscored_subjective_message,
+    )
+    from amussis.engine._scoring.results.health import compute_health_breakdown
+
+    dim_scores = {
+        "naming": {
+            "detectors": {"subjective_assessment": {"placeholder": True}}
+        },
+        "broken": 42,
+    }
+
+    composition = _subjective_score_composition(dim_scores)
+    assert composition[0] is not None
+    assert composition[1] + composition[2] == 1
+
+    breakdown = compute_health_breakdown(dim_scores)  # type: ignore[arg-type]
+    assert [entry["name"] for entry in breakdown["entries"]] == ["naming"]
+
+    total, unscored = _subjective_unscored_counts(dim_scores)
+    msg = _unscored_subjective_message(dim_scores, total, unscored)
+    assert "1 subjective dimension is unassessed" in msg
+    assert "amussis review --prepare" in msg
+
+
 def test_show_score_integrity_reports_a_readable_dimension_gap(capsys):
     integrity_report_mod.show_score_integrity(
         state=_integrity_state(

@@ -76,16 +76,18 @@ def collect_known_issue_ids(
     state_path: Path | None,
     state: StateModel,
 ) -> tuple[set[str] | None, bool]:
-    """Collect known ids, failing closed on an unreadable sibling.
+    """Collect known ids across the scanned state and readable siblings.
 
-    The scanned document's own ids come from the passed state doc
-    (single-file semantics). Per-language sibling files beside it are
-    globbed solely to detect "possibly alive elsewhere": a sibling that
-    fails to parse sets ``has_unreadable_sibling`` so callers keep ids
-    absent from the scanned doc inert (no supersession, no skip or
-    tombstone drop, no force-rescan review-id prune) — operator
-    disposition outranks absence inference. Sibling payloads are never
-    a known-id source.
+    The scanned document's own ids come from the passed state doc.
+    Readable per-language sibling files beside it (``state-*.json``)
+    contribute their issue ids to ``known_ids``: one plan is shared
+    across per-language state files, so a queued id owned by a sibling
+    language is live work that holds the queue boundary and stays
+    inert to supersession here. A sibling that fails to parse (or is
+    not a JSON object) sets ``has_unreadable_sibling`` so callers keep
+    ids absent from every readable doc inert (no supersession, no
+    skip or tombstone drop, no force-rescan review-id prune) —
+    operator disposition outranks absence inference.
 
     ``known_ids`` is ``None`` when the runtime has no state path,
     leaving reconciliation single-state.
@@ -99,10 +101,28 @@ def collect_known_issue_ids(
         if sibling.name == state_path.name:
             continue
         try:
-            json.loads(sibling.read_text(encoding="utf-8"))
+            payload = json.loads(sibling.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
             has_unreadable = True
-            break
+            continue
+        if not isinstance(payload, dict):
+            has_unreadable = True
+            continue
+        if not isinstance(payload.get("work_items"), dict) and not isinstance(
+            payload.get("issues"), dict
+        ):
+            # A parsed doc with no issue mapping is not a readable
+            # state: ids it may own stay possibly alive (fail closed),
+            # mirroring the absent-language sweep's document check.
+            # An empty mapping still counts as readable-but-empty.
+            has_unreadable = True
+            continue
+        sibling_items = (
+            work_items_of(payload) or coerce_mapping(payload.get("issues"))
+        )
+        known_ids.update(
+            fid for fid in sibling_items if isinstance(fid, str) and fid
+        )
     return known_ids, has_unreadable
 
 
