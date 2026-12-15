@@ -27,6 +27,7 @@ from amussis.engine._plan.sync.reconcile_core import (
     _prune_existing_superseded_references,
     _prune_old_superseded,
     _referenced_plan_issue_ids,
+    _restore_sibling_kept_memberships,
     _supersede_dead_references,
     _supersede_nonactionable_action_references,
 )
@@ -84,7 +85,11 @@ def _member_absence_evidenced(
                 continue
             if coerce_mapping(issues[target]).get("status") in _ALIVE_STATUSES:
                 return True
-    return known_ids is not None and not has_unreadable_sibling
+    return (
+        known_ids is not None
+        and fid not in known_ids
+        and not has_unreadable_sibling
+    )
 
 
 def _complete_empty_manual_clusters(
@@ -327,6 +332,17 @@ def reconcile_plan_after_scan(
     readable state are still superseded. Omit both for single-state callers
     (legacy behavior).
     """
+    # Snapshot memberships before normalization: superseded ids are
+    # stripped there, ahead of every known_ids guard below.
+    pre_normalize_members: dict[str, list[str]] = {
+        name: [
+            fid
+            for fid in coerce_sequence(cluster.get("issue_ids"))
+            if isinstance(fid, str)
+        ]
+        for name, cluster in coerce_mapping(plan.get("clusters")).items()
+        if isinstance(cluster, dict)
+    }
     ensure_plan_defaults(plan)
     ensure_state_defaults(state)
     clear_protected_triage_artifacts(plan, state)
@@ -340,6 +356,14 @@ def reconcile_plan_after_scan(
         result=result,
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
+    )
+    _restore_sibling_kept_memberships(
+        plan,
+        state,
+        snapshot=pre_normalize_members,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        result=result,
     )
     referenced_ids = _referenced_plan_issue_ids(plan)
 
@@ -371,6 +395,8 @@ def reconcile_plan_after_scan(
         state,
         now=now,
         result=result,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
     )
     _restore_reappeared_superseded_ids(plan, state, result=result)
 

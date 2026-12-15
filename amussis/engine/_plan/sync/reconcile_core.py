@@ -249,8 +249,17 @@ def _prune_existing_superseded_references(
             superseded.pop(fid)
             result.changes += 1
     superseded_ids = {
-        fid for fid in coerce_mapping(plan["superseded"])
-        if isinstance(fid, str) and fid and not _has_durable_skip(plan, fid)
+        fid
+        for fid in coerce_mapping(plan["superseded"])
+        if isinstance(fid, str)
+        and fid
+        and not _has_durable_skip(plan, fid)
+        and not id_kept_from_other_language(
+            state,
+            fid,
+            known_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        )
     }
     # Dead-everywhere tombstones: an id absent from this state and not
     # owned by any sibling drops its skip bookkeeping with the tombstone
@@ -377,6 +386,8 @@ def _supersede_nonactionable_action_references(
     *,
     now: str,
     result: ReconcileResult,
+    known_ids: set[str] | None = None,
+    has_unreadable_sibling: bool = False,
 ) -> None:
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for fid in sorted(_action_referenced_plan_issue_ids(plan)):
@@ -385,12 +396,85 @@ def _supersede_nonactionable_action_references(
             continue
         if issue.get("status") in _ALIVE_STATUSES:
             continue
+        if id_kept_from_other_language(
+            state,
+            fid,
+            known_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        ):
+            continue
         if _has_durable_skip(plan, fid):
             _remove_action_references(plan, fid, now)
             result.changes += 1
             continue
         if _supersede_id(plan, state, fid, now):
             result.superseded.append(fid)
+            result.changes += 1
+
+
+def _restore_sibling_kept_memberships(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    snapshot: dict[str, list[str]],
+    known_ids: set[str] | None,
+    has_unreadable_sibling: bool,
+    result: ReconcileResult,
+) -> None:
+    """Re-attach sibling-kept members normalization stripped as superseded.
+
+    Load normalization excludes every superseded id from cluster
+    membership before the prune guard can judge it, so a sibling-owned
+    (or possibly sibling-owned) pre-tombstoned member vanishes before
+    ``pre_members`` is taken. Restore those snapshot memberships here,
+    clear the stale tombstone, and log ``cluster_add`` (mirroring
+    ``_restore_reappeared_superseded_ids`` in ``reconcile.py``) so the
+    next load's log replay does not strip the member again.
+    """
+    if known_ids is None and not has_unreadable_sibling:
+        return
+    clusters = coerce_mapping(plan["clusters"])
+    superseded = coerce_mapping(plan["superseded"])
+    for name, members in snapshot.items():
+        cluster = clusters.get(name)
+        if not isinstance(cluster, dict):
+            continue
+        # Auto (incl. epic) membership is automation-owned: protection
+        # strips protected ids there every pass, so restoring would
+        # fight it forever (mirrors _restore_reappeared's auto skip).
+        if cluster.get("auto"):
+            continue
+        current = [
+            fid
+            for fid in coerce_sequence(cluster.get("issue_ids"))
+            if isinstance(fid, str)
+        ]
+        restored = [
+            fid
+            for fid in members
+            if fid not in current
+            and id_kept_from_other_language(
+                state,
+                fid,
+                known_ids=known_ids,
+                has_unreadable_sibling=has_unreadable_sibling,
+            )
+        ]
+        if not restored:
+            continue
+        merged = [fid for fid in members if fid in current or fid in restored]
+        merged.extend(fid for fid in current if fid not in merged)
+        cluster["issue_ids"] = merged
+        for fid in restored:
+            superseded.pop(fid, None)
+            append_log_entry(
+                plan,
+                "cluster_add",
+                issue_ids=[fid],
+                cluster_name=name,
+                actor="system",
+                detail={"reason": "sibling-owned member kept"},
+            )
             result.changes += 1
 
 
@@ -407,6 +491,7 @@ __all__ = [
     "_prune_old_superseded",
     "_referenced_plan_issue_ids",
     "_remove_action_references",
+    "_restore_sibling_kept_memberships",
     "_supersede_dead_references",
     "_supersede_id",
     "_supersede_nonactionable_action_references",
