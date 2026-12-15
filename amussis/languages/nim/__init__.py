@@ -1,20 +1,15 @@
-"""Nim language plugin — nim check."""
+"""Nim language plugin — tree-sitter structural analysis.
+
+Tool-less on purpose: ``nim check`` silently capped its file list at
+twenty entries, so a clean result never covered the whole project.
+"""
 
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
 
 generic_tool_lang(
     name="nim",
     extensions=[".nim"],
-    tools=[
-        {
-            "label": "nim check",
-            "cmd": "nim check $(find . -name '*.nim' -maxdepth 2 | head -20) 2>&1",
-            "fmt": "gnu",
-            "id": "nim_error",
-            "tier": 3,
-            "capabilities": ["reads_project_config", "executes_project_build"],
-        },
-    ],
+    tools=[],
     depth="minimal",
     detect_markers=["*.nimble"],
 )

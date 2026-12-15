@@ -1,20 +1,15 @@
-"""Zig language plugin — zig build."""
+"""Zig language plugin — tree-sitter structural analysis.
+
+Tool-less on purpose: ``zig build`` on a library is a no-op that exits
+zero with no output, which the tool phase read as a clean scan.
+"""
 
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
 
 generic_tool_lang(
     name="zig",
     extensions=[".zig"],
-    tools=[
-        {
-            "label": "zig build",
-            "cmd": "zig build 2>&1",
-            "fmt": "gnu",
-            "id": "zig_error",
-            "tier": 3,
-            "capabilities": ["reads_project_config", "executes_project_build"],
-        },
-    ],
+    tools=[],
     depth="minimal",
     detect_markers=["build.zig"],
 )
