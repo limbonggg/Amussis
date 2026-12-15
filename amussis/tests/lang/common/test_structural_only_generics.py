@@ -2,11 +2,16 @@
 
 Each fixture contains a compile error. Before the downgrade the plugin ran
 a compiler command whose exit-0/no-output path read as clean; now the
-plugin registers no tool phase and reports linting as missing.
+plugin registers no tool phase, reports linting as missing, and a real
+scan of the fixture never emits the old detector.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +21,7 @@ from amussis.languages._framework.generic_support.capabilities import (
     capability_report,
     tool_phase_labels,
 )
+from amussis.tests._hermetic_state import child_sandbox_env
 
 COMPILER_GENERICS = [
     ("scala", ".scala", "object Broken { def x: Int = \"no\" }\n", "scalac_warning"),
@@ -30,7 +36,7 @@ COMPILER_GENERICS = [
     ("lang_name", "extension", "source", "old_detector"),
     COMPILER_GENERICS,
 )
-def test_compiler_as_linter_generic_is_structural_only(
+def test_compiler_as_linter_generic_does_not_report_clean_on_compile_error(
     tmp_path: Path,
     lang_name: str,
     extension: str,
@@ -47,3 +53,32 @@ def test_compiler_as_linter_generic_is_structural_only(
     assert report is not None
     _present, missing = report
     assert "linting" in missing
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "amussis",
+            "scan",
+            "--path",
+            str(tmp_path),
+            "--lang",
+            lang_name,
+            "--profile",
+            "ci",
+            "--no-badge",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    state = json.loads(
+        (tmp_path / ".amussis" / "state.json").read_text(encoding="utf-8")
+    )
+    assert not any(
+        issue_id.startswith(f"{old_detector}::") for issue_id in state["work_items"]
+    ), f"{old_detector} fired on a compile-error fixture"
+    assert old_detector not in state["scan_metadata"][lang_name]["declared_detectors"]
