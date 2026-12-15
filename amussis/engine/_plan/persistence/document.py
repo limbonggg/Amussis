@@ -321,7 +321,7 @@ def raw_cluster_memberships(path: Path | None = None) -> dict[str, list[str]] | 
             continue
         clusters = payload.get("clusters")
         if not isinstance(clusters, dict):
-            return None
+            continue
         memberships: dict[str, list[str]] = {}
         for name, cluster in clusters.items():
             if not isinstance(name, str) or not isinstance(cluster, dict):

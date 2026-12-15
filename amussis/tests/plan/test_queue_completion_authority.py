@@ -542,6 +542,37 @@ def test_loaded_plan_restores_sibling_member_stripped_by_normalization(tmp_path)
     assert result.clusters_completed == []
 
 
+def test_raw_cluster_memberships_falls_back_to_backup_when_primary_clusters_is_not_dict(
+    tmp_path,
+) -> None:
+    import json
+
+    from amussis.base.discovery.backup_rotation import backup_path
+    from amussis.engine._plan.persistence import load_plan, raw_cluster_memberships
+
+    sibling = "complexity::src/auth/session.ts::12"
+    plan_path = tmp_path / "plan.json"
+    backup_path(plan_path).write_text(
+        json.dumps(_plan_with_cluster([sibling])), encoding="utf-8"
+    )
+    plan_path.write_text(
+        json.dumps(
+            {
+                "version": 8,
+                "clusters": [],
+                "queue_order": ["review::a.py::x"],
+                "skipped": {"review::a.py::x": {"kind": "temporary"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    raw = raw_cluster_memberships(plan_path)
+    loaded = load_plan(plan_path)
+    assert raw == {"c": [sibling]}
+    assert loaded["clusters"]["c"]["issue_ids"] == [sibling]
+
+
 def test_reconcile_seeds_origin_cluster_from_tombstone_without_raw(tmp_path) -> None:
     import json
 
