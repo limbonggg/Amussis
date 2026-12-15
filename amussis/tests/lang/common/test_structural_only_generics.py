@@ -16,12 +16,15 @@ from pathlib import Path
 
 import pytest
 
+from amussis.engine._state.schema import empty_state
 from amussis.languages import get_lang
 from amussis.languages._framework.generic_support.capabilities import (
     capability_report,
     tool_phase_labels,
 )
+from amussis.state import MergeScanOptions, merge_scan
 from amussis.tests._hermetic_state import child_sandbox_env
+from amussis.tests.state.test_state import _make_raw_issue
 
 COMPILER_GENERICS = [
     ("scala", ".scala", "object Broken { def x: Int = \"no\" }\n", "scalac_warning"),
@@ -82,3 +85,35 @@ def test_compiler_as_linter_generic_does_not_report_clean_on_compile_error(
         issue_id.startswith(f"{old_detector}::") for issue_id in state["work_items"]
     ), f"{old_detector} fired on a compile-error fixture"
     assert old_detector not in state["scan_metadata"][lang_name]["declared_detectors"]
+
+
+@pytest.mark.parametrize(
+    ("lang_name", "extension", "source", "old_detector"),
+    COMPILER_GENERICS,
+)
+def test_deleted_compiler_detector_open_record_auto_resolves(
+    lang_name: str,
+    extension: str,
+    source: str,
+    old_detector: str,
+) -> None:
+    state = empty_state()
+    issue = _make_raw_issue(
+        f"{old_detector}::src/broken{extension}::x",
+        detector=old_detector,
+        file=f"src/broken{extension}",
+        lang=lang_name,
+    )
+    state["work_items"][issue["id"]] = issue
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(lang=lang_name, potentials={}, include_slow=True),
+    )
+
+    record = state["work_items"][issue["id"]]
+    assert diff["auto_resolved"] == 1
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "scan_absent"
+    assert "no longer registered" in record["note"]

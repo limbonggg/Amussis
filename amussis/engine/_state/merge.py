@@ -356,12 +356,25 @@ def merge_scan(
                 continue
             ran_detectors.add(detector)
         confirmed_detectors.update(ran_detectors)
+    deregistered_detectors: set[str] = set()
+    if resolved_options.potentials is not None and not resolved_options.import_merge:
+        deregistered_detectors = {
+            detector
+            for issue in existing.values()
+            if isinstance(issue, dict)
+            for detector in [str(issue.get("detector") or "").strip()]
+            if detector
+            and detector != "unknown"
+            and detector not in DETECTORS
+        }
+    if deregistered_detectors:
+        confirmed_detectors.update(deregistered_detectors)
     transient_suspect_detectors = find_suspect_detectors(
         existing,
         current_by_detector,
         resolved_options.force_resolve,
         ran_detectors,
-    )
+    ) - deregistered_detectors
     suspect_detectors = transient_suspect_detectors | unconfirmed_detectors
     diff_suspect_detectors = transient_suspect_detectors - unconfirmed_detectors
     semantic_correction_ids = apply_semantic_corrections(
@@ -389,6 +402,19 @@ def merge_scan(
         semantic_correction_ids=semantic_correction_ids,
         import_merge=resolved_options.import_merge,
     )
+    if deregistered_detectors:
+        for issue in existing.values():
+            if (
+                isinstance(issue, dict)
+                and issue.get("status") == Status.AUTO_RESOLVED
+                and issue.get("resolution_kind") == "scan_absent"
+                and str(issue.get("detector") or "").strip()
+                in deregistered_detectors
+            ):
+                issue["note"] = (
+                    "Auto-resolved: detector "
+                    f"{issue.get('detector')} is no longer registered"
+                )
 
     changed_detectors = upsert_changed | resolve_changed
     if changed_detectors:
