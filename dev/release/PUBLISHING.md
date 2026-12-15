@@ -1,9 +1,11 @@
 # Publishing to PyPI
 
-The public release is gated on the D-18 evidence: one honest external cycle
-with zero force flags and a strict score reflecting only verified work. The
-mechanics below are prepared in-repo; publishing itself is owner-triggered by
-pushing a version tag.
+The public release is gated on the D-18 evidence: one full honest external
+cycle with zero force flags and a strict score reflecting only verified work.
+`dev/release/D18-EXTERNAL-CYCLE.md` currently records only a partial cycle
+(one finding resolved; 97 objective items remain; strict score unchanged), so
+the release gate is **not yet met**. The mechanics below are prepared
+in-repo; publishing itself is owner-triggered by pushing a version tag.
 
 ## Release criteria
 
@@ -13,9 +15,10 @@ pushing a version tag.
 - `pyproject.toml` version is `X.Y.Z` and the annotated tag is `vX.Y.Z`;
   the publish workflow fails closed unless the tag equals `v` + the
   `pyproject.toml` version.
-- The external honest-cycle evidence is recorded under `local/reports/` (or
-  linked from the release PR) with zero force flags and a strict score that
-  reflects only verified work.
+- A full external honest-cycle evidence entry is recorded in
+  `dev/release/D18-EXTERNAL-CYCLE.md` (or a tracked release note linked here)
+  with zero force flags and a strict score that reflects only verified work.
+  The current entry is partial and does not satisfy this criterion.
 - Release notes are drafted from `dev/release/RELEASE_NOTES_TEMPLATE.md`.
 - The owner has approved the release timing.
 
@@ -42,10 +45,10 @@ pushing a version tag.
    ```
 
 4. `.github/workflows/pypi-publish.yml` verifies the tag/version match,
-   runs `make package-smoke`, builds the sdist and wheel with
-   `--no-isolation` from the pinned `setuptools`/`wheel` in
-   `requirements/ci.txt`, runs `twine check`, and publishes with
-   `pypa/gh-action-pypi-publish` via OIDC.
+   runs `make package-smoke` (which builds with `--no-isolation` from the
+   pinned `setuptools`/`wheel` in `requirements/ci.txt`), clears `dist/`,
+   rebuilds the sdist and wheel with `--no-isolation`, runs `twine check`,
+   and publishes with `pypa/gh-action-pypi-publish` via OIDC.
 5. Verify from a clean environment:
 
    ```bash

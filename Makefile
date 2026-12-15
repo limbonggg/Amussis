@@ -70,7 +70,7 @@ install-full-tools: install-hooks
 # A check must not mutate the environment.  Gate targets depend on this;
 # `make setup` is the one target allowed to install.
 check-tools:
-	@python -c "import importlib.util as u, sys; missing=[m for m in ('pytest','ruff','mypy','build','twine','importlinter') if u.find_spec(m) is None]; sys.exit('CI tools missing: ' + ', '.join(missing) + '. Run make setup once.') if missing else None"
+	@python -c "import importlib.util as u, sys; missing=[m for m in ('pytest','ruff','mypy','build','twine','importlinter','setuptools','wheel') if u.find_spec(m) is None]; sys.exit('CI tools missing: ' + ', '.join(missing) + '. Run make setup once.') if missing else None"
 
 setup: install-ci-tools
 
@@ -118,7 +118,7 @@ scan-blobs:
 
 package-smoke: check-tools
 	$(RM_RF) dist .pkg-smoke
-	python -m build
+	python -m build --no-isolation
 	twine check dist/*
 	python -m venv .pkg-smoke
 	. .pkg-smoke/$(VENV_BIN)/activate && \
