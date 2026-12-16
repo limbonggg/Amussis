@@ -227,7 +227,7 @@ def collect_star_import_targets(files: list[str], scan_root: Path) -> list[str]:
     targets: set[str] = set()
     for filepath in files:
         content = read_python_source(filepath)
-        if content is None or "import *" not in content:
+        if content is None or re.search(r"import\s*\(?\s*\*", content) is None:
             continue
         try:
             tree = parse_python_ast(content, filename=filepath)

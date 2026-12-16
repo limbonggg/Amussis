@@ -229,8 +229,15 @@ def test_corrupt_smell_cache_recomputes(tmp_path, monkeypatch, payload):
     assert stored["entries"][0]["id"] == "eval_exec"
 
 
+@pytest.mark.parametrize(
+    "corrupt_entries",
+    [
+        [{"id": "eval_exec"}],
+        [{}],
+    ],
+)
 def test_corrupt_dict_entries_with_matching_fingerprint_recompute(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, corrupt_entries
 ):
     _write_source(tmp_path)
     calls = [0]
@@ -241,7 +248,7 @@ def test_corrupt_dict_entries_with_matching_fingerprint_recompute(
     quality_mod.phase_smells(tmp_path, _lang(review_cache))
     payload = review_cache["detectors"]["smells"]["python"]
     # Keep the version and fingerprint intact while breaking the consumed shape.
-    payload["entries"] = [{"id": "eval_exec"}]
+    payload["entries"] = corrupt_entries
 
     issues, _ = quality_mod.phase_smells(tmp_path, _lang(review_cache))
 
@@ -269,12 +276,13 @@ def test_subdirectory_scan_fingerprints_project_relative_files(
     assert calls == [2]
 
 
+@pytest.mark.parametrize("import_line", ["from target import *\n", "from target import*\n"])
 def test_excluded_star_import_target_invalidates_smell_cache(
-    tmp_path, monkeypatch, set_project_root
+    tmp_path, monkeypatch, set_project_root, import_line
 ):
     src = tmp_path / "src"
     src.mkdir()
-    (src / "a.py").write_text("from target import *\n", encoding="utf-8")
+    (src / "a.py").write_text(import_line, encoding="utf-8")
     target = src / "target.py"
     target.write_text("VALUE = 1\n", encoding="utf-8")
     calls = [0]
