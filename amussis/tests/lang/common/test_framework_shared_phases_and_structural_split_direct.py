@@ -532,7 +532,7 @@ def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
             entries=[], files_scanned=0
         ),
     )
-    monkeypatch.setattr(prefetch_mod, "_file_fingerprint", _counting_fingerprint)
+    monkeypatch.setattr(cache_mod, "_file_fingerprint", _counting_fingerprint)
     monkeypatch.setattr(
         review_mod,
         "_filter_boilerplate_entries_by_zone",

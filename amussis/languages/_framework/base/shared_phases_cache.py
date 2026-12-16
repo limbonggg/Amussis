@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import json
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from amussis.base.config.operator_inputs import (
+    allow_jscpd_npx_override,
+    bandit_skip_tests_override,
+)
 from amussis.base.discovery.file_paths import resolve_scan_file
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exec_resolution import resolve_tool_path
@@ -237,8 +242,21 @@ def _detector_tool_key(
 
 
 def _security_tool_key(lang: object, scan_root: Path | None = None) -> str:
-    external = _SECURITY_EXTERNAL_TOOLS.get(str(getattr(lang, "name", "")), ())
-    return _detector_tool_key(lang, external, scan_root)
+    """Security tool identity plus the Python-only operator skip list."""
+    name = str(getattr(lang, "name", ""))
+    external = _SECURITY_EXTERNAL_TOOLS.get(name, ())
+    tool_key = _detector_tool_key(lang, external, scan_root)
+    if name != "python":
+        return tool_key
+    skip_tests = bandit_skip_tests_override()
+    return f"{tool_key}:bandit_skip_tests={json.dumps(skip_tests, separators=(',', ':'))}"
+
+
+def _boilerplate_tool_key(lang: object, scan_root: Path | None = None) -> str:
+    """jscpd tool identity plus the operator config that changes results."""
+    tool_key = _detector_tool_key(lang, ("jscpd",), scan_root)
+    allow_npx = allow_jscpd_npx_override()
+    return f"{tool_key}:allow_jscpd_npx={int(allow_npx)}"
 
 
 def _hash_file_into(hasher: Any, resolved: Path, buffer: bytearray) -> None:
@@ -292,6 +310,34 @@ def _file_fingerprint(
             hasher.update(str(zone_value or "").encode("utf-8", errors="replace"))
             hasher.update(b"\0")
     return hasher.hexdigest()
+
+
+def _boilerplate_fingerprint(
+    scan_root: Path, lang: object, files: list[str]
+) -> str:
+    """Fingerprint jscpd inputs plus the operator config that changes them."""
+    salt = (
+        f"boilerplate:{getattr(lang, 'name', '')}"
+        f":{_boilerplate_tool_key(lang, scan_root)}"
+    )
+    return _file_fingerprint(scan_root=scan_root, files=files, salt=salt)
+
+
+def _security_fingerprint(
+    scan_root: Path, lang: object, files: list[str], zone_map=None
+) -> str:
+    """Fingerprint security inputs plus the operator config that changes them."""
+    salt = (
+        f"security:{getattr(lang, 'name', '')}"
+        f":{_security_tool_key(lang, scan_root)}"
+    )
+    return _file_fingerprint(
+        scan_root=scan_root,
+        files=files,
+        zone_map=zone_map,
+        include_zone=True,
+        salt=salt,
+    )
 
 
 def _load_cached_boilerplate_entries(

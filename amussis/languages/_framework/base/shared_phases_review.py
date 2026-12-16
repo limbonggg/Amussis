@@ -25,16 +25,15 @@ from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap, filter_entries
 from amussis.languages._framework.base.shared_phases_cache import (
     _boilerplate_cache,
+    _boilerplate_fingerprint,
     _detector_cache,
-    _detector_tool_key,
     _dupes_cache,
-    _file_fingerprint,
     _load_cached_boilerplate_entries,
     _load_cached_security_result,
     _resolve_detector_files,
     _resolve_review_functions,
     _security_cache,
-    _security_tool_key,
+    _security_fingerprint,
     _store_cached_boilerplate_entries,
     _store_cached_security_result,
 )
@@ -153,10 +152,8 @@ def phase_boilerplate_duplication(
         detector_files, fingerprint = stashed
     else:
         detector_files = _resolve_detector_files(path, lang)
-        fingerprint = _file_fingerprint(
-            scan_root=path,
-            files=detector_files,
-            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',), path)}",
+        fingerprint = _boilerplate_fingerprint(
+            scan_root=path, lang=lang, files=detector_files
         )
     entries: list[dict[str, Any]] | None = (
         _load_cached_boilerplate_entries(cache, fingerprint=fingerprint)
@@ -297,12 +294,8 @@ def phase_security(
         files, security_fingerprint = stashed
     else:
         files = lang.file_finder(path) if lang.file_finder else []
-        security_fingerprint = _file_fingerprint(
-            scan_root=path,
-            files=files,
-            zone_map=zone_map,
-            include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang, path)}",
+        security_fingerprint = _security_fingerprint(
+            scan_root=path, lang=lang, files=files, zone_map=zone_map
         )
     review_cache = getattr(lang, "review_cache", None)
     lang_name = str(getattr(lang, "name", ""))

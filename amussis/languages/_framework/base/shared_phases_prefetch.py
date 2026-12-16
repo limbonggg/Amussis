@@ -21,13 +21,12 @@ from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.base.shared_phases_cache import (
     _FUNCTION_CACHE_ATTR,
     _boilerplate_cache,
-    _detector_tool_key,
-    _file_fingerprint,
+    _boilerplate_fingerprint,
     _load_cached_boilerplate_entries,
     _load_cached_security_result,
     _resolve_detector_files,
     _security_cache,
-    _security_tool_key,
+    _security_fingerprint,
 )
 
 logger = logging.getLogger(__name__)
@@ -332,10 +331,8 @@ def prewarm_review_phase_detectors(
             getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
         )
         detector_files = _resolve_detector_files(path, lang)
-        fingerprint = _file_fingerprint(
-            scan_root=path,
-            files=detector_files,
-            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',), path)}",
+        fingerprint = _boilerplate_fingerprint(
+            scan_root=path, lang=lang, files=detector_files
         )
         cached_entries = (
             _load_cached_boilerplate_entries(boilerplate_cache, fingerprint=fingerprint)
@@ -367,12 +364,8 @@ def prewarm_review_phase_detectors(
         security_cache = _security_cache(
             getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
         )
-        fingerprint = _file_fingerprint(
-            scan_root=path,
-            files=files,
-            zone_map=zone_map,
-            include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang, path)}",
+        fingerprint = _security_fingerprint(
+            scan_root=path, lang=lang, files=files, zone_map=zone_map
         )
         cached_result = (
             _load_cached_security_result(security_cache, fingerprint=fingerprint)

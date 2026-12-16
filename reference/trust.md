@@ -19,6 +19,10 @@ from the operator's own configuration and never from the scanned repository:
 | `props_threshold` | Decides whether a bloated-interface finding is produced at all |
 | `allow_jscpd_npx` | Decides whether the pinned `npx jscpd` fallback may run at all (deny by default) |
 
+`bandit_skip_tests` and `allow_jscpd_npx` also participate in the detector
+cache fingerprints: changing either invalidates cached security or boilerplate
+results instead of replaying stale findings.
+
 If a scanned repository sets any of them, they are ignored with a warning
 naming the file and the keys.
 
