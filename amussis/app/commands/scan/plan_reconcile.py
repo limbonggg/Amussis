@@ -334,7 +334,9 @@ def reconcile_plan_post_scan(
 
     plan = outcome.plan
     result = outcome.result
-    if outcome.save_succeeded or not outcome.dirty:
+    if outcome.save_succeeded or (
+        not outcome.dirty and not outcome.rolled_back
+    ):
         if outcome.resurfaced_count:
             print(
                 colorize(

@@ -113,6 +113,7 @@ class PostScanOutcome:
     postflight_changed: bool
     dirty: bool
     save_succeeded: bool
+    rolled_back: bool = False
 
 
 def plan_path_for_state_path(state_path: Path | None) -> Path | None:
@@ -238,17 +239,13 @@ def apply_plan_reconciliation(
     return bool(recon.changes), len(recon.resurfaced)
 
 
-def _restore_persisted_state(state: StateModel, target_path: Path | None) -> None:
-    """Adopt the last document successfully written to disk.
+def _restore_persisted_state(state: StateModel, target_path: Path | None) -> bool:
+    """Adopt the last good disk document; False when no checkpoint is usable.
 
-    Post-scan reconciliation runs inside the scan's ``mutate_state`` mutator,
-    whose final write persists whatever document the mutator leaves behind.
-    Restoring the on-disk document in place after a failed reconcile save
-    keeps that final write a no-op (no hidden success, no split state) and
-    leaves runtime state aligned with disk for the rest of the scan.
+    Restoring in place makes the enclosing ``mutate_state`` write a no-op.
     """
     if target_path is None or not target_path.exists():
-        return
+        return False
     try:
         payload = json.loads(target_path.read_text(encoding="utf-8"))
     except JSON_PARSE_EXCEPTIONS as exc:
@@ -258,7 +255,7 @@ def _restore_persisted_state(state: StateModel, target_path: Path | None) -> Non
             target_path,
             exc,
         )
-        return
+        return False
     if not isinstance(payload, dict) or not isinstance(
         payload.get("work_items"), dict
     ):
@@ -267,12 +264,10 @@ def _restore_persisted_state(state: StateModel, target_path: Path | None) -> Non
             "reconciliation save: not a state document",
             target_path,
         )
-        return
-    forward_incompatible = state.get("_forward_incompatible")
+        return False
     cast(dict[str, Any], state).clear()
     cast(dict[str, Any], state).update(payload)
-    if forward_incompatible:
-        state["_forward_incompatible"] = forward_incompatible
+    return True
 
 
 def reconcile_plan_post_scan(
@@ -451,6 +446,7 @@ def _reconcile_plan_post_scan_locked(
     dirty = meta_changed or postflight_changed or dirty
 
     save_succeeded = False
+    rolled_back = False
     if dirty:
         target_path = state_path or plan_path
         try:
@@ -466,13 +462,16 @@ def _reconcile_plan_post_scan_locked(
             logger.warning("Plan reconciliation save failed: %s", exc)
             if not isinstance(exc, OSError):
                 emit_warning(f"Plan reconciliation could not be saved: {exc}")
-            _restore_persisted_state(state, target_path)
-            restored_plan = state.get("plan")
-            plan = (
-                cast(PlanModel, restored_plan)
-                if isinstance(restored_plan, dict)
-                else empty_plan()
-            )
+            if not _restore_persisted_state(state, target_path):
+                if target_path is not None and target_path.exists():
+                    raise
+            else:
+                restored_plan = state.get("plan")
+                plan = cast(PlanModel, restored_plan) if isinstance(restored_plan, dict) else empty_plan()
+                result = None
+                resurfaced_count = rescan_reset_count = 0
+                postflight_changed = dirty = False
+                rolled_back = True
 
     return PostScanOutcome(
         plan=plan,
@@ -484,6 +483,7 @@ def _reconcile_plan_post_scan_locked(
         postflight_changed=postflight_changed,
         dirty=dirty,
         save_succeeded=save_succeeded,
+        rolled_back=rolled_back,
     )
 
 

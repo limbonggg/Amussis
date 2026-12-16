@@ -302,6 +302,7 @@ def test_failed_reconcile_save_does_not_leak_into_enclosing_scan_write(
 
     assert "Plan reconciliation save failed" in caplog.text
     persisted = json.loads(runtime.state_path.read_text())
+    assert runtime.state == persisted
     assert dead_id in persisted["plan"]["queue_order"]
     assert dead_id not in persisted["plan"].get("superseded", {})
     assert runtime.state["plan"]["queue_order"] == persisted["plan"]["queue_order"]
