@@ -37,7 +37,10 @@ from amussis.app.commands.plan.protect import (
     cmd_plan_protect,
     cmd_plan_unprotect,
 )
-from amussis.app.commands.plan.queue_render import cmd_plan_queue
+from amussis.app.commands.plan.queue_render import (
+    cmd_plan_queue,
+    plan_queue_error_payload,
+)
 from amussis.app.commands.plan.repair_state import cmd_plan_repair_state
 from amussis.app.commands.plan.reorder_handlers import cmd_plan_reorder
 from amussis.app.commands.plan.reorder_handlers import cmd_plan_promote
@@ -60,6 +63,7 @@ from amussis.engine.plan_ops import (
 from amussis.base.config import load_config
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, CommandError
+from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine import planning as planning_mod
@@ -343,6 +347,13 @@ def _write_report_to_file(
     )
 
 
+def _queue_json_mode(args: argparse.Namespace) -> bool:
+    """Whether ``plan queue`` was asked for the machine document."""
+    return bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
+
+
 def cmd_plan(args: argparse.Namespace) -> None:
     """Dispatch plan subcommand or generate markdown output."""
     plan_action = getattr(args, "plan_action", None)
@@ -373,6 +384,20 @@ def cmd_plan(args: argparse.Namespace) -> None:
             f"instead: `amussis plan {command} > file.txt`."
         )
 
-    _write_report_to_file(handler, args, output)
+    try:
+        _write_report_to_file(handler, args, output)
+    except CommandError as exc:
+        # ``_write_report_to_file`` captures stdout for the artifact, so the
+        # queue handler's own error document would land in a discarded buffer
+        # here. Emit it after the capture has unwound instead; the marker
+        # keeps any outer JSON funnel from writing a second one.
+        if (
+            plan_action == "queue"
+            and _queue_json_mode(args)
+            and not exc.document_emitted
+        ):
+            emit_document(plan_queue_error_payload(exc))
+            exc.document_emitted = True
+        raise
 
 __all__ = ["cmd_plan", "cmd_plan_output"]

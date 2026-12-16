@@ -10,6 +10,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis plan queue --json` / `--format json` emits one JSON queue document
+  on stdout (zero-match included) with triage prose on stderr; `--output FILE`
+  stays file-only and JSON refusals carry the standard error envelope.
 - `amussis show --json` / `--format json` writes the existing show JSON
   document to stdout as one document on both match and zero-match paths;
   `--output FILE` remains file-only, and payloadless views refuse with one
@@ -483,6 +486,8 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Command handlers load lazily on lookup instead of importing all 21 command
+  modules on first registry access.
 - **Python smell results are cached across unchanged rescans.** The custom
   regex/AST smell phase stores its entries and checked-file count in the
   detector cache, keyed by file content, zone/config inputs, and tool hash;

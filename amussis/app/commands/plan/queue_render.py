@@ -12,7 +12,9 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.guardrails import (
     print_triage_guardrail_info,
     print_triage_state_line,
+    triage_guardrail_messages,
 )
+from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.queue_progress import (
     QueueBreakdown,
     cluster_absent_from_execution_reason,
@@ -21,12 +23,17 @@ from amussis.app.commands.helpers.queue_progress import (
 )
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.helpers.rendering import CLUSTER_TYPE_LABELS
+from amussis.app.commands.next.output import build_query_payload
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
 from amussis.base.config import ConfigView, target_strict_score_from_config
-from amussis.base.exception_sets import UsageError
+from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.engine.plan_ops import compute_new_issue_ids
+from amussis.engine.scorecard.projection import scorecard_dimensions_payload
+from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.engine.plan_state import load_plan
+from amussis.state_scoring import measured_score_snapshot
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     build_execution_queue,
@@ -255,12 +262,110 @@ def _render_queue_rows(display_items: list[dict], new_ids: set[str]) -> bool:
     return True
 
 
-def cmd_plan_queue(args: argparse.Namespace) -> None:
-    """Render a compact table of all upcoming queue items."""
+def _json_mode(args: argparse.Namespace) -> bool:
+    """Whether the invocation asked for JSON; accept either spelling."""
+    return bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
+
+
+def plan_queue_error_payload(exc: CommandError) -> dict[str, object]:
+    """The shared ``{"error": {code, exit_code, message, details}}`` refusal."""
+    return {
+        "error": {
+            "code": exc.code,
+            "exit_code": exc.exit_code,
+            "message": exc.message,
+            "details": dict(exc.details),
+        }
+    }
+
+
+def _build_queue_payload(
+    *,
+    args: argparse.Namespace,
+    state: StateModel,
+    settings: ConfigView,
+    plan: dict,
+    queue: dict,
+    items: list[dict],
+    display_items: list[dict],
+    effective_cluster: str | None,
+    include_skipped: bool,
+    sort_by: str,
+    top: int,
+) -> dict:
+    """Build the ``plan queue`` document through the shared queue shape.
+
+    ``queue.total`` is the pre-``--top`` population; ``shown_total`` is the
+    page size. ``build_query_payload`` derives ``mode`` from the command name,
+    so it is corrected to ``execution``.
+    """
+    plan_data = plan if (
+        plan.get("queue_order") or plan.get("overrides") or plan.get("clusters")
+    ) else None
+    lang = resolve_lang(args)
+    narrative = compute_narrative(
+        state,
+        context=NarrativeContext(
+            lang=lang.name if lang else None,
+            command="plan queue",
+            plan=plan_data,
+            config=settings,
+        ),
+    )
+    payload_queue = dict(queue)
+    payload_queue["total"] = len(items)
+    if top > 0:
+        payload_queue["shown_total"] = len(display_items)
+    payload = build_query_payload(
+        payload_queue,
+        display_items,
+        command="plan queue",
+        narrative=narrative,
+        plan=plan_data,
+    )
+    payload["queue"]["mode"] = "execution"
+    scores = measured_score_snapshot(state)
+    payload["overall_score"] = getattr(scores, "overall", state.get("overall_score"))
+    payload["objective_score"] = getattr(
+        scores, "objective", state.get("objective_score")
+    )
+    payload["strict_score"] = getattr(scores, "strict", state.get("strict_score"))
+    payload["scorecard_dimensions"] = scorecard_dimensions_payload(
+        state,
+        dim_scores=coerce_mapping(state.get("dimension_scores")),
+    )
+    payload["subjective_measures"] = [
+        row for row in payload["scorecard_dimensions"] if row.get("subjective")
+    ]
+
+    filters: dict[str, object] = {}
+    if effective_cluster:
+        filters["cluster"] = effective_cluster
+    if include_skipped:
+        filters["include_skipped"] = True
+    if sort_by != "priority":
+        filters["sort"] = sort_by
+    if filters:
+        payload["queue"]["filters"] = filters
+
+    warnings = triage_guardrail_messages(plan=plan, state=state)
+    if warnings:
+        payload["warnings"] = warnings
+    return payload
+
+
+def _render_plan_queue(args: argparse.Namespace) -> None:
+    """Render the queue table or the JSON document, without refusal handling."""
     runtime = command_runtime(args)
     state = runtime.state
     settings = runtime.settings
     require_issue_inventory(state)
+
+    json_mode = _json_mode(args)
+    output = getattr(args, "output", None)
+    prose_stream = sys.stderr if (output or json_mode) else None
 
     top = getattr(args, "top", 30)
     cluster_filter = getattr(args, "cluster", None)
@@ -271,7 +376,7 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
     print_triage_guardrail_info(
         plan=plan,
         state=state,
-        stream=sys.stderr if getattr(args, "output", None) else None,
+        stream=prose_stream,
     )
     items, queue = _build_queue_items(
         state=state,
@@ -287,6 +392,29 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
 
     if sort_by == "recent":
         items = sorted(items, key=lambda it: coerce_text(it.get("first_seen")), reverse=True)
+
+    display_items = _queue_display_items(items, top=top)
+
+    if json_mode:
+        # One document on stdout, zero-match path included; advisories ride
+        # stderr next to it (``next``/``show`` follow the same contract).
+        emit_document(
+            _build_queue_payload(
+                args=args,
+                state=state,
+                settings=settings,
+                plan=plan,
+                queue=queue,
+                items=items,
+                display_items=display_items,
+                effective_cluster=effective_cluster,
+                include_skipped=include_skipped,
+                sort_by=sort_by,
+                top=top,
+            )
+        )
+        print_triage_state_line(plan=plan, state=state, stream=sys.stderr)
+        return
 
     _print_queue_header(
         items=items,
@@ -310,8 +438,6 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
             stream=sys.stderr if getattr(args, "output", None) else None,
         )
         return
-
-    display_items = _queue_display_items(items, top=top)
 
     print()
     cluster_count = _render_cluster_banners(display_items, new_ids)
@@ -337,4 +463,20 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
     print()
 
 
-__all__ = ["cmd_plan_queue"]
+def cmd_plan_queue(args: argparse.Namespace) -> None:
+    """Render a compact table of all upcoming queue items.
+
+    JSON mode swaps stdout for one document (zero-match included) and moves
+    prose to stderr. Refusals emit the standard error document; with
+    ``--output`` the dispatcher emits it after stdout capture unwinds.
+    """
+    try:
+        _render_plan_queue(args)
+    except CommandError as exc:
+        if _json_mode(args) and not getattr(args, "output", None):
+            emit_document(plan_queue_error_payload(exc))
+            exc.document_emitted = True
+        raise
+
+
+__all__ = ["cmd_plan_queue", "plan_queue_error_payload"]

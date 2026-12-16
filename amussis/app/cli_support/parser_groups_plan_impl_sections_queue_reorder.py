@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from .arg_types import non_negative_int
+from .output_options import add_output_options
 
 
 def _add_queue_subparser(plan_sub) -> None:
@@ -16,6 +17,7 @@ def _add_queue_subparser(plan_sub) -> None:
                          help="Include skipped items at end")
     p_queue.add_argument("--sort", choices=["priority", "recent"], default="priority",
                          help="Sort order (default: priority)")
+    add_output_options(p_queue, formats=("terminal", "json"))
 
 
 def _add_promote_subparser(plan_sub) -> None:

@@ -334,9 +334,9 @@ def _wants_error_document(
     -- is the funnel's, so stdout holds exactly one document instead of
     staying empty. Non-coverage review modes refuse JSON in-handler with
     ``document_emitted=True``; early refusals before that check still get
-    the funnel's envelope. ``plan resolve --json`` self-emits handler-time
-    refusals and marks the exception; dispatcher refusals raised before
-    delegation still get the funnel's envelope.
+    the funnel's envelope. ``plan resolve --json`` and ``plan queue`` JSON
+    self-emit handler-time refusals and mark them; pre-dispatch refusals get
+    the funnel's envelope.
     """
     if document_emitted:
         return False
@@ -354,10 +354,10 @@ def _wants_error_document(
             args, "format", "terminal"
         ) == "json"
     if command == "plan":
-        return (
-            getattr(args, "plan_action", None) == "resolve"
-            and bool(getattr(args, "json", False))
-        )
+        action = getattr(args, "plan_action", None)
+        if action == "queue" and not handler_started:
+            return bool(getattr(args, "json", False)) or getattr(args, "format", "terminal") == "json"
+        return action == "resolve" and bool(getattr(args, "json", False))
     if command == "dev":
         # ``dev workflow --json`` publishes a metrics document; its
         # handler-time failures belong to the funnel (the handler emits no

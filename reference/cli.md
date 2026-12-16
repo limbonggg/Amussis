@@ -174,6 +174,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `status --json` | Scores, per-dimension health, coverage, and scan metadata on stdout |
 | `next --format json` | The current execution items and their primary commands |
 | `backlog --format json` | The backlog items and their commands |
+| `plan queue --format json` | Execution queue items, scores, plan context, and filters on stdout |
 | `detect --json` | Findings from one detector |
 | `review --coverage --format json` | Self-reported review coverage per dimension, runner metadata, and scan metadata |
 | `dev workflow --format json` (alias `--json`) | Per-cycle friction metrics: attempts/completions/retry ratios per stage, blocked-by-stage counts with the top blocker message, and the productive/bookkeeping ratio |
@@ -182,7 +183,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `plan apply` | The applied-action summary (count applied, per-action counts); `--dry-run` adds `dry_run: true` and writes no state or plan |
 | `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
 | `status --json` score evidence | `score_evidence` reports complete measured checks `M` and verified detector coverage `K` as a 0–1 ratio. Missing declarations leave it `null`; partial/unconfirmed results never claim complete coverage |
-| `show --output FILE` | JSON issue detail written to a file |
+| `show --json` / `show --output FILE` | JSON issue detail on stdout or written to a file |
 | `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |
 | `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |
 | `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
@@ -202,7 +203,8 @@ in JSON mode is answered with one error document on stdout — `error.code`,
 remedy on stderr, so a consumer never has to scrape prose. This single-document
 discipline also applies to `review --format json` refusals (including the
 refusal of non-coverage modes), `plan resolve --json` refusals,
-`dev workflow --format json` refusals, and `skill --json` refusals.
+`plan queue --format json` refusals, `dev workflow --format json` refusals,
+and `skill --json` refusals.
 `status --json` answers refusals the same way, including its flag-combination
 refusals (`--lang` with `--by-language`, an unknown `--lang`) and handler-time
 refusals such as an invalid `AMUSSIS_UNTRUSTED_PROJECT` value. `export
