@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -135,8 +137,15 @@ def _check_queue_order_guard(
     status: str,
     *,
     plan_access: ResolvePlanAccess | None = None,
+    announce: bool = True,
+    remedy_out: list[str] | None = None,
 ) -> bool:
-    """Warn and block if resolving items not at the front of the plan queue."""
+    """Warn and block if resolving items not at the front of the plan queue.
+
+    *announce=False* decides without printing: a ``--force-resolve`` bypass
+    still has to know that it stepped over the guard. *remedy_out* receives
+    the plain-text remedy of a refusal.
+    """
     if status != Status.FIXED:
         return False
     resolved_plan_access = plan_access or load_resolve_plan_access()
@@ -216,7 +225,13 @@ def _check_queue_order_guard(
     if not out_of_order:
         return False
 
-    _print_queue_order_violation(front_id, out_of_order)
+    if announce:
+        _print_queue_order_violation(front_id, out_of_order)
+    if remedy_out is not None:
+        plain = io.StringIO()
+        with contextlib.redirect_stdout(plain):
+            _print_queue_order_violation(front_id, out_of_order)
+        remedy_out.append(plain.getvalue().strip())
     return True
 
 

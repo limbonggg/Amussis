@@ -129,6 +129,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
   strips configuration, or archives a corrupt state or config file, and it
   refuses (exit 3) a layout it cannot read without writing. Configuration
   warnings in terminal output go to stderr.
+- **`plan resolve` refuses a mixed batch before it changes anything.** A batch
+  holding both a synthetic item and real findings now runs the real half's
+  queue-order and triage guards before the synthetic half is finalized —
+  against the document that commit leaves behind, including the reconcile a
+  drained queue triggers — so a refusal by those guards leaves state and plan
+  byte-identical.
+- **`plan resolve --json` reports the refusing gate's own remedy.**
+  `details.remedy` comes from that gate (or its message) instead of whatever
+  prose was printed earlier, never carries color escapes, and a queue-order
+  guard stepped over with `--force-resolve` is reported under `gate.gates`.
 - **`review --validate-import` validates without touching the project.** It
   no longer migrates configuration, strips embedded state config or
   consolidates legacy per-language state files before validating a payload,

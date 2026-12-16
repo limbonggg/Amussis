@@ -9,6 +9,7 @@ to stderr.
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
@@ -627,3 +628,277 @@ def test_resolve_json_force_resolve_without_applied_gate_keeps_gate_null(
     assert payload["resolved"] == [issue_id]
     assert payload["gate"] is None
     assert state_mod.load_state(state_file)["work_items"][issue_id]["status"] == "fixed"
+
+
+def test_resolve_json_mixed_batch_queue_order_gate_is_atomic(
+    invoke, tmp_path: Path
+) -> None:
+    first = _issue(name="first")
+    second = _issue(name="second")
+    synthetic_id = "workflow::run-scan"
+    plan = empty_plan()
+    plan["queue_order"] = [synthetic_id, first["id"], second["id"]]
+    state_file = _write_project(
+        tmp_path,
+        work_items={first["id"]: first, second["id"]: second},
+        plan=plan,
+    )
+    before = state_file.read_bytes()
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        synthetic_id,
+        second["id"],
+        "--note",
+        _NOTE,
+        "--attest",
+        _ATTEST,
+        "--json",
+    )
+
+    _assert_blocked(
+        code,
+        out,
+        err,
+        gate="queue_order",
+        remedy_contains=("Queue order violation", "amussis plan reorder"),
+    )
+    assert "Resolved:" not in err
+    assert load_plan(state_file)["queue_order"] == [
+        synthetic_id,
+        first["id"],
+        second["id"],
+    ]
+    assert state_file.read_bytes() == before
+
+
+def test_resolve_json_mixed_batch_triage_gate_is_atomic(
+    invoke, tmp_path: Path
+) -> None:
+    issue = _issue(detector="review", name="new-review")
+    synthetic_id = "workflow::run-scan"
+    plan = empty_plan()
+    plan["queue_order"] = [synthetic_id, issue["id"]]
+    plan["epic_triage_meta"] = {}
+    state_file = _write_project(tmp_path, work_items={issue["id"]: issue}, plan=plan)
+    before = state_file.read_bytes()
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        synthetic_id,
+        issue["id"],
+        "--note",
+        _NOTE,
+        "--attest",
+        _ATTEST,
+        "--json",
+    )
+
+    _assert_blocked(
+        code,
+        out,
+        err,
+        gate="triage",
+        remedy_contains=("not been triaged", "amussis plan triage"),
+    )
+    assert "Resolved:" not in err
+    assert load_plan(state_file)["queue_order"] == [synthetic_id, issue["id"]]
+    assert state_file.read_bytes() == before
+
+
+def test_resolve_json_force_resolve_out_of_order_reports_queue_order_bypass(
+    invoke, tmp_path: Path
+) -> None:
+    first = _issue(name="first")
+    second = _issue(name="second")
+    plan = empty_plan()
+    plan["queue_order"] = [first["id"], second["id"]]
+    plan["epic_triage_meta"] = {}
+    state_file = _write_project(
+        tmp_path,
+        work_items={first["id"]: first, second["id"]: second},
+        plan=plan,
+    )
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        second["id"],
+        "--force-resolve",
+        "--note",
+        _BYPASS_NOTE,
+        "--confirm",
+        "--json",
+    )
+
+    assert code == 0, out + err
+    payload = _single_document(out)
+    assert payload["resolved"] == [second["id"]]
+    assert payload["gate"] == {"status": "bypassed", "gates": ["queue_order"]}
+    assert state_mod.load_state(state_file)["work_items"][second["id"]]["status"] == "fixed"
+
+
+def test_resolve_json_remedy_is_the_gates_own_not_earlier_prose(
+    invoke, tmp_path: Path
+) -> None:
+    issue = _issue(detector="review", name="held-review")
+    issue_id = issue["id"]
+    plan = empty_plan()
+    plan["queue_order"] = [*TRIAGE_STAGE_IDS, issue_id]
+    plan["epic_triage_meta"] = {
+        "triage_stages": {},
+        "protected_review_issue_ids": [issue_id],
+    }
+    state_file = _write_project(tmp_path, work_items={issue_id: issue}, plan=plan)
+    before = state_file.read_bytes()
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        "triage::reflect",
+        issue_id,
+        "--force-resolve",
+        "--note",
+        _BYPASS_NOTE,
+        "--confirm",
+        "--json",
+    )
+
+    error = _assert_blocked(code, out, err, gate="protected_review")
+    assert issue_id in error["details"]["remedy"]
+    assert "blocked by" not in error["details"]["remedy"]
+    assert state_file.read_bytes() == before
+
+
+def test_resolve_json_cluster_remedy_is_plain_when_stderr_is_a_tty(
+    invoke, tmp_path: Path, monkeypatch
+) -> None:
+    class _Tty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    tty = _Tty()
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(sys, "stderr", tty)
+    issue = _issue()
+    synthetic_id = "workflow::run-scan"
+    plan = empty_plan()
+    plan["queue_order"] = [synthetic_id, issue["id"]]
+    plan["clusters"] = {"empty-cluster": {"issue_ids": []}}
+    _write_project(tmp_path, work_items={issue["id"]: issue}, plan=plan)
+
+    code, out, _err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        synthetic_id,
+        "empty-cluster",
+        "--note",
+        _NOTE,
+        "--attest",
+        _ATTEST,
+        "--json",
+    )
+
+    assert code == 3, out
+    error = _single_document(out)["error"]
+    assert error["details"]["gate"] == "cluster"
+    remedy = error["details"]["remedy"]
+    assert "empty-cluster" in remedy
+    assert "amussis plan cluster add" in remedy
+    assert "\x1b[" not in remedy
+    # The terminal copy is colored; only the machine-readable remedy is plain.
+    assert "\x1b[" in tty.getvalue()
+    assert "empty-cluster" in tty.getvalue()
+
+
+def test_resolve_json_mixed_batch_reconciled_queue_gate_is_atomic(
+    invoke, tmp_path: Path
+) -> None:
+    issue = _issue()
+    synthetic_id = "workflow::run-scan"
+    plan = empty_plan()
+    plan["queue_order"] = [synthetic_id]
+    plan["epic_triage_meta"] = {}
+    state_file = _write_project(tmp_path, work_items={issue["id"]: issue}, plan=plan)
+    before = state_file.read_bytes()
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        synthetic_id,
+        issue["id"],
+        "--note",
+        _NOTE,
+        "--attest",
+        _ATTEST,
+        "--json",
+    )
+
+    _assert_blocked(
+        code,
+        out,
+        err,
+        gate="queue_order",
+        remedy_contains=("Queue order violation",),
+    )
+    assert "Resolved:" not in err
+    assert state_file.read_bytes() == before
+
+
+def test_resolve_terminal_forced_triage_dependency_still_prints_the_block(
+    invoke, tmp_path: Path
+) -> None:
+    plan = empty_plan()
+    plan["queue_order"] = list(TRIAGE_STAGE_IDS)
+    plan["epic_triage_meta"] = {"triage_stages": {}}
+    _write_project(tmp_path, work_items={}, plan=plan)
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        "triage::reflect",
+        "--force-resolve",
+        "--note",
+        _BYPASS_NOTE,
+    )
+
+    assert code == 0, out + err
+    assert "Cannot resolve triage::reflect — blocked by: observe" in out
+    assert "Resolved: triage::reflect" in out
+
+
+def test_resolve_json_forced_triage_without_note_reports_the_note_requirement(
+    invoke, tmp_path: Path
+) -> None:
+    plan = empty_plan()
+    # The forced triage::reflect prints its dependency block first; the remedy
+    # must be the refusing gate's own text, not that earlier prose.
+    plan["queue_order"] = [*TRIAGE_STAGE_IDS, WORKFLOW_SCORE_CHECKPOINT_ID]
+    plan["epic_triage_meta"] = {"triage_stages": {}}
+    state_file = _write_project(tmp_path, work_items={}, plan=plan)
+    before = state_file.read_bytes()
+
+    code, out, err = invoke(
+        tmp_path,
+        "plan",
+        "resolve",
+        "triage::reflect",
+        WORKFLOW_SCORE_CHECKPOINT_ID,
+        "--force-resolve",
+        "--json",
+    )
+
+    error = _assert_blocked(code, out, err, gate="triage")
+    remedy = error["details"]["remedy"]
+    assert "--force-resolve still requires a non-empty --note" in remedy
+    assert "blocked by: observe" not in remedy
+    assert state_file.read_bytes() == before

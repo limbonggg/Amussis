@@ -147,7 +147,10 @@ def _cmd_plan_resolve_json(args: argparse.Namespace) -> None:
     except CommandError as exc:
         prose = buffer.getvalue()
         is_gate = isinstance(exc, PlanGateBlockedError)
-        remedy = (prose.strip() or exc.message.strip() or None) if is_gate else None
+        # The remedy is the gate's own: captured prose can hold an earlier
+        # phase's output (a bypass warning, a resolved half), which is not
+        # what this refusal tells the caller to do.
+        remedy = (exc.message.strip() or None) if is_gate else None
         emit_document(_resolve_error_payload(exc, remedy=remedy))
         exc.document_emitted = True
         if is_gate:
@@ -240,6 +243,8 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> ResolveOutcome:
                 if workflow_outcome.blocked_gate
                 else {}
             )
+            if workflow_outcome.remedy:
+                details["remedy"] = workflow_outcome.remedy
             raise PlanGateBlockedError(
                 "Workflow resolution was blocked; nothing was resolved.",
                 details=details,
@@ -261,10 +266,11 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> ResolveOutcome:
         runtime = command_runtime(args)
         state = runtime.state
         plan = load_plan()
-        if check_cluster_guard(patterns, plan, state):
+        remedies: list[str] = []
+        if check_cluster_guard(patterns, plan, state, remedy_out=remedies):
             raise PlanGateBlockedError(
                 "Cluster guard refused the request; nothing was resolved.",
-                details={"gate": "cluster"},
+                details={"gate": "cluster", "remedy": "".join(remedies).strip()},
             )
         refuse_protected_resolution(plan, patterns, state)
     except PlanGateBlockedError:

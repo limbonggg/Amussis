@@ -38,7 +38,11 @@ from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from .apply import _resolve_all_patterns, _write_resolve_query_entry
 from .living_plan import update_living_plan_after_resolve
 from .messages import no_match_message, print_fixed_next_user_message
-from .plan_load import load_resolve_plan_access
+from .plan_load import (
+    DegradedPlanWarningState,
+    ResolvePlanAccess,
+    load_resolve_plan_access,
+)
 from .queue_guard import _check_queue_order_guard
 from .render import (
     _print_next_command,
@@ -116,20 +120,28 @@ def _run_guards(
 
     The guards read the document the write door just loaded under the lock, so
     they cannot approve a queue head that a concurrent command already changed.
+    A gate that ``--force-resolve`` steps over is recorded in *bypass_events*
+    instead of refusing.
     """
     if args.status == Status.FIXED:
         _refuse_protected_targets(state, args, plan_access=plan_access)
-    if not getattr(args, "force_resolve", False):
-        if _check_queue_order_guard(
-            state,
-            args.patterns,
-            args.status,
-            plan_access=plan_access,
-        ):
-            raise PlanGateBlockedError(
-                "Queue order guard refused the resolve; clear the queue head first.",
-                details={"gate": "queue_order"},
-            )
+    force = bool(getattr(args, "force_resolve", False))
+    remedies: list[str] = []
+    out_of_order = _check_queue_order_guard(
+        state,
+        args.patterns,
+        args.status,
+        plan_access=plan_access,
+        announce=not force,
+        remedy_out=remedies,
+    )
+    if out_of_order and not force:
+        raise PlanGateBlockedError(
+            "Queue order guard refused the resolve; clear the queue head first.",
+            details={"gate": "queue_order", "remedy": "".join(remedies).strip()},
+        )
+    if out_of_order:
+        bypass_events.append("queue_order")
 
     if args.status == Status.FIXED:
         require_triage_current_or_exit(
@@ -141,6 +153,41 @@ def _run_guards(
             note=getattr(args, "note", "") or "",
             bypass_events=bypass_events,
         )
+
+
+def preflight_resolve_guards(
+    state: dict,
+    *,
+    patterns: list[str],
+    status: str,
+    plan: dict,
+    force_resolve: bool,
+    attest: str,
+    note: str,
+) -> None:
+    """Raise when the resolve guards would refuse, mutating nothing.
+
+    ``plan resolve`` runs this for the real half of a mixed batch before it
+    commits the synthetic half, against a plan copy that already carries the
+    synthetic purge, so a refusal leaves the project byte-identical.
+    """
+    _run_guards(
+        state,
+        argparse.Namespace(
+            status=status,
+            patterns=patterns,
+            force_resolve=force_resolve,
+            attest=attest,
+            note=note,
+        ),
+        plan_access=ResolvePlanAccess(
+            plan=plan,
+            degraded=False,
+            error_kind=None,
+            warning_state=DegradedPlanWarningState(),
+        ),
+        bypass_events=[],
+    )
 
 
 class _AppliedResolve(NamedTuple):
@@ -361,5 +408,6 @@ __all__ = [
     "_check_queue_order_guard",
     "_refuse_protected_targets",
     "cmd_resolve",
+    "preflight_resolve_guards",
     "resolve_with_outcome",
 ]
