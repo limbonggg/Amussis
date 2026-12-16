@@ -185,9 +185,6 @@ examples:
   amussis plan repair-state --state .amussis/state-typescript.json""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p_repair.add_argument(
-        "--state", type=str, default=argparse.SUPPRESS, help="Path to state file",
-    )
 
 
 __all__ = [

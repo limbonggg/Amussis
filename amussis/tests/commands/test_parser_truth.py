@@ -129,6 +129,128 @@ def test_repair_state_without_state_keeps_the_default() -> None:
     assert args.state is None
 
 
+def _plan_parsers() -> list[tuple[tuple[str, ...], argparse.ArgumentParser]]:
+    """Every parser below ``plan`` with its subcommand path, depth first."""
+    found: list[tuple[tuple[str, ...], argparse.ArgumentParser]] = []
+
+    def walk(parser: argparse.ArgumentParser, path: tuple[str, ...]) -> None:
+        for action in parser._actions:
+            if not isinstance(action, argparse._SubParsersAction):
+                continue
+            for name, child in action.choices.items():
+                child_path = (*path, name)
+                found.append((child_path, child))
+                walk(child, child_path)
+
+    walk(_subparser(create_parser(), "plan"), ())
+    return found
+
+
+def _plan_leaf_paths() -> set[tuple[str, ...]]:
+    return {
+        path
+        for path, parser in _plan_parsers()
+        if not any(
+            isinstance(action, argparse._SubParsersAction)
+            for action in parser._actions
+        )
+    }
+
+
+# Minimal valid argv for every leaf action under ``plan``. The drift guard
+# below fails when a new plan action is added without a case here.
+_PLAN_ACTION_ARGV: dict[tuple[str, ...], list[str]] = {
+    ("show",): ["plan", "show"],
+    ("queue",): ["plan", "queue"],
+    ("reset",): ["plan", "reset"],
+    ("promote",): ["plan", "promote", "security", "top"],
+    ("reorder",): ["plan", "reorder", "security", "top"],
+    ("describe",): ["plan", "describe", "security", "text"],
+    ("note",): ["plan", "note", "security", "text"],
+    ("skip",): ["plan", "skip", "security"],
+    ("unskip",): ["plan", "unskip", "security"],
+    ("protect",): ["plan", "protect", "security"],
+    ("unprotect",): ["plan", "unprotect", "security"],
+    ("backlog",): ["plan", "backlog", "security"],
+    ("reopen",): ["plan", "reopen", "security"],
+    ("resolve",): ["plan", "resolve", "security"],
+    ("focus",): ["plan", "focus"],
+    ("triage",): ["plan", "triage"],
+    ("scan-gate",): ["plan", "scan-gate"],
+    ("repair-state",): ["plan", "repair-state"],
+    ("apply",): ["plan", "apply", "payload.json"],
+    ("schema",): ["plan", "schema"],
+    ("cluster", "create"): ["plan", "cluster", "create", "alpha"],
+    ("cluster", "add"): ["plan", "cluster", "add", "alpha", "security"],
+    ("cluster", "remove"): ["plan", "cluster", "remove", "alpha", "security"],
+    ("cluster", "delete"): ["plan", "cluster", "delete", "alpha"],
+    ("cluster", "reorder"): ["plan", "cluster", "reorder", "alpha", "top"],
+    ("cluster", "show"): ["plan", "cluster", "show", "alpha"],
+    ("cluster", "list"): ["plan", "cluster", "list"],
+    ("cluster", "merge"): ["plan", "cluster", "merge", "alpha", "beta"],
+    ("cluster", "update"): ["plan", "cluster", "update", "alpha"],
+    ("cluster", "export"): ["plan", "cluster", "export", "alpha"],
+    ("cluster", "import"): ["plan", "cluster", "import", "clusters.yaml"],
+    ("commit-log", "record"): ["plan", "commit-log", "record"],
+    ("commit-log", "history"): ["plan", "commit-log", "history"],
+    ("commit-log", "pr"): ["plan", "commit-log", "pr"],
+    ("policy", "add"): ["plan", "policy", "add", "rule"],
+    ("policy", "remove"): ["plan", "policy", "remove", "1"],
+}
+
+
+def test_plan_state_inventory_covers_every_leaf_action() -> None:
+    """A new plan action cannot be added without a ``--state`` parse case."""
+    assert _plan_leaf_paths() == set(_PLAN_ACTION_ARGV)
+
+
+def test_every_plan_subparser_carries_the_suppress_state_copy() -> None:
+    """One flag, one description, and no subparser default can clobber it."""
+    parser = create_parser()
+    parent = _option_action(_subparser(parser, "plan"), "--state")
+    assert parent.default is None
+    for path, subparser in _plan_parsers():
+        action = _option_action(subparser, "--state")
+        assert action.dest == parent.dest == "state", path
+        assert action.default == argparse.SUPPRESS, path
+        assert action.help == parent.help, path
+
+
+@pytest.mark.parametrize(
+    "argv",
+    list(_PLAN_ACTION_ARGV.values()),
+    ids=["-".join(path) for path in _PLAN_ACTION_ARGV],
+)
+def test_every_plan_action_parses_state_in_both_positions(argv: list[str]) -> None:
+    """``--state`` before and after the action produce the same namespace."""
+    parser = create_parser()
+    leading = parser.parse_args(["plan", "--state", "state.json", *argv[1:]])
+    trailing = parser.parse_args([*argv, "--state", "state.json"])
+
+    assert leading.state == trailing.state == "state.json"
+    assert vars(leading) == vars(trailing)
+    assert parser.parse_args(argv).state is None
+
+
+def test_plan_state_accepts_intermediate_position() -> None:
+    """A nested group parser accepts --state before its leaf verb too."""
+    args = create_parser().parse_args(
+        ["plan", "cluster", "--state", "mid.json", "create", "alpha"]
+    )
+    assert args.state == "mid.json"
+
+
+def test_plan_state_given_twice_keeps_one_meaning() -> None:
+    """Both spellings are the same flag, so the last one simply wins."""
+    args = create_parser().parse_args(
+        [
+            "plan", "--state", "before.json", "cluster", "create", "alpha",
+            "--state", "after.json",
+        ]
+    )
+    assert args.state == "after.json"
+
+
 def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
     """Every example the show epilog prints must run as printed.
 

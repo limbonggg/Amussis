@@ -31,6 +31,8 @@ from .parser_groups_plan_impl_sections_triage_commit_scan import (
 _PLAN_OUTPUT_SUBCOMMANDS = ("queue", "show", "schema")
 _PLAN_OUTPUT_NESTED_SUBCOMMANDS = (("cluster", "export"),)
 
+_PLAN_STATE_HELP = "Path to state file"
+
 _PLAN_TRAILING_OUTPUT_HELP = (
     "Write the report to FILE instead of stdout (refuses to overwrite "
     "existing files). Same flag as `amussis plan --output FILE "
@@ -46,6 +48,38 @@ def _nested_subparser_choices(parser: argparse.ArgumentParser) -> dict:
     return {}
 
 
+def _iter_plan_subparsers(
+    plan_sub: argparse._SubParsersAction,
+) -> list[argparse.ArgumentParser]:
+    """Every subparser registered below the ``plan`` parser, depth first."""
+    parsers: list[argparse.ArgumentParser] = []
+    for parser in plan_sub.choices.values():
+        parsers.append(parser)
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                parsers.extend(_iter_plan_subparsers(action))
+    return parsers
+
+
+def _wire_trailing_state_flag(plan_sub: argparse._SubParsersAction) -> None:
+    """Let every plan action accept ``--state`` after the verb.
+
+    ``--state`` is declared on the parent ``plan`` parser, so
+    ``amussis plan --state FILE <action>`` works. argparse never lets a
+    subparser consume its parent's option, so the trailing spelling
+    ``amussis plan <action> --state FILE`` died at
+    ``error: unrecognized arguments: --state FILE`` (exit 2). Each copy uses
+    ``default=argparse.SUPPRESS``: written after the verb the copy fills in
+    ``args.state``, written before it the parent's value survives untouched.
+    One flag, one meaning, whichever position it is written in.
+    """
+    for parser in _iter_plan_subparsers(plan_sub):
+        parser.add_argument(
+            "--state", type=str, default=argparse.SUPPRESS,
+            help=_PLAN_STATE_HELP,
+        )
+
+
 def _wire_trailing_output_flag(plan_sub: argparse._SubParsersAction) -> None:
     """Let the document subcommands accept ``--output`` after the verb.
 
@@ -58,10 +92,10 @@ def _wire_trailing_output_flag(plan_sub: argparse._SubParsersAction) -> None:
     dispatch ever ran. All three documented sub-command spellings were
     unreachable; only ``plan --output FILE`` (no subcommand) worked.
 
-    Each copy uses ``default=argparse.SUPPRESS``, the convention ``plan
-    repair-state`` established for ``--state``: written after the verb the copy
-    fills in ``args.output``, written before it the parent's value survives
-    untouched. One flag, one meaning, whichever position it is written in.
+    Each copy uses ``default=argparse.SUPPRESS``, the convention the trailing
+    ``--state`` copies use: written after the verb the copy fills in
+    ``args.output``, written before it the parent's value survives untouched.
+    One flag, one meaning, whichever position it is written in.
     """
     targets = [plan_sub.choices.get(name) for name in _PLAN_OUTPUT_SUBCOMMANDS]
     for path in _PLAN_OUTPUT_NESTED_SUBCOMMANDS:
@@ -128,7 +162,7 @@ subcommands:
   schema     Print the `plan apply` payload schema as JSON""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p_plan.add_argument("--state", type=str, default=None, help="Path to state file")
+    p_plan.add_argument("--state", type=str, default=None, help=_PLAN_STATE_HELP)
     p_plan.add_argument(
         "--output", type=str, metavar="FILE",
         help=(
@@ -163,6 +197,7 @@ subcommands:
     _add_apply_subparser(plan_sub)
     _add_schema_subparser(plan_sub)
 
+    _wire_trailing_state_flag(plan_sub)
     _wire_trailing_output_flag(plan_sub)
 
 

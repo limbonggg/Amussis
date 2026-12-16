@@ -30,11 +30,6 @@ examples:
             "persist nothing and emit the would-apply summary"
         ),
     )
-    # SUPPRESS copy of the parent flag, the repair-state precedent: written
-    # after the verb it wins, written before it the parent's value survives.
-    p_apply.add_argument(
-        "--state", type=str, default=argparse.SUPPRESS, help="Path to state file",
-    )
 
 
 def _add_schema_subparser(plan_sub) -> None:
