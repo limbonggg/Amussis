@@ -471,6 +471,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **Python smell results are cached across unchanged rescans.** The custom
+  regex/AST smell phase stores its entries and checked-file count in the
+  detector cache, keyed by file content, zone/config inputs, and tool hash;
+  warm scans skip that analysis while the supplemental ruff run still executes
+  and records reduced coverage. On the 200-module synthetic fixture, warm
+  scans were roughly 0.2-0.3 s (~15-18%) faster than cold scans.
 - **The plan now lives inside `state.json`.** State schema v7 embeds the plan
   under `plan`; legacy `plan.json` files fold into the unified document on
   load and are archived as `plan.json.pre-v7` after the first unified write.

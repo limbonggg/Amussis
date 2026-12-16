@@ -83,6 +83,72 @@ def _security_cache(
     return _detector_cache(review_cache, "security", lang_name)
 
 
+def _smells_cache(
+    review_cache: object, lang_name: str
+) -> dict[str, object] | None:
+    return _detector_cache(review_cache, "smells", lang_name)
+
+
+def _load_cached_smell_entries(
+    cache: dict[str, object],
+    *,
+    fingerprint: str,
+) -> tuple[list[dict], int] | None:
+    """Load cached Python smell entries when the fingerprint is unchanged."""
+    if cache.get("version") != _DETECTOR_CACHE_VERSION:
+        return None
+    if cache.get("fingerprint") != fingerprint:
+        return None
+    entries = cache.get("entries")
+    total_files = cache.get("total_files")
+    if not isinstance(entries, list) or not isinstance(total_files, int):
+        return None
+    if isinstance(total_files, bool) or total_files < 0:
+        return None
+    if any(not _valid_cached_smell_entry(entry) for entry in entries):
+        return None
+    return list(entries), total_files
+
+
+def _valid_cached_smell_entry(entry: object) -> bool:
+    """Validate the fields ``make_smell_issues`` consumes from one entry."""
+    if not isinstance(entry, dict):
+        return False
+    if not all(
+        isinstance(entry.get(key), str) for key in ("id", "label", "severity")
+    ):
+        return False
+    matches = entry.get("matches")
+    if not isinstance(matches, list):
+        return False
+    return all(
+        isinstance(match, dict)
+        and isinstance(match.get("file"), str)
+        and isinstance(match.get("line"), int)
+        and not isinstance(match.get("line"), bool)
+        for match in matches
+    )
+
+
+def _store_cached_smell_entries(
+    cache: dict[str, object],
+    *,
+    fingerprint: str,
+    entries: list[dict],
+    total_files: int,
+) -> None:
+    """Persist Python smell entries for unchanged scans."""
+    cache.clear()
+    cache.update(
+        {
+            "version": _DETECTOR_CACHE_VERSION,
+            "fingerprint": fingerprint,
+            "entries": [entry for entry in entries if isinstance(entry, dict)],
+            "total_files": max(0, int(total_files)),
+        }
+    )
+
+
 def _resolve_review_functions(path: Path, lang: LangRuntimeContract):
     """Resolve language function extraction once per scan path."""
     cache = getattr(lang, _FUNCTION_CACHE_ATTR, None)

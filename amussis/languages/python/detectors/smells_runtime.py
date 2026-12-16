@@ -14,7 +14,7 @@ from amussis.languages._framework.base.pattern_smells import (
     build_sorted_entries,
 )
 from amussis.languages.python._source_cache import read_python_source
-from amussis.languages.python._ast_cache import FUNCTION_NODES, parse_python_ast
+from amussis.languages.python._ast_cache import FUNCTION_NODES, parse_python_ast, walk_nodes
 from amussis.languages.python.detectors.smells_ast._dispatch import (
     detect_ast_smells,
 )
@@ -215,6 +215,36 @@ def _read_smell_source_file(
         logger.debug("Skipping unreadable Python file for smell scan %s", filepath)
         return None
     return content, content.splitlines()
+
+
+def collect_star_import_targets(files: list[str], scan_root: Path) -> list[str]:
+    """Return in-project files read by star-import ``__all__`` checks.
+
+    The smell phase reads these targets directly even when discovery excludes
+    them (for example a gitignored or configured-excluded module), so they
+    must participate in the cache fingerprint.
+    """
+    targets: set[str] = set()
+    for filepath in files:
+        content = read_python_source(filepath)
+        if content is None or re.search(r"import\s*\(?\s*\*", content) is None:
+            continue
+        try:
+            tree = parse_python_ast(content, filename=filepath)
+        except SyntaxError:
+            continue
+        file_dir = Path(filepath).parent
+        for node in walk_nodes(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            if not any(alias.name == "*" for alias in node.names):
+                continue
+            target = _resolve_import_target(
+                node.module or "", node.level, file_dir, scan_root
+            )
+            if target is not None:
+                targets.add(str(target))
+    return sorted(targets)
 
 
 def _resolve_smell_source_path(filepath: str) -> Path:
