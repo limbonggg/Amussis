@@ -220,13 +220,13 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
 
 def _load_shared_runtime(args: argparse.Namespace) -> None:
     """Load config/state and attach shared objects to parsed args."""
+    if getattr(args, "command", None) == "check":
+        return  # the gate builds its own read-only runtime in command_runtime
     config = load_config(strip_config_fn=strip_embedded_state_config)
-
     state_file = state_path(args)
     state = load_state(state_file)
     _apply_persisted_exclusions(args, config)
     _apply_gitignore_preference(config)
-
     args.runtime = CommandRuntime(config=config, state=state, state_path=state_file)
 
 
@@ -345,7 +345,7 @@ def _wants_error_document(
         return bool(getattr(args, "json", False))
     if command == "backlog":
         return getattr(args, "format", "terminal") == "json"
-    if command in {"status", "next", "show"} and not handler_started:
+    if command in {"status", "check", "next", "show"} and not handler_started:
         return bool(getattr(args, "json", False)) or (
             getattr(args, "format", "terminal") == "json"
         )

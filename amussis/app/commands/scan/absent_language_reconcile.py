@@ -58,6 +58,7 @@ from amussis.engine.plan_ops import (
     apply_plan_reconciliation,
     collect_known_issue_ids,
 )
+from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.discovery.paths import get_project_root
 from amussis.engine.contracts.state_reads import lang_scan_metadata
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
@@ -389,7 +390,7 @@ def _record_finder_failure_coverage(
 def _read_state_document(state_path: Path) -> dict | None:
     """Parse the raw document, or ``None`` when it cannot be read as one."""
     try:
-        document = json.loads(state_path.read_text(encoding="utf-8"))
+        document = json.loads(read_document_text(state_path))
     except JSON_PARSE_EXCEPTIONS as exc:
         logger.warning(
             "Absent-language reconcile: %s is unreadable (%s); left untouched",

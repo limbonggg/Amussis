@@ -37,7 +37,7 @@ from amussis.languages.cxx.detectors.security_tools import (
 from amussis.languages.cxx.compile_commands import load_compile_commands
 from amussis.languages.cxx.extractors import CXX_EXTENSIONS, CXX_SOURCE_EXTENSIONS, extract_all_cxx_functions, find_cxx_files
 from amussis.languages.cxx.phases import CXX_COMPLEXITY_SIGNALS
-from amussis.languages.cxx.tool_argv import run_tool_argv
+from amussis.languages.cxx.tool_argv import run_tool_argv, tool_path_arg
 
 cmd_large = make_cmd_large(
     find_cxx_files,
@@ -274,7 +274,9 @@ def cmd_clang_tidy(args) -> None:
     argv_tail = [
         "-p", ".", "--quiet",
         *(
-            str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
+            tool_path_arg(
+                str(Path(filepath).resolve().relative_to(scan_root.resolve()))
+            )
             for filepath in files
         ),
     ]

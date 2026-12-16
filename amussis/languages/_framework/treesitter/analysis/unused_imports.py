@@ -29,6 +29,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+UNSUPPORTED_UNUSED_IMPORTS_REASON = "semantic_analysis_required"
+_UNSUPPORTED_UNUSED_IMPORTS: dict[str, str] = {
+    "dart": "Dart import usage requires library and extension resolution",
+}
+
+
+def unused_imports_unavailable_reason(
+    spec: TreeSitterLangSpec,
+) -> str | None:
+    """Return why unused-import analysis is unsupported for *spec*, if it is."""
+    return _UNSUPPORTED_UNUSED_IMPORTS.get(getattr(spec, "grammar", ""))
+
 
 def _is_implicitly_used(name: str, body: str, spec: TreeSitterLangSpec) -> bool:
     """Return True if ``name`` is resolved by language convention rather than by name.
@@ -78,7 +90,7 @@ def detect_unused_imports(
     if not spec.import_query:
         return [], 0
 
-    if spec.grammar == "dart":
+    if unused_imports_unavailable_reason(spec) is not None:
         return [], 0
 
     parser, language = _require_parser(spec.grammar, _get_parser)
@@ -366,4 +378,8 @@ def _extract_import_name(import_path: str) -> str:
     return candidate
 
 
-__all__ = ["detect_unused_imports"]
+__all__ = [
+    "UNSUPPORTED_UNUSED_IMPORTS_REASON",
+    "detect_unused_imports",
+    "unused_imports_unavailable_reason",
+]

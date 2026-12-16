@@ -14,7 +14,10 @@ def _add_core_options(p_review: argparse.ArgumentParser) -> None:
     g_core.add_argument(
         "--prepare",
         action="store_true",
-        help="Prepare review data (output to query.json)",
+        help=(
+            "Prepare review data (immutable blind packet under "
+            ".amussis/review_packets/ + sanitized query.json snapshot)"
+        ),
     )
     g_core.add_argument(
         "--import",
@@ -67,22 +70,29 @@ def _add_core_options(p_review: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help=(
-            "Include historical review issue status/note context in the packet "
-            "to support root-cause vs symptom analysis during review "
-            "(enabled by default; use --no-retrospective to disable)"
+            "Mark this review as non-blind (retrospective contract: true). "
+            "Historical issue context is never persisted in reviewer-visible "
+            "artifacts, and --attested-external refuses such a packet "
+            "(enabled by default; use --no-retrospective for a blind packet)"
         ),
     )
     g_core.add_argument(
         "--retrospective-max-issues",
         type=int,
         default=30,
-        help="Max recent historical issues to include in review context (default: 30)",
+        help=(
+            "Cap on recent historical issues built for retrospective context "
+            "(never persisted in the blind packet; default: 30)"
+        ),
     )
     g_core.add_argument(
         "--retrospective-max-batch-items",
         type=int,
         default=20,
-        help="Max history items included per batch focus slice (default: 20)",
+        help=(
+            "Cap on history items per batch focus slice "
+            "(never persisted in the blind packet; default: 20)"
+        ),
     )
     g_core.add_argument(
         "--force-review-rerun",

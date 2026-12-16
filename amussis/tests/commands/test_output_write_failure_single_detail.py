@@ -12,16 +12,19 @@ from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
 
 
-def _directory_target(tmp_path):
-    target = tmp_path / "out.json"
-    target.mkdir()
-    return target
+def _unwritable_target(tmp_path):
+    # A directory named ``out.json`` would now hit the existing-output refusal
+    # before the write is attempted; a regular file in the parent slot fails
+    # inside the writer instead, keeping this test on the write-failure path.
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a directory", encoding="utf-8")
+    return blocker / "out.json"
 
 
 def test_next_output_write_failure_raises_one_detailed_error(
     tmp_path, capsys
 ) -> None:
-    target = _directory_target(tmp_path)
+    target = _unwritable_target(tmp_path)
     payload: dict = {}
 
     with pytest.raises(CommandError) as excinfo:
@@ -42,7 +45,7 @@ def test_next_output_write_failure_raises_one_detailed_error(
 def test_show_output_write_failure_raises_one_detailed_error(
     tmp_path, capsys
 ) -> None:
-    target = _directory_target(tmp_path)
+    target = _unwritable_target(tmp_path)
     payload: dict = {"command": "show"}
 
     with pytest.raises(CommandError) as excinfo:

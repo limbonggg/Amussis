@@ -125,7 +125,7 @@ def test_clippy_phase_preserves_entry_detail(tmp_path, monkeypatch):
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         issues, counts = rust_phases.tool_phase_clippy().run(
-            tmp_path, SimpleNamespace()
+            tmp_path, SimpleNamespace(file_finder=lambda _p: ["src/lib.rs"])
         )
 
     assert counts == {"clippy_warning": 1}
@@ -148,8 +148,10 @@ def test_clippy_phase_same_line_entries_get_distinct_ids(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rust_phases, "run_cargo_result", fake_run)
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        issues, counts = rust_phases.tool_phase_clippy().run(tmp_path, SimpleNamespace())
-    assert counts == {"clippy_warning": 2}
+        issues, counts = rust_phases.tool_phase_clippy().run(
+            tmp_path, SimpleNamespace(file_finder=lambda _p: ["src/lib.rs"])
+        )
+    assert counts == {"clippy_warning": 1}
     assert len({i["id"] for i in issues}) == 2
 
 
@@ -248,10 +250,10 @@ def test_clippy_phase_keeps_workspace_facts_as_distinct_items(tmp_path, monkeypa
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         issues, counts = rust_phases.tool_phase_clippy().run(
-            tmp_path, SimpleNamespace()
+            tmp_path, SimpleNamespace(file_finder=lambda _p: ["src/lib.rs"])
         )
 
-    assert counts == {"clippy_warning": 4}
+    assert counts == {"clippy_warning": 1}
     assert [issue["detail"]["fact"] for issue in issues] == [
         "categories",
         "description",

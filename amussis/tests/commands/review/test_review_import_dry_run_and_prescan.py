@@ -166,11 +166,6 @@ def test_report_outcome_skips_query_write_when_previewing(monkeypatch) -> None:
         results_mod, "print_open_review_summary", lambda *_a, **_k: "amussis next"
     )
     monkeypatch.setattr(
-        results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [],
-    )
-    monkeypatch.setattr(
         results_mod, "show_score_with_plan_context", lambda *_a, **_k: None
     )
     monkeypatch.setattr(
@@ -188,7 +183,6 @@ def test_report_outcome_skips_query_write_when_previewing(monkeypatch) -> None:
         assessment_policy=SimpleNamespace(
             mode="issues_only", trusted=False, reason="untrusted"
         ),
-        scorecard_subjective_at_target_fn=lambda *_a, **_k: [],
         write_query_artifact=False,
     )
 

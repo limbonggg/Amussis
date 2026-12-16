@@ -461,11 +461,21 @@ def test_next_lint_uses_installed_version(tmp_path, monkeypatch, version, eslint
     calls = []
 
     capabilities_seen = []
+    accepted_seen = []
 
     def fake_phase(
-        label, cmd, _fmt, tool_id, _tier, *, confidence="medium", capabilities=None
+        label,
+        cmd,
+        _fmt,
+        tool_id,
+        _tier,
+        *,
+        confidence="medium",
+        capabilities=None,
+        accepted_exit_codes=None,
     ):
         capabilities_seen.append(capabilities)
+        accepted_seen.append(accepted_exit_codes)
 
         def run(root, lang):
             calls.append((cmd, root))
@@ -488,6 +498,9 @@ def test_next_lint_uses_installed_version(tmp_path, monkeypatch, version, eslint
     assert phase.tool_capabilities == NEXTJS_SPEC.tools[0].capabilities
     assert capabilities_seen and all(
         seen == NEXTJS_SPEC.tools[0].capabilities for seen in capabilities_seen
+    )
+    assert accepted_seen and all(
+        seen == NEXTJS_SPEC.tools[0].accepted_exit_codes for seen in accepted_seen
     )
     assert phase.run(tmp_path, _FakeLang()) == ([], {"next_lint": 1})
     expected = (

@@ -23,8 +23,12 @@ from amussis.languages._framework.generic_parts.tool_factories import _record_to
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult, run_tool_result
 from amussis.languages.cxx._helpers import build_cxx_dep_graph
 from amussis.languages.cxx.detectors.security_tools import CPPCHECK_CAPABILITIES
-from amussis.languages.cxx.extractors import CXX_HEADER_EXTENSIONS, find_cxx_files
-from amussis.languages.cxx.tool_argv import run_tool_argv
+from amussis.languages.cxx.extractors import (
+    CXX_EXTENSIONS,
+    CXX_HEADER_EXTENSIONS,
+    find_cxx_files,
+)
+from amussis.languages.cxx.tool_argv import run_tool_argv, tool_path_arg
 from amussis.state_io import Issue
 
 CXX_COMPLEXITY_SIGNALS = [
@@ -55,7 +59,7 @@ _CPPCHECK_ARGV_PREFIX = [
 
 
 def _cppcheck_file_argv(files: list[str]) -> list[str]:
-    return [filepath.replace('\\', '/') for filepath in files]
+    return [tool_path_arg(filepath) for filepath in files]
 
 
 def _cppcheck_include_argv(files: list[str], extra_dirs: list[str] | None = None) -> list[str]:
@@ -194,6 +198,15 @@ def _is_information_record(entry: dict) -> bool:
     return str(entry.get("message", "")).startswith("information: ")
 
 
+def _cppcheck_scope_files(files: list[str]) -> list[str]:
+    """Files cppcheck actually analyzes: C/C++ sources and headers.
+
+    cppcheck reports project-level diagnostics and checks headers included
+    from translation units; its native file scope is the source set.
+    """
+    return [f for f in files if Path(f).suffix.lower() in CXX_EXTENSIONS]
+
+
 def phase_cppcheck_issue(
     path: Path,
     lang: LangRuntimeContract,
@@ -202,7 +215,19 @@ def phase_cppcheck_issue(
     files = find_cxx_files(path)
     if not files:
         return [], {}
+    zone_map = getattr(lang, "zone_map", None)
+    if zone_map is not None:
+        from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES
 
+        def _scored(filepath: str) -> bool:
+            zone = getattr(zone_map.get(filepath), "value", zone_map.get(filepath))
+            return str(zone) not in EXCLUDED_ZONE_VALUES
+        scope_files = _cppcheck_scope_files([f for f in files if _scored(f)])
+        if not scope_files:
+            return [], {}
+        files = scope_files
+    else:
+        files = _cppcheck_scope_files(files)
     include_argv = _cppcheck_include_argv(files, _compile_db_include_dirs(path, files))
     entries: list[dict] = []
     failure_result = _scan_deadline_failure() if _scan_deadline_exhausted() else None
@@ -277,10 +302,21 @@ def phase_cppcheck_issue(
         for entry in entries
         if not _is_header_unused_diagnostic(entry) and not _is_information_record(entry)
     ]
+    potential = len(files)
+    if failure_result is not None:
+        if not entries:
+            return [], {}
+        return _cppcheck_issues(entries), {_CPPCHECK_SMELL_ID: potential}
     if not entries:
-        return [], {}
+        if potential <= 0:
+            return [], {}
+        return [], {_CPPCHECK_SMELL_ID: potential}
 
-    issues = [
+    return _cppcheck_issues(entries), {_CPPCHECK_SMELL_ID: potential}
+
+
+def _cppcheck_issues(entries: list[dict]) -> list[Issue]:
+    return [
         make_issue(
             _CPPCHECK_SMELL_ID,
             entry["file"],
@@ -292,7 +328,6 @@ def phase_cppcheck_issue(
         )
         for entry in entries
     ]
-    return issues, {_CPPCHECK_SMELL_ID: len(entries)}
 
 
 def phase_structural(

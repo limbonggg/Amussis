@@ -34,6 +34,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "pmd_violation",
             "tier": 2,
+            "accepted_exit_codes": [0, 4],
             "capabilities": ["reads_project_config"],
         },
     ],

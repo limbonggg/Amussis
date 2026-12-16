@@ -332,7 +332,7 @@ def test_expired_override_canonical_line_unchanged(capsys):
     out = _expired_output(["naming_quality"], capsys)
     assert out == (
         "  * Provisional override expired: Naming quality reset to unmeasured "
-        "(a manual-override score lasts one scan)\n"
+        "(a manual-override score expires at the second scan after import)\n"
     )
 
 
@@ -341,7 +341,7 @@ def test_expired_override_fallback_label_unchanged(capsys):
     out = _expired_output(["custom_dimension"], capsys)
     assert out == (
         "  * Provisional override expired: custom dimension reset to unmeasured "
-        "(a manual-override score lasts one scan)\n"
+        "(a manual-override score expires at the second scan after import)\n"
     )
 
 

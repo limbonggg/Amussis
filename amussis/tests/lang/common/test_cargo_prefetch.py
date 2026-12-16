@@ -278,9 +278,9 @@ def test_real_rust_tool_phases_run_exactly_once_through_run_phases(
     assert sum("cargo check" in cmd for cmd in subprocess_calls) == 1
     assert issues == []
     assert potentials == {
-        "clippy_warning": 0,
-        "cargo_error": 0,
-        "rustdoc_warning": 0,
+        "clippy_warning": 1,
+        "cargo_error": 1,
+        "rustdoc_warning": 1,
     }
 
 

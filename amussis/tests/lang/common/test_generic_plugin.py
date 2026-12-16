@@ -24,7 +24,12 @@ from amussis.languages._framework.generic_support.core import (
     parse_rubocop,
 )
 from amussis.languages._framework.generic_parts.tool_factories import make_detect_fn
-from amussis.languages._framework.generic_parts.parsers import ToolParserError, parse_phpstan
+from amussis.languages._framework.generic_parts.parsers import (
+    ToolParserError,
+    parse_credo,
+    parse_next_lint,
+    parse_phpstan,
+)
 from amussis.languages._framework.generic_parts.tool_runner import (
     resolve_command_argv,
     run_tool_result,
@@ -85,7 +90,7 @@ class TestParseGolangci:
         with pytest.raises(ToolParserError):
             parse_golangci("not json", Path("."))
 
-    def test_skips_issue_with_non_numeric_line(self):
+    def test_rejects_issue_with_non_numeric_line(self):
         data = {
             "Issues": [
                 {
@@ -94,7 +99,22 @@ class TestParseGolangci:
                 }
             ]
         }
-        assert parse_golangci(json.dumps(data), Path(".")) == []
+        with pytest.raises(ToolParserError):
+            parse_golangci(json.dumps(data), Path("."))
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "[]",
+            "{}",
+            '{"Issues": {}}',
+            '{"Issues": ["bad"]}',
+            '{"Issues": [{"Text": "x"}]}',
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_golangci(payload, Path("."))
 
 
 class TestParseJson:
@@ -110,21 +130,30 @@ class TestParseJson:
         assert entries[1] == {"file": "b.swift", "line": 2, "message": "error"}
         assert entries[2] == {"file": "c.swift", "line": 3, "message": "hint"}
 
-    def test_skips_items_without_file(self):
+    def test_empty_array_is_valid(self):
+        assert parse_json("[]", Path(".")) == []
+
+    def test_rejects_items_without_file(self):
         data = [{"line": 1, "message": "no file"}]
-        entries = parse_json(json.dumps(data), Path("."))
-        assert entries == []
+        with pytest.raises(ToolParserError):
+            parse_json(json.dumps(data), Path("."))
 
     def test_invalid_json(self):
         with pytest.raises(ToolParserError):
             parse_json("not json", Path("."))
 
-    def test_non_array(self):
-        assert parse_json(json.dumps({"key": "value"}), Path(".")) == []
+    def test_rejects_non_array(self):
+        with pytest.raises(ToolParserError):
+            parse_json(json.dumps({"key": "value"}), Path("."))
 
-    def test_skips_rows_with_non_numeric_line(self):
+    def test_rejects_non_object_entries(self):
+        with pytest.raises(ToolParserError):
+            parse_json("[1]", Path("."))
+
+    def test_rejects_rows_with_non_numeric_line(self):
         data = [{"file": "a.swift", "line": "NaN", "message": "warning"}]
-        assert parse_json(json.dumps(data), Path(".")) == []
+        with pytest.raises(ToolParserError):
+            parse_json(json.dumps(data), Path("."))
 
 
 class TestParseRubocop:
@@ -171,6 +200,21 @@ class TestParseRubocop:
         with pytest.raises(ToolParserError):
             parse_rubocop("not json", Path("."))
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "[]",
+            "{}",
+            '{"files": {}}',
+            '{"files": ["bad"]}',
+            '{"files": [{"path": "a.rb"}]}',
+            '{"files": [{"path": "a.rb", "offenses": [{"message": "x"}]}]}',
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_rubocop(payload, Path("."))
+
 
 class TestParseCargo:
     def test_extracts_compiler_messages(self):
@@ -199,17 +243,68 @@ class TestParseCargo:
     def test_empty_output(self):
         assert parse_cargo("", Path(".")) == []
 
+    def test_accepts_spanless_summary_message(self):
+        line = json.dumps(
+            {
+                "reason": "compiler-message",
+                "message": {"rendered": "1 warning emitted", "spans": []},
+            }
+        )
+        assert parse_cargo(line, Path(".")) == []
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "not json",
+            json.dumps({"unexpected": True}),
+            json.dumps({"reason": "compiler-message", "message": {}}),
+            json.dumps(
+                {
+                    "reason": "compiler-message",
+                    "message": {"rendered": "warning", "spans": [{}]},
+                }
+            ),
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_cargo(payload, Path("."))
+
 
 class TestParseEslint:
-    def test_skips_rows_with_non_numeric_line(self):
+    def test_extracts_messages(self):
+        payload = [
+            {"filePath": "src/app.ts", "messages": [{"line": 3, "message": "x"}]},
+            {"filePath": "src/clean.ts", "messages": []},
+        ]
+        assert parse_eslint(json.dumps(payload), Path(".")) == [
+            {"file": "src/app.ts", "line": 3, "message": "x"}
+        ]
+
+    def test_rejects_rows_with_non_numeric_line(self):
         payload = [
             {"filePath": "src/app.ts", "messages": [{"line": "oops", "message": "x"}]}
         ]
-        assert parse_eslint(json.dumps(payload), Path(".")) == []
+        with pytest.raises(ToolParserError):
+            parse_eslint(json.dumps(payload), Path("."))
 
     def test_invalid_json(self):
         with pytest.raises(ToolParserError):
             parse_eslint("not json", Path("."))
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "{}",
+            "[1]",
+            '[{"filePath": "a.ts"}]',
+            '[{"filePath": "a.ts", "messages": {}}]',
+            '[{"filePath": "a.ts", "messages": [{"message": "x"}]}]',
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_eslint(payload, Path("."))
 
 
 class TestParseKtlint:
@@ -328,7 +423,7 @@ class TestParsePhpstan:
         data = {"files": {"/app/src/Foo.php": {"messages": []}}}
         assert parse_phpstan(json.dumps(data), Path(".")) == []
 
-    def test_skips_non_dict_messages(self):
+    def test_rejects_non_dict_messages(self):
         data = {
             "files": {
                 "/app/src/Foo.php": {
@@ -339,20 +434,91 @@ class TestParsePhpstan:
                 }
             }
         }
-        entries = parse_phpstan(json.dumps(data), Path("."))
-        assert len(entries) == 1
-        assert entries[0]["message"] == "Real error"
+        with pytest.raises(ToolParserError):
+            parse_phpstan(json.dumps(data), Path("."))
 
-    def test_skips_non_dict_file_values(self):
+    def test_rejects_non_dict_file_values(self):
         data = {"files": {"/app/src/Foo.php": "not a dict"}}
-        assert parse_phpstan(json.dumps(data), Path(".")) == []
+        with pytest.raises(ToolParserError):
+            parse_phpstan(json.dumps(data), Path("."))
 
     def test_invalid_json(self):
         with pytest.raises(ToolParserError):
             parse_phpstan("not json", Path("."))
 
-    def test_non_dict_root(self):
-        assert parse_phpstan(json.dumps([1, 2, 3]), Path(".")) == []
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "[1, 2, 3]",
+            "{}",
+            '{"files": []}',
+            '{"files": {"a.php": {"messages": {}}}}',
+            '{"files": {"a.php": {"messages": [{"message": "x"}]}}}',
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_phpstan(payload, Path("."))
+
+
+class TestParseCredo:
+    def test_extracts_issues_with_category_and_check(self):
+        data = {
+            "issues": [
+                {
+                    "filename": "lib/app.ex",
+                    "line_no": 12,
+                    "message": "TODO found",
+                    "category": "readability",
+                    "check": "Credo.Check.Design.AliasUsage",
+                }
+            ]
+        }
+        assert parse_credo(json.dumps(data), Path(".")) == [
+            {
+                "file": "lib/app.ex",
+                "line": 12,
+                "message": "[readability] TODO found (Credo.Check.Design.AliasUsage)",
+            }
+        ]
+
+    def test_empty_issues(self):
+        assert parse_credo(json.dumps({"issues": []}), Path(".")) == []
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "[]",
+            "{}",
+            '{"issues": {}}',
+            '{"issues": ["bad"]}',
+            '{"issues": [{"filename": "a.ex", "message": "x"}]}',
+            '{"issues": [{"filename": "a.ex", "line_no": 1}]}',
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_credo(payload, Path("."))
+
+
+class TestParseNextLint:
+    def test_empty_array_is_valid(self):
+        entries, meta = parse_next_lint("[]", Path("."))
+        assert entries == []
+        assert meta == {"potential": 0}
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "[1]",
+            '[{"filePath": "a.js"}]',
+            '[{"filePath": "a.js", "messages": {}}]',
+            '[{"filePath": "a.js", "messages": ["bad"]}]',
+        ],
+    )
+    def test_rejects_wrong_shape(self, payload):
+        with pytest.raises(ToolParserError):
+            parse_next_lint(payload, Path("."))
 
 
 class TestMakeToolPhase:
@@ -381,7 +547,11 @@ class TestMakeToolPhase:
         assert lang.detector_coverage["test_id"]["reason"] == "tool_not_found"
 
     def test_gnu_output_produces_issues(self):
-        phase = make_tool_phase("test", "/bin/true", "gnu", "test_lint", 2)
+        phase = make_tool_phase(
+            "test", "/bin/true", "gnu", "test_lint", 2,
+            accepted_exit_codes=(1,),
+            file_finder=lambda _path: ["src/foo.go", "src/bar.go"],
+        )
         mock_result = subprocess.CompletedProcess(
             args="fake",
             returncode=1,
@@ -396,14 +566,17 @@ class TestMakeToolPhase:
         assert issues[0]["summary"] == "something wrong"
 
     def test_empty_output_returns_empty(self):
-        phase = make_tool_phase("test", "/bin/true", "gnu", "test_id", 2)
+        phase = make_tool_phase(
+            "test", "/bin/true", "gnu", "test_id", 2,
+            file_finder=lambda _path: ["src/a.go"],
+        )
         mock_result = subprocess.CompletedProcess(
             args="fake", returncode=0, stdout="", stderr=""
         )
         with patch("amussis.languages._framework.generic_parts.tool_runner.run_bounded", return_value=mock_result):
             issues, signals = phase.run(Path("."), None)
         assert issues == []
-        assert signals == {}
+        assert signals == {"test_id": 1}
 
     def test_run_tool_parser_exception_returns_error(self, tmp_path):
         mock_result = subprocess.CompletedProcess(
@@ -457,7 +630,7 @@ class TestMakeToolPhase:
         failed_result = run_tool_result(
             "/bin/true",
             tmp_path,
-            parse_json,
+            parse_gnu,
             run_subprocess=lambda *_a, **_k: failed,
         )
         assert failed_result.status == "error"
@@ -493,6 +666,7 @@ class TestMakeToolPhase:
             tmp_path,
             parse_json,
             run_subprocess=lambda *_a, **_k: result_with_stderr_noise,
+            accepted_exit_codes=(1,),
         )
         assert result.status == "ok"
         assert len(result.entries) == 1
@@ -508,7 +682,7 @@ class TestMakeToolPhase:
         result = run_tool_result(
             "/bin/true",
             tmp_path,
-            parse_json,
+            parse_gnu,
             run_subprocess=lambda *_a, **_k: result_bad,
         )
         assert result.status == "error"
@@ -608,6 +782,44 @@ class TestToolSpecNormalization:
             supported_formats={"gnu"},
         )
         assert normalized[0]["fix_cmd"] is None
+        assert normalized[0]["target_files"] is False
+        assert normalized[0]["accepted_exit_codes"] == ()
+        assert normalized[0]["fix_target_files"] is False
+
+    def test_target_files_and_accepted_exit_codes_normalize(self):
+        normalized = normalize_tool_specs(
+            [{
+                "label": "lint", "cmd": "lint", "fmt": "gnu",
+                "id": "lint_id", "tier": 2,
+                "target_files": True,
+                "accepted_exit_codes": [0, 1, 2, 3],
+                "fix_cmd": "lint --fix",
+                "fix_target_files": True,
+            }],
+            supported_formats={"gnu"},
+        )
+        assert normalized[0]["target_files"] is True
+        assert normalized[0]["accepted_exit_codes"] == (0, 1, 2, 3)
+        assert normalized[0]["fix_target_files"] is True
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"target_files": "yes"},
+            {"fix_target_files": 1},
+            {"fix_target_files": True},
+            {"accepted_exit_codes": [True]},
+            {"accepted_exit_codes": "1"},
+            {"accepted_exit_codes": [1, "2"]},
+        ],
+    )
+    def test_invalid_target_file_contract_raises(self, extra):
+        raw = {
+            "label": "lint", "cmd": "lint", "fmt": "gnu",
+            "id": "lint_id", "tier": 2, **extra,
+        }
+        with pytest.raises(ValueError):
+            normalize_tool_specs([raw], supported_formats={"gnu"})
 
 
 @pytest.mark.usefixtures("clean_generic_registry")
@@ -946,8 +1158,8 @@ class TestDynamicRegistration:
             "reset_runtime_state()\n"
             "assert '_cold_probe_reg' not in DETECTORS\n"
             "assert '_cold_probe_reg' not in pc.DETECTOR_SCORING_POLICIES\n"
-            "assert len(DETECTORS) == 50, len(DETECTORS)\n"
-            "assert len(pc.DETECTOR_SCORING_POLICIES) == 50, "
+            "assert len(DETECTORS) == 51, len(DETECTORS)\n"
+            "assert len(pc.DETECTOR_SCORING_POLICIES) == 51, "
             "len(pc.DETECTOR_SCORING_POLICIES)\n"
         )
         from amussis.tests._hermetic_state import child_sandbox_env

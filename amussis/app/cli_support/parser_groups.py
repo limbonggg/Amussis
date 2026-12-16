@@ -16,6 +16,10 @@ from amussis.app.cli_support.parser_groups_admin import (  # noqa: F401 (re-expo
     _add_viz_parser,
     _add_zone_parser,
 )
+from amussis.app.cli_support.parser_groups_check import (  # noqa: F401 (re-exports)
+    _add_check_parser,
+    add_policy_option,
+)
 from amussis.app.cli_support.arg_types import (
     non_negative_int,
     positive_int,
@@ -29,6 +33,7 @@ _STATUS_CHOICES = sorted(issue_status_tokens(include_all=True))
 
 __all__ = [
     "_add_backlog_parser",
+    "_add_check_parser",
     "_add_export_parser",
     "_add_config_parser",
     "_add_detect_parser",
@@ -97,7 +102,10 @@ examples:
     p_scan.add_argument(
         "--by-language",
         action="store_true",
-        help="Run independent scans for each detected language state",
+        help=(
+            "Scan each detected language into the one project state "
+            "(refuses --lang and --state)"
+        ),
     )
     p_scan.add_argument(
         "--reset-subjective",
@@ -177,8 +185,9 @@ def _add_status_parser(sub) -> None:
     p_status.add_argument(
         "--by-language",
         action="store_true",
-        help="Show independent score rows for detected language states",
+        help="Show per-language rows plus the aggregate project score",
     )
+    add_policy_option(p_status)
 
 
 def _add_tree_parser(sub) -> None:

@@ -30,7 +30,7 @@ from __future__ import annotations
 LANG_MARKERS: dict[str, tuple[str, ...]] = {
     "bash": (),
     "clojure": ("deps.edn", "project.clj"),
-    "csharp": ("global.json",),
+    "csharp": ("global.json", "*.sln", "*.csproj"),
     "cxx": ("CMakeLists.txt", "Makefile"),
     "dart": ("pubspec.yaml",),
     "elixir": ("mix.exs",),

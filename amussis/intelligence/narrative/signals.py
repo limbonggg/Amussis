@@ -8,11 +8,10 @@ from typing import Any, Literal
 
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.config import (
-    DEFAULT_TARGET_STRICT_SCORE,
-    MAX_TARGET_STRICT_SCORE,
-    MIN_TARGET_STRICT_SCORE,
     ConfigView,
     load_config as _load_config,
+    resolve_certification_policy,
+    resolve_target_strict_score as _resolve_base_target,
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.pluralize import pluralize
@@ -31,7 +30,11 @@ from amussis.engine.contracts.state_reads import (
     scan_path_of,
     work_items_of,
 )
-from amussis.engine.state_api import detector_policy
+from amussis.engine.state_api import (
+    CertificationEvaluation,
+    detector_policy,
+    evaluate_certification,
+)
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
 from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
 from amussis.intelligence.narrative.action_models import ActionItem
@@ -66,59 +69,69 @@ def resolve_target_strict_score(
     config: Mapping[str, Any] | None,
 ) -> tuple[int, str | None]:
     """Resolve strict-score target from config with bounded fallback."""
-    raw_target = DEFAULT_TARGET_STRICT_SCORE
-    if isinstance(config, Mapping):
-        raw_target = config.get("target_strict_score", DEFAULT_TARGET_STRICT_SCORE)
-    try:
-        target = int(raw_target)
-    except (TypeError, ValueError):
-        return (
-            int(DEFAULT_TARGET_STRICT_SCORE),
-            (
-                f"Invalid config `target_strict_score={raw_target!r}`; using "
-                f"{DEFAULT_TARGET_STRICT_SCORE}"
-            ),
-        )
-    if target < MIN_TARGET_STRICT_SCORE or target > MAX_TARGET_STRICT_SCORE:
-        return (
-            int(DEFAULT_TARGET_STRICT_SCORE),
-            (
-                f"Invalid config `target_strict_score={raw_target!r}`; using "
-                f"{DEFAULT_TARGET_STRICT_SCORE}"
-            ),
-        )
-    return target, None
+    return _resolve_base_target(config)
+
+
+def evaluate_narrative_certification(
+    state: Mapping[str, Any],
+    config: Mapping[str, Any] | ConfigView | None,
+) -> CertificationEvaluation:
+    """Evaluate certification using the same config resolution as commands."""
+    target, target_warning = resolve_target_strict_score(config)
+    policy, policy_warning = resolve_certification_policy(config)
+    warnings = [item for item in (target_warning, policy_warning) if item]
+    return evaluate_certification(
+        state,
+        policy=policy,
+        target_strict_score=float(target),
+        config_warnings=warnings,
+    )
 
 
 def compute_strict_target(
-    strict_score: float | None, config: ConfigView | None
+    strict_score: float | None,
+    config: ConfigView | None,
+    *,
+    state: Mapping[str, Any] | None = None,
 ) -> StrictTarget:
     """Build strict-target context for command rendering and agents."""
+    if state is not None:
+        return evaluate_narrative_certification(state, config).strict_target
     target, warning = resolve_target_strict_score(config)
+    policy, policy_warning = resolve_certification_policy(config)
+    combined = "; ".join(item for item in (warning, policy_warning) if item) or None
     if not isinstance(strict_score, int | float):
         return {
             "target": float(target),
             "current": None,
             "gap": None,
             "state": "unavailable",
-            "warning": warning,
+            "warning": combined,
+            "met": False,
+            "certified": False,
+            "policy": policy,
+            "blockers": [],
         }
 
     current = display_score(float(strict_score))
     gap = round(float(target) - current, 1)
-    state: Literal["below", "above", "at"]
+    state_label: Literal["below", "above", "at"]
     if gap > 0:
-        state = "below"
+        state_label = "below"
     elif gap < 0:
-        state = "above"
+        state_label = "above"
     else:
-        state = "at"
+        state_label = "at"
     return {
         "target": float(target),
         "current": current,
         "gap": gap,
-        "state": state,
-        "warning": warning,
+        "state": state_label,
+        "warning": combined,
+        "met": False,
+        "certified": False,
+        "policy": policy,
+        "blockers": [],
     }
 
 
@@ -427,6 +440,7 @@ __all__ = [
     "compute_risk_flags",
     "compute_score_temporality",
     "compute_strict_target",
+    "evaluate_narrative_certification",
     "compute_verification_step",
     "compute_why_now",
     "count_open_by_detector",

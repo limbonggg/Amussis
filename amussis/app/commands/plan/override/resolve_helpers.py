@@ -19,8 +19,27 @@ from amussis.engine.plan_triage import (
 )
 
 
+def _cluster_guard_remedy(pattern: str, *, stream) -> str:
+    first = colorize(
+        f"\n  Cluster '{pattern}' is empty — add items before marking it done.\n",
+        "yellow",
+        stream=stream,
+    )
+    second = colorize(
+        f"  Use: amussis plan cluster add {pattern} <issue-id>",
+        "dim",
+        stream=stream,
+    )
+    return f"{first}\n{second}\n"
+
+
 def check_cluster_guard(
-    patterns: list[str], plan: dict, state: dict, *, stream=None
+    patterns: list[str],
+    plan: dict,
+    state: dict,
+    *,
+    stream=None,
+    remedy_out: list[str] | None = None,
 ) -> bool:
     """Return True when a cluster-name resolve should be blocked.
 
@@ -40,22 +59,10 @@ def check_cluster_guard(
                 if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
             ]
             if len(issue_ids) == 0:
-                print(
-                    colorize(
-                        f"\n  Cluster '{pattern}' is empty — add items before marking it done.\n",
-                        "yellow",
-                        stream=stream,
-                    ),
-                    file=stream,
-                )
-                print(
-                    colorize(
-                        f"  Use: amussis plan cluster add {pattern} <issue-id>",
-                        "dim",
-                        stream=stream,
-                    ),
-                    file=stream,
-                )
+                remedy = _cluster_guard_remedy(pattern, stream=stream)
+                print(remedy, end="", file=stream)
+                if remedy_out is not None:
+                    remedy_out.append(remedy)
                 return True
     return False
 
@@ -71,7 +78,8 @@ def refuse_protected_resolution(plan: dict, patterns: list[str], state: dict) ->
     except ProtectedIdsCorrupt as exc:
         raise PlanGateBlockedError(
             "Cannot resolve protected review item(s): "
-            f"{protection_refusal_detail(exc.detail)}"
+            f"{protection_refusal_detail(exc.detail)}",
+            details={"gate": "protected_review"},
         ) from exc
     protected_ids = sorted(
         set(
@@ -83,7 +91,8 @@ def refuse_protected_resolution(plan: dict, patterns: list[str], state: dict) ->
     )
     if protected_ids:
         raise PlanGateBlockedError(
-            "Cannot resolve protected review item(s): " + ", ".join(protected_ids)
+            "Cannot resolve protected review item(s): " + ", ".join(protected_ids),
+            details={"gate": "protected_review"},
         )
 
 
@@ -100,9 +109,13 @@ def preflight_real_patterns(
     """
     if not patterns or not isinstance(state, dict):
         return
-    if check_cluster_guard(patterns, plan, state, stream=sys.stderr):
+    remedies: list[str] = []
+    if check_cluster_guard(
+        patterns, plan, state, stream=sys.stderr, remedy_out=remedies
+    ):
         raise PlanGateBlockedError(
-            "Cluster guard refused the request; nothing was resolved."
+            "Cluster guard refused the request; nothing was resolved.",
+            details={"gate": "cluster", "remedy": "".join(remedies).strip()},
         )
     refuse_protected_resolution(plan, patterns, state)
     refuse_zero_match_resolution(state, patterns, plan=plan)

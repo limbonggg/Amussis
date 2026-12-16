@@ -16,7 +16,7 @@
 <p align="center">
   <a href="https://github.com/limbonggg/Amussis/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/limbonggg/Amussis/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#quickstart"><img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
-  <a href="#what-it-checks"><img alt="31 languages: 3 deep, 5 standard, 23 adapters" src="https://img.shields.io/badge/languages-31%20%C2%B7%203%20deep%20%C2%B7%205%20standard%20%C2%B7%2023%20adapters-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
+  <a href="#what-it-checks"><img alt="31 languages" src="https://img.shields.io/badge/languages-31-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
   <a href="#quickstart"><img alt="Zero runtime dependencies" src="https://img.shields.io/badge/runtime%20deps-0-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
 </p>
@@ -124,16 +124,22 @@ Everything a script or agent needs to verify is grep-able:
 
 ```bash
 amussis --version   # prints the version and exits 0 — install proof
-amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
-                                                  # with findings — or when only
-                                                  # the run-scan step remains;
-                                                  # 3 while other items remain
+amussis scan --path . >/dev/null 2>&1; echo $?   # 0 whenever the scan completes
+                                                  # — findings and queue items
+                                                  # never change it
+amussis check       # certification gate: 0 when met, 3 when unmet (blockers shown)
+amussis check --json # same result as one machine-readable document
 ```
 
 A scan that runs exits 0 regardless of what it finds — exit codes carry
-workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
-One more scan exit `3` is not the queue gate: no supported code under the
-scan path. The full taxonomy: [reference/cli.md](reference/cli.md).
+workflow states, not issue counts: 1 failure, 2 usage, 3 workflow,
+certification, or safety gate (no supported code under the scan path, no
+scan evidence, untrusted state layout, or unmet `amussis check`). Plain scans
+are never gated on queue contents; there is no mid-cycle scan queue gate.
+`amussis check` is the failing gate: it recomputes evidence instead of
+trusting stored scores, exits 0 only when certification passes under the
+active policy, and lists blockers on failure. The full taxonomy:
+[reference/cli.md](reference/cli.md).
 
 <details>
 <summary>Work from a checkout</summary>
@@ -171,10 +177,10 @@ generate, or write down a key yourself.
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 amussis skill install
 
-First — before anything else — read the skill file that just landed
-(.agents/skills/amussis/SKILL.md, or run `amussis skill path` to locate the
-bundled copy). It is the operating manual: workflow, gates, review protocol,
-and scoring rules. Everything below is a summary; the skill is authoritative.
+First — before anything else — read the skill file at the exact path
+`amussis skill install` just printed. It is the operating manual: workflow,
+gates, review protocol, and scoring rules. Everything below is a summary;
+the skill is authoritative.
 
 printf '\n.amussis/\n' >> .gitignore
 git checkout -b amussis/code-health   # health work never lands directly on main
@@ -190,19 +196,24 @@ placeholders, or `amussis review --prepare` when you want a subjective review
 directly. Scans are safe mid-queue — findings refresh without breaking your
 queue; the cycle boundary fires when the queue drains. A resolve exiting 3 is a workflow gate to
 clear, not a blocker. Stop when `amussis next` reports no matching items and
-`amussis status --json` shows `strict_target.state` at or above; report genuine
-blockers instead of working around them.
+`amussis check` exits 0 (certification met under the active policy, with every
+blocker cleared); `amussis status --json` exposes the same `certification`
+object and `strict_target` fields (`met`, `certified`, `policy`, `blockers`)
+for scripts. Stored scores are never authority: `check` recomputes evidence.
+A `--policy mechanical-only` pass is labeled mechanical-only, not certified.
+Report genuine blockers instead of working around them.
 ```
 
-The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it to `<skills-root>/amussis/SKILL.md` and prints the resolved target path. Without `--path`, it checks `.agents/skills`, `.claude/skills`, `.omp/skills`, and `.codex/skills` in that order under the current working directory and uses the first existing one (creating `.agents/skills` if none exists); `--path DIR` names the skills root directly. A target stamped with the current version but different bytes is refreshed and repaired on install; a foreign file or a newer stamp is refused unless `--force` is passed. `amussis skill path` prints the bundled package copy's location and version for harnesses that load files directly — use the path printed by `skill install` for the installed copy.
 
 ## How the loop works
 
-1. **Scan** — mechanical detectors score five dimensions and write state to `.amussis/`. Default profiles do not synthesize subjective-review placeholders.
-2. **Review (opt-in)** — `amussis review --prepare`, or `--profile full` when placeholders are desired, lets a reviewing agent score 20 subjective dimensions; before that, the score is mechanical-only.
-3. **Plan and triage (as needed)** — `plan apply`, clusters, and optional staged triage shape ordering. The queue no longer inserts review/workflow placeholders on the mechanical-first path.
+1. **Scan** — mechanical detectors score five dimensions and write state to `.amussis/`. Every shipped plugin defaults to the `objective` profile; default profiles do not synthesize subjective-review placeholders.
+2. **Review (opt-in)** — `amussis review --prepare`, or `--profile full` when placeholders are desired, lets a reviewing agent score 20 subjective dimensions; before that, the score is mechanical-only. `review --prepare` enables retrospective mode by default (historical issue context is stripped from the blind packet and never persisted, but the sanitized contract records it), so the default packet is **not blind** and `--attested-external` refuses it; prepare with `--no-retrospective` for a blind packet eligible for HMAC-verified attested import, or use `--operator-attested` as explicit unverified recovery (never certified/independent).
+3. **Plan and triage (as needed)** — bulk planning (`plan apply`), clusters, and staged triage are optional, but `plan resolve` enforces a triage-current gate on new review findings. Clear a stale gate with triage stages, the fast-track `amussis plan triage --confirm-existing --note ... --strategy ... --confirmed ...`, or a deliberate `--force-resolve --note ... --confirm`.
 4. **Execute** — `next` → fix → `plan resolve` → `next`.
 5. **Rescan** — a new scan verifies the fix, catches cascading effects, and refreshes the score.
+6. **Certify** — `amussis check` recomputes evidence and exits 0 only when the target is met under the active certification policy; exit 3 lists blockers. Stored scores are never authority.
 
 State persists in `.amussis/`, so work carries across sessions. Rescanning is what verifies a fix.
 
@@ -220,21 +231,22 @@ State persists in `.amussis/`, so work carries across sessions. Rescanning is wh
 
 **20 subjective dimensions**, scored by review: high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
 
-**31 languages.** Three deep plugins (Python, TypeScript, Rust) ship hand-written detectors, fixers, and review guidance; five standard plugins (C#, C++, Dart, GDScript, Go) ship the full plugin contract with shared framework phases; the other 23 are adapters that wrap a real linter and/or tree-sitter. Six adapters are structural-only (Julia, Scala, Zig, Nim, OCaml, F#) and SCSS is linter-only. `amussis langs` lists each plugin's integration depth and tools.
+**31 languages across three documentation tiers.** Three deep plugins (Python, TypeScript, Rust) ship hand-written detectors and review guidance, five standard plugins (C#, C++, Dart, GDScript, Go) ship the full plugin contract with shared framework phases, and the other 23 are adapters that wrap a real linter and/or tree-sitter. Fixers are not uniform: TypeScript ships 6 auto-fixers, Rust 3, and Python none today; generic adapters can still expose generic auto-fix through a tool spec's `fix_cmd` (for example JavaScript, Kotlin, R, Ruby, SCSS, and Swift). Six adapters are structural-only (Julia, Scala, Zig, Nim, OCaml, F#) and SCSS is linter-only. These tiers are presentation names; `amussis langs` reports each plugin's runtime integration depth (`full`, `standard`, `shallow`, `minimal`) and tools, with `(auto-fix)` shown only when fixers are registered.
 
 ## Why the score resists gaming
 
-A score only means something when it is hard to raise dishonestly. Three design choices make gaming expensive:
+A score only means something when it is hard to raise dishonestly. Four design choices make gaming expensive:
 
 - **Strict and lenient diverge.** Wontfix and suppressed findings remain strict debt, and self-reported `fixed`/`false_positive` resolutions do not improve strict until a covering scan corroborates them. Verdicts, exclusion kinds, and cached-channel limitations are documented rather than hidden as free fixes.
-- **Overrides are gated.** `suppress`, `exclude`, finding-removing zone changes, and scoring-threshold settings require a written attestation, are logged, and mark the score stale (`needs_rescan`).
-- **Review can lower the score.** A fresh assessment replaces the stored one and is scored as written; reviewers are told not to anchor on the target.
+- **Overrides are gated.** `suppress`, `exclude`, finding-removing zone changes, and scoring-threshold settings require a non-empty written attestation (presence-only, recorded verbatim as an audit note), are logged, and mark the score stale (`needs_rescan`).
+- **Review can lower the score.** A fresh assessment replaces the stored one and is scored as written; reviewers are told not to anchor on the target. Review provenance labels distinguish `verified_blind_packet` evidence from `self_declared`, `operator_attested_unverified`, and `trusted_internal`.
+- **Stored scores are not authority.** `amussis check` recomputes detection evidence before deciding certification; editing stored scores in `.amussis/state.json` cannot turn an unmet gate into a pass.
 
 The full model, including resolution kinds and the strict predicate, is in [the scoring documentation](docs/scoring.md).
 
 ## CI
 
-The minimal GitHub Actions job, running the CI profile on every pull request and every push to `main`:
+The minimal GitHub Actions job, running the CI profile and the certification gate on every pull request and every push to `main`:
 
 ```yaml
 on:
@@ -243,20 +255,32 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   health:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-      - run: pip install -e ".[full]"
-      - run: amussis scan --path . --profile ci --no-badge
-      - run: amussis status --json
+      - name: Install pinned Amussis in an isolated venv
+        env:
+          AMUSSIS_COMMIT: "1e81b72fa7f57d2627d8efa9140e7a9128cbd475" # full 40-char commit SHA; replace with the commit you reviewed
+        run: |
+          python -m venv "$RUNNER_TEMP/amussis-venv"
+          "$RUNNER_TEMP/amussis-venv/bin/python" -m pip install \
+            "amussis[full] @ git+https://github.com/limbonggg/Amussis.git@${AMUSSIS_COMMIT}"
+      - run: "$RUNNER_TEMP/amussis-venv/bin/amussis scan --path . --profile ci --no-badge"
+      - run: "$RUNNER_TEMP/amussis-venv/bin/amussis check --policy mechanical-only"
 ```
 
-`--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](reference/ci.md) for profiles, badge control, and thresholds.
+There is no package-index release yet, so install Amussis from source into its own venv, pinned to a full 40-character commit SHA (or a hash-locked artifact from your index) — `pip install -e ".[full]"` inside the consumer checkout installs the consumer project, not Amussis. Pin actions by full commit SHA and keep `permissions: contents: read`. `--profile ci` disables slow phases while keeping the objective presentation; there is no mid-cycle scan queue gate. `--no-badge` skips the scorecard image. A plain scan exits 0 whenever it runs, even with findings; `amussis check` is the failing gate: exit 0 when certification passes, exit 3 when unmet with blockers. The default policy is `certified`; `amussis check --policy mechanical-only` gates mechanical evidence only and is labeled mechanical-only, not certified. `status --json` exits 0 below target and exposes `certification` plus `strict_target` (`met`, `certified`, `policy`, `blockers`) as data. See [exit codes](reference/cli.md#exit-codes) and [CI usage](reference/ci.md) for profiles, badge control, and thresholds.
+
+The recipe passes `--policy mechanical-only` because a CI scan alone has no verified review evidence; drop the flag once the job imports a blind attested review.
 
 ## Scanning untrusted code
 
@@ -271,9 +295,9 @@ scan a Rust tree you would not build. See the
 ## When not to use it
 
 - **You want a diff-only linter.** Amussis scans a whole project and compares runs; incremental scanning is not supported.
-- **You need a package-index release.** There is none yet; install from source.
-- **You cannot run an LLM.** Subjective review needs a reviewing agent with LLM access and tokens; Amussis prepares the packet and imports the result, but never calls the model itself. Without that agent, only the mechanical pool scores.
-- **You have a monorepo of unrelated projects.** Scan each coherent project path separately; scanning the parent mixes state and path context.
+- **You need a package-index release.** There is none yet; install from source (pin a full commit SHA in CI).
+- **You cannot run an LLM.** Subjective review needs a reviewing agent with LLM access and tokens; Amussis prepares the packet and imports the result, but never calls the model itself. Without that agent, the mechanical pool scores; the default `certified` policy cannot pass without review evidence, while `--policy mechanical-only` is labeled mechanical-only, not certified.
+- **You have a monorepo of unrelated projects.** State belongs to the project root, not `--path`: run each project from its own directory or set `AMUSSIS_ROOT=<project>`, because scanning sibling paths from one root mixes state. For one coherent multi-language project, `amussis scan --by-language` merges every detected language into the one project state document, and `amussis status --by-language` shows per-language rows plus the whole-document aggregate.
 
 ## Docs
 
@@ -282,7 +306,7 @@ scan a Rust tree you would not build. See the
 | [CLI reference](reference/cli.md) | Commands, streams, exit codes, JSON output |
 | [Scoring](docs/scoring.md) | Pools, dimensions, resolution kinds |
 | [Trust model](reference/trust.md) | Operator configuration, zones, plugins |
-| [CI usage](reference/ci.md) | Profiles, badge control, thresholds |
+| [CI usage](reference/ci.md) | Profiles, badge control, certification gate |
 | [Agent skill](docs/SKILL.md) | The full operating workflow |
 | [Changelog](CHANGELOG.md) | Release notes |
 

@@ -42,7 +42,7 @@ from amussis.languages._framework.treesitter import (
 
 load_all()
 
-NO_IMPORT_QUERY_LANGS = ("swift", "nim", "powershell", "clojure", "gdscript")
+NO_IMPORT_QUERY_LANGS = ("swift", "nim", "powershell", "clojure", "gdscript", "csharp")
 
 
 def _bare_host_cfg(name: str):

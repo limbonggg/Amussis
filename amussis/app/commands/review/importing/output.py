@@ -7,7 +7,6 @@ import sys
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.config import ConfigView
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list, safe_display
 from amussis.state_io import StateModel, work_items_of
@@ -370,46 +369,3 @@ def print_open_review_summary(state: StateModel, *, colorize_fn) -> str:
     )
     print(colorize_fn("  Run `amussis show review --status open` to see the work queue", "dim"))
     return "amussis show review --status open"
-
-
-def print_review_import_scores_and_integrity(
-    state: StateModel,
-    config: ConfigView | None,
-    *,
-    target_strict_score_from_config_fn,
-    subjective_at_target_fn,
-    subjective_rerun_command_fn,
-    colorize_fn,
-) -> list[dict[str, Any]]:
-    """Print subjective integrity warnings (score line handled by print_score_update)."""
-    target_strict = target_strict_score_from_config_fn(config)
-    at_target = subjective_at_target_fn(
-        state,
-        coerce_mapping(state.get("dimension_scores")),
-        target=target_strict,
-    )
-    if not at_target:
-        return []
-
-    command = subjective_rerun_command_fn(at_target, max_items=5)
-    count = len(at_target)
-    if count >= 2:
-        print(
-            colorize_fn(
-                "  WARNING: "
-                f"{count} subjective scores match the target score. "
-                "On the next scan, those dimensions will be reset to 0.0 by the anti-gaming safeguard "
-                f"unless you rerun and re-import objective reviews first: {command}",
-                "red",
-            )
-        )
-    else:
-        print(
-            colorize_fn(
-                "  WARNING: "
-                f"{count} subjective score matches the target score, indicating a high risk of gaming. "
-                f"Can you rerun it by running {command} taking extra care to be objective.",
-                "yellow",
-            )
-        )
-    return at_target

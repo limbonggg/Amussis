@@ -33,6 +33,7 @@ DISPLAY_ORDER = [
     "clippy_warning",
     "clippy_pedantic",
     "cargo_error",
+    "cppcheck_issue",
     "rustdoc_warning",
     "rust_import_hygiene",
     "rust_feature_hygiene",

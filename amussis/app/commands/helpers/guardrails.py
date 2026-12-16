@@ -216,6 +216,7 @@ def require_triage_current_or_exit(
     bypass: bool = False,
     attest: str = "",
     note: str = "",
+    bypass_events: list[str] | None = None,
 ) -> None:
     """Gate: raise PlanGateBlockedError (exit 3) when triage is stale and not bypassed.
 
@@ -232,6 +233,8 @@ def require_triage_current_or_exit(
             "  Triage guardrail bypassed with attestation.",
             "yellow",
         ))
+        if bypass_events is not None:
+            bypass_events.append("triage")
         return
 
     if result.pending_behind_objective_backlog and patterns:
@@ -255,7 +258,9 @@ def require_triage_current_or_exit(
             "  Finish current objective work first; triage will activate after the backlog clears.",
             f"  To bypass: {_BYPASS_SPELLING}",
         ]
-        raise PlanGateBlockedError("\n".join(lines))
+        raise PlanGateBlockedError(
+            "\n".join(lines), details={"gate": "triage"}
+        )
 
     lines = [
         f"BLOCKED: {len(new_ids) or 'some'} new review work item(s) have not been triaged."
@@ -275,7 +280,7 @@ def require_triage_current_or_exit(
     lines.append("  View new execution items:  amussis plan queue --sort recent")
     lines.append("  View broader backlog:      amussis backlog")
     lines.append(f"  To bypass: {_BYPASS_SPELLING}")
-    raise PlanGateBlockedError("\n".join(lines))
+    raise PlanGateBlockedError("\n".join(lines), details={"gate": "triage"})
 
 
 def _matched_open_targets(state: dict, patterns: list[str]) -> list[dict]:

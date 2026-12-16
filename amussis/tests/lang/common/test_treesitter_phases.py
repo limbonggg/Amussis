@@ -123,15 +123,15 @@ def test_population_comes_from_the_analyzer_not_the_file_list(
     assert potentials == {}, f"{detector} charged {potentials} for 3 unparsed files"
 
 
-def test_dart_decline_publishes_no_unused_denominator(tmp_path):
-    """Dart is the live case: the analyzer declines, so the population is zero.
+def test_dart_decline_publishes_reduced_coverage_without_denominator(tmp_path):
+    """Dart is the live case: the analyzer declines explicitly, never silently.
 
     ``DART_SPEC.import_query`` is non-empty, which is why ``all_treesitter_phases``
     registers the Unused imports phase for every Dart project; the analyzer then
     returns early because Dart import usage needs library resolution the tree-sitter
-    path cannot do. Registering the phase is not evidence of analysing the files.
-    No grammar is initialised on this path, so the pin holds with or without the
-    tree-sitter language pack.
+    path cannot do. The phase publishes a reduced-coverage record and no denominator,
+    so a clean scan cannot read as evidence of used imports. No grammar is
+    initialised on this path, so the pin holds with or without the language pack.
     """
     files = []
     for i in range(3):
@@ -161,7 +161,28 @@ def test_dart_decline_publishes_no_unused_denominator(tmp_path):
 
         assert issues == []
         assert potentials == {}, "a declined analyzer published a clean denominator"
-        assert lang.detector_coverage == {}
+        coverage = lang.detector_coverage["unused"]
+        assert coverage["status"] == "reduced"
+        assert coverage["reason"] == "semantic_analysis_required"
+        assert coverage["confidence"] == 0.0
+        assert "dart" in coverage["summary"]
+        assert [entry["detector"] for entry in lang.coverage_warnings] == ["unused"]
+
+
+def test_dart_decline_with_no_files_publishes_no_coverage_warning(tmp_path):
+    lang = SimpleNamespace(
+        file_finder=lambda _p: [],
+        zone_map=None,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    issues, potentials = make_unused_imports_phase(DART_SPEC).run(tmp_path, lang)
+
+    assert issues == []
+    assert potentials == {}
+    assert lang.detector_coverage == {}
+    assert lang.coverage_warnings == []
 
 
 class _EmptyTreeRoot:

@@ -51,12 +51,16 @@ def test_nested_scan_filters_tool_findings_using_project_exclusions(
         return_value=output,
     ):
         if consumer == "phase":
+            from amussis.base.discovery.source import find_source_files
+
             phase = make_tool_phase(
                 "swiftlint",
                 "/bin/true lint --reporter json",
                 "json",
                 "swiftlint_violation",
                 2,
+                accepted_exit_codes=(2,),
+                file_finder=lambda root: find_source_files(root, [".swift"]),
             )
             findings, potentials = phase.run(scan_path, None)
             assert [finding["summary"] for finding in findings] == [
@@ -65,7 +69,10 @@ def test_nested_scan_filters_tool_findings_using_project_exclusions(
             ]
             assert potentials == {"swiftlint_violation": 2}
         else:
-            detect = make_detect_fn("/bin/true lint --reporter json", parse_json)
+            detect = make_detect_fn(
+                "/bin/true lint --reporter json", parse_json,
+                accepted_exit_codes=(2,),
+            )
             findings = detect(scan_path)
             assert [finding["message"] for finding in findings] == [
                 "source",
@@ -93,6 +100,7 @@ def test_only_excluded_diagnostics_do_not_report_tool_failure(tmp_path: Path):
             tmp_path / "ios",
             parse_json,
             run_subprocess=lambda *_args, **_kwargs: output,
+            accepted_exit_codes=(2,),
         )
 
     assert result.entries == []
@@ -127,6 +135,7 @@ def test_already_project_relative_parser_paths_are_not_rebased_twice(tmp_path: P
             tmp_path / "apps/web",
             parse_next_lint,
             run_subprocess=lambda *_args, **_kwargs: output,
+            accepted_exit_codes=(1,),
         )
 
     assert result.entries == []

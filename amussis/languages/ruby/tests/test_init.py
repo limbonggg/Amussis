@@ -27,9 +27,9 @@ def test_config_extensions(ruby_cfg):
     assert ruby_cfg.extensions == [".rb"]
 
 
-def test_default_src_is_lib(ruby_cfg):
-    """Ruby convention: library source lives in lib/, not the project root."""
-    assert ruby_cfg.default_src == "lib"
+def test_default_src_scans_project_root(ruby_cfg):
+    """Rails projects keep app/ at the root, so Ruby scans from the root."""
+    assert ruby_cfg.default_src == "."
 
 
 @pytest.mark.parametrize("marker", [

@@ -20,7 +20,11 @@ _TEST_ANCHOR_KEY = "k" * 32
 
 @contextmanager
 def anchored_blind_packet(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    retrospective: bool = False,
+    include_contract: bool = True,
 ) -> Iterator[tuple[Path, str, str]]:
     """Pin the blind packet inside *tmp_path*'s review packet dir and anchor it.
 
@@ -36,10 +40,19 @@ def anchored_blind_packet(
     packet_dir = tmp_path / ".amussis" / "review_packets"
     packet_dir.mkdir(parents=True, exist_ok=True)
     blind_packet = packet_dir / "review_packet_blind_20261209_000000_abcd1234.json"
-    blind_packet.write_text(
-        json.dumps({"command": "review", "dimensions": ["naming_quality"]}),
-        encoding="utf-8",
-    )
+    packet: dict[str, object] = {
+        "command": "review",
+        "dimensions": ["naming_quality"],
+    }
+    if include_contract:
+        packet.update(
+            {
+                "retrospective": retrospective,
+                "retrospective_max_issues": 30,
+                "retrospective_max_batch_items": 20,
+            }
+        )
+    blind_packet.write_text(json.dumps(packet), encoding="utf-8")
     packet_bytes = blind_packet.read_bytes()
     monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", _TEST_ANCHOR_KEY)
     with (

@@ -536,6 +536,110 @@ class TestBanditAdapter:
         files_scanned = result.files_scanned
         assert files_scanned == 2
 
+    def _zone_fixture(self, tmp_path):
+        from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
+
+        relative = lambda path: Path(path).resolve().relative_to(tmp_path.resolve()).as_posix()
+        files = []
+        for rel_path in (
+            "src/app.py",
+            "tests/test_app.py",
+            "config/settings.py",
+            "generated/proto.py",
+            "vendor/lib.py",
+        ):
+            target = tmp_path / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x = 1\n", encoding="utf-8")
+            files.append(str(target))
+        zone_map = FileZoneMap(
+            files,
+            [
+                ZoneRule(Zone.TEST, ["/tests/"]),
+                ZoneRule(Zone.CONFIG, ["/config/"]),
+                ZoneRule(Zone.GENERATED, ["/generated/"]),
+                ZoneRule(Zone.VENDOR, ["/vendor/"]),
+            ],
+            rel_fn=relative,
+        )
+        return files, zone_map
+
+    def test_bandit_metric_count_handles_relative_and_absolute_keys(self, tmp_path):
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+        from amussis.languages.python.detectors.bandit_adapter import (
+            _to_security_entry,
+        )
+        from amussis.languages.python.detectors.bandit_metrics import (
+            count_scanned_files,
+        )
+
+        files, zone_map = self._zone_fixture(tmp_path)
+        metrics = {
+            "src/app.py": {"loc": 1},
+            str(tmp_path / "tests" / "test_app.py"): {"loc": 1},
+            "_totals": {"loc": 2},
+        }
+        with runtime_scope(RuntimeContext(project_root=tmp_path)):
+            assert count_scanned_files(metrics, zone_map) == 1
+            assert (
+                _to_security_entry(
+                    {"filename": "tests/test_app.py", "test_id": "B102"},
+                    zone_map=zone_map,
+                )
+                is None
+            )
+
+    def _run_zones(self, tmp_path, *, explicit: bool):
+        from unittest.mock import MagicMock, patch
+
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+        from amussis.languages.python.detectors.bandit_adapter import (
+            detect_with_bandit_result,
+        )
+
+        files, zone_map = self._zone_fixture(tmp_path)
+        issue = {
+            "issue_severity": "HIGH",
+            "issue_confidence": "HIGH",
+            "issue_text": "exec() usage",
+            "line_number": 1,
+            "test_id": "B102",
+            "test_name": "exec_used",
+            "code": "exec(x)",
+            "more_info": "",
+        }
+        results = [
+            {**issue, "filename": files[0]},
+            {**issue, "filename": files[1]},
+            {**issue, "filename": files[3]},
+        ]
+        metrics = {path: {"loc": 1} for path in files}
+        metrics["_totals"] = {"loc": len(files)}
+        mock_result = MagicMock()
+        mock_result.stdout = self._bandit_result(results, metrics=metrics)
+        mock_result.returncode = 0
+        with patch(
+            "amussis.languages.python.detectors.bandit_adapter.run_bounded",
+            return_value=mock_result,
+        ), runtime_scope(RuntimeContext(project_root=tmp_path)):
+            if explicit:
+                return detect_with_bandit_result(
+                    tmp_path, zone_map, files=files
+                )
+            return detect_with_bandit_result(tmp_path, zone_map)
+
+    def test_bandit_recursive_scan_excludes_non_production_denominator(self, tmp_path):
+        result = self._run_zones(tmp_path, explicit=False)
+
+        assert result.files_scanned == 1
+        assert [entry["file"] for entry in result.entries] == ["src/app.py"]
+
+    def test_bandit_explicit_batch_excludes_non_production_denominator(self, tmp_path):
+        result = self._run_zones(tmp_path, explicit=True)
+
+        assert result.files_scanned == 1
+        assert [entry["file"] for entry in result.entries] == ["src/app.py"]
+
     def test_exclude_dirs_passed_to_subprocess(self):
         """When exclude_dirs is provided, bandit receives --exclude flag."""
         captured_cmd = []

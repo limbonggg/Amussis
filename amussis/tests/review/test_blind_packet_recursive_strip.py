@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from amussis.intelligence.review.blind_packet import build_blind_packet
+from amussis.intelligence.review.blind_packet import blind_workflow, build_blind_packet
 
 _ANCHOR_KEYS = {
     "score_snapshot",
@@ -166,3 +166,55 @@ def test_blind_packet_serializes() -> None:
     text = json.dumps(blind)
     assert "72.5" not in text
     assert "score_snapshot" not in text
+
+
+def test_blind_packet_contract_drops_internals_and_survives_rebuild() -> None:
+    packet = _packet()
+    packet["prepared_packet_contract"] = {
+        "path": "/private/project",
+        "state_path": "/private/state.json",
+        "dimensions": ["naming_quality"],
+        "config_hash": "internal-config-hash",
+        "retrospective": True,
+        "retrospective_max_issues": 7,
+        "retrospective_max_batch_items": 3,
+        "historical_review_issues": [{"identifier": "hidden"}],
+        "scan_evidence": {"secret": 1},
+    }
+
+    blind = build_blind_packet(packet)
+    raw = json.dumps(blind)
+
+    assert blind["retrospective"] is True
+    assert blind["retrospective_max_issues"] == 7
+    assert blind["retrospective_max_batch_items"] == 3
+    for forbidden in (
+        "prepared_packet_contract",
+        "/private/project",
+        "/private/state.json",
+        "internal-config-hash",
+        "historical_review_issues",
+        "scan_evidence",
+        "secret",
+    ):
+        assert forbidden not in raw
+    # Rebuilding the already-blind payload is idempotent (drift hashing).
+    assert build_blind_packet(blind) == blind
+
+
+def test_blind_workflow_removes_self_prohibiting_legacy_clause() -> None:
+    workflow = blind_workflow(
+        [
+            "Read the blind packet announced by prepare for context; "
+            "do NOT read query.json — its score anchors contaminate the review",
+            "Do NOT read .amussis/query.json.",
+            "Read .amussis/query.json for context, investigation batches, and prompts",
+        ]
+    )
+
+    assert workflow == [
+        "Read the blind packet announced by prepare for context",
+        "Read this blind packet for context, investigation batches, and prompts",
+    ]
+    assert "query.json" not in json.dumps(workflow)
+    assert "do not read" not in json.dumps(workflow).lower()

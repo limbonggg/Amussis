@@ -4111,7 +4111,7 @@ def test_tool_runner_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_generic_fixer_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(ANCHOR_KEY, "secret")
     monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", "/tmp/op.json")
-    from amussis.languages._framework.generic_parts import tool_factories
+    from amussis.languages._framework.generic_parts import tool_factories, tool_runner
 
     captured: dict = {}
 
@@ -4120,21 +4120,17 @@ def test_generic_fixer_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
         return _completed("")
 
     monkeypatch.setattr(
-        tool_factories, "resolve_command_argv", lambda cmd, scan_root=None: ["tool"]
+        tool_runner, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/tool"
     )
-    monkeypatch.setattr(tool_factories, "is_unresolvable_argv", lambda argv: False)
-    # make_generic_fixer fix path spawns via runner(...) directly.
     tool = {
         "id": "x",
         "label": "X tool",
         "cmd": "tool",
         "fix_cmd": "tool --fix",
         "fmt": "json",
+        "fix_target_files": True,
     }
     fixer = tool_factories.make_generic_fixer(tool, run_subprocess=fake_run)  # type: ignore[arg-type]
-    monkeypatch.setattr(
-        tool_factories, "run_tool_result", lambda *a, **k: SimpleNamespace(status="ok", entries=[])
-    )
     fixer.fix([{"file": "a.py", "name": "n"}], path=Path("."))
     _assert_scrubbed(captured.get("env"))
 

@@ -4,43 +4,33 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import re
 from collections.abc import Callable
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from amussis.languages._framework.generic_parts.external_parsers import (
+    parse_clj_kondo,
+    parse_hlint,
+    parse_jarl,
+    parse_psscriptanalyzer,
+    parse_shellcheck,
+)
+from amussis.languages._framework.generic_parts.parser_common import (
+    ToolParserError,
+    _coerce_line,
+    _load_json_output,
+    require_line,
+    require_list,
+    require_mapping,
+    require_text,
+)
 
 
-class ToolParserError(ValueError):
-    """Raised when a parser cannot decode tool output for its declared format."""
-
-
-def _load_json_output(output: str, *, parser_name: str) -> object:
-    """Decode JSON output or raise a typed parser error."""
-    try:
-        return json.loads(output)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise ToolParserError(
-            f"{parser_name} parser could not decode JSON output"
-        ) from exc
-
-
-def _coerce_line(value: object) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            return int(text)
-        except ValueError:
-            return None
+def _first_value(record: dict, keys: tuple[str, ...]) -> object:
+    """Return the first present, non-null value among *keys*."""
+    for key in keys:
+        if record.get(key) is not None:
+            return record[key]
     return None
 
 
@@ -65,14 +55,27 @@ def parse_golangci(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     data = _load_json_output(output, parser_name="golangci")
-    issues = data.get("Issues") if isinstance(data, dict) else []
-    for issue in issues or []:
-        pos = issue.get("Pos") or {}
-        filename = pos.get("Filename", "")
-        line = _coerce_line(pos.get("Line", 0))
-        text = issue.get("Text", "")
-        if filename and text and line is not None:
-            entries.append({"file": str(filename), "line": line, "message": str(text)})
+    root = require_mapping(data, parser_name="golangci", context="the output root")
+    if "Issues" not in root:
+        raise ToolParserError("golangci parser expected an Issues field")
+    issues = root["Issues"]
+    if issues is None:
+        return entries
+    for issue in require_list(issues, parser_name="golangci", context="Issues"):
+        record = require_mapping(issue, parser_name="golangci", context="each issue")
+        pos = require_mapping(
+            record.get("Pos"), parser_name="golangci", context="issue Pos"
+        )
+        filename = require_text(
+            pos.get("Filename"), parser_name="golangci", context="issue Pos.Filename"
+        )
+        line = require_line(
+            pos.get("Line"), parser_name="golangci", context="issue Pos.Line"
+        )
+        text = require_text(
+            record.get("Text"), parser_name="golangci", context="issue Text"
+        )
+        entries.append({"file": filename, "line": line, "message": text})
     return entries
 
 
@@ -81,21 +84,25 @@ def parse_json(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     data = _load_json_output(output, parser_name="json")
-    items = data if isinstance(data, list) else []
+    items = require_list(data, parser_name="json", context="the output root")
     for item in items:
-        if not isinstance(item, dict):
-            continue
-        filename = item.get("file") or item.get("filename") or item.get("path") or ""
-        line = _coerce_line(item.get("line") or item.get("line_no") or item.get("row") or 0)
-        message = item.get("message") or item.get("text") or item.get("reason") or ""
-        if filename and message and line is not None:
-            entries.append(
-                {
-                    "file": str(filename),
-                    "line": line,
-                    "message": str(message),
-                }
-            )
+        record = require_mapping(item, parser_name="json", context="each entry")
+        filename = require_text(
+            _first_value(record, ("file", "filename", "path")),
+            parser_name="json",
+            context="the entry file path",
+        )
+        line = require_line(
+            _first_value(record, ("line", "line_no", "row")),
+            parser_name="json",
+            context="the entry line",
+        )
+        message = require_text(
+            _first_value(record, ("message", "text", "reason")),
+            parser_name="json",
+            context="the entry message",
+        )
+        entries.append({"file": filename, "line": line, "message": message})
     return entries
 
 
@@ -133,43 +140,95 @@ def parse_rubocop(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     data = _load_json_output(output, parser_name="rubocop")
-    files = data.get("files") if isinstance(data, dict) else []
-    for fobj in files or []:
-        filepath = fobj.get("path", "")
-        for offense in fobj.get("offenses") or []:
-            loc = offense.get("location") or {}
-            line = _coerce_line(loc.get("line", 0))
-            message = offense.get("message", "")
-            if filepath and message and line is not None:
-                entries.append({"file": str(filepath), "line": line, "message": str(message)})
+    root = require_mapping(data, parser_name="rubocop", context="the output root")
+    if "files" not in root:
+        raise ToolParserError("rubocop parser expected a files field")
+    for fobj in require_list(root["files"], parser_name="rubocop", context="files"):
+        record = require_mapping(
+            fobj, parser_name="rubocop", context="each file entry"
+        )
+        filepath = require_text(
+            record.get("path"), parser_name="rubocop", context="the file path"
+        )
+        for offense in require_list(
+            record.get("offenses"), parser_name="rubocop", context="file offenses"
+        ):
+            item = require_mapping(
+                offense, parser_name="rubocop", context="each offense"
+            )
+            loc = require_mapping(
+                item.get("location"), parser_name="rubocop", context="offense location"
+            )
+            line = require_line(
+                loc.get("line"), parser_name="rubocop", context="offense location.line"
+            )
+            message = require_text(
+                item.get("message"), parser_name="rubocop", context="the offense message"
+            )
+            entries.append({"file": filepath, "line": line, "message": message})
     return entries
 
 
 def parse_cargo(output: str, scan_path: Path) -> list[dict]:
-    """Parse cargo clippy/check JSON Lines output."""
+    """Parse cargo clippy/check JSON Lines output.
+
+    Every non-blank line must be a JSON object carrying a ``reason``. Other
+    reasons are valid non-diagnostic records; a ``compiler-message`` must
+    carry text, and its first span (when present) must name a file and line.
+    """
+    del scan_path
     entries: list[dict] = []
-    for line in output.splitlines():
-        line = line.strip()
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
         if not line:
             continue
         try:
             data = json.loads(line)
         except (json.JSONDecodeError, ValueError) as exc:
-            logger.debug("Skipping unparseable cargo output line: %s", exc)
+            raise ToolParserError(
+                "cargo parser could not decode a JSON output line"
+            ) from exc
+        record = require_mapping(
+            data, parser_name="cargo", context="each output line"
+        )
+        reason = record.get("reason")
+        if not isinstance(reason, str):
+            raise ToolParserError("cargo parser expected each output line to carry a reason")
+        if reason != "compiler-message":
             continue
-        if data.get("reason") != "compiler-message":
+        msg = require_mapping(
+            record.get("message"),
+            parser_name="cargo",
+            context="compiler-message.message",
+        )
+        rendered = require_text(
+            msg.get("rendered") or msg.get("message"),
+            parser_name="cargo",
+            context="compiler message text",
+        )
+        spans = msg.get("spans")
+        spans = (
+            []
+            if spans is None
+            else require_list(spans, parser_name="cargo", context="compiler message spans")
+        )
+        if not spans:
+            # Spanless compiler messages (summaries, abort notices) are valid
+            # cargo output and carry no finding location.
             continue
-        msg = data.get("message") or {}
-        spans = msg.get("spans") or []
-        rendered = msg.get("rendered") or msg.get("message") or ""
-        if not spans or not rendered:
-            continue
-        span = spans[0]
-        filename = span.get("file_name", "")
-        line_no = _coerce_line(span.get("line_start", 0))
-        summary = rendered.split("\n")[0].strip() if rendered else ""
-        if filename and summary and line_no is not None:
-            entries.append({"file": str(filename), "line": line_no, "message": summary})
+        span = require_mapping(
+            spans[0], parser_name="cargo", context="the first message span"
+        )
+        filename = require_text(
+            span.get("file_name"), parser_name="cargo", context="span file_name"
+        )
+        line_no = require_line(
+            span.get("line_start"), parser_name="cargo", context="span line_start"
+        )
+        summary = rendered.split("\n")[0].strip()
+        if not summary:
+            raise ToolParserError("cargo parser expected a non-empty message summary")
+        entries.append({"file": filename, "line": line_no, "message": summary})
     return entries
 
 
@@ -178,19 +237,31 @@ def parse_credo(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     data = _load_json_output(output, parser_name="credo")
-    issues = data.get("issues") if isinstance(data, dict) else []
-    for issue in issues or []:
-        filename = issue.get("filename", "")
-        line = _coerce_line(issue.get("line_no", 0))
-        message = issue.get("message", "")
-        category = issue.get("category", "")
-        check = issue.get("check", "")
-        if category and message:
+    root = require_mapping(data, parser_name="credo", context="the output root")
+    if "issues" not in root:
+        raise ToolParserError("credo parser expected an issues field")
+    for issue in require_list(root["issues"], parser_name="credo", context="issues"):
+        record = require_mapping(issue, parser_name="credo", context="each issue")
+        filename = require_text(
+            record.get("filename"), parser_name="credo", context="the issue filename"
+        )
+        line = require_line(
+            record.get("line_no"), parser_name="credo", context="the issue line_no"
+        )
+        message = require_text(
+            record.get("message"), parser_name="credo", context="the issue message"
+        )
+        category = record.get("category") or ""
+        check = record.get("check") or ""
+        if category and not isinstance(category, str):
+            raise ToolParserError("credo parser expected the issue category to be a string")
+        if check and not isinstance(check, str):
+            raise ToolParserError("credo parser expected the issue check to be a string")
+        if category:
             message = f"[{category}] {message}"
         if check:
             message = f"{message} ({check})"
-        if filename and message and line is not None:
-            entries.append({"file": str(filename), "line": line, "message": str(message)})
+        entries.append({"file": filename, "line": line, "message": message})
     return entries
 
 
@@ -199,15 +270,26 @@ def parse_eslint(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     data = _load_json_output(output, parser_name="eslint")
-    for fobj in data if isinstance(data, list) else []:
-        if not isinstance(fobj, dict):
-            continue
-        filepath = fobj.get("filePath", "")
-        for msg in fobj.get("messages") or []:
-            line = _coerce_line(msg.get("line", 0))
-            message = msg.get("message", "")
-            if filepath and message and line is not None:
-                entries.append({"file": str(filepath), "line": line, "message": str(message)})
+    for fobj in require_list(data, parser_name="eslint", context="the output root"):
+        record = require_mapping(
+            fobj, parser_name="eslint", context="each file result"
+        )
+        filepath = require_text(
+            record.get("filePath"), parser_name="eslint", context="the file path"
+        )
+        for msg in require_list(
+            record.get("messages"), parser_name="eslint", context="file messages"
+        ):
+            item = require_mapping(
+                msg, parser_name="eslint", context="each message"
+            )
+            line = require_line(
+                item.get("line"), parser_name="eslint", context="the message line"
+            )
+            message = require_text(
+                item.get("message"), parser_name="eslint", context="the message text"
+            )
+            entries.append({"file": filepath, "line": line, "message": message})
     return entries
 
 
@@ -216,17 +298,30 @@ def parse_phpstan(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     data = _load_json_output(output, parser_name="phpstan")
-    files = data.get("files") if isinstance(data, dict) else {}
-    for filepath, fdata in (files or {}).items():
-        if not isinstance(fdata, dict):
-            continue
-        for msg in fdata.get("messages") or []:
-            if not isinstance(msg, dict):
-                continue
-            line = _coerce_line(msg.get("line", 0))
-            message = msg.get("message", "")
-            if filepath and message and line is not None:
-                entries.append({"file": str(filepath), "line": line, "message": str(message)})
+    root = require_mapping(data, parser_name="phpstan", context="the output root")
+    if "files" not in root:
+        raise ToolParserError("phpstan parser expected a files field")
+    files = require_mapping(root["files"], parser_name="phpstan", context="files")
+    for filepath, fdata in files.items():
+        path_text = require_text(
+            filepath, parser_name="phpstan", context="each file path"
+        )
+        record = require_mapping(
+            fdata, parser_name="phpstan", context="each file entry"
+        )
+        for msg in require_list(
+            record.get("messages"), parser_name="phpstan", context="file messages"
+        ):
+            item = require_mapping(
+                msg, parser_name="phpstan", context="each message"
+            )
+            line = require_line(
+                item.get("line"), parser_name="phpstan", context="the message line"
+            )
+            message = require_text(
+                item.get("message"), parser_name="phpstan", context="the message text"
+            )
+            entries.append({"file": path_text, "line": line, "message": message})
     return entries
 
 
@@ -276,17 +371,24 @@ def parse_next_lint(output: str, scan_path: Path) -> tuple[list[dict], dict]:
     potential = len(data)
     entries: list[dict] = []
     for fobj in data:
-        if not isinstance(fobj, dict):
+        record = require_mapping(
+            fobj, parser_name="next_lint", context="each file result"
+        )
+        file_path = require_text(
+            record.get("filePath"), parser_name="next_lint", context="the file path"
+        )
+        messages = require_list(
+            record.get("messages"), parser_name="next_lint", context="file messages"
+        )
+        if not messages:
             continue
-        file_path = fobj.get("filePath") or ""
-        messages = fobj.get("messages") or []
-        if not file_path or not isinstance(messages, list) or not messages:
-            continue
+        for message_item in messages:
+            require_mapping(
+                message_item, parser_name="next_lint", context="each message"
+            )
 
-        rel = _relativize_to_project_root(str(file_path), scan_path=scan_path)
-        first = next((m for m in messages if isinstance(m, dict)), None)
-        if first is None:
-            continue
+        rel = _relativize_to_project_root(file_path, scan_path=scan_path)
+        first = messages[0]
         line = _coerce_line(first.get("line", 0)) or 1
         msg = first.get("message") if isinstance(first.get("message"), str) else "Lint issue"
         entries.append(
@@ -306,7 +408,6 @@ def parse_next_lint(output: str, scan_path: Path) -> tuple[list[dict], dict]:
                             "severity": _coerce_line(m.get("severity", 0)) or 0,
                         }
                         for m in messages
-                        if isinstance(m, dict)
                     ][:50],
                 },
             }
@@ -345,10 +446,14 @@ PARSERS: dict[str, ToolParser] = {
     "phpstan": parse_phpstan,
     "rubocop": parse_rubocop,
     "cargo": parse_cargo,
-    "ktlint": parse_ktlint,
     "eslint": parse_eslint,
     "next_lint": parse_next_lint,
     "air": parse_air,
+    "jarl": parse_jarl,
+    "clj_kondo": parse_clj_kondo,
+    "hlint": parse_hlint,
+    "shellcheck": parse_shellcheck,
+    "psscriptanalyzer": parse_psscriptanalyzer,
 }
 
 
@@ -359,13 +464,17 @@ __all__ = [
     "ToolParser",
     "parse_air",
     "parse_cargo",
+    "parse_clj_kondo",
     "parse_credo",
     "parse_eslint",
     "parse_gnu",
     "parse_golangci",
+    "parse_hlint",
     "parse_json",
     "parse_ktlint",
-    "parse_phpstan",
     "parse_next_lint",
+    "parse_phpstan",
+    "parse_psscriptanalyzer",
     "parse_rubocop",
+    "parse_shellcheck",
 ]

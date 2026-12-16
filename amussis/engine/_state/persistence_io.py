@@ -53,6 +53,7 @@ def _content_is_on_disk(state_path: Path, content: str) -> bool:
     mode and normalizes both back to LF, which is what makes this comparable.
     """
     try:
-        return state_path.read_text(encoding="utf-8") == content
+        with state_path.open("r", encoding="utf-8", newline=None) as handle:
+            return handle.read(len(content) + 1) == content
     except (OSError, UnicodeDecodeError):
         return False

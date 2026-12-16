@@ -101,6 +101,8 @@ def test_eslint_command_uses_no_install_npx(cfg):
     fix_fn = cfg.fixers["eslint-warning"].fix
     fix_cmd = _closure_text(fix_fn, "fix_cmd")
     assert fix_cmd.split()[:3] == ["npx", "--no-install", "eslint"]
+    assert "." not in fix_cmd.split()
+    assert _closure_text(fix_fn, "fix_target_files") is True
 
 
 def test_fix_cmd_registered(cfg):

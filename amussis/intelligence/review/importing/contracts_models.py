@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from amussis.base.coercions import coerce_count
+from amussis.engine.assessment_modes import assessment_provenance_label
 
 from .contracts_types import AssessmentImportPolicy, AssessmentProvenanceStatus
 
@@ -69,6 +70,13 @@ class AssessmentImportPolicyModel:
         default_factory=AssessmentProvenanceModel
     )
     attest: str | None = None
+    provenance_label: str = ""
+
+    def __post_init__(self) -> None:
+        # Derived from the trust-determining mode, never payload-supplied.
+        object.__setattr__(
+            self, "provenance_label", assessment_provenance_label(self.mode)
+        )
 
     @classmethod
     def from_mapping(
@@ -83,6 +91,7 @@ class AssessmentImportPolicyModel:
             mode=str(data.get("mode", "none") or "none"),
             reason=str(data.get("reason", "") or ""),
             provenance=AssessmentProvenanceModel.from_mapping(data.get("provenance")),
+            provenance_label="",
             attest=(
                 str(attest).strip()
                 if isinstance(attest, str) and attest.strip()
@@ -96,6 +105,7 @@ class AssessmentImportPolicyModel:
             "assessment_count": int(self.assessment_count),
             "trusted": bool(self.trusted),
             "mode": self.mode,
+            "provenance_label": self.provenance_label,
             "reason": self.reason,
             "provenance": self.provenance.to_dict(),
         }

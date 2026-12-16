@@ -10,6 +10,7 @@ from importlib.metadata import version as get_version
 
 from amussis.app.cli_support.parser_groups import (
     _add_backlog_parser,
+    _add_check_parser,
     _add_export_parser,
     _add_config_parser,
     _add_detect_parser,
@@ -40,6 +41,7 @@ USAGE_EXAMPLES = """
 workflow:
   scan       Run detectors, update state, show diff
   status     Score dashboard with dimension health
+  check      Evaluate the certification gate (exit 0 pass, 3 unmet)
   next       Show the next execution item from the living plan (read-only)
   backlog    Show broader backlog items not currently in execution (read-only)
   plan       Living plan: prioritize, cluster, resolve, skip, annotate
@@ -224,6 +226,7 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
     )
     _add_scan_parser(sub, langs)
     _add_status_parser(sub)
+    _add_check_parser(sub)
     _add_next_parser(sub)
     _add_backlog_parser(sub)
     add_plan_parser(sub)

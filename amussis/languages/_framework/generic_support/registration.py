@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from amussis.base.registry import DetectorMeta, register_detector
+from amussis.base.registry import DETECTORS, DetectorMeta, register_detector
 from amussis.engine.contracts.zones import ZoneRule
 from amussis.languages._framework.base.types import (
     DepGraphBuilder,
@@ -49,7 +49,11 @@ class GenericLangOptions:
     dep_graph_builder: Callable[[Path, list[str]], dict[str, dict[str, Any]]] | None = None
 
 
-def _register_generic_tool_specs(tool_specs: list[ToolSpec]) -> dict[str, FixerConfig]:
+def _register_generic_tool_specs(
+    tool_specs: list[ToolSpec],
+    *,
+    file_finder: Callable[[Path], list[str]] | None = None,
+) -> dict[str, FixerConfig]:
     fixers: dict[str, FixerConfig] = {}
     for tool in tool_specs:
         has_fixer = tool.get("fix_cmd") is not None
@@ -70,8 +74,26 @@ def _register_generic_tool_specs(tool_specs: list[ToolSpec]) -> dict[str, FixerC
             )
         )
         if has_fixer:
-            fixers[fixer_name] = make_generic_fixer(tool)
+            fixers[fixer_name] = (
+                make_generic_fixer(tool, file_finder=file_finder)
+                if file_finder is not None
+                else make_generic_fixer(tool)
+            )
     return fixers
+
+
+def declare_tool_fixer(tool_id: str, fixer_name: str) -> None:
+    """Advertise a plugin-supplied fixer for a registered tool detector.
+
+    Generic specs derive ``action_type``/``fixers`` from ``fix_cmd``. A plugin
+    that ships its own fixer for the tool declares no ``fix_cmd``, so without
+    this the detector stays ``manual_fix`` and the queue never offers
+    ``amussis autofix <fixer_name>``.
+    """
+    meta = DETECTORS.get(tool_id)
+    if meta is None:
+        raise ValueError(f"unknown tool detector: {tool_id}")
+    register_detector(replace(meta, action_type="auto_fix", fixers=(fixer_name,)))
 
 
 def _resolve_generic_extractors(
@@ -139,6 +161,7 @@ def _build_generic_phases(
     extract_fn,
     dep_graph_fn,
     custom_phases: list[DetectorPhase] | None = None,
+    file_finder: Callable[[Path], list[str]] | None = None,
 ) -> list[DetectorPhase]:
     from amussis.languages._framework.base.phase_builders import (
         detector_phase_security,
@@ -150,6 +173,9 @@ def _build_generic_phases(
         make_tool_phase(
             tool["label"], tool["cmd"], tool["fmt"], tool["id"], tool["tier"],
             capabilities=tool.get("capabilities"),
+            file_finder=file_finder,
+            target_files=bool(tool.get("target_files", False)),
+            accepted_exit_codes=tool.get("accepted_exit_codes") or (),
         )
         for tool in tool_specs
     ]

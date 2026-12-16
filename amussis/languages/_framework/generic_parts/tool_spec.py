@@ -23,6 +23,37 @@ class ToolSpec(TypedDict):
     # for an undeclared tool is unchanged, untrusted mode refuses it, and
     # the plugin-manifest test pins every shipped descriptor as valid.
     capabilities: tuple[str, ...] | None
+    # When true, the detector command is spawned as a literal argv list
+    # with absolute discovered target-file paths appended; no shell parses
+    # file names and an empty file list spawns nothing.
+    target_files: bool
+    # Nonzero exit codes that are completed tool outcomes (for linters that
+    # exit with a findings status). Every other nonzero code is an error /
+    # reduced-coverage result.
+    accepted_exit_codes: tuple[int, ...]
+    # Explicit safe scoped-fix contract: when true, ``fix_cmd`` is spawned
+    # as a direct argv command with only the selected issue files appended.
+    # Default false makes generic fixers fail closed.
+    fix_target_files: bool
+
+
+def _normalize_accepted_exit_codes(raw: Any, *, idx: int) -> tuple[int, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, (list, tuple)) or any(
+        isinstance(item, bool) or not isinstance(item, int) for item in raw
+    ):
+        raise ValueError(
+            f"tools[{idx}].accepted_exit_codes must be a list or tuple of integers"
+        )
+    return tuple(raw)
+
+
+def _normalize_bool_field(raw: dict[str, Any], key: str, *, idx: int) -> bool:
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"tools[{idx}].{key} must be a boolean")
+    return value
 
 
 def normalize_tool_specs(
@@ -76,6 +107,16 @@ def normalize_tool_specs(
         ):
             capabilities = tuple(raw_capabilities)
 
+        target_files = _normalize_bool_field(raw, "target_files", idx=idx)
+        fix_target_files = _normalize_bool_field(raw, "fix_target_files", idx=idx)
+        if fix_target_files and fix_cmd is None:
+            raise ValueError(
+                f"tools[{idx}].fix_target_files requires fix_cmd to be provided"
+            )
+        accepted_exit_codes = _normalize_accepted_exit_codes(
+            raw.get("accepted_exit_codes"), idx=idx
+        )
+
         normalized.append(
             ToolSpec(
                 label=label,
@@ -85,6 +126,9 @@ def normalize_tool_specs(
                 tier=tier_raw,
                 fix_cmd=fix_cmd,
                 capabilities=capabilities,
+                target_files=target_files,
+                accepted_exit_codes=accepted_exit_codes,
+                fix_target_files=fix_target_files,
             )
         )
     return normalized

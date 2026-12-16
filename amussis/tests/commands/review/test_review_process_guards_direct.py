@@ -255,12 +255,73 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monk
                     "I validated this review was completed without awareness of overall score "
                     "and is unbiased."
                 ),
+                drift_packet=json.loads(blind_packet.read_text(encoding="utf-8")),
             ),
         )
     assert parsed["assessments"]["naming_quality"] == 100
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "attested_external"
     assert policy["trusted"] is True
+    assert policy["provenance_label"] == "verified_blind_packet"
+
+
+def _attested_payload(
+    blind_packet: Path, packet_hash: str, packet_hmac: str
+) -> dict:
+    return {
+        "issues": [],
+        "assessments": {"naming_quality": 100},
+        "dimension_judgment": {
+            "naming_quality": {
+                "dimension_character": "mixed",
+                "score_rationale": "evidence based test fixture",
+            }
+        },
+        "provenance": {
+            "kind": "blind_review_batch_import",
+            "blind": True,
+            "runner": "claude",
+            "packet_path": str(blind_packet),
+            "packet_sha256": packet_hash,
+            "packet_hmac": packet_hmac,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("fixture_kwargs", "message"),
+    [
+        ({"include_contract": False}, "lacks a valid boolean retrospective contract"),
+        ({"retrospective": True}, "reviewed packet carried retrospective history"),
+    ],
+)
+def test_import_attested_external_refuses_contaminated_or_legacy_packet(
+    tmp_path, monkeypatch, capsys, fixture_kwargs, message
+):
+    with anchored_blind_packet(tmp_path, monkeypatch, **fixture_kwargs) as (
+        blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(
+            json.dumps(_attested_payload(blind_packet, packet_hash, packet_hmac))
+        )
+        drift_packet = json.loads(blind_packet.read_text(encoding="utf-8"))
+        with pytest.raises(ImportPayloadLoadError) as exc:
+            load_import_issues_data(
+                str(issues_path),
+                options=ImportParseOptions(
+                    attested_external=True,
+                    manual_attest=(
+                        "I validated this review was completed without awareness "
+                        "of overall score and is unbiased."
+                    ),
+                    drift_packet=drift_packet,
+                ),
+            )
+    err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
+    assert message in err
 
 
 def test_import_attested_external_rejects_empty_attestation(
@@ -360,10 +421,12 @@ def test_import_attested_external_accepts_any_harness_runner(
                     "I validated this review was completed without awareness of overall score "
                     "and is unbiased."
                 ),
+                drift_packet=json.loads(blind_packet.read_text(encoding="utf-8")),
             ),
         )
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "attested_external"
+    assert policy["provenance_label"] == "verified_blind_packet"
     assert policy["trusted"] is True
     assert parsed["assessments"] == {"naming_quality": 100}
 

@@ -518,9 +518,7 @@ NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
             confidence="high",
             summary="App Router file imports legacy next/router (prefer next/navigation).",
         ),
-        log_message=lambda count: (
-            f"       nextjs: {count} App Router files import next/router"
-        ),
+        log_message=lambda count: f"       nextjs: {count} App Router files import next/router",
     ),
     ScannerRule(
         id="mixed_routers",
@@ -590,7 +588,9 @@ NEXTJS_SPEC = FrameworkSpec(
             tier=2,
             slow=True,
             confidence="high",
-            cmd_resolver=_next_lint_command, capabilities=("reads_project_config", "executes_project_tool"),
+            cmd_resolver=_next_lint_command,
+            capabilities=("reads_project_config", "executes_project_tool"),
+            accepted_exit_codes=(0, 1),
         ),
     ),
 )

@@ -4,8 +4,13 @@ Compiler integration cases run when tsc is on PATH; unit cases cover discovery
 and failure handling without requiring Node.
 """
 
+import hashlib
 import json
+import os
+import stat
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -31,6 +36,39 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content)
     return p
+
+
+def _tree_snapshot(root: Path) -> dict[str, tuple[object, ...]]:
+    """Capture every path, mode, directory mtime and file checksum under *root*."""
+    snapshot: dict[str, tuple[object, ...]] = {}
+    root_stat = root.stat()
+    snapshot["."] = (
+        "dir",
+        root_stat.st_mtime_ns,
+        stat.S_IMODE(root_stat.st_mode),
+    )
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        current = Path(dirpath)
+        for name in dirnames:
+            entry = current / name
+            entry_stat = entry.stat()
+            snapshot[entry.relative_to(root).as_posix()] = (
+                "dir",
+                entry_stat.st_mtime_ns,
+                stat.S_IMODE(entry_stat.st_mode),
+            )
+        for name in filenames:
+            entry = current / name
+            entry_stat = entry.stat()
+            snapshot[entry.relative_to(root).as_posix()] = (
+                "file",
+                entry_stat.st_mtime_ns,
+                stat.S_IMODE(entry_stat.st_mode),
+                hashlib.sha256(entry.read_bytes()).hexdigest(),
+            )
+    return snapshot
 
 
 class TestErrorRegex:
@@ -139,7 +177,7 @@ class TestDenoFallback:
 
         monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: npx_path)
         monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
-        tsconfig = tmp_path / "tsconfig.amussis.json"
+        tsconfig = tmp_path / "tsconfig.json"
         result = ts_unused_mod._run_tsc_unused_check(tmp_path, tsconfig)
 
         assert result.stdout == ""
@@ -236,7 +274,7 @@ class TestDenoFallback:
         )
         monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
         ts_unused_mod._run_tsc_unused_check(
-            tmp_path, tmp_path / "tsconfig.amussis.json"
+            tmp_path, tmp_path / "tsconfig.json"
         )
         argv = recorded["args"]
         assert isinstance(argv, list)
@@ -286,7 +324,7 @@ class TestDenoFallback:
             lambda *_a, **_k: r"C:\Program Files\nodejs\npx.CMD",
         )
         result = ts_unused_mod._run_tsc_unused_check(
-            tmp_path, tmp_path / "tsconfig.amussis.json"
+            tmp_path, tmp_path / "tsconfig.json"
         )
         assert result.returncode == 0
         spawn = captured["spawn"]
@@ -397,7 +435,11 @@ class TestDenoFallback:
             stderr = ""
 
         def _fake_run(*args, **kwargs):
-            tsconfig_path = Path(args[0][4])
+            argv = args[0]
+            if "--showConfig" in argv:
+                recorded["show_config_path"] = Path(argv[4])
+                return subprocess.CompletedProcess(argv, 0, "{}", "")
+            tsconfig_path = Path(argv[4])
             recorded["path"] = tsconfig_path
             recorded["config"] = json.loads(tsconfig_path.read_text())
             return _Result()
@@ -411,14 +453,9 @@ class TestDenoFallback:
 
         detect_unused(api_path)
 
-        assert recorded["path"] == api_path / "tsconfig.amussis.json"
-        assert recorded["config"] == {
-            "extends": "./tsconfig.json",
-            "compilerOptions": {
-                "noUnusedLocals": True,
-                "noUnusedParameters": True,
-            },
-        }
+        assert recorded["show_config_path"] == api_path / "tsconfig.json"
+        assert recorded["path"] == api_path / "tsconfig.json"
+        assert recorded["config"] == {"include": ["src/**/*.ts"]}
         assert not (api_path / "tsconfig.amussis.json").exists()
 
     def test_detect_unused_root_deno_lock_does_not_force_fallback(
@@ -470,26 +507,844 @@ class TestDenoFallback:
         def _fake_run(project_root, tsconfig_path):
             recorded["project_root"] = project_root
             recorded["tsconfig_path"] = tsconfig_path
-            recorded["config"] = json.loads(tsconfig_path.read_text())
             return _Result()
 
+        monkeypatch.setattr(ts_unused_mod, "_show_config", lambda *_a, **_k: "{}")
         monkeypatch.setattr(ts_unused_mod, "_run_tsc_unused_check", _fake_run)
 
         entries, total = detect_unused(tmp_path / "libs/contracts")
 
+        contracts = tmp_path / "libs" / "contracts"
         assert entries == []
         assert total == 1
-        assert recorded["tsconfig_path"] == (
-            tmp_path / "libs/contracts/tsconfig.amussis.json"
+        assert recorded["project_root"] == contracts
+        assert recorded["tsconfig_path"] == contracts / "tsconfig.json"
+        assert not (contracts / "tsconfig.amussis.json").exists()
+
+
+class TestReadOnlyScanSafety:
+    """Unused checks never create, overwrite or delete files in the scan tree."""
+
+    def test_detect_unused_leaves_scan_tree_unchanged_with_sentinel(
+        self, tmp_path, monkeypatch
+    ):
+        """A pre-existing tsconfig.amussis.json is untouched and no temp files appear."""
+        project = tmp_path.resolve()
+        _write(project, "tsconfig.json", '{"include": ["src/**/*"]}\n')
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        sentinel = _write(
+            project, "tsconfig.amussis.json", '{"sentinel": true}\n'
         )
-        assert recorded["config"] == {
-            "extends": "./tsconfig.json",
-            "compilerOptions": {
-                "noUnusedLocals": True,
-                "noUnusedParameters": True,
-            },
-        }
-        assert not (tmp_path / "libs/contracts/tsconfig.amussis.json").exists()
+        sentinel_bytes = sentinel.read_bytes()
+        before = _tree_snapshot(project)
+        compiled: list[Path] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            if "--showConfig" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps({"files": ["src/app.ts"], "references": []}),
+                    "",
+                )
+            compiled.append(Path(argv[4]))
+            return subprocess.CompletedProcess(
+                argv,
+                1,
+                "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
+                "",
+            )
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        entries, total = detect_unused(project)
+
+        assert [entry["name"] for entry in entries] == ["unused"]
+        assert total == 1
+        assert compiled == [project / "tsconfig.json"]
+        assert sentinel.read_bytes() == sentinel_bytes
+        assert _tree_snapshot(project) == before
+
+    def test_reference_config_uses_external_anchored_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        """Reference-bearing configs get a unique external wrapper anchored to the config dir."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {
+                    "include": ["src/**/*"],
+                    "references": [{"path": "./tsconfig.lib.json"}],
+                }
+            ),
+        )
+        _write(project, "tsconfig.lib.json", '{"include": ["src/**/*"]}\n')
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        (project / "node_modules" / "@types").mkdir(parents=True)
+        before = _tree_snapshot(project)
+        show_calls: list[Path] = []
+        compiled: list[dict[str, object]] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            config_arg = Path(argv[4])
+            if "--showConfig" in argv:
+                show_calls.append(config_arg)
+                if config_arg.name == "tsconfig.json":
+                    return subprocess.CompletedProcess(
+                        argv,
+                        0,
+                        json.dumps(
+                            {
+                                "files": ["src/app.ts"],
+                                "references": [{"path": "./tsconfig.lib.json"}],
+                                "compilerOptions": {},
+                            }
+                        ),
+                        "",
+                    )
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps({"files": ["src/app.ts"], "references": []}),
+                    "",
+                )
+            if config_arg.name == "tsconfig.amussis.json":
+                payload = json.loads(config_arg.read_text(encoding="utf-8"))
+                compiled.append(
+                    {
+                        "path": config_arg,
+                        "payload": payload,
+                        "wrapper_existed": config_arg.exists(),
+                    }
+                )
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
+                    "",
+                )
+            compiled.append({"path": config_arg, "payload": None})
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        entries, _ = detect_unused(project)
+
+        assert [entry["name"] for entry in entries] == ["unused"]
+        wrapper_calls = [
+            call for call in compiled if call["payload"] is not None
+        ]
+        assert len(wrapper_calls) == 1
+        wrapper_path = wrapper_calls[0]["path"]
+        payload = wrapper_calls[0]["payload"]
+        assert wrapper_calls[0]["wrapper_existed"] is True
+        assert isinstance(wrapper_path, Path)
+        assert not wrapper_path.resolve().is_relative_to(project)
+        assert not wrapper_path.exists()
+        assert not wrapper_path.parent.exists()
+        assert payload["extends"] == str(project / "tsconfig.json")
+        assert payload["files"] == [str((project / "src/app.ts").resolve())]
+        assert payload["include"] == []
+        assert payload["exclude"] == []
+        compiler_options = payload["compilerOptions"]
+        assert compiler_options["noUnusedLocals"] is True
+        assert compiler_options["noUnusedParameters"] is True
+        assert "rootDir" not in compiler_options
+        assert str((project / "node_modules" / "@types").resolve()) in (
+            compiler_options["typeRoots"]
+        )
+        assert (project / "tsconfig.json") in show_calls
+        assert (project / "tsconfig.lib.json") in show_calls
+        assert _tree_snapshot(project) == before
+
+    @pytest.mark.parametrize(
+        "shown",
+        [
+            "",
+            "not json",
+            "[]",
+            "null",
+            '{"references": "bad"}',
+            '{"references": [null, 1, {"path": 2}]}',
+        ],
+    )
+    def test_malformed_show_config_runs_the_original_project(
+        self, tmp_path, monkeypatch, shown
+    ):
+        """Without a usable effective config, tsc's own program is the authority."""
+        project = tmp_path.resolve()
+        _write(project, "tsconfig.json", "{}\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        compiled: list[Path] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            if "--showConfig" in argv:
+                return subprocess.CompletedProcess(argv, 0, shown, "")
+            compiled.append(Path(argv[4]))
+            return subprocess.CompletedProcess(
+                argv,
+                1,
+                "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
+                "",
+            )
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        entries, _ = detect_unused(project)
+
+        assert [entry["name"] for entry in entries] == ["unused"]
+        assert compiled == [project / "tsconfig.json"]
+        assert _tree_snapshot(project) == before
+
+    def test_solution_style_root_runs_the_original_project(
+        self, tmp_path, monkeypatch
+    ):
+        """A files: [] root has no program of its own; no file set is synthesized."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {"files": [], "references": [{"path": "./tsconfig.lib.json"}]}
+            ),
+        )
+        _write(project, "tsconfig.lib.json", "{}\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        compiled: list[Path] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            config_arg = Path(argv[4])
+            if "--showConfig" in argv:
+                payload: dict[str, object] = {"compilerOptions": {}}
+                if config_arg.name == "tsconfig.json":
+                    payload["references"] = [{"path": "./tsconfig.lib.json"}]
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps(payload), ""
+                )
+            compiled.append(config_arg)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        entries, _ = detect_unused(project)
+
+        assert entries == []
+        assert compiled == [
+            project / "tsconfig.json",
+            project / "tsconfig.lib.json",
+        ]
+        assert _tree_snapshot(project) == before
+
+    def test_unresolved_extends_chain_refuses_the_wrapper(
+        self, tmp_path, monkeypatch
+    ):
+        """An exports-mapped package target cannot be proven; refuse to wrap."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {
+                    "extends": "my-base",
+                    "references": [{"path": "./tsconfig.lib.json"}],
+                }
+            ),
+        )
+        _write(project, "tsconfig.lib.json", "{}\n")
+        _write(
+            project,
+            "node_modules/my-base/package.json",
+            json.dumps(
+                {"name": "my-base", "exports": {".": "./configs/base.json"}}
+            ),
+        )
+        _write(
+            project,
+            "node_modules/my-base/configs/base.json",
+            json.dumps({"compilerOptions": {"strict": True}}),
+        )
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        compile_calls: list = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            if "--showConfig" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "files": ["src/app.ts"],
+                            "references": [{"path": "./tsconfig.lib.json"}],
+                            "compilerOptions": {},
+                        }
+                    ),
+                    "",
+                )
+            compile_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        with pytest.raises(CommandError, match="extends chain could not be resolved"):
+            detect_unused(project)
+
+        assert compile_calls == []
+        assert _tree_snapshot(project) == before
+
+    def test_suffix_extends_configdir_is_refused(self, tmp_path, monkeypatch):
+        """`./tsconfig.base` resolves to tsconfig.base.json; its ${configDir} counts."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.base.json",
+            json.dumps(
+                {"compilerOptions": {"baseUrl": "${configDir}/src"}}
+            ),
+        )
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {
+                    "extends": "./tsconfig.base",
+                    "references": [{"path": "./tsconfig.lib.json"}],
+                }
+            ),
+        )
+        _write(project, "tsconfig.lib.json", "{}\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        compile_calls: list = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            if "--showConfig" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "files": ["src/app.ts"],
+                            "references": [{"path": "./tsconfig.lib.json"}],
+                            "compilerOptions": {},
+                        }
+                    ),
+                    "",
+                )
+            compile_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        with pytest.raises(CommandError, match="configDir"):
+            detect_unused(project)
+
+        assert compile_calls == []
+        assert _tree_snapshot(project) == before
+
+    def test_package_extends_configdir_is_refused(self, tmp_path, monkeypatch):
+        """A bare-package base is reached through node_modules; its ${configDir} counts."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "node_modules/my-base/package.json",
+            json.dumps({"name": "my-base"}),
+        )
+        _write(
+            project,
+            "node_modules/my-base/tsconfig.json",
+            json.dumps(
+                {"compilerOptions": {"baseUrl": "${configDir}/src"}}
+            ),
+        )
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {
+                    "extends": "my-base",
+                    "references": [{"path": "./tsconfig.lib.json"}],
+                }
+            ),
+        )
+        _write(project, "tsconfig.lib.json", "{}\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        compile_calls: list = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            if "--showConfig" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "files": ["src/app.ts"],
+                            "references": [{"path": "./tsconfig.lib.json"}],
+                            "compilerOptions": {},
+                        }
+                    ),
+                    "",
+                )
+            compile_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        with pytest.raises(CommandError, match="configDir"):
+            detect_unused(project)
+
+        assert compile_calls == []
+        assert _tree_snapshot(project) == before
+
+    def test_wrapper_anchors_empty_type_roots_without_project_types(
+        self, tmp_path, monkeypatch
+    ):
+        """Without ancestor @types, wrapper pins an empty anchored typeRoots."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps({"references": [{"path": "./tsconfig.lib.json"}]}),
+        )
+        _write(project, "tsconfig.lib.json", "{}\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        wrappers: list[dict] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            config_arg = Path(argv[4])
+            if "--showConfig" in argv:
+                if config_arg.name == "tsconfig.json":
+                    return subprocess.CompletedProcess(
+                        argv,
+                        0,
+                        json.dumps(
+                            {
+                                "files": ["src/app.ts"],
+                                "references": [
+                                    {"path": "./tsconfig.lib.json"}
+                                ],
+                            }
+                        ),
+                        "",
+                    )
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps({"files": [], "references": []}),
+                    "",
+                )
+            if config_arg.name == "tsconfig.amussis.json":
+                wrappers.append(
+                    json.loads(config_arg.read_text(encoding="utf-8"))
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        detect_unused(project)
+
+        assert len(wrappers) == 1
+        assert wrappers[0]["compilerOptions"]["typeRoots"] == []
+
+    def test_detect_unused_follows_project_references_without_tree_writes(
+        self, tmp_path, monkeypatch
+    ):
+        """Reference traversal still finds TS6133 in a referenced config."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {
+                    "files": ["src/root.ts"],
+                    "references": [{"path": "./tsconfig.lib.json"}],
+                }
+            ),
+        )
+        _write(project, "tsconfig.lib.json", '{"include": ["src/**/*"]}\n')
+        _write(project, "src/root.ts", "export const root = 1;\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        show_calls: list[Path] = []
+        compiled: list[Path] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            config_arg = Path(argv[4])
+            if "--showConfig" in argv:
+                show_calls.append(config_arg)
+                if config_arg.name == "tsconfig.json":
+                    return subprocess.CompletedProcess(
+                        argv,
+                        0,
+                        json.dumps(
+                            {
+                                "files": ["src/root.ts"],
+                                "references": [
+                                    {"path": "./tsconfig.lib.json"}
+                                ],
+                                "compilerOptions": {},
+                            }
+                        ),
+                        "",
+                    )
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "files": ["src/app.ts"],
+                            "references": [],
+                            "compilerOptions": {},
+                        }
+                    ),
+                    "",
+                )
+            compiled.append(config_arg)
+            if config_arg.name == "tsconfig.lib.json":
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
+                    "",
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        entries, total = detect_unused(project)
+
+        assert total == 2
+        assert [entry["name"] for entry in entries] == ["unused"]
+        assert (project / "tsconfig.json") in show_calls
+        assert (project / "tsconfig.lib.json") in show_calls
+        assert (project / "tsconfig.lib.json") in compiled
+        wrapper_calls = [
+            path for path in compiled if path.name == "tsconfig.amussis.json"
+        ]
+        assert len(wrapper_calls) == 1
+        assert not wrapper_calls[0].resolve().is_relative_to(project)
+        assert not wrapper_calls[0].exists()
+        assert _tree_snapshot(project) == before
+
+    @pytest.mark.parametrize("source", ["env", "tempdir"])
+    def test_detect_unused_refuses_temp_base_inside_scan_tree(
+        self, tmp_path, monkeypatch, source
+    ):
+        """A temporary directory inside the scanned tree is refused before any spawn."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps({"references": [{"path": "./tsconfig.lib.json"}]}),
+        )
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        inside = project / "tmp-inside"
+        inside.mkdir()
+        if source == "env":
+            monkeypatch.setattr(tempfile, "tempdir", None)
+            monkeypatch.setenv("TMPDIR", str(inside))
+        else:
+            monkeypatch.setattr(tempfile, "tempdir", str(inside))
+        before = _tree_snapshot(project)
+        calls: list = []
+
+        def _fake_run(*args, **kwargs):
+            calls.append(args[0])
+            return subprocess.CompletedProcess(args[0], 0, "{}", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        with pytest.raises(CommandError, match="inside the scanned project tree"):
+            detect_unused(project)
+
+        assert calls == []
+        assert list(inside.iterdir()) == []
+        assert _tree_snapshot(project) == before
+
+    def test_detect_unused_rejects_configdir_chain_without_temp_write(
+        self, tmp_path, monkeypatch
+    ):
+        """Inherited ${configDir} semantics cannot survive a temp wrapper; refuse."""
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.base.json",
+            json.dumps(
+                {"compilerOptions": {"baseUrl": "${configDir}/src"}}
+            ),
+        )
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps(
+                {
+                    "extends": "./tsconfig.base.json",
+                    "references": [{"path": "./tsconfig.lib.json"}],
+                }
+            ),
+        )
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        before = _tree_snapshot(project)
+        compile_calls: list = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            if "--showConfig" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps(
+                        {
+                            "files": ["src/app.ts"],
+                            "references": [{"path": "./tsconfig.lib.json"}],
+                            "compilerOptions": {},
+                        }
+                    ),
+                    "",
+                )
+            compile_calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        with pytest.raises(CommandError, match="configDir"):
+            detect_unused(project)
+
+        assert compile_calls == []
+        assert _tree_snapshot(project) == before
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+    def test_detect_unused_succeeds_in_read_only_checkout(
+        self, tmp_path, monkeypatch
+    ):
+        """A read-only checkout must not fail because detection needs temp space."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            pytest.skip("root ignores read-only permissions")
+        project = tmp_path.resolve()
+        _write(
+            project,
+            "tsconfig.json",
+            json.dumps({"references": [{"path": "./tsconfig.lib.json"}]}),
+        )
+        _write(project, "tsconfig.lib.json", "{}\n")
+        _write(project, "src/app.ts", "const unused = 1;\n")
+        compiled: list[Path] = []
+
+        def _fake_run(*args, **kwargs):
+            argv = args[0]
+            config_arg = Path(argv[4])
+            if "--showConfig" in argv:
+                if config_arg.name == "tsconfig.json":
+                    return subprocess.CompletedProcess(
+                        argv,
+                        0,
+                        json.dumps(
+                            {
+                                "files": ["src/app.ts"],
+                                "references": [
+                                    {"path": "./tsconfig.lib.json"}
+                                ],
+                                "compilerOptions": {},
+                            }
+                        ),
+                        "",
+                    )
+                return subprocess.CompletedProcess(
+                    argv,
+                    0,
+                    json.dumps({"files": [], "references": []}),
+                    "",
+                )
+            compiled.append(config_arg)
+            if config_arg.name == "tsconfig.amussis.json":
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    "src/app.ts(1,7): error TS6133: 'unused' is declared but its value is never read.\n",
+                    "",
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+
+        permissions: list[tuple[Path, int]] = []
+        entries = sorted(
+            project.rglob("*"),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        )
+        for path in entries:
+            permissions.append((path, stat.S_IMODE(path.stat().st_mode)))
+        permissions.append(
+            (project, stat.S_IMODE(project.stat().st_mode))
+        )
+        try:
+            for path, _ in permissions:
+                path.chmod(0o555 if path.is_dir() else 0o444)
+            found, _ = detect_unused(project)
+        finally:
+            for path, mode in permissions:
+                path.chmod(mode)
+
+        assert [entry["name"] for entry in found] == ["unused"]
+        wrappers = [
+            path for path in compiled if path.name == "tsconfig.amussis.json"
+        ]
+        assert len(wrappers) == 1
+        assert not wrappers[0].resolve().is_relative_to(project)
+        assert not wrappers[0].exists()
+        assert not wrappers[0].parent.exists()
+
+    def test_concurrent_reference_scans_use_unique_external_wrappers(
+        self, tmp_path, monkeypatch
+    ):
+        """Concurrent scans get distinct temp dirs outside the tree and clean up."""
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        projects: list[Path] = []
+        for name in ("one", "two"):
+            project = tmp_path.resolve() / name
+            _write(
+                project,
+                "tsconfig.json",
+                json.dumps({"references": [{"path": "./lib/tsconfig.lib.json"}]}),
+            )
+            _write(
+                project,
+                "lib/tsconfig.lib.json",
+                '{"include": ["../src/**/*"]}\n',
+            )
+            _write(project, "src/app.ts", "const unused = 1;\n")
+            projects.append(project)
+        barrier = threading.Barrier(2)
+        lock = threading.Lock()
+        wrappers: list[tuple[Path, dict]] = []
+
+        def _fake_show_config(project_root, tsconfig_path):
+            if tsconfig_path.name == "tsconfig.json":
+                return json.dumps(
+                    {
+                        "files": ["src/app.ts"],
+                        "references": [{"path": "./lib/tsconfig.lib.json"}],
+                    }
+                )
+            return json.dumps({"files": [], "references": []})
+
+        def _fake_check(project_root, tsconfig_path):
+            if tsconfig_path.name == "tsconfig.amussis.json":
+                payload = json.loads(tsconfig_path.read_text(encoding="utf-8"))
+                with lock:
+                    wrappers.append((tsconfig_path, payload))
+                barrier.wait(timeout=10)
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        monkeypatch.setattr(ts_unused_mod, "_show_config", _fake_show_config)
+        monkeypatch.setattr(ts_unused_mod, "_run_tsc_unused_check", _fake_check)
+        errors: list[BaseException] = []
+
+        def _run(project: Path) -> None:
+            try:
+                detect_unused(project)
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+                try:
+                    barrier.abort()
+                except Exception:
+                    pass
+
+        threads = [
+            threading.Thread(target=_run, args=(project,))
+            for project in projects
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+
+        assert not any(thread.is_alive() for thread in threads)
+        assert errors == []
+        assert len(wrappers) == 2
+        assert wrappers[0][0] != wrappers[1][0]
+        assert wrappers[0][0].parent != wrappers[1][0].parent
+        for wrapper_path, payload in wrappers:
+            assert wrapper_path.name == "tsconfig.amussis.json"
+            assert not wrapper_path.resolve().is_relative_to(tmp_path.resolve())
+            assert payload["extends"].endswith("/tsconfig.json")
+            assert not wrapper_path.exists()
+            assert not wrapper_path.parent.exists()
 
 
 class TestCompilerInvocationFailure:
@@ -834,7 +1689,7 @@ class TestUntrustedTscConsent:
         )
         with runtime_scope(runtime), pytest.raises(CommandError) as excinfo:
             ts_unused_mod._run_tsc_unused_check(
-                tmp_path, tmp_path / "tsconfig.amussis.json"
+                tmp_path, tmp_path / "tsconfig.json"
             )
         assert calls == []
         assert "--allow-tool-execution executes_project_tool" in excinfo.value.message
@@ -855,7 +1710,7 @@ class TestUntrustedTscConsent:
         )
         with runtime_scope(runtime), pytest.raises(CommandError) as excinfo:
             ts_unused_mod._run_tsc_unused_check(
-                tmp_path, tmp_path / "tsconfig.amussis.json"
+                tmp_path, tmp_path / "tsconfig.json"
             )
         assert calls == []
         assert "--allow-tool-execution reads_project_config" in excinfo.value.message
@@ -877,7 +1732,7 @@ class TestUntrustedTscConsent:
         )
         with runtime_scope(runtime):
             result = ts_unused_mod._run_tsc_unused_check(
-                tmp_path, tmp_path / "tsconfig.amussis.json"
+                tmp_path, tmp_path / "tsconfig.json"
             )
         assert len(calls) == 1
         assert result.returncode == 0
@@ -895,3 +1750,46 @@ class TestUntrustedTscConsent:
             shown = ts_unused_mod._show_config(tmp_path, tmp_path / "tsconfig.json")
         assert shown is None
         assert calls == []
+
+    def test_untrusted_detect_unused_refuses_before_any_temp_write(
+        self, tmp_path, monkeypatch
+    ):
+        """Consent refusal precedes even external temp creation and showConfig."""
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+        _write(
+            tmp_path,
+            "tsconfig.json",
+            json.dumps({"references": [{"path": "./tsconfig.lib.json"}]}),
+        )
+        _write(tmp_path, "src/app.ts", "const unused = 1;\n")
+        sentinel = _write(
+            tmp_path, "tsconfig.amussis.json", '{"sentinel": true}\n'
+        )
+        before = _tree_snapshot(tmp_path)
+        calls: list = []
+        temp_calls: list = []
+
+        def _bomb_temp(*args, **kwargs):
+            temp_calls.append((args, kwargs))
+            raise AssertionError("temp dir created before consent refusal")
+
+        def _fake_run(*args, **kwargs):
+            calls.append(args[0])
+            return subprocess.CompletedProcess(args[0], 0, "{}", "")
+
+        monkeypatch.setattr(ts_unused_mod, "TemporaryDirectory", _bomb_temp)
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _fake_run)
+        runtime = RuntimeContext(
+            project_root=tmp_path,
+            untrusted_project=True,
+            allowed_tool_capabilities=frozenset(),
+        )
+        with runtime_scope(runtime), pytest.raises(CommandError) as excinfo:
+            detect_unused(tmp_path)
+
+        assert calls == []
+        assert temp_calls == []
+        assert "tool execution refused" in excinfo.value.message
+        assert sentinel.read_bytes() == b'{"sentinel": true}\n'
+        assert _tree_snapshot(tmp_path) == before

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from amussis.base.discovery.backup_rotation import backup_path
+from amussis.base.discovery.backup_rotation import backup_path, read_document_text
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.engine._plan.lifecycle.mode import migrate_legacy_phase
 from amussis.engine._plan.persistence.backup import _quarantine_copy
@@ -65,7 +65,7 @@ def _read_plan_payload(plan_path: Path) -> dict[str, Any]:
     parsed document when validation rejects it: the protection record inside
     it is the only copy of that user intent a degraded load can carry.
     """
-    data = json.loads(plan_path.read_text(encoding="utf-8"))
+    data = json.loads(read_document_text(plan_path))
     if not isinstance(data, dict):
         raise ValueError("Plan file root must be a JSON object.")
     return data

@@ -66,11 +66,9 @@ int calculate({parameters}) {{ return {expression}; }}
     legacy = extract_functions(tmp_path)
     legacy_snapshot = [asdict(fn) for fn in legacy]
     legacy_entries, _ = detect_signature_variance(legacy)
-    assert {entry["name"] for entry in legacy_entries} == {
-        "test",
-        "MaterialApp",
-        "calculate",
-    }
+    # Legacy extraction still reads callsite arguments as ``params``, but
+    # signature variance now compares semantic shape, not argument names.
+    assert {entry["name"] for entry in legacy_entries} == {"calculate"}
 
     declarations = signatures.extract_signature_functions(tmp_path)
     entries, _ = detect_signature_variance(declarations)

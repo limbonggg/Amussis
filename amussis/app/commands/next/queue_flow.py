@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from amussis.app.commands.helpers.certification import evaluate_command_certification
 from amussis.app.commands.helpers.guardrails import triage_guardrail_messages
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
@@ -85,6 +86,7 @@ class QueueViewInvocation:
     view: QueueViewConfig
     deps: QueueRenderDeps
     phase_snapshot: object | None = None
+    evaluation: object | None = None
 
 
 EXECUTION_QUEUE_VIEW = QueueViewConfig(
@@ -215,15 +217,7 @@ def _write_next_payload(
 
 
 def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
-    """Render and persist the empty queue state.
-
-    The machine-output flags are honoured *first* and the narrative is computed,
-    exactly as the non-empty sibling does. They used to be ignored here, so ``next --format json``
-    printed prose with exit 0 and ``--output FILE`` wrote nothing -- leaving the
-    previous run's file in place. An empty queue is the moment an agent's poll
-    loop most needs the artifact to be refreshed, not the moment it silently
-    stops.
-    """
+    """Render and persist the empty queue state."""
     args = inv.args
     queue = inv.queue
     items = inv.items
@@ -240,7 +234,7 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
     show_plan_context = inv.view.show_plan_context
     resolve_lang_fn = inv.deps.resolve_lang_fn
     explain_snapshot = inv.explain_snapshot
-    strict_score = measured_score_snapshot(state).strict
+    strict_score = (getattr(inv.evaluation, "strict_target", {}) or {}).get("current")
     plan_start_strict = None
     breakdown = None
     if show_plan_context:
@@ -255,7 +249,11 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
     narrative = compute_narrative(
         state,
         context=NarrativeContext(
-            lang=lang_name, command=command_name, plan=plan_data, config=inv.config
+            lang=lang_name,
+            command=command_name,
+            plan=plan_data,
+            config=inv.config,
+            certification=inv.evaluation,
         ),
     )
     payload = _write_next_payload(
@@ -293,7 +291,12 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
         ),
         status=opts.status,
         full_queue_total=breakdown.queue_total if breakdown else None,
+        strict_target=getattr(inv.evaluation, "strict_target", None),
     )
+    if show_plan_context:
+        next_nudges_mod.render_subjective_followup_summary(
+            state, target_strict_score=target_strict
+        )
 
 
 def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
@@ -334,13 +337,14 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
     )
     if show_plan_context and not opts.explain and inv.phase_snapshot is not None:
         _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
-    strict_score = measured_score_snapshot(state).strict
+    strict_score = (getattr(inv.evaluation, "strict_target", {}) or {}).get("current")
     if _show_empty_queue(
         queue,
         strict_score,
         plan_start_strict=plan_start_strict,
         plan_start_qualification=plan_start_qualification(plan_for_queue),
         target_strict=target_strict,
+        strict_target=getattr(inv.evaluation, "strict_target", None),
     ):
         return
 
@@ -369,6 +373,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
             plan_start_strict=plan_start_strict,
             plan_start_qualification=plan_start_qualification(plan_for_queue),
             breakdown=breakdown,
+            strict_target=getattr(inv.evaluation, "strict_target", None),
         )
     print()
 
@@ -376,7 +381,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         print_agent_guidance(
             "Start working on the task above. When done:"
             " `amussis plan resolve`. Full queue:"
-            " `amussis plan show`."
+            " `amussis plan queue --top 0`."
         )
 
 
@@ -471,7 +476,11 @@ def _render_non_empty_queue(*, inv: QueueViewInvocation) -> None:
     narrative = compute_narrative(
         state,
         context=NarrativeContext(
-            lang=lang_name, command=view.command_name, plan=plan_data, config=inv.config
+            lang=lang_name,
+            command=view.command_name,
+            plan=plan_data,
+            config=inv.config,
+            certification=inv.evaluation,
         ),
     )
     payload = _write_next_payload(
@@ -506,7 +515,9 @@ def _build_and_render_queue_view(
     opts = NextOptions.from_args(args)
     guardrail_warnings = triage_guardrail_messages(state=state)
     target_strict = target_strict_score_from_config(config)
-
+    evaluation = evaluate_command_certification(state, config)
+    if isinstance(evaluation.state, dict):
+        state = evaluation.state
     plan = deps.load_plan_fn()
     plan_for_queue = plan
     plan_data = _plan_data_for_view(plan, show_plan_context=view.show_plan_context)
@@ -527,8 +538,6 @@ def _build_and_render_queue_view(
         collapse_plan_clusters=view.collapse_plan_clusters,
     )
 
-    # One context snapshot serves both surfaces: --explain's Mode block and
-    # plain next's Phase line must never disagree, so the scoped rebuild is shared.
     context_snapshot = None
     if opts.explain or view.show_plan_context:
         context_snapshot = (
@@ -561,24 +570,15 @@ def _build_and_render_queue_view(
         )
 
     phase_snapshot = context_snapshot if view.show_plan_context else None
-
     inv = QueueViewInvocation(
-        args=args,
-        state=state,
-        config=config,
-        plan_for_queue=plan_for_queue,
-        plan_data=plan_data,
-        ctx=ctx,
-        queue=queue,
-        items=items,
+        args=args, state=state,
+        config=config, ctx=ctx,
+        plan_for_queue=plan_for_queue, plan_data=plan_data,
+        queue=queue, items=items, opts=opts, target_strict=target_strict,
         cluster_filter=effective_cluster if view.collapse_plan_clusters else None,
-        opts=opts,
-        target_strict=target_strict,
-        guardrail_warnings=guardrail_warnings,
-        explain_snapshot=explain_snapshot,
-        phase_snapshot=phase_snapshot,
-        view=view,
-        deps=deps,
+        guardrail_warnings=guardrail_warnings, explain_snapshot=explain_snapshot,
+        phase_snapshot=phase_snapshot, evaluation=evaluation,
+        view=view, deps=deps,
     )
 
     if not items:

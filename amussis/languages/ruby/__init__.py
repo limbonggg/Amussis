@@ -17,7 +17,9 @@ generic_tool_lang(
             "fmt": "rubocop",
             "id": "rubocop_offense",
             "tier": 2,
+            "accepted_exit_codes": [0, 1],
             "fix_cmd": "rubocop --auto-correct",
+            "fix_target_files": True,
             "capabilities": ["reads_project_config"],
         },
     ],
@@ -30,7 +32,7 @@ generic_tool_lang(
         "bin",
     ],
     depth="shallow",
-    default_src="lib",
+    default_src=".",
     external_test_dirs=["spec", "test"],
     detect_markers=[
         "Gemfile",

@@ -79,6 +79,7 @@ def test_the_plan_lock_wraps_the_whole_read_modify_write(
         persist_state,
         sync_cycle_meta,
         on_boundary_verdict,
+        scan_path=None,
     ) -> None:
         events.append(("body", plan_path))
 

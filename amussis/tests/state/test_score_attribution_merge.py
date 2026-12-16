@@ -341,6 +341,7 @@ def _carry_fixture(tmp_path) -> dict:
         MergeScanOptions(
             lang="python",
             potentials=dict(CARRY_FAST_POTENTIALS),
+            include_slow=False,
             project_root=str(tmp_path),
             force_resolve=True,
         ),
@@ -383,7 +384,11 @@ def test_scan_after_carry_attributes_the_published_movement(tmp_path):
     merge_mod.merge_scan(
         state,
         [_issue("unused", "new.py", "u0")],
-        MergeScanOptions(lang="python", potentials=dict(CARRY_FAST_POTENTIALS)),
+        MergeScanOptions(
+            lang="python",
+            potentials=dict(CARRY_FAST_POTENTIALS),
+            include_slow=False,
+        ),
     )
     after = state["objective_score"]
     payload = state["scan_history"][-1]["score_attribution"]

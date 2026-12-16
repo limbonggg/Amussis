@@ -317,11 +317,40 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
 
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         from amussis.languages._framework.treesitter.analysis.unused_imports import (
+            UNSUPPORTED_UNUSED_IMPORTS_REASON,
             detect_unused_imports,
+            unused_imports_unavailable_reason,
         )
 
         file_list = _phase_file_list(path, lang)
         issues: list[Issue] = []
+        unavailable = (
+            unused_imports_unavailable_reason(spec) if file_list else None
+        )
+        if unavailable is not None:
+            _record_detector_coverage(
+                lang,
+                DetectorCoverageStatus(
+                    detector="unused",
+                    status="reduced",
+                    confidence=0.0,
+                    summary=(
+                        "Unused imports analysis is unavailable for "
+                        f"{spec.grammar}: {unavailable}."
+                    ),
+                    impact=(
+                        "Unused-import findings are missing for this scan; a clean "
+                        "result is not evidence that the imports are unused-clean."
+                    ),
+                    remediation=(
+                        "Use a language-native analyzer that resolves libraries "
+                        "and extensions for unused-import checks."
+                    ),
+                    tool="tree-sitter",
+                    reason=UNSUPPORTED_UNUSED_IMPORTS_REASON,
+                ),
+            )
+            return [], {}
 
         try:
             entries, scanned = detect_unused_imports(file_list, spec, scan_path=path)

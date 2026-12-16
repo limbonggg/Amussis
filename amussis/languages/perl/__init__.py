@@ -8,10 +8,11 @@ generic_tool_lang(
     tools=[
         {
             "label": "perlcritic",
-            "cmd": "perlcritic --quiet --severity=1 . 2>&1",
+            "cmd": "perlcritic --quiet --severity=1 --verbose 1 . 2>&1",
             "fmt": "gnu",
             "id": "perlcritic_violation",
             "tier": 2,
+            "accepted_exit_codes": [0, 2],
             "capabilities": ["reads_project_config"],
         },
     ],

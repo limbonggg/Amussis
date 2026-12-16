@@ -70,6 +70,7 @@ def _run_prepare(
     *,
     anchor_key: str | None = _ANCHOR_KEY,
     packet_dir: Path | None = None,
+    retrospective: bool = False,
 ) -> tuple[dict, str]:
     """Run ``do_prepare`` hermetically; return (write_query payload, stdout+stderr).
 
@@ -82,7 +83,11 @@ def _run_prepare(
         monkeypatch.delenv(REVIEW_ANCHOR_ENV, raising=False)
     else:
         monkeypatch.setenv(REVIEW_ANCHOR_ENV, anchor_key)
-    args = SimpleNamespace(path=".", dimensions=None)
+    args = SimpleNamespace(
+        path=".",
+        dimensions=None,
+        retrospective=retrospective,
+    )
     captured: dict = {}
 
     def _fake_write_query(payload):
@@ -100,6 +105,15 @@ def _run_prepare(
                     "workflow": [],
                     "narrative": {"headline": "x"},
                     "config": {},
+                    "prepared_packet_contract": {
+                        "path": str(tmp_path),
+                        "state_path": str(tmp_path / "state.json"),
+                        "dimensions": ["naming_quality"],
+                        "config_hash": "contract-hash-internals",
+                        "retrospective": retrospective,
+                        "retrospective_max_issues": 30,
+                        "retrospective_max_batch_items": 20,
+                    },
                     # Production stamps this in packet/build.py; the mock
                     # bypasses that seam, so carry it explicitly.
                     "session_baseline": {"scan_count": 0},
@@ -188,6 +202,17 @@ def test_prepare_prints_exact_provenance_block_when_anchor_set(
     assert provenance["packet_hmac"] == real_hmac
     assert provenance["kind"] == BLIND_PROVENANCE_KIND
     assert provenance["runner"] == _expected_runner()
+    assert provenance["retrospective"] is False
+    assert "Trusted import (--attested-external) needs this exact" in out
+    # Query is the blind projection plus operational metadata: no full-packet
+    # narrative/contract internals, and the retrospective contract rides the
+    # blind bytes bound by SHA/HMAC.
+    assert captured["retrospective"] is False
+    assert captured["retrospective_max_issues"] == 30
+    assert captured["retrospective_max_batch_items"] == 20
+    assert "prepared_packet_contract" not in captured
+    assert "narrative" not in captured
+    assert "contract-hash-internals" not in json.dumps(captured)
 
 
 def test_printed_packet_path_is_project_relative(tmp_path, capsys, monkeypatch):
@@ -291,7 +316,32 @@ def test_no_provenance_block_without_anchor_key(
     assert '"provenance"' not in out
     assert '"packet_path"' not in out
     assert "Trusted import (--attested-external) needs this exact" not in out
+    assert "cannot verify via --attested-external" in out
+    assert "--operator-attested --attest" in out
+    assert "unverified" in out.lower()
+    assert "not certified or independent evidence" in out
     assert REVIEW_ANCHOR_ENV in out
+
+
+def test_retrospective_packet_annotates_provenance_as_not_attested_valid(
+    tmp_path, capsys, monkeypatch
+):
+    captured, out = _run_prepare(
+        tmp_path, capsys, monkeypatch, retrospective=True
+    )
+
+    assert captured["retrospective"] is True
+    assert captured["retrospective_max_issues"] == 30
+    assert captured["retrospective_max_batch_items"] == 20
+    assert "Trusted import (--attested-external) needs this exact" not in out
+    assert "NOT valid for --attested-external" in out
+    assert "--no-retrospective" in out
+    assert "--operator-attested --attest" in out
+    assert "unverified" in out.lower()
+    assert "not certified or independent evidence" in out
+    # The block is still emitted, annotated, with the honest flag bound.
+    provenance, _raw = _extract_provenance_block(out)
+    assert provenance["retrospective"] is True
 
 
 def test_kind_and_runner_come_from_policy_constants(tmp_path, capsys, monkeypatch):

@@ -18,7 +18,11 @@ from typing import Any
 
 import pytest
 
-from amussis.base.discovery.backup_rotation import parses_as_json_object
+from amussis.base.discovery import backup_rotation
+from amussis.base.discovery.backup_rotation import (
+    DOCUMENT_MAX_BYTES,
+    parses_as_json_object,
+)
 from amussis.engine._state.schema import CURRENT_VERSION
 from amussis.state_io import load_state, save_state
 
@@ -263,6 +267,98 @@ def test_quarantine_copy_never_overwrites_a_link_target(tmp_path):
     assert preserved.name == "state-python.json.corrupted.1"
     assert preserved.read_text(encoding="utf-8") == "not json"
     assert inside.read_text(encoding="utf-8") == "do not overwrite through the link"
+
+
+def test_document_read_cap_is_64_mib() -> None:
+    assert DOCUMENT_MAX_BYTES == 64 * 1024 * 1024
+
+
+def test_read_document_bytes_enforces_exact_cap(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    path.write_bytes(b"x" * 64)
+
+    assert backup_rotation.read_document_bytes(path, max_bytes=64) == b"x" * 64
+    with pytest.raises(ValueError, match="63-byte"):
+        backup_rotation.read_document_bytes(path, max_bytes=63)
+
+
+def test_load_json_refuses_oversized_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "state.json"
+    path.write_text('{"version": 7}', encoding="utf-8")
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 8)
+
+    with pytest.raises(ValueError) as excinfo:
+        state_persistence._load_json(path)
+
+    assert str(path) in str(excinfo.value)
+    assert "8" in str(excinfo.value)
+
+
+def test_oversized_primary_recovers_from_backup_and_quarantines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cap-sized read must not parse a valid prefix of an oversized file."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    backup.write_text(json.dumps(good), encoding="utf-8")
+    primary = {"version": CURRENT_VERSION, "work_items": {"b": _item("b")}}
+    primary_json = json.dumps(primary).encode("utf-8")
+    cap = len(primary_json) + 16
+    raw = primary_json + b" " * cap
+    path.write_bytes(raw)
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", cap)
+
+    loaded = load_state(path)
+
+    assert "a" in loaded["work_items"]
+    assert "b" not in loaded["work_items"]
+    quarantined = _quarantined(tmp_path)
+    assert quarantined
+    assert quarantined[0].read_bytes() == raw
+
+
+def test_oversized_primary_is_not_promoted_and_quarantine_streams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    backup.write_text(json.dumps(good), encoding="utf-8")
+    raw = b'{"version": 7, "work_items": {}}' + b" " * 512
+    path.write_bytes(raw)
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 64)
+    real_read_bytes = Path.read_bytes
+
+    def _forbidden(self: Path) -> bytes:
+        raise AssertionError(f"unbounded read_bytes on {self}")
+
+    monkeypatch.setattr(Path, "read_bytes", _forbidden)
+
+    assert state_persistence._take_backup_once(path) is False
+
+    monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+    assert json.loads(backup.read_text()) == good
+    quarantined = _quarantined(tmp_path)
+    assert quarantined
+    assert quarantined[0].read_bytes() == raw
+    assert not (tmp_path / "state.json.corrupted").is_symlink()
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_backup_is_current_rejects_oversized_identical_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    raw = b'{"version": 7, "work_items": {}}' + b" " * 512
+    path.write_bytes(raw)
+    backup.write_bytes(raw)
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 64)
+
+    assert backup_rotation.backup_is_current(path, backup) is False
 
 
 def test_parses_as_json_object_refuses_deeply_nested_bytes() -> None:

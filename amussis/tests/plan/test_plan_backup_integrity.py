@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from amussis.base.discovery import backup_rotation
 from amussis.engine._plan import persistence as plan_persistence
 from amussis.engine._plan.schema import empty_plan
 
@@ -25,6 +26,11 @@ def _plan(queue: list[str]) -> dict:
 
 def _quarantined(tmp_path: Path) -> list[Path]:
     return sorted(tmp_path.glob("state.json.corrupted*"))
+
+
+def _oversized_document(payload: dict, *, cap: int = 2048) -> bytes:
+    encoded = json.dumps(payload).encode("utf-8")
+    return encoded + b" " * (cap * 2)
 
 
 def _seed_corrupt_primary(tmp_path: Path) -> tuple[Path, Path, dict]:
@@ -44,6 +50,91 @@ def test_backup_rotation_refuses_an_unparseable_primary(tmp_path: Path) -> None:
     quarantined = _quarantined(tmp_path)
     assert quarantined
     assert quarantined[0].read_text(encoding="utf-8") == "{ not json"
+
+def test_read_plan_payload_refuses_oversized_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(_plan(["a"])), encoding="utf-8")
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 8)
+
+    with pytest.raises(ValueError) as excinfo:
+        plan_persistence._read_plan_payload(path)
+
+    assert str(path) in str(excinfo.value)
+    assert "8" in str(excinfo.value)
+
+
+def test_plan_load_recovers_oversized_primary_from_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A valid prefix of an oversized primary is never loaded in place."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _plan(["review::a.py::issue-1"])
+    backup.write_text(json.dumps(good), encoding="utf-8")
+    primary = _plan(["review::b.py::issue-2"])
+    raw = _oversized_document(primary)
+    path.write_bytes(raw)
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 2048)
+
+    status = plan_persistence.resolve_plan_load_status(path)
+
+    assert status.degraded is True
+    assert status.recovery == "backup"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == ["review::a.py::issue-1"]
+
+
+def test_oversized_legacy_plan_uses_corruption_recovery_not_silent_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    path = tmp_path / "state.json"
+    raw = _oversized_document(_plan(["review::a.py::issue-1"]))
+    path.write_bytes(raw)
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 2048)
+
+    from amussis.engine._plan.persistence.write import _is_legacy_plan_file
+
+    assert _is_legacy_plan_file(path) is False
+    plan_persistence.mutate_plan(
+        lambda plan: plan["queue_order"].append("review::b.py::issue-2"), path
+    )
+    err = capsys.readouterr().err
+
+    quarantined = sorted(tmp_path.glob("state.json.corrupted*"))
+    assert quarantined
+    assert quarantined[0].read_bytes() == raw
+    assert "corrupted" in err.lower() or "degraded" in err.lower()
+    saved = plan_persistence.load_plan(path)
+    assert saved["queue_order"] == ["review::b.py::issue-2"]
+
+
+def test_atomic_backup_and_quarantine_refuse_oversized_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "plan.json"
+    backup = tmp_path / "plan.json.bak"
+    good = _plan(["review::a.py::issue-1"])
+    backup.write_text(json.dumps(good), encoding="utf-8")
+    raw = b'{"queue_order": []}' + b" " * 1024
+    path.write_bytes(raw)
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 128)
+    real_read_bytes = Path.read_bytes
+
+    def _forbidden(self: Path) -> bytes:
+        raise AssertionError(f"unbounded read_bytes on {self}")
+
+    monkeypatch.setattr(Path, "read_bytes", _forbidden)
+    assert plan_persistence._take_backup_once(path) is False
+
+    monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+    assert json.loads(backup.read_text(encoding="utf-8")) == good
+    quarantined = sorted(tmp_path.glob("plan.json.corrupted*"))
+    assert quarantined
+    assert quarantined[0].read_bytes() == raw
+    assert not list(tmp_path.glob("*.tmp"))
+
 
 def test_atomic_backup_refuses_a_truncated_primary(tmp_path: Path) -> None:
     """A torn write is exactly the document a backup must not adopt."""

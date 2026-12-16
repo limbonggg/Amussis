@@ -68,22 +68,29 @@ def _refuse(message: str) -> UsageError:
     return UsageError(message)
 
 
-def _skill_install(args: argparse.Namespace) -> None:
+def _bundled_document() -> tuple[Path, bytes, str, int]:
+    """Return the bundled skill's path, raw bytes, text, and stamped version."""
     bundled = bundled_skill_path()
     try:
         # Bytes-first decode: text-mode reads apply universal-newline
         # translation, which would silently rewrite a CRLF bundled copy to
         # LF on write. Decoding the raw bytes preserves the shipped bytes;
         # safe_write_text opens with newline="" so they round-trip.
-        content = bundled.read_bytes().decode("utf-8")
+        raw = bundled.read_bytes()
+        content = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise _refuse(
             f"Bundled skill document is unreadable at {bundled}: {exc}. "
             "Reinstall amussis, or pass a copy of docs/SKILL.md to your harness directly."
         ) from exc
-    bundled_version = _target_version(content)
-    if bundled_version is None:
-        bundled_version = SKILL_VERSION
+    version = _target_version(content)
+    if version is None:
+        version = SKILL_VERSION
+    return bundled, raw, content, version
+
+
+def _skill_install(args: argparse.Namespace) -> None:
+    _bundled, bundled_bytes, content, bundled_version = _bundled_document()
 
     skills_dir = _resolve_skills_dir(getattr(args, "path", None))
     target = skills_dir / "amussis" / "SKILL.md"
@@ -91,13 +98,16 @@ def _skill_install(args: argparse.Namespace) -> None:
 
     changed = True
     upgraded_from: int | None = None
+    refreshed = False
     if target.is_file():
         # Classify lossily: undecodable bytes can carry no version stamp,
         # so a binary foreign file reads as foreign (refused, or replaced
         # under --force) instead of crashing the decode before --force is
         # even consulted.
+        existing_bytes: bytes | None = None
         try:
-            existing = target.read_bytes().decode("utf-8", errors="replace")
+            existing_bytes = target.read_bytes()
+            existing = existing_bytes.decode("utf-8", errors="replace")
         except OSError as exc:
             if not force:
                 raise _refuse(
@@ -107,7 +117,10 @@ def _skill_install(args: argparse.Namespace) -> None:
             existing = ""
         existing_version = _target_version(existing)
         if existing_version is not None and existing_version == bundled_version:
-            changed = False
+            if existing_bytes == bundled_bytes:
+                changed = False
+            else:
+                refreshed = True
         elif existing_version is not None and existing_version < bundled_version:
             upgraded_from = existing_version
         elif not force:
@@ -156,22 +169,24 @@ def _skill_install(args: argparse.Namespace) -> None:
         emit_line(
             f"amussis skill upgraded (v{upgraded_from} -> v{bundled_version}) at {resolved}"
         )
+    elif refreshed:
+        emit_line(f"amussis skill refreshed (v{bundled_version}) at {resolved}")
     else:
         emit_line(f"amussis skill installed (v{bundled_version}) at {resolved}")
 
 
 def _skill_path(args: argparse.Namespace) -> None:
-    bundled = bundled_skill_path()
+    bundled, _raw, _content, bundled_version = _bundled_document()
     if getattr(args, "json", False):
         emit_document(
             {
                 "action": "path",
                 "path": str(bundled.resolve()),
-                "version": SKILL_VERSION,
+                "version": bundled_version,
             }
         )
         return
-    emit_line(f"{bundled.resolve()} (v{SKILL_VERSION})")
+    emit_line(f"{bundled.resolve()} (v{bundled_version})")
 
 
 def cmd_skill(args: argparse.Namespace) -> None:

@@ -334,7 +334,10 @@ def test_path_help_families_match_registry() -> None:
     check that can make the help false: a language changing ``default_src``, or a
     new language arriving, updates the registry and not the prose.
     """
-    from amussis.app.cli_support.target_path_help import SOURCE_DIR_FAMILIES
+    from amussis.app.cli_support.target_path_help import (
+        SOURCE_DIR_FAMILIES,
+        TARGET_PATH_HELP,
+    )
     from amussis.languages import available_langs, get_lang
 
     registry: dict[str, set[str]] = {}
@@ -355,3 +358,6 @@ def test_path_help_families_match_registry() -> None:
         f"default_src='.' is no longer the majority ({len(root_family)} vs "
         f"{len(enumerated)}), so 'the project root itself for most languages' is false"
     )
+    assert SOURCE_DIR_FAMILIES["lib"] == ("dart",)
+    assert "lib for dart" in TARGET_PATH_HELP
+    assert "ruby" not in TARGET_PATH_HELP

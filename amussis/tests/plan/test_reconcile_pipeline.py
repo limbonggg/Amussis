@@ -1040,6 +1040,19 @@ def test_boundary_ready_when_queued_id_outside_scan_path() -> None:
     assert queue_boundary_ready(state, _queued_plan("unused::a")) is True
 
 
+def test_boundary_scan_path_override_controls_served_scope() -> None:
+    """An explicit scan_path overrides the persisted state scope."""
+    issue = _issue("unused::a")
+    issue["file"] = "other/b.py"
+    state = {"issues": {"unused::a": issue}, "scan_path": "."}
+    plan = _queued_plan("unused::a")
+
+    assert queue_boundary_ready(state, plan) is False
+    assert queue_boundary_ready(state, plan, scan_path="src") is True
+    assert queue_boundary_ready(state, plan, scan_path="other") is False
+    assert queue_boundary_ready(state, plan, scan_path=".") is False
+
+
 def test_boundary_not_ready_for_foreign_or_unreadable_absent_ids() -> None:
     """Absent ids owned elsewhere (or possibly owned) fail closed."""
     plan = _queued_plan("unused::foreign")

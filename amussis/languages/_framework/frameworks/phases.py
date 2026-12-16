@@ -127,6 +127,7 @@ def _framework_tool_phase(spec: FrameworkSpec, tool: ToolIntegration) -> Detecto
         tool.tier,
         confidence=tool.confidence,
         capabilities=tool.capabilities,
+        accepted_exit_codes=tool.accepted_exit_codes,
     )
     tool_phase.slow = bool(tool.slow)
 
@@ -143,6 +144,7 @@ def _framework_tool_phase(spec: FrameworkSpec, tool: ToolIntegration) -> Detecto
             tool.label, command, tool.fmt, tool.id, tool.tier,
             confidence=tool.confidence,
             capabilities=tool.capabilities,
+            accepted_exit_codes=tool.accepted_exit_codes,
         )
         return resolved_phase.run(scan_root, lang)
 

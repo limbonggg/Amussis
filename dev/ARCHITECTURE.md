@@ -422,18 +422,21 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
   exemptions are record-granular: a mixed-origin detector (e.g. `concerns`,
   whose confirmed verdicts are import-origin and unconfirmed scan-origin)
   holds only its import-origin records behind the wall, while scan-origin
-  records resolve on confirmed-detector evidence. Partial-scan potentials
-  only grow (`_merge_scan_inputs` keeps the per-detector `max` until a
-  full-scope scan re-measures), so partial-only workflows accumulate stale
-  denominators indefinitely; conversely a full scan wholesale-replaces
-  `potentials[lang]`, dropping clean-zero denominators in the same merge
-  that `scan_absent`-resolves their findings. Clean-zero carryover is
-  evidence-bounded: it confirms only globally registered ids, intersected
-  with `MergeScanOptions.declared_detectors` when the caller supplies this
-  scan's phase set (scan-side plumbing of the declared set, and the
-  label-fallback crash arm where a phase without `detector_ids` records
-  reduced coverage under its label, remain follow-ups — see
-  `local/reports/w6-statemerge.md`).
+  records resolve on confirmed-detector evidence. Potentials are two-slot
+  records (`engine/_scoring/potential_records.py`): a complete
+  project-scope headline `value` plus the latest ineligible `scoped`
+  measurement. A narrowed, unconfirmed, or unexecuted write lands in
+  `scoped` only and preserves the complete headline, so the headline keeps
+  scoring the full known-open inventory until a full-scope confirmed scan
+  re-measures it. Clean-zero carryover is evidence-bounded: with slow
+  phases included, a prior-inventory detector absent from this scan's
+  potentials map is confirmed only when globally registered, not
+  scoring-excluded, not unconfirmed or unexecuted, and — when the scan
+  supplies `declared_detectors` from its selected phase set
+  (`app/commands/scan/coverage.py::declared_detector_ids`) — declared by
+  this scan. A carried clean-zero detector resolves its absent findings as
+  `scan_absent` and keeps its prior potential record untouched in
+  replace-mode merges (no synthesized complete record for legacy ints).
 * **Score.** `engine/_scoring/state_integration.py::recompute_stats` is called
   by the merge/resolution/persistence paths — *state persistence calls scoring,
   never the reverse*. `engine/_state/__init__.py::_recompute_stats` is a lazy

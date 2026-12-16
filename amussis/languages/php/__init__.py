@@ -68,6 +68,7 @@ generic_tool_lang(
             "fmt": "phpstan",
             "id": "phpstan_error",
             "tier": 2,
+            "accepted_exit_codes": [0, 1],
             "capabilities": ["reads_project_config", "executes_project_build"],
         },
     ],

@@ -43,6 +43,19 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
             takes_pattern=False,
         ),
         _LeverGate(
+            key="certification_policy",
+            label="Certification policy",
+            headline="Set certification_policy = {stored} (operator scope)",
+            effect=(
+                "Every status, next and check invocation this user runs uses "
+                "{stored} as its certification gate: certified requires "
+                "complete mechanical and verified subjective evidence; "
+                "mechanical-only moves subjective evidence gaps to advisory. "
+                "Nothing is re-measured until the next scan."
+            ),
+            takes_pattern=False,
+        ),
+        _LeverGate(
             key="badge_path",
             label="Badge path",
             headline="Set badge_path = {stored} (operator scope)",

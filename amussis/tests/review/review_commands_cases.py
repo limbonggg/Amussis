@@ -519,6 +519,7 @@ class TestCmdReviewPrepare:
         assert "provisional_override" not in saved
         audit = empty_state.get("assessment_import_audit", [])
         assert audit and audit[-1]["mode"] == "attested_external"
+        assert audit[-1]["provenance_label"] == "verified_blind_packet"
         assert audit[-1]["attested_external"] is True
         assert audit[-1]["packet_sha256"] == packet_hash
 

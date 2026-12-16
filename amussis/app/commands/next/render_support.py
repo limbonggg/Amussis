@@ -10,6 +10,7 @@ from amussis.base.enums import Status
 if TYPE_CHECKING:
     from amussis.engine.work_queue import QueueSnapshot
 
+from amussis.app.commands.helpers.certification import render_empty_queue_outcome
 from amussis.app.commands.helpers.queue_progress import format_partial_baseline_note, format_plan_delta
 from amussis.app.commands.helpers.rendering import (
     CLUSTER_TYPE_LABELS,
@@ -358,6 +359,7 @@ def show_empty_queue(
     cluster_reason: str | None = None,
     status: str = "open",
     full_queue_total: int | None = None,
+    strict_target: dict | None = None,
 ) -> bool:
     del target_strict
     if queue.get("items"):
@@ -439,12 +441,7 @@ def show_empty_queue(
         ))
         return True
 
-    suffix = (
-        f" Strict score: {display_score_int(float(strict))}/100"
-        if strict is not None
-        else ""
-    )
-    print(colorize(f"\n  Nothing to do!{suffix}", "green"))
+    render_empty_queue_outcome(strict, strict_target)
     return True
 
 

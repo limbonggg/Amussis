@@ -201,15 +201,19 @@ def merge_sibling_documents(
         filled = target.get(key)
         if not isinstance(filled, dict):
             filled = {}
-        for _path, document in sources:
+        for path, document in sources:
             source_map = document.get(key)
             if isinstance(source_map, dict):
                 for entry_key, value in source_map.items():
                     current = filled.get(entry_key)
                     if key == "reminder_history" and type(current) is int and type(value) is int:
                         filled[entry_key] = max(current, value)
+                    elif entry_key in filled:
+                        if filled[entry_key] != value:
+                            collisions += 1
+                            blocked.setdefault(path, []).append(f"{key}:{entry_key}")
                     else:
-                        filled.setdefault(entry_key, value)
+                        filled[entry_key] = value
         if filled or key in target:
             target[key] = filled
     for key in _SCORE_SCALAR_KEYS:

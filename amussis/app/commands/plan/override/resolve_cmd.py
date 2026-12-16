@@ -8,7 +8,6 @@ import io
 import logging
 import sys
 
-from amussis.app.commands.helpers.query import load_query_result
 from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.output.emit import emit_document
 from amussis.engine.plan_state import PlanModel
@@ -17,7 +16,8 @@ from amussis.app.commands.helpers.attestation import (
     validate_attestation,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.app.commands.resolve.cmd import cmd_resolve
+from amussis.app.commands.resolve.cmd import resolve_with_outcome
+from amussis.app.commands.resolve.selection import ResolveOutcome
 from amussis.base.exception_sets import (
     PLAN_LOAD_EXCEPTIONS,
     CommandError,
@@ -99,14 +99,19 @@ def _replay_prose_best_effort(text: str) -> None:
             log_best_effort_failure(logger, "replay resolve prose to stderr", exc)
 
 
-def _resolve_error_payload(exc: CommandError) -> dict[str, object]:
+def _resolve_error_payload(
+    exc: CommandError, *, remedy: str | None = None
+) -> dict[str, object]:
     """The machine-readable refusal for a ``plan resolve --json`` request."""
+    details = dict(exc.details or {})
+    if remedy:
+        details.setdefault("remedy", remedy)
     return {
         "error": {
             "code": exc.code,
             "exit_code": exc.exit_code,
             "message": exc.message,
-            "details": dict(exc.details or {}),
+            "details": details,
         }
     }
 
@@ -115,11 +120,9 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
     """Mark issues as fixed and delegate to resolve command UX.
 
     ``--json`` swaps stdout for one result document (``resolved``,
-    ``gate``, ``next``) so a polling loop never scrapes colored prose
-    whose ``Resolved:`` line is unreliable: the prose flow
-    runs with stdout captured, and the document is built from the query
-    entry the resolve flow already persisted. A refusal in JSON mode
-    emits the standard error document before re-raising.
+    ``gate``, ``next``) built from the inner flow's actual outcome, never
+    from a persisted query entry. A refusal in JSON mode emits the standard
+    error document before re-raising, replaying captured gate prose to stderr.
     """
     if getattr(args, "json", False):
         _cmd_plan_resolve_json(args)
@@ -142,31 +145,38 @@ def _cmd_plan_resolve_json(args: argparse.Namespace) -> None:
         with contextlib.redirect_stdout(buffer):
             outcome = _cmd_plan_resolve_inner(args)
     except CommandError as exc:
-        emit_document(_resolve_error_payload(exc))
+        prose = buffer.getvalue()
+        is_gate = isinstance(exc, PlanGateBlockedError)
+        remedy = (prose.strip() or exc.message.strip() or None) if is_gate else None
+        emit_document(_resolve_error_payload(exc, remedy=remedy))
         exc.document_emitted = True
+        if is_gate:
+            _replay_prose_best_effort(prose)
         raise
-    resolved = outcome["resolved"]
-    resolved_list = list(resolved) if isinstance(resolved, list) else []
-    emit_document(
-        {
-            "resolved": resolved_list,
-            "count": len(resolved_list),
-            "gate": None,
-            "next": str(outcome["next"]),
+    resolved_list = list(outcome.resolved)
+    payload: dict[str, object] = {
+        "resolved": resolved_list,
+        "count": len(resolved_list),
+        "gate": None,
+        "next": outcome.next_command or "amussis next",
+    }
+    if outcome.bypassed_gates:
+        payload["gate"] = {
+            "status": "bypassed",
+            "gates": list(outcome.bypassed_gates),
         }
-    )
+    emit_document(payload)
     _replay_prose_best_effort(buffer.getvalue())
 
 
-def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
-    """Run the prose resolve flow; return its actual outcome.
+def _cmd_plan_resolve_inner(args: argparse.Namespace) -> ResolveOutcome:
+    """Run the prose resolve flow; return its actual mutation outcome.
 
-    ``resolved`` holds the ids this invocation changed (synthetic ids on
-    the workflow-handled path, real ids on the fall-through path);
-    ``next`` is the successor hint the flow computed, read from the query
-    entry ``cmd_resolve`` just wrote *for this invocation* (the entry
-    carries the flow's own next-command derivation). The workflow path
-    writes no entry, so ``next`` defaults to ``amussis next`` there.
+    ``resolved`` holds the exact ids this invocation changed: expanded
+    synthetic ids plus real ids for a mixed batch, or the real resolve's
+    own ``all_resolved`` list. ``next`` is the post-mutation successor hint
+    (``amussis next`` for the runtime-free workflow-handled path and the
+    normalized ``_print_next_command`` result otherwise).
     """
     patterns: list[str] = getattr(args, "patterns", [])
     attestation: str | None = getattr(args, "attest", None)
@@ -211,6 +221,8 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             )
 
     save_once = None
+    workflow_resolved: tuple[str, ...] = ()
+    workflow_bypasses: tuple[str, ...] = ()
     if synthetic_ids:
         workflow_state = strategy_state
         if real_patterns and workflow_state is None:
@@ -223,11 +235,23 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             state=workflow_state,
         )
         if workflow_outcome.status == "blocked":
+            details = (
+                {"gate": workflow_outcome.blocked_gate}
+                if workflow_outcome.blocked_gate
+                else {}
+            )
             raise PlanGateBlockedError(
-                "Workflow resolution was blocked; nothing was resolved."
+                "Workflow resolution was blocked; nothing was resolved.",
+                details=details,
             )
         if workflow_outcome.status == "handled":
-            return {"resolved": list(synthetic_ids), "next": "amussis next"}
+            return ResolveOutcome(
+                resolved=workflow_outcome.resolved_ids,
+                next_command="amussis next",
+                bypassed_gates=workflow_outcome.bypassed_gates,
+            )
+        workflow_resolved = workflow_outcome.resolved_ids
+        workflow_bypasses = workflow_outcome.bypassed_gates
         patterns = workflow_outcome.remaining_patterns
         save_once = workflow_outcome.save_transaction
         args.patterns = patterns
@@ -239,7 +263,8 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         plan = load_plan()
         if check_cluster_guard(patterns, plan, state):
             raise PlanGateBlockedError(
-                "Cluster guard refused the request; nothing was resolved."
+                "Cluster guard refused the request; nothing was resolved.",
+                details={"gate": "cluster"},
             )
         refuse_protected_resolution(plan, patterns, state)
     except PlanGateBlockedError:
@@ -268,13 +293,16 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
 
     if save_once is not None:
         resolve_args.plan_save_transaction = save_once
-    cmd_resolve(resolve_args)
-    payload = load_query_result().payload or {}
-    resolved = payload.get("resolved")
-    return {
-        "resolved": list(resolved) if isinstance(resolved, list) else [],
-        "next": str(payload.get("next_command") or "amussis next"),
-    }
+    outcome = resolve_with_outcome(resolve_args)
+    if not workflow_resolved:
+        return outcome
+    return ResolveOutcome(
+        resolved=tuple(dict.fromkeys((*workflow_resolved, *outcome.resolved))),
+        next_command=outcome.next_command or "amussis next",
+        bypassed_gates=tuple(
+            dict.fromkeys((*workflow_bypasses, *outcome.bypassed_gates))
+        ),
+    )
 
 
 __all__ = ["cmd_plan_resolve"]

@@ -16,7 +16,7 @@ from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
+from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_ts_and_tsx_files
@@ -24,6 +24,15 @@ from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, print_table
 from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
+from amussis.languages.typescript.detectors.unused_config import (
+    declares_root_files,
+    ensure_external_temp_base,
+    ensure_path_outside_roots,
+    extract_references,
+    has_no_references,
+    parse_show_config,
+    run_wrapper_check,
+)
 from amussis.languages.typescript.detectors.unused_fallback import (
     _contains_deno_markers,
     _extract_import_names,
@@ -113,9 +122,14 @@ def _run_tsc_unused_check(
     refusal = tool_execution_refusal(TSC_CAPABILITIES)
     if refusal is not None:
         raise CommandError(refusal)
+    guard_roots = (project_root, get_project_root())
+    temp_base = ensure_external_temp_base(guard_roots)
     cmd = _tsc_prefix(project_root)
 
-    with TemporaryDirectory(prefix="amussis-tsc-") as scratch:
+    with TemporaryDirectory(prefix="amussis-tsc-", dir=str(temp_base)) as scratch:
+        ensure_path_outside_roots(
+            Path(scratch), guard_roots, what="temporary build-info directory"
+        )
         options = [
             "--noEmit",
             "--noUnusedLocals",
@@ -202,41 +216,52 @@ def _find_tsconfigs(ts_files: list[str]) -> list[Path]:
     return sorted(configs)
 
 
-def _project_diagnostics(config: Path) -> tuple[list[str], list[Path]]:
-    """Run the unused-symbol check against a config that extends *config*."""
+def _project_diagnostics(
+    config: Path, scan_root: Path | None = None
+) -> tuple[list[str], list[Path]]:
+    """Run the unused-symbol check for *config* without writing inside its tree."""
+    refusal = tool_execution_refusal(TSC_CAPABILITIES)
+    if refusal is not None:
+        raise CommandError(refusal)
+    guard_roots = [config.parent, get_project_root()]
+    if scan_root is not None:
+        guard_roots.append(scan_root)
+    temp_base = ensure_external_temp_base(guard_roots)
     shown = _show_config(config.parent, config)
-    references: list[Path] = []
-    if shown:
+    effective = parse_show_config(shown)
+    references = extract_references(config, effective)
+    # tsc's own program is the authority unless showConfig named a root file
+    # set for a reference-bearing config: an unreadable effective config, a
+    # config without references and a solution-style root (``files: []`` plus
+    # references) all run the original project directly, so no file set is
+    # ever guessed here. A wrapper exists only to compile a reference-bearing
+    # root program whose referenced projects were never built.
+    if (
+        effective is None
+        or has_no_references(effective)
+        or not declares_root_files(effective)
+    ):
         try:
-            effective = json.loads(shown)
-        except json.JSONDecodeError:
-            effective = {}
-        for reference in effective.get("references", []) or []:
-            path = reference.get("path") if isinstance(reference, dict) else None
-            if not isinstance(path, str):
-                continue
-            target = (config.parent / path).resolve()
-            references.append(
-                target / "tsconfig.json" if target.is_dir() else target
-            )
-    tmp_path = config.parent / "tsconfig.amussis.json"
-    payload = {
-        "extends": f"./{config.name}",
-        "compilerOptions": {
-            "noUnusedLocals": True,
-            "noUnusedParameters": True,
-        },
-    }
-    try:
-        safe_write_text(tmp_path, json.dumps(payload, indent=2))
-        try:
-            result = _run_tsc_unused_check(config.parent, tmp_path)
+            result = _run_tsc_unused_check(config.parent, config)
         except (subprocess.SubprocessError, OSError) as exc:
             raise CommandError(
                 f"Cannot check unused declarations in TypeScript project {config}: {exc}"
             ) from exc
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    else:
+        try:
+            result = run_wrapper_check(
+                config,
+                effective,
+                guard_roots=guard_roots,
+                temp_base=temp_base,
+                run_check=_run_tsc_unused_check,
+            )
+        except CommandError:
+            raise
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise CommandError(
+                f"Cannot check unused declarations in TypeScript project {config}: {exc}"
+            ) from exc
     # Truncated compiler output is an incomplete diagnostic set: the
     # located lines in the kept prefix would read as a measured subset
     # (or a clean zero), so fail through the same CommandError channel
@@ -317,7 +342,7 @@ def detect_unused(path: Path, category: str = "all") -> tuple[list[dict], int]:
         if config in checked:
             continue
         checked.add(config)
-        lines, references = _project_diagnostics(config)
+        lines, references = _project_diagnostics(config, path)
         configs.extend(references)
         for line in lines:
             m = TS6133_RE.match(line)

@@ -1,0 +1,12 @@
+[
+  {
+    "ScriptPath": "/workspace/demo/scripts/deploy/Send-Report.ps1",
+    "StartLine": 3,
+    "StartColumn": 5,
+    "EndLine": 3,
+    "EndColumn": 32,
+    "RuleName": "PSUseDeclaredVarsMoreThanAssignments",
+    "Message": "The variable 'ReportPath' is assigned but never used.",
+    "Severity": "Warning"
+  }
+]

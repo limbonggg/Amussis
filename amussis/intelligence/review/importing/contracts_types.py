@@ -85,6 +85,7 @@ class AssessmentImportPolicy(TypedDict, total=False):
     mode: Required[str]
     reason: Required[str]
     provenance: Required[AssessmentProvenanceStatus]
+    provenance_label: NotRequired[str]
     attest: NotRequired[str]
 
 

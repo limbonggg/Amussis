@@ -2,80 +2,40 @@
 
 from __future__ import annotations
 
-import hashlib
-import subprocess  # nosec B404
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
-from amussis.base.process_runner import run_bounded
-from amussis.base.exception_sets import CommandError
-from amussis.base.tool_execution_policy import (
-    TOOL_EXECUTION_REFUSED_KIND,
-    tool_execution_refusal,
-)
+from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
 )
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     DetectorPhase,
-    FixerConfig,
-    FixResult,
 )
 from amussis.languages._framework.generic_parts.parsers import PARSERS
-from amussis.languages._framework.generic_parts.tool_runner import (
-    SubprocessRun,
-    ToolParser,
-    ToolRunResult,
-    is_unresolvable_argv,
-    resolve_command_argv,
-    run_tool_result,
+from amussis.languages._framework.generic_parts.tool_detect import (
+    FileFinder,
+    make_detect_fn,
+    run_tool_for_path,
+    tool_failure_message,
 )
-from amussis.languages._framework.generic_parts.tool_spec import ToolSpec
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
-from amussis.engine.contracts.issues import Issue, make_issue
-
-
-def tool_entry_name(entry: dict[str, Any], smell_id: str) -> str:
-    """Stable work-item name for one tool entry.
-
-    An explicit ``id`` wins. Otherwise the fallback is
-    ``{smell_id}::{sha1(message)[:8]}``: the message digest is the
-    content key, so the identity survives line shifts while two
-    different diagnostics stay distinct. KtLint entries carry their
-    own ``id`` and never reach the fallback. Entries with no message
-    fall back to the bare smell id (the occurrence pass disambiguates
-    repeats within one scan).
-    """
-    explicit = entry.get("id")
-    if explicit:
-        return str(explicit)
-    message = entry.get("message") or entry.get("summary") or ""
-    if message:
-        digest = hashlib.sha1(str(message).encode("utf-8")).hexdigest()[:8]
-        return f"{smell_id}::{digest}"
-    return smell_id
-
-
-def _entry_issue_detail(entry: dict[str, Any]) -> dict[str, Any] | None:
-    """Issue detail for one tool entry, carrying the source line.
-
-    Generic parsers emit ``{file, line, message}`` with no detail dict;
-    the line must still land in ``detail.line`` (SARIF/display read it,
-    and the occurrence pass sorts twins by it). Entry detail wins on
-    conflicts except ``line``, which the entry's own line owns.
-    """
-    raw = entry.get("detail")
-    base = raw if isinstance(raw, dict) else {}
-    line = entry.get("line")
-    if isinstance(line, int) and not isinstance(line, bool):
-        return {**base, "line": line}
-    return dict(base) or None
+from amussis.languages._framework.generic_parts.tool_files import scanned_file_count
+from amussis.languages._framework.generic_parts.tool_fixer import make_generic_fixer
+from amussis.languages._framework.generic_parts.tool_identity import (
+    entry_issue_detail,
+    tool_entry_name,
+)
+from amussis.languages._framework.generic_parts.tool_result import (
+    AcceptedExitCodes,
+    ToolRunResult,
+)
+from amussis.languages._framework.generic_parts.tool_runner import run_tool_result
 
 
 def _record_tool_failure_coverage(
@@ -111,6 +71,43 @@ def _record_tool_failure_coverage(
     )
 
 
+def _measured_potential(
+    finder: FileFinder | None,
+    run_path: Path,
+    lang: Any,
+    meta: dict[str, Any],
+) -> int:
+    """Header potential from measured files, independent of parsed findings."""
+    measured = scanned_file_count(finder, run_path, lang)
+    if measured is not None:
+        return measured
+    meta_potential = meta.get("potential")
+    if isinstance(meta_potential, int) and not isinstance(meta_potential, bool):
+        return meta_potential if meta_potential > 0 else 0
+    return 0
+
+
+def _entries_to_issues(
+    entries: list[dict[str, Any]],
+    *,
+    smell_id: str,
+    tier: int,
+    confidence: str,
+) -> list[Issue]:
+    return [
+        make_issue(
+            smell_id,
+            entry["file"],
+            tool_entry_name(entry, smell_id),
+            tier=tier,
+            confidence=str(entry.get("confidence") or confidence),
+            summary=str(entry.get("summary") or entry["message"]),
+            detail=entry_issue_detail(entry),
+        )
+        for entry in entries
+    ]
+
+
 def make_tool_phase(
     label: str,
     cmd: str,
@@ -121,12 +118,17 @@ def make_tool_phase(
     confidence: str = "medium",
     cwd_fn: Callable[[Path, Any], Path] | None = None,
     capabilities: tuple[str, ...] | list[str] | set[str] | frozenset[str] | None = None,
+    file_finder: FileFinder | None = None,
+    target_files: bool = False,
+    accepted_exit_codes: AcceptedExitCodes = None,
 ) -> DetectorPhase:
     """Create a DetectorPhase that runs an external tool and parses output.
 
-    *capabilities* is forwarded to :func:`run_tool_result` and recorded
+    *capabilities* is forwarded to :func:`run_tool_for_path` and recorded
     on the phase (empty tuple = explicitly inert tool; ``None`` = no
     declaration, refused in untrusted mode, unchanged in trusted mode).
+    *file_finder* supplies the measured denominator (post discovery/zone
+    exclusions) and target-file arguments when *target_files* is true.
     """
     parser = PARSERS[fmt]
     declared: tuple[str, ...] | None = (
@@ -137,7 +139,29 @@ def make_tool_phase(
 
     def run(path: Path, lang: Any) -> tuple[list[Issue], dict[str, int]]:
         run_path = cwd_fn(path, lang).resolve() if cwd_fn is not None else path
-        run_result = run_tool_result(cmd, run_path, parser, capabilities=capabilities)
+        finder = file_finder or getattr(lang, "file_finder", None)
+        if target_files:
+            run_result = run_tool_for_path(
+                cmd,
+                run_path,
+                parser,
+                file_finder=finder,
+                target_files=True,
+                capabilities=capabilities,
+                accepted_exit_codes=accepted_exit_codes,
+            )
+        elif accepted_exit_codes:
+            run_result = run_tool_result(
+                cmd,
+                run_path,
+                parser,
+                capabilities=capabilities,
+                accepted_exit_codes=accepted_exit_codes,
+            )
+        else:
+            run_result = run_tool_result(
+                cmd, run_path, parser, capabilities=capabilities
+            )
         if run_result.status == "error":
             _record_tool_failure_coverage(
                 lang,
@@ -145,239 +169,30 @@ def make_tool_phase(
                 label=label,
                 result=run_result,
             )
-            return [], {}
         entries = drop_excluded_entries(
             list(run_result.entries),
             run_path,
             getattr(lang, "exclusions", ()) or (),
         )
         meta = run_result.meta if isinstance(run_result.meta, dict) else {}
-        meta_potential = meta.get("potential")
-        potential = meta_potential if isinstance(meta_potential, int) else 0
-
-        if run_result.status == "empty":
-            return [], ({smell_id: potential} if potential > 0 else {})
-
-        if not entries:
-            return [], ({smell_id: potential} if potential > 0 else {})
-        issues = [
-            make_issue(
-                smell_id,
-                entry["file"],
-                tool_entry_name(entry, smell_id),
-                tier=tier,
-                confidence=str(entry.get("confidence") or confidence),
-                summary=str(entry.get("summary") or entry["message"]),
-                detail=_entry_issue_detail(entry),
+        potential = _measured_potential(finder, run_path, lang, meta)
+        if run_result.status == "error":
+            if not entries:
+                return [], {}
+            return (
+                _entries_to_issues(
+                    entries, smell_id=smell_id, tier=tier, confidence=confidence
+                ),
+                {smell_id: potential},
             )
-            for entry in entries
-        ]
-        return issues, {smell_id: potential if potential > 0 else len(entries)}
+        issues = _entries_to_issues(
+            entries, smell_id=smell_id, tier=tier, confidence=confidence
+        )
+        return issues, {smell_id: potential}
 
     return DetectorPhase(
         label, run, detector_ids=(smell_id,), tool_capabilities=declared
     )
-
-
-def tool_failure_message(cmd: str, result: ToolRunResult) -> str:
-    """Explain that a failed tool run is not a clean result."""
-    tool = cmd.split()[0] if cmd.split() else cmd
-    kind = result.error_kind or "error"
-    detail = result.message or "no detail"
-    return (
-        f"`{tool}` failed ({kind}), so its findings could not be read: {detail}\n"
-        f"  Command: {cmd}\n"
-        "  This is NOT a clean result. Install or configure the tool, then re-run."
-    )
-
-def make_detect_fn(
-    cmd: str,
-    parser: ToolParser,
-    *,
-    run_subprocess: SubprocessRun | None = None,
-    capabilities: tuple[str, ...] | list[str] | set[str] | frozenset[str] | None = None,
-) -> Callable:
-    """Create a detect function that runs a tool with an optional injected runner.
-
-    The returned function does not print: it returns the tool's findings as a
-    list of entry dicts, and the caller owns the display (``cmd_detect`` renders
-    them through ``display_entries``; fixers re-run it to compare before/after).
-
-    A failed tool run is refused rather than reported as "no findings" -- but
-    only on the ``cmd_detect`` call path (an argparse namespace, where the user
-    asked for a report). Fixers call it with a ``Path`` and keep the tolerant
-    behaviour they need to decide whether a fix worked.
-    """
-
-    def detect(path: Path | Any, **kwargs: Any) -> list[dict[str, Any]]:
-        del kwargs
-        from_command = not isinstance(path, Path)
-        scan_path = _coerce_detect_path(path)
-        result = run_tool_result(
-            cmd, scan_path, parser,
-            run_subprocess=run_subprocess, capabilities=capabilities,
-        )
-        if from_command and result.status == "error":
-            raise CommandError(tool_failure_message(cmd, result))
-        return list(result.entries)
-
-    return detect
-
-
-def _coerce_detect_path(path_or_args: Path | Any) -> Path:
-    """Accept both generic detector Path calls and cmd_detect Namespace calls."""
-    if isinstance(path_or_args, Path):
-        return path_or_args
-    raw_path = getattr(path_or_args, "path", path_or_args)
-    return Path(raw_path)
-
-
-def make_generic_fixer(
-    tool: ToolSpec,
-    *,
-    run_subprocess: SubprocessRun | None = None,
-) -> FixerConfig:
-    """Create a FixerConfig from a tool spec with an optional injected runner."""
-    smell_id = tool["id"]
-    fix_cmd = tool["fix_cmd"]
-    if fix_cmd is None:
-        raise ValueError("make_generic_fixer requires tool['fix_cmd'] to be provided")
-    parser = PARSERS[tool["fmt"]]
-    # Hand-built specs in older tests may omit the key entirely; ``.get``
-    # keeps trusted behaviour unchanged for them while untrusted mode
-    # refuses the missing declaration at the gate.
-    capabilities = tool.get("capabilities")
-    detect = make_detect_fn(
-        tool["cmd"],
-        parser,
-        run_subprocess=run_subprocess,
-        capabilities=capabilities,
-    )
-
-    def fix(
-        entries: list[dict[str, Any]],
-        *,
-        dry_run: bool = False,
-        path: Path | None = None,
-    ) -> FixResult:
-        before = Counter(e["file"] for e in entries)
-        if dry_run:
-            return FixResult(
-                entries=[
-                    {"file": file, "fixed_count": count, "summary": _issue_count_label(count)}
-                    for file, count in before.items()
-                ]
-            )
-        if not path:
-            raise ValueError("generic fixers need the scan path to run their tool")
-        # The fix command is invoked directly below (not via
-        # run_tool_result), so it needs its own gate immediately before
-        # the spawn — including when the runner is an injected fake.
-        if tool_execution_refusal(capabilities) is not None:
-            return FixResult(
-                entries=[], skip_reasons={"tool_execution_refused": len(entries)}
-            )
-        runner = run_subprocess or run_bounded
-        fix_argv = resolve_command_argv(fix_cmd, scan_root=path)
-        if is_unresolvable_argv(fix_argv):
-            return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
-        try:
-            runner(
-                prepare_spawn_command(fix_argv),
-                shell=False,
-                cwd=str(path),
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=build_child_env(),
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
-        recheck = run_tool_result(
-            tool["cmd"], path, parser,
-            run_subprocess=run_subprocess, capabilities=capabilities,
-        )
-        if recheck.status == "error":
-            return FixResult(entries=[], skip_reasons={"recheck_failed": len(entries)})
-        after = Counter(e["file"] for e in recheck.entries)
-        rules_left = Counter(
-            (e["file"], _rule_of(_issue_name(e, smell_id))) for e in recheck.entries
-        )
-        results = []
-        for file, count in before.items():
-            fixed_count = count - after[file]
-            if fixed_count > 0:
-                results.append(
-                    {
-                        "file": file,
-                        "fixed": True,
-                        "fixed_count": fixed_count,
-                        "summary": f"{fixed_count} fixed",
-                        "resolved": _resolved_names(entries, file, rules_left, smell_id),
-                    }
-                )
-        return FixResult(entries=results)
-
-    return FixerConfig(
-        label=f"Fix {tool['label']} issues",
-        detect=detect,
-        fix=fix,
-        detector=smell_id,
-        verb="Fixed",
-        dry_verb="Would fix",
-    )
-
-
-def _issue_name(entry: dict[str, Any], smell_id: str) -> str:
-    """The name part of the issue id, as make_tool_phase builds it."""
-    return tool_entry_name(entry, smell_id)
-
-
-def _rule_of(name: str) -> str:
-    """An issue name without its trailing identity parts.
-
-    Strips the message-digest segment `tool_entry_name` appends
-    (`rule::da39a3ee`) as well as any trailing numeric segments, so a
-    surviving violation still maps to the same rule after a formatter
-    moves it (§1 identity format).
-    """
-    parts = name.split("::")
-    if (
-        len(parts) > 1
-        and len(parts[-1]) == 8
-        and all(c in "0123456789abcdef" for c in parts[-1])
-    ):
-        parts.pop()
-    while len(parts) > 1 and parts[-1].isdigit():
-        parts.pop()
-    return "::".join(parts)
-
-
-def _resolved_names(
-    entries: list[dict[str, Any]],
-    file: str,
-    rules_left: Counter,
-    smell_id: str,
-) -> list[str]:
-    """Names of the file's issues the fix certainly removed.
-
-    Issue names are position-free (message-digest keyed), so a violation
-    that survives a formatter keeps its name. Only a rule that no
-    longer fires anywhere in the file proves its issues are gone;
-    issues of a rule that still fires stay open for the next scan.
-    """
-    names = []
-    for entry in entries:
-        if entry["file"] != file:
-            continue
-        name = _issue_name(entry, smell_id)
-        if rules_left[(file, _rule_of(name))] == 0:
-            names.append(name)
-    return names
-
-
-def _issue_count_label(count: int) -> str:
-    return f"{count} issue" if count == 1 else f"{count} issues"
 
 
 __all__ = [

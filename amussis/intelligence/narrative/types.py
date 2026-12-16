@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from amussis.intelligence.narrative.action_models import ActionItem, ToolInventory
 
@@ -144,6 +144,10 @@ class StrictTarget(TypedDict):
     gap: float | None
     state: Literal["below", "above", "at", "unavailable"]
     warning: str | None
+    met: bool
+    certified: bool
+    policy: str
+    blockers: list[dict[str, Any]]
 
 
 class ReminderItem(TypedDict, total=False):

@@ -74,9 +74,31 @@ def test_phase_cppcheck_retries_per_file_after_batch_timeout(tmp_path, monkeypat
     assert len(issues) == 1
     assert issues[0]["detector"] == "cppcheck_issue"
     assert issues[0]["summary"] == "Using 'system' can be unsafe"
-    assert signals == {"cppcheck_issue": 1}
+    assert signals == {"cppcheck_issue": 2}
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
+
+
+def test_phase_cppcheck_clean_run_publishes_file_denominator(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cxx_phases,
+        "find_cxx_files",
+        lambda _path: ["src/a.cpp", "src/b.hpp"],
+        raising=True,
+    )
+
+    def _fake_run_tool_result(_cmd, _path, _parser, **_kwargs):
+        return ToolRunResult(entries=[], status="empty", returncode=0)
+
+    monkeypatch.setattr(
+        cxx_phases, "run_tool_result", _fake_run_tool_result, raising=True
+    )
+
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    issues, signals = cxx_phases.phase_cppcheck_issue(tmp_path, lang)
+
+    assert issues == []
+    assert signals == {"cppcheck_issue": 2}
 
 
 def test_phase_cppcheck_records_reduced_coverage_when_single_file_retry_still_fails(tmp_path, monkeypatch):
@@ -162,7 +184,29 @@ def test_phase_cppcheck_uses_unique_issue_ids_for_same_line(tmp_path, monkeypatc
 
     assert len(issues) == 2
     assert issues[0]["id"] != issues[1]["id"]
-    assert signals == {"cppcheck_issue": 2}
+    # The denominator is the scanned-file count, not the finding count.
+    assert signals == {"cppcheck_issue": 1}
+
+
+def test_cppcheck_issue_registered_in_static_catalog():
+    from amussis.base.registry import _DISPLAY_ORDER, DETECTORS
+    from amussis.engine._scoring.policy.core import (
+        DETECTOR_SCORING_POLICIES,
+        DIMENSIONS,
+    )
+
+    meta = DETECTORS["cppcheck_issue"]
+    assert meta.dimension == "Code quality"
+    assert meta.tier == 2
+    assert meta.file_based is False
+    assert "cppcheck_issue" in _DISPLAY_ORDER
+
+    policy = DETECTOR_SCORING_POLICIES["cppcheck_issue"]
+    assert policy.dimension == "Code quality"
+    assert policy.tier == 2
+    assert policy.file_based is False
+    dimension = next(dim for dim in DIMENSIONS if dim.name == "Code quality")
+    assert "cppcheck_issue" in dimension.detectors
 
 
 def test_information_records_are_classified_non_actionable():

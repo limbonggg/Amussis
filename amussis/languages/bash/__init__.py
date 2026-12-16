@@ -8,10 +8,12 @@ generic_tool_lang(
     tools=[
         {
             "label": "shellcheck",
-            "cmd": "find . -name '*.sh' -o -name '*.bash' | xargs shellcheck -f gcc 2>/dev/null",
-            "fmt": "gnu",
+            "cmd": "shellcheck --format=json1 --source-path=SCRIPTDIR",
+            "fmt": "shellcheck",
             "id": "shellcheck_warning",
             "tier": 2,
+            "target_files": True,
+            "accepted_exit_codes": [0, 1],
             "capabilities": ["reads_project_config"],
         },
     ],

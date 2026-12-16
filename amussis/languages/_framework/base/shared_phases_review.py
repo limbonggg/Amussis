@@ -232,8 +232,8 @@ def phase_boilerplate_duplication(
 
     if issues:
         log(f"         boilerplate duplication: {len(issues)} clusters")
-    distinct_files = len({loc["file"] for entry in entries for loc in entry["locations"]})
-    return issues, {"boilerplate_duplication": distinct_files}
+    potential = sum(lang.zone_map is None or lang.zone_map.get(f) not in EXCLUDED_ZONES for f in detector_files)
+    return issues, {"boilerplate_duplication": potential}
 
 
 def _unreadable_file_count(scanned: object) -> int:

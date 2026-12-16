@@ -9,6 +9,8 @@ coverage), and detector-confirmed resolves carry the evidence-backed
 
 from __future__ import annotations
 
+import pytest
+
 from amussis.engine._scoring.policy.core import is_failure
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 from amussis.tests.state.test_state import _make_raw_issue
@@ -176,3 +178,125 @@ def test_operator_resolutions_keep_their_own_kinds():
     assert state["work_items"][fixed["id"]]["resolution_kind"] == "scan_corroborated"
     assert state["work_items"][wontfix["id"]].get("resolution_kind") is None
     assert state["work_items"][wontfix["id"]]["status"] == "wontfix"
+
+
+def _complete_record(value: int) -> dict:
+    return {
+        "value": value,
+        "unit": "check",
+        "scope": "project",
+        "scan": "2026-01-01T00:00:00+00:00",
+        "complete": True,
+        "scoped": None,
+    }
+
+
+def test_clean_zero_preserves_prior_complete_record_while_resolving():
+    state = _state_with_cargo_error()
+    previous = _complete_record(7)
+    state["potentials"] = {"rust": {"cargo_error": previous, "clippy_warning": 2}}
+
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+        ),
+    )
+
+    record = state["work_items"]["cargo_error::src/lib.rs::boom"]
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "scan_absent"
+    assert state["potentials"]["rust"]["cargo_error"] == previous
+    assert state["potentials"]["rust"]["clippy_warning"]["value"] == 3
+    assert state["potentials"]["rust"]["clippy_warning"]["complete"] is True
+
+
+def test_clean_zero_preserves_legacy_int_without_fabricating_complete():
+    state = _state_with_cargo_error()
+
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+        ),
+    )
+
+    preserved = state["potentials"]["rust"]["cargo_error"]
+    assert preserved == 1
+    assert type(preserved) is int
+    record = state["work_items"]["cargo_error::src/lib.rs::boom"]
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "scan_absent"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"unconfirmed_detectors": frozenset({"cargo_error"})},
+        {"unexecuted_detectors": frozenset({"cargo_error"})},
+        {"declared_detectors": frozenset({"clippy_warning"})},
+    ],
+)
+def test_clean_zero_guards_drop_unpreserved_prior_record(extra):
+    state = _state_with_cargo_error()
+    state["potentials"] = {
+        "rust": {"cargo_error": _complete_record(7), "clippy_warning": 2}
+    }
+
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            **extra,
+        ),
+    )
+
+    assert "cargo_error" not in state["potentials"]["rust"]
+    record = state["work_items"]["cargo_error::src/lib.rs::boom"]
+    assert record["status"] == "open"
+
+
+def test_clean_zero_preserves_excludes_scoring_excluded_records():
+    state = _state_with_cargo_error()
+    state["potentials"] = {
+        "rust": {"review": _complete_record(5), "clippy_warning": 2}
+    }
+
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+        ),
+    )
+
+    assert "review" not in state["potentials"]["rust"]
+
+
+def test_explicit_zero_remeasures_complete_zero():
+    state = _state_with_cargo_error()
+    state["potentials"] = {"rust": {"cargo_error": _complete_record(7)}}
+
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(lang="rust", potentials={"cargo_error": 0}),
+    )
+
+    record = state["potentials"]["rust"]["cargo_error"]
+    assert record["value"] == 0
+    assert record["complete"] is True
+    finding = state["work_items"]["cargo_error::src/lib.rs::boom"]
+    assert finding["status"] == "auto_resolved"
+    assert finding["resolution_kind"] == "scan_absent"

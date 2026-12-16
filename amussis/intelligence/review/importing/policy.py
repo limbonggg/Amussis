@@ -300,25 +300,26 @@ def _retrospective_contamination_errors(
     *,
     drift_packet: object = None,
 ) -> list[str]:
-    """Refuse attested-external when the reviewed packet carried history.
+    """Refuse attested-external unless the blind packet proves non-retrospection.
 
-    Retrospective history is prior verdicts. A blind attestation
-    cannot hold for a packet that carried it. The flag is derived
-    from the retained packet's
-    ``prepared_packet_contract.retrospective`` (stamped by prepare into
-    the full packet the import door resolves server-side) — never from
-    a payload-self-declared boolean, which a contaminated submission
-    would simply omit. Falls back to presence of
-    ``historical_review_issues`` in the resolved packet.
+    The flag lives in the retained blind packet root and is bound by its
+    SHA/HMAC. Missing or malformed contracts (legacy packets) fail closed:
+    a legacy packet cannot prove the review was non-retrospective.
     """
-    contaminated = False
-    if isinstance(drift_packet, dict):
-        contract = drift_packet.get("prepared_packet_contract")
-        if isinstance(contract, dict) and contract.get("retrospective") is True:
-            contaminated = True
-        if drift_packet.get("historical_review_issues") is not None:
-            contaminated = True
-    if contaminated:
+    if not isinstance(drift_packet, dict):
+        return [
+            "--attested-external refused: no retained blind packet with a valid "
+            "retrospective contract was resolved, so non-contamination cannot be verified. "
+            "Re-prepare with --no-retrospective, or use --operator-attested to vouch explicitly."
+        ]
+    retrospective = drift_packet.get("retrospective")
+    if not isinstance(retrospective, bool):
+        return [
+            "--attested-external refused: the retained blind packet lacks a "
+            "valid boolean retrospective contract (legacy or tampered packet). "
+            "Re-prepare with --no-retrospective, or use --operator-attested explicitly."
+        ]
+    if retrospective is True or drift_packet.get("historical_review_issues") is not None:
         return [
             "--attested-external refused: the reviewed packet carried "
             "retrospective history, so the review was not blind. Re-prepare "
@@ -392,6 +393,11 @@ def apply_assessment_import_policy(
         )
         if drift_errors:
             return None, drift_errors
+        if provenance_status.trusted is not True:
+            return None, [
+                "--attested-external requires valid blind packet provenance "
+                f"(current status: {provenance_status.reason or 'untrusted provenance'})"
+            ]
         contamination_errors = _retrospective_contamination_errors(
             issues_data, drift_packet=drift_packet
         )
@@ -400,7 +406,6 @@ def apply_assessment_import_policy(
         return _apply_attested_external_policy(
             issues_data,
             policy=policy,
-            provenance_status=provenance_status,
             attested_attest=attested_attest,
         )
 
@@ -439,17 +444,11 @@ def _apply_attested_external_policy(
     issues_data: NormalizedReviewImportPayload,
     *,
     policy: AssessmentImportPolicyModel,
-    provenance_status: AssessmentProvenanceModel,
     attested_attest: str | None,
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
     normalized_attest = validate_attested_external_attestation(attested_attest)
     if normalized_attest is None:
         return None, ["--attested-external requires a non-empty --attest"]
-    if provenance_status.trusted is not True:
-        return None, [
-            "--attested-external requires valid blind packet provenance "
-            f"(current status: {provenance_status.reason or 'untrusted provenance'})"
-        ]
     attested_policy = replace(
         policy,
         mode="attested_external",

@@ -15,16 +15,18 @@ generic_tool_lang(
             "fmt": "air",
             "id": "air_format",
             "tier": 1,
-            "fix_cmd": "air format .",
+            # air exits 1 when any file would be reformatted.
+            "accepted_exit_codes": [0, 1],
             "capabilities": ["reads_project_config"],
         },
         {
             "label": "jarl",
-            "cmd": "jarl check .",
-            "fmt": "gnu",
+            "cmd": "jarl check . --output-format json",
+            "fmt": "jarl",
             "id": "jarl_lint",
             "tier": 2,
-            "fix_cmd": "jarl check . --fix --allow-dirty",
+            # jarl exits 1 when it reports violations.
+            "accepted_exit_codes": [0, 1],
             "capabilities": ["reads_project_config"],
         },
         {
@@ -35,6 +37,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "lintr_lint",
             "tier": 3,
+            "accepted_exit_codes": [0, 31],
             "capabilities": ["reads_project_config", "executes_project_tool"],
         },
     ],

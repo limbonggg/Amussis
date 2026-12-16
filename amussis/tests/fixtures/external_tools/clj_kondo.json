@@ -1,0 +1,42 @@
+{
+  "findings": [
+    {
+      "type": "unused-binding",
+      "filename": "/workspace/demo/src/app/core.clj",
+      "row": 12,
+      "col": 7,
+      "level": "warning",
+      "message": "unused binding: unused-value",
+      "end-row": 12,
+      "end-col": 19,
+      "langs": ["clj"]
+    },
+    {
+      "type": "syntax",
+      "filename": "/workspace/demo/src/app/core.clj",
+      "row": null,
+      "col": null,
+      "level": "error",
+      "message": "Found syntax error",
+      "end-row": null,
+      "end-col": null
+    },
+    {
+      "type": "shadowed-var",
+      "filename": "/workspace/demo/src/app/other.cljc",
+      "col": 3,
+      "level": "info",
+      "message": "shadowed binding: x"
+    }
+  ],
+  "summary": {
+    "error": 1,
+    "warning": 1,
+    "info": 1,
+    "duration": 42,
+    "files": 2
+  },
+  "analysis": {
+    "var-definitions": []
+  }
+}

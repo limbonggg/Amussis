@@ -58,11 +58,10 @@ def write_packet_snapshot(
     the anchors the blind copy strips. It used to be written into
     ``review_packet_dir`` beside the blind packet under the same stamp, so a
     reviewer subagent could glob ``holistic_packet_*.json`` and read the
-    anchors. No code reads that file: ``review --prepare`` republishes the
-    in-memory packet as ``query.json`` (``write_query``), never the on-disk
-    full packet, and its provenance check reads the blind bytes only. The
-    full file is therefore no longer written at all; the reviewer-visible
-    dir receives only the blind packet.
+    anchors. No code reads that file: ``review --prepare`` writes only the
+    sanitized blind projection to ``query.json`` and its provenance check
+    reads the blind bytes only. The full file is therefore no longer written
+    at all; the reviewer-visible dir receives only the blind packet.
     """
     review_packet_dir.mkdir(parents=True, exist_ok=True)
     blind_packet = build_blind_packet(packet)

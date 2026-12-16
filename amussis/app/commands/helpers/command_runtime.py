@@ -15,6 +15,7 @@ from amussis.base.exception_sets import UsageError
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.runtime_state import current_runtime_context
 from amussis.base.tool_execution_policy import apply_operator_tool_consent
+from amussis.engine.state_api import load_state_read_only
 from amussis.state_io import StateModel, load_state, mutate_state
 
 logger = logging.getLogger(__name__)
@@ -107,17 +108,29 @@ def _apply_tool_consent(args: argparse.Namespace) -> None:
         raise UsageError(str(exc)) from exc
 
 
-def command_runtime(args: argparse.Namespace) -> CommandRuntime:
-    """Return runtime context from explicit args.runtime or construct one."""
+def command_runtime(
+    args: argparse.Namespace, *, read_only: bool = False
+) -> CommandRuntime:
+    """Return runtime context from explicit args.runtime or construct one.
+
+    *read_only* loads config and state without writing anything: no
+    config.json migration, no embedded-config strip, no sibling consolidation
+    or quarantine. A legacy layout that still needs consolidating is refused.
+    """
     _apply_tool_consent(args)
     runtime = getattr(args, "runtime", None)
     if isinstance(runtime, CommandRuntime):
         return runtime
 
-    config = load_config(strip_config_fn=strip_embedded_state_config)
-    state_file = state_path(args)
+    if read_only:
+        config = load_config(read_only=True)
+        state_file = state_path(args)
+        state = cast(StateModel, load_state_read_only(state_file))
+    else:
+        config = load_config(strip_config_fn=strip_embedded_state_config)
+        state_file = state_path(args)
 
-    state = load_state(state_file)
+        state = load_state(state_file)
 
     return CommandRuntime(config=config, state=state, state_path=state_file)
 

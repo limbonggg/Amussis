@@ -157,7 +157,8 @@ def _resolve_all_patterns(
     except ProtectedIdsCorrupt as exc:
         raise PlanGateBlockedError(
             "Protected review holds are unreadable; nothing was resolved. "
-            f"{protection_refusal_detail(exc.detail)}"
+            f"{protection_refusal_detail(exc.detail)}",
+            details={"gate": "protected_review"},
         ) from exc
     status_filter = (
         "all"

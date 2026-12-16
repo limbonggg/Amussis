@@ -1327,3 +1327,24 @@ class TestPeekScanDeferred:
             {"queue_order": ["unused::foreign"], "state": {"issues": {}}},
         )
         assert reconcile_mod.peek_scan_deferred(runtime) is True
+
+    def test_scan_path_override_evaluates_served_queue_scope(
+        self, tmp_path: Path
+    ) -> None:
+        """Pre-merge peek shares the narrowed scope with post-scan reconcile."""
+        issue = self._issue(file="other/b.py")
+        runtime = self._peek_runtime(
+            tmp_path,
+            {
+                "queue_order": ["unused::a"],
+                "state": {
+                    "issues": {"unused::a": issue},
+                    "scan_path": ".",
+                },
+            },
+        )
+
+        assert reconcile_mod.peek_scan_deferred(runtime) is True
+        assert reconcile_mod.peek_scan_deferred(runtime, scan_path="src") is False
+        assert reconcile_mod.peek_scan_deferred(runtime, scan_path="other") is True
+        assert reconcile_mod.peek_scan_deferred(runtime, scan_path=".") is True

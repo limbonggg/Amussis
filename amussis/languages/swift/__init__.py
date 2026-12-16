@@ -12,7 +12,7 @@ generic_tool_lang(
             "fmt": "json",
             "id": "swiftlint_violation",
             "tier": 2,
-            "fix_cmd": "swiftlint --fix",
+            "accepted_exit_codes": [0, 2],
             "capabilities": ["reads_project_config"],
         },
     ],

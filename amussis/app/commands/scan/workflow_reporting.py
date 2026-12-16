@@ -153,10 +153,10 @@ def _clear_needs_rescan_flag(config: dict[str, object]) -> None:
             f"({exc}); it stays set, so the stale-scores disclosure keeps firing."
         )
 
-def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
+def _reconcile_plan_post_scan(runtime: ScanRuntime, *, scan_path: str | None = None) -> None:
     """Reconcile plan queue metadata and stale subjective review dimensions."""
     _reconcile_plan_post_scan_impl(
-        runtime,
+        runtime, scan_path=scan_path,
         # The reconciler recomputes stats before persisting when the issue inventory changed.
         persist_state=lambda: save_state(
             runtime.state,
@@ -509,7 +509,7 @@ def merge_scan_results(
         runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
 
         # Boundary peek folds lifecycle counts; expiry runs unconditionally.
-        runtime.deferred_scan = peek_scan_deferred(runtime)
+        runtime.deferred_scan = peek_scan_deferred(runtime, scan_path=prev_scan_path or ".")
         runtime.expired_provisional_keys = _expire_provisional_overrides(runtime.state, now=utc_now())
 
         diff = merge_scan(
@@ -555,7 +555,7 @@ def merge_scan_results(
             stats_fresh=True,
         )
         _persist_detector_cache(runtime)
-        _reconcile_plan_post_scan(runtime)
+        _reconcile_plan_post_scan(runtime, scan_path=prev_scan_path or ".")
         _clear_needs_rescan_flag(runtime.config)
 
         carried_open = open_scope_breakdown(

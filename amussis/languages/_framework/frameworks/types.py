@@ -51,6 +51,7 @@ class ToolIntegration:
     confidence: str = "medium"
     cmd_resolver: Callable[[Path], str | None] | None = None
     capabilities: tuple[str, ...] | None = None
+    accepted_exit_codes: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

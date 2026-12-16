@@ -301,11 +301,9 @@ def _print_plan_workflow_nudge(state: dict) -> None:
 def _print_expired_provisional_overrides(runtime: ScanRuntime) -> None:
     """Report the manual-override reset the importer promised, where the score moves.
 
-    ``review --import --manual-override`` tells the operator those scores "will
-    reset on the next scan". The expiry ran inside the merge and its result was
-    discarded, so the headline fell back to the placeholder with nothing saying
-    so — indistinguishable from a regression, leaving the operator to diff two
-    scan outputs to learn that the tool did exactly what it promised.
+    ``review --import --manual-override`` warns the provisional scores expire
+    at the second scan after import. The expiry runs inside the merge; reporting
+    it here keeps the headline drop from reading like an unexplained regression.
     """
     keys = getattr(runtime, "expired_provisional_keys", None) or []
     if not keys:
@@ -320,7 +318,7 @@ def _print_expired_provisional_overrides(runtime: ScanRuntime) -> None:
     print(
         colorize(
             f"  * Provisional override expired: {labels} reset to unmeasured "
-            "(a manual-override score lasts one scan)",
+            "(a manual-override score expires at the second scan after import)",
             "yellow",
         )
     )

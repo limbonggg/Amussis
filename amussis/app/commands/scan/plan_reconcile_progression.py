@@ -143,6 +143,8 @@ def _is_mid_cycle_scan(
     plan: dict[str, object],
     state: state_mod.StateModel,
     state_path: Path | str | None = None,
+    *,
+    scan_path: str | None = None,
 ) -> bool:
     """Return True when a plan cycle is active and served queue work remains.
 
@@ -162,4 +164,5 @@ def _is_mid_cycle_scan(
         plan,
         other_state_ids=known_ids,
         has_unreadable_sibling=unreadable_sibling,
+        scan_path=scan_path,
     )

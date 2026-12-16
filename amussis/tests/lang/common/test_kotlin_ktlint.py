@@ -248,6 +248,38 @@ def test_detect_inside_the_project_root_reports_findings(kotlin_project, monkeyp
     assert len(entries) == 2
     assert entries[0]["file"] == str((root / "Example.kt").resolve())
 
+@pytest.mark.parametrize(
+    ("returncode", "expect_error"),
+    [(1, False), (2, True)],
+)
+def test_detect_uses_ktlint_accepted_exit_codes(
+    kotlin_project, monkeypatch, returncode, expect_error
+):
+    root, _ = kotlin_project
+
+    def run(argv, **kwargs):
+        del kwargs
+        return subprocess.CompletedProcess(
+            argv, returncode, _report("Example.kt"), ""
+        )
+
+    from amussis.languages._framework.generic_parts import tool_runner
+
+    monkeypatch.setattr(tool_runner, "run_bounded", run)
+    monkeypatch.setattr(
+        tool_runner, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint"
+    )
+    detect = get_lang("kotlin").detect_commands["ktlint_violation"]
+
+    if expect_error:
+        with pytest.raises(CommandError) as exc_info:
+            detect(argparse.Namespace(path=str(root)))
+        assert "tool_failed" in exc_info.value.message
+    else:
+        entries = detect(argparse.Namespace(path=str(root)))
+        assert len(entries) == 2
+
+
 def test_concurrent_source_change_is_preserved(kotlin_project, monkeypatch):
     from amussis.languages.kotlin import fixers
 

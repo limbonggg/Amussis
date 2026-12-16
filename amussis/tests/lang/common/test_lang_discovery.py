@@ -496,11 +496,11 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
     plugin_entries = ("ktlint_violation", "air_format", "credo_issue")
 
     load_all()
-    # 69, not 74: julia_format and the five compiler-as-linter detectors
+    # 70, not 75: julia_format and the five compiler-as-linter detectors
     # (scalac_warning, zig_error, nim_error, ocaml_error, fsharp_error)
     # were removed with their tool specs; those plugins are structural-only.
-    assert len(DETECTORS) == 69
-    assert len(DETECTOR_SCORING_POLICIES) == 69
+    assert len(DETECTORS) == 70
+    assert len(DETECTOR_SCORING_POLICIES) == 70
     for name in plugin_entries:
         assert name in DETECTORS
         assert name in DETECTOR_SCORING_POLICIES
@@ -523,15 +523,15 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
             file_based=False,
         )
     )
-    assert len(DETECTORS) == 70
-    assert len(DETECTOR_SCORING_POLICIES) == 70
+    assert len(DETECTORS) == 71
+    assert len(DETECTOR_SCORING_POLICIES) == 71
     assert probe in DETECTORS
     assert probe in DETECTOR_SCORING_POLICIES
 
     discovery_mod.reset_runtime_state()
 
-    assert len(DETECTORS) == 50
-    assert len(DETECTOR_SCORING_POLICIES) == 50
+    assert len(DETECTORS) == 51
+    assert len(DETECTOR_SCORING_POLICIES) == 51
     assert probe not in DETECTORS
     assert probe not in DETECTOR_SCORING_POLICIES
     for name in plugin_entries:
@@ -540,8 +540,8 @@ def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
 
     discovery_mod.load_all()
 
-    assert len(DETECTORS) == 69
-    assert len(DETECTOR_SCORING_POLICIES) == 69
+    assert len(DETECTORS) == 70
+    assert len(DETECTOR_SCORING_POLICIES) == 70
     for name in plugin_entries:
         assert name in DETECTORS
         assert name in DETECTOR_SCORING_POLICIES

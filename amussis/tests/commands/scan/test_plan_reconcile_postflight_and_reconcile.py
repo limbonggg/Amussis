@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.app.commands.helpers.queue_progress import QueueBreakdown
@@ -1074,7 +1076,7 @@ class TestBoundaryDeferral:
         runtime = _boundary_runtime(tmp_path, state)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
-            workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None
+            workflow_reporting, "_reconcile_plan_post_scan", lambda rt, **kwargs: None
         )
 
         merge_scan_results(runtime, [], {}, None)
@@ -1114,7 +1116,7 @@ class TestBoundaryDeferral:
         runtime = _boundary_runtime(tmp_path, state)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
-            workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None
+            workflow_reporting, "_reconcile_plan_post_scan", lambda rt, **kwargs: None
         )
 
         merge_scan_results(runtime, [], {}, None)
@@ -1151,7 +1153,7 @@ class TestBoundaryDeferral:
         runtime = _boundary_runtime(tmp_path, state, force_rescan=True)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
-            workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None
+            workflow_reporting, "_reconcile_plan_post_scan", lambda rt, **kwargs: None
         )
 
         merge_scan_results(runtime, [], {}, None)
@@ -1860,6 +1862,74 @@ class TestBoundaryDeferral:
         assert meta["last_measurement_scan"] == "2025-12-01T00:00:00Z"
         assert issue["id"] in self._read_plan(tmp_path)["queue_order"]
 
+    @pytest.mark.parametrize("initial_scope", [".", None])
+    def test_narrowed_scan_stays_deferred_without_boundary_flip(
+        self, tmp_path, monkeypatch, initial_scope
+    ):
+        """A narrowed scan evaluates peek and post-merge on the original scope.
+
+        The queued item lies outside the narrowed scan scope but inside the
+        pre-merge scope, so it must remain served: the scan stays deferred and
+        post-scan reconcile agrees, with no stamp-correcting flip.
+        """
+        item_id = "complexity::other/b.py::x"
+        issue = _make_issue(status="open")
+        issue["id"] = item_id
+        issue["file"] = "other/b.py"
+        plan = empty_plan()
+        plan["queue_order"] = [item_id]
+        plan["plan_start_scores"] = {
+            "strict": 70.0,
+            "overall": 75.0,
+            "objective": 72.0,
+            "verified": 68.0,
+        }
+        self._write_plan(tmp_path, plan)
+        state = self._state_with_scores(scan_count=1)
+        state["work_items"] = {item_id: issue}
+        python_entry = {
+            "last_scan": "2026-01-01T00:00:00Z",
+            "scan_count": 1,
+            "deferred_scans_since_boundary": 0,
+            "last_deferred_scan": None,
+        }
+        if initial_scope is not None:
+            python_entry["scan_path"] = initial_scope
+        state["scan_metadata"] = {"source": "scan", "python": python_entry}
+        runtime = _boundary_runtime(tmp_path, state)
+        _stub_merge_io(monkeypatch, runtime)
+        monkeypatch.setattr(workflow_reporting, "rel", lambda p: "src")
+        monkeypatch.setattr(
+            "amussis.app.commands.scan.plan_reconcile.append_progression_event",
+            lambda *a, **k: None,
+        )
+        peeked: list[bool] = []
+        real_peek = workflow_reporting.peek_scan_deferred
+
+        def _peek(rt, **kwargs):
+            value = real_peek(rt, **kwargs)
+            peeked.append(value)
+            return value
+
+        monkeypatch.setattr(workflow_reporting, "peek_scan_deferred", _peek)
+        verdicts: list[tuple[object, bool]] = []
+        real_correct = reconcile_mod._correct_deferred_stamps
+
+        def _correct(rt, boundary_crossed):
+            verdicts.append((rt.deferred_scan, boundary_crossed))
+            return real_correct(rt, boundary_crossed)
+
+        monkeypatch.setattr(reconcile_mod, "_correct_deferred_stamps", _correct)
+
+        merge_scan_results(runtime, [], {}, None)
+
+        assert peeked == [True]
+        assert verdicts == [(True, False)]
+        assert runtime.deferred_scan is True
+        entry = _lang_entry(runtime.state)
+        assert entry["scan_path"] == "src"
+        assert entry["deferred_scans_since_boundary"] == 1
+
     def test_state_aware_peek_resurfaces_skip_on_drain_scan(
         self, tmp_path, monkeypatch
     ):
@@ -2151,7 +2221,7 @@ class TestBoundaryDeferral:
         runtime = _boundary_runtime(tmp_path, state)
         _stub_merge_io(monkeypatch, runtime)
         monkeypatch.setattr(
-            workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None
+            workflow_reporting, "_reconcile_plan_post_scan", lambda rt, **kwargs: None
         )
 
         merge_scan_results(runtime, [], {}, None)

@@ -148,6 +148,42 @@ class ScanRequiredError(CommandError):
     code: str = "blocked"
 
 
+class CheckGateUnmetError(CommandError):
+    """The certification gate refused a well-formed check request (exit 3).
+
+    ``amussis check`` prints its verdict document first and then raises this
+    so the CLI exit code is ``3`` while the funnel stays out of stdout.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: str = "blocked"
+
+
+class StateConsolidationRequiredError(CommandError):
+    """A read-only load found legacy per-language state files still unmerged.
+
+    Consolidating them rewrites ``.amussis/state.json`` and rotates the
+    siblings, which a read-only command (``amussis check``) must not do, so the
+    gate refuses (exit ``3``) until a write-capable command consolidates.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: str = "state-consolidation-required"
+
+
+class StateUnreadableError(CommandError):
+    """A read-only load met a state document it cannot normalize without writing.
+
+    The write-capable loader repairs such a document, recovers it from its
+    backup or quarantines it; a read-only command (``amussis check``) must not
+    change the state it judges, so the gate refuses (exit ``3``) and names the
+    command that recovers.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: str = "state-unreadable"
+
+
 class TargetOutsideProjectError(CommandError):
     """A command was pointed at a tree whose results cannot be stored here.
 
@@ -338,6 +374,7 @@ __all__ = [
     "EXIT_INTERRUPTED",
     "EXIT_OK",
     "EXIT_USAGE",
+    "CheckGateUnmetError",
     "CommandError",
     "ForwardIncompatibleWriteRefused",
     "GrammarUnavailable",
@@ -348,6 +385,8 @@ __all__ = [
     "PlanGateBlockedError",
     "ReviewDimensionDataError",
     "ScanRequiredError",
+    "StateConsolidationRequiredError",
+    "StateUnreadableError",
     "TargetOutsideProjectError",
     "TriageValidationError",
     "UntrustedStateDirectoryError",

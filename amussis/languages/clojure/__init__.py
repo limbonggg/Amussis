@@ -8,10 +8,15 @@ generic_tool_lang(
     tools=[
         {
             "label": "clj-kondo",
-            "cmd": "clj-kondo --lint . --config '{:output {:format :json}}'",
-            "fmt": "json",
+            "cmd": (
+                "clj-kondo --lint . --config "
+                "'{:output {:format :json :canonical-paths true :summary false}}' "
+                "--cache false"
+            ),
+            "fmt": "clj_kondo",
             "id": "clj_kondo_issue",
             "tier": 2,
+            "accepted_exit_codes": [0, 2, 3],
             "capabilities": ["reads_project_config"],
         },
     ],

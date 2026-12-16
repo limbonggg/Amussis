@@ -240,5 +240,9 @@ def test_import_audit_records_only_payload_dimensions_and_exact_revisions(
             dimension: timestamp,
         }
         assert state["assessment_import_audit"][-1]["scan_timestamp"] == timestamp
+        assert (
+            state["assessment_import_audit"][-1]["provenance_label"]
+            == "trusted_internal"
+        )
 
     assert _queued_dimensions(state, plan) == set()

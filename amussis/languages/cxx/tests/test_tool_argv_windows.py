@@ -74,7 +74,8 @@ def test_phase_cppcheck_windows_argv_keeps_hostile_filename_literal(
     assert HOSTILE in spawn
     assert not (isinstance(spawn, str) and "calc" in spawn)
     assert issues == []
-    assert signals == {}
+    # A clean run still publishes the scanned-file denominator.
+    assert signals == {"cppcheck_issue": 1}
 
 
 def test_security_cppcheck_windows_argv_keeps_hostile_filename_literal(

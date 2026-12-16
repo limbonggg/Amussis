@@ -115,6 +115,12 @@ def test_blind_packet_workflow_never_points_at_query_json(tmp_path: Path) -> Non
         assert "narrative" not in lowered, (
             f"the blind packet's workflow names the anchor field: {step!r}"
         )
+        assert "do not read" not in lowered, (
+            f"the blind packet's workflow contradicts itself: {step!r}"
+        )
+        assert "don't read" not in lowered, (
+            f"the blind packet's workflow contradicts itself: {step!r}"
+        )
 
     assert "blind packet" in workflow[0].lower(), (
         "step 1 must point at the anchor-free packet it belongs to, not leave "
@@ -128,6 +134,10 @@ def test_blind_packet_workflow_never_points_at_query_json(tmp_path: Path) -> Non
     )
     for key in ("narrative", "strict_target", "score_snapshot", "subjective_at_target"):
         assert key not in blind, f"blind packet leaked score anchor {key!r}"
+    assert blind["retrospective"] is True
+    assert blind["retrospective_max_issues"] == 30
+    assert blind["retrospective_max_batch_items"] == 20
+    assert "prepared_packet_contract" not in blind
 
     assert "query.json" not in result.stdout, (
         "the prepare summary a reviewer follows must not point at the full "
@@ -135,13 +145,52 @@ def test_blind_packet_workflow_never_points_at_query_json(tmp_path: Path) -> Non
     )
 
 
-def test_full_packet_workflow_still_references_query_json(tmp_path: Path) -> None:
-    """The unblinded packet keeps its legitimate full-flow pointer."""
-    _result, query, _blind = _packets(tmp_path)
+_QUERY_FORBIDDEN_KEYS = {
+    "narrative",
+    "strict_target",
+    "strict_target_progress",
+    "score_snapshot",
+    "subjective_at_target",
+    "prepared_packet_contract",
+    "dimension_contexts",
+    "historical_review_issues",
+    "historical_issue_focus",
+    "scan_evidence",
+    "existing_issues",
+    "config_hash",
+}
 
-    workflow = query["workflow"]
-    assert isinstance(workflow, list)
-    assert "query.json" in workflow[0], (
-        "the full packet's workflow must keep the pointer its unblinded flow "
-        f"reads: {workflow[0]!r}"
-    )
+
+def _all_keys(node: object) -> set[str]:
+    keys: set[str] = set()
+    if isinstance(node, dict):
+        keys.update(str(key) for key in node)
+        for value in node.values():
+            keys |= _all_keys(value)
+    elif isinstance(node, list):
+        for item in node:
+            keys |= _all_keys(item)
+    return keys
+
+
+def test_prepare_query_is_sanitized_blind_projection(tmp_path: Path) -> None:
+    """query.json is the blind packet plus tiny operational metadata only."""
+    _result, query, blind = _packets(tmp_path)
+    metadata = {
+        "blind_packet_path",
+        "blind_packet_sha256",
+        "blind_packet_hmac",
+        "next_command",
+        "session_baseline",
+    }
+
+    assert set(query) - metadata == set(blind)
+    for key in blind:
+        assert query[key] == blind[key]
+    for required in ("blind_packet_path", "blind_packet_sha256", "next_command"):
+        assert required in query
+    assert query["next_command"].startswith("amussis review --import ")
+    leaked = _all_keys(query) & _QUERY_FORBIDDEN_KEYS
+    assert leaked == set(), f"prepare query leaked anchors: {sorted(leaked)}"
+    assert "query.json" not in json.dumps(query["workflow"])
+    assert "do not read" not in json.dumps(query["workflow"]).lower()

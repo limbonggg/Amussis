@@ -78,7 +78,9 @@ def _capture_merge(monkeypatch, runtime):
         lambda fn, path=None, **kwargs: fn(runtime.state),
     )
     monkeypatch.setattr(workflow_reporting, "save_state", lambda *args, **kwargs: None)
-    monkeypatch.setattr(workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None)
+    monkeypatch.setattr(
+        workflow_reporting, "_reconcile_plan_post_scan", lambda rt, **kwargs: None
+    )
     monkeypatch.setattr(workflow_reporting, "get_exclusions", lambda: ())
     monkeypatch.setattr(workflow_reporting, "get_project_root", lambda: Path("/tmp/project"))
     monkeypatch.setattr(

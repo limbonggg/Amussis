@@ -232,3 +232,41 @@ def test_nested_function_with_library(tmp_path):
     entries, _ = detect_smells(tmp_path)
     smell = _entry(entries, "library_in_function")
     assert smell["count"] == 1
+
+
+def test_detect_lowercase_r_extension(tmp_path):
+    _write(tmp_path, "R/script.r", "x <- 1\n")
+    _write(tmp_path, "R/clean.R", "y <- 2\n")
+    entries, total_files = detect_smells(tmp_path)
+
+    assert total_files == 2
+    smell = _entry(entries, "lowercase_r_extension")
+    assert smell["count"] == 1
+    assert smell["files"] == 1
+    assert smell["matches"][0]["file"].endswith("script.r")
+
+
+def test_detect_unnecessary_return_at_function_end(tmp_path):
+    _write(
+        tmp_path,
+        "R/script.R",
+        "f <- function(x) {\n  y <- x + 1\n  return(y)\n}\n",
+    )
+    entries, _ = detect_smells(tmp_path)
+
+    smell = _entry(entries, "unnecessary_return")
+    assert smell["count"] == 1
+    assert smell["matches"][0]["line"] == 3
+
+
+def test_early_return_inside_conditional_is_not_flagged(tmp_path):
+    _write(
+        tmp_path,
+        "R/script.R",
+        "f <- function(x) {\n  if (x < 0) {\n    return(0)\n  }\n  return(x + 1)\n}\n",
+    )
+    entries, _ = detect_smells(tmp_path)
+
+    smell = _entry(entries, "unnecessary_return")
+    assert smell["count"] == 1
+    assert smell["matches"][0]["line"] == 5

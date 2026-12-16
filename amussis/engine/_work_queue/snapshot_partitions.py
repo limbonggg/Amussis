@@ -171,7 +171,10 @@ def has_executable_objective_work(
 
 
 def served_queued_items(
-    state: StateModel, plan: PlanModel | None
+    state: StateModel,
+    plan: PlanModel | None,
+    *,
+    scan_path: str | None = None,
 ) -> list[WorkQueueItem]:
     """Live queued items present in the snapshot's servable universe.
 
@@ -182,16 +185,19 @@ def served_queued_items(
     suppressing profile (presentation-only there). Membership alone
     does not mean the snapshot's execute lane serves the item; callers
     that need execution specifically filter assessment requests out.
+    *scan_path* overrides the state's persisted scope (``"."`` forces
+    full scope; ``None`` reads the state).
     """
     queued_ids = _live_planned_queue_ids(plan)
     if not queued_ids:
         return []
     suppressed = subjective_synthesis_suppressed(state)
+    effective_scan_path = scan_path if scan_path is not None else scan_path_of(state)
     return [
         item
         for item in build_issue_items(
             state,
-            scan_path=scan_path_of(state),
+            scan_path=effective_scan_path,
             status_filter="open",
             scope=None,
             chronic=False,
@@ -208,6 +214,7 @@ def queue_boundary_ready(
     *,
     other_state_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
+    scan_path: str | None = None,
 ) -> bool:
     """Whether no served work remains in the live queue (cycle boundary).
 
@@ -215,9 +222,10 @@ def queue_boundary_ready(
     language state: it stays substantive when named in
     ``other_state_ids`` or when a sibling state is unreadable (fail
     closed). Ids present in *state* but unserved (closed, suppressed,
-    out of scope) never hold the boundary.
+    out of scope) never hold the boundary. *scan_path* overrides the
+    state's persisted scope for the served-work check.
     """
-    if served_queued_items(state, plan):
+    if served_queued_items(state, plan, scan_path=scan_path):
         return False
     queued_ids = _live_planned_queue_ids(plan)
     if not queued_ids:

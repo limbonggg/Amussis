@@ -10,6 +10,26 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis check` is the certification gate: it recomputes measured evidence
+  (stored scores are never authority), exits 0 only when the target is met
+  under the active policy, and exits 3 with blockers when unmet. `--policy
+  certified|mechanical-only` — or the operator-scoped, attested
+  `certification_policy` configuration key (default `certified`) — selects the
+  standard; mechanical-only results are labeled mechanical-only, never
+  certified. `status --json` and `status --by-language --json` expose additive
+  `certification` and `strict_target` fields (`met`, `certified`, `policy`,
+  `blockers`).
+- Review provenance is labeled: `verified_blind_packet` for HMAC-verified
+  attested imports, `trusted_internal`, `operator_attested_unverified`,
+  `self_declared`, and `none`. `--attested-external` requires a blind packet
+  prepared with `--no-retrospective` whose sanitized retrospective contract is
+  present and false; default `review --prepare` is retrospective (not blind),
+  and its `query.json` is a sanitized but mutable snapshot — reviewers use the
+  immutably printed blind packet.
+- `next`'s full-queue hint points to `plan queue --top 0`, `plan triage
+  --confirm-existing` fast-tracks an existing plan when resolve is triage-gated,
+  and the document `--output` flags for `next`, `backlog`, and `show` join
+  `plan` and `export` in refusing existing files (exit 2, bytes untouched).
 - `amussis plan queue --json` / `--format json` emits one JSON queue document
   on stdout (zero-match included) with triage prose on stderr; `--output FILE`
   stays file-only and JSON refusals carry the standard error envelope.
@@ -24,12 +44,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   partial, and a carried-forward partial dimension keeps qualifying the
   headline.
 - `scan --profile {objective,full,ci}` makes the queue shape explicit.
-  The default invocation (omitting the flag) is `objective`: mechanical
-  findings are executable without synthesized subjective-review/workflow/triage
-  placeholders, while
+  The default invocation (omitting the flag) is `objective` for every shipped
+  language plugin: mechanical findings are executable without synthesized
+  subjective-review/workflow/triage placeholders, while
   preserving the full mechanical detector set subject to `--skip-slow`.
-  `full` retains placeholders; `ci` disables slow phases and bypasses the
-  scan queue gate. `review --prepare` remains independently available.
+  `full` retains placeholders without running a review itself; `ci` disables
+  slow phases and is not a queue-gate bypass because there is no mid-cycle scan
+  queue gate. `review --prepare` remains independently available.
 - `status --json` now exposes `score_evidence`: the complete measured checks
   and verified detector coverage, including per-language/incomplete-detector
   provenance. A partial or unconfirmed result remains scoped evidence; it
@@ -60,10 +81,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `plan skip --permanent` / `plan reopen`.
 - `amussis skill install` copies the bundled skill document into the
   detected harness skills directory (`.agents/skills`, `.claude/skills`,
-  `.omp/skills`, or `.codex/skills`, in that order; `--path DIR` overrides),
-  refusing to overwrite a foreign file or a newer stamped version without
-  `--force`. `amussis skill path` prints the bundled document's package
-  path and version so a harness can load it directly. Both accept `--json`.
+  `.omp/skills`, or `.codex/skills`, in that order under the current working
+  directory; `--path DIR` names the skills root and lands the file at
+  `DIR/amussis/SKILL.md`), prints the resolved target path, and refreshes a
+  same-version target whose bytes differ. It refuses to overwrite a foreign
+  file or a newer stamped version without `--force`. `amussis skill path`
+  prints the bundled document's package path and version so a harness can load
+  it directly. Both accept `--json`.
 - `amussis export --format sarif` writes open findings as a SARIF 2.1.0
   document for code-scanning integrations. Each result carries the detector
   as its rule id, the issue tier mapped to a SARIF level, and the recorded
@@ -95,6 +119,25 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **`amussis check` judges only current measured evidence, and reads without
+  writing.** A dimension row carried forward from an earlier scan no longer
+  contributes to the gate's score; aggregates stored by a scan that measured
+  no checks are reported as unavailable instead of trusted, whatever the
+  target; and a language scanned without a declared detector set raises a
+  `coverage_unknown` blocker. The gate writes no state, plan or configuration:
+  it no longer consolidates legacy per-language state files, migrates or
+  strips configuration, or archives a corrupt state or config file, and it
+  refuses (exit 3) a layout it cannot read without writing. Configuration
+  warnings in terminal output go to stderr.
+- **Docs and help match runtime behavior.** Consumer CI docs install a pinned
+  Amussis into an isolated venv before scanning and gate with `amussis check`
+  (no PyPI release exists); scan exits 0 whenever it runs regardless of
+  findings and there is no mid-cycle scan queue gate; attestation is documented
+  as presence-only; provisional overrides expire at `scan_count + 2` on every
+  genuine scan; and language capabilities state TypeScript's 6 auto-fixers,
+  Rust's 3, Python's none, generic adapter `fix_cmd` support, runtime
+  `amussis langs` depth versus presentation tiers, and `cppcheck_issue`
+  scoring in Code quality.
 - **`--state` works after every `plan` action.** The trailing spelling now
   parses identically to the leading `plan --state FILE action` form across
   all direct and nested plan subcommands, using one SUPPRESS-default flag
@@ -306,10 +349,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   project with open review work no longer reads as ``N files need review``.
 
 - Strategy hints and the score-shift regression headline now coach the
-  queue-first scan policy — finish the queue first, use
-  ``amussis scan --measure-only`` for mid-queue proof, and run a full
-  ``amussis scan`` after the queue drains — instead of instructing a plain
-  rescan after each fix or phase.
+  queue-first scan policy — finish the queue first, use a plain mid-queue
+  ``amussis scan`` for proof, and run a full ``amussis scan`` after the queue
+  drains — instead of instructing a rescan after each fix or phase.
 
 - Triage step enrichment now recognizes any in-repo relative path
   (``amussis/…``, ``tools/…``, ``dev/…``, not just ``src/`` and
@@ -388,17 +430,6 @@ subjective quality, then works through a persistent, prioritized fix queue.
   now self-heal the builtin registry like the extensions query already
   did — reading before any extensions lookup no longer returns an empty
   registry.
-- Follow-up hardening of the measurement lane: the scan runtime now refuses
-  contradictory `--measure-only`/`--force-rescan` combinations for library
-  callers too (not only the CLI), and the post-scan reconciliation treats
-  force-rescan cycle resets as inert under measurement even if a caller
-  bypasses every refusal. Measurement scan history rows now refresh their
-  score snapshots after reconciliation — previously the refresh matcher
-  keyed only on the frozen full-scan timestamp and silently no-opped,
-  including on projects whose first-ever scan was a measurement. The scan
-  gate reads one count dialect everywhere (folded lifecycle counts), and
-  the status measurement-freshness line now prints even when scan metrics
-  are unavailable — exactly the states it exists to explain.
 
 
 - The scorecard's collapsed "Elegance" row now aggregates High/Mid/Low with
@@ -509,12 +540,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
   the single reviewer input.
 - **Skill guide enrichment wording corrected.** The guide and enrich prompt now
   require an extension-bearing slashed path such as `src/app.py` (extensionless
-  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 52 and the
+  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 53 and the
   bundled copy is synced.
 - **Language presentation names three tiers.** Documentation now presents
-  3 deep plugins (Python, TypeScript, Rust), 5 standard plugins (C#, C++,
-  Dart, GDScript, Go), and 23 adapters; six adapters are structural-only and
-  SCSS is linter-only.
+  presentation tiers: 3 deep plugins (Python, TypeScript, Rust), 5 standard
+  plugins (C#, C++, Dart, GDScript, Go), and 23 adapters; six adapters are
+  structural-only and SCSS is linter-only. The tiers are distinct from the
+  runtime depth `amussis langs` prints. Auto-fixers are not uniform: TypeScript
+  ships 6, Rust 3, and Python none; generic adapters can expose `fix_cmd`.
 - **Attestation is an operator audit note, not a magic phrase.** `plan
   resolve` / `plan skip` / triage confirmations no longer require the "I have
   actually … not gaming" wording or minimum character counts. A non-empty
@@ -542,10 +575,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   behind promoted trivia, judgment detectors rank ahead of all non-judgment
   detectors in natural ranking regardless of estimated impact, and an
   end-to-end honest cycle runs with zero `--force` flags.
-- **Provisional subjective credit expires on every scan.** Expiry no longer
-  waits for a queue-empty boundary (a never-empty queue made provisional
-  scores permanent), and a malformed or zero expiry stamp now resets instead
-  of silently extending credit.
+- **Provisional subjective credit expires at the second scan after import.**
+  `provisional_until_scan` is `scan_count + 2`: an import's own
+  `--scan-after-import` follow-up is `N+1` and does not expire just-imported
+  scores, while the next independent genuine scan does. Expiry runs on every
+  genuine scan (deferred or not), and a malformed or zero expiry stamp resets
+  instead of silently extending credit.
 - **An observe-only verdict no longer completes a finding.** A bare triage
   "false positive"/"exaggerated" verdict no longer flips a finding to
   `false_positive` or counts as organized; completion requires an explicit
@@ -573,12 +608,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Scans are queue-safe and run anytime: the mid-queue scan gate (exit 3)
   and ``--measure-only`` are gone. A mid-queue scan is a full findings
   refresh with lifecycle effects deferred — plan-start consumption,
-  phase advance, provisional expiry and skip resurfacing wait for the
-  boundary scan that runs when the queue drains; ``--force-rescan
-  --attest …`` remains the attested cycle reset that fires the boundary
-  immediately. Deferred scans are recorded as such in state
-  (``deferred_scans_since_boundary``) and folded out of lifecycle
-  counts; measurement-era fields in existing files are still read.
+  phase advance, and skip resurfacing wait for the boundary scan that runs
+  when the queue drains; provisional expiry is not deferred and runs on every
+  genuine scan. ``--force-rescan --attest …`` remains the attested cycle
+  reset that fires the boundary immediately. Deferred scans are recorded as
+  such in state (``deferred_scans_since_boundary``) and folded out of
+  lifecycle counts; measurement-era fields in existing files are still read.
 
 - The implicit ``npx --yes jscpd@<pin>`` fallback is now deny-by-default and
   operator-scoped: a scanned repository can never enable it or cause a
@@ -637,19 +672,6 @@ subjective quality, then works through a persistent, prioritized fix queue.
   removal that is not re-pinned in the same change.
 
 ### Added
-
-- `amussis scan --measure-only` refreshes mechanical findings mid-cycle
-  without lifecycle semantics: structural plan reconciliation still runs
-  (rekey/resurface: resolved mechanics leave the queue, staleness markers
-  still stamp; the boundary pipeline's subjective pruning waits),
-  but plan-start scores are never consumed, no phase transition or
-  postflight mark fires, the scan gate stays blocked, and provisional
-  expiries wait for the next full scan. The lane is exempt from the
-  mid-queue scan gate, conflicts with `--force-rescan` (exit `2`), and
-  records a distinct `measure_only_scan_completed` progression event;
-  `status` shows when the last measurement is newer than the last full
-  scan. Use it for scan-verified proof of partial progress without
-  draining the queue or force-rescanning.
 
 - Temporal provenance is now visible where work is picked up: every
   concrete queue item in `next`/backlog JSON carries a `temporal` block
@@ -710,19 +732,21 @@ subjective quality, then works through a persistent, prioritized fix queue.
   git detection. Default on; disable per project with `amussis config set respect_gitignore false`.
 
 - README quickstart now carries grep-able machine checks (`amussis --version`
-  install proof, scan exit-code semantics) and the canned agent prompt names
-  the numeric target, the mid-queue review/rescan prohibitions, the exit-3
-  gate-vs-blocker distinction, the blind-packet rule, and branch-first work.
-- `amussis review --import --operator-attested --attest "..."` is the durable
-  recovery path for a blind review prepared without
-  `AMUSSIS_REVIEW_ANCHOR_KEY`, whose packet provenance can never verify
-  under `--attested-external`: with an attestation containing `without
-  awareness` and `unbiased`, the scores apply durably (never provisional,
-  unlike `--manual-override`) on the operator's explicit vouching alone,
-  the `workflow::import-scores` queue item clears, and the audit records
-  mode `operator_attested` with the unverified provenance reason verbatim.
-  It conflicts with `--manual-override` and `--attested-external`; the
-  HMAC-anchored path remains the stronger default.
+  install proof, scan exit-code semantics, `amussis check` certification
+  verdict) and the canned agent prompt names the numeric target, scan
+  exit-code semantics, the certification gate, the blind-packet rule, the
+  printed skill install path, and branch-first work.
+- `amussis review --import --operator-attested --attest "..."` is the
+  explicit unverified durable recovery path for a blind review whose packet
+  provenance cannot verify under `--attested-external` (for example prepared
+  without `AMUSSIS_REVIEW_ANCHOR_KEY`). Attestation is presence-only (no
+  ``without awareness``/``unbiased`` phrase requirement); the scores apply
+  durably (never provisional, unlike `--manual-override`) on the operator's
+  explicit vouching alone, the audit records mode `operator_attested` with
+  provenance label `operator_attested_unverified` and the unverified reason
+  verbatim, and it is never certified or independent evidence. It conflicts
+  with `--manual-override`, `--attested-external` **and `--allow-partial`**;
+  the HMAC-anchored path remains the stronger default.
 - Review packets now carry a measurable evidence manifest: each batch for a
   mapped scored dimension lists the canonical project-root-relative files
   that dimension is expected to read (`evidence_files`, with
@@ -786,13 +810,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   in state (complete by re-review import) and dimension health in
   `status`/score output. `plan resolve`/`skip` on a retired id now
   refuses with the re-review door instead of printing success for work
-  that never existed; saved plans drop retired rows at load. Scan
-  preflight still blocks plain rescans while review work is owed —
-  with one exception: a queue reduced to stale re-review requests
-  with a pending provisional expiry rescans so provisional scores can
-  expire through the normal door (unassessed initial reviews and
-  mixed queues still block; `--force-rescan` remains the attested
-  door for everything else). Initial reviews lead the queue ahead of
+  that never existed; saved plans drop retired rows at load. Plain scans
+  are never gated on queue contents — there is no mid-cycle scan queue
+  gate — and initial reviews do not block rescans; provisional expiry runs
+  on every genuine scan. Initial reviews lead the queue ahead of
   objective work on a fresh boundary, and a trusted import's
   completion marker suppresses synthesized requests for that scan so
   a finished review is not reopened by synthesis.
@@ -956,7 +977,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   and `next` cluster cards now name `amussis plan focus <cluster>` (the
   view-scoping command); the
   two contradictory `--force-resolve` bypass spellings are unified to
-  `--force-resolve --note "<50+ chars>" --confirm` at both gates; the
+  `--force-resolve --note "<reason>" --confirm` at both gates; the
   triage stage-prompt CLI reference shows the `--stage` + `--confirm`
   two-step form (a `--stage --attestation` record never confirmed its own
   stage) and the handler honors an output-only mode for orchestrator-run
@@ -1134,8 +1155,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   full six-key `config set` refusal list; the `script` zone is documented as
   scored but finding-removing and attest-gated. Execute docs name
   `plan reorder <cluster-or-item> top` as the remedy for a queue-order-guard
-  refusal when working a cluster out of order (`plan focus` scopes display
-  only and does not bypass the guard).
+  refusal when working a cluster out of order (`plan focus` scopes work to a
+  cluster so its members resolve in any order; `plan reorder` reprioritizes
+  the queue).
 - Score honesty: a missing verified-strict score no longer inverts the
   score tuple. A dimension persisted without `verified_strict_score`
   (a legacy payload, or one the carry-forward path did not backfill)
@@ -1160,17 +1182,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
   choose the models switched mid-run, and inject transition messages that
   are printed as guidance and re-sent as user messages to the operator's
   running agent. Project values for the three keys are now ignored
-  (operator value or schema default); `directives set/unset` writes them
-  in operator scope, and `config set` refuses all three with a pointer
-  (edit the operator config for the Hermes keys).
-- Blind-review leak the full score-carrying packet is no longer
-- Blind-review leak: the full score-carrying packet is no longer
-  written beside the blind packet in `review_packets/` (it has no on-disk
-  reader — prepare republishes the in-memory packet as `query.json` — so
-  it is not written at all), and the blind
-  transform strips score anchors recursively — nested
+  (operator value or schema default), and `config set` refuses all three with
+  a pointer (edit the operator config for the Hermes keys); the agent-steering
+  integration itself is removed above.
+- **Blind-review leak:** the full score-carrying packet is no longer
+  written beside the blind packet in `review_packets/` (it is not written
+  at all), and the blind transform strips score anchors recursively — nested
   `score_snapshot`/`strict_target`/`strict_score` keys inside batches,
   review context and dimension contexts no longer reach a reviewer.
+  `review --prepare` now writes a sanitized, mutable `query.json` snapshot
+  alongside the immutable printed blind packet; default prepare is
+  retrospective (not blind), and `--attested-external` refuses it unless
+  prepared with `--no-retrospective`.
 - Cluster completion now happens at the disposition write instead of
   only at the next scan: permanently skipping (or false-positive
   marking) the last open member of a manual cluster transitions it to

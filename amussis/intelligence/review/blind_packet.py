@@ -10,14 +10,17 @@ counts, per-batch finding counts, and defer metadata all reached the
 "blind" reviewer. A future score-bearing section now fails closed by
 default: unlisted sections do not ship. The recursive anchor strip
 remains as defence-in-depth inside the allowed sections. Retrospective
-history is excluded here entirely; it lives only in the non-blind
-full packet (``query.json``) — see :func:`split_retrospective_payload`.
-Lives beside the packet core so the coordinator hashes the exact bytes
-reviewers see without an app-layer import.
+history is excluded here entirely, and only the sanitized boolean/cap
+retrospective contract is embedded at the blind root after allowlisting
+so SHA/HMAC bind it. No persisted prepare artifact carries the history
+(see :func:`split_retrospective_payload`). Lives beside the packet core
+so the coordinator hashes the exact bytes reviewers see without an
+app-layer import.
 """
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from typing import Any
 
@@ -162,10 +165,11 @@ def split_retrospective_payload(
     Retrospective history never enters a blind packet. Returns
     the packet minus ``historical_review_issues`` and per-batch
     ``historical_issue_focus`` (the blind-safe half), and the extracted
-    retrospective payload under ``"retrospective"``. The second half stays
-    only in the non-blind full packet (``query.json``); the blind builder
-    discards it, and attested-external imports refuse when the reviewed
-    packet carried it (see importing/policy.py).
+    retrospective payload under ``"retrospective"``. Callers keep the
+    second half in memory only — no persisted prepare artifact carries
+    it. The blind builder discards it and embeds only the sanitized
+    retrospective contract; attested-external imports refuse when that
+    contract says the reviewed packet carried history.
     """
     import copy as _copy
 
@@ -185,27 +189,45 @@ def split_retrospective_payload(
     return blind_safe, retrospective
 
 
-def blind_workflow(workflow: list[Any]) -> list[Any]:
-    """Return *workflow* with query-artifact pointers redirected to this packet.
+_QUERY_ARTIFACT_RE = re.compile(
+    r"(?:\./)?(?:\.amussis/)?query\.json\b"
+)
+_NEGATED_QUERY_READ_RE = re.compile(
+    r"(?i)\b(?:do\s+not|don't|never|must\s+not|mustn't|should\s+not|shouldn't|"
+    r"cannot|can't|avoid)\s+read(?:ing)?\b[^;!?]*\bquery\.json\b"
+)
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[;.!?])\s+")
 
-    The full packet's step 1 sends the reviewer to ``.amussis/query.json``
-    for context, excerpts, and investigation batches. The blind copy strips
-    the score anchors from that artifact but keeps the packet data itself, so
-    a step that still names query.json would send the reviewer straight back
-    to the anchors the blind copy exists to hide. The replacement refers to
-    the blind packet, which carries the same sections; every other step
-    passes through unchanged.
+
+def _blind_workflow_step(step: str) -> str:
+    kept: list[str] = []
+    for clause in _CLAUSE_SPLIT_RE.split(step.strip()):
+        if _NEGATED_QUERY_READ_RE.search(clause):
+            continue
+        redirected = _QUERY_ARTIFACT_RE.sub(_BLIND_PACKET_REFERENCE, clause).strip()
+        if redirected:
+            kept.append(redirected)
+    if not kept:
+        return ""
+    return re.sub(r";\s*$", "", " ".join(kept)).strip()
+
+
+def blind_workflow(workflow: list[Any]) -> list[Any]:
+    """Return *workflow* safe for the blind packet.
+
+    Pointer mentions of ``.amussis/query.json`` become ``this blind packet``.
+    Legacy negated-read clauses ("do NOT read query.json ...") are dropped
+    before redirection so the blind copy never tells a reviewer to avoid the
+    packet it is reading; steps left empty disappear.
     """
     redirected: list[Any] = []
     for step in workflow:
-        if isinstance(step, str):
-            redirected.append(
-                step.replace(".amussis/query.json", _BLIND_PACKET_REFERENCE).replace(
-                    "query.json", _BLIND_PACKET_REFERENCE
-                )
-            )
-        else:
+        if not isinstance(step, str):
             redirected.append(step)
+            continue
+        processed = _blind_workflow_step(step)
+        if processed:
+            redirected.append(processed)
     return redirected
 
 
@@ -232,6 +254,27 @@ def _strip_score_anchors(node: Any) -> Any:
     if isinstance(node, list):
         return [_strip_score_anchors(item) for item in node]
     return node
+
+
+def _sanitized_retrospective_contract(packet: dict[str, Any]) -> dict[str, Any]:
+    """Return only the safe retrospective flags from the packet contract.
+
+    The full ``prepared_packet_contract`` carries path/state/config hashes
+    and dimensions and stays out of every blind packet. A prepared packet
+    supplies the source contract; an already-blind packet (idempotent
+    rebuilds used by the session-baseline hash) supplies the root fields.
+    """
+    contract = packet.get("prepared_packet_contract")
+    source = contract if isinstance(contract, dict) else packet
+    retrospective = source.get("retrospective")
+    if not isinstance(retrospective, bool):
+        return {}
+    sanitized: dict[str, Any] = {"retrospective": retrospective}
+    for key in ("retrospective_max_issues", "retrospective_max_batch_items"):
+        value = source.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            sanitized[key] = value
+    return sanitized
 
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
@@ -281,6 +324,9 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
             blind["config"] = sanitized
         else:
             blind.pop("config", None)
+    # Injected after allowlist filtering: SHA/HMAC bind the honest flag
+    # while path/state/config hash/dimensions/history never ship.
+    blind.update(_sanitized_retrospective_contract(packet))
     return blind
 
 

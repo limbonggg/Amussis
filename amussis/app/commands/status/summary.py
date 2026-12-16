@@ -33,6 +33,7 @@ def score_summary_lines(
     verified_strict_score: float | None,
     target_strict: float | None = None,
     score_confidence_reduced: bool = False,
+    strict_target: dict | None = None,
 ) -> list[tuple[str, str]]:
     """Return formatted top-line score summary rows."""
     if (
@@ -69,6 +70,12 @@ def score_summary_lines(
                 lines.append((
                     f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})",
                     "dim",
+                ))
+            elif isinstance(strict_target, dict) and strict_target.get("met") is False:
+                lines.append((
+                    f"  Strict {strict_shown:.1f} (target: {target_strict:.1f}) — "
+                    "certification gate unmet",
+                    "yellow",
                 ))
             else:
                 lines.append((
