@@ -4,10 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from amussis.base.discovery.source import find_py_files
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.issue_factories import make_smell_issues
+from amussis.languages._framework.base.shared_phases_cache import (
+    _detector_tool_key,
+    _file_fingerprint,
+    _load_cached_smell_entries,
+    _smells_cache,
+    _store_cached_smell_entries,
+)
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
 )
@@ -38,7 +46,32 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     detectors' findings and potential are kept, because those detectors did
     run. Only a report that exists contributes ruff entries.
     """
-    entries, total_files = smells_detector_mod.detect_smells(path)
+    lang_name = str(getattr(lang, "name", ""))
+    review_cache = getattr(lang, "review_cache", None)
+    cache = _smells_cache(review_cache, lang_name)
+    fingerprint = _file_fingerprint(
+        scan_root=path,
+        files=find_py_files(path),
+        zone_map=getattr(lang, "zone_map", None),
+        include_zone=True,
+        salt=f"smells:{lang_name}:{_detector_tool_key(lang, (), path)}",
+    )
+    cached = (
+        _load_cached_smell_entries(cache, fingerprint=fingerprint)
+        if isinstance(cache, dict)
+        else None
+    )
+    if cached is not None:
+        entries, total_files = cached
+    else:
+        entries, total_files = smells_detector_mod.detect_smells(path)
+        if isinstance(cache, dict):
+            _store_cached_smell_entries(
+                cache,
+                fingerprint=fingerprint,
+                entries=entries,
+                total_files=total_files,
+            )
     ruff_run = detect_with_ruff_smells_result(path)
     _record_detector_coverage(lang, ruff_run.coverage())
     if ruff_run.report.diagnostics is not None:
