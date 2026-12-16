@@ -315,12 +315,12 @@ def _wants_error_document(
     corrupt stdout into two JSON documents.  Those raises carry
     ``CommandError(document_emitted=True)``, and the funnel stays out.
 
-    ``status --json`` and ``next --format json`` have handler-time refusal
+    ``status``/``next``/``show`` in JSON mode have handler-time refusal
     paths that write their own document and then re-raise (the scan-required
     gate).  The funnel therefore stays out once the handler has run, so those
     paths keep exactly one document.  ``status`` self-emits for *every*
     handler-time refusal it raises in JSON mode (scan-required and the
-    pre-gate flag/language refusals alike); ``next`` self-emits for all
+    pre-gate flag/language refusals alike); ``next``/``show`` self-emit for all
     handler-time ``CommandError``s.  A refusal raised *before* dispatch
     (an empty ``--state``, an untrusted state entry) never reaches the
     in-command emission, so the funnel fills that gap and the caller still
@@ -345,10 +345,10 @@ def _wants_error_document(
         return bool(getattr(args, "json", False))
     if command == "backlog":
         return getattr(args, "format", "terminal") == "json"
-    if command == "status":
-        return not handler_started and bool(getattr(args, "json", False))
-    if command == "next":
-        return not handler_started and getattr(args, "format", "terminal") == "json"
+    if command in {"status", "next", "show"} and not handler_started:
+        return bool(getattr(args, "json", False)) or (
+            getattr(args, "format", "terminal") == "json"
+        )
     if command == "review":
         return bool(getattr(args, "json", False)) or getattr(
             args, "format", "terminal"

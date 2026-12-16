@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from amussis.app.commands.show.render import write_show_output_file
 from amussis.engine._state.schema import empty_state
 
@@ -170,6 +172,46 @@ def test_show_output_file_holds_the_json_payload(tmp_path) -> None:
     raw = out_file.read_text(encoding="utf-8")
     payload = json.loads(raw)
     assert raw == json.dumps(payload, indent=2) + "\n"
+    assert payload["query"] == "src/sample.py"
+    assert payload["total"] == 1
+    assert "src/sample.py" in payload["by_file"]
+
+
+@pytest.mark.parametrize(
+    "json_argv",
+    [("--json",), ("--format", "json")],
+    ids=["json-flag", "format-json"],
+)
+def test_show_output_with_json_flag_still_writes_only_the_file(
+    tmp_path, json_argv
+) -> None:
+    """``--output`` stays file-only even when JSON stdout was also asked for.
+
+    The payload document is the file's; asking for it as JSON does not
+    duplicate it onto stdout (stdout stays empty, the confirmation stays
+    on stderr) -- the stdout form is only for invocations without
+    ``--output``.
+    """
+    root, state_file = _scanned_fixture(tmp_path)
+    out_file = tmp_path / "result.json"
+
+    result = _run_cli(
+        root,
+        tmp_path,
+        "show",
+        "src/sample.py",
+        "--state",
+        str(state_file),
+        "--output",
+        str(out_file),
+        *json_argv,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == ""
+    assert "Wrote 1 issues to" in result.stderr
+    payload = json.loads(out_file.read_text(encoding="utf-8"))
+    assert payload["command"] == "show"
     assert payload["query"] == "src/sample.py"
     assert payload["total"] == 1
     assert "src/sample.py" in payload["by_file"]

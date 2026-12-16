@@ -239,6 +239,7 @@ examples:
     p_show.add_argument(
         "--top", type=positive_int, default=20, help="Max files to show (default: 20)"
     )
+    add_output_options(p_show, formats=("terminal", "json"))
     p_show.add_argument(
         "--output",
         type=str,

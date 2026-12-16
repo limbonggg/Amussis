@@ -1155,3 +1155,123 @@ class TestShowCliChannels:
         assert payload["query"] == "src/sample.py"
         assert payload["total"] == 1
         assert "src/sample.py" in payload["by_file"]
+
+    @pytest.mark.parametrize(
+        "json_argv",
+        [("--json",), ("--format", "json")],
+        ids=["json-flag", "format-json"],
+    )
+    def test_show_json_stdout_is_one_document_for_matches(
+        self, tmp_path, json_argv
+    ):
+        """``show --json`` reuses the ``--output`` document on stdout itself.
+
+        ``json.loads`` of the *whole* stdout is the assertion: any prose
+        line (header, agent plan, guardrail banner) before or after the
+        document would make the parse fail.
+        """
+        root, state_file = _scanned_fixture(tmp_path)
+        result = self._run(
+            tmp_path, root, "show", "src/sample.py", "--state", str(state_file),
+            *json_argv,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert document["command"] == "show"
+        assert document["query"] == "src/sample.py"
+        assert document["total"] == 1
+        assert document["total_matching"] == 1
+        assert "src/sample.py" in document["by_file"]
+        assert "open issues matching" not in result.stdout
+        assert result.stdout.endswith("\n")
+
+    def test_show_json_stdout_is_one_document_for_zero_matches(self, tmp_path):
+        """Zero matches is a document too, not prose and not empty stdout."""
+        root, state_file = _scanned_fixture(tmp_path)
+        result = self._run(
+            tmp_path, root, "show", "src/missing.py", "--state", str(state_file),
+            "--json",
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert document["command"] == "show"
+        assert document["query"] == "src/missing.py"
+        assert document["total"] == 0
+        assert document["total_matching"] == 0
+        assert document["by_file"] == {}
+        assert "No open issues" not in result.stdout
+
+    def test_show_json_clean_mechanical_dimension_is_a_zero_document(
+        self, tmp_path
+    ):
+        """A clean dimension answers with the empty schema, not prose.
+
+        The terminal form prints score prose for this view; in JSON mode
+        the same view is a zero-match query (it writes a document when
+        issues exist), so it must not fall through to that prose.
+        """
+        root, state_file = _scanned_fixture(tmp_path)
+        result = self._run(
+            tmp_path, root, "show", "security", "--state", str(state_file),
+            "--format", "json",
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert document["query"] == "Security"
+        assert document["total"] == 0
+        assert document["by_file"] == {}
+        assert "No open issues" not in result.stdout
+
+    @pytest.mark.parametrize("pattern", ["concerns", "subjective"])
+    def test_show_json_payloadless_views_refuse_with_one_document(
+        self, tmp_path, pattern
+    ):
+        """Views with no JSON payload refuse -- in JSON, with the exit code.
+
+        The refusal keeps exit 2 and the stderr prose, and stdout carries
+        exactly one error document instead of the view's terminal prose.
+        """
+        root, state_file = _scanned_fixture(tmp_path)
+        result = self._run(
+            tmp_path, root, "show", pattern, "--state", str(state_file), "--json",
+        )
+        assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert document["error"]["code"] == "usage"
+        assert document["error"]["exit_code"] == EXIT_USAGE
+        assert pattern in document["error"]["message"]
+        assert "has no JSON payload" in document["error"]["message"]
+        assert "has no JSON payload" in result.stderr
+
+    def test_show_json_output_payloadless_refusal_writes_no_file(
+        self, tmp_path
+    ):
+        """``--output`` does not swallow the refusal document either.
+
+        The payload stays file-only on success, but a refused invocation
+        writes no file, so the one JSON error document is the only place
+        the reason can travel -- mirroring ``next``'s self-emit.
+        """
+        root, state_file = _scanned_fixture(tmp_path)
+        out_file = tmp_path / "result.json"
+        result = self._run(
+            tmp_path, root, "show", "concerns", "--state", str(state_file),
+            "--json", "--output", str(out_file),
+        )
+        assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert document["error"]["code"] == "usage"
+        assert "has no JSON payload" in document["error"]["message"]
+        assert not out_file.exists()
+
+    def test_show_json_missing_pattern_refuses_with_one_document(self, tmp_path):
+        """A usage refusal inside the handler also answers with one document."""
+        root, state_file = _scanned_fixture(tmp_path)
+        result = self._run(
+            tmp_path, root, "show", "--state", str(state_file), "--format", "json",
+        )
+        assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
+        document = json.loads(result.stdout)
+        assert document["error"]["code"] == "usage"
+        assert "Pattern required" in document["error"]["message"]
+        assert "Pattern required" in result.stderr
