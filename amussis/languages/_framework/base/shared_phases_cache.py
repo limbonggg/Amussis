@@ -23,6 +23,11 @@ from amussis.languages._framework.base.types import (
     LangSecurityResult,
     LangRuntimeContract,
 )
+from amussis.languages._framework.base.shared_phases_cache_validation import (
+    _valid_cached_boilerplate_entry,
+    _valid_cached_security_entry,
+    _valid_cached_smell_entry,
+)
 
 _DETECTOR_CACHE_VERSION = 4
 
@@ -108,26 +113,6 @@ def _load_cached_smell_entries(
     if any(not _valid_cached_smell_entry(entry) for entry in entries):
         return None
     return list(entries), total_files
-
-
-def _valid_cached_smell_entry(entry: object) -> bool:
-    """Validate the fields ``make_smell_issues`` consumes from one entry."""
-    if not isinstance(entry, dict):
-        return False
-    if not all(
-        isinstance(entry.get(key), str) for key in ("id", "label", "severity")
-    ):
-        return False
-    matches = entry.get("matches")
-    if not isinstance(matches, list):
-        return False
-    return all(
-        isinstance(match, dict)
-        and isinstance(match.get("file"), str)
-        and isinstance(match.get("line"), int)
-        and not isinstance(match.get("line"), bool)
-        for match in matches
-    )
 
 
 def _store_cached_smell_entries(
@@ -322,7 +307,9 @@ def _load_cached_boilerplate_entries(
     entries = cache.get("entries")
     if not isinstance(entries, list):
         return None
-    return [entry for entry in entries if isinstance(entry, dict)]
+    if any(not _valid_cached_boilerplate_entry(entry) for entry in entries):
+        return None
+    return list(entries)
 
 
 def _store_cached_boilerplate_entries(
@@ -405,15 +392,17 @@ def _load_cached_security_result(
     files_scanned = cache.get("files_scanned")
     if not isinstance(entries, list) or not isinstance(files_scanned, int):
         return None
+    if isinstance(files_scanned, bool) or files_scanned < 0:
+        return None
     raw_coverage = cache.get("coverage")
     coverage = _coverage_from_record(raw_coverage) if raw_coverage is not None else None
     if raw_coverage is not None and coverage is None:
         return None
     if coverage is not None and coverage.status != "full":
         return None
-    normalized_entries: list[DetectorEntry] = [
-        cast(DetectorEntry, entry) for entry in entries if isinstance(entry, dict)
-    ]
+    if any(not _valid_cached_security_entry(entry) for entry in entries):
+        return None
+    normalized_entries = cast(list[DetectorEntry], list(entries))
     return LangSecurityResult(
         entries=normalized_entries,
         files_scanned=max(0, files_scanned),
