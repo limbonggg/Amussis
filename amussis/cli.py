@@ -17,7 +17,7 @@ from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.cli_support.parser import cli_version_string
 from amussis.app.cli_support.parser import create_parser as _create_parser
 from amussis.app.commands.helpers.command_runtime import (
-    CommandRuntime, strip_embedded_state_config)
+    CommandRuntime, read_only_mode, strip_embedded_state_config)
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     refuse_empty_output_arg, refuse_empty_target_args, state_path,
@@ -202,7 +202,7 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     if getattr(args, "command", None) == "review":
         try:
             state_file = state_path(args)
-            if state_file:
+            if state_file and not read_only_mode(args):
                 saved = load_state(state_file)
                 saved_path = scan_path_of(saved)
                 if saved_path:
@@ -220,8 +220,8 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
 
 def _load_shared_runtime(args: argparse.Namespace) -> None:
     """Load config/state and attach shared objects to parsed args."""
-    if getattr(args, "command", None) == "check":
-        return  # the gate builds its own read-only runtime in command_runtime
+    if read_only_mode(args):
+        return  # read-only modes build their own runtime in command_runtime
     config = load_config(strip_config_fn=strip_embedded_state_config)
     state_file = state_path(args)
     state = load_state(state_file)

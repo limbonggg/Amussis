@@ -192,7 +192,7 @@ def _stub_review_runtime(monkeypatch) -> None:
     monkeypatch.setattr(
         review_cmd,
         "command_runtime",
-        lambda _args: SimpleNamespace(
+        lambda _args, **_kwargs: SimpleNamespace(
             state_path=None,
             state={},
             config={},

@@ -363,3 +363,39 @@ def test_operator_attested_import_stays_unverified_and_does_not_certify(
 
     code, out, err = invoke_cli(monkeypatch, capsys, root, ["check"])
     assert code == 3, out + err
+
+
+def _state_files(state_dir: Path) -> dict[str, bytes]:
+    """State files by name.
+
+    The command-attempt log and its lock sidecar are observability the CLI
+    appends for every invocation, so they are not state under judgment.
+    """
+    return {
+        path.name: path.read_bytes()
+        for path in sorted(state_dir.iterdir())
+        if path.name not in {"progression.jsonl", "progression.jsonl.lock"}
+    }
+
+
+def test_validate_import_leaves_a_legacy_layout_untouched(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    root = make_consumer_project(tmp_path, name="validate-import-read-only")
+    _seed_scanned_state(root)
+    state_dir = root / ".amussis"
+    state_file(root).rename(state_dir / "state-python.json")
+    payload_path = root / "payload.json"
+    payload_path.write_text(json.dumps({"issues": []}), encoding="utf-8")
+    before = _state_files(state_dir)
+
+    code, out, err = invoke_cli(
+        monkeypatch,
+        capsys,
+        root,
+        ["review", "--validate-import", str(payload_path)],
+    )
+
+    assert code == 0, out + err
+    assert "No state changes were made (--validate-import)." in out
+    assert _state_files(state_dir) == before

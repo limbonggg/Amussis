@@ -84,7 +84,7 @@ def _install_stubs(monkeypatch, tmp_path: Path, runtime: SimpleNamespace):
     import_calls: list[tuple[tuple, dict]] = []
     scan_calls: list[dict] = []
 
-    monkeypatch.setattr(cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(
         cmd_mod, "resolve_lang", lambda _args: SimpleNamespace(name="python")
     )

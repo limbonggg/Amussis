@@ -129,6 +129,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   strips configuration, or archives a corrupt state or config file, and it
   refuses (exit 3) a layout it cannot read without writing. Configuration
   warnings in terminal output go to stderr.
+- **`review --validate-import` validates without touching the project.** It
+  no longer migrates configuration, strips embedded state config or
+  consolidates legacy per-language state files before validating a payload,
+  so the printed "No state changes were made" is true on every layout.
 - **Docs and help match runtime behavior.** Consumer CI docs install a pinned
   Amussis into an isolated venv before scanning and gate with `amussis check`
   (no PyPI release exists); scan exits 0 whenever it runs regardless of
