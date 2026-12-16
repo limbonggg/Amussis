@@ -68,6 +68,23 @@ class TestIsPyFacade:
         result = detect_py_facade("/nonexistent/path/facade.py")
         assert result is None
 
+    def test_future_import_only_package_marker_is_not_a_facade(self, tmp_path):
+        f = tmp_path / "__init__.py"
+        f.write_text('"""Package marker."""\nfrom __future__ import annotations\n')
+        assert detect_py_facade(str(f)) is None
+
+    def test_future_import_does_not_hide_real_reexport(self, tmp_path):
+        f = tmp_path / "__init__.py"
+        f.write_text(
+            '"""Public package surface."""\n'
+            "from __future__ import annotations\n"
+            "from package.api import PublicName\n"
+        )
+        assert detect_py_facade(str(f)) == {
+            "imports_from": ["package.api"],
+            "loc": 3,
+        }
+
 
 class TestDetectReexportFacades:
     def test_facade_file_detected(self, tmp_path):
