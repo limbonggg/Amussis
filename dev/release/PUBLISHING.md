@@ -2,10 +2,11 @@
 
 The public release is gated on the D-18 evidence: one full honest external
 cycle with zero force flags and a strict score reflecting only verified work.
-`dev/release/D18-EXTERNAL-CYCLE.md` currently records only a partial cycle
-(one finding resolved; 97 objective items remain; strict score unchanged), so
-the release gate is **not yet met**. The mechanics below are prepared
-in-repo; publishing itself is owner-triggered by pushing a version tag.
+`dev/release/D18-EXTERNAL-CYCLE.md` records the full `foutaise/texttable`
+cycle (queue drained, zero force flags, strict 98.2 == verified 98.2), so the
+external-cycle gate is met. The mechanics below are prepared in-repo;
+publishing itself is owner-triggered by pushing a version tag and still
+requires the remaining release criteria.
 
 ## Release criteria
 
@@ -18,9 +19,11 @@ in-repo; publishing itself is owner-triggered by pushing a version tag.
 - A full external honest-cycle evidence entry is recorded in
   `dev/release/D18-EXTERNAL-CYCLE.md` (or a tracked release note linked here)
   with zero force flags and a strict score that reflects only verified work.
-  The current entry is partial and does not satisfy this criterion.
+  The `texttable` entry satisfies this criterion; the earlier `requests` entry
+  is kept as partial mechanics evidence only.
 - Release notes are drafted from `dev/release/RELEASE_NOTES_TEMPLATE.md`.
-- The owner has approved the release timing.
+- The owner has approved the release timing and created the `pypi` trusted
+  publisher/environment; no tag has been pushed yet.
 
 ## Trusted publishing setup (one-time)
 
