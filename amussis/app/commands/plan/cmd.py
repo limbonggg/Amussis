@@ -37,7 +37,10 @@ from amussis.app.commands.plan.protect import (
     cmd_plan_protect,
     cmd_plan_unprotect,
 )
-from amussis.app.commands.plan.queue_render import cmd_plan_queue
+from amussis.app.commands.plan.queue_render import (
+    cmd_plan_queue,
+    plan_queue_error_payload,
+)
 from amussis.app.commands.plan.repair_state import cmd_plan_repair_state
 from amussis.app.commands.plan.reorder_handlers import cmd_plan_reorder
 from amussis.app.commands.plan.reorder_handlers import cmd_plan_promote
@@ -60,6 +63,7 @@ from amussis.engine.plan_ops import (
 from amussis.base.config import load_config
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, CommandError
+from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine import planning as planning_mod
@@ -343,6 +347,26 @@ def _write_report_to_file(
     )
 
 
+def _queue_json_mode(args: argparse.Namespace) -> bool:
+    """Whether ``plan queue`` was asked for the machine document."""
+    return bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
+
+
+def _emit_queue_json_error(
+    plan_action: str | None, args: argparse.Namespace, exc: CommandError
+) -> None:
+    """Emit one queue refusal document after stdout capture unwinds."""
+    if (
+        plan_action == "queue"
+        and _queue_json_mode(args)
+        and not exc.document_emitted
+    ):
+        emit_document(plan_queue_error_payload(exc))
+        exc.document_emitted = True
+
+
 def cmd_plan(args: argparse.Namespace) -> None:
     """Dispatch plan subcommand or generate markdown output."""
     plan_action = getattr(args, "plan_action", None)
@@ -358,21 +382,28 @@ def cmd_plan(args: argparse.Namespace) -> None:
         )
 
     output = getattr(args, "output", None)
-    _refuse_empty_output(output)
-    if not output:
-        handler(args)
-        return
+    try:
+        _refuse_empty_output(output)
+        if not output:
+            handler(args)
+            return
 
-    if not _plan_output_capable(plan_action, args):
-        command = _plan_command_label(plan_action, args)
-        raise UsageError(
-            f"--output is not supported by `plan {command}`: that subcommand "
-            f"produces no document to write. Supported invocations: "
-            + ", ".join(_PLAN_OUTPUT_INVOCATIONS)
-            + f". To keep the output of `plan {command}`, redirect stdout "
-            f"instead: `amussis plan {command} > file.txt`."
-        )
+        if not _plan_output_capable(plan_action, args):
+            command = _plan_command_label(plan_action, args)
+            raise UsageError(
+                f"--output is not supported by `plan {command}`: that subcommand "
+                f"produces no document to write. Supported invocations: "
+                + ", ".join(_PLAN_OUTPUT_INVOCATIONS)
+                + f". To keep the output of `plan {command}`, redirect stdout "
+                f"instead: `amussis plan {command} > file.txt`."
+            )
 
-    _write_report_to_file(handler, args, output)
+        _write_report_to_file(handler, args, output)
+    except CommandError as exc:
+        # Output capture can swallow the queue handler's own error document;
+        # emit it after unwinding. Pre-dispatch output refusals take the same
+        # path so JSON callers never get empty stdout.
+        _emit_queue_json_error(plan_action, args, exc)
+        raise
 
 __all__ = ["cmd_plan", "cmd_plan_output"]

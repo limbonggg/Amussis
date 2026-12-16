@@ -40,8 +40,8 @@ USAGE_EXAMPLES = """
 workflow:
   scan       Run detectors, update state, show diff
   status     Score dashboard with dimension health
-  next       Show the next execution item from the living plan
-  backlog    Show broader backlog items not currently in execution
+  next       Show the next execution item from the living plan (read-only)
+  backlog    Show broader backlog items not currently in execution (read-only)
   plan       Living plan: prioritize, cluster, resolve, skip, annotate
 
 investigate:
@@ -72,9 +72,10 @@ examples:
   amussis scan
   amussis scan --skip-slow --profile ci
   amussis plan                        # prioritized markdown plan
-  amussis plan queue                  # compact table of execution items
-  amussis next --count 10             # top 10 execution items
-  amussis backlog --count 10          # top 10 backlog items
+  amussis plan queue                  # read-only compact table of execution items
+  amussis plan backlog "src/foo.py"   # mutating: drop items from plan tracking
+  amussis next --count 10             # read-only top 10 execution items
+  amussis backlog --count 10          # read-only top 10 backlog items
   amussis show src/components/Modal.tsx
   amussis plan resolve "unused::src/foo.tsx::React" \\
     --note "removed import" --attest "Removed the unused import."

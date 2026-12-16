@@ -265,13 +265,17 @@ examples:
 def _add_next_parser(sub) -> None:
     p_next = sub.add_parser(
         "next",
-        help="Show the next execution item from the living plan",
+        help="Show the next execution item from the living plan (read-only view)",
         epilog="""\
 examples:
   amussis next                       # single highest-priority execution item
   amussis next --count 10            # top 10 execution items
   amussis next --group file          # group execution items by file
-  amussis next --cluster my-cluster  # execution items in a plan cluster""",
+  amussis next --cluster my-cluster  # execution items in a plan cluster
+
+Read-only: prints items without modifying the plan or state. `amussis plan queue`
+is another read-only view (compact execution queue table); `amussis plan backlog`
+mutates the plan by removing matching items from plan tracking.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_next.add_argument("--state", type=str, default=None, help="Path to state file")
@@ -325,13 +329,18 @@ examples:
 def _add_backlog_parser(sub) -> None:
     p_backlog = sub.add_parser(
         "backlog",
-        help="Show broader backlog items not currently driving execution",
+        help="Show broader backlog items not currently driving execution (read-only view)",
         epilog="""\
 examples:
   amussis backlog                    # top backlog item
   amussis backlog --count 20         # top 20 backlog items
   amussis backlog --group detector   # group by detector
-  amussis backlog --scope security   # narrow backlog view""",
+  amussis backlog --scope security   # narrow backlog view
+
+Read-only: prints backlog items without modifying the plan or state. Not to be
+confused with `amussis plan backlog <pattern>`, which mutates the plan by moving
+deferred items out of plan tracking. `amussis plan queue` is another read-only
+view (compact execution queue table).""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_backlog.add_argument("--state", type=str, default=None, help="Path to state file")

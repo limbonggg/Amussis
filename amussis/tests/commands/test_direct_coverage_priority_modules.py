@@ -68,6 +68,45 @@ def _modules_after(import_statements: str) -> set[str]:
     )
     return set(json.loads(completed.stdout))
 
+
+def test_command_registry_loads_handlers_lazily():
+    """Building the handler mapping must not import commands until lookup."""
+    imported_without_lookup = _modules_after(
+        "from amussis.app.commands.registry import get_command_handlers\n"
+        "handlers = get_command_handlers()\n"
+        "assert len(handlers) == 21\n"
+        "assert 'review' in handlers\n"
+    )
+    eager_modules = sorted(
+        name
+        for name in imported_without_lookup
+        if name.startswith("amussis.app.commands.")
+        and name != "amussis.app.commands.registry"
+    )
+    assert eager_modules == [], (
+        f"get_command_handlers imported command modules eagerly: {eager_modules}"
+    )
+
+    imported_with_lookup = _modules_after(
+        "from amussis.app.commands.registry import get_command_handlers\n"
+        "handler = get_command_handlers()['review']\n"
+        "assert handler.__name__ == 'cmd_review'\n"
+    )
+    unrelated_modules = sorted(
+        name
+        for name in imported_with_lookup
+        if name.startswith("amussis.app.commands.")
+        and name
+        not in {
+            "amussis.app.commands.registry",
+            "amussis.app.commands.review",
+        }
+    )
+    assert unrelated_modules == [], (
+        f"accessing 'review' imported unrelated command modules: {unrelated_modules}"
+    )
+
+
 def test_engine_layer_imports_without_the_app_layer():
     """The engine layer must be importable on its own.
 

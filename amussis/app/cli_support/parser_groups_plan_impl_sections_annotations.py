@@ -122,7 +122,23 @@ examples:
 
     p_backlog = plan_sub.add_parser(
         "backlog",
-        help="Move deferred items to backlog (remove from plan tracking entirely)",
+        help=(
+            "Move deferred items out of plan tracking into the backlog "
+            "(mutating; not the read-only `amussis backlog` view)"
+        ),
+        description=(
+            "Mutating plan verb: removes matching items from plan tracking and "
+            "leaves them in the backlog. Distinct from the read-only top-level "
+            "`amussis backlog` view; `amussis plan queue` is another read-only "
+            "view (compact execution queue table)."
+        ),
+        epilog="""\
+examples:
+  amussis plan backlog "unused::src/foo.ts::*"
+
+For the read-only views, run `amussis backlog` (broader backlog) or
+`amussis plan queue` (execution queue table); neither changes the plan.""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_backlog.add_argument(
         "patterns", nargs="+", metavar="PATTERN",
