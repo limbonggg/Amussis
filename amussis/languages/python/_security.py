@@ -66,12 +66,9 @@ def _load_bandit_skip_tests() -> list[str] | None:
     tree, so neither a repo-shipped project config nor an in-tree operator
     file can authorise suppression.
     """
-    from amussis.base.config import operator_scope_overrides
+    from amussis.base.config.operator_inputs import bandit_skip_tests_override
 
-    raw = operator_scope_overrides().get("bandit_skip_tests")
-    if isinstance(raw, list) and all(isinstance(t, str) for t in raw):
-        return raw
-    return None
+    return bandit_skip_tests_override()
 
 
 def detect_with_bandit_files(

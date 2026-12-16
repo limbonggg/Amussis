@@ -13,6 +13,10 @@ import json
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from amussis.base.config.operator_inputs import (
+    allow_jscpd_npx_override,
+    bandit_skip_tests_override,
+)
 from amussis.base.discovery.file_paths import resolve_scan_file
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exec_resolution import resolve_tool_path
@@ -237,39 +241,21 @@ def _detector_tool_key(
     return key
 
 
-def _bandit_skip_tests_override() -> list[str] | None:
-    """Operator-scoped ``bandit_skip_tests`` as the Python detector reads it.
-
-    Mirrors ``amussis.languages.python._security._load_bandit_skip_tests``:
-    malformed values are ignored so the cache salt tracks the effective list.
-    """
-    from amussis.base.config import operator_scope_overrides
-
-    raw = operator_scope_overrides().get("bandit_skip_tests")
-    if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
-        return raw
-    return None
-
-
-def _allow_jscpd_npx_override() -> bool:
-    """Operator consent for the pinned npx jscpd fallback (literal ``True``)."""
-    from amussis.base.config import operator_scope_overrides
-
-    return operator_scope_overrides().get("allow_jscpd_npx") is True
-
-
 def _security_tool_key(lang: object, scan_root: Path | None = None) -> str:
-    """Security tool identity plus the operator config that changes findings."""
-    external = _SECURITY_EXTERNAL_TOOLS.get(str(getattr(lang, "name", "")), ())
+    """Security tool identity plus the Python-only operator skip list."""
+    name = str(getattr(lang, "name", ""))
+    external = _SECURITY_EXTERNAL_TOOLS.get(name, ())
     tool_key = _detector_tool_key(lang, external, scan_root)
-    skip_tests = _bandit_skip_tests_override()
+    if name != "python":
+        return tool_key
+    skip_tests = bandit_skip_tests_override()
     return f"{tool_key}:bandit_skip_tests={json.dumps(skip_tests, separators=(',', ':'))}"
 
 
 def _boilerplate_tool_key(lang: object, scan_root: Path | None = None) -> str:
     """jscpd tool identity plus the operator config that changes results."""
     tool_key = _detector_tool_key(lang, ("jscpd",), scan_root)
-    allow_npx = _allow_jscpd_npx_override()
+    allow_npx = allow_jscpd_npx_override()
     return f"{tool_key}:allow_jscpd_npx={int(allow_npx)}"
 
 
