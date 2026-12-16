@@ -92,6 +92,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **`--state` works after every `plan` action.** The trailing spelling now
+  parses identically to the leading `plan --state FILE action` form across
+  all direct and nested plan subcommands, using one SUPPRESS-default flag
+  copy per action.
 - **Detector-cache corruption self-heals for boilerplate and security
   results.** A matching fingerprint with malformed cached entries now reads
   as a whole-slot cache miss and recomputes instead of crashing every later
