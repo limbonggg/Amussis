@@ -354,6 +354,19 @@ def _queue_json_mode(args: argparse.Namespace) -> bool:
     )
 
 
+def _emit_queue_json_error(
+    plan_action: str | None, args: argparse.Namespace, exc: CommandError
+) -> None:
+    """Emit one queue refusal document after stdout capture unwinds."""
+    if (
+        plan_action == "queue"
+        and _queue_json_mode(args)
+        and not exc.document_emitted
+    ):
+        emit_document(plan_queue_error_payload(exc))
+        exc.document_emitted = True
+
+
 def cmd_plan(args: argparse.Namespace) -> None:
     """Dispatch plan subcommand or generate markdown output."""
     plan_action = getattr(args, "plan_action", None)
@@ -369,35 +382,28 @@ def cmd_plan(args: argparse.Namespace) -> None:
         )
 
     output = getattr(args, "output", None)
-    _refuse_empty_output(output)
-    if not output:
-        handler(args)
-        return
-
-    if not _plan_output_capable(plan_action, args):
-        command = _plan_command_label(plan_action, args)
-        raise UsageError(
-            f"--output is not supported by `plan {command}`: that subcommand "
-            f"produces no document to write. Supported invocations: "
-            + ", ".join(_PLAN_OUTPUT_INVOCATIONS)
-            + f". To keep the output of `plan {command}`, redirect stdout "
-            f"instead: `amussis plan {command} > file.txt`."
-        )
-
     try:
+        _refuse_empty_output(output)
+        if not output:
+            handler(args)
+            return
+
+        if not _plan_output_capable(plan_action, args):
+            command = _plan_command_label(plan_action, args)
+            raise UsageError(
+                f"--output is not supported by `plan {command}`: that subcommand "
+                f"produces no document to write. Supported invocations: "
+                + ", ".join(_PLAN_OUTPUT_INVOCATIONS)
+                + f". To keep the output of `plan {command}`, redirect stdout "
+                f"instead: `amussis plan {command} > file.txt`."
+            )
+
         _write_report_to_file(handler, args, output)
     except CommandError as exc:
-        # ``_write_report_to_file`` captures stdout for the artifact, so the
-        # queue handler's own error document would land in a discarded buffer
-        # here. Emit it after the capture has unwound instead; the marker
-        # keeps any outer JSON funnel from writing a second one.
-        if (
-            plan_action == "queue"
-            and _queue_json_mode(args)
-            and not exc.document_emitted
-        ):
-            emit_document(plan_queue_error_payload(exc))
-            exc.document_emitted = True
+        # Output capture can swallow the queue handler's own error document;
+        # emit it after unwinding. Pre-dispatch output refusals take the same
+        # path so JSON callers never get empty stdout.
+        _emit_queue_json_error(plan_action, args, exc)
         raise
 
 __all__ = ["cmd_plan", "cmd_plan_output"]

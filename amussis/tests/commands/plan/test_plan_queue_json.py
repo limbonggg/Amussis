@@ -300,6 +300,51 @@ def test_plan_queue_json_predispatch_refusal_emits_one_error_document(
     assert captured.err
 
 
+@pytest.mark.parametrize("flag", [["--json"], ["--format", "json"]])
+def test_plan_queue_json_empty_output_refusal_emits_one_error_document(
+    monkeypatch, tmp_path, capsys, flag
+):
+    """An empty --output is refused in cmd_plan; queue JSON still gets a doc."""
+    _write_scanned_project(tmp_path)
+
+    exit_code = _run_cli(
+        monkeypatch,
+        tmp_path,
+        ["plan", "queue", *flag, "--output", ""],
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == EXIT_USAGE
+    document = json.loads(captured.out)
+    assert document["error"]["code"] == "usage"
+    assert "--output" in document["error"]["message"]
+    assert captured.err
+
+
+def test_plan_queue_json_keeps_plan_context_when_only_skipped(
+    monkeypatch, tmp_path, capsys
+):
+    """A plan carrying only skipped entries still feeds the JSON plan block."""
+    _write_scanned_project(tmp_path)
+    plan = empty_plan()
+    plan["queue_order"] = []
+    plan["clusters"] = {}
+    plan["overrides"] = {}
+    plan["skipped"] = {ISSUE_ID: {"kind": "temporary"}}
+    plan["refresh_state"]["lifecycle_phase"] = "execute"
+    save_plan(plan, tmp_path / ".amussis" / "plan.json")
+
+    exit_code = _run_cli(
+        monkeypatch, tmp_path, ["plan", "queue", "--format", "json"]
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    payload = json.loads(captured.out)
+    assert payload["plan"]["active"] is True
+    assert payload["plan"]["total_skipped"] == 1
+
+
 def test_plan_queue_explicit_terminal_format_matches_default(
     monkeypatch, tmp_path, capsys
 ):

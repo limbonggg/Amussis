@@ -302,7 +302,10 @@ def _build_queue_payload(
     so it is corrected to ``execution``.
     """
     plan_data = plan if (
-        plan.get("queue_order") or plan.get("overrides") or plan.get("clusters")
+        plan.get("queue_order")
+        or plan.get("overrides")
+        or plan.get("clusters")
+        or plan.get("skipped")
     ) else None
     lang = resolve_lang(args)
     narrative = compute_narrative(
