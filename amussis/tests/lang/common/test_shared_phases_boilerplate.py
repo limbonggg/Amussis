@@ -36,6 +36,24 @@ class _ZoneMapStub:
         return list(self._mapping.keys())
 
 
+def test_boilerplate_cache_accepts_entry_without_window_size() -> None:
+    """The consumer skips a missing window_size; the loader must not reject it."""
+    entries = [
+        {
+            "id": "dup-no-window",
+            "distinct_files": 2,
+            "locations": [{"file": "src/a.py", "line": 1}],
+            "sample": [],
+        }
+    ]
+    cache = {
+        "version": cache_mod._DETECTOR_CACHE_VERSION,
+        "fingerprint": "fp",
+        "entries": entries,
+    }
+    assert cache_mod._load_cached_boilerplate_entries(cache, fingerprint="fp") == entries
+
+
 def test_boilerplate_filter_drops_unknown_artifact_locations() -> None:
     zone_map = _ZoneMapStub({"src/a.py": Zone.PRODUCTION})
     entries = [

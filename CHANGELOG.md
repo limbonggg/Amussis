@@ -10,6 +10,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis show --json` / `--format json` writes the existing show JSON
+  document to stdout as one document on both match and zero-match paths;
+  `--output FILE` remains file-only, and payloadless views refuse with one
+  JSON error document.
 - `status --json` and `status --by-language --json` now expose top-level
   `partial_scope` and `scope_qualification`; the terminal by-language view
   prints the same qualifier on the aggregate and per-row lines. A clean
@@ -88,14 +92,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Detector-cache corruption self-heals for boilerplate and security
+  results.** A matching fingerprint with malformed cached entries now reads
+  as a whole-slot cache miss and recomputes instead of crashing every later
+  scan on a missing subscript.
 - **Temporary skip stamps use the folded lifecycle count.** `plan skip`
   and `plan apply` deferrals now stamp `skipped_at_scan` from the folded
   lifecycle count, so deferred mid-queue scans no longer extend a
   temporary skip's resurface wait beyond its boundary-scan threshold.
 - **JSON refusals answer with one error document.** `detect --json`,
   `backlog --format json`, `status --json`, `next --format json`,
-  `review --format json`, `plan resolve --json`, `skill --json`, and
-  `dev workflow --json` now emit the standard error envelope for refusals
+  `show --json`, `review --format json`, `plan resolve --json`, `skill --json`,
+  and `dev workflow --json` now emit the standard error envelope for refusals
   that previously left stdout empty, including pre-dispatch and dispatcher
   refusals; self-emitting paths mark the exception so exactly one document
   reaches stdout. `skill install --force` replaces an unreadable target.

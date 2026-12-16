@@ -159,13 +159,14 @@ def save_detector_cache(
     from the incoming slots. A targeted save writes only that language's
     subtree — other-language slots in the payload are ignored, so a
     stale copy loaded before a concurrent scan cannot revert the fresher
-    subtree that scan wrote. The write is skipped when a targeted
-    language's subtree already matches the stored fingerprint, or —
-    untargeted — when the previous fingerprint still matches the whole
-    envelope and every touched subtree is unchanged. Untouched languages
-    always survive a rewrite (read-modify-write), so a
-    stale-fingerprint save for one language never drops another's
-    subtree.
+    subtree that scan wrote. A targeted skip requires both the stored
+    fingerprints entry and the stored subtree hash to match. An untargeted
+    skip requires the previous envelope fingerprint, every touched stored
+    subtree hash, and the stored fingerprints entries to match. This
+    re-hashes each stored subtree (and the whole envelope on untargeted
+    saves) on unchanged saves. Untouched languages always survive a
+    rewrite (read-modify-write), so a stale-fingerprint save for one
+    language never drops another's subtree.
     """
     wanted = _wanted_lang(state_path, lang)
     touched = _slots_by_lang(detectors)
@@ -181,11 +182,23 @@ def save_detector_cache(
         key: _detector_fingerprint(subtree) for key, subtree in touched.items()
     }
     if wanted is not None and wanted in touched_fps:
-        if fingerprints.get(wanted) == touched_fps[wanted]:
+        stored = all_detectors.get(wanted)
+        if (
+            fingerprints.get(wanted) == touched_fps[wanted]
+            and isinstance(stored, dict)
+            and _detector_fingerprint(stored) == touched_fps[wanted]
+        ):
             return touched_fps[wanted]
     elif wanted is None and previous_fingerprint:
-        if previous_fingerprint == _envelope_fingerprint(envelope) and all(
-            fingerprints.get(key) == fp for key, fp in touched_fps.items()
+        stored_matches = all(
+            isinstance(all_detectors.get(key), dict)
+            and _detector_fingerprint(all_detectors[key]) == fp
+            for key, fp in touched_fps.items()
+        )
+        if (
+            previous_fingerprint == _envelope_fingerprint(envelope)
+            and stored_matches
+            and all(fingerprints.get(key) == fp for key, fp in touched_fps.items())
         ):
             return previous_fingerprint
     for key, subtree in touched.items():

@@ -15,7 +15,7 @@ from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.enums import Status
 from amussis.base.exception_sets import EXIT_USAGE, PLAN_LOAD_EXCEPTIONS, CommandError
-from amussis.base.output.emit import emit_warning
+from amussis.base.output.emit import emit_document, emit_warning
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
@@ -41,6 +41,18 @@ from .scope import load_matches, resolve_entity, resolve_noise, resolve_show_sco
 logger = logging.getLogger(__name__)
 
 
+def _json_mode(args: argparse.Namespace) -> bool:
+    """Whether this invocation asked for the JSON document on stdout.
+
+    ``cli.main`` normalizes ``--json`` and ``--format json`` onto each other
+    before dispatch; accepting either spelling here keeps direct
+    ``cmd_show`` callers (whose namespaces may carry only one) honest too.
+    """
+    return bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
+
+
 @dataclass(frozen=True)
 class ShowOptions:
     """All user-facing show command options extracted once from argparse."""
@@ -51,6 +63,7 @@ class ShowOptions:
     no_budget: bool = False
     output_file: str | None = None
     top: int = 20
+    json_mode: bool = False
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> ShowOptions:
@@ -61,6 +74,7 @@ class ShowOptions:
             no_budget=bool(getattr(args, "no_budget", False)),
             output_file=getattr(args, "output", None),
             top=int(getattr(args, "top", 20) or 20),
+            json_mode=_json_mode(args),
         )
 
 
@@ -100,7 +114,7 @@ def _load_entity_matches(
     status_filter: str,
     scope: str | None,
     chronic: bool,
-    output_file: str | None,
+    wants_payload: bool,
 ) -> tuple[str, list[dict]] | None:
     if entity.kind != "dimension" or entity.is_subjective:
         return pattern, load_matches(
@@ -108,10 +122,10 @@ def _load_entity_matches(
         )
     matches = _load_dimension_issues(state, entity, status_filter)
     if not matches:
-        if output_file:
+        if wants_payload:
             # A clean mechanical dimension is a zero-match *query*, not a
             # payloadless view: the same view writes a payload when issues
-            # exist, so --output must get the empty zero-match schema.
+            # exist, so --output/--format json must get the empty schema.
             return entity.display_name, []
         _render_clean_mechanical_dimension(state, entity)
         return None
@@ -130,7 +144,46 @@ def _active_plan_or_none() -> dict | None:
 
 
 def cmd_show(args: argparse.Namespace) -> None:
-    """Show all issues for a file, directory, detector, or pattern."""
+    """Show all issues for a file, directory, detector, or pattern.
+
+    In JSON mode (``--json``/``--format json``) without ``--output`` the
+    stdout payload is exactly one document -- the same ``build_show_document``
+    artifact ``--output`` writes to its file -- on both the match and the
+    zero-match path, and every handler-time refusal self-emits its error
+    document before re-raising so stdout still holds exactly one document
+    with the preserved exit code (mirroring ``next``/``status``; the CLI
+    funnel stays out once this handler has started and covers only
+    pre-dispatch refusals).  ``--output`` keeps the payload file-only on
+    success (stdout empty) even combined with ``--json``; the refusal
+    document is the one exception, because a failed invocation has no file
+    payload to carry the reason.  Terminal rendering is unchanged.
+    """
+    try:
+        _render_show(args)
+    except CommandError as exc:
+        if _json_mode(args):
+            emit_document(_show_error_payload(exc))
+        raise
+
+
+def _show_error_payload(exc: CommandError) -> dict[str, object]:
+    """The machine-readable refusal for a JSON show request.
+
+    ``{"error": {"code", "exit_code", "message", "details"}}`` -- the same
+    envelope ``status``/``next`` write, so one parser reads all of them.
+    """
+    return {
+        "error": {
+            "code": exc.code,
+            "exit_code": exc.exit_code,
+            "message": exc.message,
+            "details": dict(exc.details),
+        }
+    }
+
+
+def _render_show(args: argparse.Namespace) -> None:
+    """The show render itself, with no error-document handling."""
     pattern, status_filter, scope = resolve_show_scope(args)
 
     runtime = command_runtime(args)
@@ -146,7 +199,8 @@ def cmd_show(args: argparse.Namespace) -> None:
         emit_warning(config_warning)
 
     print_triage_guardrail_info(
-        state=state, stream=sys.stderr if opts.output_file else None
+        state=state,
+        stream=sys.stderr if (opts.output_file or opts.json_mode) else None,
     )
 
     lang = resolve_lang(args)
@@ -157,9 +211,10 @@ def cmd_show(args: argparse.Namespace) -> None:
     )
 
     entity = resolve_entity(pattern, state)
-    if opts.output_file and _view_has_no_payload(entity):
+    if (opts.output_file or opts.json_mode) and _view_has_no_payload(entity):
+        trigger = "--output" if opts.output_file else "--format json"
         raise CommandError(
-            f"show --output is not available for '{entity.pattern}': "
+            f"show {trigger} is not available for '{entity.pattern}': "
             "this view has no JSON payload",
             exit_code=EXIT_USAGE,
         )
@@ -179,7 +234,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         status_filter=status_filter,
         scope=scope,
         chronic=opts.chronic,
-        output_file=opts.output_file,
+        wants_payload=bool(opts.output_file or opts.json_mode),
     )
     if match_result is None:
         return
@@ -214,6 +269,9 @@ def cmd_show(args: argparse.Namespace) -> None:
             if write_show_output_file(opts.output_file, zero_document, 0):
                 return
             raise CommandError("Failed to write output file")
+        if opts.json_mode:
+            emit_document(zero_document)
+            return
         _render_no_matches(entity, pattern, status_filter, state, config)
         return
 
@@ -248,6 +306,10 @@ def cmd_show(args: argparse.Namespace) -> None:
         if write_show_output_file(opts.output_file, document, len(surfaced_matches)):
             return
         raise CommandError("Failed to write output file")
+
+    if opts.json_mode:
+        emit_document(document)
+        return
 
     render_issues(
         surfaced_matches,

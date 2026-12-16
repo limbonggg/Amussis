@@ -1,14 +1,18 @@
 """The triage-staleness banner must not pollute a machine-readable stdout.
 
 ``show --output FILE`` writes the payload to a file and leaves stdout for the
-caller. A diagnostic banner printed on stdout would land in that data stream
-(``| jq`` breaks), so the command routes the advisory to stderr in that mode
-and keeps it on stdout for the terminal surface.
+caller, and ``show --format json`` writes the payload to stdout itself. A
+diagnostic banner printed on stdout would land in that data stream
+(``| jq`` breaks), so the command routes the advisory to stderr in those
+modes and keeps it on stdout for the terminal surface.
 """
 
 import io
+import json
 import sys
 from types import SimpleNamespace
+
+import pytest
 
 import amussis.app.commands.helpers.guardrails as guardrails_mod
 import amussis.app.commands.show.cmd as show_cmd_mod
@@ -131,3 +135,31 @@ class TestShowAdvisoryChannel:
 
         captured = capsys.readouterr()
         assert BANNER in captured.out
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [{"format": "json"}, {"json": True}],
+        ids=["format-json", "json-flag"],
+    )
+    def test_json_mode_keeps_the_banner_off_stdout(
+        self, monkeypatch, capsys, overrides
+    ):
+        """In JSON mode the banner is stderr prose; stdout is only the document.
+
+        Both spellings are exercised because direct ``cmd_show`` callers
+        may carry either field alone; either must reroute the advisory.
+        ``json.loads`` of the whole stdout proves the banner left it.
+        """
+        _patch_common(
+            monkeypatch,
+            state={"last_scan": "2026-01-01", "issues": {}, "scan_path": "src"},
+        )
+
+        cmd_show(_show_args(**overrides))
+
+        captured = capsys.readouterr()
+        assert BANNER not in captured.out
+        assert BANNER in captured.err
+        document = json.loads(captured.out)
+        assert document["command"] == "show"
+        assert document["total"] == 0

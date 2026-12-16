@@ -36,6 +36,7 @@ from pathlib import Path
 import pytest
 
 from amussis.app.cli_support.arg_types import non_negative_int, positive_int
+from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.commands.helpers.attestation import validate_attestation
 from amussis.app.commands.helpers.lang import LangResolutionError, resolve_lang
 from amussis.base.exception_sets import EXIT_USAGE
@@ -161,6 +162,47 @@ def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
             check=False,
         )
         assert result.returncode == 0, f"{example}\n{result.stdout}{result.stderr}"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["show", "--json"], id="json-flag"),
+        pytest.param(["show", "--format", "json"], id="format-json"),
+    ],
+)
+def test_show_json_spellings_reach_the_json_namespace(argv: list[str]) -> None:
+    """Both JSON spellings land in the fields ``cmd_show``/the funnel read.
+
+    ``--json`` is only an alias: without normalization it would leave
+    ``format="terminal"`` behind, and a reader of either field alone would
+    answer with prose.  Normalizing (as ``cli.main`` does before dispatch)
+    must make the two spellings indistinguishable.
+    """
+    args = create_parser().parse_args(argv)
+    normalize_output_options(args)
+
+    assert args.format == "json"
+    assert args.json is True
+
+
+def test_show_defaults_to_terminal_output() -> None:
+    """No output flag keeps the terminal surface exactly as it was."""
+    args = create_parser().parse_args(["show", "src/a.py"])
+    normalize_output_options(args)
+
+    assert args.format == "terminal"
+    assert args.json is False
+
+
+def test_show_format_choices_are_terminal_and_json() -> None:
+    """``show`` publishes no markdown form, so the choices must not offer one."""
+    show_parser = _subparser(create_parser(), "show")
+
+    format_action = _option_action(show_parser, "--format")
+    assert format_action.choices == ("terminal", "json")
+    json_action = _option_action(show_parser, "--json")
+    assert json_action.dest == "json"
 
 
 def test_scan_accepts_lang_after_the_subcommand(tmp_path: Path) -> None:

@@ -156,6 +156,106 @@ def test_phase_boilerplate_duplication_reuses_cached_entries(monkeypatch, tmp_pa
     assert second_potentials == {"boilerplate_duplication": 2}
 
 
+def test_phase_boilerplate_duplication_corrupt_cached_entries_recompute(monkeypatch, tmp_path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("print('a')\n")
+
+    calls = {"count": 0}
+    entries = [
+        {
+            "id": "cluster-1",
+            "distinct_files": 2,
+            "window_size": 6,
+            "sample": ["x = 1"],
+            "locations": [
+                {"file": "src/a.py", "line": 1},
+                {"file": "src/b.py", "line": 2},
+            ],
+        }
+    ]
+    lang = SimpleNamespace(
+        zone_map=None,
+        name="python",
+        review_cache={},
+        file_finder=lambda _path: ["src/a.py"],
+    )
+
+    def _fake_detect(_path):
+        calls["count"] += 1
+        return JscpdResult(entries=entries)
+
+    monkeypatch.setattr(review_mod, "detect_with_jscpd_result", _fake_detect)
+    monkeypatch.setattr(review_mod, "_filter_boilerplate_entries_by_zone", lambda items, _zone, **_kwargs: items)
+
+    first_issues, _first_potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
+    assert len(first_issues) == 1
+
+    payload = lang.review_cache["detectors"]["boilerplate"]["python"]
+    # Keep the version and fingerprint intact while breaking the consumed shape.
+    payload["entries"] = [{}]
+
+    second_issues, second_potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
+
+    assert calls["count"] == 2, "corrupt cached entries must recompute, not crash"
+    assert len(second_issues) == 1
+    assert second_potentials == {"boilerplate_duplication": 2}
+    assert payload["entries"][0]["id"] == "cluster-1"
+
+    # A window-size-only entry (no id/locations/sample) is corrupt too.
+    payload["entries"] = [{"window_size": 99}]
+
+    third_issues, _third_potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
+
+    assert calls["count"] == 3
+    assert len(third_issues) == 1
+    assert payload["entries"][0]["locations"][0]["file"] == "src/a.py"
+
+
+def test_cached_boilerplate_entries_reject_corrupt_shapes() -> None:
+    """Matching version+fingerprint with a broken entry shape is a cache miss."""
+    valid = {
+        "id": "cluster-1",
+        "distinct_files": 2,
+        "window_size": 6,
+        "sample": ["x = 1"],
+        "locations": [
+            {"file": "src/a.py", "line": 1},
+            {"file": "src/b.py", "line": 2},
+        ],
+    }
+    without_sample = dict(valid)
+    del without_sample["sample"]
+    corrupt_variants = [
+        [{}],
+        [{"window_size": 99}],
+        [{**valid, "window_size": True}],
+        [{**valid, "window_size": 0}],
+        [{**valid, "window_size": -1}],
+        [{**valid, "distinct_files": "2"}],
+        [{**valid, "distinct_files": 0}],
+        [{**valid, "distinct_files": -1}],
+        [{**valid, "locations": []}],
+        [{**valid, "locations": [{"file": "src/a.py", "line": True}]}],
+        [{**valid, "locations": [{"file": "src/a.py"}]}],
+        [without_sample],
+        ["nope"],
+    ]
+    for entries in corrupt_variants:
+        cache = {
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
+            "fingerprint": "fp",
+            "entries": entries,
+        }
+        assert cache_mod._load_cached_boilerplate_entries(cache, fingerprint="fp") is None
+
+    cache = {
+        "version": cache_mod._DETECTOR_CACHE_VERSION,
+        "fingerprint": "fp",
+        "entries": [dict(valid)],
+    }
+    assert cache_mod._load_cached_boilerplate_entries(cache, fingerprint="fp") == [valid]
+
+
 def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_path) -> None:
     class _ImmediateExecutor:
         def submit(self, fn, *args, **kwargs):
@@ -588,6 +688,75 @@ def test_phase_security_reuses_lang_security_cache(monkeypatch, tmp_path) -> Non
     assert len(second_issues) == 2
     assert first_potentials == {"security": 3}
     assert second_potentials == {"security": 3}
+
+
+def test_phase_security_corrupt_cached_entries_recompute(monkeypatch, tmp_path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("print('a')\n")
+
+    calls = {"count": 0}
+    lang = SimpleNamespace(
+        zone_map=None,
+        file_finder=lambda _path: ["src/a.py"],
+        name="python",
+        review_cache={},
+        detector_coverage={},
+        detect_lang_security_detailed=lambda _files, _zones: (
+            calls.__setitem__("count", calls["count"] + 1),
+            LangSecurityResult(
+                entries=[
+                    {
+                        "file": "src/lang.py",
+                        "tier": 2,
+                        "confidence": "medium",
+                        "summary": "lang issue",
+                        "name": "lang",
+                    }
+                ],
+                files_scanned=3,
+            ),
+        )[1],
+    )
+
+    monkeypatch.setattr(review_mod, "filter_entries", lambda _zones, entries, _detector: entries)
+    monkeypatch.setattr(
+        review_mod,
+        "_entries_to_issues",
+        lambda detector, entries, **_kwargs: [{"detector": detector, "file": e["file"]} for e in entries],
+    )
+    monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
+
+    def _cross(_files, _zones, _name, scan_root):
+        return (
+            [
+                {
+                    "file": str(scan_root / "src" / "cross.py"),
+                    "tier": 2,
+                    "confidence": "high",
+                    "summary": "cross issue",
+                    "name": "cross",
+                }
+            ],
+            1,
+        )
+
+    first_issues, _first_potentials = review_mod.phase_security(
+        tmp_path, lang, detect_security_issues=_cross
+    )
+    assert len(first_issues) == 2
+
+    payload = lang.review_cache["detectors"]["security"]["python"]
+    # Keep the version and fingerprint intact while breaking the consumed shape.
+    payload["entries"] = [{}]
+
+    second_issues, second_potentials = review_mod.phase_security(
+        tmp_path, lang, detect_security_issues=_cross
+    )
+
+    assert calls["count"] == 2, "corrupt cached entries must recompute, not crash"
+    assert len(second_issues) == 2
+    assert second_potentials == {"security": 3}
+    assert payload["entries"][0]["file"] == "src/lang.py"
 
 
 def test_security_cache_rejects_previous_detector_version() -> None:

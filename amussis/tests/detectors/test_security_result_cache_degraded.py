@@ -165,6 +165,80 @@ def test_full_coverage_result_roundtrips_through_the_cache():
     assert restored.files_scanned == 3 and restored.entries[0]["file"] == "src/app.py"
 
 
+def test_corrupt_security_entries_with_matching_fingerprint_recompute(tmp_path):
+    """Dict-shaped corruption under a valid fingerprint recomputes and heals."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "app.py").write_text("print('hi')\n")
+
+    review_cache: dict = {}
+    calls = {"count": 0}
+    available = {"bandit": True}
+
+    first, _ = phase_security(
+        tmp_path,
+        _lang(review_cache, available=available, calls=calls),
+        detect_security_issues=_NO_CROSS,
+    )
+    assert len(first) == 1
+
+    payload = review_cache["detectors"]["security"]["python"]
+    # Keep the version and fingerprint intact while breaking the consumed shape.
+    payload["entries"] = [{}]
+
+    second, _ = phase_security(
+        tmp_path,
+        _lang(review_cache, available=available, calls=calls),
+        detect_security_issues=_NO_CROSS,
+    )
+
+    assert calls["count"] == 2, "corrupt cached entries must recompute, not crash"
+    assert len(second) == 1
+    assert payload["entries"][0]["file"] == "src/app.py"
+
+    third, _ = phase_security(
+        tmp_path,
+        _lang(review_cache, available=available, calls=calls),
+        detect_security_issues=_NO_CROSS,
+    )
+    assert calls["count"] == 2, "the healed cache must replay again"
+    assert len(third) == 1
+
+
+def test_cached_security_result_rejects_corrupt_entry_shapes():
+    """Matching version+fingerprint with a broken entry shape is a cache miss."""
+    valid = dict(_LANG_ENTRY)
+    without_summary = {k: v for k, v in valid.items() if k != "summary"}
+    corrupt_payloads = [
+        {"entries": [{}], "files_scanned": 1},
+        {"entries": [{**valid, "tier": True}], "files_scanned": 1},
+        {"entries": [{**valid, "confidence": 3}], "files_scanned": 1},
+        {"entries": [{**valid, "name": 3}], "files_scanned": 1},
+        {"entries": [{**valid, "detail": "x"}], "files_scanned": 1},
+        {"entries": [without_summary], "files_scanned": 1},
+        {"entries": ["nope"], "files_scanned": 1},
+        {"entries": [dict(valid)], "files_scanned": True},
+        {"entries": [dict(valid)], "files_scanned": -1},
+    ]
+    for corrupt in corrupt_payloads:
+        cache = {
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
+            "fingerprint": "fp",
+            "coverage": None,
+            **corrupt,
+        }
+        assert _load_cached_security_result(cache, fingerprint="fp") is None
+
+    cache = {
+        "version": cache_mod._DETECTOR_CACHE_VERSION,
+        "fingerprint": "fp",
+        "coverage": None,
+        "entries": [dict(valid)],
+        "files_scanned": 1,
+    }
+    assert _load_cached_security_result(cache, fingerprint="fp") is not None
+
+
 def test_fingerprint_tracks_content_not_timestamps(tmp_path):
     """Same size, same mtime, different bytes: the fingerprint must differ."""
     src = tmp_path / "src"

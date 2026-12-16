@@ -32,7 +32,9 @@ has emitted yet.  The seam assumes the handler-time refusals on those
 commands are the self-emitting ones; a handler-time refusal raised before
 that emission is outside this contract.  An ungated funnel would put two
 documents on stdout for one request; a silent one leaves stdout empty for
-a refusal the handler never saw.
+a refusal the handler never saw.  ``show --format json`` joins the
+self-emitters: ``cmd_show`` writes its refusal document (payloadless views
+included) and re-raises, and the funnel covers only its pre-dispatch gap.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import amussis.app.commands.show.cmd as show_cmd_mod
 import amussis.app.commands.status.cmd as status_cmd_mod
 import amussis.cli as cli_mod
 from amussis.base.exception_sets import EXIT_BLOCKED, EXIT_FAILURE, EXIT_USAGE
@@ -160,6 +163,7 @@ def test_the_document_has_the_status_shape() -> None:
     )
 
     assert cli_mod._command_error_document(exc) == status_cmd_mod._status_error_payload(exc)
+    assert cli_mod._command_error_document(exc) == show_cmd_mod._show_error_payload(exc)
 
 
 def test_the_details_reach_the_document_as_a_copy() -> None:
@@ -215,6 +219,32 @@ def test_the_gate_fills_only_the_predispatch_gap_for_self_emitters() -> None:
     assert cli_mod._wants_error_document(SimpleNamespace(command="next", format="md")) is False
 
 
+def test_the_gate_covers_show_json_as_a_self_emitter() -> None:
+    """``show`` self-emits handler-time refusals like ``next``/``status``.
+
+    Both spellings (``--json`` / ``--format json``) count before dispatch,
+    where the funnel owes the document; once ``cmd_show`` has started it
+    owns the emission itself (payloadless views included), so the funnel
+    stays out and stdout keeps exactly one document.
+    """
+    show_flag = SimpleNamespace(command="show", json=True)
+    assert cli_mod._wants_error_document(show_flag) is True
+    assert cli_mod._wants_error_document(show_flag, handler_started=True) is False
+    assert cli_mod._wants_error_document(show_flag, document_emitted=True) is False
+
+    show_format = SimpleNamespace(command="show", format="json")
+    assert cli_mod._wants_error_document(show_format) is True
+    assert cli_mod._wants_error_document(show_format, handler_started=True) is False
+
+    assert cli_mod._wants_error_document(SimpleNamespace(command="show")) is False
+    assert cli_mod._wants_error_document(
+        SimpleNamespace(command="show", format="terminal")
+    ) is False
+    assert cli_mod._wants_error_document(
+        SimpleNamespace(command="show", format="md")
+    ) is False
+
+
 def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
     """End to end, the double-emit regression the gate exists to prevent.
 
@@ -236,6 +266,8 @@ def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
     [
         ("next", "--format", "json", "--state", ""),
         ("status", "--json", "--state", ""),
+        ("show", "--format", "json", "--state", ""),
+        ("show", "--json", "--state", ""),
     ],
 )
 def test_self_emitting_json_commands_answer_a_predispatch_refusal_with_one_document(
@@ -257,6 +289,27 @@ def test_self_emitting_json_commands_answer_a_predispatch_refusal_with_one_docum
     assert "--state must name a file" in document["error"]["message"]
     assert out.endswith("\n")
     assert "--state must name a file" in err
+
+
+def test_show_json_refusal_prints_exactly_one_document(invoke) -> None:
+    """``cmd_show`` self-emits and re-raises; the funnel must not add a second.
+
+    The unscanned-project refusal is handler-time (the scan gate), the same
+    seam ``next`` uses: ``json.loads`` of the whole stdout proves one
+    document, and the preserved exit code says "blocked" a second way.
+    """
+    code, out, err = invoke("show", "src/a.py", "--format", "json")
+
+    assert code == EXIT_BLOCKED
+    assert json.loads(out) == {
+        "error": {
+            "code": "blocked",
+            "exit_code": EXIT_BLOCKED,
+            "message": "No scans yet. Run: amussis scan",
+            "details": {},
+        }
+    }
+    assert "No scans yet. Run: amussis scan" in err
 
 
 def test_next_json_handler_refusal_prints_exactly_one_document(invoke) -> None:
@@ -287,6 +340,7 @@ def test_next_json_handler_refusal_prints_exactly_one_document(invoke) -> None:
         ("next", "--state", ""),
         ("next", "--format", "md", "--state", ""),
         ("status", "--state", ""),
+        ("show", "--state", ""),
     ],
 )
 def test_predispatch_refusal_in_prose_forms_gains_no_document(invoke, argv) -> None:

@@ -1,4 +1,4 @@
-"""Direct tests for parser section helper modules."""
+"""Parser option-section tests through the public ``create_parser`` seam."""
 
 from __future__ import annotations
 
@@ -6,45 +6,18 @@ import argparse
 
 import pytest
 
-from amussis.app.cli_support.parser_groups_admin_review_options_core import (
-    _add_core_options,
-)
-from amussis.app.cli_support.parser_groups_admin_review_options_trust_post import (
-    _add_trust_options,
-)
-from amussis.app.cli_support.parser_groups_plan_impl_sections_annotations import (
-    _add_annotation_subparsers,
-    _add_resolve_subparser,
-    _add_skip_subparsers,
-)
-from amussis.app.cli_support.parser_groups_plan_impl_sections_cluster import (
-    _add_cluster_subparser,
-)
-from amussis.app.cli_support.parser_groups_plan_impl_sections_queue_reorder import (
-    _add_queue_subparser,
-    _add_reorder_subparser,
-)
-from amussis.app.cli_support.parser_groups_plan_impl_sections_triage_commit_scan import (
-    _add_commit_log_subparser,
-    _add_scan_gate_subparser,
-    _add_triage_subparser,
-)
+from amussis.app.cli_support.parser import create_parser
+from amussis.languages import available_langs
 
 
-def _build_plan_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]:
-    parser = argparse.ArgumentParser(prog="amussis")
-    root_sub = parser.add_subparsers(dest="command")
-    p_plan = root_sub.add_parser("plan")
-    plan_sub = p_plan.add_subparsers(dest="plan_action")
-    return parser, plan_sub
+def _build_parser() -> argparse.ArgumentParser:
+    return create_parser(langs=sorted(available_langs()), detector_names=["unused"])
 
 
 def test_review_option_groups_register_expected_flags() -> None:
-    parser = argparse.ArgumentParser(prog="amussis review")
-    _add_core_options(parser)
-    _add_trust_options(parser)
+    parser = _build_parser()
 
-    defaults = parser.parse_args([])
+    defaults = parser.parse_args(["review"])
     assert defaults.retrospective_max_issues == 30
     assert defaults.retrospective_max_batch_items == 20
     assert defaults.dry_run is False
@@ -52,6 +25,7 @@ def test_review_option_groups_register_expected_flags() -> None:
 
     args = parser.parse_args(
         [
+            "review",
             "--prepare",
             "--import",
             "review.json",
@@ -84,9 +58,7 @@ def test_review_option_groups_register_expected_flags() -> None:
 
 
 def test_plan_queue_and_reorder_subparsers_parse_expected_shapes() -> None:
-    parser, plan_sub = _build_plan_parser()
-    _add_queue_subparser(plan_sub)
-    _add_reorder_subparser(plan_sub)
+    parser = _build_parser()
 
     queue_args = parser.parse_args(
         [
@@ -125,10 +97,7 @@ def test_plan_queue_and_reorder_subparsers_parse_expected_shapes() -> None:
 
 
 def test_plan_annotation_skip_and_resolve_parsers() -> None:
-    parser, plan_sub = _build_plan_parser()
-    _add_annotation_subparsers(plan_sub)
-    _add_skip_subparsers(plan_sub)
-    _add_resolve_subparser(plan_sub)
+    parser = _build_parser()
 
     describe_args = parser.parse_args(
         ["plan", "describe", "unused::*", "security", "prioritize now"]
@@ -185,11 +154,7 @@ def test_plan_annotation_skip_and_resolve_parsers() -> None:
 
 
 def test_plan_cluster_triage_commit_and_scan_gate_subparsers() -> None:
-    parser, plan_sub = _build_plan_parser()
-    _add_cluster_subparser(plan_sub)
-    _add_triage_subparser(plan_sub)
-    _add_commit_log_subparser(plan_sub)
-    _add_scan_gate_subparser(plan_sub)
+    parser = _build_parser()
 
     cluster_update = parser.parse_args(
         [
@@ -334,15 +299,13 @@ def test_every_path_option_shares_a_shared_constant() -> None:
     ``scan`` legitimately adds the "must be inside the project root" constraint,
     so a help string may extend a constant but never alter its claim.
     """
-    from amussis.app.cli_support.parser import create_parser
     from amussis.app.cli_support.target_path_help import (
         REVIEW_PATH_HELP,
         SKILL_PATH_HELP,
         TARGET_PATH_HELP,
     )
-    from amussis.languages import available_langs
 
-    parser = create_parser(langs=sorted(available_langs()), detector_names=["unused"])
+    parser = _build_parser()
     helps = _walk_path_actions(parser)
 
     assert helps, "the parser tree exposes no --path; the walker is broken, not the help"
