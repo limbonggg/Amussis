@@ -142,8 +142,17 @@ class TestDeadFunction:
                 pass
         """,
         )
-        entries, _ = detect_smells(path)
-        assert "dead_function" in _smell_ids(entries)
+        entries, checked = detect_smells(path)
+        matches = [
+            match
+            for entry in entries
+            if entry["id"] == "dead_function"
+            for match in entry["matches"]
+        ]
+        assert checked == 1
+        assert len(matches) == 1
+        assert Path(matches[0]["file"]).name == "test_mod.py"
+        assert "noop()" in matches[0]["content"]
 
     def test_return_none(self, tmp_path):
         path = _write_py(
