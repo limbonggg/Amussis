@@ -43,6 +43,10 @@ with zero force flags, and the strict score reflects only verified work.
 - After corroborating rescan: 40 -> 1 open, 6 fixed, 0 wontfix; strict
   98.2/100, verified 98.2/100, objective 98.2/100, overall 98.2/100
   (see the issue-record reconciliation below).
+- Final-tree rescan after follow-up commit `9995699` (2026-12-16): exit 0;
+  40 total, 1 open, 6 fixed, 0 wontfix; strict 98.2/100, verified 98.2/100,
+  objective 98.2/100, overall 98.2/100; `amussis next --format json` reports
+  `total: 0`, `items: []`.
 - Queue-empty proof: `amussis next` reports `Queue: 0 items` / `Queue
   cleared!`; `amussis next --format json` reports `total: 0`, `items: []`;
   `amussis backlog` reports `Queue: 0 items` / `Nothing to do!`.
@@ -88,6 +92,28 @@ test-recognition effects, not rewrites of those findings.
 - Legacy Python 2 compatibility branches remain dead code after the Python 3
   annotation change; it is not a behavioral no-op on Python 2, and declared
   support was trimmed in the follow-up commit.
+
+## Gate statement
+
+- **Fresh agent following `docs/SKILL.md`:** yes; the cycle was run in a
+  fresh-context agent on a scratch clone outside this repository.
+- **Execution queue drained:** yes; `amussis next` reports 0 items and
+  `backlog` reports 0 items. One judged T3 structural finding
+  (`structural::texttable.py`) remains open by design; it was never in the
+  execution queue and was not marked wontfix or false-positive.
+- **Zero force flags:** yes; no `--force*`, skip, suppress, exclude, zone, or
+  config edit was used.
+- **Strict score reflects verified work:** strict == verified == 98.2, all
+  six queue records are `scan_corroborated`, and there are 0 wontfix items.
+  The score jump is dominated by the test-zone correction described above
+  (`test_coverage` +35 from denominator 49 -> 28; `security` +1 from 30 test
+  asserts leaving production scope); the six queue fixes are genuine, but
+  the headline rise is not solely per-finding repair.
+- **Final tree rescanned:** yes; the 2026-12-16 rescan above ran after the
+  last follow-up commit `9995699`, confirming 1 open / 6 fixed / 0 wontfix
+  and queue 0.
+- **Public PyPI release:** still owner-triggered; no tag or PyPI release has
+  been published.
 
 ## Earlier partial run — `psf/requests` (superseded for the gate)
 
