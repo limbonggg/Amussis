@@ -105,9 +105,29 @@ def _load_cached_smell_entries(
         return None
     if isinstance(total_files, bool) or total_files < 0:
         return None
-    if any(not isinstance(entry, dict) for entry in entries):
+    if any(not _valid_cached_smell_entry(entry) for entry in entries):
         return None
     return list(entries), total_files
+
+
+def _valid_cached_smell_entry(entry: object) -> bool:
+    """Validate the fields ``make_smell_issues`` consumes from one entry."""
+    if not isinstance(entry, dict):
+        return False
+    if not all(
+        isinstance(entry.get(key), str) for key in ("id", "label", "severity")
+    ):
+        return False
+    matches = entry.get("matches")
+    if not isinstance(matches, list):
+        return False
+    return all(
+        isinstance(match, dict)
+        and isinstance(match.get("file"), str)
+        and isinstance(match.get("line"), int)
+        and not isinstance(match.get("line"), bool)
+        for match in matches
+    )
 
 
 def _store_cached_smell_entries(

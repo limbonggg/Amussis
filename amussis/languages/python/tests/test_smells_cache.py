@@ -214,6 +214,27 @@ def test_corrupt_smell_cache_recomputes(tmp_path, monkeypatch, payload):
     assert stored["entries"][0]["id"] == "eval_exec"
 
 
+def test_corrupt_dict_entries_with_matching_fingerprint_recompute(
+    tmp_path, monkeypatch
+):
+    _write_source(tmp_path)
+    calls = [0]
+    _count_smells(monkeypatch, calls)
+    _ruff_ok(monkeypatch)
+    review_cache: dict = {}
+
+    quality_mod.phase_smells(tmp_path, _lang(review_cache))
+    payload = review_cache["detectors"]["smells"]["python"]
+    # Keep the version and fingerprint intact while breaking the consumed shape.
+    payload["entries"] = [{"id": "eval_exec"}]
+
+    issues, _ = quality_mod.phase_smells(tmp_path, _lang(review_cache))
+
+    assert calls == [2]
+    assert len(issues) == 1
+    assert payload["entries"][0]["matches"][0]["file"] == "a.py"
+
+
 def test_missing_review_cache_disables_smell_cache(tmp_path, monkeypatch):
     _write_source(tmp_path)
     calls = [0]
