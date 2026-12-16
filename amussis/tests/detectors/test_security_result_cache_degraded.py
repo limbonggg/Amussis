@@ -12,10 +12,12 @@ Regression tests for two defects in the shared review-phase cache:
 
 from __future__ import annotations
 
+import concurrent.futures
 import os
 from types import SimpleNamespace
 
 import amussis.languages._framework.base.shared_phases_cache as cache_mod
+import amussis.languages._framework.base.shared_phases_prefetch as prefetch_mod
 from amussis.languages._framework.base.shared_phases_cache import (
     _file_fingerprint,
     _load_cached_security_result,
@@ -360,6 +362,80 @@ def test_tool_version_change_invalidates_security_cache(tmp_path, monkeypatch):
     )
     assert calls["count"] == 2, "tool upgrade did not invalidate the cache"
     assert len(second) == 1
+
+
+class _ImmediateExecutor:
+    def submit(self, fn, *args, **kwargs):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(fn(*args, **kwargs))
+        return future
+
+
+def test_bandit_skip_tests_change_invalidates_security_cache(tmp_path, monkeypatch):
+    """Changing bandit_skip_tests must re-run, then replay the new result."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "app.py").write_text("print('hi')\n")
+
+    operator = tmp_path / "operator.json"
+    operator.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator))
+
+    review_cache: dict = {}
+    calls = {"count": 0}
+    available = {"bandit": True}
+
+    def _scan() -> None:
+        phase_security(
+            tmp_path,
+            _lang(review_cache, available=available, calls=calls),
+            detect_security_issues=_NO_CROSS,
+        )
+
+    _scan()
+    _scan()
+    assert calls["count"] == 1, "unchanged config must replay the cache"
+
+    operator.write_text('{"bandit_skip_tests": ["B101"]}', encoding="utf-8")
+    _scan()
+    assert calls["count"] == 2, "changed bandit_skip_tests must invalidate the cache"
+
+    _scan()
+    assert calls["count"] == 2, "new config must replay while unchanged"
+
+
+def test_prefetch_security_fingerprint_tracks_bandit_skip_tests(tmp_path, monkeypatch):
+    """Prewarm must use the same config-sensitive fingerprint as the phase."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "app.py").write_text("print('hi')\n")
+
+    operator = tmp_path / "operator.json"
+    operator.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator))
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+
+    review_cache: dict = {}
+    calls = {"count": 0}
+    available = {"bandit": True}
+    lang = _lang(review_cache, available=available, calls=calls)
+    phases = [SimpleNamespace(label="Security", run=phase_security)]
+
+    def _scan() -> None:
+        prefetch_mod.prewarm_review_phase_detectors(tmp_path, lang, phases)
+        phase_security(tmp_path, lang, detect_security_issues=_NO_CROSS)
+        prefetch_mod.clear_review_phase_prefetch(lang)
+
+    _scan()
+    _scan()
+    assert calls["count"] == 1, "unchanged config must replay the cache"
+
+    operator.write_text('{"bandit_skip_tests": ["B101"]}', encoding="utf-8")
+    _scan()
+    assert calls["count"] == 2, "prefetch must rerun on config change"
+
+    _scan()
+    assert calls["count"] == 2, "new config must replay while unchanged"
 
 
 def test_detector_tool_key_is_memoized_per_scan(monkeypatch):

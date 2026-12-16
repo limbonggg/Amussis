@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import json
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -236,9 +237,40 @@ def _detector_tool_key(
     return key
 
 
+def _bandit_skip_tests_override() -> list[str] | None:
+    """Operator-scoped ``bandit_skip_tests`` as the Python detector reads it.
+
+    Mirrors ``amussis.languages.python._security._load_bandit_skip_tests``:
+    malformed values are ignored so the cache salt tracks the effective list.
+    """
+    from amussis.base.config import operator_scope_overrides
+
+    raw = operator_scope_overrides().get("bandit_skip_tests")
+    if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
+        return raw
+    return None
+
+
+def _allow_jscpd_npx_override() -> bool:
+    """Operator consent for the pinned npx jscpd fallback (literal ``True``)."""
+    from amussis.base.config import operator_scope_overrides
+
+    return operator_scope_overrides().get("allow_jscpd_npx") is True
+
+
 def _security_tool_key(lang: object, scan_root: Path | None = None) -> str:
+    """Security tool identity plus the operator config that changes findings."""
     external = _SECURITY_EXTERNAL_TOOLS.get(str(getattr(lang, "name", "")), ())
-    return _detector_tool_key(lang, external, scan_root)
+    tool_key = _detector_tool_key(lang, external, scan_root)
+    skip_tests = _bandit_skip_tests_override()
+    return f"{tool_key}:bandit_skip_tests={json.dumps(skip_tests, separators=(',', ':'))}"
+
+
+def _boilerplate_tool_key(lang: object, scan_root: Path | None = None) -> str:
+    """jscpd tool identity plus the operator config that changes results."""
+    tool_key = _detector_tool_key(lang, ("jscpd",), scan_root)
+    allow_npx = _allow_jscpd_npx_override()
+    return f"{tool_key}:allow_jscpd_npx={int(allow_npx)}"
 
 
 def _hash_file_into(hasher: Any, resolved: Path, buffer: bytearray) -> None:
@@ -292,6 +324,34 @@ def _file_fingerprint(
             hasher.update(str(zone_value or "").encode("utf-8", errors="replace"))
             hasher.update(b"\0")
     return hasher.hexdigest()
+
+
+def _boilerplate_fingerprint(
+    scan_root: Path, lang: object, files: list[str]
+) -> str:
+    """Fingerprint jscpd inputs plus the operator config that changes them."""
+    salt = (
+        f"boilerplate:{getattr(lang, 'name', '')}"
+        f":{_boilerplate_tool_key(lang, scan_root)}"
+    )
+    return _file_fingerprint(scan_root=scan_root, files=files, salt=salt)
+
+
+def _security_fingerprint(
+    scan_root: Path, lang: object, files: list[str], zone_map=None
+) -> str:
+    """Fingerprint security inputs plus the operator config that changes them."""
+    salt = (
+        f"security:{getattr(lang, 'name', '')}"
+        f":{_security_tool_key(lang, scan_root)}"
+    )
+    return _file_fingerprint(
+        scan_root=scan_root,
+        files=files,
+        zone_map=zone_map,
+        include_zone=True,
+        salt=salt,
+    )
 
 
 def _load_cached_boilerplate_entries(

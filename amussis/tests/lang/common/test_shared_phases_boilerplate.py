@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import amussis.languages._framework.base.shared_phases_prefetch as prefetch_mod
 import amussis.languages._framework.base.shared_phases_review as review_mod
 import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.base.discovery.file_paths import rel_to_project
@@ -319,6 +322,90 @@ def test_boilerplate_fingerprint_tracks_content_under_scan_path(
     )
 
     assert before != after
+
+
+@pytest.fixture
+def operator_config_outside_project(tmp_path_factory, monkeypatch):
+    """Operator config outside the project root used by ``set_project_root``."""
+    path = tmp_path_factory.mktemp("operator") / "config.json"
+    path.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(path))
+    return path
+
+
+class _ImmediateExecutor:
+    def submit(self, fn, *args, **kwargs):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(fn(*args, **kwargs))
+        return future
+
+
+def test_boilerplate_cache_is_invalidated_by_allow_jscpd_npx_change(
+    set_project_root, fake_jscpd, operator_config_outside_project
+) -> None:
+    """Changing the operator npx consent must re-run jscpd, not replay cache."""
+    root = set_project_root
+    _write_duplicate_project(root)
+    scan_root = root / "src"
+    calls = fake_jscpd([(scan_root / "a.py", scan_root / "b.py")])
+
+    lang = make_lang_run(get_lang("python"))
+    _build_zone_map(scan_root, lang, None)
+
+    review_mod.phase_boilerplate_duplication(scan_root, lang)
+    assert calls["count"] == 1
+
+    review_mod.phase_boilerplate_duplication(scan_root, lang)
+    assert calls["count"] == 1, "unchanged config must replay the cache"
+
+    operator_config_outside_project.write_text(
+        '{"allow_jscpd_npx": true}', encoding="utf-8"
+    )
+    review_mod.phase_boilerplate_duplication(scan_root, lang)
+    assert calls["count"] == 2, "changed allow_jscpd_npx must invalidate the cache"
+
+    review_mod.phase_boilerplate_duplication(scan_root, lang)
+    assert calls["count"] == 2, "new config must replay while unchanged"
+
+
+def test_prefetch_boilerplate_fingerprint_tracks_allow_jscpd_npx(
+    set_project_root, fake_jscpd, operator_config_outside_project, monkeypatch
+) -> None:
+    """Prewarm must use the same config-sensitive fingerprint as the phase."""
+    root = set_project_root
+    _write_duplicate_project(root)
+    scan_root = root / "src"
+    calls = fake_jscpd([(scan_root / "a.py", scan_root / "b.py")])
+
+    lang = make_lang_run(get_lang("python"))
+    _build_zone_map(scan_root, lang, None)
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    phases = [
+        SimpleNamespace(
+            label="Boilerplate duplication",
+            run=review_mod.phase_boilerplate_duplication,
+        )
+    ]
+
+    def _scan() -> None:
+        prefetch_mod.prewarm_review_phase_detectors(scan_root, lang, phases)
+        review_mod.phase_boilerplate_duplication(scan_root, lang)
+        prefetch_mod.clear_review_phase_prefetch(lang)
+
+    _scan()
+    assert calls["count"] == 1
+
+    _scan()
+    assert calls["count"] == 1, "unchanged config must replay the cache"
+
+    operator_config_outside_project.write_text(
+        '{"allow_jscpd_npx": true}', encoding="utf-8"
+    )
+    _scan()
+    assert calls["count"] == 2, "prefetch must rerun on config change"
+
+    _scan()
+    assert calls["count"] == 2, "new config must replay while unchanged"
 
 
 def test_boilerplate_cache_is_invalidated_by_an_edit_under_scan_path(
