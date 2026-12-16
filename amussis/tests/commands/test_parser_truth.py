@@ -232,6 +232,14 @@ def test_every_plan_action_parses_state_in_both_positions(argv: list[str]) -> No
     assert parser.parse_args(argv).state is None
 
 
+def test_plan_state_accepts_intermediate_position() -> None:
+    """A nested group parser accepts --state before its leaf verb too."""
+    args = create_parser().parse_args(
+        ["plan", "cluster", "--state", "mid.json", "create", "alpha"]
+    )
+    assert args.state == "mid.json"
+
+
 def test_plan_state_given_twice_keeps_one_meaning() -> None:
     """Both spellings are the same flag, so the last one simply wins."""
     args = create_parser().parse_args(
