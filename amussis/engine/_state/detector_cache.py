@@ -159,15 +159,14 @@ def save_detector_cache(
     from the incoming slots. A targeted save writes only that language's
     subtree — other-language slots in the payload are ignored, so a
     stale copy loaded before a concurrent scan cannot revert the fresher
-    subtree that scan wrote. The write is skipped only when the stored
-    subtree still hashes to the expected fingerprint (a matching
-    fingerprints map alone is not trusted), or — untargeted — when the
-    previous fingerprint still matches the whole envelope and every
-    touched stored subtree still hashes to its expected fingerprint. This
-    re-hashes the stored subtree on every unchanged save. Untouched
-    languages always survive a rewrite (read-modify-write), so a
-    stale-fingerprint save for one language never drops another's
-    subtree.
+    subtree that scan wrote. A targeted skip requires both the stored
+    fingerprints entry and the stored subtree hash to match. An untargeted
+    skip requires the previous envelope fingerprint, every touched stored
+    subtree hash, and the stored fingerprints entries to match. This
+    re-hashes each stored subtree (and the whole envelope on untargeted
+    saves) on unchanged saves. Untouched languages always survive a
+    rewrite (read-modify-write), so a stale-fingerprint save for one
+    language never drops another's subtree.
     """
     wanted = _wanted_lang(state_path, lang)
     touched = _slots_by_lang(detectors)
