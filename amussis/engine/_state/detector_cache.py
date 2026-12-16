@@ -181,11 +181,23 @@ def save_detector_cache(
         key: _detector_fingerprint(subtree) for key, subtree in touched.items()
     }
     if wanted is not None and wanted in touched_fps:
-        if fingerprints.get(wanted) == touched_fps[wanted]:
+        stored = all_detectors.get(wanted)
+        if (
+            fingerprints.get(wanted) == touched_fps[wanted]
+            and isinstance(stored, dict)
+            and _detector_fingerprint(stored) == touched_fps[wanted]
+        ):
             return touched_fps[wanted]
     elif wanted is None and previous_fingerprint:
-        if previous_fingerprint == _envelope_fingerprint(envelope) and all(
-            fingerprints.get(key) == fp for key, fp in touched_fps.items()
+        stored_matches = all(
+            isinstance(all_detectors.get(key), dict)
+            and _detector_fingerprint(all_detectors[key]) == fp
+            for key, fp in touched_fps.items()
+        )
+        if (
+            previous_fingerprint == _envelope_fingerprint(envelope)
+            and stored_matches
+            and all(fingerprints.get(key) == fp for key, fp in touched_fps.items())
         ):
             return previous_fingerprint
     for key, subtree in touched.items():

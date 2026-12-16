@@ -114,6 +114,23 @@ class TestArtifactRoundTrip:
         assert again == fingerprint
         assert len(writes) == 1
 
+    def test_corrupted_stored_subtree_is_rewritten_with_matching_fingerprint(
+        self, tmp_path: Path
+    ) -> None:
+        state_path = tmp_path / "state-python.json"
+        fingerprint = save_detector_cache(state_path, _DETECTORS)
+        cache_path = tmp_path / "cache.json"
+        document = json.loads(cache_path.read_text(encoding="utf-8"))
+        document["detectors"]["python"]["dupes"] = {"version": 4, "corrupt": True}
+        cache_path.write_text(json.dumps(document), encoding="utf-8")
+
+        healed = save_detector_cache(
+            state_path, _DETECTORS, previous_fingerprint=fingerprint
+        )
+
+        assert healed == fingerprint
+        assert load_detector_cache(state_path) == (_DETECTORS, fingerprint)
+
     def test_a_changed_payload_is_rewritten(self, tmp_path: Path) -> None:
         state_path = tmp_path / "state-python.json"
         first = save_detector_cache(state_path, _DETECTORS)
@@ -125,6 +142,24 @@ class TestArtifactRoundTrip:
 
         assert second != first
         assert load_detector_cache(state_path) == (changed, second)
+
+    def test_untargeted_save_rewrites_corrupted_stored_subtree(
+        self, tmp_path: Path
+    ) -> None:
+        state_path = tmp_path / "state.json"
+        fingerprint = save_detector_cache(state_path, _DETECTORS)
+        cache_path = tmp_path / "cache.json"
+        document = json.loads(cache_path.read_text(encoding="utf-8"))
+        document["detectors"]["python"]["dupes"] = {"version": 4, "corrupt": True}
+        cache_path.write_text(json.dumps(document), encoding="utf-8")
+        corrupt_fingerprint = load_detector_cache(state_path)[1]
+
+        healed = save_detector_cache(
+            state_path, _DETECTORS, previous_fingerprint=corrupt_fingerprint
+        )
+
+        assert healed == fingerprint
+        assert load_detector_cache(state_path) == (_DETECTORS, fingerprint)
 
     @pytest.mark.parametrize(
         "content",
