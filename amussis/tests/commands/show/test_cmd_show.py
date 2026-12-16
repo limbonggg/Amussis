@@ -1222,6 +1222,24 @@ class TestShowCliChannels:
         assert document["by_file"] == {}
         assert "No open issues" not in result.stdout
 
+    @pytest.mark.parametrize("pattern", ["src/missing.py", "security"])
+    def test_show_json_output_zero_match_writes_file_only(
+        self, tmp_path, pattern
+    ):
+        """``--output`` wins over JSON stdout on the zero-match path too."""
+        root, state_file = _scanned_fixture(tmp_path)
+        out_file = tmp_path / "zero.json"
+        result = self._run(
+            tmp_path, root, "show", pattern, "--state", str(state_file),
+            "--json", "--output", str(out_file),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout == ""
+        document = json.loads(out_file.read_text(encoding="utf-8"))
+        assert document["command"] == "show"
+        assert document["total"] == 0
+        assert document["by_file"] == {}
+
     @pytest.mark.parametrize("pattern", ["concerns", "subjective"])
     def test_show_json_payloadless_views_refuse_with_one_document(
         self, tmp_path, pattern

@@ -42,11 +42,13 @@ def _valid_cached_boilerplate_entry(entry: object) -> bool:
         return False
     if not isinstance(entry.get("id"), str):
         return False
-    if not all(
-        isinstance(value, int) and not isinstance(value, bool)
-        for value in (entry.get("distinct_files"), entry.get("window_size"))
-    ):
+    distinct_files = entry.get("distinct_files")
+    if not isinstance(distinct_files, int) or isinstance(distinct_files, bool):
         return False
+    if "window_size" in entry:
+        window_size = entry["window_size"]
+        if not isinstance(window_size, int) or isinstance(window_size, bool):
+            return False
     if "sample" not in entry:
         return False
     locations = entry.get("locations")
