@@ -126,6 +126,9 @@ is carried on the error's `details.child_exit_code` and printed in the
 message — so a crashed follow-up scan surfaces as `1`, not as the child's
 code.
 
+`--state FILE` is accepted before or after any `plan` action (including nested
+actions such as `plan cluster ...`); both spellings select the same file.
+
 `plan resolve` uses `3` for every gate refusal — triage not complete, no scan
 this cycle, cluster guard, protected review item — so a script can branch on
 the code alone. A malformed `--note` or `--attest`, an unknown pattern, or a
