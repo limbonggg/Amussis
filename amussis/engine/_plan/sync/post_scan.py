@@ -463,7 +463,8 @@ def _reconcile_plan_post_scan_locked(
             if not isinstance(exc, OSError):
                 emit_warning(f"Plan reconciliation could not be saved: {exc}")
             if not _restore_persisted_state(state, target_path):
-                if target_path is not None and target_path.exists():
+                # Only an enclosing scan transaction can leak the undo.
+                if persist_state is not None:
                     raise
             else:
                 restored_plan = state.get("plan")
