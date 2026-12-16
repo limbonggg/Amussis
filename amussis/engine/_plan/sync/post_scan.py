@@ -238,6 +238,43 @@ def apply_plan_reconciliation(
     return bool(recon.changes), len(recon.resurfaced)
 
 
+def _restore_persisted_state(state: StateModel, target_path: Path | None) -> None:
+    """Adopt the last document successfully written to disk.
+
+    Post-scan reconciliation runs inside the scan's ``mutate_state`` mutator,
+    whose final write persists whatever document the mutator leaves behind.
+    Restoring the on-disk document in place after a failed reconcile save
+    keeps that final write a no-op (no hidden success, no split state) and
+    leaves runtime state aligned with disk for the rest of the scan.
+    """
+    if target_path is None or not target_path.exists():
+        return
+    try:
+        payload = json.loads(target_path.read_text(encoding="utf-8"))
+    except JSON_PARSE_EXCEPTIONS as exc:
+        logger.warning(
+            "Could not restore persisted state from %s after failed plan "
+            "reconciliation save: %s",
+            target_path,
+            exc,
+        )
+        return
+    if not isinstance(payload, dict) or not isinstance(
+        payload.get("work_items"), dict
+    ):
+        logger.warning(
+            "Could not restore persisted state from %s after failed plan "
+            "reconciliation save: not a state document",
+            target_path,
+        )
+        return
+    forward_incompatible = state.get("_forward_incompatible")
+    cast(dict[str, Any], state).clear()
+    cast(dict[str, Any], state).update(payload)
+    if forward_incompatible:
+        state["_forward_incompatible"] = forward_incompatible
+
+
 def reconcile_plan_post_scan(
     *,
     plan_path: Path | None,
@@ -429,6 +466,13 @@ def _reconcile_plan_post_scan_locked(
             logger.warning("Plan reconciliation save failed: %s", exc)
             if not isinstance(exc, OSError):
                 emit_warning(f"Plan reconciliation could not be saved: {exc}")
+            _restore_persisted_state(state, target_path)
+            restored_plan = state.get("plan")
+            plan = (
+                cast(PlanModel, restored_plan)
+                if isinstance(restored_plan, dict)
+                else empty_plan()
+            )
 
     return PostScanOutcome(
         plan=plan,
