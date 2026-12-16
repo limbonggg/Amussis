@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
@@ -38,6 +39,13 @@ from amussis.languages.python.detectors.ruff_smells import (
 from amussis.state_io import Issue
 
 
+def _smell_fingerprint_files(files: list[str], path: Path) -> list[str]:
+    """Keep project-relative discovery keys and add direct star-import targets."""
+    resolved = set(files)
+    resolved.update(smells_detector_mod.collect_star_import_targets(files, path))
+    return sorted(resolved)
+
+
 def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
     """Run file/code smell detectors plus cross-file signature variance.
 
@@ -49,9 +57,10 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     lang_name = str(getattr(lang, "name", ""))
     review_cache = getattr(lang, "review_cache", None)
     cache = _smells_cache(review_cache, lang_name)
+    discovered = find_py_files(path)
     fingerprint = _file_fingerprint(
-        scan_root=path,
-        files=find_py_files(path),
+        scan_root=get_project_root(),
+        files=_smell_fingerprint_files(discovered, path),
         zone_map=getattr(lang, "zone_map", None),
         include_zone=True,
         salt=f"smells:{lang_name}:{_detector_tool_key(lang, (), path)}",

@@ -194,9 +194,24 @@ def test_reduced_ruff_coverage_is_recorded_on_smell_cache_hit(tmp_path, monkeypa
     "payload",
     [
         {"version": 999, "fingerprint": "x", "entries": [], "total_files": 1},
-        {"version": 4, "fingerprint": "x", "entries": "bad", "total_files": 1},
-        {"version": 4, "fingerprint": "x", "entries": [], "total_files": True},
-        {"version": 4, "fingerprint": "x", "entries": [1], "total_files": 1},
+        {
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
+            "fingerprint": "x",
+            "entries": "bad",
+            "total_files": 1,
+        },
+        {
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
+            "fingerprint": "x",
+            "entries": [],
+            "total_files": True,
+        },
+        {
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
+            "fingerprint": "x",
+            "entries": [1],
+            "total_files": 1,
+        },
     ],
 )
 def test_corrupt_smell_cache_recomputes(tmp_path, monkeypatch, payload):
@@ -233,6 +248,49 @@ def test_corrupt_dict_entries_with_matching_fingerprint_recompute(
     assert calls == [2]
     assert len(issues) == 1
     assert payload["entries"][0]["matches"][0]["file"] == "a.py"
+
+
+def test_subdirectory_scan_fingerprints_project_relative_files(
+    tmp_path, monkeypatch, set_project_root
+):
+    src = tmp_path / "src"
+    (src / "src").mkdir(parents=True)
+    (src / "a.py").write_text("eval(x)\n", encoding="utf-8")
+    (src / "src" / "a.py").write_text("eval(y)\n", encoding="utf-8")
+    calls = [0]
+    _count_smells(monkeypatch, calls)
+    _ruff_ok(monkeypatch)
+    review_cache: dict = {}
+
+    quality_mod.phase_smells(src, _lang(review_cache))
+    (src / "a.py").write_text("eval(z)\n", encoding="utf-8")
+    quality_mod.phase_smells(src, _lang(review_cache))
+
+    assert calls == [2]
+
+
+def test_excluded_star_import_target_invalidates_smell_cache(
+    tmp_path, monkeypatch, set_project_root
+):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text("from target import *\n", encoding="utf-8")
+    target = src / "target.py"
+    target.write_text("VALUE = 1\n", encoding="utf-8")
+    calls = [0]
+    _count_smells(monkeypatch, calls)
+    _ruff_ok(monkeypatch)
+    review_cache: dict = {}
+
+    try:
+        set_exclusions(["src/target.py"])
+        quality_mod.phase_smells(src, _lang(review_cache))
+        target.write_text("VALUE = 2\n", encoding="utf-8")
+        quality_mod.phase_smells(src, _lang(review_cache))
+    finally:
+        set_exclusions([])
+
+    assert calls == [2]
 
 
 def test_missing_review_cache_disables_smell_cache(tmp_path, monkeypatch):

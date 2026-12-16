@@ -9,6 +9,7 @@ from amussis.languages.python._zones import is_in_tests_dir
 
 from .smells_runtime import (
     build_string_line_set,
+    collect_star_import_targets,
     match_is_in_string,
 )
 from .smells_runtime import (
@@ -185,6 +186,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
 __all__ = [
     "SMELL_CHECKS",
     "build_string_line_set",
+    "collect_star_import_targets",
     "match_is_in_string",
     "detect_smells",
 ]
