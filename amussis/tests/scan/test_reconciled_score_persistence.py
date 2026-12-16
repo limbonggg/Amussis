@@ -1,6 +1,7 @@
 """Scan output, saved state and plan baselines share reconciled scores."""
 
 import json
+import logging
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -19,8 +20,10 @@ from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._scoring.state_integration import recompute_stats
 from amussis.engine.contracts.issues import make_issue
+from amussis.engine._state.progression import load_progression
 from amussis.engine._state.schema import empty_state
 from amussis.languages.framework import make_lang_run
+from amussis.state_io import load_detector_cache, save_detector_cache
 from amussis.languages.python import PythonConfig
 from amussis.state_score_snapshot import score_snapshot
 
@@ -262,6 +265,62 @@ def test_failed_state_save_does_not_clear_needs_rescan(scan_fixture, monkeypatch
     assert runtime.config["needs_rescan"] is True
     assert runtime.state_path.exists()
     assert not (runtime.state_path.parent / "progression.jsonl").exists()
+
+
+def test_failed_reconcile_save_does_not_leak_into_enclosing_scan_write(
+    scan_fixture, monkeypatch, caplog
+):
+    """A failed reconcile save must not be persisted by the enclosing door.
+
+    ``merge_scan_results`` runs inside ``mutate_state``, whose final write
+    serializes whatever the mutator left in memory. If the reconciler reports
+    ``save_succeeded=False``, that final write must not persist the failed
+    reconciliation (nor leave the in-memory state disagreeing with disk):
+    the persisted document stays at the last successful save, the detector
+    cache matches it, display/progression stay suppressed, and the next scan
+    reconciles the plan from that durable state.
+    """
+    runtime, plan, skipped, active = scan_fixture
+    dead_id = "test_coverage::src/gone_owner.py::untested_module"
+    plan["queue_order"] = [active["id"], dead_id]
+    detectors = {
+        "smells": {"python": {"version": 4, "fingerprint": "cache-fp"}}
+    }
+    save_detector_cache(runtime.state_path, detectors, lang="python")
+    runtime.lang.review_cache = {"detectors": deepcopy(detectors)}
+    progression_file = runtime.state_path.parent / "progression.jsonl"
+
+    def fail_reconcile_save(*args, **kwargs):
+        raise OSError("synthetic reconcile I/O failure")
+
+    real_save_state = post_scan_mod.save_state
+    monkeypatch.setattr(post_scan_mod, "save_state", fail_reconcile_save)
+    with caplog.at_level(
+        logging.WARNING, logger="amussis.engine._plan.sync.post_scan"
+    ):
+        run_merge(runtime, plan, skipped, active)
+
+    assert "Plan reconciliation save failed" in caplog.text
+    persisted = json.loads(runtime.state_path.read_text())
+    assert runtime.state == persisted
+    assert dead_id in persisted["plan"]["queue_order"]
+    assert dead_id not in persisted["plan"].get("superseded", {})
+    assert runtime.state["plan"]["queue_order"] == persisted["plan"]["queue_order"]
+    assert runtime.state["work_items"] == persisted["work_items"]
+    assert persisted["stats"] == expected_scores(persisted)["stats"]
+    assert load_detector_cache(runtime.state_path)[0] == detectors
+    assert not progression_file.exists()
+
+    monkeypatch.setattr(post_scan_mod, "save_state", real_save_state)
+    workflow.merge_scan_results(
+        runtime, [skipped, active], {"test_coverage": 10}, {"total_files": 2}
+    )
+
+    converged = load_plan(runtime.state_path)
+    assert dead_id in converged["superseded"]
+    assert dead_id not in converged["queue_order"]
+    events = load_progression(progression_file)
+    assert any(e["event_type"] == "scan_complete" for e in events)
 
 
 def test_completed_cycle_reveal_is_available_once_and_not_saved(scan_fixture, capsys):

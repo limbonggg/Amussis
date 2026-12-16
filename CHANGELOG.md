@@ -95,6 +95,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **A failed plan-reconcile save no longer leaks into the scan's final state
+  write.** The scan restores the last successfully persisted state in place
+  before its enclosing transaction flushes, so the failed reconcile mutation
+  is neither hidden nor persisted as split state; progression stays
+  suppressed and the next scan converges.
 - **`--state` works after every `plan` action.** The trailing spelling now
   parses identically to the leading `plan --state FILE action` form across
   all direct and nested plan subcommands, using one SUPPRESS-default flag

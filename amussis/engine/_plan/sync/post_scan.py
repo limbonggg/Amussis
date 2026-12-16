@@ -113,6 +113,7 @@ class PostScanOutcome:
     postflight_changed: bool
     dirty: bool
     save_succeeded: bool
+    rolled_back: bool = False
 
 
 def plan_path_for_state_path(state_path: Path | None) -> Path | None:
@@ -236,6 +237,37 @@ def apply_plan_reconciliation(
         raw_members=raw_members,
     )
     return bool(recon.changes), len(recon.resurfaced)
+
+
+def _restore_persisted_state(state: StateModel, target_path: Path | None) -> bool:
+    """Adopt the last good disk document; False when no checkpoint is usable.
+
+    Restoring in place makes the enclosing ``mutate_state`` write a no-op.
+    """
+    if target_path is None or not target_path.exists():
+        return False
+    try:
+        payload = json.loads(target_path.read_text(encoding="utf-8"))
+    except JSON_PARSE_EXCEPTIONS as exc:
+        logger.warning(
+            "Could not restore persisted state from %s after failed plan "
+            "reconciliation save: %s",
+            target_path,
+            exc,
+        )
+        return False
+    if not isinstance(payload, dict) or not isinstance(
+        payload.get("work_items"), dict
+    ):
+        logger.warning(
+            "Could not restore persisted state from %s after failed plan "
+            "reconciliation save: not a state document",
+            target_path,
+        )
+        return False
+    cast(dict[str, Any], state).clear()
+    cast(dict[str, Any], state).update(payload)
+    return True
 
 
 def reconcile_plan_post_scan(
@@ -414,6 +446,7 @@ def _reconcile_plan_post_scan_locked(
     dirty = meta_changed or postflight_changed or dirty
 
     save_succeeded = False
+    rolled_back = False
     if dirty:
         target_path = state_path or plan_path
         try:
@@ -429,6 +462,17 @@ def _reconcile_plan_post_scan_locked(
             logger.warning("Plan reconciliation save failed: %s", exc)
             if not isinstance(exc, OSError):
                 emit_warning(f"Plan reconciliation could not be saved: {exc}")
+            if not _restore_persisted_state(state, target_path):
+                # Only an enclosing scan transaction can leak the undo.
+                if persist_state is not None:
+                    raise
+            else:
+                restored_plan = state.get("plan")
+                plan = cast(PlanModel, restored_plan) if isinstance(restored_plan, dict) else empty_plan()
+                result = None
+                resurfaced_count = rescan_reset_count = 0
+                postflight_changed = dirty = False
+                rolled_back = True
 
     return PostScanOutcome(
         plan=plan,
@@ -440,6 +484,7 @@ def _reconcile_plan_post_scan_locked(
         postflight_changed=postflight_changed,
         dirty=dirty,
         save_succeeded=save_succeeded,
+        rolled_back=rolled_back,
     )
 
 
