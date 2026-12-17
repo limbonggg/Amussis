@@ -119,6 +119,26 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Synthesized denominators use a constant lower bound.** When a detector
+  reports counted findings without a measured population, the substitute
+  denominator is one unit, so an additional finding can never raise the pass
+  rate. A single finding keeps its confidence-weighted rate (0% high, 30%
+  default, 70% low); further findings only lower it. The reading is deliberately
+  pessimistic and remains disclosed as degraded scoring integrity.
+- **C# security denominators exclude unscored zones.** Test, config, generated,
+  and vendor files no longer inflate the C# security population while their
+  findings are filtered, matching the TypeScript and C/C++ security scopes.
+- **`--resolve-missing` records operator provenance.** It now requires
+  `--attest` and stamps `operator_resolve_missing` with a separate
+  `operator_resolved` counter instead of claiming an agent import or an
+  automatic resolution; the coverage-gated full-sweep path stays separate and
+  unverified.
+- **Emitted next commands quote item IDs.** Resolve and skip hints shell-quote
+  the work-item ID, so quotes, dollar signs, backticks, backslashes, or spaces
+  cannot break the command or trigger substitution when pasted.
+- **Output path guards have one definition.** `plan`, `export`, `next`,
+  `backlog`, and `show` share the same empty/occupied `--output` refusal and
+  message instead of carrying command-local copies.
 - **Review-import coverage, quarantine, and HMAC documentation matches
   runtime behavior.** The skill document, trust and CLI references,
   `dev/QUEUE_LIFECYCLE.md`, and the `--resolve-missing` help now state plainly
