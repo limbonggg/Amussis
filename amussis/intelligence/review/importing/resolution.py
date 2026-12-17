@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
@@ -27,28 +27,41 @@ def auto_resolve_review_issues(
     should_resolve: Callable[[Issue], bool],
     utc_now_fn=utc_now,
     disposition: str = "fixed",
+    attestation_kind: str = "agent_import",
+    attestation_text: str | None = None,
+    outcome_key: str = "auto_resolved",
+    via: str | None = None,
 ) -> None:
     """Dispose of stale open review issues an import superseded.
 
-    ``disposition="fixed"`` (the default for every caller but the holistic
-    stale pass) stamps the issue fixed with an unverified agent-import
-    attestation and counts it in ``diff["auto_resolved"]``.
+    ``disposition="fixed"`` (the default for automatic stale passes) stamps
+    the issue fixed with an unverified ``agent_import`` attestation
+    (``scan_verified: false``) and counts it in ``diff["auto_resolved"]``.
+    Callers with a distinct unverified provenance override
+    ``attestation_kind`` / ``attestation_text`` / ``outcome_key`` / ``via``:
+    operator-confirmed ``--resolve-missing`` resolutions record
+    ``kind="operator_resolve_missing"`` with the operator's attestation text
+    and count in ``diff["operator_resolved"]``, never ``agent_import`` or
+    ``auto_resolved``. Fixed rows land in ``diff["resolved_details"]`` with
+    their ``via`` label.
 
     ``disposition="quarantined"`` instead moves the issue to
     the ``quarantined`` status: no ``resolved_at``, no resolution
     attestation, no score credit. The issue is held for the operator
-    (reopen, or confirm via ``--resolve-missing``) instead of being declared
-    fixed on the strength of an omission. Quarantined ids are reported per
+    (reopen, or confirm via ``--resolve-missing --attest``) instead of being
+    declared fixed on the strength of an omission. Quarantined ids are reported per
     dimension in ``diff["quarantined_details"]`` /
     ``diff["quarantine_by_dimension"]`` and counted in
-    ``diff["quarantined"]`` — never in ``auto_resolved``.
+    ``diff["quarantined"]`` - never in ``auto_resolved``.
     """
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
     state["work_items"] = work_items
     state["issues"] = work_items
     diff.setdefault("auto_resolved", 0)
-    if disposition == "fixed":
+    if disposition != "quarantined":
         diff.setdefault("resolved_details", [])
+        if outcome_key != "auto_resolved":
+            cast(dict, diff).setdefault(outcome_key, 0)
     for issue_id, issue in work_items.items():
         if issue_id in new_ids:
             continue
@@ -89,13 +102,18 @@ def auto_resolve_review_issues(
         issue["status"] = Status.FIXED
         issue["resolved_at"] = now
         issue["note"] = note
+        issue.pop("resolution_kind", None)
         issue["resolution_attestation"] = {
-            "kind": "agent_import",
-            "text": note,
+            "kind": attestation_kind,
+            "text": attestation_text if attestation_text is not None else note,
             "attested_at": now,
             "scan_verified": False,
         }
-        diff["auto_resolved"] += 1
+        if outcome_key == "auto_resolved":
+            diff["auto_resolved"] += 1
+        else:
+            diff_map = cast(dict, diff)
+            diff_map[outcome_key] = int(diff_map.get(outcome_key, 0) or 0) + 1
         resolved_details = diff.get("resolved_details")
         if isinstance(resolved_details, list):
             detail = issue.get("detail") if isinstance(issue.get("detail"), dict) else {}
@@ -104,5 +122,6 @@ def auto_resolve_review_issues(
                     "id": str(issue_id),
                     "dimension": str(detail.get("dimension", "")),
                     "identifier": str(issue_id).rsplit("::", 1)[-1],
+                    "via": via or attestation_kind,
                 }
             )

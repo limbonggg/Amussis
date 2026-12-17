@@ -57,6 +57,9 @@ from amussis.intelligence.review.importing.coverage import (
 )
 from amussis.intelligence.review.runtime.paths import review_packet_dir
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
+from amussis.intelligence.review.importing.holistic_issue_flow import (
+    require_resolve_missing_attestation,
+)
 from amussis.state_score_snapshot import score_snapshot
 
 from amussis.intelligence.review.state_payloads import append_assessment_import_audit
@@ -118,6 +121,19 @@ def _drift_packet_for_import(import_file) -> dict | None:
     if packet_bytes is None:
         return None
     return _parse_retained_packet(packet_bytes)
+
+
+def _resolve_missing_attestation(import_config: ReviewImportConfig) -> str | None:
+    """Return the operator's non-empty attestation for ``--resolve-missing``.
+
+    The flag is the operator's claim about omitted findings, never scan
+    evidence. Refuse before payload load or any state mutation when the claim
+    carries no operator statement.
+    """
+    return require_resolve_missing_attestation(
+        import_config.resolve_missing,
+        import_config.manual_attest,
+    )
 
 
 def _resolve_import_payload(
@@ -321,7 +337,7 @@ def _apply_import_mutation(
     expected_evidence: Mapping[str, tuple[list[str], int]],
     config: ConfigView | None = None,
     packet_binding: str = "none",
-    resolve_missing: bool = False,
+    resolve_missing_attest: str | None = None,
     scope_full_sweep: bool = False,
 ) -> _ImportCommit:
     """Apply the review payload to ``state`` in place.
@@ -344,7 +360,8 @@ def _apply_import_mutation(
         preserve_open_issue_ids=preserve_open_issue_ids,
         ignore=list(config.ignore) if config is not None else [],
         ignore_metadata=dict(config.ignore_metadata) if config is not None else {},
-        resolve_missing=resolve_missing,
+        resolve_missing=resolve_missing_attest is not None,
+        resolve_missing_attest=resolve_missing_attest,
         expected_evidence=dict(expected_evidence),
     )
     provisional_count = _apply_assessment_policy(
@@ -588,6 +605,7 @@ def do_import(
     essential work, so an explicitly requested badge still fails the command.
     """
     resolved_import_config = import_config or ReviewImportConfig()
+    resolve_missing_attest = _resolve_missing_attestation(resolved_import_config)
     state_file = Path(state_file) if state_file is not None else None
     issues_data, _override_enabled, override_attest = _resolve_import_payload(
         import_file,
@@ -639,7 +657,7 @@ def do_import(
             expected_evidence=expected_extraction.evidence,
             config=resolved_import_config.config,
             packet_binding=expected_extraction.packet_binding,
-            resolve_missing=resolved_import_config.resolve_missing,
+            resolve_missing_attest=resolve_missing_attest,
         )
 
     label = "Holistic review"
@@ -693,6 +711,7 @@ def do_validate_import(
 ) -> None:
     """Validate import payload/policy and print mode without mutating state."""
     resolved_import_config = import_config or ReviewImportConfig()
+    _resolve_missing_attestation(resolved_import_config)
     override_enabled, override_attest = resolve_override_context(
         manual_override=resolved_import_config.manual_override,
         manual_attest=resolved_import_config.manual_attest,

@@ -600,6 +600,62 @@ def test_sync_plan_after_import_runs_review_sync_for_auto_resolved_deltas(monkey
     assert seen["reconcile_called"] is True
 
 
+def test_sync_plan_after_import_prunes_operator_resolved_review_ids_and_logs_delta(
+    monkeypatch,
+) -> None:
+    from amussis.engine.contracts.issues import make_issue
+    from amussis.engine.plan_state import empty_plan
+
+    stale = make_issue(
+        "review",
+        "",
+        "holistic::naming_quality::old_naming",
+        tier=2,
+        confidence="high",
+        summary="stale naming finding",
+        detail={"holistic": True, "dimension": "naming_quality"},
+    )
+    stale["status"] = "fixed"
+    stale["resolution_attestation"] = {
+        "kind": "operator_resolve_missing",
+        "text": "checked the omission manually",
+        "attested_at": "2026-01-01T00:00:00+00:00",
+        "scan_verified": False,
+    }
+    plan = empty_plan()
+    plan["queue_order"] = [stale["id"]]
+    state = build_empty_state()
+    state["work_items"][stale["id"]] = stale
+    state["issues"] = state["work_items"]
+    entries: list[tuple[str, dict]] = []
+    _patch_basic_plan_sync_runtime(monkeypatch, plan=plan)
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "append_log_entry",
+        lambda _plan, action, **kwargs: entries.append((action, kwargs["detail"])),
+    )
+
+    outcome = plan_sync_mod.sync_plan_after_import(
+        state=state,
+        diff={
+            "new": 0,
+            "auto_resolved": 0,
+            "operator_resolved": 1,
+            "reopened": 0,
+        },
+        assessment_mode="issues_only",
+    )
+
+    assert outcome.status == "synced"
+    assert stale["id"] not in plan["queue_order"]
+    assert entries
+    action, detail = entries[-1]
+    assert action == "review_import_sync"
+    assert detail["diff_operator_resolved"] == 1
+    assert detail["diff_auto_resolved"] == 0
+    assert detail["stale_pruned_from_queue"] == [stale["id"]]
+
+
 def test_import_holistic_issues_ignores_unknown_context_update_dimensions() -> None:
     state = build_empty_state()
 
@@ -1360,6 +1416,70 @@ def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
     assert payload["assessment_import"]["mode"] == "issues_only"
     assert payload["assessment_import"]["provenance_label"] == "none"
     assert "subjective_at_target" not in payload
+
+
+def test_report_review_import_outcome_separates_operator_resolved(
+    capsys, monkeypatch
+) -> None:
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        results_mod.narrative_core, "compute_narrative", lambda *_a, **_k: {}
+    )
+    monkeypatch.setattr(
+        results_mod, "print_skipped_validation_details", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(results_mod, "print_assessments_summary", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        results_mod,
+        "print_open_review_summary",
+        lambda *_a, **_k: "amussis next",
+    )
+    monkeypatch.setattr(
+        results_mod, "show_score_with_plan_context", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        results_mod, "write_query", lambda payload: captured.append(payload)
+    )
+
+    results_mod.report_review_import_outcome(
+        state={"issues": {}},
+        lang_name="python",
+        config=ConfigView.from_mapping({}),
+        diff={
+            "new": 0,
+            "auto_resolved": 0,
+            "operator_resolved": 1,
+            "reopened": 0,
+            "resolved_details": [
+                {
+                    "id": "review::holistic::naming_quality::old",
+                    "dimension": "naming_quality",
+                    "identifier": "old",
+                    "via": "operator_resolve_missing",
+                }
+            ],
+        },
+        prev=SimpleNamespace(overall=0),
+        label="Holistic review",
+        provisional_count=0,
+        assessment_policy=SimpleNamespace(
+            mode="issues_only", trusted=False, reason="untrusted"
+        ),
+    )
+
+    out = capsys.readouterr().out
+    assert (
+        "+0 new issues (review issues), 0 resolved, 1 operator-resolved, 0 reopened"
+        in out
+    )
+    assert "fixed on operator confirmation via --resolve-missing" in out
+    assert "unverified, not scan-verified" in out
+    assert captured
+    assert captured[0]["diff"]["operator_resolved"] == 1
+    assert captured[0]["diff"]["auto_resolved"] == 0
+    assert captured[0]["diff"]["resolved_details"][0]["via"] == (
+        "operator_resolve_missing"
+    )
 
 
 def test_report_review_import_outcome_reports_provisional_warning(capsys, monkeypatch) -> None:

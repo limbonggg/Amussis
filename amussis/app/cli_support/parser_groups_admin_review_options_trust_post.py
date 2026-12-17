@@ -38,11 +38,16 @@ def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
         "--resolve-missing",
         action="store_true",
         help=(
-            "Stamp findings fixed when a covered dimension's re-import no "
-            "longer reports them, instead of quarantining them. Explicitly "
-            "bypasses the self-reported full-sweep/coverage gate: without "
-            "it, confirmation needs a full-sweep import whose self-reported "
-            "coverage meets the gate, or the findings stay 'quarantined'."
+            "Require --attest and stamp omitted findings in covered "
+            "dimensions fixed on the operator's confirmation, instead of "
+            "quarantining them. Records unverified "
+            "operator_resolve_missing provenance (attestation text, "
+            "timestamp, scan_verified=false) and counts them as "
+            "operator_resolved, never auto_resolved or agent_import. "
+            "Explicitly bypasses the self-reported full-sweep/coverage "
+            "gate: without it, confirmation needs a full-sweep import "
+            "whose self-reported coverage meets the gate, or the findings "
+            "stay 'quarantined'."
         ),
     )
     g_trust.add_argument(
@@ -50,9 +55,9 @@ def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
         type=str,
         default=None,
         help=(
-            "Required with --manual-override, --attested-external or "
-            "--operator-attested: a non-empty statement of what you did, "
-            "recorded with the import."
+            "Required with --manual-override, --attested-external, "
+            "--operator-attested or --resolve-missing: a non-empty statement "
+            "of what you did, recorded with the import."
         ),
     )
 

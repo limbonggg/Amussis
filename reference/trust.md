@@ -404,7 +404,10 @@ reading, understanding, or trust in the assessment, and it is not
 cryptographically secure. Its sole behavioral consumer is the
 unreported-finding quarantine heuristic: on a full-sweep import whose
 per-dimension coverage meets the gate, an omitted finding may be stamped
-fixed instead of quarantined.
+fixed instead of quarantined. That coverage-gated auto-resolve is separate
+from `--resolve-missing`, which requires an operator `--attest` and records
+unverified `operator_resolve_missing` provenance (`scan_verified: false`,
+counted as `operator_resolved`, never `auto_resolved` or `agent_import`).
 
 When the harness needs packet authenticity, set `AMUSSIS_REVIEW_ANCHOR_KEY`
 (at least 32 characters) in your own environment before running prepare — an
@@ -431,6 +434,10 @@ audit note. Attested imports succeed with provenance label
 `verified_blind_packet`; trusted internal imports use `trusted_internal`.
 Operator-attested recovery is `operator_attested_unverified`, explicit
 self-declared overrides are `self_declared`, and issues-only imports are `none`.
+`--resolve-missing` is not a score trust mode: its required `--attest` is
+recorded on each resolved finding as unverified `operator_resolve_missing`
+provenance (attestation text, timestamp, `scan_verified: false`) and counted
+as `operator_resolved`, never `auto_resolved` or `agent_import`.
 No automatic target-match reset exists: a fresh assessment replaces the stored
 one and is scored as written. Use `amussis scan --reset-subjective` explicitly
 when you want to clear resettable subjective assessments (dimensions with
@@ -501,7 +508,11 @@ assessment trust never consume coverage — the sole exception is the
 unreported-finding quarantine gate, which uses a full sweep's self-reported
 per-dimension coverage as a heuristic to decide fixed versus quarantined —
 and none of that behavior changes: the key exists for harnesses that need
-to know the reviewed packet is one prepare actually produced.
+to know the reviewed packet is one prepare actually produced. The explicit
+`--resolve-missing --attest "..."` bypass never uses coverage: it records
+unverified operator provenance (`operator_resolve_missing`, `scan_verified:
+false`, counted as `operator_resolved`, never `auto_resolved` or
+`agent_import`).
 
 ## Operator-attested recovery for unsigned batches
 

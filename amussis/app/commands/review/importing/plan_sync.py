@@ -196,10 +196,8 @@ def _print_review_import_footer(
 
 
 def _review_delta_present(diff: dict) -> bool:
-    return any(
-        int(diff.get(key, 0) or 0) > 0
-        for key in ("new", "reopened", "auto_resolved")
-    )
+    keys = ("new", "reopened", "auto_resolved", "operator_resolved")
+    return any(int(diff.get(key, 0) or 0) > 0 for key in keys)
 
 
 def _print_workflow_injected_message(workflow_injected_ids: list[str]) -> None:
@@ -431,6 +429,7 @@ def _append_review_import_sync_log(
             "diff_new": diff.get("new", 0),
             "diff_reopened": diff.get("reopened", 0),
             "diff_auto_resolved": diff.get("auto_resolved", 0),
+            "diff_operator_resolved": diff.get("operator_resolved", 0),
             "stale_pruned_from_queue": (
                 import_result.stale_pruned_from_queue if import_result is not None else []
             ),

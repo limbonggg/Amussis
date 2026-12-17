@@ -6,9 +6,9 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.engine.contracts.issues import make_issue, utc_now
+from amussis.base.exception_sets import UsageError
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.state_api import Issue, StateModel
-from amussis.engine.state_api import merge_group_adjacency, merge_group_representative
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (
     ReviewIssuePayload,
@@ -19,6 +19,9 @@ from amussis.intelligence.review.importing.contracts_validation import (
 )
 from amussis.intelligence.review.importing.holistic_coverage import (
     _dimension_coverage_ratios,
+)
+from amussis.intelligence.review.importing.holistic_merge_restore import (
+    _restore_reported_merged_duplicates,
 )
 if TYPE_CHECKING:
     from amussis.engine.state_api import ScanDiff
@@ -43,6 +46,25 @@ COVERAGE_GATE_RATIO = 0.5
 # started with a praise word, so it is gone: only an explicit ``kind``
 # (or ``observation``) field opts an entry out of defect filing.
 _POSITIVE_KINDS = {"positive", "observation", "praise"}
+
+
+def require_resolve_missing_attestation(
+    resolve_missing: bool,
+    attestation: str | None,
+) -> str | None:
+    """Return the stripped operator attestation; refuse an empty one.
+
+    ``--resolve-missing`` is an operator claim about an omission, never
+    evidence from a scan. Without the operator's non-empty statement the
+    import must refuse before mutating state instead of stamping an
+    unattributed fix.
+    """
+    if not resolve_missing:
+        return None
+    text = attestation.strip() if isinstance(attestation, str) else ""
+    if not text:
+        raise UsageError("--resolve-missing requires a non-empty --attest")
+    return text
 
 
 def _build_holistic_detail(
@@ -252,108 +274,6 @@ def collect_imported_dimensions(
     return imported_dimensions
 
 
-def _restore_reported_merged_duplicates(
-    state: StateModel,
-    new_ids: set[str],
-    diff: dict[str, Any],
-) -> None:
-    """Reopen one reported duplicate per closed merge group.
-
-    ``review --merge`` closes a duplicate as ``auto_resolved`` pointing at
-    its primary. A later holistic import can re-report the duplicate while
-    omitting the primary: the upsert keeps the duplicate closed because the
-    primary still exists, then the stale cleanup fixes the omitted primary
-    -- leaving no open representative for a finding the import still
-    reports. Reconcile against the post-cleanup state: for each reported
-    duplicate whose whole merge group is closed, reopen that duplicate as
-    the group's stand-in, using the same reopen shape ``upsert_issues``
-    uses when a primary disappears. Siblings are resolved in sequence
-    against the live state, so an earlier reopened sibling represents the
-    group for the later ones, and no merge attestation is ever rewritten:
-    unreported duplicates stay closed, a still-represented group keeps its
-    duplicates merged, and a primary that returns later finds them merged
-    into itself again. Decisions are made against the group as this
-    pass found it: a reopen severs the reopened row's own merge link,
-    but later siblings still resolve through the pass-start edges,
-    and reopens within the pass are visible to later entries.
-    """
-    if not new_ids:
-        return
-    work_items: object = state.get("work_items")
-    if not isinstance(work_items, dict):
-        work_items = state.get("issues")
-    if not isinstance(work_items, dict):
-        return
-
-    # Legacy rows recorded the merge link only in the primary's
-    # ``detail.merged_from``; mirror the upsert index (first claimant).
-    legacy_primary_by_duplicate: dict[str, str] = {}
-    for primary_id, primary in work_items.items():
-        if not isinstance(primary, dict):
-            continue
-        detail = primary.get("detail")
-        merged_from = detail.get("merged_from") if isinstance(detail, dict) else None
-        if not isinstance(merged_from, list):
-            continue
-        for duplicate_id in merged_from:
-            if (
-                isinstance(duplicate_id, str)
-                and duplicate_id
-                and duplicate_id not in legacy_primary_by_duplicate
-            ):
-                legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
-
-    # Decide against a snapshot taken before any reopening: reopening
-    # pops the attestation connecting the stand-in to its group, so
-    # later siblings decided against live state could no longer reach
-    # it once a refreshed primary's member list is gone too. The
-    # snapshot keeps those edges; its status advances as each
-    # stand-in reopens, while live rows keep the attestation pop.
-    representative_state = {
-        issue_id: dict(row) if isinstance(row, dict) else row
-        for issue_id, row in work_items.items()
-    }
-    # The snapshot only advances status on reopens, so one adjacency
-    # serves the whole pass.
-    adjacency = merge_group_adjacency(
-        representative_state, legacy_primary_by_duplicate.get
-    )
-
-    for duplicate_id in sorted(new_ids):
-        duplicate = work_items.get(duplicate_id)
-        if not isinstance(duplicate, dict):
-            continue
-        if duplicate.get("status") != "auto_resolved" or duplicate.get("suppressed"):
-            continue
-        attestation = duplicate.get("resolution_attestation")
-        if not isinstance(attestation, dict) or attestation.get("kind") != "issue_merge":
-            continue
-        if merge_group_representative(
-            duplicate_id,
-            representative_state,
-            legacy_primary_of=legacy_primary_by_duplicate.get,
-            adjacency=adjacency,
-        ):
-            continue
-        duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
-        duplicate["last_reopened_at"] = utc_now()
-        duplicate.pop("resolution_attestation", None)
-        duplicate.update(
-            status="open",
-            resolved_at=None,
-            resolution_kind=None,
-            note=(
-                f"Reopened (×{duplicate['reopen_count']}) "
-                "— reappeared in import (was auto_resolved)"
-            ),
-        )
-        snapshot_duplicate = representative_state.get(duplicate_id)
-        if isinstance(snapshot_duplicate, dict):
-            snapshot_duplicate["status"] = "open"
-        diff.setdefault("reopened", 0)
-        diff["reopened"] += 1
-
-
 def auto_resolve_stale_holistic(
     state: StateModel,
     new_ids: set[str],
@@ -364,20 +284,35 @@ def auto_resolve_stale_holistic(
     full_sweep_included: bool | None = None,
     preserve_open_issue_ids: set[str] | None = None,
     resolve_missing: bool = False,
+    resolve_missing_attest: str | None = None,
     dimension_coverage: object = None,
     expected_evidence: object = None,
 ) -> None:
     """Dispose of stale holistic issues not present in the latest import.
 
-    An unreported finding is **quarantined** by default. It is
-    only stamped ``fixed`` when the operator opted in with
-    ``--resolve-missing``, or when the payload declares a full sweep *and*
-    the dimension's joined coverage meets :data:`COVERAGE_GATE_RATIO`.
+    An unreported finding is **quarantined** by default. It is only stamped
+    ``fixed`` when one of three distinct unverified paths applies:
+
+    * the operator opted in with ``--resolve-missing`` and supplied a
+      non-empty ``--attest`` statement: provenance is
+      ``operator_resolve_missing`` (with the attestation text, timestamp, and
+      ``scan_verified: false``), the counter is ``diff["operator_resolved"]``,
+      and the note states the operator confirmed the omission;
+    * the payload declares a full sweep *and* the dimension's joined coverage
+      meets :data:`COVERAGE_GATE_RATIO`: automatic unverified
+      ``agent_import`` provenance counted in ``diff["auto_resolved"]``; or
+    * an omitted merge-group primary has a duplicate reported in this import.
+
     ``full_sweep_included`` was previously plumbed but never consulted —
-    that was the defect; it is now a load-bearing gate input. Both outcome
-    lists land in ``diff`` (``resolved_details`` /
-    ``quarantined_details`` + ``quarantine_by_dimension``).
+    that was the defect; it is now a load-bearing gate input. Fixed outcome
+    lists land in ``diff["resolved_details"]`` with a ``via`` label, and
+    quarantined ones in ``quarantined_details`` +
+    ``quarantine_by_dimension``.
     """
+    operator_attest = require_resolve_missing_attestation(
+        resolve_missing,
+        resolve_missing_attest,
+    )
     preserved_ids = {
         issue_id.strip()
         for issue_id in (preserve_open_issue_ids or set())
@@ -450,28 +385,63 @@ def auto_resolve_stale_holistic(
             return False
         return _dimension_of(issue) in scope_dimensions
 
-    def _fixable(issue: Issue) -> bool:
-        if str(issue.get("id", "")) in _reported_primary_ids:
-            return True
-        if resolve_missing:
-            return True
+    def _merge_primary(issue: Issue) -> bool:
+        return str(issue.get("id", "")) in _reported_primary_ids
+
+    def _coverage_gate_fixable(issue: Issue) -> bool:
+        if _merge_primary(issue) or operator_attest is not None:
+            return False
         if full_sweep_included is not True:
             return False
         ratio = ratios.get(_dimension_of(issue))
         return ratio is not None and ratio >= COVERAGE_GATE_RATIO
 
-    # Two passes over distinct predicates: quarantinable-first would
-    # consume the rows the fix pass needs, and vice versa. The sets are
-    # disjoint by construction (fixable implies should-dispose), so run
-    # the fix pass first, then quarantine whatever remains open.
+    def _operator_fixable(issue: Issue) -> bool:
+        return operator_attest is not None and not _merge_primary(issue)
+
+    # Distinct passes preserve the original precedence (merge primary >
+    # operator confirmation > coverage gate) while keeping each fixed
+    # disposition's provenance and counter separate. The predicates are
+    # disjoint by construction, and every fix pass runs before quarantine
+    # so an operator can also confirm a previously quarantined row.
     auto_resolve_review_issues(
         state,
         new_ids=new_ids,
         diff=diff,
         note="not reported in latest holistic re-import",
-        should_resolve=lambda issue: _should_dispose(issue) and _fixable(issue),
+        should_resolve=lambda issue: _should_dispose(issue) and _merge_primary(issue),
         utc_now_fn=utc_now_fn,
         disposition="fixed",
+        via="merge_group",
+    )
+    if operator_attest is not None:
+        auto_resolve_review_issues(
+            state,
+            new_ids=new_ids,
+            diff=diff,
+            note=(
+                "omitted from latest holistic re-import; operator confirmed "
+                "the omission via --resolve-missing"
+            ),
+            should_resolve=lambda issue: _should_dispose(issue)
+            and _operator_fixable(issue),
+            utc_now_fn=utc_now_fn,
+            disposition="fixed",
+            attestation_kind="operator_resolve_missing",
+            attestation_text=operator_attest,
+            outcome_key="operator_resolved",
+            via="operator_resolve_missing",
+        )
+    auto_resolve_review_issues(
+        state,
+        new_ids=new_ids,
+        diff=diff,
+        note="not reported in latest holistic re-import",
+        should_resolve=lambda issue: _should_dispose(issue)
+        and _coverage_gate_fixable(issue),
+        utc_now_fn=utc_now_fn,
+        disposition="fixed",
+        via="coverage_gate",
     )
     auto_resolve_review_issues(
         state,
@@ -479,7 +449,8 @@ def auto_resolve_stale_holistic(
         diff=diff,
         note=(
             "not reported in latest holistic re-import; quarantined "
-            "pending operator confirmation (reopen or --resolve-missing)"
+            "pending operator confirmation (reopen or confirm via "
+            "--resolve-missing --attest)"
         ),
         should_resolve=_should_dispose,
         utc_now_fn=utc_now_fn,
@@ -491,5 +462,6 @@ def auto_resolve_stale_holistic(
 __all__ = [
     "auto_resolve_stale_holistic",
     "collect_imported_dimensions",
+    "require_resolve_missing_attestation",
     "validate_and_build_issues",
 ]

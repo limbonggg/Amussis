@@ -336,7 +336,10 @@ column shows `—`.
 Coverage is a self-reported hint, never proof that the files were opened,
 read, or understood. Its sole behavioral consumer is the unreported-finding
 quarantine gate: a full-sweep import whose per-dimension coverage meets the
-gate may stamp an omitted finding fixed instead of quarantined.
+gate may stamp an omitted finding fixed instead of quarantined. That
+coverage-gated path stays separate from the explicit `--resolve-missing`
+operator bypass and records automatic unverified `agent_import` provenance
+counted as `auto_resolved`.
 
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as
 one count line; `--format json` carries the full per-batch document plus
@@ -385,11 +388,19 @@ Reviewers read the immutably printed blind packet, never mutable
 Unreported-finding quarantine: when a covered dimension's re-import stops
 reporting an existing holistic finding, the finding is held as `quarantined`
 (not open, not resolved, no score credit) instead of being stamped fixed.
-`--resolve-missing` is the explicit operator bypass that stamps those
-findings fixed regardless of sweep or coverage. Without it, confirmation
-requires a full-sweep import whose per-dimension coverage — self-reported by
-the reviewer payload, a heuristic hint and never proof of reading — meets the
-gate; without either the finding stays quarantined. Re-reporting reopens it,
+`--resolve-missing --attest "..."` is the explicit operator bypass that stamps
+those findings fixed regardless of sweep or coverage. It requires a non-empty
+`--attest`; a missing or empty attestation is a usage refusal (`2`) before any
+state mutation. Each confirmed finding records unverified
+`operator_resolve_missing` provenance — the attestation text, timestamp, and
+`scan_verified: false` — and a note that the operator confirmed the omission
+via `--resolve-missing`, never that a scan proved it fixed. It is counted as
+`operator_resolved`, never `auto_resolved` or `agent_import`. Without
+`--resolve-missing`, confirmation requires a full-sweep import whose
+per-dimension coverage — self-reported by the reviewer payload, a heuristic
+hint and never proof of reading — meets the gate; that coverage-gated path
+stays separate and unverified (`agent_import`, counted `auto_resolved`).
+Without either the finding stays quarantined. Re-reporting reopens it,
 `plan reopen` restores it to open, and the import outcome lists quarantined
 ids.
 

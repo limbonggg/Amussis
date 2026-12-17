@@ -106,6 +106,7 @@ def test_unreported_finding_is_quarantined_not_fixed_by_default(tmp_path: Path) 
 def test_resolve_missing_opt_in_and_full_sweep_gate_fix(tmp_path: Path) -> None:
     from amussis.intelligence.review.importing.holistic import import_holistic_issues
 
+    attestation = "operator confirmed the omitted finding is gone"
     state = _seed_state(tmp_path)
     diff = import_holistic_issues(
         {
@@ -123,11 +124,28 @@ def test_resolve_missing_opt_in_and_full_sweep_gate_fix(tmp_path: Path) -> None:
         "python",
         project_root=tmp_path,
         resolve_missing=True,
+        resolve_missing_attest=f"  {attestation}  ",
         utc_now_fn=lambda: _NOW,
     )
-    assert _record(state, "old_naming")["status"] == "fixed"
-    assert diff["auto_resolved"] == 1
-    assert diff["resolved_details"][0]["id"] == _record(state, "old_naming")["id"]
+    resolved = _record(state, "old_naming")
+    assert resolved["status"] == "fixed"
+    assert resolved["resolved_at"] == _NOW
+    assert resolved["note"] == (
+        "omitted from latest holistic re-import; operator confirmed "
+        "the omission via --resolve-missing"
+    )
+    assert "scan" not in resolved["note"].lower()
+    assert resolved.get("resolution_kind") is None
+    assert resolved["resolution_attestation"] == {
+        "kind": "operator_resolve_missing",
+        "text": attestation,
+        "attested_at": _NOW,
+        "scan_verified": False,
+    }
+    assert diff["auto_resolved"] == 0
+    assert diff["operator_resolved"] == 1
+    assert diff["resolved_details"][0]["id"] == resolved["id"]
+    assert diff["resolved_details"][0]["via"] == "operator_resolve_missing"
 
     state2 = _seed_state(tmp_path)
     diff2 = import_holistic_issues(
@@ -154,8 +172,175 @@ def test_resolve_missing_opt_in_and_full_sweep_gate_fix(tmp_path: Path) -> None:
         expected_evidence={"naming_quality": (["a.py", "b.py"], 0)},
         utc_now_fn=lambda: _NOW,
     )
-    assert _record(state2, "old_naming")["status"] == "fixed"
+    coverage_resolved = _record(state2, "old_naming")
+    assert coverage_resolved["status"] == "fixed"
+    assert coverage_resolved["resolution_attestation"]["kind"] == "agent_import"
+    assert coverage_resolved["resolution_attestation"]["scan_verified"] is False
     assert diff2["auto_resolved"] == 1
+    assert diff2.get("operator_resolved", 0) == 0
+    assert diff2["resolved_details"][0]["via"] == "coverage_gate"
+
+
+@pytest.mark.parametrize("attestation", [None, "", "   "])
+def test_resolve_missing_requires_nonempty_attestation_before_mutation(
+    tmp_path: Path, attestation: str | None
+) -> None:
+    from amussis.base.exception_sets import UsageError
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+
+    state = _seed_state(tmp_path)
+    before = deepcopy(state)
+    with pytest.raises(
+        UsageError, match="--resolve-missing requires a non-empty --attest"
+    ):
+        import_holistic_issues(
+            {
+                "issues": [_finding("naming_quality", "new_naming")],
+                "review_scope": {"imported_dimensions": ["naming_quality"]},
+            },
+            state,
+            "python",
+            project_root=tmp_path,
+            resolve_missing=True,
+            resolve_missing_attest=attestation,
+            utc_now_fn=lambda: _NOW,
+        )
+    assert state == before
+
+
+def test_auto_resolve_stale_holistic_requires_attestation_before_mutation() -> None:
+    from amussis.base.exception_sets import UsageError
+    from amussis.intelligence.review.importing.holistic_issue_flow import (
+        auto_resolve_stale_holistic,
+    )
+
+    state = {
+        "work_items": {
+            "review::holistic::naming_quality::old": {
+                "id": "review::holistic::naming_quality::old",
+                "status": "open",
+                "detail": {"holistic": True, "dimension": "naming_quality"},
+            }
+        }
+    }
+    before = deepcopy(state)
+    with pytest.raises(
+        UsageError, match="--resolve-missing requires a non-empty --attest"
+    ):
+        auto_resolve_stale_holistic(
+            state,
+            set(),
+            {"auto_resolved": 0},
+            lambda: _NOW,
+            imported_dimensions={"naming_quality"},
+            resolve_missing=True,
+        )
+    assert state == before
+
+
+def _do_import_fixture(tmp_path: Path) -> tuple[Path, Path, dict]:
+    from amussis import state as state_mod
+    from amussis.engine.plan_state import empty_plan, save_plan
+
+    state_file = tmp_path / "state.json"
+    state = state_mod.empty_state()
+    old = state_mod.make_issue(
+        "review",
+        "",
+        "holistic::naming_quality::old_naming",
+        tier=2,
+        confidence="high",
+        summary="old naming defect",
+        detail={"holistic": True, "dimension": "naming_quality"},
+    )
+    state["work_items"][old["id"]] = old
+    state["issues"] = state["work_items"]
+    state_mod.save_state(state, state_file)
+    save_plan(empty_plan(), tmp_path / "plan.json")
+    payload_file = tmp_path / "issues.json"
+    payload_file.write_text(
+        json.dumps(
+            {
+                "issues": [_finding("naming_quality", "new_naming")],
+                "review_scope": {"imported_dimensions": ["naming_quality"]},
+            }
+        )
+    )
+    return state_file, payload_file, old
+
+
+@pytest.mark.parametrize("attestation", [None, "", "   "])
+def test_do_import_resolve_missing_without_attestation_leaves_state_byte_identical(
+    tmp_path: Path, attestation: str | None
+) -> None:
+    from types import SimpleNamespace
+
+    from amussis import state as state_mod
+    from amussis.app.commands.review.importing import cmd as import_cmd_mod
+    from amussis.app.commands.review.importing.flags import ReviewImportConfig
+    from amussis.base.exception_sets import UsageError
+
+    state_file, payload_file, _ = _do_import_fixture(tmp_path)
+    before = state_file.read_bytes()
+    with pytest.raises(
+        UsageError, match="--resolve-missing requires a non-empty --attest"
+    ):
+        import_cmd_mod.do_import(
+            str(payload_file),
+            state_mod.load_state(state_file),
+            SimpleNamespace(name="python"),
+            state_file,
+            import_config=ReviewImportConfig(
+                resolve_missing=True,
+                manual_attest=attestation,
+            ),
+        )
+    assert state_file.read_bytes() == before
+
+
+def test_do_import_resolve_missing_threads_attestation_to_operator_provenance(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from amussis import state as state_mod
+    from amussis.app.commands.review.importing import cmd as import_cmd_mod
+    from amussis.app.commands.review.importing.flags import ReviewImportConfig
+
+    state_file, payload_file, old = _do_import_fixture(tmp_path)
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        import_cmd_mod,
+        "report_review_import_outcome",
+        lambda **kwargs: captured.append(kwargs),
+    )
+    attestation = "checked the omission manually"
+    error = import_cmd_mod.do_import(
+        str(payload_file),
+        state_mod.load_state(state_file),
+        SimpleNamespace(name="python"),
+        state_file,
+        import_config=ReviewImportConfig(
+            resolve_missing=True,
+            manual_attest=f"  {attestation}  ",
+        ),
+    )
+    assert error is None
+    persisted = state_mod.load_state(state_file)
+    resolved = persisted["work_items"][old["id"]]
+    assert resolved["status"] == "fixed"
+    assert resolved["note"] == (
+        "omitted from latest holistic re-import; operator confirmed "
+        "the omission via --resolve-missing"
+    )
+    assert resolved["resolution_attestation"] == {
+        "kind": "operator_resolve_missing",
+        "text": attestation,
+        "attested_at": resolved["resolved_at"],
+        "scan_verified": False,
+    }
+    assert captured[0]["diff"]["operator_resolved"] == 1
+    assert captured[0]["diff"]["auto_resolved"] == 0
 
 
 def _full_sweep_import(

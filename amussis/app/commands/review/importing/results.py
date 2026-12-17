@@ -44,21 +44,34 @@ def report_review_import_outcome(
 
     print(colorize(f"\n  {label} imported:", "bold"))
     issue_count = int(diff.get("new", 0) or 0)
-    print(
-        colorize(
-            f"  +{issue_count} new issue{'s' if issue_count != 1 else ''} "
-            f"(review issues), "
-            f"{diff['auto_resolved']} resolved, "
-            f"{diff['reopened']} reopened",
-            "dim",
-        )
+    auto_resolved = int(diff.get("auto_resolved", 0) or 0)
+    operator_resolved = int(diff.get("operator_resolved", 0) or 0)
+    reopened = int(diff.get("reopened", 0) or 0)
+    summary = (
+        f"  +{issue_count} new issue{'s' if issue_count != 1 else ''} "
+        f"(review issues), "
+        f"{auto_resolved} resolved, "
     )
+    if operator_resolved:
+        summary += f"{operator_resolved} operator-resolved, "
+    summary += f"{reopened} reopened"
+    print(colorize(summary, "dim"))
+    if operator_resolved:
+        print(
+            colorize(
+                f"  {operator_resolved} omitted finding(s) fixed on operator "
+                "confirmation via --resolve-missing (unverified, not "
+                "scan-verified)",
+                "yellow",
+            )
+        )
     quarantined = diff.get("quarantined")
     if quarantined:
         print(
             colorize(
                 f"  {quarantined} unreported finding(s) quarantined (held, not "
-                "fixed — reopen or re-import with --resolve-missing to confirm)",
+                'fixed — reopen or re-import with --resolve-missing --attest '
+                '"..." to confirm)',
                 "yellow",
             )
         )

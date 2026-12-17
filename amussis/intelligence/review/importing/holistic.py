@@ -49,6 +49,9 @@ from amussis.intelligence.review.importing.holistic_issue_flow import (
     collect_imported_dimensions as _collect_imported_dimensions,
 )
 from amussis.intelligence.review.importing.holistic_issue_flow import (
+    require_resolve_missing_attestation as _require_resolve_missing_attestation,
+)
+from amussis.intelligence.review.importing.holistic_issue_flow import (
     validate_and_build_issues as _validate_and_build_issues,
 )
 from amussis.intelligence.review.importing.payload import (
@@ -84,17 +87,25 @@ def import_holistic_issues(
     ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
     resolve_missing: bool = False,
+    resolve_missing_attest: str | None = None,
     expected_evidence: dict[str, tuple[list[str], int]] | None = None,
 ) -> ScanDiff:
     """Import holistic (codebase-wide) issues into state.
 
-    ``resolve_missing`` is the opt-in: unreported findings in
-    covered dimensions are stamped fixed instead of quarantined.
+    ``resolve_missing`` is the operator opt-in: unreported findings in
+    covered dimensions are stamped fixed instead of quarantined. It requires
+    a non-empty ``resolve_missing_attest`` (the ``--attest`` text) and records
+    unverified ``operator_resolve_missing`` provenance; without it the import
+    refuses before any state mutation.
     ``expected_evidence`` is the packet-joined expectation the coverage
     gate reads (full-sweep + ratio); the app import door binds it before
     the mutation and threads it here so the gate sees the same join the
     persisted coverage entries were written from.
     """
+    operator_attest = _require_resolve_missing_attestation(
+        resolve_missing,
+        resolve_missing_attest,
+    )
     payload: ReviewImportEnvelope = parse_review_import_payload(
         issues_data,
         mode_name="Holistic",
@@ -253,6 +264,7 @@ def import_holistic_issues(
         full_sweep_included=scope_full_sweep,
         preserve_open_issue_ids=preserve_open_issue_ids,
         resolve_missing=resolve_missing,
+        resolve_missing_attest=operator_attest,
         dimension_coverage=issues_data.get("dimension_coverage")
         if isinstance(issues_data.get("dimension_coverage"), dict)
         else None,
