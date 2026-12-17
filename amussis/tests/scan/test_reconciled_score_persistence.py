@@ -336,7 +336,7 @@ def test_restore_persisted_state_rejects_an_oversized_checkpoint(
     state = {"work_items": {"kept": {"status": "open"}}}
     monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 32)
     with caplog.at_level(
-        logging.WARNING, logger="amussis.engine._plan.sync.post_scan"
+        logging.WARNING, logger="amussis.engine._plan.sync.post_scan_restore"
     ):
         restored = post_scan_mod._restore_persisted_state(state, target)
     assert restored is False
