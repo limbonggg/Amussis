@@ -134,7 +134,8 @@ def _iter_scoring_candidates(
 def _loc_file_weight(detail: Mapping[str, object]) -> float:
     """A scorable file's check weight in the detector's loc-weight unit.
 
-    The numerator and the synthesized denominator must share this unit. The
+    The numerator uses this unit; a synthesized denominator is the constant
+    lower bound of 1 and does not rescale the numerator. The
     file's real ``loc`` wins over the persisted ``loc_weight`` so a
     ``runtime_entrypoint_no_direct_tests`` finding — which carries
     ``loc_weight: 0.0`` yet occupies real checks in the potential — cannot

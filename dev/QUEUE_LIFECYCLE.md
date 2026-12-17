@@ -64,11 +64,12 @@ re-report is **quarantined**, not silently fixed. The
   launder open debt out of the strict score;
 - recoverable: `amussis plan reopen <id>` returns it to `open`; re-reporting
   the same identifier in a later import also reopens it. Confirming the
-  disappearance is deliberate: re-import with `--resolve-missing` (the
-  explicit operator bypass of the full-sweep/coverage gate), or a
-  full-sweep import whose per-dimension coverage meets the gate. That
-  coverage is self-reported by the reviewer payload and is only a
-  heuristic hint, never proof of reading.
+  disappearance is deliberate: re-import with `--resolve-missing --attest
+  "<statement>"` (the explicit operator bypass of the full-sweep/coverage
+  gate, recorded as unverified operator provenance), or a full-sweep import
+  whose per-dimension coverage meets the gate. That coverage is self-reported
+  by the reviewer payload and is only a heuristic hint, never proof of
+  reading.
 
 ## Deferred Disposition
 
