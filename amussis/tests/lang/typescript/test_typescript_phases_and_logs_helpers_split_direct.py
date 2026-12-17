@@ -147,6 +147,96 @@ def test_phases_basic_cover_logs_unused_exports_and_deprecated(monkeypatch) -> N
     assert potentials == {"deprecated": 6}
 
 
+def test_phase_exports_and_deprecated_populations_ignore_findings(monkeypatch) -> None:
+    lang = SimpleNamespace(zone_map=None)
+
+    monkeypatch.setattr(
+        phases_basic_mod.exports_detector_mod,
+        "detect_dead_exports",
+        lambda _path: ([], 4),
+    )
+    issues, potentials = phases_basic_mod.phase_exports(Path("."), lang)
+    assert issues == []
+    assert potentials == {"exports": 4}
+
+    monkeypatch.setattr(
+        phases_basic_mod.exports_detector_mod,
+        "detect_dead_exports",
+        lambda _path: (
+            [{"file": "src/a.ts", "name": "dead", "line": 1, "kind": "export"}],
+            4,
+        ),
+    )
+    issues, potentials = phases_basic_mod.phase_exports(Path("."), lang)
+    assert len(issues) == 1
+    assert potentials == {"exports": 4}
+
+    monkeypatch.setattr(
+        phases_basic_mod.deprecated_detector_mod,
+        "detect_deprecated_result",
+        lambda _path: SimpleNamespace(entries=[], population_size=6),
+    )
+    issues, potentials = phases_basic_mod.phase_deprecated(Path("."), lang)
+    assert issues == []
+    assert potentials == {"deprecated": 6}
+
+    monkeypatch.setattr(
+        phases_basic_mod.deprecated_detector_mod,
+        "detect_deprecated_result",
+        lambda _path: SimpleNamespace(
+            entries=[
+                {
+                    "kind": "function",
+                    "file": "src/a.ts",
+                    "symbol": "old",
+                    "importers": 0,
+                    "line": 2,
+                }
+            ],
+            population_size=6,
+        ),
+    )
+    issues, potentials = phases_basic_mod.phase_deprecated(Path("."), lang)
+    assert len(issues) == 1
+    assert potentials == {"deprecated": 6}
+
+
+def test_phase_exports_and_deprecated_apply_zone_potential(monkeypatch) -> None:
+    lang = SimpleNamespace(zone_map=SimpleNamespace(non_production_count=lambda: 2))
+
+    monkeypatch.setattr(
+        phases_basic_mod.exports_detector_mod,
+        "detect_dead_exports",
+        lambda _path: (
+            [{"file": "src/a.ts", "name": "dead", "line": 1, "kind": "export"}],
+            5,
+        ),
+    )
+    issues, potentials = phases_basic_mod.phase_exports(Path("."), lang)
+    assert len(issues) == 1
+    assert potentials == {"exports": 3}
+
+    monkeypatch.setattr(
+        phases_basic_mod.deprecated_detector_mod,
+        "detect_deprecated_result",
+        lambda _path: SimpleNamespace(
+            entries=[
+                {
+                    "kind": "function",
+                    "file": "src/a.ts",
+                    "symbol": "old",
+                    "importers": 1,
+                    "line": 2,
+                }
+            ],
+            population_size=7,
+        ),
+    )
+    issues, potentials = phases_basic_mod.phase_deprecated(Path("."), lang)
+    assert len(issues) == 1
+    assert potentials == {"deprecated": 5}
+
+
 def test_phase_smells_aggregates_smells_and_react_issues(monkeypatch) -> None:
     lang = SimpleNamespace(zone_map=None)
 

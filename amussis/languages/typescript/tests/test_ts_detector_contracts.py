@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from amussis.languages.typescript.detectors.deprecated import (
     cmd_deprecated,
     detect_deprecated_result,
@@ -15,6 +17,11 @@ from amussis.languages.typescript.detectors.patterns.analysis import (
     detect_pattern_anomalies_result,
 )
 from amussis.languages.typescript.detectors.security.detector import detect_ts_security_result
+
+
+@pytest.fixture(autouse=True)
+def _root(set_project_root):
+    """Point PROJECT_ROOT at the tmp directory via RuntimeContext."""
 
 
 def _write(tmp_path: Path, rel_path: str, content: str) -> None:
@@ -37,7 +44,7 @@ def test_pattern_result_contract(tmp_path):
     result = detect_pattern_anomalies_result(tmp_path)
     assert result.population_kind == "areas"
     assert result.entries == []
-    assert result.population_size == 0
+    assert result.population_size == 2
 
 
 def test_deprecated_result_contract(tmp_path):
@@ -46,10 +53,11 @@ def test_deprecated_result_contract(tmp_path):
         "legacy.ts",
         "/** @deprecated use newOne */ export function oldOne() {}\n",
     )
+    _write(tmp_path, "clean.ts", "export function active() { return 1; }\n")
     result = detect_deprecated_result(tmp_path)
-    assert result.population_kind == "deprecated_symbols"
-    assert result.entries
-    assert result.population_size == len(result.entries)
+    assert result.population_kind == "files"
+    assert len(result.entries) == 1
+    assert result.population_size == 2
 
 
 def test_security_result_contract(tmp_path):
@@ -72,10 +80,11 @@ def test_cmd_deprecated_emits_the_structured_result_as_json(tmp_path, capsys):
         "legacy.ts",
         "/** @deprecated use newOne */ export function oldOne() {}\n",
     )
+    _write(tmp_path, "clean.ts", "export function active() { return 1; }\n")
 
     cmd_deprecated(SimpleNamespace(path=str(tmp_path), json=True))
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["count"] == 1
-    assert payload["population_size"] == 1
+    assert payload["population_size"] == 2
     assert [entry["symbol"] for entry in payload["entries"]] == ["oldOne"]

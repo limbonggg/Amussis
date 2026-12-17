@@ -28,8 +28,12 @@ def test_detect_dead_exports_returns_empty_when_knip_unavailable():
     assert total == 0
 
 
-def test_detect_dead_exports_returns_knip_results():
-    """Returns entries and correct count when Knip finds dead exports."""
+def test_detect_dead_exports_returns_measured_source_population(tmp_path):
+    """A successful run reports the inspected source files, not the findings."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "utils.ts").write_text("export const a = 1;\n")
+    (src / "api.ts").write_text("export const b = 2;\n")
     fake_entries = [
         {"file": "src/utils.ts", "name": "unused1", "line": 10, "kind": "export"},
         {"file": "src/utils.ts", "name": "unused2", "line": 20, "kind": "export"},
@@ -40,19 +44,66 @@ def test_detect_dead_exports_returns_knip_results():
         "detect_with_knip_result",
         return_value=(fake_entries, KnipRunStatus("ok")),
     ):
-        entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
+        entries, total = exports_mod.detect_dead_exports(tmp_path)
     assert entries == fake_entries
-    assert total == 3
+    assert total == 2
 
 
-def test_detect_dead_exports_empty_results():
-    """Returns ([], 0) when Knip finds no dead exports."""
+def test_detect_dead_exports_empty_results(tmp_path):
+    """A clean successful run still reports a positive measured population."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "utils.ts").write_text("export const a = 1;\n")
     with patch.object(
         exports_mod,
         "detect_with_knip_result",
         return_value=([], KnipRunStatus("ok")),
     ):
-        entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
+        entries, total = exports_mod.detect_dead_exports(tmp_path)
+    assert entries == []
+    assert total == 1
+
+
+def test_detect_dead_exports_population_is_independent_of_findings(tmp_path):
+    """Adding or removing export findings leaves the population unchanged."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("export const a = 1;\n")
+    (tmp_path / "src" / "b.tsx").write_text("export const B = () => null;\n")
+    finding = [{"file": "src/a.ts", "name": "dead", "line": 1, "kind": "export"}]
+    with patch.object(
+        exports_mod,
+        "detect_with_knip_result",
+        return_value=([], KnipRunStatus("ok")),
+    ):
+        _, clean_total = exports_mod.detect_dead_exports(tmp_path)
+    with patch.object(
+        exports_mod,
+        "detect_with_knip_result",
+        return_value=(finding, KnipRunStatus("ok")),
+    ):
+        entries, found_total = exports_mod.detect_dead_exports(tmp_path)
+    assert entries == finding
+    assert clean_total == found_total == 2
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        KnipRunStatus("timeout", "knip timed out after 120s"),
+        KnipRunStatus("parse_error", "knip output was not valid JSON"),
+        KnipRunStatus("missing_tool", "knip is not installed"),
+        KnipRunStatus("empty_output", "knip printed no JSON report"),
+    ],
+)
+def test_detect_dead_exports_does_not_fabricate_population_on_knip_failure(
+    tmp_path, status
+):
+    """A run that produced no report keeps zero population despite sources."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("export const a = 1;\n")
+    with patch.object(
+        exports_mod, "detect_with_knip_result", return_value=(None, status)
+    ):
+        entries, total = exports_mod.detect_dead_exports(tmp_path)
     assert entries == []
     assert total == 0
 
@@ -170,13 +221,15 @@ def test_detect_dead_exports_result_reports_why_knip_could_not_run():
     assert reason is not None
     assert "knip is not installed" in reason
 
-def test_detect_dead_exports_result_clean_run_has_no_reason():
-    """Knip ran and found nothing: a genuine clean result, not a refusal."""
+def test_detect_dead_exports_result_clean_run_has_no_reason(tmp_path):
+    """Knip ran and found nothing: a genuine clean result with its population."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("export const a = 1;\n")
     with patch.object(
         exports_mod, "detect_with_knip_result", return_value=([], KnipRunStatus("ok"))
     ):
-        entries, total, reason = exports_mod.detect_dead_exports_result(Path("/tmp/fake"))
-    assert (entries, total, reason) == ([], 0, None)
+        entries, total, reason = exports_mod.detect_dead_exports_result(tmp_path)
+    assert (entries, total, reason) == ([], 1, None)
 
 def test_cmd_exports_refuses_when_knip_is_not_installed(tmp_path, capsys):
     """npx exists but no local knip — printing "No dead exports found." would lie."""
@@ -730,6 +783,8 @@ def test_tolerant_scan_path_warns_when_exports_were_never_checked(tmp_path, caps
 
 
 def test_tolerant_scan_path_is_silent_on_a_clean_run(tmp_path, capsys):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("export const a = 1;\n")
     (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
     (tmp_path / "node_modules" / ".bin" / "knip").touch()
     completed = SimpleNamespace(stdout=json.dumps({"issues": []}), returncode=0)
@@ -743,9 +798,50 @@ def test_tolerant_scan_path_is_silent_on_a_clean_run(tmp_path, capsys):
             return_value=completed,
         ),
     ):
-        assert exports_mod.detect_dead_exports(tmp_path) == ([], 0)
+        assert exports_mod.detect_dead_exports(tmp_path) == ([], 1)
 
     assert "WARNING" not in capsys.readouterr().err
+
+
+def test_phase_exports_clean_run_is_zone_scoped_and_findings_independent(
+    tmp_path, set_project_root, monkeypatch
+):
+    """Phase potential uses measured, zone-scoped files on clean and dirty runs."""
+    from amussis.base.discovery.file_paths import rel_to_project
+    from amussis.engine.contracts.zones import FileZoneMap
+    from amussis.languages.framework import make_lang_run
+    from amussis.languages.typescript import TypeScriptConfig, phases_basic
+    from amussis.languages.typescript._zones import TS_ZONE_RULES
+    from amussis.languages.typescript.detectors.io import list_typescript_sources
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.ts").write_text("export const a = 1;\n")
+    (tmp_path / "src" / "a.test.ts").write_text("const b = 2;\n")
+    lang = make_lang_run(TypeScriptConfig())
+    lang.zone_map = FileZoneMap(
+        list_typescript_sources(tmp_path), TS_ZONE_RULES, rel_fn=rel_to_project
+    )
+    monkeypatch.setattr(
+        exports_mod,
+        "detect_with_knip_result",
+        lambda _path: ([], KnipRunStatus("ok")),
+    )
+    issues, potentials = phases_basic.phase_exports(tmp_path, lang)
+    assert issues == []
+    assert potentials == {"exports": 1}
+    assert "exports" not in lang.detector_coverage
+
+    monkeypatch.setattr(
+        exports_mod,
+        "detect_with_knip_result",
+        lambda _path: (
+            [{"file": "src/a.ts", "name": "dead", "line": 1, "kind": "export"}],
+            KnipRunStatus("ok"),
+        ),
+    )
+    issues, potentials = phases_basic.phase_exports(tmp_path, lang)
+    assert len(issues) == 1
+    assert potentials == {"exports": 1}
 
 
 def _knip_project(tmp_path):

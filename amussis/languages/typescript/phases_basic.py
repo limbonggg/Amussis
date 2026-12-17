@@ -96,7 +96,7 @@ def phase_exports(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], d
             )
         )
     log(f"         {len(export_entries)} instances → {len(results)} issues")
-    return results, {"exports": total_exports}
+    return results, {"exports": adjust_potential(lang.zone_map, total_exports)}
 
 
 def phase_deprecated(
@@ -125,7 +125,7 @@ def phase_deprecated(
     log(
         f"         {len(dep_entries)} instances → {len(results)} issues (properties suppressed)"
     )
-    return results, {"deprecated": total_deprecated}
+    return results, {"deprecated": adjust_potential(lang.zone_map, total_deprecated)}
 
 
 __all__ = [

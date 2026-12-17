@@ -56,6 +56,15 @@ class TestBuildCensus:
         assert census == {}
         assert evidence == {}
 
+    def test_clean_area_is_recorded_in_census(self, tmp_path):
+        """A readable source area without matches is still measured."""
+
+        _write(tmp_path, "src/tools/editor/main.ts", "const x = 1;\n")
+        census, evidence = _build_census(tmp_path)
+        assert "src/tools" in census
+        assert census["src/tools"] == {}
+        assert evidence == {}
+
     def test_complementary_patterns_tracked(self, tmp_path):
         """Complementary pattern families are included in census."""
 
@@ -92,6 +101,7 @@ class TestDetectPatternAnomalies:
         )
         anomalies, total_areas = _detect(tmp_path)
         assert anomalies == []
+        assert total_areas == 1
 
     def test_fragmentation_detected_with_enough_areas(self, tmp_path):
         """Fragmentation is flagged when an area uses >= threshold competing patterns."""
@@ -125,6 +135,52 @@ class TestDetectPatternAnomalies:
         anomalies, total_areas = _detect(tmp_path)
         assert anomalies == []
         assert total_areas == 0
+
+    def test_clean_areas_are_measured_and_findings_do_not_change_population(
+        self, tmp_path
+    ):
+        """Every readable area counts, and adding patterns keeps it stable."""
+
+        for i in range(6):
+            _write(tmp_path, f"area{i}/sub/main.ts", f"const x{i} = {i};\n")
+
+        clean_anomalies, clean_total = _detect(tmp_path)
+        assert clean_anomalies == []
+        assert clean_total == 6
+
+        _write(
+            tmp_path,
+            "area0/sub/main.ts",
+            (
+                "const s = useAutoSaveSettings<Config>();\n"
+                "const p = usePersistentToolState<Config>();\n"
+            ),
+        )
+        anomalies, findings_total = _detect(tmp_path)
+        assert findings_total == clean_total == 6
+        assert any("area0" in anomaly["area"] for anomaly in anomalies)
+
+    def test_adoption_ratio_uses_all_scanned_areas(self, tmp_path):
+        """Clean areas count in the adoption denominator, not just matched ones."""
+
+        _write(
+            tmp_path,
+            "area0/sub/main.ts",
+            "const s = useAutoSaveSettings<Config>();\n",
+        )
+        for i in range(1, 11):
+            _write(tmp_path, f"area{i}/sub/main.ts", f"const x{i} = {i};\n")
+
+        anomalies, total_areas = _detect(tmp_path)
+        assert total_areas == 11
+        rare = [
+            anomaly
+            for anomaly in anomalies
+            if anomaly["family"] == "tool_settings"
+            and "1/11 areas" in anomaly["review"]
+        ]
+        assert len(rare) == 1
+        assert rare[0]["confidence"] == "low"
 
     def test_complementary_patterns_not_flagged(self, tmp_path):
         """Complementary patterns should never produce anomalies."""

@@ -172,11 +172,29 @@ class TestDetectDeprecated:
         assert count == 0
 
     def test_file_without_deprecated(self, tmp_path):
-        """Files without @deprecated produce no entries."""
+        """A clean scanned file still contributes to the measured population."""
 
         _write(tmp_path, "clean.ts", "export function activeHelper() { return 1; }\n")
-        entries, _ = _detect(tmp_path)
+        entries, count = _detect(tmp_path)
         assert entries == []
+        assert count == 1
+
+    def test_population_counts_scanned_files_not_deprecated_entries(self, tmp_path):
+        """Adding deprecated symbols to an existing file leaves population unchanged."""
+
+        _write(tmp_path, "clean.ts", "export function activeHelper() { return 1; }\n")
+        entries, clean_count = _detect(tmp_path)
+        assert entries == []
+        assert clean_count == 1
+
+        _write(
+            tmp_path,
+            "clean.ts",
+            "/** @deprecated use newHelper */ export function oldHelper() {}\n",
+        )
+        entries, deprecated_count = _detect(tmp_path)
+        assert [entry["symbol"] for entry in entries] == ["oldHelper"]
+        assert deprecated_count == clean_count == 1
 
     def test_distinguishes_top_level_and_property(self, tmp_path):
         """Entries correctly classify top-level vs property deprecations."""

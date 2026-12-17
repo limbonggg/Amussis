@@ -12,13 +12,18 @@ from amussis.base.discovery.file_paths import rel
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.fallbacks import warn_best_effort
 from amussis.base.output.terminal import colorize, print_table
+from amussis.languages.typescript.detectors.io import list_typescript_sources
 from amussis.languages.typescript.detectors.knip_adapter import (
     KnipRunStatus,
     detect_with_knip_result,
 )
 
 class DeadExportsResult(tuple):
-    """``(entries, total_exports)`` that also carries the Knip run status.
+    """``(entries, source_files)`` that also carries the Knip run status.
+
+    The second item is the measured source-file population, not a finding
+    count: a clean run that inspected files still has a positive denominator,
+    and adding or removing dead exports leaves it unchanged.
 
     A tuple subclass rather than a new signature or a dataclass, because every
     caller already unpacks two values — ``entries, total = detect_dead_exports(p)``
@@ -43,8 +48,19 @@ class DeadExportsResult(tuple):
         obj.status = status
         return obj
 
+def _measured_source_population(path: Path) -> int:
+    """Count the language's eligible TypeScript source files under *path*.
+
+    Knip's JSON report lists findings, not the files it inspected, so the
+    denominator comes from the same language discovery the rest of the scan
+    uses (``list_typescript_sources`` applies the language exclusions). It is
+    independent of how many dead exports were reported.
+    """
+    return len(list_typescript_sources(path))
+
+
 def detect_dead_exports(path: Path) -> DeadExportsResult:
-    """Return ``(dead_export_entries, total_exports)`` plus the Knip run status.
+    """Return ``(dead_export_entries, source_files)`` plus the Knip run status.
 
     Stays tolerant of a missing Knip: ``phase_exports`` runs this inside a scan
     that must not die because the tool is absent. It still says so out loud,
@@ -53,6 +69,12 @@ def detect_dead_exports(path: Path) -> DeadExportsResult:
     duplication detection is skipped). ``cmd_exports`` uses
     :func:`detect_dead_exports_result` to refuse instead.
 
+    The response's second item is the measured source-file population, not
+    ``len(entries)``: a clean successful run reports the files Knip inspected
+    and is positive whenever any eligible source exists. A run that never
+    produced a report returns zero so no denominator is fabricated for an
+    unchecked tree.
+
     The return is a :class:`DeadExportsResult` so the status survives the
     two-tuple unpack every caller and test already uses; see that class.
     """
@@ -60,18 +82,20 @@ def detect_dead_exports(path: Path) -> DeadExportsResult:
     if entries is None:
         warn_best_effort(f"Dead export detection skipped: {status.refusal_reason()}")
         return DeadExportsResult([], 0, status)
-    return DeadExportsResult(entries, len(entries), status)
+    return DeadExportsResult(entries, _measured_source_population(path), status)
 
 def detect_dead_exports_result(path: Path) -> tuple[list[dict], int, str | None]:
-    """Return ``(entries, total_exports, reason)``.
+    """Return ``(entries, source_files, reason)``.
 
     ``reason`` is ``None`` whenever Knip actually ran — including when it ran
-    and found nothing, because a genuine clean result is not a failure.
+    and found nothing, because a genuine clean result is not a failure. The
+    second item is the measured source-file population on success and zero when
+    Knip could not run.
     """
     entries, status = detect_with_knip_result(path)
     if entries is None:
         return [], 0, status.refusal_reason()
-    return entries, len(entries), None
+    return entries, _measured_source_population(path), None
 
 def cmd_exports(args: argparse.Namespace) -> None:
     print(colorize("Scanning exports via Knip...", "dim"), file=sys.stderr)

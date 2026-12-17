@@ -20,7 +20,11 @@ logger = logging.getLogger(__name__)
 def _build_census(
     path: Path,
 ) -> tuple[dict[str, dict[str, set[str]]], dict[str, dict[str, dict[str, list[dict]]]]]:
-    """Build matrix: area -> family -> set(pattern names), with file/line evidence."""
+    """Build matrix for every readable source area, with file/line evidence.
+
+    Areas with no pattern matches are present with an empty family mapping so
+    the measured area population is independent of findings.
+    """
     files = find_ts_and_tsx_files(path)
     census: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     evidence: dict[str, dict[str, dict[str, list[dict]]]] = defaultdict(
@@ -43,6 +47,11 @@ def _build_census(
         except (OSError, UnicodeDecodeError) as exc:
             log_best_effort_failure(logger, f"read TypeScript pattern candidate {filepath}", exc)
             continue
+
+        # Every readable source area belongs to the measured population, even
+        # when no pattern matches in it.
+        if area not in census:
+            census[area] = defaultdict(set)
 
         for family_name, patterns in compiled.items():
             for name, regex in patterns.items():

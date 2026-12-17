@@ -30,7 +30,7 @@ _DEPRECATED_TAG_RE = re.compile(r"@deprecated", re.IGNORECASE)
 
 
 def detect_deprecated_result(path: Path) -> DetectorResult[dict[str, Any]]:
-    """Find deprecated symbols with explicit population semantics."""
+    """Find deprecated symbols; population counts the scanned TS/TSX files."""
     ts_files = find_ts_and_tsx_files(path)
     hits = grep_files(DEPRECATION_MARKER_RE.pattern, ts_files, flags=re.IGNORECASE)
 
@@ -66,8 +66,8 @@ def detect_deprecated_result(path: Path) -> DetectorResult[dict[str, Any]]:
     sorted_entries = sorted(entries, key=lambda e: e["importers"])
     return DetectorResult(
         entries=sorted_entries,
-        population_kind="deprecated_symbols",
-        population_size=len(sorted_entries),
+        population_kind="files",
+        population_size=len(ts_files),
     )
 
 
