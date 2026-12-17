@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-import json
 import logging
 import sys
 from pathlib import Path
 
 from amussis.base.config.trust import (
     plugin_trust_decision,
-    trust_all_enabled,
     trusted_plugin_pins,
 )
 from amussis.base.discovery.paths import get_project_root
@@ -20,6 +18,7 @@ from amussis.base.registry import reset_registered_detectors
 from amussis.base.registry.reset_hooks import run_reset_hooks
 
 from . import state
+from .user_plugin_trust import _user_plugins_trusted
 
 logger = logging.getLogger(__name__)
 
@@ -28,14 +27,6 @@ _PLUGIN_IMPORT_ERRORS: tuple[type[Exception], ...] = (
 )
 
 _BUILTIN_PLUGIN_ERRORS: tuple[type[Exception], ...] = (Exception,)
-
-_PLUGIN_CONFIG_LOAD_ERRORS: tuple[type[Exception], ...] = (
-    OSError,
-    ValueError,
-    UnicodeDecodeError,
-    json.JSONDecodeError,
-)
-
 
 def _register_module_entrypoint(module: object) -> None:
     """Run a module-level register() entrypoint when provided."""
@@ -123,36 +114,6 @@ def _report_load_errors_for_load_all() -> None:
     """
     for module_name, ex in sorted(state.get_load_errors().items()):
         _log_import_failure(module_name, ex)
-
-
-def _user_plugins_trusted(*, load_config_fn=None) -> bool:
-    """Return whether *any* user plugin may be executed for this project.
-
-    **This function never grants permission on behalf of the scanned
-    repository.** It used to read ``trust_plugins`` straight out of
-    ``<repo>/.amussis/config.json``, which let a repository hand itself code
-    execution on the machine of whoever scanned it.
-
-    This is the coarse gate: environment opt-in or the operator's global
-    ``trust_plugins``. Per-file authorisation is
-    :func:`amussis.base.config.trust.plugin_trust_decision`, which also checks
-    the pinned digest; the loader asks that one for every file.
-
-    A config load failure fails **closed**, and an unexpected error propagates:
-    swallowing it would turn "I could not tell" into "run the code".
-    """
-    if trust_all_enabled():
-        return True
-    resolved_load_config = load_config_fn
-    if resolved_load_config is None:
-        from amussis.base.config import load_config
-
-        resolved_load_config = load_config
-    try:
-        config = resolved_load_config()
-    except _PLUGIN_CONFIG_LOAD_ERRORS:
-        return False
-    return bool(config.get("trust_plugins", False))
 
 
 _LANGUAGE_BASE_PACKAGE = "amussis.languages"
@@ -382,7 +343,7 @@ def _reloads_pending() -> bool:
     return not _STALE_PLUGIN_MODULES.isdisjoint(expected)
 
 
-def load_all() -> None:
+def load_all(*, read_only: bool = False) -> None:
     """Import all language modules to trigger registration.
 
     Idempotent once a load completes: later calls only re-report the failures
@@ -392,6 +353,11 @@ def load_all() -> None:
     rolls the load-attempted marker back so the next call retries instead of
     short-circuiting on a partially populated registry, and keeps the
     failures collected before the abort.
+
+    ``read_only=True`` keeps user-plugin discovery, but passes a read-only
+    config loader to the trust gate so a missing ``config.json`` is never
+    created or migrated.  Operator-approved user plugins remain eligible to
+    load, exactly as on a writable load.
     """
     if (
         state.was_load_attempted()
@@ -412,7 +378,9 @@ def load_all() -> None:
         try:
             user_plugin_dir = get_project_root() / ".amussis" / "plugins"
             if user_plugin_dir.is_dir():
-                _load_user_plugins(user_plugin_dir, failures)
+                _load_user_plugins(
+                    user_plugin_dir, failures, read_only=read_only
+                )
         except OSError as exc:
             log_best_effort_failure(logger, "discover user plugins", exc)
 
@@ -424,7 +392,10 @@ def load_all() -> None:
 
 
 def _load_user_plugins(
-    user_plugin_dir: Path, failures: dict[str, BaseException]
+    user_plugin_dir: Path,
+    failures: dict[str, BaseException],
+    *,
+    read_only: bool = False,
 ) -> None:
     """Execute plugins from *user_plugin_dir* if, and only if, the operator allowed it.
 
@@ -436,12 +407,28 @@ def _load_user_plugins(
     exact resolved path has a matching pinned digest. Trusting a directory would
     let a later commit swap the bytes under an approval that was given for
     different code.
+
+    With ``read_only=True`` the coarse trust gate reads config through
+    ``load_config(read_only=True)`` so checking trust never creates or migrates
+    ``config.json``.
     """
     candidates = sorted(user_plugin_dir.glob("*.py"))
     if not candidates:
         return
 
-    if not _user_plugins_trusted() and not trusted_plugin_pins():
+    load_config_fn = None
+    if read_only:
+        from amussis.base.config import load_config
+
+        def _load_config_read_only() -> dict:
+            return load_config(read_only=True)
+
+        load_config_fn = _load_config_read_only
+
+    if (
+        not _user_plugins_trusted(load_config_fn=load_config_fn)
+        and not trusted_plugin_pins()
+    ):
         logger.warning(
             "Skipping plugins in %s — no operator approval is in effect. Plugins "
             "execute arbitrary code from the scanned repository, so approval has "

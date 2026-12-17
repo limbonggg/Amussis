@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 
 import pytest
 
+from amussis.app.commands.helpers.lang import LangResolutionError
 from amussis.base.exception_sets import ScanRequiredError
 from amussis.base.config import ConfigView
 from types import SimpleNamespace
@@ -22,6 +25,23 @@ def _runtime(*, state: dict | None = None, config: dict | None = None) -> Simple
         settings=ConfigView.from_mapping(raw_config),
         state_path=None,
     )
+
+
+def _outside_operator_config(tmp_path: Path) -> Path:
+    """Pick an operator-config path git containment treats as operator-owned."""
+    from amussis.base.config.operator import operator_config_in_project
+
+    candidates = [
+        tmp_path / "operator-config.json",
+        tmp_path.parent / f"{tmp_path.name}-operator-config.json",
+        Path(tempfile.gettempdir()) / f"{tmp_path.name}-operator-config.json",
+    ]
+    if Path("/tmp").is_dir():
+        candidates.append(Path("/tmp") / f"{tmp_path.name}-operator-config.json")
+    for candidate in candidates:
+        if not operator_config_in_project(candidate):
+            return candidate
+    return candidates[-1]
 
 
 def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
@@ -67,6 +87,110 @@ def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
     assert gated == [state]
     assert payload["scan_count"] == 7
     assert payload["subjective_measures"] == [{"name": "api_surface", "subjective": True}]
+
+
+@pytest.mark.parametrize(
+    "trusted",
+    [
+        pytest.param(False, id="untrusted-plugin"),
+        pytest.param(True, id="trusted-operator-plugin"),
+    ],
+)
+def test_cmd_status_resolves_persisted_language_read_only_plugins(
+    tmp_path: Path,
+    trusted: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Status resolves persisted language and keeps trusted plugins read-only.
+
+    A marker-less project has no filesystem language markers, so status must
+    resolve the language from persisted scan metadata before recomputing.
+    Plugin discovery runs with read-only config access: it never creates
+    ``config.json`` from the legacy embedded config, while an operator-approved
+    user plugin still loads.  An unknown explicit ``--lang`` must still refuse
+    with the same read-only plugin behavior.
+    """
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages._framework.registry import discovery as discovery_mod
+
+    project_root = tmp_path / "project"
+    discovery_mod.reset_runtime_state()
+    state = empty_state()
+    state["scan_metadata"] = {
+        "source": "scan",
+        "haskell": {
+            "scan_count": 1,
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_path": ".",
+        },
+    }
+    state_dir = project_root / ".amussis"
+    plugin_dir = state_dir / "plugins"
+    plugin_dir.mkdir(parents=True)
+    legacy_state = dict(state)
+    legacy_state["config"] = {"review_max_age_days": 30}
+    (state_dir / "state.json").write_text(
+        json.dumps(legacy_state), encoding="utf-8"
+    )
+    marker = project_root / "plugin-ran.txt"
+    (plugin_dir / "side_effect.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    if trusted:
+        operator_config = _outside_operator_config(tmp_path)
+        operator_config.write_text(
+            json.dumps({"trust_plugins": True}), encoding="utf-8"
+        )
+        monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_config))
+    before = {
+        str(path.relative_to(state_dir)): path.read_bytes()
+        for path in sorted(state_dir.rglob("*"))
+        if path.is_file()
+    }
+
+    runtime = _runtime(state=state)
+    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        status_cmd_mod,
+        "scorecard_dimensions_payload",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(status_cmd_mod, "suppression_metrics", lambda _state: {})
+    observed_langs: list[str | None] = []
+    real_evaluate = status_cmd_mod.evaluate_command_certification
+    args = SimpleNamespace(json=True)
+
+    def _evaluate(state_arg, config_arg, *, policy_override=None):
+        observed_langs.append(args.lang)
+        return real_evaluate(
+            state_arg, config_arg, policy_override=policy_override
+        )
+
+    monkeypatch.setattr(status_cmd_mod, "evaluate_command_certification", _evaluate)
+
+    with runtime_scope(RuntimeContext(project_root=project_root)):
+        status_cmd_mod.cmd_status(args)
+
+        payload = json.loads(capsys.readouterr().out)
+        assert "strict_score" in payload
+        assert args.lang == "haskell"
+        assert observed_langs == ["haskell"]
+        assert marker.exists() is trusted
+
+        unknown_args = SimpleNamespace(json=True, lang="klingon")
+        with pytest.raises(LangResolutionError):
+            status_cmd_mod.cmd_status(unknown_args)
+        assert marker.exists() is trusted
+
+    assert not (state_dir / "config.json").exists()
+    assert {
+        str(path.relative_to(state_dir)): path.read_bytes()
+        for path in sorted(state_dir.rglob("*"))
+        if path.is_file()
+    } == before
 
 
 def test_cmd_status_terminal_mode_stops_when_scan_incomplete(monkeypatch) -> None:

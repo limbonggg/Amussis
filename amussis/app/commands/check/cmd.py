@@ -11,6 +11,7 @@ from amussis.app.commands.helpers.certification import (
     validate_policy_override,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.lang import load_language_plugins_read_only
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,
@@ -47,6 +48,7 @@ def _build_check_payload(args: argparse.Namespace) -> dict[str, object]:
     runtime = command_runtime(args, read_only=True)
     state = runtime.state
     require_issue_inventory(state)
+    load_language_plugins_read_only()
     evaluation = evaluate_command_certification(
         state,
         runtime.settings,
