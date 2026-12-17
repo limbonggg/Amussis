@@ -119,6 +119,22 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Certified policy requires a drained work queue.** `amussis check` under
+  the default `certified` policy reports `queue_not_drained` while any work
+  item is open; `--policy mechanical-only` remains the explicit lower gate and
+  does not require a drained queue.
+- **Generic language depth is declared, not promoted by installed extras.**
+  A plugin's `integration_depth` no longer changes to `standard` merely
+  because tree-sitter, a dependency graph, custom phases, or framework phases
+  are present; the plugin's declared depth is reported.
+- **GNU and air tool output fails closed on schema drift.** Nonempty output
+  that has diagnostic-shaped lines (or JSON) but yields no parsed entries now
+  raises a parser error and reduced coverage instead of a clean result.
+- **Read-only `check` and `status` load language metadata without writing
+  config.** They register built-in plugins before score recomputation and
+  resolve a persisted language from state; a missing project config is never
+  created or migrated, and operator-trusted user plugins remain eligible
+  without the repository granting itself trust.
 - **Synthesized denominators use a constant lower bound.** When a detector
   reports counted findings without a measured population, the substitute
   denominator is one unit, so an additional finding can never raise the pass
