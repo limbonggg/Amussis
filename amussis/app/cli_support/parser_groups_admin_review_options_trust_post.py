@@ -39,9 +39,10 @@ def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Stamp findings fixed when a covered dimension's re-import no "
-            "longer reports them, instead of quarantining them. Without "
-            "this flag they are held as 'quarantined' until reopened or "
-            "confirmed."
+            "longer reports them, instead of quarantining them. Explicitly "
+            "bypasses the self-reported full-sweep/coverage gate: without "
+            "it, confirmation needs a full-sweep import whose self-reported "
+            "coverage meets the gate, or the findings stay 'quarantined'."
         ),
     )
     g_trust.add_argument(

@@ -119,6 +119,27 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Review-import coverage and quarantine documentation matches runtime
+  behavior.** The skill document, README, trust and CLI references, and the
+  `--resolve-missing` help now state plainly that review coverage is
+  self-reported by the reviewer payload — a heuristic hint, never proof of
+  reading or understanding — whose sole behavioral consumer is the
+  unreported-finding quarantine gate. `--resolve-missing` is the explicit
+  operator bypass of that gate; without it, confirmation requires a
+  full-sweep import whose self-reported coverage meets the gate, and
+  `--attest` remains a presence-only audit note, never a trust input.
+- **TypeScript and Python detector denominators are measured, not finding
+  counts.** The prop detectors in both languages, plus the TypeScript
+  dead-export, deprecated-symbol, and pattern detectors, now report the
+  population they actually inspected (interfaces, exports, deprecated
+  symbols, areas) instead of echoing the finding count or a matched-only
+  subset, so clean or sparsely matched trees are honestly weighted.
+- **Framework-specific detectors only count as coverage when the framework
+  is present.** Next.js, Astro, Svelte, and Vue scan phases no longer read
+  as missing detector coverage on projects that do not use the framework;
+  the measured-coverage ratio and the certification gate now reflect the
+  detectors that apply to the scanned project instead of every registered
+  phase.
 - **A failed plan-reconcile save no longer leaks into the scan's final state
   write.** The scan restores the last successfully persisted state in place
   before its enclosing transaction flushes, so the failed reconcile mutation
@@ -879,8 +900,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `.amussis/review_packets/` — a directory inside the scanned tree that a
   local writer can plant or a repository can commit into a clone — so the
   unkeyed coverage join binds those exact bytes but never proves the
-  operator prepared them, and stays self-reported display-only metadata
-  rather than evidence of reading, understanding, or assessment trust.
+  operator prepared them, and stays a self-reported heuristic hint rather
+  than evidence of reading, understanding, or assessment trust; its sole
+  behavioral consumer is the unreported-finding quarantine gate.
   Packet authenticity requires the operator-held `AMUSSIS_REVIEW_ANCHOR_KEY`
   plus a correct `provenance.packet_hmac` (or `reviewed_packet.packet_hmac`),
   recomputed over the exact retained bytes; the HMAC stays optional. No
@@ -927,6 +949,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Removed
 
+- Subjective-integrity ("anti-gaming") warnings are no longer surfaced from
+  persisted legacy state: the reset policy is disabled — matching the strict
+  target is not evidence of gaming — so no live reset policy remains and
+  stale persisted notices no longer appear.
+- Rust's unsupported `cycles` detector and its always-clean `detect cycles`
+  command are removed: the Rust plugin no longer declares or advertises a
+  cycle analysis it never performed, so coverage no longer counts a detector
+  that always reported zero.
 - Synthetic `subjective::<dimension>` queue rows and the subjective
   deferral pacing built on them (`subjective_defer_meta`, the
   `auto/initial-review` / `auto/stale-review` mirror clusters):

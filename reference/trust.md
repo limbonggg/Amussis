@@ -399,9 +399,12 @@ whose hash they control and name that hash as `reviewed_packet.packet_sha256`.
 
 That defines what the unkeyed join is: self-reported coverage measured against
 whatever retained bytes match the supplied hash. It keeps working as usual —
-nothing degrades — but it stays display-only metadata, never evidence of
+nothing degrades — but it is a self-reported heuristic hint, never evidence of
 reading, understanding, or trust in the assessment, and it is not
-cryptographically secure.
+cryptographically secure. Its sole behavioral consumer is the
+unreported-finding quarantine heuristic: on a full-sweep import whose
+per-dimension coverage meets the gate, an omitted finding may be stamped
+fixed instead of quarantined.
 
 When the harness needs packet authenticity, set `AMUSSIS_REVIEW_ANCHOR_KEY`
 (at least 32 characters) in your own environment before running prepare — an
@@ -414,8 +417,9 @@ controls — and joins only when the digest verifies. A mismatching HMAC, or
 any HMAC while the key is unset at import time, degrades to the same honest
 unknown with a warning instead of joining. When no HMAC is supplied the join
 proceeds on the content address alone, exactly as in the unkeyed mode above —
-setting the key does not enforce it. That content-address join is display-only
-coverage metadata; it does not make an import trusted.
+setting the key does not enforce it. That content-address join is the same
+self-reported coverage hint — the quarantine heuristic's gate input, never
+proof of reading — and it does not make an import trusted.
 
 `--attested-external` additionally requires all of: valid blind-packet
 provenance (`kind`, `blind: true`, and a runner token), a retained blind packet
@@ -493,9 +497,11 @@ environment exposure is not covered there: the same-user boundary is
 best-effort, stated plainly rather than implied.
 
 None of this makes the HMAC mandatory. Scoring, the planning queue, and
-assessment trust never consume coverage, and none of that behavior changes:
-the key exists for harnesses that need to know the reviewed packet is one
-prepare actually produced.
+assessment trust never consume coverage — the sole exception is the
+unreported-finding quarantine gate, which uses a full sweep's self-reported
+per-dimension coverage as a heuristic to decide fixed versus quarantined —
+and none of that behavior changes: the key exists for harnesses that need
+to know the reviewed packet is one prepare actually produced.
 
 ## Operator-attested recovery for unsigned batches
 

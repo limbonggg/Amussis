@@ -165,7 +165,7 @@ uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussi
 
 ## Hand it to your agent
 
-Before pasting, the operator (not the agent) chooses a review anchor secret of 32+ characters and exports it in the environment the agent harness inherits — `export AMUSSIS_REVIEW_ANCHOR_KEY="<the secret>"`. It is the HMAC key that makes review imports trusted; it must never appear in the repository, in chat, or in any paste. Then paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
+Before pasting, the operator (not the agent) chooses a review anchor secret of 32+ characters and exports it in the environment the agent harness inherits — `export AMUSSIS_REVIEW_ANCHOR_KEY="<the secret>"`. It is the HMAC key that authenticates blind-packet bytes — the proof that a retained packet is one prepare actually produced, never proof of reading or assessment trust. The agent harness needs it at prepare and import time; it must never appear in the repository, in chat, or in any paste. Then paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
 
 ```text
 Install Amussis (Python 3.11+) and use it to improve this codebase.

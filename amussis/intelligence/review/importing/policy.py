@@ -31,7 +31,9 @@ ASSESSMENT_POLICY_KEY: Literal["_assessment_policy"] = "_assessment_policy"
 REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
 BLIND_PROVENANCE_KIND = "blind_review_batch_import"
 # Runner names are self-reported metadata; trust comes from the blind-packet
-# HMAC/SHA-256, blind=true, and the attestation, so any harness token passes.
+# provenance checks (SHA-256/HMAC, blind=true) -- the attestation is a
+# presence-only audit note, never a trust input -- so any harness token
+# passes.
 _RUNNER_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 ATTESTED_EXTERNAL_ATTEST_EXAMPLE = (
     "This review was completed without seeing prior scores."

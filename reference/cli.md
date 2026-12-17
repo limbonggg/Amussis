@@ -332,6 +332,11 @@ SHA-256 joins; packet authenticity requires the operator-keyed HMAC described
 in [trust](trust.md). A percentage appears only when the import recorded both
 a positive expected count and the packet's evidence list; otherwise the
 column shows `—`.
+
+Coverage is a self-reported hint, never proof that the files were opened,
+read, or understood. Its sole behavioral consumer is the unreported-finding
+quarantine gate: a full-sweep import whose per-dimension coverage meets the
+gate may stamp an omitted finding fixed instead of quarantined.
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as
 one count line; `--format json` carries the full per-batch document plus
 `scan_metadata`. Passing `--format json` to any other review mode is refused
@@ -375,6 +380,17 @@ keyword requirement applies. Other provenance labels are `trusted_internal`,
 `self_declared` (manual override, holistic, per-file), and `none` (issues only).
 Reviewers read the immutably printed blind packet, never mutable
 `query.json`. See [trust](trust.md).
+
+Unreported-finding quarantine: when a covered dimension's re-import stops
+reporting an existing holistic finding, the finding is held as `quarantined`
+(not open, not resolved, no score credit) instead of being stamped fixed.
+`--resolve-missing` is the explicit operator bypass that stamps those
+findings fixed regardless of sweep or coverage. Without it, confirmation
+requires a full-sweep import whose per-dimension coverage — self-reported by
+the reviewer payload, a heuristic hint and never proof of reading — meets the
+gate; without either the finding stays quarantined. Re-reporting reopens it,
+`plan reopen` restores it to open, and the import outcome lists quarantined
+ids.
 
 ### `config set` operator levers
 
