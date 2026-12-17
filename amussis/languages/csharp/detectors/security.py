@@ -9,7 +9,7 @@ from amussis.base.text_utils import mask_string_literals, strip_c_style_comments
 from pathlib import Path
 
 from amussis.engine.detectors.security import rules as security_detector_mod
-from amussis.engine.contracts.zones import FileZoneMap, Zone
+from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +49,8 @@ def detect_csharp_security(
     for filepath in files:
         if not filepath.endswith(".cs"):
             continue
-        if zone_map is not None:
-            zone = zone_map.get(filepath)
-            if zone in (Zone.GENERATED, Zone.VENDOR):
-                continue
+        if zone_map is not None and zone_map.get(filepath) in EXCLUDED_ZONES:
+            continue
 
         try:
             content = Path(filepath).read_text(errors="replace")
