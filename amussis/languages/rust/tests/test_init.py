@@ -40,7 +40,7 @@ def test_config_has_core_phases():
     cfg = get_lang("rust")
     labels = [phase.label for phase in cfg.phases]
     assert "Structural analysis" in labels
-    assert "Coupling + cycles + orphaned" in labels
+    assert "Coupling + orphaned" in labels
     assert "Rust API + cargo policy" in labels
     assert "cargo clippy" in labels
     assert "cargo check" in labels
@@ -54,6 +54,13 @@ def test_config_excludes_generic_unused_imports_phase():
     cfg = get_lang("rust")
     labels = [phase.label for phase in cfg.phases]
     assert "Unused imports" not in labels
+
+
+def test_config_declares_no_cycles_detector():
+    cfg = get_lang("rust")
+    coupling = next(phase for phase in cfg.phases if phase.label == "Coupling + orphaned")
+    assert set(coupling.detector_ids) == {"single_use", "orphaned"}
+    assert all("cycles" not in phase.detector_ids for phase in cfg.phases)
 
 
 def test_config_metadata():

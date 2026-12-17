@@ -299,6 +299,36 @@ def test_next_lint_tool_phase_records_coverage_warning_on_tool_missing(monkeypat
     assert lang.coverage_warnings and lang.coverage_warnings[0]["detector"] == "next_lint"
 
 
+def test_present_nextjs_tool_phase_keeps_reduced_coverage_on_tool_failure(
+    monkeypatch, tmp_path, set_project_root
+):
+    (tmp_path / "package.json").write_text('{"dependencies":{"next":"15.5.0"}}')
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "page.tsx").write_text(
+        "export default function Page(){return null}\n"
+    )
+
+    def fake_run(*_args, **_kwargs):
+        raise FileNotFoundError("missing tool")
+
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
+    monkeypatch.setattr(
+        tool_runner_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/npx"
+    )
+    tool = next(tool for tool in NEXTJS_SPEC.tools if tool.id == "next_lint")
+    phase = framework_phases._framework_tool_phase(NEXTJS_SPEC, tool)
+    lang = SimpleNamespace(
+        detector_coverage={}, coverage_warnings=[], runtime_cache={}
+    )
+
+    issues, signals = phase.run(tmp_path, lang)
+
+    assert issues == []
+    assert signals == {}
+    assert lang.detector_coverage["next_lint"]["status"] == "reduced"
+    assert lang.detector_coverage["next_lint"]["reason"] == "tool_not_found"
+
+
 def test_next_lint_tool_phase_records_coverage_warning_on_parser_error(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 

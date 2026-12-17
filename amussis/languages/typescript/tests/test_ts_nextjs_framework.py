@@ -238,6 +238,31 @@ def test_typescript_config_includes_nextjs_framework_phases_and_next_lint_is_slo
     assert lint.slow is True
 
 
+def test_typescript_config_omits_detection_only_framework_phases():
+    cfg = TypeScriptConfig()
+    labels = [getattr(p, "label", "") for p in cfg.phases]
+    assert "Astro framework smells" not in labels
+    assert "Svelte framework smells" not in labels
+    assert "Vue framework smells" not in labels
+
+
+def test_absent_nextjs_framework_phases_report_measured_zero_potentials(tmp_path: Path):
+    _write(tmp_path, "package.json", '{"dependencies": {"react": "18.3.0"}}\n')
+    _write(tmp_path, "src/index.ts", "export const x = 1;\n")
+
+    cfg = TypeScriptConfig()
+    smells = next(
+        p for p in cfg.phases if getattr(p, "label", "") == "Next.js framework smells"
+    )
+    lint = next(p for p in cfg.phases if getattr(p, "label", "") == "Next.js lint")
+    lang = _FakeLang()
+
+    assert smells.run(tmp_path, lang) == ([], {"nextjs": 0})
+    assert lint.run(tmp_path, lang) == ([], {"next_lint": 0})
+    assert lang.detector_coverage == {}
+    assert lang.coverage_warnings == []
+
+
 @pytest.mark.parametrize(
     ("prefix", "import_line"),
     [("", 2), ("\ufeff", 2), ("\ufeff// license\n", 3)],

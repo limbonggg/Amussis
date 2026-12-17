@@ -370,7 +370,7 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     through ``available_langs()`` -- so import-order mutation of the global
     plugin registry cannot change what this audit sees. The expected ids are
     the phases' own emitted potential keys, not registry membership: generic
-    tool/framework ids (``golangci_lint``, ``astro``, ...) are not in the
+    tool/framework ids (``golangci_lint``, ``nextjs``, ...) are not in the
     static detector catalog and adding them is a non-goal.
     """
     from amussis.languages._framework.frameworks.phases import framework_phases
@@ -449,9 +449,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     } == {
         "Next.js framework smells": {"nextjs"},
         "Next.js lint": {"next_lint"},
-        "Astro framework smells": {"astro"},
-        "Svelte framework smells": {"svelte"},
-        "Vue framework smells": {"vue"},
     }
 
     configs = [
@@ -498,6 +495,11 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
             "flat_dirs",
             "satd",
         }, config.name
+
+    rust_coupling = next(
+        phase for phase in RustConfig().phases if phase.label == "Coupling + orphaned"
+    )
+    assert set(rust_coupling.detector_ids) == {"single_use", "orphaned"}
 
     custom = DetectorPhase("Custom detector", lambda _path, _lang: ([], {}))
     assert custom.detector_ids == ()

@@ -188,7 +188,6 @@ def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], 
     log(f"         -> {len(results)} coupling/structural issues total")
     return results, {
         "single_use": adjust_potential(zone_map, single_candidates),
-        "cycles": 0,
         "orphaned": adjust_potential(zone_map, total_graph_files),
     }
 

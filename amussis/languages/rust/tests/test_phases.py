@@ -78,7 +78,11 @@ def test_rust_complexity_preserves_panicking_call_detection(tmp_path, call):
     assert entries[0]["score"] == 2
 
 
-def test_phase_coupling_does_not_emit_generic_cycles_for_rust_sibling_uses(tmp_path):
+def test_phase_coupling_does_not_emit_cycles_for_rust_sibling_uses(tmp_path):
+    from amussis.engine._state.merge import MergeScanOptions, merge_scan
+    from amussis.languages.rust import RustConfig
+    from amussis.state_io import empty_state
+
     _write(tmp_path, "Cargo.toml", "[package]\nname = 'demo-app'\nversion = '0.1.0'\n")
     _write(tmp_path, "src/main.rs", "mod foo;\nmod bar;\nfn main() {}\n")
     _write(tmp_path, "src/foo.rs", "use crate::bar::Bar;\npub struct Foo;\n")
@@ -97,7 +101,25 @@ def test_phase_coupling_does_not_emit_generic_cycles_for_rust_sibling_uses(tmp_p
         issues, potentials = phase_coupling(tmp_path, lang)
 
     assert [issue for issue in issues if issue["detector"] == "cycles"] == []
-    assert potentials["cycles"] == 0
+    assert "cycles" not in potentials
+    assert set(potentials) == {"single_use", "orphaned"}
+
+    coupling = next(
+        phase for phase in RustConfig().phases if phase.label == "Coupling + orphaned"
+    )
+    assert "cycles" not in coupling.detector_ids
+    state = empty_state()
+    merge_scan(
+        state,
+        issues,
+        MergeScanOptions(
+            lang="rust",
+            scan_path=".",
+            potentials=potentials,
+            declared_detectors=frozenset(coupling.detector_ids),
+        ),
+    )
+    assert "cycles" not in state["potentials"]["rust"]
 
 def test_clippy_phase_preserves_entry_detail(tmp_path, monkeypatch):
     from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult

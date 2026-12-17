@@ -20,7 +20,7 @@ The Rust module is a full plugin. It does more than wrap `cargo` tools.
 Current scope includes:
 
 - Structural analysis
-- Coupling, cycles, and orphaned module detection
+- Coupling and orphaned module detection (cycle detection is intentionally disabled)
 - Rust-specific API and Cargo policy detectors
 - `cargo clippy`, `cargo check`, and `cargo rustdoc` integration
 - Rust-specific code smell detection
@@ -68,7 +68,7 @@ Files in this folder:
 - Builds the Rust `detect` subcommand registry
 - Exposes shared commands:
   - `deps`
-  - `cycles`
+  - `cycles` (reports that cycle detection is disabled)
   - `orphaned`
   - `dupes`
   - `large`
@@ -99,7 +99,7 @@ Files in this folder:
 
 - Defines Rust structural complexity signals
 - Runs structural analysis
-- Runs coupling, cycles, and orphaned detection
+- Runs coupling and orphaned detection (cycle detection is intentionally disabled)
 - Runs Rust policy detectors
 - Runs Rust signature analysis
 - Builds the tool-backed phases for Clippy, Cargo check, and rustdoc
@@ -238,7 +238,7 @@ Zone rules:
 Phases in order:
 
 1. Structural analysis
-2. Coupling + cycles + orphaned
+2. Coupling + orphaned
 3. Rust API + cargo policy
 4. `cargo clippy`
 5. `cargo check`
@@ -292,7 +292,7 @@ At a high level:
 2. Index files into a graph shell
 3. Resolve local `mod` declarations to target files
 4. Resolve `use` specs to local modules when possible
-5. Finalize graph edges for coupling, cycle, and orphaned analysis
+5. Finalize graph edges for coupling and orphaned analysis
 
 This is intentionally best-effort. It does not use `cargo metadata`, rust-analyzer, or compiler internals.
 

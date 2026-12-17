@@ -104,7 +104,9 @@ def _framework_smells_phase(spec: FrameworkSpec) -> DetectorPhase:
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         detection = detect_ecosystem_frameworks(path, lang, spec.ecosystem)
         if spec.id not in detection.present:
-            return [], {}
+            # Framework detection proved non-applicability: the scanners did
+            # no work, but the declared detector is completely accounted for.
+            return [], {spec.id: 0}
 
         scan_root = detection.package_root
         issues, potential = _run_scanner_rules(
@@ -134,7 +136,8 @@ def _framework_tool_phase(spec: FrameworkSpec, tool: ToolIntegration) -> Detecto
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         detection = detect_ecosystem_frameworks(path, lang, spec.ecosystem)
         if spec.id not in detection.present:
-            return [], {}
+            # Same proven non-applicability contract as the smells phase.
+            return [], {tool.id: 0}
 
         scan_root = detection.package_root
         command = tool.cmd_resolver(scan_root) if tool.cmd_resolver else None
@@ -164,7 +167,11 @@ def framework_phases(lang_name: str) -> list[DetectorPhase]:
 
     phases: list[DetectorPhase] = []
     for spec in list_framework_specs().values():
-        phases.append(_framework_smells_phase(spec))
+        # Detection-only specs (astro/svelte/vue) keep registering their
+        # source extensions and presence evidence without contributing
+        # no-op detector phases that can never emit a measurement.
+        if spec.scanners:
+            phases.append(_framework_smells_phase(spec))
         for tool in spec.tools:
             phases.append(_framework_tool_phase(spec, tool))
     return phases

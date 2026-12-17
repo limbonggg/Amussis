@@ -38,6 +38,9 @@ def test_javascript_plugin_includes_nextjs_framework_phases_and_next_lint_is_slo
     assert "Next.js framework smells" in labels
     lint = next(p for p in cfg.phases if getattr(p, "label", "") == "Next.js lint")
     assert lint.slow is True
+    assert "Astro framework smells" not in labels
+    assert "Svelte framework smells" not in labels
+    assert "Vue framework smells" not in labels
 
 
 def test_nextjs_smells_phase_emits_smells_when_next_is_present(tmp_path: Path):

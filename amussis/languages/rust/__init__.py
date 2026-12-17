@@ -105,9 +105,9 @@ class RustConfig(LangConfig):
                     detector_ids=("structural", "flat_dirs", "satd"),
                 ),
                 DetectorPhase(
-                    "Coupling + cycles + orphaned",
+                    "Coupling + orphaned",
                     phase_coupling,
-                    detector_ids=("single_use", "cycles", "orphaned"),
+                    detector_ids=("single_use", "orphaned"),
                 ),
                 DetectorPhase(
                     RUST_POLICY_LABEL,
