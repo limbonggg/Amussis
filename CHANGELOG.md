@@ -119,21 +119,24 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
-- **Review-import coverage and quarantine documentation matches runtime
-  behavior.** The skill document, README, trust and CLI references, and the
-  `--resolve-missing` help now state plainly that review coverage is
-  self-reported by the reviewer payload — a heuristic hint, never proof of
-  reading or understanding — whose sole behavioral consumer is the
-  unreported-finding quarantine gate. `--resolve-missing` is the explicit
-  operator bypass of that gate; without it, confirmation requires a
-  full-sweep import whose self-reported coverage meets the gate, and
-  `--attest` remains a presence-only audit note, never a trust input.
+- **Review-import coverage, quarantine, and HMAC documentation matches
+  runtime behavior.** The skill document, trust and CLI references,
+  `dev/QUEUE_LIFECYCLE.md`, and the `--resolve-missing` help now state plainly
+  that review coverage is self-reported by the reviewer payload — a heuristic
+  hint, never proof of reading or understanding — whose sole behavioral
+  consumer is the unreported-finding quarantine gate. `--resolve-missing` is
+  the explicit operator bypass of that gate; without it, confirmation requires
+  a full-sweep import whose self-reported coverage meets the gate, and
+  `--attest` remains a presence-only audit note, never a trust input. README
+  now describes `AMUSSIS_REVIEW_ANCHOR_KEY` as blind-packet byte authenticity
+  shared with the agent harness, not a blanket trust switch.
 - **TypeScript and Python detector denominators are measured, not finding
   counts.** The prop detectors in both languages, plus the TypeScript
   dead-export, deprecated-symbol, and pattern detectors, now report the
-  population they actually inspected (interfaces, exports, deprecated
-  symbols, areas) instead of echoing the finding count or a matched-only
-  subset, so clean or sparsely matched trees are honestly weighted.
+  population they actually inspected (interfaces or functions for props, plus
+  exports, deprecated symbols, and areas) instead of echoing the finding count
+  or a matched-only subset, so clean or sparsely matched trees are honestly
+  weighted.
 - **Framework-specific detectors only count as coverage when the framework
   is present.** Next.js, Astro, Svelte, and Vue scan phases no longer read
   as missing detector coverage on projects that do not use the framework;

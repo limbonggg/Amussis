@@ -337,6 +337,7 @@ Coverage is a self-reported hint, never proof that the files were opened,
 read, or understood. Its sole behavioral consumer is the unreported-finding
 quarantine gate: a full-sweep import whose per-dimension coverage meets the
 gate may stamp an omitted finding fixed instead of quarantined.
+
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as
 one count line; `--format json` carries the full per-batch document plus
 `scan_metadata`. Passing `--format json` to any other review mode is refused
