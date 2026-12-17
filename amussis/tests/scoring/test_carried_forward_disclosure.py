@@ -931,13 +931,13 @@ def test_a_synthesized_denominator_never_claims_a_perfect_score(confidence, expe
     assert payload["pass_rate"] < 1.0
     assert payload["pass_rate"] * 100 == pytest.approx(expected_pct)
 
-def test_the_synthesized_score_does_not_depend_on_the_finding_count():
-    """``1 - mean(w)``, not "N failing out of at least N".
+def test_more_synthesized_findings_only_lower_the_pass_rate():
+    """The constant lower-bound denominator is 1, so extra findings only hurt.
 
-    A reader of the old docstring would predict that more findings push the
-    rate toward 0%.  They do not: the substituted denominator grows with the
-    numerator, so the rate is scale-free — 1, 10 and 1000 default-confidence
-    findings all report 30%.
+    1, 10 and 1000 default-confidence (0.7) findings each charge 0.7 against
+    the fixed denominator of 1: the first reports 30%, and once the weighted
+    failures reach 1 the pass rate floors at 0 instead of climbing back up as
+    a growing denominator would.
     """
     rates = []
     for count in (1, 10, 1000):
@@ -957,8 +957,8 @@ def test_the_synthesized_score_does_not_depend_on_the_finding_count():
         _update_objective_health(state, issues)
 
         payload = state["dimension_scores"]["Code quality"]["detectors"]["unused"]
-        assert payload["potential"] == count
+        assert payload["potential"] == 1
         rates.append(payload["pass_rate"])
 
-    assert rates == pytest.approx([0.3, 0.3, 0.3])
+    assert rates == pytest.approx([0.3, 0.0, 0.0])
 

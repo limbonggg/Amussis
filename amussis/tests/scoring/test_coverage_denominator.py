@@ -1,27 +1,18 @@
-"""The synthesized ``test_coverage`` denominator must share the numerator's unit.
+"""Synthesized ``test_coverage`` denominators use the constant lower bound.
 
-``test_coverage`` is both ``file_based`` and ``use_loc_weight``. The detector's
-real potential is ``round(sum(min(sqrt(loc), 50)) over scorable files)``
-(``detectors/test_coverage/discovery.py::_discover_scorable_and_tests``) and the
-numerator charges each finding that file's loc weight, so a denominator built
-from a raw *file count* divided a loc-weighted numerator by the wrong unit.
+``test_coverage`` is both ``file_based`` and ``use_loc_weight``. Its real
+potential is ``round(sum(min(sqrt(loc), 50)) over scorable files)``
+(``detectors/test_coverage/discovery.py::_discover_scorable_and_tests``) and
+the numerator charges each finding that file's loc weight. With no measured
+denominator, synthesis now substitutes the constant lower-bound denominator of
+1 for every detector class, loc-weighted ones included, while keeping that
+loc-weighted numerator unchanged.
 
-Two observable defects followed:
-
-* every non-trivial untested module scored 0% regardless of how few files were
-  untested (the denominator was ``1`` file while the numerator was ``20``
-  loc-weight units);
-* a lone ``runtime_entrypoint_no_direct_tests`` finding carries
-  ``loc_weight: 0.0`` yet still occupies real checks in the potential, so the
-  synthesized ``(1 - 0) / 1`` read 100% while a real issue was open.
-
-The fix reuses the detector's ``_loc_weight`` for the denominator
-(``detection._loc_file_weight``) and charges a scorable file's finding that
-same weight, so an open finding can never read as a free pass.
-
-Imports of the new helpers are lazy so the *behavioural* regressions in this
-module still collect and fail against the pre-fix code, where the helpers do
-not exist yet.
+The loc-weight gate still abstains when every counted finding charges zero: a
+``runtime_entrypoint_no_direct_tests`` finding can carry ``loc_weight: 0.0`` yet
+real LOC, and a zero-failure numerator over any positive denominator would read
+100% while a real issue is open. The tests below pin both halves: constant 1 for
+positive loc-weighted findings, and abstention when every finding charges zero.
 """
 
 from __future__ import annotations
@@ -102,23 +93,24 @@ def _zone_map(files: list[str]) -> FileZoneMap:
     return FileZoneMap(files, [ZoneRule(Zone.TEST, ["test_", ".test."])])
 
 
-def test_synthesized_denominator_is_loc_weight_not_file_count():
-    """One 400-LOC untested module synthesizes ``20`` (its loc weight), not ``1``."""
+def test_synthesized_denominator_is_constant_one_not_loc_weight():
+    """One 400-LOC untested module synthesizes the constant lower bound ``1``."""
     merged, synthesized = _synthesize_denominators(
         {}, {"a": _item("a", file="a.py", loc_weight=20.0, loc=400)}
     )
-    assert merged == {"test_coverage": 20}
-    assert synthesized == {"test_coverage": 20}
+    assert merged == {"test_coverage": 1}
+    assert synthesized == {"test_coverage": 1}
 
 
-def test_synthesized_denominator_sums_each_file_loc_weight():
-    """Two files contribute their own loc weights, matching the real potential."""
+def test_synthesized_denominator_stays_one_across_files():
+    """The constant lower bound does not grow with the files or loc weights."""
     issues = {
         "a": _item("a", file="a.py", loc_weight=20.0, loc=400),
         "b": _item("b", file="main.py", loc_weight=10.0, loc=100),
     }
-    merged, _ = _synthesize_denominators({}, issues)
-    assert merged == {"test_coverage": 30}
+    merged, synthesized = _synthesize_denominators({}, issues)
+    assert merged == {"test_coverage": 1}
+    assert synthesized == {"test_coverage": 1}
 
 
 def test_loc_weight_denominator_prefers_detail_loc_over_persisted_weight():
@@ -144,7 +136,7 @@ def test_runtime_entrypoint_with_zero_loc_weight_is_not_100_percent():
     assert health is not None
     assert health["score"] < 100.0
     assert health["failing"] == 1
-    assert health["checks"] == 20
+    assert health["checks"] == 1
 
 
 def test_open_finding_never_yields_a_perfect_dimension():
@@ -198,12 +190,14 @@ def test_entrypoint_only_repo_real_detector_is_below_100_percent(tmp_path):
     assert failing == 1
     assert pass_rate < 1.0
 
-def test_real_untested_modules_denominator_is_loc_units(tmp_path):
+def test_real_untested_modules_synthesized_denominator_is_constant_one(tmp_path):
     """Real detector fixture: 400-LOC + 100-LOC untested modules, no tests.
 
     The real potential is ``round(sqrt(400) + sqrt(100)) == 30``. With that
     potential absent (legacy state / skipped phase), the synthesized
-    denominator must be ``30`` loc-weight units, not ``2`` files.
+    denominator is the constant lower bound of 1, not 30 loc-weight units or
+    2 files. The loc-weighted numerator still charges all 30 units, so the
+    score floors at 0.
     """
     big = _write_module(tmp_path, "big.py", 400)
     small = _write_module(tmp_path, "small.py", 100)
@@ -226,9 +220,9 @@ def test_real_untested_modules_denominator_is_loc_units(tmp_path):
     recompute_stats(state)
     health = _test_health(state)
     assert health is not None
-    assert health["checks"] == 30
+    assert health["checks"] == 1
     assert health["failing"] == 2
-    assert health["score"] < 100.0
+    assert health["score"] == 0.0
 
 
 def test_zero_scorable_files_reports_no_findings_and_no_potential():
@@ -238,12 +232,12 @@ def test_zero_scorable_files_reports_no_findings_and_no_potential():
     assert potential == 0
 
 
-def test_single_file_denominator_is_its_loc_weight():
-    """A single scorable file's denominator is that file's loc weight."""
+def test_single_file_denominator_is_constant_one():
+    """A single scorable file's synthesized denominator is the constant 1."""
     merged, _ = _synthesize_denominators(
         {}, {"a": _item("a", file="a.py", loc_weight=5.0, loc=25)}
     )
-    assert merged == {"test_coverage": 5}
+    assert merged == {"test_coverage": 1}
 
 
 def test_all_zero_weight_findings_abstain_instead_of_perfect():
@@ -277,19 +271,22 @@ def test_never_measured_dimension_is_absent_not_zero_or_perfect():
     assert _test_health(state) is None
 
 
-def test_non_loc_file_based_detector_still_uses_file_count():
-    """The loc-weight branch must not change other file-based detectors."""
-    item = {
-        "id": "a",
-        "detector": "smells",
-        "status": "open",
-        "confidence": "high",
-        "file": "a.py",
-        "zone": "production",
-        "tier": 2,
-        "summary": "s",
+def test_non_loc_file_based_detector_uses_constant_one_not_file_count():
+    """Other file-based detectors also use the constant lower bound of 1."""
+    items = {
+        item_id: {
+            "id": item_id,
+            "detector": "smells",
+            "status": "open",
+            "confidence": "high",
+            "file": f"{item_id}.py",
+            "zone": "production",
+            "tier": 2,
+            "summary": "s",
+        }
+        for item_id in ("a", "b")
     }
-    merged, synthesized = _synthesize_denominators({}, {"a": item})
+    merged, synthesized = _synthesize_denominators({}, items)
     assert merged == {"smells": 1}
     assert synthesized == {"smells": 1}
 
@@ -318,17 +315,17 @@ def test_explicit_zero_potential_is_synthesized_not_treated_as_measured():
     recompute_stats(state)
     health = _test_health(state)
     assert health is not None
-    assert health["checks"] == 20
+    assert health["checks"] == 1
     assert health["score"] < 100.0
 
 
-def test_sub_unit_loc_weight_denominator_uses_loc_units():
-    """Sub-unit corrupt weights still synthesize in loc units, not file counts.
+def test_positive_sub_unit_loc_weight_synthesizes_constant_one():
+    """Sub-unit positive weights still synthesize the constant lower bound.
 
-    Two files with ``loc_weight: 0.4`` and no ``loc`` sum to ``0.8``, which
-    rounds to ``1`` (the ``max(1, ...)`` floor keeps a positive numerator from
-    rounding the denominator to zero and dropping the finding). Pre-fix this
-    was a raw file count of ``2``.
+    Two files with ``loc_weight: 0.4`` and no ``loc`` sum to ``0.8``: a
+    positive loc-weighted failure, so the gate accepts it and the synthesized
+    denominator is the constant 1 rather than abstaining or using a rounded
+    loc sum.
     """
     merged, _ = _synthesize_denominators(
         {},
@@ -404,16 +401,22 @@ def test_no_tests_tail_charges_its_loc_weight(tmp_path):
     assert pass_rate == pytest.approx(0.0)
 
 
-def test_no_tests_tail_synthesized_denominator_agrees(tmp_path):
-    """Numerator and denominator count the rollup once, at the same weight."""
+def test_no_tests_tail_synthesized_denominator_is_constant_lower_bound(tmp_path):
+    """The rollup numerator stays loc-weighted; synthesis uses the constant 1."""
     findings, potential, scored = _no_tests_fixture(tmp_path, 500)
     merged, synthesized = _synthesize_denominators({}, scored)
-    assert merged == {"test_coverage": potential}
-    assert synthesized == {"test_coverage": potential}
+    assert merged == {"test_coverage": 1}
+    assert synthesized == {"test_coverage": 1}
     from amussis.engine._scoring.detection import _loc_file_weight
 
     charged = sum(_loc_file_weight(f["detail"]) for f in findings)
     assert charged == pytest.approx(potential, abs=0.5)
+    pass_rate, failing, weighted = detector_stats_by_mode(
+        "test_coverage", scored, merged["test_coverage"]
+    )["lenient"]
+    assert failing == 51
+    assert weighted == pytest.approx(charged)
+    assert pass_rate == pytest.approx(0.0)
 
 
 def test_polyglot_rollups_share_dot_key_without_collapse():
@@ -435,8 +438,8 @@ def test_polyglot_rollups_share_dot_key_without_collapse():
         ),
     }
     merged, synthesized = _synthesize_denominators({}, issues)
-    assert merged == {"test_coverage": 50}
-    assert synthesized == {"test_coverage": 50}
+    assert merged == {"test_coverage": 1}
+    assert synthesized == {"test_coverage": 1}
     pass_rate, _, weighted = detector_stats_by_mode(
         "test_coverage", issues, 50
     )["lenient"]

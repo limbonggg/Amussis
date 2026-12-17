@@ -93,6 +93,16 @@ def _subjective_keys(state: dict) -> set[str]:
     }
 
 
+def _detector_payload(state: dict, detector: str) -> dict:
+    matches = [
+        data["detectors"][detector]
+        for data in state["dimension_scores"].values()
+        if detector in data.get("detectors", {})
+    ]
+    assert len(matches) == 1, f"{detector} appears in {len(matches)} dimensions"
+    return matches[0]
+
+
 def test_excluded_potential_cannot_flip_the_score_branch():
     """Only-excluded vs. excluded+real potentials must not move the score.
 
@@ -248,7 +258,8 @@ def test_strict_failure_statuses_get_a_synthesized_denominator(status):
     assert (pass_rate, failing, weighted) == (0.0, 1, 1.0)
     assert state["strict_score"] == 0.0
 
-def test_synthesize_denominators_counts_wontfix_findings():
+def test_synthesize_denominators_recognizes_wontfix_findings():
+    """A wontfix finding is counted debt and gets the constant lower bound."""
     merged, synthesized = _synthesize_denominators(
         {"dupes": 0},
         {"a": _item("a", detector="dupes", status="wontfix")},
@@ -306,8 +317,8 @@ def test_suppressed_corroborated_resolution_does_not_synthesize():
 def test_excluded_zone_findings_do_not_synthesize_a_denominator():
     """A detector with only test-zone findings contributes no checks.
 
-    Before: ``smells`` (file-based) got denominator=1 file, numerator=0 — a
-    100% pass rate that also diluted real failures in the same dimension.
+    Synthesizing a denominator with zero failures would fabricate a 100% pass
+    rate that also diluted real failures in the same dimension.
     """
     state = _scored(
         {"python": {"smells": 0}},
@@ -332,8 +343,8 @@ def test_excluded_zone_detector_does_not_dilute_a_real_failure():
     assert quality["failing"] == 1
     assert quality["score"] == 90.0
 
-def test_zone_policy_applies_to_numerator_and_denominator():
-    """Only in-scope files are counted, for the denominator too."""
+def test_zone_policy_excludes_test_zone_findings_from_scoring():
+    """Only in-scope findings reach the numerator of a synthesized detector."""
     state = _scored(
         {"python": {"smells": 0}},
         (
@@ -356,6 +367,58 @@ def test_active_findings_by_detector_skips_excluded_zones():
     )
 
     assert findings == {"smells": (1, 1), "unused": (1, 1)}
+
+
+@pytest.mark.parametrize("detector", ["unused", "smells", "test_coverage"])
+def test_adding_a_finding_of_any_confidence_never_raises_the_synthesized_pass_rate(
+    detector,
+):
+    """More findings must never improve a detector scored on a synthesized denominator.
+
+    The old count/file/loc-weight denominators grew with the findings, so
+    adding a lower-confidence finding could raise the pass rate (one high
+    finding scored 0%, plus one low finding scored 35%). The constant lower
+    bound of 1 leaves only the numerator moving, and it can only grow.
+    """
+    for base_confidence in ("high", "medium", "low", None):
+        baseline = _scored(
+            {"python": {detector: 0}},
+            (
+                _item(
+                    "base",
+                    detector=detector,
+                    file="base.py",
+                    confidence=base_confidence,
+                ),
+            ),
+        )
+        baseline_payload = _detector_payload(baseline, detector)
+        assert baseline_payload["potential"] == 1
+        for added_confidence in ("high", "medium", "low", None):
+            grown = _scored(
+                {"python": {detector: 0}},
+                (
+                    _item(
+                        "base",
+                        detector=detector,
+                        file="base.py",
+                        confidence=base_confidence,
+                    ),
+                    _item(
+                        "added",
+                        detector=detector,
+                        file="added.py",
+                        confidence=added_confidence,
+                    ),
+                ),
+            )
+            grown_payload = _detector_payload(grown, detector)
+            assert grown_payload["potential"] == 1
+            assert grown_payload["pass_rate"] <= baseline_payload["pass_rate"], (
+                f"adding a {added_confidence!r} finding to a {detector} detector "
+                f"with one {base_confidence!r} finding raised the pass rate: "
+                f"{baseline_payload['pass_rate']} -> {grown_payload['pass_rate']}"
+            )
 
 
 def test_null_detail_does_not_crash_scoring():

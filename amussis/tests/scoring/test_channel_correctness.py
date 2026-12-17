@@ -74,13 +74,13 @@ def test_unverified_resolution_only_detector_gets_a_denominator(status):
     assert state["strict_score"] == state["verified_strict_score"]
 
 
-def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
-    """The loc-weighted detector synthesizes in its own unit too.
+def test_loc_weighted_verified_only_debt_synthesizes_constant_denominator():
+    """The loc-weighted detector synthesizes the constant lower bound too.
 
-    ``_loc_weight_denominator`` gates on its modes' failure sums and counts
-    findings per mode; with ``verified_strict`` in the synthesis modes a
-    verified-only ``fixed`` test_coverage finding synthesizes the file's loc
-    weight as the denominator and charges the verified channel.
+    ``_loc_weight_denominator`` gates on its modes' failure sums; with
+    ``verified_strict`` in the synthesis modes a verified-only ``fixed``
+    test_coverage finding passes the gate, gets the constant lower-bound
+    denominator of 1, and charges the verified channel with its loc weight.
     """
     issue = _item(
         "a",
@@ -91,7 +91,7 @@ def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
     )
     state = _scored({"python": {"logs": 100}}, (issue,))
     assert state["scoring_integrity"]["unscored_detectors"] == {
-        "test_coverage": 10
+        "test_coverage": 1
     }
     assert state["scoring_integrity"]["degraded"] is True
     assert state["verified_strict_score"] < 100.0
@@ -113,11 +113,14 @@ def test_scan_corroborated_resolution_does_not_synthesize():
 
 
 def test_verified_only_charge_matches_open_sibling_denominator():
-    """The verified charge is per-record: a fixed-only detector charges its
-    one unverified resolution against its synthesized denominator, and an
-    added open sibling charges both records (denominator 2, verified debt 2).
-    The point of the fix is that the fixed-only case is charged at all:
-    before it read a perfect 100 because no denominator existed."""
+    """The verified charge is per-record against the constant 1 denominator.
+
+    A fixed-only detector charges its one unverified resolution against the
+    constant lower-bound denominator of 1, and an added open sibling charges
+    both records against that same denominator (denominator 1, verified debt
+    2). The point of the fix is that the fixed-only case is charged at all:
+    before it read a perfect 100 because no denominator existed.
+    """
     fixed_only = _scored(
         {"python": {"logs": 100}}, (_item("a", status="fixed"),)
     )
@@ -134,7 +137,7 @@ def test_verified_only_charge_matches_open_sibling_denominator():
     assert fixed_only["strict_score"] == fixed_only["verified_strict_score"]
     assert with_open["strict_score"] == with_open["verified_strict_score"]
     assert fixed_only["verified_strict_score"] < 100.0
-    assert with_open["scoring_integrity"]["unscored_detectors"] == {"unused": 2}
+    assert with_open["scoring_integrity"]["unscored_detectors"] == {"unused": 1}
 
 
 @pytest.mark.parametrize(

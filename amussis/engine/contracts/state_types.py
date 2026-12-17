@@ -115,36 +115,33 @@ class ScoringIntegrity(TypedDict, total=False):
     but no denominator (``potential <= 0``), so its pass rate could not be
     computed and a lower-bound denominator was substituted.
 
-    The substituted denominator is a lower bound on the checks that ran, in the
-    detector's own unit, so the resulting pass rate is a *lower* bound on the
-    true one (pessimistic) for every class: the checks that ran are never fewer
-    than the findings they produced. It is **not** generally 0%: the numerator
-    is the confidence-weighted failure sum (``detection._issue_weight``: 1.0
-    for high, 0.7 for medium and for an absent confidence, 0.3 for low), so ``N``
-    findings of weight ``w`` score ``1 - mean(w)`` — 0% only when every
-    finding is high-confidence, 30% at the default, 70% for low-confidence
-    findings. That is the same discount the numerator gets everywhere else, so
-    the synthesizer must not bypass it.
+    The substituted denominator is a constant lower bound of 1 unit for every
+    detector class: check-based, file-based, and loc-weighted file-based. The
+    resulting pass rate is a *lower* bound on the true one (pessimistic): a
+    detector with counted findings ran at least one check, and a fixed 1 can
+    only understate the real checks that ran. It is **not** generally 0% for a
+    single finding: the numerator keeps the detector's own weighting, so one
+    confidence-weighted finding scores ``1 - w`` (``detection._issue_weight``:
+    1.0 for high, 0.7 for medium and for an absent confidence, 0.3 for low) —
+    0% for high-confidence, 30% at the default, 70% for low-confidence
+    findings. The numerator also keeps its per-file caps
+    (``detection._FILE_CAP_*``) and loc weights. Because the denominator stays
+    1 while every additional counted finding only increases the weighted
+    failure sum, more findings can never raise the pass rate; it floors at 0%
+    once weighted failures reach 1 (a per-file-capped numerator can exceed 1).
+    This is deliberately pessimistic: the synthesized score can sit far below a
+    real measurement.
 
-    The unit depends on the detector class, and always matches the unit that
-    detector's *own* potential is published in, so a scan that lost its
-    denominator still scores on the scale a scan that kept it uses:
-
-    * check-based detectors: one unit per counted finding.
-    * file-based detectors: one unit per *file* — the number of distinct files
-      carrying a counted finding, never a raw finding count, because their
-      numerator is capped per file (``detection._FILE_CAP_*``).
-    * loc-weighted file-based detectors (``DetectorScoringPolicy.use_loc_weight``,
-      e.g. ``test_coverage``) are the one class charged in a loc unit: the sum
-      of each finding-file's real loc weight (``detection._loc_file_weight``),
-      which matches their loc-weighted numerator. No other file-based detector
-      may be charged that way — its numerator is not loc-weighted, so a loc
-      denominator would read *optimistic*.
+    Loc-weighted file-based detectors (``DetectorScoringPolicy.use_loc_weight``,
+    e.g. ``test_coverage``) still abstain when every counted finding charges
+    zero loc weight: a positive denominator over zero failures could only
+    fabricate a perfect rate. Otherwise their synthesized denominator is also
+    1, while their numerator stays loc-weighted.
 
     The guarantee that holds in every case is the one that matters: the
-    detector can never report a perfect 100 while it has open findings.
+    detector can never report a perfect 100 while it has counted findings.
 
-    ``_scoring.state_integration._synthesize_denominators`` performs the
+    ``engine._scoring.state_integration._synthesize_denominators`` performs the
     substitution; keep the two descriptions in step.
     """
 

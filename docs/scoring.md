@@ -124,7 +124,7 @@ qualification inspectable without interpreting the headline score as provenance.
 
 ### Sample dampening
 
-Dimensions with fewer than 200 checks get their weight reduced proportionally within their pool. A dimension with 50 checks contributes at 25% of its configured weight. This dampens sparse dimensions inside a pool; it does not move pool allocation (mechanical and subjective pools keep their fixed shares). Certification separately gates evidence completeness, score confidence, and reduced coverage.
+Dimensions with fewer than 200 checks get their weight reduced proportionally within their pool. A dimension with 50 checks contributes at 25% of its configured weight relative to the other dimensions in that pool. Because each pool is renormalized over its effective weights, the reduction disappears when every measured dimension is similarly sparse, or when only one dimension is measured. This dampens sparse dimensions inside a pool; it does not move pool allocation (mechanical and subjective pools keep their fixed shares). Certification separately gates evidence completeness, score confidence, and reduced coverage.
 
 ## Subjective dimensions
 
@@ -398,17 +398,17 @@ A detector publishes two numbers: how many checks it ran (its **potential**) and
 
 A published potential always wins. Synthesis runs only for a detector whose own number is missing or zero, so a real measurement is never overwritten by a stand-in.
 
-The substitute is a lower bound on the checks that ran, counted in the detector's own unit:
+The substitute is a constant lower-bound denominator of **1 unit**, regardless of detector class:
 
 | The detector | Synthesized denominator |
 |--------------|-------------------------|
-| check-based | one unit per counted finding |
-| file-based | the number of distinct files carrying a counted finding -- never a raw finding count, because that numerator is capped per file |
-| loc-weighted file-based (`test_coverage`) | the sum of those files' loc weights -- one weight per file, rounded to a whole unit -- the unit that numerator is charged in. If every counted finding charges zero the detector abstains: it stays unscored rather than being handed a denominator that could only fabricate a pass rate |
+| check-based | 1 -- the numerator keeps the confidence-weighted failure sum |
+| file-based | 1 -- the numerator keeps its per-file cap |
+| loc-weighted file-based (`test_coverage`) | 1 -- the numerator keeps each finding's loc weight. If every counted finding charges zero the detector abstains: it stays unscored rather than being handed a denominator that could only fabricate a pass rate |
 
-Because the checks that ran are never fewer than the findings they produced, the pass rate that comes out can only sit below the true one: it is pessimistic, never flattering. It is not automatically 0% -- the numerator is confidence-weighted (1.0 high, 0.7 medium and the same for an absent confidence, 0.3 low), so N findings of weight w score `1 - mean(w)`: 0% only when every finding is high-confidence. The guarantee that holds for every class is the one that matters: a detector with counted findings can never report a perfect 100.
+A fixed denominator of 1 is deliberately **pessimistic**: a detector with counted findings ran at least one check, so the constant 1 only understates the checks that ran and the resulting pass rate can sit far below the true one. It is not automatically 0% for a single finding -- the numerator is confidence-weighted (1.0 high, 0.7 medium and the same for an absent confidence, 0.3 low), so one finding of weight w scores `1 - w`: 0% for high-confidence, 30% for medium and absent confidence, 70% for low-confidence. Because the denominator no longer grows with the findings, every additional counted finding only increases the weighted failure sum; the pass rate can never rise, and it floors at 0% once the weighted failures reach 1 (a file-based numerator capped per file can exceed 1 across files and hit that floor sooner). The guarantee that holds for every class is the one that matters: a detector with counted findings can never report a perfect 100, and adding findings can never improve its score.
 
-"Counted finding" is the same test the numerator uses. The finding has to fail in lenient, strict, or verified-strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted, and neither is a scan-corroborated `fixed` (which passes verified) -- it must sit in a zone that detector scores, it must not carry `scoring_excluded`, and its detector must not be one of the deliberately-unscored ones. Suppression removes a finding only from lenient; strict and verified still charge it until the scan establishes a resolution. An unverified `fixed`/`false_positive` *is* counted, including when suppressed: it is exactly the unattested debt the verified channel charges, so a detector whose only findings are unverified manual resolutions still gets a denominator and verified can never read a perfect 100 over it. (The denominator *unit* is unchanged — findings, files, or loc weight of the counted records.)
+"Counted finding" is the same test the numerator uses. The finding has to fail in lenient, strict, or verified-strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted, and neither is a scan-corroborated `fixed` (which passes verified) -- it must sit in a zone that detector scores, it must not carry `scoring_excluded`, and its detector must not be one of the deliberately-unscored ones. Suppression removes a finding only from lenient; strict and verified still charge it until the scan establishes a resolution. An unverified `fixed`/`false_positive` *is* counted, including when suppressed: it is exactly the unattested debt the verified channel charges, so a detector whose only findings are unverified manual resolutions still gets a denominator and verified can never read a perfect 100 over it. (Every synthesized denominator is the constant lower bound of 1; only the numerator's weighting varies by detector class.)
 
 ### Partial and unconfirmed scans cannot replace a complete denominator
 

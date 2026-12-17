@@ -852,7 +852,8 @@ class TestScoringIntegrity:
         assert loaded["scoring_integrity"]["degraded"] is True
         assert loaded["scoring_integrity"]["unscored_detectors"] == {"mystery_detector": 1}
 
-    def test_synthesize_denominators_substitutes_the_finding_count(self):
+    def test_synthesize_denominators_substitutes_the_constant_lower_bound(self):
+        """Two counted findings still get the constant lower-bound denominator."""
         from amussis.engine._scoring.state_integration import (
             _synthesize_denominators,
         )
@@ -866,8 +867,8 @@ class TestScoringIntegrity:
             },
         )
 
-        assert merged == {"unused_import": 10, "mystery_detector": 2}
-        assert unscored == {"mystery_detector": 2}
+        assert merged == {"unused_import": 10, "mystery_detector": 1}
+        assert unscored == {"mystery_detector": 1}
 
     def test_unscored_detector_no_longer_yields_a_perfect_score(self, tmp_path):
         """The perfect-score cliff: findings used to be invisible at 100.

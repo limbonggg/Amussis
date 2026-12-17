@@ -1,8 +1,9 @@
 """Denominator synthesis for score recomputation.
 
 Gives a detector that reported findings without a scan denominator a
-conservative one, and keeps the subjective assessment pool the score is
-computed from. Pure functions of the findings and state they are handed."""
+pessimistic constant lower-bound denominator of 1 unit, and keeps the
+subjective assessment pool the score is computed from. Pure functions of the
+findings and state they are handed."""
 
 from __future__ import annotations
 
@@ -11,11 +12,7 @@ from collections.abc import Set as AbstractSet
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.detection import (
-    _charges_many_files,
-    _detail_mapping,
     _file_based_failures_by_mode,
-    _iter_scoring_candidates,
-    _loc_file_weight,
     issue_scoring_zone,
 )
 from amussis.engine._scoring.policy.core import ScoreMode, detector_policy, is_failure
@@ -153,36 +150,21 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
     }
 
 def _loc_weight_denominator(detector: str, issues: dict) -> int | None:
-    """Synthesize a loc-weight denominator, or ``None`` when there is nothing to score.
+    """Gate loc-weighted synthesis on a positive loc-weighted failure.
 
-    The numerator (``_file_based_failures_by_mode``) charges each finding the
-    file's loc weight via ``detection._loc_file_weight``. When every counted
-    finding charges zero there is no failing evidence to divide, and any
-    positive denominator could only fabricate a 100% pass rate: the same false
-    perfect the zone guard refuses. ``None`` abstains instead, leaving
-    the detector unscored, which is the honest read of findings that
-    contribute nothing to the score in either direction.
+    The synthesized denominator is the constant lower bound of 1 for every
+    detector, loc-weighted ones included. This gate still abstains when every
+    counted finding charges zero: the numerator
+    (``_file_based_failures_by_mode``) would be zero, and any positive
+    denominator could only fabricate a 100% pass rate — the same false perfect
+    the zone guard refuses. ``None`` leaves the detector unscored; otherwise
+    the constant unit is returned.
     """
     policy = detector_policy(detector)
     mode_failures = _file_based_failures_by_mode(detector, issues, policy)
     if not any(mode_failures[mode][1] > 0 for mode in _SYNTHESIS_MODES):
         return None
-    weight_by_file: dict[str, float] = {}
-    for issue in _iter_scoring_candidates(
-        detector, issues, policy.excluded_zones, mode="strict"
-    ):
-        if not any(is_failure(issue, mode) for mode in _SYNTHESIS_MODES):
-            continue
-        detail = _detail_mapping(issue)
-        weight = _loc_file_weight(detail)
-        file_key = str(issue.get("file", ""))
-        if _charges_many_files(issue):
-            weight_by_file[file_key] = weight_by_file.get(file_key, 0.0) + weight
-        else:
-            weight_by_file[file_key] = max(
-                weight_by_file.get(file_key, 0.0), weight
-            )
-    return max(1, round(sum(weight_by_file.values())))
+    return 1
 
 def _synthesize_denominators(
     merged: dict[str, int],
@@ -191,58 +173,52 @@ def _synthesize_denominators(
     eligible_detectors: AbstractSet[str] | None = None,
     active_findings: dict[str, tuple[int, int]] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
-    """Give a detector with findings but no denominator a conservative one.
+    """Give a detector with findings but no denominator a pessimistic one.
 
     ``compute_score_bundle`` skips any detector whose potential is ``<= 0``
     (``results/core.py:60-62``), so a detector that reports findings but never
     reports how many checks it ran contributes *nothing* to the score — the
     failure silently disappears and the score rises.
 
-    The substituted denominator is a lower bound on the checks that ran, in the
-    detector's own unit, which is what makes the reading defensible:
+    The substituted denominator is the constant lower bound of **1 unit** for
+    every detector class, so the resulting pass rate is a *lower* bound on the
+    true one (pessimistic): a detector with counted findings ran at least one
+    check, and a fixed 1 can only understate the real checks that ran. The
+    numerator is left untouched — confidence weights for check-based and
+    file-based detectors, per-file caps for file-based detectors
+    (``_file_based_failures_by_mode`` caps each file at ``_FILE_CAP_*``), and
+    loc weights for loc-weighted file-based detectors
+    (``DetectorScoringPolicy.use_loc_weight``, e.g. ``test_coverage``) all keep
+    their existing rules.
 
-    * check-based detectors: one denominator unit per counted finding. The
-      denominator is therefore a lower bound on the checks that ran, so the
-      resulting pass rate is a *lower* bound on the true one (pessimistic):
-      ``1 - weighted/counted_findings`` can only sit below the real
-      ``1 - weighted/checks_ran``, because the checks that ran are never fewer
-      than the findings they produced. It is **not**
-      generally 0%: the numerator is the confidence-weighted failure sum
-      (``_issue_weight``: 1.0 for high, 0.7 for medium and for an absent
-      confidence, 0.3 for low), so ``N`` findings of weight ``w`` score
-      ``1 - mean(w)`` — 0% only when every finding is high-confidence, 30% at
-      the default, 70% for low-confidence findings. This is the same discount
-      the numerator gets everywhere else, so the synthesizer must not bypass
-      it. The guarantee that holds for every ``w > 0`` is the one that
-      matters: the detector can never report a perfect 100 while it has open
-      findings. (``_state/schema_types.ScoringIntegrity`` restates this claim
-      and is kept in step with it.)
-    * file-based detectors (``DetectorScoringPolicy.file_based``): the
-      denominator is the number of *distinct files* carrying a counted finding
-      — the unit every file-based detector publishes its own potential in (a
-      phase reports the files it scanned, not the findings it made) and the
-      unit its numerator is capped in (``_file_based_failures_by_mode`` caps
-      each file at ``_FILE_CAP_*``). Substituting the raw finding count would
-      mix units: it would divide a capped per-file sum by a finding count. The
-      rate is therefore a *lower* bound on the true one (pessimistic) and is
-      not necessarily 0%.
-    * loc-weighted file-based detectors (``DetectorScoringPolicy.use_loc_weight``,
-      e.g. ``test_coverage``) are the one class charged in a loc unit: a file
-      count divides their loc-weighted numerator, so they use
-      ``_loc_weight_denominator`` instead — the sum of each finding-file's real
-      loc weight (``detection._loc_file_weight``), the same unit the detector's
-      own potential is counted in. No other file-based detector may take that
-      branch: none of them weights its numerator by loc, so a loc denominator
-      would divide a per-file sum by a file-cost figure and read *optimistic* —
-      the one direction this substitution must never move.
+    One counted finding therefore keeps ``1 - w``: 0% for high confidence, 30%
+    for medium and absent confidence, 70% for low confidence. Additional
+    findings can only add weighted failure mass against the fixed denominator,
+    so they can never raise the pass rate; it floors at 0% once weighted
+    failures reach 1 (a per-file-capped numerator can exceed 1 across files).
+    This is deliberately pessimistic: the synthesized score can sit far below a
+    real measurement, and for file-based or loc-weighted detectors the numerator
+    can exceed the 1-unit denominator and clamp to 0%.
+
+    Loc-weighted detectors still use ``_loc_weight_denominator`` only as a gate:
+    when every counted finding charges zero there is no failing evidence to
+    divide, and a positive denominator could only fabricate a 100% pass rate, so
+    ``None`` abstains and leaves the detector unscored. The synthesized
+    denominator itself is still 1.
+
+    A positive pre-synthesis value whose headline is incomplete remains the
+    payload denominator for sample computations and is still marked
+    synthesized; synthesis replaces only missing or zero denominators.
 
     "Counted finding" means a finding that fails in lenient, strict, or
     verified-strict mode and sits in a zone the detector scores — the same
     numerator rules the scores themselves use, so a denominator is never
-    synthesized from findings that contribute nothing. Either way the
-    detector stops scoring a perfect 100 with counted findings (including
-    verified-only debt), and the substitution is recorded in
-    ``state["scoring_integrity"]``.
+    synthesized from findings that contribute nothing. Detectors in
+    ``SCORING_EXCLUDED_DETECTORS`` stay unscored. Either way the detector stops
+    scoring a perfect 100 with counted findings (including verified-only debt),
+    and the substitution is recorded in ``state["scoring_integrity"]``.
+    (``engine.contracts.state_types.ScoringIntegrity`` restates this claim and
+    is kept in step with it.)
     """
 
     synthesized: dict[str, int] = {}
@@ -251,7 +227,7 @@ def _synthesize_denominators(
         if active_findings is not None
         else _active_findings_by_detector(issues)
     )
-    for detector, (finding_count, file_count) in findings.items():
+    for detector in findings:
         current = merged.get(detector, 0)
         # Eligibility: only a complete headline record (the caller passes
         # ``eligible_detectors`` from the persisted records) prevents the
@@ -263,12 +239,11 @@ def _synthesize_denominators(
         ):
             continue
         policy = detector_policy(detector)
-        if policy.use_loc_weight:
-            denominator = _loc_weight_denominator(detector, issues)
-            if denominator is None:
-                continue
-        else:
-            denominator = file_count if policy.file_based else finding_count
+        if (
+            policy.use_loc_weight
+            and _loc_weight_denominator(detector, issues) is None
+        ):
+            continue
         if current > 0:
             # Incomplete headline: its value remains the payload denominator
             # for sample computations, but it is not truthful measured
@@ -276,8 +251,8 @@ def _synthesize_denominators(
             # (degraded) with the denominator actually in use.
             synthesized[detector] = current
             continue
-        merged[detector] = denominator
-        synthesized[detector] = denominator
+        merged[detector] = 1
+        synthesized[detector] = 1
     return merged, synthesized
 
 def _drop_unmeasured_subjective_dimensions(state: StateModel) -> bool:
