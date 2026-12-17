@@ -46,10 +46,10 @@ def refuse_empty_output_arg(args: argparse.Namespace) -> None:
     ``--output "$OUT"`` with an unset shell variable used to reach commands
     whose ``None``/falsy checks treated the empty string as if the flag had
     never been passed: the payload printed to stdout, the promised file was
-    never written, and the invocation exited 0.  ``plan`` already refuses it
-    inside its command, but every ``--output`` declaration shares the same
-    meaning, so the guard lives once here and ``cli.main`` applies it before
-    any state is loaded or dispatched.
+    never written, and the invocation exited 0.  Every ``--output`` declaration
+    shares the same meaning, so the guard lives once here: ``cli.main`` applies
+    it before any state is loaded or dispatched, and command call sites that
+    can be invoked directly apply it too.
     """
     output = getattr(args, "output", None)
     if output is not None and not output.strip():
@@ -64,14 +64,15 @@ def refuse_existing_output(output: str) -> None:
 
     ``--output FILE`` writes the artifact the caller asked for; silently
     replacing an existing file destroys bytes the user did not ask to lose.
-    Plan and export already refuse an occupied path with a usage error, so
-    the other document-producing commands share the same guard and exit code
-    instead of quietly overwriting.
+    Every document-producing command (``plan``, ``export``, ``next``,
+    ``backlog``, ``show``) refuses through this one guard with a usage error
+    (exit 2) instead of quietly overwriting.
     """
     if Path(output).exists():
         raise UsageError(
             f"{output} already exists — refusing to overwrite. "
-            "Choose a different filename or move the existing file aside."
+            "Choose a different filename with `--output <file>`, or move "
+            "the existing file aside."
         )
 
 
