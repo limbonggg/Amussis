@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
+from amussis.engine.contracts.zones import FileZoneMap
 
 
 def _classify_convention(filename: str) -> str | None:
@@ -32,6 +33,7 @@ def detect_naming_inconsistencies(
     file_finder,
     skip_names: set[str] | None = None,
     skip_dirs: set[str] | None = None,
+    zone_map: FileZoneMap | None = None,
 ) -> tuple[list[dict], int]:
     """Find directories where minority naming convention is significant.
 
@@ -58,6 +60,11 @@ def detect_naming_inconsistencies(
         if convention:
             dir_files[dirname][convention].append(filename)
 
+    scored_dirs = set(dir_files)
+    if zone_map is not None:
+        scored_dirs = {
+            dirname for dirname in dir_files if zone_map.has_scored_files(dirname)
+        }
     entries = []
     for dirname, conventions in dir_files.items():
         if len(conventions) < 2:
@@ -75,22 +82,23 @@ def detect_naming_inconsistencies(
             if len(conv_files) / total < 0.15:
                 continue
 
-            entries.append(
-                {
-                    "directory": rel_to_project(dirname),
-                    "majority": majority_name,
-                    "majority_count": len(majority_files),
-                    "minority": conv_name,
-                    "minority_count": len(conv_files),
-                    "total_files": total,
-                    "outliers": sorted(conv_files)[:10],
-                }
-            )
+            entry = {
+                "directory": rel_to_project(dirname),
+                "majority": majority_name,
+                "majority_count": len(majority_files),
+                "minority": conv_name,
+                "minority_count": len(conv_files),
+                "total_files": total,
+                "outliers": sorted(conv_files)[:10],
+            }
+            if zone_map is not None and dirname not in scored_dirs:
+                entry["scoring_excluded"] = True
+            entries.append(entry)
 
     return sorted(
         entries,
         key=lambda e: (-e["minority_count"], e["directory"], e["minority"]),
-    ), len(dir_files)
+    ), len(scored_dirs)
 
 
 __all__ = ["detect_naming_inconsistencies"]

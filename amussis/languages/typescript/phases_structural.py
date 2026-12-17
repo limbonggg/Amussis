@@ -100,6 +100,7 @@ def _detect_flat_dirs(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue
         path,
         file_finder=lang.file_finder,
         config=flat_dirs_detector_mod.FlatDirDetectionConfig(),
+        zone_map=lang.zone_map,
     )
     return make_flat_dir_issues(flat_entries, log), dir_count
 

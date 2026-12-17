@@ -196,6 +196,7 @@ def run_structural_phase(
         path,
         file_finder=lang.file_finder,
         config=FlatDirDetectionConfig(),
+        zone_map=lang.zone_map,
     )
     results.extend(make_flat_dir_issues(flat_entries, log_fn))
 

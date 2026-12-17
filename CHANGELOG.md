@@ -131,11 +131,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   now describes `AMUSSIS_REVIEW_ANCHOR_KEY` as blind-packet byte authenticity
   shared with the agent harness, not a blanket trust switch.
 - **Area-scoped findings keep their directory zones and scoring population.**
-  `patterns` and `flat_dirs` issues are classified from the common zone of the
-  files beneath their directory/area; generated evidence is skipped before it
-  can shape aggregate pattern results, and scan-only pattern fragmentation in
-  unscored areas stays visible with `scoring_excluded` metadata instead of
-  charging production scoring denominators.
+  `patterns`, `flat_dirs`, and `naming` issues are classified from the common
+  zone of the files beneath their directory/area; generated evidence is skipped
+  before it can shape aggregate pattern results, and directories without any
+  scored file beneath them no longer inflate the `flat_dirs` or `naming`
+  denominators. Scan-only findings in unscored areas stay visible with
+  `scoring_excluded` metadata instead of charging production scoring
+  denominators.
 - **TypeScript and Python detector denominators are measured, not finding
   counts.** TypeScript props counts candidate prop interfaces and passthrough
   components; Python props counts candidate functions; TypeScript exports and

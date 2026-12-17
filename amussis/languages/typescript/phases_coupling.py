@@ -192,29 +192,31 @@ def detect_ts_naming_inconsistencies(
         file_finder=lang.file_finder,
         skip_names=TS_SKIP_NAMES,
         skip_dirs=TS_SKIP_DIRS,
+        zone_map=lang.zone_map,
     )
     results: list[Issue] = []
     for entry in naming_entries:
-        results.append(
-            make_issue(
-                "naming",
-                entry["directory"],
-                entry["minority"],
-                tier=3,
-                confidence="low",
-                summary=(
-                    f"Naming inconsistency: {entry['minority_count']} {entry['minority']} files "
-                    f"in {entry['majority']}-majority dir ({entry['total_files']} total)"
-                ),
-                detail={
-                    "majority": entry["majority"],
-                    "majority_count": entry["majority_count"],
-                    "minority": entry["minority"],
-                    "minority_count": entry["minority_count"],
-                    "outliers": entry["outliers"],
-                },
-            )
+        issue = make_issue(
+            "naming",
+            entry["directory"],
+            entry["minority"],
+            tier=3,
+            confidence="low",
+            summary=(
+                f"Naming inconsistency: {entry['minority_count']} {entry['minority']} files "
+                f"in {entry['majority']}-majority dir ({entry['total_files']} total)"
+            ),
+            detail={
+                "majority": entry["majority"],
+                "majority_count": entry["majority_count"],
+                "minority": entry["minority"],
+                "minority_count": entry["minority_count"],
+                "outliers": entry["outliers"],
+            },
         )
+        if entry.get("scoring_excluded") is True:
+            issue["scoring_excluded"] = True
+        results.append(issue)
     return results, total_dirs
 
 

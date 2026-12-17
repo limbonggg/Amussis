@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
+from amussis.engine.contracts.zones import FileZoneMap
+
 from .config import (
     DEFAULT_THIN_WRAPPER_NAMES,
     THIN_WRAPPER_NAMES,
@@ -37,6 +39,7 @@ def detect_flat_dirs(
     path: Path,
     file_finder,
     config: FlatDirDetectionConfig | None = None,
+    zone_map: FileZoneMap | None = None,
     **legacy_settings: object,
 ) -> tuple[list[dict], int]:
     """Find overloaded/fragmented directories using count and fan-out heuristics."""
@@ -109,8 +112,14 @@ def detect_flat_dirs(
     if not thin_names:
         thin_names = set(THIN_WRAPPER_NAMES)
 
+    ordered_dirs = sorted(tracked_dirs)
+    scored_dirs = set(ordered_dirs)
+    if zone_map is not None:
+        scored_dirs = {
+            dir_path for dir_path in ordered_dirs if zone_map.has_scored_files(dir_path)
+        }
     entries: list[dict] = []
-    for dir_path in sorted(tracked_dirs):
+    for dir_path in ordered_dirs:
         file_count = int(dir_counts.get(dir_path, 0))
         direct_children = child_dirs.get(dir_path, set())
         direct_child_count = len(direct_children)
@@ -157,7 +166,11 @@ def detect_flat_dirs(
         )
         if thin_wrapper is not None:
             entries.append(thin_wrapper)
-    return sort_entries(entries), len(tracked_dirs)
+    if zone_map is not None:
+        for entry in entries:
+            if entry["directory"] not in scored_dirs:
+                entry["scoring_excluded"] = True
+    return sort_entries(entries), len(scored_dirs)
 
 
 __all__ = ["detect_flat_dirs"]

@@ -48,7 +48,7 @@ REVIEW_COVERAGE_EXCLUDED_ZONES = frozenset(
 # Detector issues whose ``file`` field names a directory/area rather than one
 # source file. Their zone is the common zone of the classified files beneath
 # that directory, not a direct-file lookup that would default to production.
-DIRECTORY_ISSUE_DETECTORS = frozenset({"flat_dirs", "patterns"})
+DIRECTORY_ISSUE_DETECTORS = frozenset({"flat_dirs", "naming", "patterns"})
 
 
 def normalize_zone(zone: object) -> Zone | None:
@@ -273,8 +273,7 @@ class FileZoneMap:
 
         return Zone.PRODUCTION
 
-    def get_directory(self, path: str) -> Zone:
-        """Get the common zone for classified files beneath a directory."""
+    def _relative_directory(self, path: str) -> PurePath:
         rel_path = path
         if self._rel_fn is not None:
             try:
@@ -285,8 +284,20 @@ class FileZoneMap:
                     f"resolve a repo-relative path for {path!r} (directory zone)",
                     exc,
                 )
+        return PurePath(rel_path)
 
-        directory = PurePath(rel_path)
+    def has_scored_files(self, path: str) -> bool:
+        """Whether any file beneath a directory belongs to a scored zone."""
+        directory = self._relative_directory(path)
+        return any(
+            zone not in EXCLUDED_ZONES
+            for file_path, zone in self._rel_map.items()
+            if PurePath(file_path).is_relative_to(directory)
+        )
+
+    def get_directory(self, path: str) -> Zone:
+        """Get the common zone for classified files beneath a directory."""
+        directory = self._relative_directory(path)
         zones = {
             zone
             for file_path, zone in self._rel_map.items()
