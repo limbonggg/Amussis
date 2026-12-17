@@ -145,16 +145,22 @@ def command_runtime(
 def read_only_mode(args: argparse.Namespace) -> bool:
     """True when the invocation promises to leave state, plan and config untouched.
 
-    ``check`` is a gate over stored evidence; ``review --validate-import``
-    prints that no state changed. Loading their runtime write-capably would
-    migrate configuration and consolidate or quarantine state before they run,
-    so the CLI skips its preload and they build a read-only runtime.
+    ``check`` is a gate over stored evidence; ``review --validate-import``,
+    ``review --coverage`` and the ``--dry-run`` previews of ``--import`` and
+    ``--merge`` print that nothing changed. Loading their runtime
+    write-capably would migrate configuration and consolidate or quarantine
+    state before they run, so the CLI skips its preload and they build a
+    read-only runtime.
     """
     command = getattr(args, "command", None)
     if command == "check":
         return True
-    return command == "review" and bool(
-        getattr(args, "validate_import_file", None)
+    if command != "review":
+        return False
+    if getattr(args, "validate_import_file", None) or getattr(args, "coverage", False):
+        return True
+    return bool(getattr(args, "dry_run", False)) and bool(
+        getattr(args, "merge", False) or getattr(args, "import_file", None)
     )
 
 

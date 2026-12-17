@@ -427,14 +427,17 @@ def print_execution_or_reveal(
         )
 
 
-def show_score_with_plan_context(state: StateModel, prev: ScoreSnapshot) -> None:
+def show_score_with_plan_context(
+    state: StateModel, prev: ScoreSnapshot, *, read_only: bool = False
+) -> None:
     """Load plan (best-effort) and show frozen or live score context.
 
     Encapsulates the common load_plan + PLAN_LOAD_EXCEPTIONS + reveal
-    choreography so command modules don't each repeat it.
+    choreography so command modules don't each repeat it. ``read_only`` keeps
+    a preview from preserving pre-repair plan copies while displaying.
     """
     try:
-        plan = load_plan()
+        plan = load_plan(read_only=read_only)
     except PLAN_LOAD_EXCEPTIONS as exc:
         _logger.debug("score display skipped plan-aware context", exc_info=exc)
         plan = None

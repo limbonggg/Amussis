@@ -94,7 +94,7 @@ def test_do_merge_dry_run_reports_groups_without_persisting(
     state["work_items"] = {first["id"]: first, second["id"]: second}
     runtime = _runtime_with_state(state, tmp_path / "state.json")
 
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda *_a, **_k: None)
@@ -134,7 +134,7 @@ def test_do_merge_marks_duplicates_and_persists_state(
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
 
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {"summary": "narrative"})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
@@ -188,7 +188,7 @@ def test_do_merge_dry_run_includes_duplicate_confirmed_concerns(
     state = state_mod.empty_state()
     state["work_items"] = {first["id"]: first, second["id"]: second}
     runtime = _runtime_with_state(state, tmp_path / "state.json")
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda *_a, **_k: None)
@@ -213,7 +213,7 @@ def test_do_merge_persists_duplicate_confirmed_concern_merge(
     runtime = _runtime_with_state(state, tmp_path / "state.json")
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
@@ -245,7 +245,7 @@ def test_do_merge_ignores_scan_origin_concern_signals(
     state = state_mod.empty_state()
     state["work_items"] = {first["id"]: first, second["id"]: second}
     runtime = _runtime_with_state(state, tmp_path / "state.json")
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda *_a, **_k: None)
@@ -273,7 +273,7 @@ def test_do_merge_does_not_merge_confirmed_concerns_on_different_targets(
     runtime = _runtime_with_state(state, tmp_path / "state.json")
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
@@ -340,7 +340,7 @@ def test_do_merge_excludes_suppressed_concern_that_would_win_ranking(
     runtime = _runtime_with_state(state, tmp_path / "state.json")
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
@@ -458,7 +458,7 @@ def test_merge_similarity_one_keeps_distinct_holistic_concepts_apart(
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
 
-    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {"summary": "narrative"})
     monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))

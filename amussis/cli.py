@@ -48,6 +48,7 @@ from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.plan_state import plan_path_for_state
 from amussis import state_scoring as _state_scoring  # noqa: F401  (bootstrap: subscribes policy registration sync)
 from amussis.state_io import get_state_dir, resolve_state_path, state_dir_anchor
+from amussis.engine.state_api import load_state_read_only
 from amussis.state_io import load_state
 
 logger = logging.getLogger(__name__)
@@ -188,8 +189,7 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     ``_default_plugins_dir``), not a scan target, and filling a scan default
     here would point a bare ``plugins trust`` at the project root instead.
     ``skill install --path`` is likewise an install dir, not a scan target.
-    ``main()`` refuses an empty target before this runs, so the exemption
-    does not reopen the empty-``--path`` hole.
+    ``main()`` refuses an empty target first, so this exemption is no hole.
     """
     if getattr(args, "command", None) in {"plugins", "skill"}:
         return
@@ -202,13 +202,13 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     if getattr(args, "command", None) == "review":
         try:
             state_file = state_path(args)
-            if state_file and not read_only_mode(args):
-                saved = load_state(state_file)
-                saved_path = scan_path_of(saved)
+            if state_file:
+                load = load_state_read_only if read_only_mode(args) else load_state
+                saved_path = scan_path_of(load(state_file))
                 if saved_path:
                     args.path = str((runtime_root / saved_path).resolve())
                     return
-        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, CommandError) as exc:
             log_best_effort_failure(logger, "resolve default review path from saved state", exc)
     lang = resolve_lang(args)
     default_path = get_default_scan_path(

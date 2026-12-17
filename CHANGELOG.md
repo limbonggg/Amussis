@@ -143,6 +143,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
   no longer migrates configuration, strips embedded state config or
   consolidates legacy per-language state files before validating a payload,
   so the printed "No state changes were made" is true on every layout.
+- **`review --coverage` and the review dry runs read without writing.**
+  `review --coverage`, `review --merge --dry-run` and `review --import
+  --dry-run` no longer migrate configuration, consolidate legacy
+  per-language state files, or preserve pre-repair state and plan copies
+  before reporting, so the coverage report's read-only guarantee and the dry
+  runs' "no state changes" hold even on a repairable or legacy layout (a
+  layout that cannot be read without writing is refused, exit 3, until a
+  write-capable command consolidates it). All read-only review modes also
+  keep honoring the scan path recorded by a subpath scan instead of falling
+  back to the project root, so language detection and payload validation
+  use the scanned language on polyglot projects.
 - **Docs and help match runtime behavior.** Consumer CI docs install a pinned
   Amussis into an isolated venv before scanning and gate with `amussis check`
   (no PyPI release exists); scan exits 0 whenever it runs regardless of
