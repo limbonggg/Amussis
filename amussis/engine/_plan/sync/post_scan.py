@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
 from amussis.engine._plan.schema import empty_plan
@@ -247,7 +248,7 @@ def _restore_persisted_state(state: StateModel, target_path: Path | None) -> boo
     if target_path is None or not target_path.exists():
         return False
     try:
-        payload = json.loads(target_path.read_text(encoding="utf-8"))
+        payload = json.loads(read_document_text(target_path))
     except JSON_PARSE_EXCEPTIONS as exc:
         logger.warning(
             "Could not restore persisted state from %s after failed plan "

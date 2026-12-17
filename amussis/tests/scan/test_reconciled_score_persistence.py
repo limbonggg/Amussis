@@ -323,6 +323,27 @@ def test_failed_reconcile_save_does_not_leak_into_enclosing_scan_write(
     assert any(e["event_type"] == "scan_complete" for e in events)
 
 
+def test_restore_persisted_state_rejects_an_oversized_checkpoint(
+    tmp_path, monkeypatch, caplog
+):
+    from amussis.base.discovery import backup_rotation
+
+    target = tmp_path / "state.json"
+    target.write_text(
+        json.dumps({"work_items": {}, "pad": "x" * 64}),
+        encoding="utf-8",
+    )
+    state = {"work_items": {"kept": {"status": "open"}}}
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 32)
+    with caplog.at_level(
+        logging.WARNING, logger="amussis.engine._plan.sync.post_scan"
+    ):
+        restored = post_scan_mod._restore_persisted_state(state, target)
+    assert restored is False
+    assert state == {"work_items": {"kept": {"status": "open"}}}
+    assert "exceeds the 32-byte read cap" in caplog.text
+
+
 def test_completed_cycle_reveal_is_available_once_and_not_saved(scan_fixture, capsys):
     runtime, plan, skipped, active = scan_fixture
     plan["queue_order"] = []
