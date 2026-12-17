@@ -115,9 +115,17 @@ def tsx_passthrough_pattern(name: str) -> str:
     return rf"\b{escaped}\s*=\s*\{{\s*{escaped}\s*\}}"
 
 
-def detect_passthrough_components(path: Path) -> list[dict]:
-    """Detect React components where most props are same-name forwarded to children."""
+def detect_passthrough_components_result(path: Path) -> tuple[list[dict], int]:
+    """Detect React components where most props are same-name forwarded to children.
+
+    Returns ``(entries, candidates)``.  ``candidates`` is the measured
+    population the rule evaluates: component declarations with at least four
+    destructured props.  It is counted before the passthrough/tier gates, so a
+    clean candidate still contributes a positive denominator and findings do
+    not change it.
+    """
     entries = []
+    candidates = 0
     for filepath in find_tsx_files(path):
         try:
             p = (
@@ -141,6 +149,7 @@ def detect_passthrough_components(path: Path) -> list[dict]:
                 props = extract_props(destructured)
                 if len(props) < 4:
                     continue
+                candidates += 1
 
                 body = content[match.end() :]
                 passthrough, direct = classify_params(
@@ -172,11 +181,21 @@ def detect_passthrough_components(path: Path) -> list[dict]:
                     }
                 )
 
-    return sorted(entries, key=lambda entry: (-entry["passthrough"], -entry["ratio"]))
+    return (
+        sorted(entries, key=lambda entry: (-entry["passthrough"], -entry["ratio"])),
+        candidates,
+    )
+
+
+def detect_passthrough_components(path: Path) -> list[dict]:
+    """Detect React components where most props are same-name forwarded to children."""
+    entries, _ = detect_passthrough_components_result(path)
+    return entries
 
 
 __all__ = [
     "detect_passthrough_components",
+    "detect_passthrough_components_result",
     "extract_props",
     "extract_ts_components",
     "tsx_passthrough_pattern",

@@ -291,7 +291,7 @@ def test_phase_smells_aggregates_smells_and_react_issues(monkeypatch) -> None:
 
     issues, potentials = phases_smells_mod.phase_smells(Path("."), lang)
     assert len(issues) >= 5
-    assert potentials == {"smells": 9, "react": 4}
+    assert potentials == {"smells": 9, "react": 8}
 
 
 def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths(monkeypatch) -> None:
@@ -342,21 +342,24 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
     )
     monkeypatch.setattr(
         phases_structural_mod,
-        "detect_passthrough_components",
-        lambda _path: [
-            {
-                "file": "src/view.tsx",
-                "component": "Wrapper",
-                "tier": 3,
-                "confidence": "medium",
-                "passthrough": 8,
-                "total_props": 10,
-                "ratio": 0.8,
-                "line": 20,
-                "passthrough_props": ["a"],
-                "direct_props": ["b"],
-            }
-        ],
+        "detect_passthrough_components_result",
+        lambda _path: (
+            [
+                {
+                    "file": "src/view.tsx",
+                    "component": "Wrapper",
+                    "tier": 3,
+                    "confidence": "medium",
+                    "passthrough": 8,
+                    "total_props": 10,
+                    "ratio": 0.8,
+                    "line": 20,
+                    "passthrough_props": ["a"],
+                    "direct_props": ["b"],
+                }
+            ],
+            5,
+        ),
     )
 
     issues, potentials = phases_structural_mod.phase_structural(Path("."), lang)
@@ -364,7 +367,7 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
     assert lang.complexity_map["src/complex.ts"] == 22
     # "satd": 1 — file_finder returns one file ("src/a.ts") which does not
     # exist under Path("."), so SATD examines it and finds no markers.
-    assert potentials == {"structural": 8, "flat_dirs": 3, "satd": 1, "props": 12}
+    assert potentials == {"structural": 8, "flat_dirs": 3, "satd": 1, "props": 17}
 
 
 def test_phases_coupling_helpers_and_orchestration(monkeypatch) -> None:

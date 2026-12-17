@@ -9,6 +9,7 @@ from amussis.languages.typescript.detectors.react.context import (
 )
 from amussis.languages.typescript.detectors.react.hook_bloat import (
     _count_return_fields,
+    detect_boolean_state_explosion,
     detect_hook_return_bloat,
 )
 from amussis.languages.typescript.detectors.react.state_sync import (
@@ -72,7 +73,7 @@ class TestDetectStateSync:
         assert len(entries) == 0
 
     def test_skips_file_without_usestate(self, tmp_path):
-        """Files without useState should not produce any entries."""
+        """Files without useState produce no entries but still measure useEffect."""
 
         _write(
             tmp_path,
@@ -87,8 +88,40 @@ class TestDetectStateSync:
                 "}\n"
             ),
         )
-        entries, _ = detect_state_sync(tmp_path)
+        entries, total_effects = detect_state_sync(tmp_path)
         assert len(entries) == 0
+        assert total_effects == 1
+
+    def test_effect_population_independent_of_setter_finding(self, tmp_path):
+        """The same useEffect is counted whether or not it only calls setters."""
+
+        component = tmp_path / "Component.tsx"
+        component.write_text(
+            "import { useState, useEffect } from 'react';\n"
+            "function Component({ value }) {\n"
+            "  const [derived, setDerived] = useState(0);\n"
+            "  useEffect(() => {\n"
+            "    setDerived(value * 2);\n"
+            "  }, [value]);\n"
+            "  return <div>{derived}</div>;\n"
+            "}\n"
+        )
+        finding_entries, finding_effects = detect_state_sync(tmp_path)
+        assert len(finding_entries) == 1
+
+        component.write_text(
+            "import { useState, useEffect } from 'react';\n"
+            "function Component({ value }) {\n"
+            "  const [derived, setDerived] = useState(0);\n"
+            "  useEffect(() => {\n"
+            "    document.title = String(value);\n"
+            "  }, [value]);\n"
+            "  return <div>{derived}</div>;\n"
+            "}\n"
+        )
+        clean_entries, clean_effects = detect_state_sync(tmp_path)
+        assert clean_entries == []
+        assert clean_effects == finding_effects == 1
 
     def test_multiple_setters_in_one_effect(self, tmp_path):
         """useEffect calling multiple setters from the same component."""
@@ -327,6 +360,71 @@ class TestDetectHookReturnBloat:
         entries, _ = detect_hook_return_bloat(tmp_path)
         assert len(entries) == 2
         assert entries[0]["field_count"] >= entries[1]["field_count"]
+
+
+class TestDetectBooleanStateExplosion:
+    def test_candidate_counted_before_finding_gate(self, tmp_path):
+        """Two boolean states are a measured candidate but not a finding."""
+
+        _write(
+            tmp_path,
+            "Panel.tsx",
+            (
+                "import { useState } from 'react';\n"
+                "function Panel() {\n"
+                "  const [isOpen, setIsOpen] = useState(false);\n"
+                "  const [isReady, setIsReady] = useState<boolean>(false);\n"
+                "  return <div>{isOpen}{isReady}</div>;\n"
+                "}\n"
+            ),
+        )
+        entries, total_components = detect_boolean_state_explosion(tmp_path)
+        assert entries == []
+        assert total_components == 1
+
+    def test_candidate_population_independent_of_findings(self, tmp_path):
+        """Crossing the finding threshold does not change the candidate count."""
+
+        component = tmp_path / "Panel.tsx"
+        component.write_text(
+            "import { useState } from 'react';\n"
+            "function Panel() {\n"
+            "  const [isOpen, setIsOpen] = useState(false);\n"
+            "  const [isReady, setIsReady] = useState(false);\n"
+            "  return <div>{isOpen}{isReady}</div>;\n"
+            "}\n"
+        )
+        clean_entries, clean_components = detect_boolean_state_explosion(tmp_path)
+        assert clean_entries == []
+        assert clean_components == 1
+
+        component.write_text(
+            "import { useState } from 'react';\n"
+            "function Panel() {\n"
+            "  const [isOpen, setIsOpen] = useState(false);\n"
+            "  const [hasError, setHasError] = useState(false);\n"
+            "  const [canSubmit, setCanSubmit] = useState(false);\n"
+            "  const [showModal, setShowModal] = useState(false);\n"
+            "  return <div />;\n"
+            "}\n"
+        )
+        finding_entries, finding_components = detect_boolean_state_explosion(
+            tmp_path
+        )
+        assert len(finding_entries) == 1
+        assert finding_components == clean_components
+
+    def test_no_boolean_state_not_counted(self, tmp_path):
+        """A TSX file without boolean useState hooks contributes no candidate."""
+
+        _write(
+            tmp_path,
+            "Plain.tsx",
+            "export function Plain() {\n  return <div />;\n}\n",
+        )
+        entries, total_components = detect_boolean_state_explosion(tmp_path)
+        assert entries == []
+        assert total_components == 0
 
 
 class TestCountReturnFields:

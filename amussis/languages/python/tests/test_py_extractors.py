@@ -3,13 +3,16 @@
 import textwrap
 from pathlib import Path
 
+from amussis.languages.framework import get_lang, make_lang_run
 from amussis.languages.python.extractors import (
     detect_passthrough_functions,
+    detect_passthrough_functions_result,
     extract_py_classes,
     extract_py_functions,
     extract_py_params,
     normalize_py_body,
 )
+from amussis.languages.python.phases import phase_structural
 
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> str:
@@ -545,3 +548,100 @@ class TestDetectPassthrough:
         entries = detect_passthrough_functions(tmp_path)
         names = [e["function"] for e in entries]
         assert "small" not in names
+
+    def test_result_counts_clean_candidate_function(self, tmp_path):
+        fp = tmp_path / "transform.py"
+        fp.write_text(
+            textwrap.dedent("""\
+            def transform(a, b, c, d):
+                x = a + b
+                y = c * d
+                return x + y
+        """)
+        )
+        entries, candidates = detect_passthrough_functions_result(tmp_path)
+        assert entries == []
+        assert candidates == 1
+
+    def test_result_candidates_independent_of_findings(self, tmp_path):
+        fp = tmp_path / "module.py"
+        fp.write_text(
+            textwrap.dedent("""\
+            def transform(a, b, c, d):
+                x = a + b
+                y = c * d
+                return x + y
+        """)
+        )
+        clean_entries, clean_candidates = detect_passthrough_functions_result(tmp_path)
+        assert clean_entries == []
+        assert clean_candidates == 1
+
+        fp.write_text(
+            textwrap.dedent("""\
+            def wrapper(a, b, c, d, e):
+                return inner(a=a, b=b, c=c, d=d, e=e)
+        """)
+        )
+        finding_entries, finding_candidates = detect_passthrough_functions_result(
+            tmp_path
+        )
+        assert len(finding_entries) == 1
+        assert finding_candidates == clean_candidates == 1
+        assert detect_passthrough_functions(tmp_path) == finding_entries
+
+    def test_result_below_param_minimum_not_candidate(self, tmp_path):
+        fp = tmp_path / "small.py"
+        fp.write_text(
+            textwrap.dedent("""\
+            def small(a, b, c):
+                x = a + b
+                return x + c
+        """)
+        )
+        entries, candidates = detect_passthrough_functions_result(tmp_path)
+        assert entries == []
+        assert candidates == 0
+
+
+class TestPassthroughPropsPhaseDenominator:
+    def test_clean_candidate_function_has_positive_props_potential(self, tmp_path):
+        (tmp_path / "transform.py").write_text(
+            textwrap.dedent("""\
+            def transform(a, b, c, d):
+                x = a + b
+                y = c * d
+                return x + y
+        """)
+        )
+        lang = make_lang_run(get_lang("python"))
+        issues, potentials = phase_structural(tmp_path, lang)
+        props_issues = [issue for issue in issues if issue["detector"] == "props"]
+        assert props_issues == []
+        assert potentials["props"] == 1
+
+    def test_props_potential_independent_of_findings(self, tmp_path):
+        module = tmp_path / "module.py"
+        module.write_text(
+            textwrap.dedent("""\
+            def transform(a, b, c, d):
+                x = a + b
+                y = c * d
+                return x + y
+        """)
+        )
+        clean_lang = make_lang_run(get_lang("python"))
+        clean_issues, clean_potentials = phase_structural(tmp_path, clean_lang)
+        assert [i for i in clean_issues if i["detector"] == "props"] == []
+
+        module.write_text(
+            textwrap.dedent("""\
+            def wrapper(a, b, c, d, e):
+                return inner(a=a, b=b, c=c, d=d, e=e)
+        """)
+        )
+        finding_lang = make_lang_run(get_lang("python"))
+        finding_issues, finding_potentials = phase_structural(tmp_path, finding_lang)
+        props_issues = [i for i in finding_issues if i["detector"] == "props"]
+        assert len(props_issues) == 1
+        assert finding_potentials["props"] == clean_potentials["props"] == 1

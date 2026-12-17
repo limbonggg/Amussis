@@ -144,7 +144,13 @@ def _count_return_fields(func_body: str) -> int | None:
 
 
 def detect_boolean_state_explosion(path: Path) -> tuple[list[dict], int]:
-    """Find components with 3+ boolean useState hooks suggesting state explosion."""
+    """Find components with 3+ boolean useState hooks suggesting state explosion.
+
+    Returns ``(entries, total_components)`` where ``total_components`` counts
+    every candidate component declaring at least one boolean useState hook,
+    counted before the >=3 finding gate so the population is independent of
+    findings.
+    """
     entries = []
     total_components = 0
     bool_state_re = re.compile(
@@ -164,10 +170,12 @@ def detect_boolean_state_explosion(path: Path) -> tuple[list[dict], int]:
             continue
 
         matches = list(bool_state_re.finditer(content))
+        if not matches:
+            continue
+        total_components += 1
         if len(matches) < 3:
             continue
 
-        total_components += 1
         states = [
             (m.group(1), m.group(2), content[: m.start()].count("\n") + 1)
             for m in matches

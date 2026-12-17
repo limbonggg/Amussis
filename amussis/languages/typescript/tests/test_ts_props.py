@@ -5,6 +5,10 @@ from pathlib import Path
 import pytest
 
 from amussis.languages.typescript.detectors.props import detect_prop_interface_bloat
+from amussis.languages.typescript.extractors_components import (
+    detect_passthrough_components,
+    detect_passthrough_components_result,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -140,3 +144,78 @@ class TestDetectPropInterfaceBloat:
         entries, _ = detect_prop_interface_bloat(tmp_path)
         assert len(entries) == 1
         assert entries[0]["kind"] == "state"
+
+
+class TestDetectPassthroughComponents:
+    def test_clean_candidate_has_positive_population(self, tmp_path):
+        """A component with four destructured props is measured without a finding."""
+
+        _write(
+            tmp_path,
+            "Card.tsx",
+            (
+                "export function Card({ title, body, footer, meta }) {\n"
+                "  return <div />;\n"
+                "}\n"
+            ),
+        )
+        entries, candidates = detect_passthrough_components_result(tmp_path)
+        assert entries == []
+        assert candidates == 1
+
+    def test_population_independent_of_findings(self, tmp_path):
+        """Flagging the component does not change the measured candidate count."""
+
+        component = tmp_path / "Card.tsx"
+        component.write_text(
+            "export function Card({ title, body, footer, meta }) {\n"
+            "  return <div />;\n"
+            "}\n"
+        )
+        clean_entries, clean_candidates = detect_passthrough_components_result(
+            tmp_path
+        )
+        assert clean_entries == []
+        assert clean_candidates == 1
+
+        component.write_text(
+            "export function Card({ title, body, footer, meta }) {\n"
+            "  return (\n"
+            "    <Child title={title} body={body} footer={footer} meta={meta} />\n"
+            "  );\n"
+            "}\n"
+        )
+        finding_entries, finding_candidates = detect_passthrough_components_result(
+            tmp_path
+        )
+        assert len(finding_entries) == 1
+        assert finding_candidates == clean_candidates
+
+    def test_arrow_component_counts_as_candidate_and_finding(self, tmp_path):
+        """Arrow components are measured through the same list-returning wrapper."""
+
+        _write(
+            tmp_path,
+            "Button.tsx",
+            (
+                "export const Button = ({ a, b, c, d }) => (\n"
+                "  <Child a={a} b={b} c={c} d={d} />\n"
+                ");\n"
+            ),
+        )
+        entries, candidates = detect_passthrough_components_result(tmp_path)
+        assert candidates == 1
+        assert len(entries) == 1
+        assert detect_passthrough_components(tmp_path) == entries
+
+    def test_component_below_prop_minimum_not_candidate(self, tmp_path):
+        """Components with fewer than four destructured props are not measured."""
+
+        _write(
+            tmp_path,
+            "Small.tsx",
+            "export const Small = ({ a, b, c }) => <div>{a}{b}{c}</div>;\n",
+        )
+        entries, candidates = detect_passthrough_components_result(tmp_path)
+        assert entries == []
+        assert candidates == 0

@@ -228,9 +228,16 @@ def _passthrough_return_statement(
     return statement
 
 
-def detect_passthrough_functions(path: Path) -> list[dict]:
-    """Detect pure Python wrappers where most params are same-name forwarded."""
+def detect_passthrough_functions_result(path: Path) -> tuple[list[dict], int]:
+    """Detect pure Python wrappers where most params are same-name forwarded.
+
+    Returns ``(entries, candidates)``.  ``candidates`` counts every top-level
+    function with at least four parameters — the population the rule
+    evaluates — before the wrapper/decorator/tier gates, so the denominator is
+    independent of findings.
+    """
     entries = []
+    candidates = 0
     for filepath in find_py_files(path):
         content = read_file(filepath)
         if content is None:
@@ -251,6 +258,7 @@ def detect_passthrough_functions(path: Path) -> list[dict]:
             params = _function_param_names(node)
             if len(params) < 4:
                 continue
+            candidates += 1
             return_statement = _passthrough_return_statement(node, params)
             if return_statement is None:
                 continue
@@ -293,11 +301,21 @@ def detect_passthrough_functions(path: Path) -> list[dict]:
                 }
             )
 
-    return sorted(entries, key=lambda e: (-e["passthrough"], -e["ratio"]))
+    return (
+        sorted(entries, key=lambda e: (-e["passthrough"], -e["ratio"])),
+        candidates,
+    )
+
+
+def detect_passthrough_functions(path: Path) -> list[dict]:
+    """Detect pure Python wrappers where most params are same-name forwarded."""
+    entries, _ = detect_passthrough_functions_result(path)
+    return entries
 
 
 __all__ = [
     "detect_passthrough_functions",
+    "detect_passthrough_functions_result",
     "extract_py_classes",
     "extract_py_functions",
     "extract_py_params",

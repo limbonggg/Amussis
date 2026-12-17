@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.languages.typescript.phases_coupling as phases_coupling_mod
+import amussis.languages.typescript.phases_smells as phases_smells_mod
 import amussis.languages.typescript.phases_structural as phases_structural_mod
 from amussis.engine.detectors.coupling import CouplingEdgeCounts
 
@@ -57,8 +58,8 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
         lambda _p: [],
     )
     monkeypatch.setattr(
-        "amussis.languages.typescript.extractors_components.detect_passthrough_components",
-        lambda _p: [],
+        "amussis.languages.typescript.phases_structural.detect_passthrough_components_result",
+        lambda _p: ([], 0),
     )
     monkeypatch.setattr(
         "amussis.languages.typescript.detectors.concerns.detect_mixed_concerns",
@@ -88,6 +89,151 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
     assert set(captured.keys()) == {"large_threshold", "complexity_threshold"}
     assert captured["large_threshold"] == 777
     assert captured["complexity_threshold"] == 33
+
+
+class _PropsLang(_FakeLang):
+    props_threshold = 14
+
+
+def test_phase_structural_props_denominator_is_positive_and_findings_independent(
+    tmp_path: Path,
+):
+    """A clean passthrough candidate measures positive; flagging it keeps it."""
+
+    component = tmp_path / "Card.tsx"
+    component.write_text(
+        "export function Card({ title, body, footer, meta }) {\n"
+        "  return <div />;\n"
+        "}\n"
+    )
+    clean_issues, clean_potentials = phases_structural_mod.phase_structural(
+        tmp_path, _PropsLang()
+    )
+    assert clean_potentials["props"] == 1
+    assert [i for i in clean_issues if i["detector"] == "props"] == []
+
+    component.write_text(
+        "export function Card({ title, body, footer, meta }) {\n"
+        "  return (\n"
+        "    <Child title={title} body={body} footer={footer} meta={meta} />\n"
+        "  );\n"
+        "}\n"
+    )
+    finding_issues, finding_potentials = phases_structural_mod.phase_structural(
+        tmp_path, _PropsLang()
+    )
+    assert [i for i in finding_issues if i["detector"] == "props"] != []
+    assert finding_potentials["props"] == clean_potentials["props"] == 1
+
+
+def test_phase_structural_props_denominator_counts_disjoint_candidate_units(
+    tmp_path: Path,
+):
+    """Interface and component declarations each count once, not per finding."""
+
+    component = tmp_path / "Card.tsx"
+    component.write_text(
+        "interface CardProps {\n"
+        "  title: string;\n"
+        "  body: string;\n"
+        "  footer: string;\n"
+        "  meta: string;\n"
+        "}\n"
+        "export function Card({ title, body, footer, meta }: CardProps) {\n"
+        "  return <div />;\n"
+        "}\n"
+    )
+    clean_issues, clean_potentials = phases_structural_mod.phase_structural(
+        tmp_path, _PropsLang()
+    )
+    assert clean_potentials["props"] == 2
+    assert [i for i in clean_issues if i["detector"] == "props"] == []
+
+    component.write_text(
+        "interface CardProps {\n"
+        "  title: string;\n"
+        "  body: string;\n"
+        "  footer: string;\n"
+        "  meta: string;\n"
+        "}\n"
+        "export function Card({ title, body, footer, meta }: CardProps) {\n"
+        "  return (\n"
+        "    <Child title={title} body={body} footer={footer} meta={meta} />\n"
+        "  );\n"
+        "}\n"
+    )
+    finding_issues, finding_potentials = phases_structural_mod.phase_structural(
+        tmp_path, _PropsLang()
+    )
+    assert len([i for i in finding_issues if i["detector"] == "props"]) == 1
+    assert finding_potentials["props"] == clean_potentials["props"] == 2
+
+
+def test_phase_smells_react_denominator_sums_inspected_rule_populations(
+    tmp_path: Path,
+):
+    """Clean TSX files measure every react rule; findings never change it."""
+
+    lang = SimpleNamespace(zone_map=None)
+    component = tmp_path / "Card.tsx"
+    component.write_text(
+        "import { useEffect, useState } from 'react';\n"
+        "\n"
+        "export function useCard() {\n"
+        "  const label = 'x';\n"
+        "  return { open: false, label };\n"
+        "}\n"
+        "\n"
+        "export function Card({ title }: { title: string }) {\n"
+        "  const [isOpen, setIsOpen] = useState(false);\n"
+        "  const [isReady, setIsReady] = useState<boolean>(false);\n"
+        "  useEffect(() => {\n"
+        "    document.title = title;\n"
+        "  }, [title]);\n"
+        "  return <div>{isOpen}{isReady}</div>;\n"
+        "}\n"
+    )
+    clean_issues, clean_potentials = phases_smells_mod.phase_smells(tmp_path, lang)
+    assert clean_potentials["react"] == 4
+    assert [i for i in clean_issues if i["detector"] == "react"] == []
+
+    fields = ", ".join(f"f{i}" for i in range(15))
+    component.write_text(
+        "import { useEffect, useState } from 'react';\n"
+        "\n"
+        "export function useCard() {\n"
+        f"  return {{ {fields} }};\n"
+        "}\n"
+        "\n"
+        "export function Card({ title }: { title: string }) {\n"
+        "  const [isOpen, setIsOpen] = useState(false);\n"
+        "  const [hasError, setHasError] = useState(false);\n"
+        "  const [canSubmit, setCanSubmit] = useState(false);\n"
+        "  const [showModal, setShowModal] = useState(false);\n"
+        "  useEffect(() => {\n"
+        "    setIsOpen(true);\n"
+        "  }, [title]);\n"
+        "  return (\n"
+        "    <AProvider>\n"
+        "      <BProvider>\n"
+        "        <CProvider>\n"
+        "          <DProvider>\n"
+        "            <EProvider>\n"
+        "              <FProvider>\n"
+        "                <div>{title}</div>\n"
+        "              </FProvider>\n"
+        "            </EProvider>\n"
+        "          </DProvider>\n"
+        "        </CProvider>\n"
+        "      </BProvider>\n"
+        "    </AProvider>\n"
+        "  );\n"
+        "}\n"
+    )
+    finding_issues, finding_potentials = phases_smells_mod.phase_smells(tmp_path, lang)
+    react_issues = [i for i in finding_issues if i["detector"] == "react"]
+    assert len(react_issues) == 4
+    assert finding_potentials["react"] == clean_potentials["react"] == 4
 
 
 def test_phase_coupling_passes_orphaned_options(monkeypatch, tmp_path: Path):

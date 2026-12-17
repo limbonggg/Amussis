@@ -44,7 +44,7 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if react_entries:
         log(f"         react: {len(react_entries)} state sync anti-patterns")
 
-    nesting_entries, _ = react_context_mod.detect_context_nesting(path)
+    nesting_entries, nesting_files = react_context_mod.detect_context_nesting(path)
     for entry in nesting_entries:
         providers_str = " → ".join(entry["providers"][:5])
         results.append(
@@ -61,7 +61,7 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if nesting_entries:
         log(f"         react: {len(nesting_entries)} deep provider nesting")
 
-    hook_entries, _ = react_hook_bloat_mod.detect_hook_return_bloat(path)
+    hook_entries, hook_total = react_hook_bloat_mod.detect_hook_return_bloat(path)
     for entry in hook_entries:
         results.append(
             make_issue(
@@ -81,7 +81,7 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if hook_entries:
         log(f"         react: {len(hook_entries)} bloated hook returns")
 
-    bool_entries, _ = react_hook_bloat_mod.detect_boolean_state_explosion(path)
+    bool_entries, bool_components = react_hook_bloat_mod.detect_boolean_state_explosion(path)
     for entry in bool_entries:
         states_str = ", ".join(entry["states"][:5])
         results.append(
@@ -106,9 +106,10 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if bool_entries:
         log(f"         react: {len(bool_entries)} boolean state explosions")
 
+    react_potential = total_effects + nesting_files + hook_total + bool_components
     potentials: dict[str, int] = {
         "smells": adjust_potential(lang.zone_map, total_smell_files),
-        "react": total_effects,
+        "react": react_potential,
     }
 
     return results, potentials

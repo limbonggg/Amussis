@@ -35,7 +35,7 @@ from amussis.languages.python.detectors import (
 )
 from amussis.languages.python.detectors import deps as deps_detector_mod
 from amussis.languages.python.detectors import facade as facade_detector_mod
-from amussis.languages.python.extractors import detect_passthrough_functions
+from amussis.languages.python.extractors import detect_passthrough_functions_result
 from amussis.languages.python.extractors_classes import extract_py_classes
 from amussis.state_io import Issue
 
@@ -95,7 +95,9 @@ def run_phase_structural(
     )
     results.extend(make_flat_dir_issues(flat_entries, log_fn))
 
-    passthrough_entries = detect_passthrough_functions(path)
+    passthrough_entries, passthrough_candidates = detect_passthrough_functions_result(
+        path
+    )
     results.extend(
         make_passthrough_issues(
             passthrough_entries,
@@ -115,7 +117,7 @@ def run_phase_structural(
         "structural": adjust_potential(lang.zone_map, file_count),
         "flat_dirs": dir_count,
         "satd": adjust_potential(lang.zone_map, satd_examined),
-        "props": len(passthrough_entries) if passthrough_entries else 0,
+        "props": passthrough_candidates,
     }
     return results, potentials
 

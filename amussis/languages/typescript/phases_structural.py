@@ -21,7 +21,7 @@ from amussis.languages._framework.issue_factories import make_flat_dir_issues, m
 import amussis.languages.typescript.detectors.concerns as concerns_detector_mod
 import amussis.languages.typescript.detectors.props as props_detector_mod
 from amussis.languages.typescript.extractors_components import (
-    detect_passthrough_components,
+    detect_passthrough_components_result,
     extract_ts_components,
 )
 from amussis.languages.typescript.phases_config import (
@@ -135,10 +135,12 @@ def _detect_props_bloat(path: Path, lang: LangRuntimeContract) -> tuple[list[Iss
     return results, prop_count
 
 
-def _detect_passthrough(path: Path) -> list[Issue]:
+def _detect_passthrough(path: Path) -> tuple[list[Issue], int]:
     """Detect passthrough components that forward most props unchanged."""
     results: list[Issue] = []
-    passthrough_entries = detect_passthrough_components(path)
+    passthrough_entries, passthrough_candidates = (
+        detect_passthrough_components_result(path)
+    )
     for entry in passthrough_entries:
         results.append(
             make_issue(
@@ -162,7 +164,7 @@ def _detect_passthrough(path: Path) -> list[Issue]:
                 },
             )
         )
-    return results
+    return results, passthrough_candidates
 
 
 def _detect_satd(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
@@ -178,15 +180,21 @@ def phase_structural(
     structural_results, file_count = _detect_structural_signals(path, lang)
     flat_results, dir_count = _detect_flat_dirs(path, lang)
     props_results, prop_count = _detect_props_bloat(path, lang)
-    passthrough_results = _detect_passthrough(path)
+    passthrough_results, passthrough_candidates = _detect_passthrough(path)
     satd_results, satd_examined = _detect_satd(path, lang)
 
     results = structural_results + flat_results + props_results + passthrough_results + satd_results
+    # The props detector runs two distinct checks: one per props/context/state
+    # interface declaration and one per component declaration with enough
+    # destructured props to evaluate.  They are disjoint declaration units, so
+    # summing the measured candidates counts every check once; neither term
+    # depends on whether a finding was produced.
+    props_potential = prop_count + passthrough_candidates
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),
         "flat_dirs": dir_count,
         "satd": adjust_potential(lang.zone_map, satd_examined),
-        "props": max(prop_count, len(passthrough_results)) if prop_count else len(passthrough_results),
+        "props": props_potential,
     }
     return results, potentials
 

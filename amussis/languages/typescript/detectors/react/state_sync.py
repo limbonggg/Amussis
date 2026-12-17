@@ -18,7 +18,12 @@ logger = logging.getLogger(__name__)
 
 
 def detect_state_sync(path: Path) -> tuple[list[dict], int]:
-    """Find useEffect blocks whose only statements are useState setter calls."""
+    """Find useEffect blocks whose only statements are useState setter calls.
+
+    Returns ``(entries, total_effects)`` where ``total_effects`` counts every
+    inspected ``useEffect`` occurrence before setter filtering, so the
+    population does not depend on findings.
+    """
     entries = []
     total_effects = 0
 
@@ -31,11 +36,11 @@ def detect_state_sync(path: Path) -> tuple[list[dict], int]:
             logger.debug("Skipping unreadable TSX file %s in state-sync pass: %s", filepath, exc)
             continue
 
+        total_effects += len(re.findall(r"useEffect\s*\(", content))
         setters = {m.group(1) for m in re.finditer(r"const\s+\[\w+,\s*(set\w+)\]\s*=\s*useState", content)}
         if not setters:
             continue
 
-        total_effects += len(re.findall(r"useEffect\s*\(", content))
         effect_re = re.compile(r"useEffect\s*\(\s*\(\s*\)\s*=>\s*\{")
         for match in effect_re.finditer(content):
             brace_start = match.end() - 1
