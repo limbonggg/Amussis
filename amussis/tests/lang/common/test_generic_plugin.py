@@ -624,7 +624,7 @@ class TestMakeToolPhase:
         failed = subprocess.CompletedProcess(
             args="fake",
             returncode=2,
-            stdout='{"unexpected":"shape"}',
+            stdout="unexpected output\n",
             stderr="",
         )
         failed_result = run_tool_result(
@@ -676,7 +676,7 @@ class TestMakeToolPhase:
         result_bad = subprocess.CompletedProcess(
             args="fake",
             returncode=2,
-            stdout='{"not": "an array"}',
+            stdout="unexpected output\n",
             stderr="Note: some diagnostic from stderr\n",
         )
         result = run_tool_result(
@@ -688,7 +688,7 @@ class TestMakeToolPhase:
         assert result.status == "error"
         assert result.error_kind == "tool_failed_unparsed_output"
         assert result.message is not None
-        assert "not" in result.message
+        assert "unexpected output" in result.message
         assert "diagnostic from stderr" in result.message
 
     def test_resolve_command_argv_plain_command_does_not_shell_fallback(self):
@@ -864,6 +864,74 @@ class TestGenericLang:
             depth="minimal",
         )
         assert cfg.integration_depth == "minimal"
+
+    def test_treesitter_does_not_promote_minimal_depth(self, monkeypatch):
+        from amussis.languages._framework.generic_support import core as generic_core
+        from amussis.languages._framework.generic_support.registration import (
+            _resolve_generic_extractors,
+        )
+        from amussis.languages._framework.registry import state as registry_state
+
+        def report_treesitter(**kwargs):
+            file_finder, extract_fn, dep_graph_fn, _has_ts, ts_spec = (
+                _resolve_generic_extractors(**kwargs)
+            )
+            return file_finder, extract_fn, dep_graph_fn, True, ts_spec
+
+        monkeypatch.setattr(
+            generic_core, "_resolve_generic_extractors", report_treesitter
+        )
+
+        name = "test_generic_lang_ts_minimal"
+        cfg = generic_lang(
+            name=name,
+            extensions=[".tsm"],
+            tools=[
+                {"label": "t", "cmd": "echo", "fmt": "gnu", "id": "tsm_id", "tier": 2}
+            ],
+            depth="minimal",
+        )
+
+        registered = registry_state.get(name)
+        assert registered is cfg
+        assert registered.integration_depth == "minimal"
+
+    def test_deep_surface_options_do_not_promote_minimal_depth(self):
+        from amussis.languages._framework.base.types import DetectorPhase
+
+        custom = generic_lang(
+            name="test_generic_lang_custom_minimal",
+            extensions=[".csm"],
+            tools=[
+                {"label": "t", "cmd": "echo", "fmt": "gnu", "id": "csm_id", "tier": 2}
+            ],
+            depth="minimal",
+            custom_phases=[
+                DetectorPhase("Probe smells", lambda _path, _lang: ([], {}))
+            ],
+        )
+        framed = generic_lang(
+            name="test_generic_lang_frameworks_minimal",
+            extensions=[".fsm"],
+            tools=[
+                {"label": "t", "cmd": "echo", "fmt": "gnu", "id": "fsm_id", "tier": 2}
+            ],
+            depth="minimal",
+            frameworks=True,
+        )
+        graphed = generic_lang(
+            name="test_generic_lang_depgraph_minimal",
+            extensions=[".gsm"],
+            tools=[
+                {"label": "t", "cmd": "echo", "fmt": "gnu", "id": "gsm_id", "tier": 2}
+            ],
+            depth="minimal",
+            dep_graph_builder=lambda _path, _files: {},
+        )
+
+        assert custom.integration_depth == "minimal"
+        assert framed.integration_depth == "minimal"
+        assert graphed.integration_depth == "minimal"
 
     def test_generic_detect_command_accepts_argparse_namespace(self, tmp_path: Path):
         seen: dict[str, object] = {}

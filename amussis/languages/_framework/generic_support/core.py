@@ -16,7 +16,6 @@ from amussis.languages._framework.base.types import DetectorPhase, LangConfig
 from .capabilities import (
     SHARED_PHASE_LABELS,
     capability_report,
-    empty_dep_graph,
     generic_zone_rules,
     make_file_finder,
     record_spec_ownership,
@@ -189,16 +188,7 @@ def generic_lang(
         )
     record_tool_labels(name, tool_labels)
 
-    declares_deep_surface = (
-        has_treesitter
-        or dep_graph_fn is not empty_dep_graph
-        or bool(opts.custom_phases)
-        or frameworks
-    )
-    if declares_deep_surface and opts.depth in ("shallow", "minimal"):
-        cfg.integration_depth = "standard"
-    else:
-        cfg.integration_depth = opts.depth
+    cfg.integration_depth = opts.depth
 
     if opts.test_coverage_module is not None:
         from amussis.languages._framework.registry.state import register_lang_hooks

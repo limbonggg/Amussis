@@ -59,26 +59,22 @@ def test_has_required_phases(ruby_cfg, label):
 
 
 def test_shallow_plugin_omits_full_depth_phases(ruby_cfg):
-    """A non-full plugin: the declared depth and the phase set must agree.
+    """A non-full plugin keeps its declared depth regardless of phases.
 
-    Ruby declares ``depth="shallow"``, and ``generic_lang`` upgrades that to
-    ``"standard"`` when its own upgrade predicate is true — the importability
-    of ``tree_sitter_language_pack``, *not* of the base ``tree_sitter``
-    library (``treesitter.is_available``).  That same predicate is what adds
-    ``Coupling + cycles + orphaned``.  So the depth is a property of the
-    install profile, not a constant: asserting a bare ``"shallow"`` pinned the
-    core profile and went red wherever ``.[full]`` supplied the grammar pack.
-    Assert the pairing instead, and never ``"full"`` — Ruby ships no
-    hand-written detectors.
+    Ruby declares ``depth="shallow"``, and ``generic_lang`` keeps that value
+    verbatim.  When ``tree_sitter_language_pack`` is importable
+    (``treesitter.is_available``), tree-sitter adds the
+    ``Coupling + cycles + orphaned`` phase independently: phase presence does
+    not promote ``integration_depth``.  Assert depth and phases separately,
+    and never ``"full"`` — Ruby ships no hand-written detectors.
     """
     labels = {p.label for p in ruby_cfg.phases}
     assert {"rubocop", "Structural analysis"} <= labels
+    assert ruby_cfg.integration_depth == "shallow"
 
     if is_available():
-        assert ruby_cfg.integration_depth == "standard"
         assert "Coupling + cycles + orphaned" in labels
     else:
-        assert ruby_cfg.integration_depth == "shallow"
         assert "Coupling + cycles + orphaned" not in labels
 
 
