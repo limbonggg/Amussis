@@ -242,7 +242,7 @@ def test_build_and_render_execution_queue_renders_real_issue_and_payload(capsys)
     assert "Queue: 1 item" in out
     assert "Fix x" in out
     assert "Resolve with:" in out
-    assert 'amussis plan resolve "smells::a.py::x"' in out
+    assert "amussis plan resolve smells::a.py::x" in out
     assert "Start planning: `amussis plan`" in out
     assert written[0]["command"] == "next"
     assert written[0]["queue"]["mode"] == "execution"
