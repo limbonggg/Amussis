@@ -14,6 +14,7 @@ from amussis.engine.contracts.zones import (
     ZONE_POLICIES,
     FileZoneMap,
     should_skip_issue,
+    zone_for_issue,
 )
 from amussis.engine.planning.helpers import is_subjective_phase
 from amussis.languages.framework import (
@@ -188,10 +189,7 @@ def _stamp_issue_context(issues: list[Issue], lang: LangRun) -> None:
             continue
 
         file_path = issue.get("file", "")
-        if issue.get("detector") == "flat_dirs":
-            zone = lang.zone_map.get_directory(file_path)
-        else:
-            zone = lang.zone_map.get(file_path)
+        zone = zone_for_issue(lang.zone_map, file_path, issue.get("detector"))
         issue["zone"] = zone.value
         policy = zone_policies.get(zone) if zone_policies else None
         if policy and issue.get("detector") in policy.downgrade_detectors:

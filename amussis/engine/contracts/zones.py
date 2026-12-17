@@ -45,6 +45,11 @@ REVIEW_COVERAGE_EXCLUDED_ZONES = frozenset(
     {Zone.TEST, Zone.GENERATED, Zone.VENDOR, Zone.CONFIG, Zone.SCRIPT}
 )
 
+# Detector issues whose ``file`` field names a directory/area rather than one
+# source file. Their zone is the common zone of the classified files beneath
+# that directory, not a direct-file lookup that would default to production.
+DIRECTORY_ISSUE_DETECTORS = frozenset({"flat_dirs", "patterns"})
+
 
 def normalize_zone(zone: object) -> Zone | None:
     """Normalize enum/string/duck-typed zone objects to a ``Zone`` member."""
@@ -438,11 +443,20 @@ def should_skip_detector_in_zone(zone: object, detector: object) -> bool:
     return policy is not None and detector in policy.skip_detectors
 
 
+def zone_for_issue(zone_map, filepath: str, detector: object):
+    """Resolve the zone for an issue whose path may be file- or area-scoped."""
+    if detector in DIRECTORY_ISSUE_DETECTORS:
+        return zone_map.get_directory(filepath)
+    return zone_map.get(filepath)
+
+
 def should_skip_issue(zone_map, filepath: str, detector: str) -> bool:
-    """Check whether a file's zone policy skips its detector."""
+    """Check whether an issue path's zone policy skips its detector."""
     if zone_map is None:
         return False
-    return should_skip_detector_in_zone(zone_map.get(filepath), detector)
+    return should_skip_detector_in_zone(
+        zone_for_issue(zone_map, filepath, detector), detector
+    )
 
 
 def filter_entries(

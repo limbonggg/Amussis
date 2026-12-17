@@ -16,6 +16,8 @@ from amussis.engine.contracts.zones import (
     classify_file,
     denominator_files,
     normalize_zone,
+    should_skip_issue,
+    zone_for_issue,
 )
 
 
@@ -285,6 +287,34 @@ class TestFileZoneMap:
 
         assert zone_map.get_directory(".") == Zone.PRODUCTION
         assert zone_map.get_directory("missing") == Zone.PRODUCTION
+
+    def test_zone_for_issue_uses_directory_zone_for_area_scoped_detectors(self):
+        """Area findings inherit their directory zone; mixed areas stay production."""
+        zone_map = FileZoneMap(
+            [
+                "tests/editor/a.test.ts",
+                "src/editor/main.ts",
+                "src/editor/main.test.ts",
+            ],
+            COMMON_ZONE_RULES,
+        )
+
+        assert zone_for_issue(zone_map, "tests/editor", "patterns") == Zone.TEST
+        assert zone_for_issue(zone_map, "src/editor", "patterns") == Zone.PRODUCTION
+        assert (
+            zone_for_issue(zone_map, "tests/editor/a.test.ts", "deprecated")
+            == Zone.TEST
+        )
+
+    def test_should_skip_issue_uses_directory_zone_for_area_scoped_detectors(self):
+        """Generated areas skip all detectors; test-only pattern areas remain visible."""
+        zone_map = FileZoneMap(
+            ["generated/editor/a.ts", "tests/editor/a.test.ts"],
+            COMMON_ZONE_RULES,
+        )
+
+        assert should_skip_issue(zone_map, "generated/editor", "patterns") is True
+        assert should_skip_issue(zone_map, "tests/editor", "patterns") is False
 
     def test_exclude_zones(self, zone_map, sample_files):
         """exclude() removes files in specified zones."""
