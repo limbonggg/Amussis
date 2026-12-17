@@ -15,6 +15,8 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from amussis.app.commands.scan.coverage import (
     declared_detector_ids,
     persist_scan_coverage,
@@ -191,6 +193,50 @@ def test_present_next_failing_tool_degrades_declared_coverage(
         ).certification["blockers"]
     }
     assert {"coverage_incomplete", "coverage_reduced"} <= codes
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "{not-json",
+        "[]",
+        '{"dependencies": ["next"]}',
+    ],
+)
+def test_unreadable_manifest_keeps_framework_coverage_reduced(
+    tmp_path: Path, set_project_root, manifest: str
+) -> None:
+    _write_non_next(tmp_path)
+    (tmp_path / "package.json").write_text(manifest, encoding="utf-8")
+
+    framework_ids, lang, potentials, declared, state, evidence = (
+        _run_typescript_scan(tmp_path)
+    )
+
+    assert framework_ids == {"nextjs", "next_lint"}
+    assert not ({"astro", "svelte", "vue"} & declared)
+    assert {"nextjs", "next_lint"} <= declared
+    assert "nextjs" not in potentials
+    assert "next_lint" not in potentials
+    assert reduced_detector_ids(lang) == frozenset({"nextjs", "next_lint"})
+    assert lang.detector_coverage["nextjs"]["reason"] == "manifest_unreadable"
+    assert lang.detector_coverage["next_lint"]["reason"] == "manifest_unreadable"
+    assert evidence["coverage"] < 1.0
+    assert set(coverage_incomplete_details(evidence)["missing_detectors"]) == {
+        "nextjs",
+        "next_lint",
+    }
+    assert state["scan_coverage"]["typescript"]["status"] == "reduced"
+    assert {"nextjs", "next_lint"} <= set(
+        state["scan_coverage"]["typescript"]["detectors"]
+    )
+    codes = {
+        blocker["code"]
+        for blocker in evaluate_certification(
+            state, policy="mechanical-only"
+        ).certification["blockers"]
+    }
+    assert codes & _COVERAGE_CODES
 
 
 def test_detection_only_framework_specs_still_detect_without_phases(

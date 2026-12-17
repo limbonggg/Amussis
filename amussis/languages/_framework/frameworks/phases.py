@@ -62,6 +62,25 @@ def _record_capability_degradation(
     )
 
 
+def _record_manifest_degradation(lang: Any, *, detector: str) -> None:
+    """Record reduced coverage when a present package.json cannot be read."""
+    _record_detector_coverage(
+        lang,
+        DetectorCoverageStatus(
+            detector=detector,
+            status="reduced",
+            confidence=0.5,
+            summary=(
+                f"Skipped {detector}: package.json could not be read or parsed, "
+                "so framework absence is unproven."
+            ),
+            impact="Framework-specific issues may be under-reported for this scan.",
+            remediation="Fix package.json and rerun scan.",
+            reason="manifest_unreadable",
+        ),
+    )
+
+
 def _run_scanner_rules(
     scan_root: Path,
     lang: LangRuntimeContract,
@@ -104,6 +123,9 @@ def _framework_smells_phase(spec: FrameworkSpec) -> DetectorPhase:
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         detection = detect_ecosystem_frameworks(path, lang, spec.ecosystem)
         if spec.id not in detection.present:
+            if detection.manifest_error is not None:
+                _record_manifest_degradation(lang, detector=spec.id)
+                return [], {}
             # Framework detection proved non-applicability: the scanners did
             # no work, but the declared detector is completely accounted for.
             return [], {spec.id: 0}
@@ -136,6 +158,9 @@ def _framework_tool_phase(spec: FrameworkSpec, tool: ToolIntegration) -> Detecto
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         detection = detect_ecosystem_frameworks(path, lang, spec.ecosystem)
         if spec.id not in detection.present:
+            if detection.manifest_error is not None:
+                _record_manifest_degradation(lang, detector=tool.id)
+                return [], {}
             # Same proven non-applicability contract as the smells phase.
             return [], {tool.id: 0}
 

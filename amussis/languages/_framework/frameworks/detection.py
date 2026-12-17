@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.languages._framework.base.types import LangRuntimeContract
 
 from .registry import ensure_builtin_specs_loaded, list_framework_specs
@@ -50,12 +51,24 @@ def _find_nearest_package_json(scan_path: Path, project_root: Path) -> Path | No
     return candidate if candidate.is_file() else None
 
 
-def _read_package_json(package_json: Path) -> dict[str, Any]:
+def _read_package_json(package_json: Path) -> tuple[dict[str, Any], str | None]:
     try:
         payload = json.loads(package_json.read_text())
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+    except JSON_PARSE_EXCEPTIONS as exc:
+        return {}, f"{type(exc).__name__}: {exc}"
+    if not isinstance(payload, dict):
+        return {}, "package.json root is not a JSON object"
+    for key in (
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+        "scripts",
+    ):
+        value = payload.get(key)
+        if value is not None and not isinstance(value, dict):
+            return payload, f"package.json field '{key}' is not a JSON object"
+    return payload, None
 
 
 def _dep_set(payload: dict[str, Any], key: str) -> set[str]:
@@ -159,7 +172,10 @@ def detect_ecosystem_frameworks(
 
     package_json = _find_nearest_package_json(resolved_scan_path, project_root)
     package_root = (package_json.parent if package_json else project_root).resolve()
-    payload = _read_package_json(package_json) if package_json else {}
+    payload: dict[str, Any] = {}
+    manifest_error: str | None = None
+    if package_json is not None:
+        payload, manifest_error = _read_package_json(package_json)
 
     deps = _dep_set(payload, "dependencies") | _dep_set(payload, "peerDependencies") | _dep_set(
         payload, "optionalDependencies"
@@ -201,6 +217,7 @@ def detect_ecosystem_frameworks(
             else None
         ),
         present=present,
+        manifest_error=manifest_error,
     )
 
     if cache is not None:

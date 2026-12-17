@@ -71,12 +71,18 @@ class FrameworkSpec:
 
 @dataclass(frozen=True)
 class EcosystemFrameworkDetection:
-    """Framework presence detection result for a scan path within an ecosystem."""
+    """Framework presence detection result for a scan path within an ecosystem.
+
+    ``manifest_error`` is set when a package.json exists but could not be
+    read, parsed, or shaped as a manifest. In that case framework absence is
+    not proven and framework phases must not report measured-zero coverage.
+    """
 
     ecosystem: str
     package_root: Path
     package_json_relpath: str | None
     present: dict[str, FrameworkEvidence]
+    manifest_error: str | None = None
 
 
 __all__ = [
