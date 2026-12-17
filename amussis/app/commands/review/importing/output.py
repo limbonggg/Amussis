@@ -48,7 +48,7 @@ def _print_import_error_hints(
     if "--attested-external requires a non-empty --attest" in joined:
         print(
             colorize_fn(
-                "  Hint: rerun with the required attestation template:",
+                "  Hint: rerun with a non-empty --attest statement:",
                 "yellow",
             ),
             file=sys.stderr,
@@ -61,6 +61,36 @@ def _print_import_error_hints(
             ),
             file=sys.stderr,
         )
+        return
+
+    if "--operator-attested requires a non-empty --attest" in joined:
+        op_cmd = (
+            f"amussis review --import {quoted_import} --operator-attested "
+            f'--attest "{ATTESTED_EXTERNAL_ATTEST_EXAMPLE}"'
+        )
+        print(
+            colorize_fn(
+                "  Hint: rerun with a non-empty --attest statement:",
+                "yellow",
+            ),
+            file=sys.stderr,
+        )
+        print(colorize_fn(f"    `{op_cmd}`", "dim"), file=sys.stderr)
+        return
+
+    if "--manual-override requires --attest" in joined:
+        override_cmd = (
+            f"amussis review --import {quoted_import} --manual-override "
+            '--attest "<why this provisional override is justified>"'
+        )
+        print(
+            colorize_fn(
+                "  Hint: rerun with a non-empty --attest statement:",
+                "yellow",
+            ),
+            file=sys.stderr,
+        )
+        print(colorize_fn(f"    `{override_cmd}`", "dim"), file=sys.stderr)
         return
 
     if (

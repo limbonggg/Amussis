@@ -37,9 +37,18 @@ def print_plan_workflow_nudge(state: dict) -> None:
 
     if mode is not ScoreDisplayMode.FROZEN:
         return
-    remaining = breakdown.objective_backlog
-    noun = "item" if remaining == 1 else "items"
-    count = f"{remaining} objective {noun} remaining. " if remaining > 0 else ""
+    if breakdown.objective_actionable > 0:
+        remaining = breakdown.objective_actionable
+        noun = "item" if remaining == 1 else "items"
+        backlog_only = breakdown.non_queued_objective_backlog
+        if backlog_only > 0:
+            count = f"{remaining} objective {noun} remaining ({backlog_only} in backlog). "
+        else:
+            count = f"{remaining} objective {noun} remaining. "
+    else:
+        remaining = breakdown.objective_backlog
+        noun = "item" if remaining == 1 else "items"
+        count = f"{remaining} objective {noun} remaining. " if remaining > 0 else ""
     review_head = subjective_review_head(state, plan)
     if review_head is not None:
         summary = safe_display(str(review_head.get("summary", "")), limit=0)

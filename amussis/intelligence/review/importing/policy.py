@@ -11,9 +11,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal, TypeGuard
 
+from amussis.base.config.anchor_key import read_operator_anchor_key
 from amussis.intelligence.review.importing.contracts_models import (
-    AssessmentImportPolicyModel,
-    AssessmentProvenanceModel,
+    AssessmentImportPolicyModel, AssessmentProvenanceModel,
 )
 from amussis.intelligence.review.importing.contracts_types import (
     AssessmentImportPolicy,
@@ -57,13 +57,13 @@ def _is_sha256_hex(raw: object) -> TypeGuard[str]:
 def review_anchor_key() -> bytes | None:
     """Return the operator's blind-packet HMAC key, or ``None`` when unusable.
 
-    A key shorter than 32 characters is treated as absent: a guessable key
-    would make the anchor look verified while proving nothing.
+    Checks ``AMUSSIS_REVIEW_ANCHOR_KEY`` first, then falls back to the
+    operator-scoped key file outside the scanned repo (``review --init-key``).
     """
     value = os.environ.get(REVIEW_ANCHOR_ENV, "")
-    if len(value) < 32:
-        return None
-    return value.encode()
+    if value:
+        return value.encode() if len(value) >= 32 else None
+    return read_operator_anchor_key()
 
 
 def packet_hmac_hex(data: bytes, key: bytes) -> str:
@@ -215,7 +215,7 @@ def _assessment_provenance_status(
         return AssessmentProvenanceModel(
             trusted=False,
             reason=(
-                "blind packet HMAC key missing: set "
+                "blind packet HMAC key missing: run `amussis review --init-key` or set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters"
             ),
             import_file=import_file,

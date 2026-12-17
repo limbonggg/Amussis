@@ -207,7 +207,7 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             raise UsageError(
                 "  --attest is required to resolve as "
                 + (verdict or "fixed")
-                + "."
+                + " (or pass --confirm to record --note as the attestation)."
             )
 
     save_once = None

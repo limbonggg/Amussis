@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 52 -->
+<!-- amussis-skill-version: 53 -->
 
 # Amussis
 
@@ -35,9 +35,11 @@ Each `--path` target should be a single coherent project. Scanning a parent that
 
 ### Phase 1: Scan and review — understand the codebase
 
-**Prerequisite — set the review anchor key first.** Before the first scan or review, export `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) in your own operator environment, outside the scanned repository:
+**Prerequisite — initialize the review anchor key first.** Before the first review, initialize the operator-scoped key file outside the scanned repository (mode `0600`), or export `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) in your operator environment:
 
 ```bash
+amussis review --init-key                                        # creates <operator_config_dir>/review_anchor.key (0600)
+# or override per shell:
 export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo
 ```
 
@@ -302,7 +304,7 @@ Return machine-readable JSON for review imports:
 #### Import paths
 
 - Issues only (default): `amussis review --import issues.json` — findings enter state; no subjective scores move.
-- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the **second** scan after import (the importing command's own `--scan-after-import` follow-up scan does not expire them; the next independent scan does). Code requires only a non-empty attest string here (no phrase check, unlike the attested modes below), so write a real reason anyway: any string passes, including junk, and junk is what lands in the audit.
+- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the **second** scan after import (the importing command's own `--scan-after-import` follow-up scan does not expire them; the next independent scan does). Code requires only a non-empty attest string here (presence-only, like the attested modes below), so write a real reason anyway: any string passes, including junk, and junk is what lands in the audit.
 - Attested external (legacy): `amussis review --import issues.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."` — requires valid blind-packet provenance.
 - Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "I validated this review was completed without awareness of overall score and is unbiased."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`, `--attested-external` **and `--allow-partial`** (operator-attested score imports require fully valid payloads — a partial import is a usage error). Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
 
@@ -327,7 +329,7 @@ amussis plan reorder <cluster> top       # move all cluster members at once
 amussis plan reorder <a> <b> top        # mix clusters + findings in one reorder
 amussis plan reorder <pat> before -t X  # position relative to another item/cluster
 amussis plan cluster reorder a,b top    # reorder multiple clusters as one block
-amussis plan resolve <pat> --attest "..."   # mark complete (attestation required)
+amussis plan resolve <pat> --note "..." --confirm  # mark complete (--note + --confirm or --attest)
 amussis plan resolve <pat> --verdict false_positive --verdict-reason strict-is-corroborated --attest "..."  # typed verdict; strict credit waits for a covering scan
 amussis plan reopen <pat>               # reopen
 amussis plan schema [--output FILE]     # print the plan apply payload contract as JSON

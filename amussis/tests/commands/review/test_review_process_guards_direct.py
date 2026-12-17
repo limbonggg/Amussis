@@ -188,7 +188,7 @@ def test_import_attested_external_requires_nonempty_attest(tmp_path, capsys):
         )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "--attested-external requires a non-empty --attest" in err
-    assert "Hint: rerun with the required attestation template" in err
+    assert "Hint: rerun with a non-empty --attest statement" in err
     assert "review --validate-import" in err
 
 

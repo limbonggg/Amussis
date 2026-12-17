@@ -10,6 +10,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis review --init-key [--force]` generates an operator-scoped 32-byte
+  HMAC anchor key file (mode `0600`) outside the scanned repository; review
+  signing falls back to it when `AMUSSIS_REVIEW_ANCHOR_KEY` is unset.
 - `amussis plan queue --json` / `--format json` emits one JSON queue document
   on stdout (zero-match included) with triage prose on stderr; `--output FILE`
   stays file-only and JSON refusals carry the standard error envelope.
@@ -95,11 +98,24 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Detector findings no longer double-count.** Python and TypeScript `smells`
+  stop emitting `todo_fixme` (the cross-language `satd` detector owns
+  TODO/FIXME/HACK/XXX), and broad pass-only `except` blocks report only
+  `empty_except` while narrow or non-pass handlers stay in `silent_except`.
+- **Missing Python security extras report as `missing_tool`, and duplicate
+  `missing_dependency` coverage warnings collapse.** The `scan` objective nudge
+  now matches the queue-eligible count reported by `next`, calling out
+  non-queued backlog separately.
 - **A failed plan-reconcile save no longer leaks into the scan's final state
   write.** The scan restores the last successfully persisted state in place
   before its enclosing transaction flushes, so the failed reconcile mutation
   is neither hidden nor persisted as split state; progression stays
   suppressed and the next scan converges.
+- **Independent scan phases can run in parallel deterministically.** Detector
+  phases marked `parallel_safe` execute concurrently (`AMUSSIS_SCAN_WORKERS`,
+  default up to 4) while outcomes merge in deterministic phase order and
+  shared caches acquire locks; sequential barrier phases preserve ordering
+  contracts.
 - **Operator config changes invalidate detector caches.** Security results
   now track `bandit_skip_tests` and boilerplate results track
   `allow_jscpd_npx` in their fingerprints, so changing either operator

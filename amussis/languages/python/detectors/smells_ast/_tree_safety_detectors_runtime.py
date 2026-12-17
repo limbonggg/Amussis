@@ -10,6 +10,7 @@ from amussis.languages.python.detectors.smells_ast._helpers import _iter_nodes
 _CLI_FILENAMES = {"cli.py", "__main__.py", "manage.py", "setup.py"}
 _CLI_DIR_PATTERNS = {"/commands/", "/management/"}
 _PASS_OR_CONTINUE_NODES: tuple[type[ast.AST], ...] = (ast.Pass, ast.Continue)
+_BROAD_EXCEPT_NAMES = frozenset({"Exception", "BaseException"})
 
 
 def _is_main_guard(test: ast.AST) -> bool:
@@ -179,6 +180,12 @@ def _detect_silent_except(
             all_silent = False
             break
         if not all_silent:
+            continue
+
+        is_broad = node.type is None or (
+            isinstance(node.type, ast.Name) and node.type.id in _BROAD_EXCEPT_NAMES
+        )
+        if is_broad and all(isinstance(stmt, ast.Pass) for stmt in body):
             continue
 
         if node.type is None:

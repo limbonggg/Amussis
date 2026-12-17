@@ -28,6 +28,7 @@ from .followup_scan import (
     run_followup_scan_or_raise,
 )
 from .importing.cmd import do_import, do_validate_import
+from .init_key import do_init_key
 from .importing.flags import ReviewImportConfig
 from .merge import do_merge
 from .preflight import review_rerun_preflight
@@ -52,6 +53,8 @@ class ReviewOptions:
     resolve_missing: bool = False
     prepare: bool = False
     coverage: bool = False
+    init_key: bool = False
+    force: bool = False
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> ReviewOptions:
@@ -70,6 +73,8 @@ class ReviewOptions:
             resolve_missing=bool(getattr(args, "resolve_missing", False)),
             prepare=bool(getattr(args, "prepare", False)),
             coverage=bool(getattr(args, "coverage", False)),
+            init_key=bool(getattr(args, "init_key", False)),
+            force=bool(getattr(args, "force", False)),
         )
 
 
@@ -116,6 +121,7 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
 
 def _mode_flags(opts: ReviewOptions) -> list[bool]:
     return [
+        opts.init_key,
         opts.merge,
         bool(opts.import_file),
         bool(opts.validate_import_file),
@@ -130,8 +136,10 @@ def _validate_mode_selection(
     if sum(1 for enabled in mode_flags if enabled) > 1:
         raise UsageError(
             "choose one review mode per command "
-            "(--merge | --import | --validate-import | --coverage)."
+            "(--init-key | --merge | --import | --validate-import | --coverage)."
         )
+    if opts.force and not opts.init_key:
+        raise UsageError("--force is only valid with --init-key.")
     if opts.operator_attested and opts.manual_override:
         raise UsageError(
             "--operator-attested cannot be combined with --manual-override."
@@ -147,6 +155,8 @@ def _validate_mode_selection(
         )
     if opts.prepare and any(mode_flags):
         explicit_modes = []
+        if opts.init_key:
+            explicit_modes.append("--init-key")
         if opts.merge:
             explicit_modes.append("--merge")
         if opts.import_file:
@@ -269,22 +279,26 @@ def _run_review_mode(
 def cmd_review(args: argparse.Namespace) -> None:
     """Prepare or import subjective code review issues."""
     _enable_live_review_output()
-    target = getattr(args, "path", None)
-    if target:
-        refuse_target_outside_state_root(args, target, command="review")
-    runtime = command_runtime(args)
-    state_file = runtime.state_path
-    state = runtime.state
-    lang = resolve_lang(args)
-    _require_lang(lang)
-
     opts = ReviewOptions.from_args(args)
-    _refuse_json_outside_coverage(args, opts)
     mode_flags = _mode_flags(opts)
     _validate_mode_selection(
         opts,
         mode_flags=mode_flags,
     )
+    if opts.init_key:
+        _refuse_json_outside_coverage(args, opts)
+        do_init_key(force=opts.force)
+        return
+
+    target = getattr(args, "path", None)
+    if target:
+        refuse_target_outside_state_root(args, target, command="review")
+    _refuse_json_outside_coverage(args, opts)
+    runtime = command_runtime(args)
+    state_file = runtime.state_path
+    state = runtime.state
+    lang = resolve_lang(args)
+    _require_lang(lang)
 
     if _is_default_prepare_mode(opts, mode_flags):
         require_scan_metrics(state)

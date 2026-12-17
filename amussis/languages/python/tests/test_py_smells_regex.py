@@ -52,27 +52,18 @@ class TestEvalExec:
 
 
 class TestTodoFixme:
-    def test_todo(self, tmp_path):
+    def test_todo_not_duplicated_in_smells(self, tmp_path):
+        """TODO/FIXME/HACK/XXX comments are owned by the canonical satd detector."""
         path = _write_py(
             tmp_path,
             """\
             # TODO: fix this later
-            x = 1
-        """,
-        )
-        entries, _ = detect_smells(path)
-        assert "todo_fixme" in _smell_ids(entries)
-
-    def test_fixme(self, tmp_path):
-        path = _write_py(
-            tmp_path,
-            """\
             # FIXME: broken
             x = 1
         """,
         )
         entries, _ = detect_smells(path)
-        assert "todo_fixme" in _smell_ids(entries)
+        assert "todo_fixme" not in _smell_ids(entries)
 
 
 class TestHardcodedUrl:

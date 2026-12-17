@@ -23,6 +23,7 @@ def _add_review_parser(sub) -> None:
         ),
         epilog="""\
 examples:
+  amussis review --init-key
   amussis review --prepare
   amussis review --import issues.json --scan-after-import
   amussis review --validate-import issues.json

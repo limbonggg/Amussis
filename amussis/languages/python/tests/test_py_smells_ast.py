@@ -30,7 +30,59 @@ class TestEmptyExcept:
         """,
         )
         entries, _ = detect_smells(path)
-        assert "empty_except" in _smell_ids(entries)
+        ids = _smell_ids(entries)
+        assert "empty_except" in ids
+        assert "silent_except" not in ids
+
+    def test_broad_exception_pass_only_emits_empty_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except Exception:
+                pass
+            try:
+                risky()
+            except BaseException:
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "empty_except" in ids
+        assert "silent_except" not in ids
+
+    def test_narrow_except_pass_only_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except ValueError:
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+
+    def test_broad_except_continue_only_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            for item in items:
+                try:
+                    risky(item)
+                except Exception:
+                    continue
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
 
     def test_except_with_handling_ok(self, tmp_path):
         path = _write_py(
@@ -43,7 +95,9 @@ class TestEmptyExcept:
         """,
         )
         entries, _ = detect_smells(path)
-        assert "empty_except" not in _smell_ids(entries)
+        ids = _smell_ids(entries)
+        assert "empty_except" not in ids
+        assert "silent_except" not in ids
 
 
 class TestSwallowedError:

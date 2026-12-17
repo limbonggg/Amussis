@@ -8,6 +8,22 @@ import argparse
 def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
     g_trust = p_review.add_argument_group("trust & attestation")
     g_trust.add_argument(
+        "--init-key",
+        action="store_true",
+        help=(
+            "Generate an operator-scoped review anchor key file outside the "
+            "scanned repository (mode 0600) for blind-packet HMAC signing."
+        ),
+    )
+    g_trust.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Overwrite an existing operator review anchor key file when used "
+            "with --init-key."
+        ),
+    )
+    g_trust.add_argument(
         "--manual-override",
         action="store_true",
         help=(
