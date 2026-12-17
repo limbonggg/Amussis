@@ -45,7 +45,9 @@ Under the default `certified` policy, the target must be met and both mechanical
 and subjective evidence must be complete and verified. Verified review
 provenance means `verified_blind_packet` (`--attested-external`) or
 `trusted_internal`; `operator_attested_unverified` and `self_declared` scores
-may score, but are never certified review evidence. Under `mechanical-only`
+may score, but are never certified review evidence. `certified` also requires
+the work queue to be drained (`queue_not_drained` blocks while open work
+items remain); `mechanical-only` does not. Under `mechanical-only`
 (`--policy mechanical-only` or the configured `certification_policy`),
 subjective blockers move to `certification.advisory` and the result is labeled
 `mechanical-only`, never `certified`. An unreadable or invalid configured

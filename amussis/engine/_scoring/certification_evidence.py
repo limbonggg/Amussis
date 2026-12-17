@@ -37,6 +37,7 @@ CERTIFICATION_BLOCKER_ORDER: tuple[str, ...] = (
     "subjective_review_unverified",
     "subjective_review_provisional",
     "subjective_review_stale",
+    "queue_not_drained",
     "target_not_met",
 )
 _SUBJECTIVE_CODES = frozenset(
@@ -73,6 +74,7 @@ _BLOCKER_REMEDIES: dict[str, str] = {
     "subjective_review_unverified": "Import review evidence with `attested_external` or `trusted_internal` provenance; operator attestation does not certify.",
     "subjective_review_provisional": "Replace provisional manual-override assessments with verified review evidence.",
     "subjective_review_stale": "Refresh stale subjective assessments and re-import them with verified provenance.",
+    "queue_not_drained": "Run `amussis next` to drain the open work queue before certifying.",
     "target_not_met": "Run `amussis next` to close the strict-score gap.",
 }
 _SCORE_KEYS = (

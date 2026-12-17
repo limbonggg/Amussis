@@ -208,11 +208,15 @@ make an unmet gate pass.
 The policy comes from `--policy`, otherwise from the operator-scoped
 `certification_policy` configuration key (default `certified`). Under
 `certified`, both mechanical and subjective evidence must be complete and
-verified, and verified review provenance means `verified_blind_packet` or
+verified, verified review provenance means `verified_blind_packet` or
 `trusted_internal` — `operator_attested_unverified` and `self_declared` are
-never certified review evidence. Under `mechanical-only`, subjective blockers
+never certified review evidence — and the work queue must be drained: any
+work item whose status is `open` blocks certification with
+`queue_not_drained` (details carry the open count and a bounded sample of
+ids). Under `mechanical-only`, subjective blockers
 move to `certification.advisory` and the result is labeled `mechanical-only`,
-never `certified`. An invalid `--policy` value is a usage error (exit `2`); an
+never `certified`; `mechanical-only` does not require a drained work queue. An
+invalid `--policy` value is a usage error (exit `2`); an
 invalid configured policy falls back to `certified` with a warning combined
 into `strict_target.warning`. `check --json` / `--format json` emits one check
 document with the same `strict_target` and `certification` fields

@@ -66,6 +66,9 @@ must be complete, verified, and meet the target; `operator_attested_unverified`
 and `self_declared` review evidence is not certified review provenance. Under
 `mechanical-only`, subjective blockers move to `certification.advisory`, the
 result is labeled `mechanical-only`, and it is never reported as `certified`.
+The `certified` policy additionally requires the work queue to be drained;
+open work items are reported as `queue_not_drained`. `mechanical-only` does
+not require a drained queue.
 A CI job that only runs a mechanical scan should pass `--policy mechanical-only`
 or configure that policy; the default `certified` policy fails until verified
 review evidence is imported. Both examples on this page pass the flag.

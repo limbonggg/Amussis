@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
+from amussis.base.enums import Status
 from amussis.base.rounding import display_score
 from amussis.engine.assessment_modes import (
     assessment_provenance_label,
@@ -27,6 +28,7 @@ from amussis.engine.contracts.state_reads import (
     preserve_integrity_target,
     scan_metrics_available,
     scan_source,
+    work_items_of,
 )
 from amussis.engine.state_lang import resolve_state_lang
 
@@ -54,6 +56,18 @@ from .scope_qualification import (
 from .state_integration import recompute_stats
 from .state_integration_denominators import _subjective_pool
 from .subjective.core import placeholder_assessment
+
+_QUEUE_BLOCKER_SAMPLE_LIMIT = 10
+
+
+def _open_queue_item_ids(state: Mapping[str, Any]) -> list[str]:
+    """IDs of work items whose status is exactly ``open`` in *state*."""
+    items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    return sorted(
+        str(item_id)
+        for item_id, raw_item in items.items()
+        if isinstance(raw_item, Mapping) and raw_item.get("status") == Status.OPEN
+    )
 
 
 @dataclass(frozen=True)
@@ -192,6 +206,12 @@ def evaluate_certification(
     state_map: Mapping[str, Any] = state if isinstance(state, Mapping) else {}
     warnings = [str(item) for item in config_warnings if item]
     target = float(target_strict_score)
+    # Queue state is read from the persisted input before the deep-copy
+    # recompute below; certification must see what the operator has not
+    # drained yet, never a working copy the recompute touched.
+    open_queue_ids = (
+        _open_queue_item_ids(state_map) if policy == "certified" else []
+    )
     source = scan_source(state_map)
     by_code: dict[str, dict[str, Any]] = {}
     if source == "empty":
@@ -336,6 +356,16 @@ def evaluate_certification(
             "partial_scope",
             "Score measurement is partial rather than project-wide complete.",
             {"qualification": qualification, "dimensions": partial_names},
+        )
+    if open_queue_ids:
+        open_count = len(open_queue_ids)
+        by_code["queue_not_drained"] = make_blocker(
+            "queue_not_drained",
+            f"Work queue is not drained: {open_count} open item(s) remain.",
+            {
+                "count": open_count,
+                "sample_ids": open_queue_ids[:_QUEUE_BLOCKER_SAMPLE_LIMIT],
+            },
         )
 
     collect_subjective_blockers(

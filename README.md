@@ -200,7 +200,10 @@ clear, not a blocker. Stop when `amussis next` reports no matching items and
 blocker cleared); `amussis status --json` exposes the same `certification`
 object and `strict_target` fields (`met`, `certified`, `policy`, `blockers`)
 for scripts. Stored scores are never authority: `check` recomputes evidence.
-A `--policy mechanical-only` pass is labeled mechanical-only, not certified.
+Under the default `certified` policy the work queue must also be drained:
+open work items are reported as `queue_not_drained`, while a
+`--policy mechanical-only` pass is labeled mechanical-only, not certified, and
+does not require a drained queue.
 Report genuine blockers instead of working around them.
 ```
 

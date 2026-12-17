@@ -279,3 +279,72 @@ def test_tampered_stored_strict_score_cannot_flip_status_check_or_next(
         strict_target = next_payload["narrative"]["strict_target"]
     assert strict_target["met"] is False
     assert strict_target["state"] == "below"
+
+
+def test_certified_check_requires_drained_queue_and_mechanical_only_does_not(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    root = make_consumer_project(tmp_path, name="undrained-queue")
+    _scan_clean(tmp_path, root)
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("AMUSSIS_ROOT", str(root))
+
+    state_path = state_file(root)
+    state = read_json(state_path)
+    issue = make_issue(
+        "review",
+        "src/consumer/core.py",
+        "open-review-item",
+        tier=3,
+        confidence="high",
+        summary="open review item",
+    )
+    state["work_items"] = {issue["id"]: issue}
+    save_state(state, state_path)
+    state_dir = root / ".amussis"
+    before = _state_dir_snapshot(state_dir)
+
+    code, out, err = invoke_cli(monkeypatch, capsys, root, ["check", "--json"])
+    assert code == 3, out + err
+    payload = loads_single_json(out)
+    assert payload["policy"] == "certified"
+    assert "queue_not_drained" in _blocker_codes(payload["blockers"])
+    blocker = next(
+        item
+        for item in payload["blockers"]
+        if item["code"] == "queue_not_drained"
+    )
+    assert blocker["details"]["count"] == 1
+    assert blocker["details"]["sample_ids"] == [issue["id"]]
+    assert _state_dir_snapshot(state_dir) == before
+
+    code, out, err = invoke_cli(
+        monkeypatch,
+        capsys,
+        root,
+        ["check", "--policy", "mechanical-only", "--json"],
+    )
+    assert code == 0, out + err
+    mechanical = loads_single_json(out)
+    assert mechanical["ok"] is True
+    assert mechanical["strict_target"]["met"] is True
+    assert "queue_not_drained" not in _blocker_codes(mechanical["blockers"])
+    assert _state_dir_snapshot(state_dir) == before
+
+    code, out, err = invoke_cli(monkeypatch, capsys, root, ["status", "--json"])
+    assert code == 0, out + err
+    status_payload = loads_single_json(out)
+    assert "queue_not_drained" in _blocker_codes(
+        status_payload["certification"]["blockers"]
+    )
+    assert "queue_not_drained" in _blocker_codes(
+        status_payload["strict_target"]["blockers"]
+    )
+
+    fixed = read_json(state_path)
+    fixed["work_items"][issue["id"]]["status"] = "fixed"
+    save_state(fixed, state_path)
+    code, out, err = invoke_cli(monkeypatch, capsys, root, ["check", "--json"])
+    assert code == 3, out + err
+    fixed_payload = loads_single_json(out)
+    assert "queue_not_drained" not in _blocker_codes(fixed_payload["blockers"])

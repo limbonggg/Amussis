@@ -8,7 +8,10 @@ from typing import Any
 import pytest
 
 from amussis.engine._scoring import certification as certification_mod
-from amussis.engine._scoring.certification_evidence import CERTIFICATION_BLOCKER_ORDER
+from amussis.engine._scoring.certification_evidence import (
+    CERTIFICATION_BLOCKER_ORDER,
+    certification_blocker_remedy,
+)
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine.contracts.review_dimensions.metadata import default_dimension_keys
 from amussis.engine.state_api import evaluate_certification
@@ -400,3 +403,128 @@ def test_language_without_declared_detectors_is_unknown_coverage() -> None:
     blockers = {blocker["code"]: blocker for blocker in evaluation.certification["blockers"]}
     assert blockers["coverage_unknown"]["details"] == {"languages": ["rust"]}
     assert evaluation.strict_target["met"] is False
+
+
+def test_open_work_item_blocks_certified_but_not_mechanical_only() -> None:
+    state = _verified_state(issues=[_issue()])
+    before = copy.deepcopy(state)
+
+    certified = evaluate_certification(state)
+    assert certified.strict_target["met"] is False
+    assert certified.strict_target["certified"] is False
+    assert certified.certification["status"] == "uncertified"
+    assert certified.certification["certified"] is False
+    assert _codes(certified.certification["blockers"]) == ["queue_not_drained"]
+    blocker = certified.certification["blockers"][0]
+    assert blocker["details"]["count"] == 1
+    assert blocker["details"]["sample_ids"] == ["unused-0"]
+    assert "amussis next" in certification_blocker_remedy("queue_not_drained")
+    assert state == before
+
+    mechanical = evaluate_certification(state, policy="mechanical-only")
+    assert mechanical.strict_target["met"] is True
+    assert mechanical.certification["status"] == "mechanical-only"
+    assert mechanical.certification["certified"] is False
+    assert mechanical.certification["blockers"] == []
+    assert mechanical.certification["advisory"] == []
+    assert state == before
+
+
+def test_marking_open_item_fixed_restores_certification() -> None:
+    state = _verified_state(issues=[_issue()])
+    assert evaluate_certification(state).certification["certified"] is False
+
+    state["work_items"]["unused-0"]["status"] = "fixed"
+    evaluation = evaluate_certification(state)
+
+    assert evaluation.certification["certified"] is True
+    assert evaluation.certification["status"] == "certified"
+    assert evaluation.certification["blockers"] == []
+    assert evaluation.strict_target["met"] is True
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "fixed",
+        "wontfix",
+        "deferred",
+        "false_positive",
+        "triaged_out",
+        "quarantined",
+        "Open",
+    ],
+)
+def test_non_open_work_item_status_does_not_block_certification(
+    status: str,
+) -> None:
+    state = _verified_state(issues=[_issue()])
+    state["work_items"]["unused-0"]["status"] = status
+
+    evaluation = evaluate_certification(state)
+
+    assert evaluation.certification["certified"] is True
+    assert evaluation.strict_target["met"] is True
+    assert evaluation.certification["blockers"] == []
+
+
+def test_queue_not_drained_orders_before_target_not_met() -> None:
+    state = _verified_state(issues=[_issue()])
+
+    evaluation = evaluate_certification(state, target_strict_score=100.0)
+
+    assert _codes(evaluation.certification["blockers"]) == [
+        "queue_not_drained",
+        "target_not_met",
+    ]
+    assert CERTIFICATION_BLOCKER_ORDER.index("queue_not_drained") < (
+        CERTIFICATION_BLOCKER_ORDER.index("target_not_met")
+    )
+
+
+def test_queue_blocker_samples_ids_and_reads_legacy_issues_fallback() -> None:
+    many = _verified_state(issues=[_issue("review", idx=i) for i in range(12)])
+    blocker = next(
+        item
+        for item in evaluate_certification(many).certification["blockers"]
+        if item["code"] == "queue_not_drained"
+    )
+    assert blocker["details"]["count"] == 12
+    assert blocker["details"]["sample_ids"] == sorted(
+        f"review-{i}" for i in range(12)
+    )[:10]
+
+    legacy = _verified_state(issues=[_issue()])
+    legacy["issues"] = legacy.pop("work_items")
+    evaluation = evaluate_certification(legacy)
+    assert _codes(evaluation.certification["blockers"]) == ["queue_not_drained"]
+
+
+def test_queue_blocker_reads_original_state_not_recomputed_working_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_recompute = certification_mod.recompute_stats
+
+    def _drain_working(working: Any, **kwargs: Any) -> None:
+        working["work_items"] = {}
+        working.pop("issues", None)
+        original_recompute(working, **kwargs)
+
+    monkeypatch.setattr(certification_mod, "recompute_stats", _drain_working)
+    drained_in_working = evaluate_certification(_verified_state(issues=[_issue()]))
+    assert _codes(drained_in_working.certification["blockers"]) == [
+        "queue_not_drained"
+    ]
+    assert drained_in_working.state["work_items"] == {}
+
+    def _add_open_working(working: Any, **kwargs: Any) -> None:
+        original_recompute(working, **kwargs)
+        working["work_items"] = {
+            "sneaky-open": {"id": "sneaky-open", "status": "open"}
+        }
+
+    monkeypatch.setattr(certification_mod, "recompute_stats", _add_open_working)
+    added_in_working = evaluate_certification(_verified_state())
+    assert added_in_working.certification["certified"] is True
+    assert added_in_working.certification["blockers"] == []
+    assert "sneaky-open" in added_in_working.state["work_items"]

@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 56 -->
+<!-- amussis-skill-version: 57 -->
 
 # Amussis
 
@@ -170,7 +170,7 @@ Score may temporarily drop after fixes — cascade effects are normal, keep goin
 
 **Working a cluster out of queue order:** if the item `next` surfaces is not the cluster you are working, the resolve guard refuses with exit 3 ("Queue order violation"). `amussis plan focus <cluster>` scopes work to one cluster — its members resolve in any order while focus is set (clear with `amussis plan focus --clear`); everything else stays guarded. `amussis plan reorder <cluster-or-item> top` moves it to the front of the persisted queue order when the priority itself was wrong. Everywhere, the explicit triage bypass spelling is `amussis plan resolve <pat> --force-resolve --note "<reason>" --confirm` (`--confirm` records your non-empty note as the attestation audit record; no length or keyword rule applies; there is no `--attest`-only bypass).
 
-**Stop only when certified:** when the queue is clear, go back to Phase 1. Stop only when `amussis next` reports no matching items and `amussis check` exits `0`. `amussis check` recomputes evidence (stored scores are never authority) and lists blockers on exit `3`; `amussis status --json` exposes the same `certification` and `strict_target` fields (`met`, `certified`, `policy`, `blockers`) as data. The default `certified` policy requires complete mechanical and subjective evidence with verified provenance (`verified_blind_packet` or `trusted_internal`; `operator_attested_unverified` and `self_declared` are never certified review evidence). `amussis check --policy mechanical-only` gates mechanical evidence only and is labeled mechanical-only, never certified. Report genuine blockers instead of working around them.
+**Stop only when certified:** when the queue is clear, go back to Phase 1. Stop only when `amussis next` reports no matching items and `amussis check` exits `0`. `amussis check` recomputes evidence (stored scores are never authority) and lists blockers on exit `3`; `amussis status --json` exposes the same `certification` and `strict_target` fields (`met`, `certified`, `policy`, `blockers`) as data. The default `certified` policy requires complete mechanical and subjective evidence with verified provenance (`verified_blind_packet` or `trusted_internal`; `operator_attested_unverified` and `self_declared` are never certified review evidence). The `certified` policy also requires a drained work queue: open items block it with `queue_not_drained`. `amussis check --policy mechanical-only` gates mechanical evidence only, does not require a drained queue, and is labeled mechanical-only, never certified. Report genuine blockers instead of working around them.
 
 ## 3. Reference
 
