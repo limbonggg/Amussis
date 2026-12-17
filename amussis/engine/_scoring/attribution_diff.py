@@ -32,7 +32,10 @@ from amussis.engine._scoring.policy.core import (
     detector_policy,
     is_failure,
 )
-from amussis.engine.contracts.issues import is_scoring_excluded_detector
+from amussis.engine.contracts.issues import (
+    is_scoring_excluded_detector,
+    is_scoring_excluded_issue,
+)
 
 MAX_DETECTOR_ROWS = 16
 
@@ -78,7 +81,7 @@ def scoring_item_snapshot(items: object) -> dict[str, dict[str, Any]]:
             continue
         detail = coerce_mapping(issue.get("detail"))
         attestation = coerce_mapping(issue.get("resolution_attestation"))
-        snapshot[str(issue_id)] = {
+        item_snapshot = {
             "detector": _detector_of(issue),
             "status": _status_of(issue),
             "file": issue.get("file", ""),
@@ -95,6 +98,9 @@ def scoring_item_snapshot(items: object) -> dict[str, dict[str, Any]]:
                 "kind": detail.get("kind"),
             },
         }
+        if issue.get("scoring_excluded") is True:
+            item_snapshot["scoring_excluded"] = True
+        snapshot[str(issue_id)] = item_snapshot
     return snapshot
 
 
@@ -247,8 +253,9 @@ def _scores_as_failure(item: Mapping[str, Any], mode: ScoreMode) -> bool:
 
     The same rules the scoring bundle applies before a finding can reach a
     dimension: suppressed findings are excluded only in lenient mode, while
-    scoring-excluded detectors and zone-excluded findings never count, and
-    the status decision is ``is_failure`` and nothing else. One predicate
+    scoring-excluded detectors, scan-only findings, and zone-excluded findings
+    never count, and the status decision is ``is_failure`` and nothing else.
+    One predicate
     for every count in this module keeps a scope bucket from naming findings
     the score never charged.
     """
@@ -256,6 +263,8 @@ def _scores_as_failure(item: Mapping[str, Any], mode: ScoreMode) -> bool:
         return False
     detector = _detector_of(item)
     if is_scoring_excluded_detector(detector):
+        return False
+    if is_scoring_excluded_issue(item):
         return False
     if issue_scoring_zone(item) in detector_policy(detector).excluded_zones:
         return False

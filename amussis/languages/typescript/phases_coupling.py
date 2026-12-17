@@ -17,6 +17,7 @@ from amussis.engine.contracts.zones import (
     adjust_potential,
     denominator_files,
     filter_entries,
+    should_skip_detector_in_zone,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.issue_factories import (
@@ -162,22 +163,23 @@ def detect_pattern_anomalies(
     total_areas = pattern_result.population_size
     results: list[Issue] = []
     for entry in pattern_entries:
-        results.append(
-            make_issue(
-                "patterns",
-                entry["area"],
-                entry["family"],
-                tier=3,
-                confidence=entry.get("confidence", "low"),
-                summary=f"Competing patterns ({entry['family']}): {entry['review'][:120]}",
-                detail={
-                    "family": entry["family"],
-                    "patterns_used": entry["patterns_used"],
-                    "pattern_count": entry["pattern_count"],
-                    "review": entry["review"],
-                },
-            )
+        issue = make_issue(
+            "patterns",
+            entry["area"],
+            entry["family"],
+            tier=3,
+            confidence=entry.get("confidence", "low"),
+            summary=f"Competing patterns ({entry['family']}): {entry['review'][:120]}",
+            detail={
+                "family": entry["family"],
+                "patterns_used": entry["patterns_used"],
+                "pattern_count": entry["pattern_count"],
+                "review": entry["review"],
+            },
         )
+        if entry.get("scoring_excluded") is True:
+            issue["scoring_excluded"] = True
+        results.append(issue)
     return results, total_areas
 
 
@@ -311,8 +313,14 @@ def phase_coupling(
 
     results.extend(detect_facades(graph, lang))
 
-    pattern_files = list_typescript_sources(path)
-    pattern_denominator = denominator_files(lang.zone_map, pattern_files)
+    zone_map = lang.zone_map
+    pattern_files = [
+        filepath
+        for filepath in list_typescript_sources(path)
+        if zone_map is None
+        or not should_skip_detector_in_zone(zone_map.get(filepath), "patterns")
+    ]
+    pattern_denominator = denominator_files(zone_map, pattern_files)
     pattern_issues, total_areas = detect_pattern_anomalies(
         path, source_files=pattern_files, denominator=pattern_denominator
     )

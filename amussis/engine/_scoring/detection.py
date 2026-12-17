@@ -30,8 +30,11 @@ from amussis.engine._scoring.policy.core import (
     detector_policy,
     is_failure,
 )
-from amussis.engine.contracts.issues import is_scoring_excluded_detector
-from amussis.engine.contracts.issues import Issue
+from amussis.engine.contracts.issues import (
+    Issue,
+    is_scoring_excluded_detector,
+    is_scoring_excluded_issue,
+)
 from amussis.engine.detectors.test_coverage.metrics import _loc_weight
 
 _FILE_CAP_HIGH_THRESHOLD = 6
@@ -113,10 +116,13 @@ def _iter_scoring_candidates(
     Strict populations include them so ``is_failure`` still decides:
     a suppressed open/wontfix finding remains strict debt, and a
     suppressed ``fixed``/``false_positive`` counts until a scan
-    corroborates it. Zone policy is mode-independent.
+    corroborates it. Scan-only measurement exclusions and zone policy are
+    mode-independent.
     """
     for issue in issues.values():
         if issue.get("detector") != detector:
+            continue
+        if is_scoring_excluded_issue(issue):
             continue
         if mode == "lenient" and issue.get("suppressed"):
             continue

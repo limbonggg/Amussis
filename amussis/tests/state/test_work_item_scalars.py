@@ -199,3 +199,21 @@ def test_upsert_coerces_corrupt_scalars_before_persisting():
     assert stored["detector"] == "unknown"
     assert stored["file"] == ""
     assert stored["note"] is None
+
+
+def test_upsert_refreshes_scoring_exclusion_metadata():
+    """A later measured scan must not inherit scan-only exclusion metadata."""
+    existing: dict = {}
+
+    upsert_issues(
+        existing,
+        [_raw_item(scoring_excluded=True)],
+        [],
+        NOW,
+        lang=None,
+    )
+    assert existing["i1"]["scoring_excluded"] is True
+
+    upsert_issues(existing, [_raw_item()], [], NOW, lang=None)
+
+    assert "scoring_excluded" not in existing["i1"]

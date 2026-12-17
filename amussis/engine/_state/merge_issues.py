@@ -20,7 +20,7 @@ from amussis.engine._state.filtering import (
 import amussis.engine._state.filtering as _state_filtering
 from amussis.engine.contracts.issues import (
     is_assessment_request,
-    is_import_only_work_item,
+    is_import_only_work_item, refresh_scan_measurement_context,
 )
 from amussis.engine.contracts.zones import should_skip_issue
 
@@ -820,8 +820,7 @@ def upsert_issues(
                         carried_any = True
                 if carried_any:
                     previous["detail"] = merged_detail
-        if "zone" in issue:
-            previous["zone"] = issue["zone"]
+        refresh_scan_measurement_context(previous, issue)
         if lang and not previous.get("lang"):
             previous["lang"] = lang
 

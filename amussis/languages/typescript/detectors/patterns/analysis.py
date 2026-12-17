@@ -207,21 +207,22 @@ def detect_pattern_anomalies_result(
                 if isinstance(evidence_source, dict)
                 else {}
             )
-            anomalies.append(
-                {
-                    "area": area,
-                    "family": family_name,
-                    "patterns_used": sorted(patterns),
-                    "pattern_count": len(patterns),
-                    "pattern_evidence": {
-                        pattern_name: list(entries)
-                        for pattern_name, entries in family_evidence.items()
-                        if pattern_name in patterns and isinstance(entries, list)
-                    },
-                    "confidence": confidence,
-                    "review": " | ".join(reasons),
-                }
-            )
+            anomaly = {
+                "area": area,
+                "family": family_name,
+                "patterns_used": sorted(patterns),
+                "pattern_count": len(patterns),
+                "pattern_evidence": {
+                    pattern_name: list(entries)
+                    for pattern_name, entries in family_evidence.items()
+                    if pattern_name in patterns and isinstance(entries, list)
+                },
+                "confidence": confidence,
+                "review": " | ".join(reasons),
+            }
+            if not in_scoring_population:
+                anomaly["scoring_excluded"] = True
+            anomalies.append(anomaly)
 
     return DetectorResult(
         entries=sorted(anomalies, key=lambda a: (-a["pattern_count"], a["area"], a["family"])),

@@ -25,7 +25,10 @@ from amussis.engine._scoring.state_integration_dimensions import (
 )
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.subjective.core import placeholder_assessment
-from amussis.engine.contracts.issues import is_scoring_excluded_detector
+from amussis.engine.contracts.issues import (
+    is_scoring_excluded_detector,
+    is_scoring_excluded_issue,
+)
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_lang import resolve_state_lang
 
@@ -117,9 +120,10 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
     debt); a scan-corroborated suppressed resolution passes every channel
     and is not counted.
 
-    Zone policy is the detector's own: the same ``excluded_zones`` filter that
-    ``detection._file_based_failures_by_mode`` applies to the numerator is
-    applied here, so a detector whose findings all live in test/vendor zones
+    Scan-only and zone policy use the detector's own population rules: the same
+    filters ``detection._file_based_failures_by_mode`` applies to the numerator
+    are applied here, so a detector whose findings all live outside the
+    measured population or in test/vendor zones
     gets no synthesized denominator instead of a denominator with zero failures
     — a 100% pass rate that diluted its sibling detectors.
 
@@ -134,6 +138,8 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
         if not isinstance(detector, str) or not detector:
             continue
         if is_scoring_excluded_detector(detector):
+            continue
+        if is_scoring_excluded_issue(issue):
             continue
         if issue_scoring_zone(issue) in detector_policy(detector).excluded_zones:
             continue

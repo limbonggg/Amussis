@@ -669,6 +669,7 @@ def test_snapshot_copies_the_fields_scoring_reads():
         scan_verified=True,
     )
     issue["detail"] = {"loc": 40, "loc_weight": 3, "kind": "file", "extra": "x"}
+    issue["scoring_excluded"] = True
 
     snapshot = scoring_item_snapshot({"a": issue})
     issue["status"] = "open"
@@ -679,6 +680,7 @@ def test_snapshot_copies_the_fields_scoring_reads():
     assert snapshot["a"]["detail"] == {"loc": 40, "loc_weight": 3, "kind": "file"}
     assert snapshot["a"]["resolution_attestation"] == {"scan_verified": True}
     assert snapshot["a"]["resolution_kind"] == "scan_out_of_scope"
+    assert snapshot["a"]["scoring_excluded"] is True
 
 
 def test_payload_is_json_safe_and_tuple_free():

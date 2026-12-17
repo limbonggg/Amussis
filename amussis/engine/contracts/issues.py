@@ -58,6 +58,9 @@ class WorkItem(TypedDict):
     resolution_attestation: NotRequired[dict[str, str | bool | None]]
     lang: NotRequired[str]
     zone: NotRequired[str]
+    # Scan-owned measurement metadata: true only when the finding is visible
+    # outside the detector population it would otherwise be charged against.
+    scoring_excluded: NotRequired[bool]
 
 
 Issue = WorkItem
@@ -320,6 +323,23 @@ def is_scoring_excluded_detector(detector: object) -> bool:
     return detector_name in SCORING_EXCLUDED_DETECTORS
 
 
+def is_scoring_excluded_issue(issue: Mapping[str, Any]) -> bool:
+    """Whether this individual finding is outside its scoring population."""
+    return issue.get("scoring_excluded") is True
+
+
+def refresh_scan_measurement_context(
+    previous: dict[str, Any], current: Mapping[str, Any]
+) -> None:
+    """Refresh scan-owned zone and scoring measurement metadata on merge."""
+    if "zone" in current:
+        previous["zone"] = current["zone"]
+    if current.get("scoring_excluded") is True:
+        previous["scoring_excluded"] = True
+    else:
+        previous.pop("scoring_excluded", None)
+
+
 def _occurrence_sort_key(issue: dict[str, Any]) -> tuple[int, int]:
     detail = issue.get("detail")
     if not isinstance(detail, dict):
@@ -393,10 +413,12 @@ __all__ = [
     "is_review_defect_work_item",
     "is_review_work_item",
     "is_scoring_excluded_detector",
+    "is_scoring_excluded_issue",
     "is_synthetic_id",
     "make_issue",
     "suffix_occurrences",
     "normalized_work_item_kind",
     "normalized_work_item_origin",
+    "refresh_scan_measurement_context",
     "utc_now",
 ]
