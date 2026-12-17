@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
@@ -17,17 +18,26 @@ MAX_EFFECT_BODY = 1000
 logger = logging.getLogger(__name__)
 
 
-def detect_state_sync(path: Path) -> tuple[list[dict], int]:
+def detect_state_sync(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> tuple[list[dict], int]:
     """Find useEffect blocks whose only statements are useState setter calls.
 
     Returns ``(entries, total_effects)`` where ``total_effects`` counts every
-    inspected ``useEffect`` occurrence before setter filtering, so the
-    population does not depend on findings.
+    inspected ``useEffect`` occurrence in ``denominator_files`` before setter
+    filtering, so the population does not depend on findings.
     """
     entries = []
     total_effects = 0
+    files = list(source_files) if source_files is not None else find_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
 
-    for filepath in find_tsx_files(path):
+    for filepath in files:
         try:
             p = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
             content = p.read_text()
@@ -36,7 +46,8 @@ def detect_state_sync(path: Path) -> tuple[list[dict], int]:
             logger.debug("Skipping unreadable TSX file %s in state-sync pass: %s", filepath, exc)
             continue
 
-        total_effects += len(re.findall(r"useEffect\s*\(", content))
+        if denominator_set is None or filepath in denominator_set:
+            total_effects += len(re.findall(r"useEffect\s*\(", content))
         setters = {m.group(1) for m in re.finditer(r"const\s+\[\w+,\s*(set\w+)\]\s*=\s*useState", content)}
         if not setters:
             continue

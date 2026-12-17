@@ -134,9 +134,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   counts.** TypeScript props counts candidate prop interfaces and passthrough
   components; Python props counts candidate functions; TypeScript exports and
   deprecated symbols count eligible files; and TypeScript pattern areas count
-  every readable source area. Clean or sparsely matched trees are no longer
-  omitted or weighted by their finding count, and pattern anomaly ratios now
-  include clean areas.
+  every readable source area. Each scoring denominator is limited to zones
+  that score (production and script) while unscored-zone findings still scan
+  and report; clean or sparsely matched trees are no longer omitted or
+  weighted by their finding count, and pattern anomaly ratios now include
+  clean scored areas.
 - **Framework-specific detectors only count as coverage when they apply.**
   Absent Next.js publishes measured-zero `nextjs`/`next_lint` coverage instead
   of leaving declared detectors missing; Astro, Svelte, and Vue no longer

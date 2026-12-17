@@ -132,7 +132,7 @@ def test_phases_basic_cover_logs_unused_exports_and_deprecated(monkeypatch) -> N
     monkeypatch.setattr(
         phases_basic_mod.deprecated_detector_mod,
         "detect_deprecated_result",
-        lambda _path: SimpleNamespace(
+        lambda _path, **_kwargs: SimpleNamespace(
             entries=[
                 {"kind": "property", "file": "src/a.ts", "symbol": "x", "importers": 0, "line": 1},
                 {"kind": "function", "file": "src/a.ts", "symbol": "oldA", "importers": 0, "line": 2},
@@ -174,7 +174,7 @@ def test_phase_exports_and_deprecated_populations_ignore_findings(monkeypatch) -
     monkeypatch.setattr(
         phases_basic_mod.deprecated_detector_mod,
         "detect_deprecated_result",
-        lambda _path: SimpleNamespace(entries=[], population_size=6),
+        lambda _path, **_kwargs: SimpleNamespace(entries=[], population_size=6),
     )
     issues, potentials = phases_basic_mod.phase_deprecated(Path("."), lang)
     assert issues == []
@@ -183,7 +183,7 @@ def test_phase_exports_and_deprecated_populations_ignore_findings(monkeypatch) -
     monkeypatch.setattr(
         phases_basic_mod.deprecated_detector_mod,
         "detect_deprecated_result",
-        lambda _path: SimpleNamespace(
+        lambda _path, **_kwargs: SimpleNamespace(
             entries=[
                 {
                     "kind": "function",
@@ -201,7 +201,7 @@ def test_phase_exports_and_deprecated_populations_ignore_findings(monkeypatch) -
     assert potentials == {"deprecated": 6}
 
 
-def test_phase_exports_and_deprecated_apply_zone_potential(monkeypatch) -> None:
+def test_phase_exports_applies_zone_potential(monkeypatch) -> None:
     lang = SimpleNamespace(zone_map=SimpleNamespace(non_production_count=lambda: 2))
 
     monkeypatch.setattr(
@@ -215,26 +215,6 @@ def test_phase_exports_and_deprecated_apply_zone_potential(monkeypatch) -> None:
     issues, potentials = phases_basic_mod.phase_exports(Path("."), lang)
     assert len(issues) == 1
     assert potentials == {"exports": 3}
-
-    monkeypatch.setattr(
-        phases_basic_mod.deprecated_detector_mod,
-        "detect_deprecated_result",
-        lambda _path: SimpleNamespace(
-            entries=[
-                {
-                    "kind": "function",
-                    "file": "src/a.ts",
-                    "symbol": "old",
-                    "importers": 1,
-                    "line": 2,
-                }
-            ],
-            population_size=7,
-        ),
-    )
-    issues, potentials = phases_basic_mod.phase_deprecated(Path("."), lang)
-    assert len(issues) == 1
-    assert potentials == {"deprecated": 5}
 
 
 def test_phase_smells_aggregates_smells_and_react_issues(monkeypatch) -> None:
@@ -259,22 +239,22 @@ def test_phase_smells_aggregates_smells_and_react_issues(monkeypatch) -> None:
     monkeypatch.setattr(
         phases_smells_mod.react_state_sync_mod,
         "detect_state_sync",
-        lambda _path: ([{"file": "src/a.tsx", "setters": ["setA"], "line": 7}], 4),
+        lambda _path, **_kwargs: ([{"file": "src/a.tsx", "setters": ["setA"], "line": 7}], 4),
     )
     monkeypatch.setattr(
         phases_smells_mod.react_context_mod,
         "detect_context_nesting",
-        lambda _path: ([{"file": "src/a.tsx", "depth": 5, "providers": ["P1", "P2"]}], 2),
+        lambda _path, **_kwargs: ([{"file": "src/a.tsx", "depth": 5, "providers": ["P1", "P2"]}], 2),
     )
     monkeypatch.setattr(
         phases_smells_mod.react_hook_bloat_mod,
         "detect_hook_return_bloat",
-        lambda _path: ([{"file": "src/a.tsx", "hook": "useFoo", "field_count": 8, "line": 10}], 1),
+        lambda _path, **_kwargs: ([{"file": "src/a.tsx", "hook": "useFoo", "field_count": 8, "line": 10}], 1),
     )
     monkeypatch.setattr(
         phases_smells_mod.react_hook_bloat_mod,
         "detect_boolean_state_explosion",
-        lambda _path: (
+        lambda _path, **_kwargs: (
             [
                 {
                     "file": "src/a.tsx",
@@ -332,7 +312,7 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
     monkeypatch.setattr(
         phases_structural_mod.props_detector_mod,
         "detect_prop_interface_bloat",
-        lambda _path, threshold: (
+        lambda _path, threshold, **_kwargs: (
             [
                 {"file": "src/view.tsx", "interface": "HugeProps", "prop_count": 55, "line": 4, "kind": "props"},
                 {"file": "src/view.tsx", "interface": "SmallProps", "prop_count": 18, "line": 30, "kind": "props"},
@@ -343,7 +323,7 @@ def test_phase_structural_and_subdetectors_cover_threshold_and_passthrough_paths
     monkeypatch.setattr(
         phases_structural_mod,
         "detect_passthrough_components_result",
-        lambda _path: (
+        lambda _path, **_kwargs: (
             [
                 {
                     "file": "src/view.tsx",
@@ -458,7 +438,7 @@ def test_phases_coupling_helpers_and_orchestration(monkeypatch) -> None:
     monkeypatch.setattr(
         phases_coupling_mod.patterns_detector_mod,
         "detect_pattern_anomalies_result",
-        lambda _path: SimpleNamespace(
+        lambda _path, **_kwargs: SimpleNamespace(
             entries=[{"area": "shared", "family": "factory", "patterns_used": ["x", "y"], "pattern_count": 2, "review": "mixed patterns", "confidence": "low"}],
             population_size=3,
         ),

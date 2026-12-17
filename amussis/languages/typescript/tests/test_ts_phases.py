@@ -8,7 +8,22 @@ from types import SimpleNamespace
 import amussis.languages.typescript.phases_coupling as phases_coupling_mod
 import amussis.languages.typescript.phases_smells as phases_smells_mod
 import amussis.languages.typescript.phases_structural as phases_structural_mod
+from amussis.engine.contracts.zones import FileZoneMap
 from amussis.engine.detectors.coupling import CouplingEdgeCounts
+from amussis.languages.framework import get_lang, make_lang_run
+from amussis.languages.typescript._zones import TS_ZONE_RULES
+from amussis.languages.typescript.detectors.io import list_typescript_sources
+
+
+def _write_source(tmp_path: Path, name: str, content: str) -> Path:
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    return path
+
+
+def _typescript_zone_map(tmp_path: Path) -> FileZoneMap:
+    return FileZoneMap(list_typescript_sources(tmp_path), TS_ZONE_RULES)
 
 
 class _FakeLang:
@@ -59,7 +74,7 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(
         "amussis.languages.typescript.phases_structural.detect_passthrough_components_result",
-        lambda _p: ([], 0),
+        lambda _p, **_kwargs: ([], 0),
     )
     monkeypatch.setattr(
         "amussis.languages.typescript.detectors.concerns.detect_mixed_concerns",
@@ -67,7 +82,7 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(
         "amussis.languages.typescript.detectors.props.detect_prop_interface_bloat",
-        lambda _p, threshold=14: ([], 0),
+        lambda _p, threshold=14, **_kwargs: ([], 0),
     )
 
     lang = _FakeLang()
@@ -169,6 +184,42 @@ def test_phase_structural_props_denominator_counts_disjoint_candidate_units(
     assert finding_potentials["props"] == clean_potentials["props"] == 2
 
 
+def test_phase_structural_props_denominator_is_zone_scoped(
+    tmp_path: Path, set_project_root
+):
+    """Test-zone and declaration-file prop candidates do not enter scoring."""
+    _write_source(
+        tmp_path,
+        "src/Card.tsx",
+        "export function Card({ title, body, footer, meta }) {\n  return <div />;\n}\n",
+    )
+    _write_source(
+        tmp_path,
+        "tests/Card.test.tsx",
+        "interface TestCardProps {\n"
+        "  title: string;\n  body: string;\n  footer: string;\n  meta: string;\n"
+        "}\n"
+        "export function TestCard({ title, body, footer, meta }) {\n"
+        "  return <Child title={title} body={body} footer={footer} meta={meta} />;\n"
+        "}\n",
+    )
+    _write_source(
+        tmp_path,
+        "types.d.ts",
+        "interface DeclaredProps {\n  title: string;\n  body: string;\n  footer: string;\n  meta: string;\n}\n",
+    )
+    lang = _PropsLang()
+    lang.zone_map = _typescript_zone_map(tmp_path)
+
+    issues, potentials = phases_structural_mod.phase_structural(tmp_path, lang)
+
+    assert any(
+        issue["detector"] == "props" and issue["file"] == "tests/Card.test.tsx"
+        for issue in issues
+    )
+    assert potentials["props"] == 1
+
+
 def test_phase_smells_react_denominator_sums_inspected_rule_populations(
     tmp_path: Path,
 ):
@@ -236,6 +287,75 @@ def test_phase_smells_react_denominator_sums_inspected_rule_populations(
     assert finding_potentials["react"] == clean_potentials["react"] == 4
 
 
+def test_phase_smells_react_denominator_is_zone_scoped(
+    tmp_path: Path, set_project_root
+):
+    """Only production TSX files contribute react candidate populations."""
+    _write_source(
+        tmp_path,
+        "src/Card.tsx",
+        "export function Card() {\n  return <div />;\n}\n",
+    )
+    _write_source(
+        tmp_path,
+        "tests/card.test.tsx",
+        "import { useEffect, useState } from 'react';\n"
+        "export function useTestHook() {\n  return { value: 1 };\n}\n"
+        "export function TestCard() {\n"
+        "  const [isOpen, setIsOpen] = useState(false);\n"
+        "  useEffect(() => {\n    setIsOpen(true);\n  }, []);\n"
+        "  return <div>{isOpen}</div>;\n"
+        "}\n",
+    )
+    lang = SimpleNamespace(zone_map=_typescript_zone_map(tmp_path))
+
+    issues, potentials = phases_smells_mod.phase_smells(tmp_path, lang)
+
+    assert any(
+        issue["detector"] == "react" and issue["file"] == "tests/card.test.tsx"
+        for issue in issues
+    )
+    # The production file itself is the context-nesting measurement unit; the
+    # test file's effect, hook, boolean-state and file units stay out.
+    assert potentials["react"] == 1
+
+
+def test_phase_coupling_patterns_population_is_zone_scoped(
+    tmp_path: Path, set_project_root
+):
+    """Pattern census areas come from scored zones and eligible TS sources."""
+    for area in ("editor", "viewer", "inspector", "shared", "toolbar"):
+        _write_source(tmp_path, f"src/{area}/main.ts", "export const value = 1;\n")
+    _write_source(
+        tmp_path,
+        "tests/editor/a.test.ts",
+        "const a = useAutoSaveSettings<Config>();\n"
+        "const b = usePersistentToolState<Config>();\n",
+    )
+    _write_source(tmp_path, "tests/viewer/b.test.ts", "export const value = 1;\n")
+    _write_source(
+        tmp_path,
+        "src/editor/main.test.ts",
+        "const a = useAutoSaveSettings<Config>();\n"
+        "const b = usePersistentToolState<Config>();\n",
+    )
+    _write_source(tmp_path, "types/decl.d.ts", "export const value = 1;\n")
+    lang = make_lang_run(get_lang("typescript"))
+    lang.zone_map = _typescript_zone_map(tmp_path)
+
+    issues, potentials = phases_coupling_mod.phase_coupling(tmp_path, lang)
+
+    assert any(
+        issue["detector"] == "patterns" and issue["file"] == "tests/editor"
+        for issue in issues
+    )
+    assert not any(
+        issue["detector"] == "patterns" and issue["file"] == "src/editor"
+        for issue in issues
+    )
+    assert potentials["patterns"] == 5
+
+
 def test_phase_coupling_passes_orphaned_options(monkeypatch, tmp_path: Path):
     captured: dict[str, object] = {}
 
@@ -285,7 +405,7 @@ def test_phase_coupling_passes_orphaned_options(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(
         "amussis.languages.typescript.detectors.patterns.analysis.detect_pattern_anomalies_result",
-        lambda _path: SimpleNamespace(entries=[], population_size=0),
+        lambda _path, **_kwargs: SimpleNamespace(entries=[], population_size=0),
     )
     monkeypatch.setattr(
         "amussis.engine.detectors.naming.detect_naming_inconsistencies",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +30,19 @@ _PROPERTY_LINE_RE = re.compile(r"(\w+)\s*[?:]")
 _DEPRECATED_TAG_RE = re.compile(r"@deprecated", re.IGNORECASE)
 
 
-def detect_deprecated_result(path: Path) -> DetectorResult[dict[str, Any]]:
-    """Find deprecated symbols; population counts the scanned TS/TSX files."""
-    ts_files = find_ts_and_tsx_files(path)
+def detect_deprecated_result(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> DetectorResult[dict[str, Any]]:
+    """Find deprecated symbols; population counts denominator TS/TSX files."""
+    ts_files = (
+        list(source_files) if source_files is not None else find_ts_and_tsx_files(path)
+    )
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else set(ts_files)
+    )
     hits = grep_files(DEPRECATION_MARKER_RE.pattern, ts_files, flags=re.IGNORECASE)
 
     entries = []
@@ -64,10 +75,11 @@ def detect_deprecated_result(path: Path) -> DetectorResult[dict[str, Any]]:
             }
         )
     sorted_entries = sorted(entries, key=lambda e: e["importers"])
+    measured_files = {filepath for filepath in ts_files if filepath in denominator_set}
     return DetectorResult(
         entries=sorted_entries,
         population_kind="files",
-        population_size=len(ts_files),
+        population_size=len(measured_files),
     )
 
 

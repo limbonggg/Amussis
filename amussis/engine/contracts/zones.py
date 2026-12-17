@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import PurePath
 from dataclasses import dataclass, field
 from enum import Enum
@@ -403,6 +403,24 @@ def adjust_potential(zone_map, total: int) -> int:
     if zone_map is None:
         return total
     return max(total - zone_map.non_production_count(), 0)
+
+
+def denominator_files(zone_map, files: Iterable[str]) -> list[str]:
+    """Keep files whose zones count in detector-potential denominators.
+
+    This mirrors ``adjust_potential``'s zone semantics for detectors whose
+    measured population is not exactly one candidate per input file: test,
+    config, generated and vendor files are removed, while production and
+    script files remain measurable. Unknown files keep the zone map's default
+    production classification. ``zone_map=None`` means unscoped discovery.
+    """
+    if zone_map is None:
+        return list(files)
+    return [
+        file_path
+        for file_path in files
+        if zone_map.get(file_path) not in EXCLUDED_ZONES
+    ]
 
 
 def should_skip_detector_in_zone(zone: object, detector: object) -> bool:

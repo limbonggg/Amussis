@@ -3,7 +3,10 @@
 import textwrap
 from pathlib import Path
 
+from amussis.base.discovery.source import find_py_files
+from amussis.engine.contracts.zones import FileZoneMap
 from amussis.languages.framework import get_lang, make_lang_run
+from amussis.languages.python._zones import PY_ZONE_RULES
 from amussis.languages.python.extractors import (
     detect_passthrough_functions,
     detect_passthrough_functions_result,
@@ -645,3 +648,32 @@ class TestPassthroughPropsPhaseDenominator:
         props_issues = [i for i in finding_issues if i["detector"] == "props"]
         assert len(props_issues) == 1
         assert finding_potentials["props"] == clean_potentials["props"] == 1
+
+    def test_props_potential_is_zone_scoped(self, tmp_path, set_project_root):
+        """Test-zone candidates do not dilute or inflate production measurement."""
+        (tmp_path / "lib").mkdir()
+        (tmp_path / "lib" / "mod.py").write_text(
+            textwrap.dedent("""\
+            def transform(a, b, c, d):
+                x = a + b
+                y = c * d
+                return x + y
+        """)
+        )
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_helpers.py").write_text(
+            textwrap.dedent("""\
+            def helper(a, b, c, d):
+                return inner(a=a, b=b, c=c, d=d)
+        """)
+        )
+        lang = make_lang_run(get_lang("python"))
+        lang.zone_map = FileZoneMap(find_py_files(tmp_path), PY_ZONE_RULES)
+
+        issues, potentials = phase_structural(tmp_path, lang)
+
+        assert any(
+            issue["detector"] == "props" and issue["file"] == "tests/test_helpers.py"
+            for issue in issues
+        )
+        assert potentials["props"] == 1

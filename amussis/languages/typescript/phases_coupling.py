@@ -13,7 +13,11 @@ from amussis.engine.detectors import naming as naming_detector_mod
 from amussis.engine.detectors import orphaned as orphaned_detector_mod
 from amussis.engine.detectors import single_use as single_use_detector_mod
 from amussis.engine.contracts.issues import make_issue
-from amussis.engine.contracts.zones import adjust_potential, filter_entries
+from amussis.engine.contracts.zones import (
+    adjust_potential,
+    denominator_files,
+    filter_entries,
+)
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.issue_factories import (
     make_cycle_issues,
@@ -24,6 +28,7 @@ from amussis.languages._framework.issue_factories import (
 import amussis.languages.typescript.detectors.deps as deps_detector_mod
 import amussis.languages.typescript.detectors.facade as facade_detector_mod
 import amussis.languages.typescript.detectors.patterns.analysis as patterns_detector_mod
+from amussis.languages.typescript.detectors.io import list_typescript_sources
 from amussis.languages.typescript.phases_config import TS_SKIP_DIRS, TS_SKIP_NAMES
 from amussis.state_io import Issue
 
@@ -143,9 +148,16 @@ def detect_facades(graph: dict, lang: LangRuntimeContract) -> list[Issue]:
     return make_facade_issues(facade_entries, log)
 
 
-def detect_pattern_anomalies(path: Path) -> tuple[list[Issue], int]:
+def detect_pattern_anomalies(
+    path: Path,
+    *,
+    source_files: list[str] | None = None,
+    denominator: list[str] | None = None,
+) -> tuple[list[Issue], int]:
     """Detect pattern consistency anomalies across areas."""
-    pattern_result = patterns_detector_mod.detect_pattern_anomalies_result(path)
+    pattern_result = patterns_detector_mod.detect_pattern_anomalies_result(
+        path, source_files=source_files, denominator_files=denominator
+    )
     pattern_entries = pattern_result.entries
     total_areas = pattern_result.population_size
     results: list[Issue] = []
@@ -299,7 +311,11 @@ def phase_coupling(
 
     results.extend(detect_facades(graph, lang))
 
-    pattern_issues, total_areas = detect_pattern_anomalies(path)
+    pattern_files = list_typescript_sources(path)
+    pattern_denominator = denominator_files(lang.zone_map, pattern_files)
+    pattern_issues, total_areas = detect_pattern_anomalies(
+        path, source_files=pattern_files, denominator=pattern_denominator
+    )
     results.extend(pattern_issues)
 
     naming_issues, total_dirs = detect_ts_naming_inconsistencies(path, lang)

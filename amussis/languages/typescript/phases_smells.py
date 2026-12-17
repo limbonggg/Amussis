@@ -6,12 +6,13 @@ from pathlib import Path
 
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
-from amussis.engine.contracts.zones import adjust_potential
+from amussis.engine.contracts.zones import adjust_potential, denominator_files
 from amussis.languages._framework.base.smell_contracts import (
     normalize_smell_entries,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.issue_factories import make_smell_issues
+from amussis.languages.typescript.detectors.io import list_typescript_sources
 import amussis.languages.typescript.detectors.react.context as react_context_mod
 import amussis.languages.typescript.detectors.react.hook_bloat as react_hook_bloat_mod
 import amussis.languages.typescript.detectors.react.state_sync as react_state_sync_mod
@@ -27,7 +28,15 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
         log,
     )
 
-    react_entries, total_effects = react_state_sync_mod.detect_state_sync(path)
+    tsx_files = [
+        filepath
+        for filepath in list_typescript_sources(path)
+        if filepath.endswith(".tsx")
+    ]
+    denominator_tsx = denominator_files(lang.zone_map, tsx_files)
+    react_entries, total_effects = react_state_sync_mod.detect_state_sync(
+        path, source_files=tsx_files, denominator_files=denominator_tsx
+    )
     for entry in react_entries:
         setter_str = ", ".join(entry["setters"])
         results.append(
@@ -44,7 +53,9 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if react_entries:
         log(f"         react: {len(react_entries)} state sync anti-patterns")
 
-    nesting_entries, nesting_files = react_context_mod.detect_context_nesting(path)
+    nesting_entries, nesting_files = react_context_mod.detect_context_nesting(
+        path, source_files=tsx_files, denominator_files=denominator_tsx
+    )
     for entry in nesting_entries:
         providers_str = " → ".join(entry["providers"][:5])
         results.append(
@@ -61,7 +72,9 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if nesting_entries:
         log(f"         react: {len(nesting_entries)} deep provider nesting")
 
-    hook_entries, hook_total = react_hook_bloat_mod.detect_hook_return_bloat(path)
+    hook_entries, hook_total = react_hook_bloat_mod.detect_hook_return_bloat(
+        path, source_files=tsx_files, denominator_files=denominator_tsx
+    )
     for entry in hook_entries:
         results.append(
             make_issue(
@@ -81,7 +94,9 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     if hook_entries:
         log(f"         react: {len(hook_entries)} bloated hook returns")
 
-    bool_entries, bool_components = react_hook_bloat_mod.detect_boolean_state_explosion(path)
+    bool_entries, bool_components = react_hook_bloat_mod.detect_boolean_state_explosion(
+        path, source_files=tsx_files, denominator_files=denominator_tsx
+    )
     for entry in bool_entries:
         states_str = ", ".join(entry["states"][:5])
         results.append(

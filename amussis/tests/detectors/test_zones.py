@@ -14,6 +14,7 @@ from amussis.engine.contracts.zones import (
     ZoneRule,
     _match_pattern,
     classify_file,
+    denominator_files,
     normalize_zone,
 )
 
@@ -554,5 +555,30 @@ class TestZonePolicies:
         """Every Zone enum value has a corresponding policy."""
         for zone in Zone:
             assert zone in ZONE_POLICIES, f"Missing policy for {zone.value}"
+
+
+def test_denominator_files_keep_scoring_zones_without_per_file_subtraction():
+    """Candidate-based denominators exclude the same zones as adjust_potential."""
+    files = [
+        "src/app.py",
+        "scripts/run.py",
+        "tests/test_app.py",
+        "settings.py",
+        "generated/model.py",
+        "vendor/lib.py",
+    ]
+    zone_map = FileZoneMap(
+        files,
+        [
+            ZoneRule(Zone.TEST, ["/tests/"]),
+            ZoneRule(Zone.CONFIG, ["settings.py"]),
+            ZoneRule(Zone.GENERATED, ["/generated/"]),
+            ZoneRule(Zone.VENDOR, ["/vendor/"]),
+            ZoneRule(Zone.SCRIPT, ["/scripts/"]),
+        ],
+    )
+
+    assert denominator_files(zone_map, files) == ["src/app.py", "scripts/run.py"]
+    assert denominator_files(None, files) == files
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
@@ -14,13 +15,22 @@ MAX_FUNC_SCAN = 2000
 logger = logging.getLogger(__name__)
 
 
-def detect_hook_return_bloat(path: Path) -> tuple[list[dict], int]:
+def detect_hook_return_bloat(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> tuple[list[dict], int]:
     """Find custom hooks returning objects with too many fields (>12)."""
     entries = []
     total_hooks = 0
     hook_re = re.compile(r"(?:export\s+)?(?:function|const)\s+(use[A-Z]\w*)")
+    files = list(source_files) if source_files is not None else find_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
 
-    for filepath in find_tsx_files(path):
+    for filepath in files:
         try:
             p = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
             content = p.read_text()
@@ -31,7 +41,8 @@ def detect_hook_return_bloat(path: Path) -> tuple[list[dict], int]:
 
         for match in hook_re.finditer(content):
             hook_name = match.group(1)
-            total_hooks += 1
+            if denominator_set is None or filepath in denominator_set:
+                total_hooks += 1
             hook_start = content[: match.start()].count("\n")
 
             brace_line = None
@@ -143,21 +154,30 @@ def _count_return_fields(func_body: str) -> int | None:
     return field_count
 
 
-def detect_boolean_state_explosion(path: Path) -> tuple[list[dict], int]:
+def detect_boolean_state_explosion(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> tuple[list[dict], int]:
     """Find components with 3+ boolean useState hooks suggesting state explosion.
 
     Returns ``(entries, total_components)`` where ``total_components`` counts
-    every candidate component declaring at least one boolean useState hook,
-    counted before the >=3 finding gate so the population is independent of
-    findings.
+    every candidate component in ``denominator_files`` declaring at least one
+    boolean useState hook, counted before the >=3 finding gate so the
+    population is independent of findings.
     """
     entries = []
     total_components = 0
     bool_state_re = re.compile(
         r"const\s+\[(\w+),\s*(set\w+)\]\s*=\s*useState(?:<boolean>)?\s*\(\s*false\s*\)"
     )
+    files = list(source_files) if source_files is not None else find_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
 
-    for filepath in find_tsx_files(path):
+    for filepath in files:
         try:
             p = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
             content = p.read_text()
@@ -172,7 +192,8 @@ def detect_boolean_state_explosion(path: Path) -> tuple[list[dict], int]:
         matches = list(bool_state_re.finditer(content))
         if not matches:
             continue
-        total_components += 1
+        if denominator_set is None or filepath in denominator_set:
+            total_components += 1
         if len(matches) < 3:
             continue
 

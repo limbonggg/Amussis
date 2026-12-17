@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from amussis.base.discovery.source import find_py_files
 from amussis.engine.detectors import complexity as complexity_detector_mod
 from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
@@ -14,7 +15,11 @@ from amussis.engine.detectors import satd as satd_detector_mod
 from amussis.engine.detectors import single_use as single_use_detector_mod
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.engine.contracts.issues import make_issue
-from amussis.engine.contracts.zones import adjust_potential, filter_entries
+from amussis.engine.contracts.zones import (
+    adjust_potential,
+    denominator_files,
+    filter_entries,
+)
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
     merge_structural_signals,
@@ -95,8 +100,12 @@ def run_phase_structural(
     )
     results.extend(make_flat_dir_issues(flat_entries, log_fn))
 
+    props_scan_files = find_py_files(path)
+    props_denominator = denominator_files(lang.zone_map, props_scan_files)
     passthrough_entries, passthrough_candidates = detect_passthrough_functions_result(
-        path
+        path,
+        source_files=props_scan_files,
+        denominator_files=props_denominator,
     )
     results.extend(
         make_passthrough_issues(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.source import find_tsx_files
@@ -115,18 +116,27 @@ def tsx_passthrough_pattern(name: str) -> str:
     return rf"\b{escaped}\s*=\s*\{{\s*{escaped}\s*\}}"
 
 
-def detect_passthrough_components_result(path: Path) -> tuple[list[dict], int]:
+def detect_passthrough_components_result(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> tuple[list[dict], int]:
     """Detect React components where most props are same-name forwarded to children.
 
     Returns ``(entries, candidates)``.  ``candidates`` is the measured
     population the rule evaluates: component declarations with at least four
-    destructured props.  It is counted before the passthrough/tier gates, so a
-    clean candidate still contributes a positive denominator and findings do
-    not change it.
+    destructured props in ``denominator_files`` (the zone-scored subset).  It
+    is counted before the passthrough/tier gates, so a clean candidate still
+    contributes a positive denominator and findings do not change it.
     """
     entries = []
     candidates = 0
-    for filepath in find_tsx_files(path):
+    files = list(source_files) if source_files is not None else find_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
+    for filepath in files:
         try:
             p = (
                 Path(filepath)
@@ -149,7 +159,8 @@ def detect_passthrough_components_result(path: Path) -> tuple[list[dict], int]:
                 props = extract_props(destructured)
                 if len(props) < 4:
                     continue
-                candidates += 1
+                if denominator_set is None or filepath in denominator_set:
+                    candidates += 1
 
                 body = content[match.end() :]
                 passthrough, direct = classify_params(
@@ -187,9 +198,16 @@ def detect_passthrough_components_result(path: Path) -> tuple[list[dict], int]:
     )
 
 
-def detect_passthrough_components(path: Path) -> list[dict]:
+def detect_passthrough_components(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> list[dict]:
     """Detect React components where most props are same-name forwarded to children."""
-    entries, _ = detect_passthrough_components_result(path)
+    entries, _ = detect_passthrough_components_result(
+        path, source_files=source_files, denominator_files=denominator_files
+    )
     return entries
 
 

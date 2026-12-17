@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
@@ -12,15 +13,23 @@ from amussis.base.discovery.source import find_tsx_files
 logger = logging.getLogger(__name__)
 
 
-def detect_context_nesting(path: Path) -> tuple[list[dict], int]:
+def detect_context_nesting(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> tuple[list[dict], int]:
     """Find deeply nested React Context provider trees (>5 levels in one file)."""
     entries = []
     total_files = 0
     provider_open = re.compile(r"<(\w+Provider)\b(?!.*/>)")
     provider_close = re.compile(r"</(\w+Provider)\s*>")
+    files = list(source_files) if source_files is not None else find_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
 
-    for filepath in find_tsx_files(path):
-        total_files += 1
+    for filepath in files:
         try:
             p = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
             content = p.read_text()
@@ -32,6 +41,8 @@ def detect_context_nesting(path: Path) -> tuple[list[dict], int]:
                 exc,
             )
             continue
+        if denominator_set is None or filepath in denominator_set:
+            total_files += 1
 
         depth = 0
         max_depth = 0

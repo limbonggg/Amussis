@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel
@@ -19,21 +20,31 @@ logger = logging.getLogger(__name__)
 
 
 def detect_prop_interface_bloat(
-    path: Path, *, threshold: int = 14
+    path: Path,
+    *,
+    threshold: int = 14,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
 ) -> tuple[list[dict], int]:
     """Find interfaces/types with >threshold properties — signals need for composition or context.
 
+    ``source_files`` is the scan universe; ``denominator_files`` is the
+    zone-scored subset whose interfaces count in the returned population.
     Returns (entries, total_interfaces_checked).
     """
     entries = []
     total_interfaces = 0
+    files = list(source_files) if source_files is not None else find_ts_and_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
     _BLOAT_SUFFIXES = r"(?:Props|Context|ContextValue|ContextType|State|StateValue)\w*"
     interface_re = re.compile(
         rf"(?:export\s+)?(?:interface|type)\s+(\w+{_BLOAT_SUFFIXES})\s*(?:=\s*)?{{",
         re.MULTILINE,
     )
 
-    for filepath in find_ts_and_tsx_files(path):
+    for filepath in files:
         try:
             p = (
                 Path(filepath)
@@ -42,7 +53,8 @@ def detect_prop_interface_bloat(
             )
             content = p.read_text()
             for m in interface_re.finditer(content):
-                total_interfaces += 1
+                if denominator_set is None or filepath in denominator_set:
+                    total_interfaces += 1
                 name = m.group(1)
                 start = m.end()
                 brace_depth = 1

@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
@@ -16,18 +18,39 @@ from .catalog import PATTERN_FAMILIES
 
 logger = logging.getLogger(__name__)
 
+_Census = dict[str, dict[str, set[str]]]
+_Evidence = dict[str, dict[str, dict[str, list[dict]]]]
 
-def _build_census(
+
+@dataclass(frozen=True)
+class _CensusBundle:
+    """Scan-wide and scoring-only pattern censuses for one detector run."""
+
+    scan_census: _Census
+    scan_evidence: _Evidence
+    scoring_census: _Census
+    scoring_evidence: _Evidence
+    denominator_areas: set[str]
+
+
+def _build_census_scoped(
     path: Path,
-) -> tuple[dict[str, dict[str, set[str]]], dict[str, dict[str, dict[str, list[dict]]]]]:
-    """Build matrix for every readable source area, with file/line evidence.
-
-    Areas with no pattern matches are present with an empty family mapping so
-    the measured area population is independent of findings.
-    """
-    files = find_ts_and_tsx_files(path)
-    census: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    evidence: dict[str, dict[str, dict[str, list[dict]]]] = defaultdict(
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> _CensusBundle:
+    """Build scan and scoring censuses plus the counted scoring area set."""
+    files = list(source_files) if source_files is not None else find_ts_and_tsx_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else set(files)
+    )
+    denominator_areas: set[str] = set()
+    census: _Census = defaultdict(lambda: defaultdict(set))
+    evidence: _Evidence = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(list))
+    )
+    scoring_census: _Census = defaultdict(lambda: defaultdict(set))
+    scoring_evidence: _Evidence = defaultdict(
         lambda: defaultdict(lambda: defaultdict(list))
     )
 
@@ -48,10 +71,16 @@ def _build_census(
             log_best_effort_failure(logger, f"read TypeScript pattern candidate {filepath}", exc)
             continue
 
-        # Every readable source area belongs to the measured population, even
-        # when no pattern matches in it.
+        # Every readable source area belongs to the scan census. The scoring
+        # census additionally excludes non-denominator files, so a colocated
+        # test file cannot shape the measurement of its production area.
         if area not in census:
             census[area] = defaultdict(set)
+        in_denominator = filepath in denominator_set
+        if in_denominator:
+            denominator_areas.add(area)
+            if area not in scoring_census:
+                scoring_census[area] = defaultdict(set)
 
         for family_name, patterns in compiled.items():
             for name, regex in patterns.items():
@@ -60,26 +89,63 @@ def _build_census(
                     continue
                 census[area][family_name].add(name)
                 line = content[:match.start()].count("\n") + 1
-                evidence[area][family_name][name].append(
-                    {"file": rel(filepath), "line": line}
-                )
+                evidence_item = {"file": rel(filepath), "line": line}
+                evidence[area][family_name][name].append(evidence_item)
+                if in_denominator:
+                    scoring_census[area][family_name].add(name)
+                    scoring_evidence[area][family_name][name].append(evidence_item)
 
-    return dict(census), {
-        area: {
-            family: {pat: entries for pat, entries in pats.items()}
-            for family, pats in families.items()
+    def _plain_census(raw: _Census) -> _Census:
+        return {
+            area: {family: set(patterns) for family, patterns in families.items()}
+            for area, families in raw.items()
         }
-        for area, families in evidence.items()
-    }
+
+    def _plain_evidence(raw: _Evidence) -> _Evidence:
+        return {
+            area: {
+                family: {pat: list(entries) for pat, entries in pats.items()}
+                for family, pats in families.items()
+            }
+            for area, families in raw.items()
+        }
+
+    return _CensusBundle(
+        scan_census=_plain_census(census),
+        scan_evidence=_plain_evidence(evidence),
+        scoring_census=_plain_census(scoring_census),
+        scoring_evidence=_plain_evidence(scoring_evidence),
+        denominator_areas=denominator_areas,
+    )
 
 
-def detect_pattern_anomalies_result(path: Path) -> DetectorResult[dict]:
+def _build_census(
+    path: Path, *, source_files: Iterable[str] | None = None
+) -> tuple[dict[str, dict[str, set[str]]], dict[str, dict[str, dict[str, list[dict]]]]]:
+    """Build matrix for every readable source area, with file/line evidence.
+
+    This scan-wide census preserves informational findings outside the scoring
+    denominator; ``detect_pattern_anomalies_result`` separately uses the
+    scoring-only census for population and adoption measurements.
+    """
+    bundle = _build_census_scoped(path, source_files=source_files)
+    return bundle.scan_census, bundle.scan_evidence
+
+
+def detect_pattern_anomalies_result(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> DetectorResult[dict]:
     """Detect areas with competing pattern fragmentation."""
-    census, evidence = _build_census(path)
-    if not census:
+    bundle = _build_census_scoped(
+        path, source_files=source_files, denominator_files=denominator_files
+    )
+    if not bundle.denominator_areas:
         return DetectorResult(entries=[], population_kind="areas", population_size=0)
 
-    total_areas = len(census)
+    total_areas = len(bundle.denominator_areas)
     if total_areas < 5:
         return DetectorResult(entries=[], population_kind="areas", population_size=total_areas)
 
@@ -90,13 +156,23 @@ def detect_pattern_anomalies_result(path: Path) -> DetectorResult[dict]:
     }
 
     pattern_adoption: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for families in census.values():
+    for area in bundle.denominator_areas:
+        families = bundle.scoring_census.get(area, {})
         for family_name in competing_families:
             for pattern in families.get(family_name, set()):
                 pattern_adoption[family_name][pattern] += 1
 
     anomalies = []
-    for area, families in census.items():
+    for area, scan_families in bundle.scan_census.items():
+        in_scoring_population = area in bundle.denominator_areas
+        families = (
+            bundle.scoring_census.get(area, {})
+            if in_scoring_population
+            else scan_families
+        )
+        evidence_source = (
+            bundle.scoring_evidence if in_scoring_population else bundle.scan_evidence
+        )
         for family_name, family_config in competing_families.items():
             patterns = families.get(family_name, set())
             if not patterns:
@@ -127,8 +203,8 @@ def detect_pattern_anomalies_result(path: Path) -> DetectorResult[dict]:
 
             confidence = "medium" if len(patterns) >= threshold else "low"
             family_evidence = (
-                evidence.get(area, {}).get(family_name, {})
-                if isinstance(evidence, dict)
+                evidence_source.get(area, {}).get(family_name, {})
+                if isinstance(evidence_source, dict)
                 else {}
             )
             anomalies.append(

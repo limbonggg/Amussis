@@ -6,6 +6,7 @@ import ast
 import hashlib
 import logging
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.source import find_py_files
@@ -228,17 +229,26 @@ def _passthrough_return_statement(
     return statement
 
 
-def detect_passthrough_functions_result(path: Path) -> tuple[list[dict], int]:
+def detect_passthrough_functions_result(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> tuple[list[dict], int]:
     """Detect pure Python wrappers where most params are same-name forwarded.
 
     Returns ``(entries, candidates)``.  ``candidates`` counts every top-level
-    function with at least four parameters — the population the rule
-    evaluates — before the wrapper/decorator/tier gates, so the denominator is
-    independent of findings.
+    function with at least four parameters in ``denominator_files`` (the
+    zone-scored subset) before the wrapper/decorator/tier gates, so the
+    denominator is independent of findings.
     """
     entries = []
     candidates = 0
-    for filepath in find_py_files(path):
+    files = list(source_files) if source_files is not None else find_py_files(path)
+    denominator_set = (
+        set(denominator_files) if denominator_files is not None else None
+    )
+    for filepath in files:
         content = read_file(filepath)
         if content is None:
             continue
@@ -258,7 +268,8 @@ def detect_passthrough_functions_result(path: Path) -> tuple[list[dict], int]:
             params = _function_param_names(node)
             if len(params) < 4:
                 continue
-            candidates += 1
+            if denominator_set is None or filepath in denominator_set:
+                candidates += 1
             return_statement = _passthrough_return_statement(node, params)
             if return_statement is None:
                 continue
@@ -307,9 +318,16 @@ def detect_passthrough_functions_result(path: Path) -> tuple[list[dict], int]:
     )
 
 
-def detect_passthrough_functions(path: Path) -> list[dict]:
+def detect_passthrough_functions(
+    path: Path,
+    *,
+    source_files: Iterable[str] | None = None,
+    denominator_files: Iterable[str] | None = None,
+) -> list[dict]:
     """Detect pure Python wrappers where most params are same-name forwarded."""
-    entries, _ = detect_passthrough_functions_result(path)
+    entries, _ = detect_passthrough_functions_result(
+        path, source_files=source_files, denominator_files=denominator_files
+    )
     return entries
 
 

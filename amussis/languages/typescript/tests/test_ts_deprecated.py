@@ -1,11 +1,16 @@
 """Tests for amussis.languages.typescript.detectors.deprecated — @deprecated symbol detection."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import amussis.base.discovery.paths as paths_api_mod
 import amussis.languages.typescript.detectors.deprecated as deprecated_detector_mod
+from amussis.engine.contracts.zones import FileZoneMap
+from amussis.languages.typescript._zones import TS_ZONE_RULES
+from amussis.languages.typescript.detectors.io import list_typescript_sources
+from amussis.languages.typescript.phases_basic import phase_deprecated
 
 
 @pytest.fixture(autouse=True)
@@ -233,3 +238,29 @@ class TestDetectDeprecated:
         entries, _ = _detect(tmp_path)
         symbols = {e["symbol"] for e in entries}
         assert "oldFunc" in symbols
+
+    def test_phase_population_is_zone_scoped_and_excludes_declaration_files(
+        self, tmp_path
+    ):
+        """Excluded-zone findings still scan; only scored files count."""
+        _write(tmp_path, "src/clean.ts", "export function activeHelper() { return 1; }\n")
+        _write(
+            tmp_path,
+            "tests/deprecated.test.ts",
+            "/** @deprecated use replacement */ export function oldTestHelper() {}\n",
+        )
+        _write(
+            tmp_path,
+            "types.d.ts",
+            "/** @deprecated use replacement */ export declare function oldDeclared() {}\n",
+        )
+        files = list_typescript_sources(tmp_path)
+        assert "types.d.ts" not in files
+        zone_map = FileZoneMap(files, TS_ZONE_RULES)
+        lang = SimpleNamespace(zone_map=zone_map)
+
+        issues, potentials = phase_deprecated(tmp_path, lang)
+
+        assert [issue["file"] for issue in issues] == ["tests/deprecated.test.ts"]
+        assert all(not issue["file"].endswith(".d.ts") for issue in issues)
+        assert potentials["deprecated"] == 1

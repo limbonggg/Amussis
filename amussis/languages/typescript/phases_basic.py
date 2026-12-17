@@ -7,7 +7,7 @@ from pathlib import Path
 
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
-from amussis.engine.contracts.zones import adjust_potential
+from amussis.engine.contracts.zones import adjust_potential, denominator_files
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
@@ -18,6 +18,7 @@ import amussis.languages.typescript.detectors.deprecated as deprecated_detector_
 import amussis.languages.typescript.detectors.exports as exports_detector_mod
 import amussis.languages.typescript.detectors.logs as logs_detector_mod
 import amussis.languages.typescript.detectors.unused as unused_detector_mod
+from amussis.languages.typescript.detectors.io import list_typescript_sources
 from amussis.state_io import Issue
 
 
@@ -102,7 +103,13 @@ def phase_exports(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], d
 def phase_deprecated(
     path: Path, lang: LangRuntimeContract
 ) -> tuple[list[Issue], dict[str, int]]:
-    dep_result = deprecated_detector_mod.detect_deprecated_result(path)
+    deprecated_files = list_typescript_sources(path)
+    deprecated_denominator = denominator_files(lang.zone_map, deprecated_files)
+    dep_result = deprecated_detector_mod.detect_deprecated_result(
+        path,
+        source_files=deprecated_files,
+        denominator_files=deprecated_denominator,
+    )
     dep_entries = dep_result.entries
     total_deprecated = dep_result.population_size
     results = []
@@ -125,7 +132,7 @@ def phase_deprecated(
     log(
         f"         {len(dep_entries)} instances → {len(results)} issues (properties suppressed)"
     )
-    return results, {"deprecated": adjust_potential(lang.zone_map, total_deprecated)}
+    return results, {"deprecated": total_deprecated}
 
 
 __all__ = [
