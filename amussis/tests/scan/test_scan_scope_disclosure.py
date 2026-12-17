@@ -121,7 +121,7 @@ def test_merge_result_carries_narrowing_disclosure(monkeypatch) -> None:
     )
     monkeypatch.setattr(workflow_reporting, "save_state", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None
+        workflow_reporting, "_reconcile_plan_post_scan", lambda rt, **kwargs: None
     )
     monkeypatch.setattr(workflow_reporting, "get_exclusions", lambda: ())
     monkeypatch.setattr(

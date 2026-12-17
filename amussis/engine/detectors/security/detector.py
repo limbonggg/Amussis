@@ -6,13 +6,23 @@ import logging
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_scan_file
-from amussis.base.text_utils import mask_string_literals
 from amussis.engine.contracts.zones import FileZoneMap
 
-from .filters import _is_test_file, _should_scan_file, _should_skip_line
+from .filters import (
+    _filter_entries_for_lexical_context,
+    _is_test_file,
+    _lexical_line_views,
+    _restore_entry_raw_line,
+    _should_scan_file,
+    _should_skip_line,
+)
 from .scanner import _scan_line_for_security_entries
 
 logger = logging.getLogger(__name__)
+
+def _entry_kind(entry: dict) -> object:
+    detail = entry.get("detail")
+    return detail.get("kind") if isinstance(detail, dict) else None
 
 class SecurityScanCount(int):
     """Scanned-file count that also carries how many files were skipped.
@@ -65,21 +75,42 @@ def detect_security_issues(
 
         scanned += 1
         lines = content.splitlines()
-        code_lines = mask_string_literals(content).splitlines()
+        code_lines, rule_lines, weak_lines = _lexical_line_views(content, filepath)
         is_test = _is_test_file(filepath, zone_map)
 
         for line_num, line in enumerate(lines, 1):
             if _should_skip_line(line):
                 continue
             code_line = code_lines[line_num - 1] if line_num <= len(code_lines) else line
-            entries.extend(
-                _scan_line_for_security_entries(
+            rule_line = rule_lines[line_num - 1] if line_num <= len(rule_lines) else line
+            weak_line = weak_lines[line_num - 1] if line_num <= len(weak_lines) else line
+            line_entries = _scan_line_for_security_entries(
+                filepath=filepath,
+                line_num=line_num,
+                line=rule_line,
+                is_test=is_test,
+                code_line=code_line,
+            )
+            if any(_entry_kind(entry) == "weak_crypto_tls" for entry in line_entries):
+                weak_entries = _scan_line_for_security_entries(
                     filepath=filepath,
                     line_num=line_num,
-                    line=line,
+                    line=weak_line,
                     is_test=is_test,
                     code_line=code_line,
                 )
-            )
+                line_entries = [
+                    entry
+                    for entry in line_entries
+                    if _entry_kind(entry) != "weak_crypto_tls"
+                ] + [
+                    entry
+                    for entry in weak_entries
+                    if _entry_kind(entry) == "weak_crypto_tls"
+                ]
+            line_entries = _filter_entries_for_lexical_context(line_entries, code_line)
+            for entry in line_entries:
+                _restore_entry_raw_line(entry, line)
+            entries.extend(line_entries)
 
     return entries, SecurityScanCount(scanned, skipped)

@@ -164,11 +164,10 @@ def _mark_out_of_scope_absence(
 ) -> bool:
     """Record a narrowed scan's non-coverage without verifying: absence
     from a scan that never read the file proves nothing. Memoised on the
-    attestation so repeating the scan stays idempotent."""
-    issue["suppressed"] = False
-    issue["suppressed_at"] = None
-    issue["suppression_pattern"] = None
-    issue["note"] = note
+    attestation; operator suppression fields and prose notes survive."""
+    existing_note = coerce_text(issue.get("note"))
+    if not existing_note or existing_note.startswith(_LEGACY_OUT_OF_SCOPE_TEXT):
+        issue["note"] = note
     existing = issue.get("resolution_attestation")
     if not isinstance(existing, dict):
         existing = {}

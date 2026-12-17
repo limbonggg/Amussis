@@ -280,6 +280,7 @@ def reconcile_plan_post_scan(
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
     on_boundary_verdict: Callable[[bool], None],
+    scan_path: str | None = None,
 ) -> PostScanOutcome | None:
     """Reconcile plan queue metadata and stale subjective review dimensions.
 
@@ -313,6 +314,7 @@ def reconcile_plan_post_scan(
             persist_state=persist_state,
             sync_cycle_meta=sync_cycle_meta,
             on_boundary_verdict=on_boundary_verdict,
+            scan_path=scan_path,
         )
 
 
@@ -326,6 +328,7 @@ def _reconcile_plan_post_scan_locked(
     persist_state: Callable[[], None] | None,
     sync_cycle_meta: Callable[[PlanModel, StateModel, bool], tuple[bool, bool]],
     on_boundary_verdict: Callable[[bool], None],
+    scan_path: str | None = None,
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the state lock is held."""
     embedded = state.get("plan")
@@ -398,6 +401,7 @@ def _reconcile_plan_post_scan_locked(
             plan,
             other_state_ids=known_ids,
             has_unreadable_sibling=has_unreadable_sibling,
+            scan_path=scan_path,
         )
         or force_rescan
     )

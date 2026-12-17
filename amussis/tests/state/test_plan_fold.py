@@ -10,6 +10,7 @@ import pytest
 from amussis import state as state_mod
 from amussis.base.exception_sets import ForwardIncompatibleWriteRefused
 from amussis.engine.plan_state import empty_plan, load_plan, save_plan
+from amussis.state_io import mutate_state_and_plan
 
 
 def _legacy_plan(queue_order: list[str]) -> dict[str, object]:
@@ -207,7 +208,15 @@ def test_future_embedded_plan_loads_read_only_and_refuses_saves(
 
     assert loaded["plan"]["version"] == 99
     assert loaded["_forward_incompatible"] is True
+    before = state_path.read_bytes()
     with pytest.raises(ForwardIncompatibleWriteRefused):
         state_mod.save_state(loaded, state_path)
     with pytest.raises(ForwardIncompatibleWriteRefused):
         save_plan(loaded["plan"], state_path)
+    calls: list[tuple[object, object]] = []
+    with pytest.raises(ForwardIncompatibleWriteRefused):
+        mutate_state_and_plan(
+            lambda state, plan: calls.append((state, plan)), state_path
+        )
+    assert calls == []
+    assert state_path.read_bytes() == before

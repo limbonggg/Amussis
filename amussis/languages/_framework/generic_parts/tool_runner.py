@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import ntpath
 import os
 import re
@@ -10,16 +9,8 @@ import shlex
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
-from amussis.base.discovery.file_paths import (
-    matches_exclusion,
-    rel,
-    resolve_scan_file,
-)
-from amussis.base.discovery.source import get_exclusions
 from amussis.base.exec_resolution import (
     build_child_env,
     prepare_spawn_command,
@@ -31,25 +22,16 @@ from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
 )
-from amussis.languages._framework.generic_parts.parsers import ToolParserError
+from amussis.languages._framework.generic_parts.tool_result import (
+    AcceptedExitCodes,
+    ToolParser,
+    ToolRunResult,
+    result_from_completed_run,
+)
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
-ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 
 _SHELL_META_CHARS = re.compile(r"[|&;<>()$`\n]")
-logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ToolRunResult:
-    """Structured execution result for generic-tool detector commands."""
-
-    entries: list[dict]
-    status: Literal["ok", "empty", "error"]
-    meta: dict | None = None
-    error_kind: str | None = None
-    message: str | None = None
-    returncode: int | None = None
 
 
 def _shell_argv(cmd: str) -> list[str]:
@@ -218,8 +200,37 @@ def resolve_command_argv(
         if resolved:
             argv = [resolved, *argv[1:]]
         elif scan_root is not None and _is_bare_name(argv[0]):
-            return ["__amussis_unresolvable__", *argv]
+            return [_UNRESOLVABLE_MARKER, *argv]
     return argv if argv else _shell_argv(cmd)
+
+
+def resolve_direct_command_argv(
+    cmd: str, *, scan_root: Path | str | None = None
+) -> list[str] | None:
+    """Return a direct argv list for *cmd*, or ``None`` when shell syntax is present.
+
+    Unlike :func:`resolve_command_argv`, this never falls back to a shell:
+    target-file arguments are only safe when the tool invocation reaches
+    the runner as a literal argv list.
+    """
+    interpreter_argv = _direct_interpreter_argv(cmd)
+    if interpreter_argv is not None:
+        return interpreter_argv
+    if not cmd.strip() or _has_unquoted_shell_meta(cmd):
+        return None
+    try:
+        argv = _split_command_string(cmd)
+    except ValueError:
+        return None
+    if not argv:
+        return None
+    root: Path | str = scan_root if scan_root is not None else os.getcwd()
+    resolved = resolve_tool_path(argv[0], root)
+    if resolved:
+        return [resolved, *argv[1:]]
+    if scan_root is not None and _is_bare_name(argv[0]):
+        return [_UNRESOLVABLE_MARKER, *argv]
+    return argv
 
 
 def _resolve_shell_command(
@@ -302,14 +313,6 @@ def python_module_launcher(module: str) -> list[str]:
     return [sys.executable, "-P", "-m", module]
 
 
-def _output_preview(output: str, *, limit: int = 160) -> str:
-    """Return a compact one-line preview of tool output for diagnostics."""
-    text = " ".join(output.split())
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit].rstrip()}..."
-
-
 def run_tool_result(
     cmd: str,
     path: Path,
@@ -317,6 +320,7 @@ def run_tool_result(
     *,
     run_subprocess: SubprocessRun | None = None,
     capabilities: tuple[str, ...] | list[str] | set[str] | frozenset[str] | None = None,
+    accepted_exit_codes: AcceptedExitCodes = None,
 ) -> ToolRunResult:
     """Run an external tool and parse its output with explicit failure status.
 
@@ -327,6 +331,10 @@ def run_tool_result(
     equally when *run_subprocess* is an injected fake runner, so tests
     cannot bypass the consent gate by injecting a runner. Trusted mode
     is unchanged (the gate always passes).
+
+    *accepted_exit_codes* adds completed-outcome codes beyond zero/None
+    (for linters that exit 1 when they report findings). Every other
+    nonzero code is an error/reduced-coverage result.
     """
     refusal = tool_execution_refusal(capabilities)
     if refusal is not None:
@@ -371,126 +379,20 @@ def run_tool_result(
             error_kind="tool_timeout",
             message=str(exc),
         )
-    if getattr(result, "truncated", False):
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="output_truncated",
-            message="tool output exceeded the size cap and was truncated",
-            returncode=result.returncode,
-        )
-    stdout = result.stdout or ""
-    stderr = result.stderr or ""
-    parse_input = stdout if stdout.strip() else (stdout + stderr)
-    combined = stdout + stderr
-    if not combined.strip():
-        if result.returncode not in (0, None):
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_failed_no_output",
-                message=f"tool exited with code {result.returncode} and produced no output",
-                returncode=result.returncode,
-            )
-        return ToolRunResult(
-            entries=[],
-            status="empty",
-            returncode=result.returncode,
-        )
-    try:
-        parsed: object = parser(parse_input, path)
-    except ToolParserError as exc:
-        logger.debug("Parser decode error for tool output: %s", exc)
-        preview = _output_preview(combined)
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="parser_error",
-            message=f"{exc}" + (f": {preview}" if preview else ""),
-            returncode=result.returncode,
-        )
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        logger.debug("Skipping tool output due to parser exception: %s", exc)
-        preview = _output_preview(combined)
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="parser_exception",
-            message=f"{exc}" + (f": {preview}" if preview else ""),
-            returncode=result.returncode,
-        )
-    meta: dict | None = None
-    parsed_entries = parsed
-    if isinstance(parsed, tuple):
-        if (
-            len(parsed) != 2
-            or not isinstance(parsed[0], list)
-            or not isinstance(parsed[1], dict)
-        ):
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="parser_shape_error",
-                message="parser returned invalid (entries, meta) tuple",
-                returncode=result.returncode,
-            )
-        parsed_entries = parsed[0]
-        meta = dict(parsed[1])
-
-    if not isinstance(parsed_entries, list):
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="parser_shape_error",
-            message="parser returned non-list output",
-            returncode=result.returncode,
-        )
-    if not parsed_entries:
-        if result.returncode not in (0, None):
-            preview = _output_preview(combined)
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_failed_unparsed_output",
-                message=(
-                    f"tool exited with code {result.returncode} and produced no parseable entries"
-                    + (f": {preview}" if preview else "")
-                ),
-                # Parser meta must survive here too: tuple parsers use it
-                # for failure attribution even when no entries parsed.
-                meta=meta,
-                returncode=result.returncode,
-            )
-        return ToolRunResult(
-            entries=[],
-            status="empty",
-            meta=meta,
-            returncode=result.returncode,
-        )
-    exclusions = get_exclusions()
-    if exclusions:
-        parsed_entries = [
-            entry
-            for entry in parsed_entries
-            if not any(
-                matches_exclusion(
-                    rel(resolve_scan_file(entry["file"], scan_root=path)), exclusion
-                )
-                for exclusion in exclusions
-            )
-        ]
-    return ToolRunResult(
-        entries=parsed_entries,
-        status="ok" if parsed_entries else "empty",
-        meta=meta,
-        returncode=result.returncode,
+    return result_from_completed_run(
+        result,
+        parser,
+        path,
+        accepted_exit_codes=accepted_exit_codes,
     )
 
 
 __all__ = [
     "SubprocessRun",
+    "ToolParser",
     "ToolRunResult",
     "python_module_launcher",
     "resolve_command_argv",
+    "resolve_direct_command_argv",
     "run_tool_result",
 ]

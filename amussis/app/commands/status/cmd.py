@@ -12,6 +12,11 @@ from amussis.app.commands.helpers.by_language import (
     scope_qualification,
     whole_document_aggregate,
 )
+from amussis.app.commands.helpers.certification import (
+    evaluate_command_certification,
+    render_status_certification_line,
+    validate_policy_override,
+)
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
@@ -27,7 +32,7 @@ from amussis.base.coercions import (
 )
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
-from amussis.intelligence.narrative.signals import compute_score_temporality, compute_strict_target, scoped_issues
+from amussis.intelligence.narrative.signals import compute_score_temporality, scoped_issues
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -97,7 +102,9 @@ def cmd_status(args: argparse.Namespace) -> None:
     before raising, because the CLI funnel deliberately stays out once the
     handler has started -- a second document would corrupt stdout.
     """
-    json_mode = bool(getattr(args, "json", False))
+    json_mode = bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
     try:
         _cmd_status(args)
     except CommandError as exc:
@@ -107,7 +114,11 @@ def cmd_status(args: argparse.Namespace) -> None:
 
 
 def _cmd_status(args: argparse.Namespace) -> None:
-    json_mode = bool(getattr(args, "json", False))
+    if getattr(args, "policy", None) is not None:
+        validate_policy_override(args.policy)
+    json_mode = bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
     if getattr(args, "by_language", False):
         _refuse_flags_by_language_ignores(args)
     else:
@@ -122,25 +133,31 @@ def _cmd_status(args: argparse.Namespace) -> None:
 
     require_issue_inventory(state)
 
-    stats = coerce_mapping(state["stats"])
-    dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
-    scorecard_dims = scorecard_dimensions_payload(state, dim_scores=dim_scores)
+    evaluation = evaluate_command_certification(
+        state,
+        settings,
+        policy_override=getattr(args, "policy", None),
+    )
+    effective_state = evaluation.state
+    stats = coerce_mapping(effective_state.get("stats"))
+    dim_scores = coerce_mapping(effective_state.get("dimension_scores")) or {}
+    scorecard_dims = scorecard_dimensions_payload(
+        effective_state, dim_scores=dim_scores
+    )
     subjective_measures = [row for row in scorecard_dims if row.get("subjective")]
-    suppression = suppression_metrics(state)
+    suppression = suppression_metrics(effective_state)
 
     if json_mode:
         emit_document(
             _status_json_payload(
-                state,
+                effective_state,  # type: ignore[arg-type]
                 stats,
                 dim_scores,
                 scorecard_dims,
                 subjective_measures,
                 suppression,
-                strict_target=compute_strict_target(
-                    measured_score_snapshot(state).strict,
-                    settings,
-                ),
+                strict_target=evaluation.strict_target,
+                certification=evaluation.certification,
                 plan=load_plan(),
             )
         )
@@ -149,7 +166,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
     config_warning = check_config_staleness(runtime.config)
     render_terminal_status(
         args,
-        state=state,
+        state=effective_state,  # type: ignore[arg-type]
         config=settings,
         config_warning=config_warning,
         stats=stats,
@@ -157,6 +174,9 @@ def _cmd_status(args: argparse.Namespace) -> None:
         scorecard_dims=scorecard_dims,
         subjective_measures=subjective_measures,
         suppression=suppression,
+        strict_target=evaluation.strict_target,
+        certification=evaluation.certification,
+        evaluation=evaluation,
     )
 
 
@@ -203,30 +223,44 @@ def _fmt_count(value: object) -> str:
     return "n/a" if count is None else str(count)
 
 def _cmd_status_by_language(args: argparse.Namespace) -> None:
+    if getattr(args, "policy", None) is not None:
+        validate_policy_override(args.policy)
     state_file = state_path(args)
     state = load_state(state_file)
-    rows = language_score_rows(state, state_file=state_file)
+    settings = command_runtime(args).settings
+    evaluation = evaluate_command_certification(
+        state,
+        settings,
+        policy_override=getattr(args, "policy", None),
+    )
+    effective_state = evaluation.state
+    rows = language_score_rows(effective_state, state_file=state_file)  # type: ignore[arg-type]
 
     if not rows:
         raise ScanRequiredError(
             "No per-language scans yet. Run: amussis scan --by-language"
         )
 
-    aggregate = whole_document_aggregate(state, rows)
-    if getattr(args, "json", False):
-        settings = command_runtime(args).settings
+    aggregate = whole_document_aggregate(effective_state, rows)
+    if getattr(args, "json", False) or (
+        getattr(args, "format", "terminal") == "json"
+    ):
         emit_document(
             _by_language_json_payload(
                 rows,
                 aggregate,
-                strict_target=compute_strict_target(
-                    (aggregate or {}).get("strict_score"), settings
-                ),
+                strict_target=evaluation.strict_target,
+                certification=evaluation.certification,
             )
         )
         return
 
     print(colorize("\nAmussis Status by Language\n", "bold"))
+    render_status_certification_line(
+        evaluation.certification, evaluation.strict_target
+    )
+    if evaluation.strict_target.get("warning"):
+        print(colorize(f"  ⚠ {evaluation.strict_target['warning']}", "yellow"))
     print(colorize("  Aggregate: whole-document score over the one project state", "dim"))
     if aggregate:
         aggregate_line = (
@@ -299,6 +333,7 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "languages": [],
         "aggregate": None,
         "strict_target": None,
+        "certification": None,
         "score_temporality": None,
     }
     payload.update(values)
@@ -314,6 +349,7 @@ def _status_json_payload(
     suppression: dict,
     *,
     strict_target: dict | None = None,
+    certification: dict | None = None,
     plan: dict | None = None,
 ) -> dict:
     scores = measured_score_snapshot(state)
@@ -357,6 +393,7 @@ def _status_json_payload(
         languages=[],
         aggregate=None,
         strict_target=strict_target,
+        certification=certification,
         score_temporality=score_temporality,
     )
 
@@ -366,6 +403,7 @@ def _by_language_json_payload(
     aggregate: dict[str, object] | None,
     *,
     strict_target: dict | None = None,
+    certification: dict | None = None,
 ) -> dict[str, object]:
     """The per-language form of the one envelope.
 
@@ -401,6 +439,7 @@ def _by_language_json_payload(
         languages=rows,
         aggregate=aggregate,
         strict_target=strict_target,
+        certification=certification,
     )
 
 __all__ = ["cmd_status"]

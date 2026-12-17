@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from amussis.engine._plan.policy.subjective import compute_subjective_visibility
 from amussis.engine._state.merge_issues import verify_disappeared
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
@@ -109,6 +111,80 @@ class TestAutoResolveOutOfScope:
         assert out_of_scope == 1
         assert resolved == 0
         assert "smells" in detectors
+
+    @pytest.mark.parametrize("status", ["fixed", "false_positive", "wontfix"])
+    def test_out_of_scope_preserves_operator_fields_and_note(self, status):
+        """A narrowed scan must not erase operator disposition metadata."""
+        suppressed_at = "2026-02-01T00:00:00+00:00"
+        operator_note = "Accepted risk, tracked in ticket OPS-42."
+        existing = {
+            "f1": {
+                "id": "f1",
+                "status": status,
+                "file": "other/file.ts",
+                "detector": "smells",
+                "note": operator_note,
+                "suppressed": True,
+                "suppressed_at": suppressed_at,
+                "suppression_pattern": "other/*",
+                "resolution_attestation": {
+                    "kind": "manual",
+                    "text": "attested",
+                    "attested_at": "2026-02-01T00:00:00+00:00",
+                    "scan_verified": False,
+                },
+            },
+        }
+
+        resolved, _lang, out_of_scope, _detectors = verify_disappeared(
+            existing,
+            current_ids=set(),
+            suspect_detectors=set(),
+            now="2026-03-01T00:00:00+00:00",
+            lang=None,
+            scan_path="src",
+            confirmed_detectors={"smells"},
+        )
+
+        issue = existing["f1"]
+        assert resolved == 0
+        assert out_of_scope == 1
+        assert issue["status"] == status
+        assert issue["note"] == operator_note
+        assert issue["suppressed"] is True
+        assert issue["suppressed_at"] == suppressed_at
+        assert issue["suppression_pattern"] == "other/*"
+        expected_kind = (
+            "scan_out_of_scope" if status in ("fixed", "false_positive") else None
+        )
+        assert issue.get("resolution_kind") == expected_kind
+        attestation = issue["resolution_attestation"]
+        assert attestation["scan_verified"] is False
+        assert attestation["out_of_scope_scan_path"] == "src"
+
+    def test_out_of_scope_refreshes_scanner_scope_note_only(self):
+        existing = {
+            "f1": {
+                "id": "f1",
+                "status": "fixed",
+                "file": "other/file.ts",
+                "detector": "smells",
+                "note": "Still absent in current scan scope (old)",
+                "resolution_attestation": {"kind": "manual", "scan_verified": False},
+            },
+        }
+
+        verify_disappeared(
+            existing,
+            current_ids=set(),
+            suspect_detectors=set(),
+            now="2026-03-01T00:00:00+00:00",
+            lang=None,
+            scan_path="src",
+            confirmed_detectors={"smells"},
+        )
+
+        assert existing["f1"]["note"] == "Still absent in current scan scope (src)"
 
     def test_no_scan_path_leaves_open_items_unchanged(self):
         """When scan_path is None, open disappeared items still stay open."""

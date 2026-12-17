@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(
     not is_available(), reason="tree-sitter-language-pack not installed"
 )
 
-NO_IMPORT_QUERY_LANGS = ("swift", "nim", "powershell", "clojure", "gdscript")
+NO_IMPORT_QUERY_LANGS = ("swift", "nim", "powershell", "clojure", "gdscript", "csharp")
 
 
 @pytest.mark.parametrize("name", sorted(TREESITTER_SPECS))

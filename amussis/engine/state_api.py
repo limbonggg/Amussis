@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.coercions import coerce_mapping
 from amussis.engine._state.filtering import (
     merge_group_adjacency,
     merge_group_representative,
@@ -68,7 +68,17 @@ from amussis.engine._state.resolution import (
     normalize_resolution_status,
     normalize_verdict_reason,
 )
-from amussis.engine.potential_api import incomplete_scope_qualification
+from amussis.engine._scoring.certification import (
+    CERTIFICATION_BLOCKER_ORDER,
+    CertificationEvaluation,
+    certification_blocker_remedy,
+    evaluate_certification,
+)
+from amussis.engine._scoring.scope_qualification import (
+    partial_scope_dimensions,
+    partial_scope_qualification,
+    whole_document_scope_qualification,
+)
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,
@@ -93,74 +103,6 @@ from amussis.engine._scoring.detection import merge_potentials, potential_value
 from amussis.engine._scoring.potential_records import build_score_evidence
 
 
-def _is_incomplete_record(value: object) -> bool:
-    """Whether *value* is a readable two-slot potential that is not complete."""
-    return (
-        isinstance(value, Mapping)
-        and "value" in value
-        and value.get("complete") is not True
-        and coerce_number(value.get("value")) is not None
-    )
-
-
-def _incomplete_record_dimensions(potentials: Mapping[str, object]) -> set[str]:
-    """Dimensions named by incomplete potential records, nested or flat.
-
-    Only detectors the scoring policy maps to a dimension count: a
-    scoring-excluded pseudo-detector or an unknown detector has no
-    dimension row to qualify. Legacy plain ints are not records and
-    never count here, matching the dimension marking in scoring.
-    """
-    dims: set[str] = set()
-    for key, value in coerce_mapping(potentials).items():
-        entries = (
-            value.items()
-            if isinstance(value, Mapping) and "value" not in value
-            else [(key, value)]
-        )
-        for detector, index in entries:
-            if not _is_incomplete_record(index):
-                continue
-            dimension = detector_policy(str(detector)).dimension
-            if dimension:
-                dims.add(dimension)
-    return dims
-
-
-def partial_scope_dimensions(state: Mapping[str, Any]) -> set[str]:
-    """Dimensions whose basis includes incomplete potential records."""
-    dims = {
-        str(name)
-        for name, data in coerce_mapping(state.get("dimension_scores")).items()
-        if isinstance(data, dict) and data.get("partial_scope")
-    }
-    dims |= _incomplete_record_dimensions(coerce_mapping(state.get("potentials")))
-    return dims
-
-
-def partial_scope_qualification(state: Mapping[str, Any]) -> str | None:
-    """Mixed-state scope note: dimensions fed by incomplete potentials.
-
-    Names every dimension marked ``partial_scope`` in the persisted
-    rows plus every dimension an incomplete potential record feeds --
-    including a dimension whose only detector abstained clean, which
-    leaves no row to mark but still means the headline rests on a
-    measurement that never covered it. ``None`` when no dimension
-    carries an incomplete basis. The incomplete-*only* naming (scoped
-    scan paths) stays with ``state_score_snapshot``; callers that need
-    the whole-document note compose the two.
-    """
-    dims = partial_scope_dimensions(state)
-    if not dims:
-        return None
-    return ", ".join(sorted(dims)) + " measured on incomplete potentials"
-
-
-def whole_document_scope_qualification(state: Mapping[str, Any]) -> str | None:
-    """Whole-document scope note: incomplete-only or mixed partial scope."""
-    return incomplete_scope_qualification(
-        coerce_mapping(state.get("potentials"))
-    ) or partial_scope_qualification(state)
 
 
 def get_state_file() -> Path:
@@ -180,6 +122,15 @@ def empty_state() -> dict[str, Any]:
 def load_state(path: Path | None = None) -> dict[str, Any]:
     """Load state through the state package."""
     from amussis.engine._state.persistence import load_state as fn
+
+    return fn(path)
+
+
+def load_state_read_only(path: Path | None = None) -> dict[str, Any]:
+    """Load state for inspection without writing, through the state package."""
+    from amussis.engine._state.persistence_read_only import (
+        load_state_read_only as fn,
+    )
 
     return fn(path)
 
@@ -255,6 +206,10 @@ def has_sibling_state_files(state_path: Path) -> bool:
 
 
 __all__ = [
+    "CERTIFICATION_BLOCKER_ORDER",
+    "CertificationEvaluation",
+    "certification_blocker_remedy",
+    "evaluate_certification",
     "AssessmentImportAuditEntry",
     "FORBIDDEN_CALLER_EVIDENCE_FIELDS",
     "HOLISTIC_POTENTIAL",

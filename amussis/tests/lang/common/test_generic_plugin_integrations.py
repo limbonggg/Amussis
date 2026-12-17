@@ -150,21 +150,27 @@ class TestFixers:
         )
         assert "some-lint-tool" in cfg.fixers
 
-    def test_fixer_dry_run_returns_entries(self):
+    def test_fixer_dry_run_never_overclaims(self):
+        called: list = []
         tool = {
             "label": "t", "cmd": "echo", "fmt": "gnu",
             "id": "test_fixer_dry", "tier": 2, "fix_cmd": "echo --fix",
+            "fix_target_files": True,
         }
-        fixer = make_generic_fixer(tool)
+        fixer = make_generic_fixer(
+            tool, run_subprocess=lambda *a, **k: called.append(a)
+        )
         entries = [{"file": "a.x", "line": 1}, {"file": "b.x", "line": 2}]
         result = fixer.fix(entries, dry_run=True, path=Path("."))
-        assert len(result.entries) == 2
-        assert result.entries[0]["file"] == "a.x"
+        assert result.entries == []
+        assert result.skip_reasons == {"dry_run_unverified": 2}
+        assert called == []
 
     def test_fixer_detect_calls_tool(self):
         tool = {
             "label": "t", "cmd": "echo 'a.x:1: error'", "fmt": "gnu",
             "id": "test_fixer_detect", "tier": 2, "fix_cmd": "echo --fix",
+            "accepted_exit_codes": [1],
         }
         fixer = make_generic_fixer(tool)
         mock_result = subprocess.CompletedProcess(
@@ -182,32 +188,31 @@ class TestFixers:
         tool = {
             "label": "t", "cmd": "echo", "fmt": "gnu",
             "id": "test_fixer_unavail", "tier": 2, "fix_cmd": "nonexistent_tool_xyz",
+            "fix_target_files": True,
         }
         fixer = make_generic_fixer(tool)
         entries = [{"file": "a.x", "line": 1}]
-        with patch(
-            "amussis.languages._framework.generic_parts.tool_factories.run_bounded",
-            side_effect=FileNotFoundError,
-        ):
-            result = fixer.fix(entries, dry_run=False, path=Path("."))
+        result = fixer.fix(entries, dry_run=False, path=Path("."))
         assert result.skip_reasons == {"tool_unavailable": 1}
 
-    def test_fixer_dry_run_groups_issues_by_file(self):
+    def test_fixer_refuses_undeclared_whole_tree_fix_cmd(self):
+        called: list = []
         tool = {
             "label": "t", "cmd": "echo", "fmt": "gnu",
             "id": "test_fixer_dry_group", "tier": 2, "fix_cmd": "echo --fix",
         }
-        fixer = make_generic_fixer(tool)
+        fixer = make_generic_fixer(
+            tool, run_subprocess=lambda *a, **k: called.append(a)
+        )
         entries = [
             {"file": "a.x", "line": 1},
             {"file": "a.x", "line": 2},
             {"file": "b.x", "line": 3},
         ]
-        result = fixer.fix(entries, dry_run=True)
-        assert result.entries == [
-            {"file": "a.x", "fixed_count": 2, "summary": "2 issues"},
-            {"file": "b.x", "fixed_count": 1, "summary": "1 issue"},
-        ]
+        result = fixer.fix(entries, dry_run=False, path=Path("."))
+        assert result.entries == []
+        assert result.skip_reasons == {"fix_scope_undeclared": 3}
+        assert called == []
 
     def test_fixer_requires_path_to_apply(self):
         tool = {
@@ -227,6 +232,8 @@ class TestFixers:
         tool = {
             "label": "t", "cmd": "/bin/true", "fmt": "gnu",
             "id": "test_fixer_per_file", "tier": 2, "fix_cmd": "/bin/true --fix",
+            "fix_target_files": True,
+            "accepted_exit_codes": (1,),
         }
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=1, stdout="", stderr=""),
@@ -267,6 +274,8 @@ class TestFixers:
         tool = {
             "label": "t", "cmd": "/bin/true", "fmt": "ruled",
             "id": "test_fixer_by_rule", "tier": 2, "fix_cmd": "/bin/true --fix",
+            "fix_target_files": True,
+            "accepted_exit_codes": (1,),
         }
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=1, stdout="", stderr=""),
@@ -294,6 +303,7 @@ class TestFixers:
         tool = {
             "label": "t", "cmd": "/bin/true", "fmt": "json",
             "id": "test_fixer_recheck_fail", "tier": 2, "fix_cmd": "/bin/true --fix",
+            "fix_target_files": True,
         }
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=0, stdout="", stderr=""),

@@ -1725,9 +1725,9 @@ def test_corrupt_subjective_strict_is_skipped_or_na_never_a_number() -> None:
 def test_absent_subjective_count_is_not_evidence_of_open_issues() -> None:
     """An entry with no ``failing`` key keeps the rerun path.
 
-    ``subjective_at_target_dimensions`` builds rows from ``name``/``score``/
-    ``cli_keys`` alone, and ``review import`` prints their rerun command. An
-    absent key means the caller supplied no count — unlike a present-but-corrupt
+    Integrity notice rows carry ``name``/``score``/``cli_keys`` alone, and
+    their rerun command is printed when such a row lacks a count. An absent
+    key means the caller supplied no count — unlike a present-but-corrupt
     count, which must never be read as zero.
     """
     partial = [{"cli_keys": ["naming_quality", "logic_clarity"]}]

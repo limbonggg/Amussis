@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from amussis.app.commands.helpers.certification import (
+    render_north_star_not_certified,
+)
 from amussis.app.commands.helpers.queue_progress import (
     QueueBreakdown,
     ScoreDisplayMode,
@@ -24,7 +27,9 @@ from amussis.base.output.agent_guidance import (
     print_agent_guidance,
 )
 from amussis.state_scoring import compute_health_breakdown
-from amussis.state_ops import is_assessment_request
+from amussis.state_ops import is_assessment_request, path_scoped_issues
+from amussis.state_io import work_items_of
+from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.work_queue import ATTEST_EXAMPLE, is_auto_fix_item
 from amussis.intelligence.integrity import (
     unassessed_subjective_dimensions,
@@ -126,6 +131,7 @@ def _render_north_star(
     *,
     strict_score: float | None,
     target_strict_score: float,
+    strict_target: dict | None = None,
 ) -> None:
     if strict_score is None:
         return
@@ -139,6 +145,11 @@ def _render_north_star(
                 f"\n  North star: strict {display_score_int(strict_shown)}/100 → target {target_strict_score:.1f} (+{gap:.1f} needed)",
                 "cyan",
             )
+        )
+        return
+    if isinstance(strict_target, dict) and strict_target.get("met") is False:
+        render_north_star_not_certified(
+            strict_shown, target_strict_score, strict_target
         )
         return
     print(
@@ -228,6 +239,58 @@ def _subjective_summary_parts(
     return parts
 
 
+def _render_subjective_summary_block(
+    *,
+    followup,
+    unassessed_subjective: list[str],
+    subjective_entries: list[dict],
+    issues_scoped: dict,
+) -> None:
+    coverage_open, _coverage_reasons, _holistic_reasons = subjective_coverage_breakdown(
+        issues_scoped
+    )
+    parts = _subjective_summary_parts(
+        followup=followup,
+        unassessed_subjective=unassessed_subjective,
+        subjective_entries=subjective_entries,
+        issues_scoped=issues_scoped,
+        coverage_open=coverage_open,
+    )
+    if parts:
+        print(colorize(f"\n  Subjective: {', '.join(parts)}.", "cyan"))
+        print(colorize("  Run `amussis show subjective` for details.", "dim"))
+
+
+def render_subjective_followup_summary(
+    state: dict,
+    *,
+    target_strict_score: float,
+) -> None:
+    """Render only the subjective follow-up summary (empty-queue next view)."""
+    dim_scores = coerce_mapping(state.get("dimension_scores"))
+    if not dim_scores:
+        return
+    issues_scoped = path_scoped_issues(
+        (work_items_of(state) or coerce_mapping(state.get("issues"))),
+        scan_path_of(state),
+    )
+    subjective_entries = scorecard_subjective(state, dim_scores)
+    followup = build_subjective_followup(
+        state,
+        subjective_entries,
+        threshold=target_strict_score,
+        max_quality_items=3,
+        max_integrity_items=5,
+    )
+    unassessed_subjective = unassessed_subjective_dimensions(dim_scores)
+    _render_subjective_summary_block(
+        followup=followup,
+        unassessed_subjective=unassessed_subjective,
+        subjective_entries=subjective_entries,
+        issues_scoped=issues_scoped,
+    )
+
+
 def render_followup_nudges(
     state: dict,
     dim_scores: dict,
@@ -239,6 +302,7 @@ def render_followup_nudges(
     plan_start_strict: float | None = None,
     plan_start_qualification: str | None = None,
     breakdown: QueueBreakdown | None = None,
+    strict_target: dict | None = None,
 ) -> None:
     subjective_threshold = target_strict_score
     subjective_entries = scorecard_subjective(state, dim_scores)
@@ -260,6 +324,7 @@ def render_followup_nudges(
         _render_north_star(
             strict_score=strict_score,
             target_strict_score=target_strict_score,
+            strict_target=strict_target,
         )
     _render_live_queue_block(
         breakdown=breakdown,
@@ -286,16 +351,9 @@ def render_followup_nudges(
             "dim",
         ))
 
-    coverage_open, _coverage_reasons, _holistic_reasons = subjective_coverage_breakdown(
-        issues_scoped
-    )
-    parts = _subjective_summary_parts(
+    _render_subjective_summary_block(
         followup=followup,
         unassessed_subjective=unassessed_subjective,
         subjective_entries=subjective_entries,
         issues_scoped=issues_scoped,
-        coverage_open=coverage_open,
     )
-    if parts:
-        print(colorize(f"\n  Subjective: {', '.join(parts)}.", "cyan"))
-        print(colorize("  Run `amussis show subjective` for details.", "dim"))

@@ -84,7 +84,7 @@ def run_app_merge(monkeypatch, tmp_path):
     monkeypatch.setattr(
         workflow_reporting,
         "_reconcile_plan_post_scan",
-        lambda rt: reconcile_plan_after_scan(plan, rt.state),
+        lambda rt, **kwargs: reconcile_plan_after_scan(plan, rt.state),
     )
 
     def run(current):

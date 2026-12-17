@@ -29,7 +29,7 @@ from amussis.app.commands.scan.workflow_reporting import ScanRuntime
 from amussis.base.config import ConfigView
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
-from amussis.engine.assessment_modes import REAL_REVIEW_MODES, TRUSTED_ASSESSMENT_MODES
+from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.plan_state import (
     WORKFLOW_IMPORT_SCORES_ID,
     empty_plan,
@@ -65,7 +65,17 @@ def unsigned_blind_packet(
     packet_dir.mkdir(parents=True, exist_ok=True)
     blind_packet = packet_dir / "review_packet_blind.json"
     blind_packet.write_text(
-        json.dumps({"command": "review", "dimensions": ["naming_quality"]}),
+        json.dumps(
+            {
+                "command": "review",
+                "dimensions": ["naming_quality"],
+                # Default prepare carries retrospective history; operator
+                # attestation is the explicit durable recovery path for it.
+                "retrospective": True,
+                "retrospective_max_issues": 30,
+                "retrospective_max_batch_items": 20,
+            }
+        ),
         encoding="utf-8",
     )
     packet_bytes = blind_packet.read_bytes()
@@ -108,12 +118,20 @@ def _write_payload(tmp_path: Path, payload: dict, name: str = "issues.json") -> 
     return issues_path
 
 
-def test_operator_attested_is_trusted_and_real_review_mode_with_label():
+def test_operator_attested_is_trusted_and_labelled_unverified():
     assert "operator_attested" in TRUSTED_ASSESSMENT_MODES
-    assert "operator_attested" in REAL_REVIEW_MODES
     assert assessment_mode_label({"mode": "operator_attested"}) == (
         "operator-attested (durable scores, unverified provenance)"
     )
+    from amussis.engine.assessment_modes import (
+        assessment_provenance_label,
+        is_verified_review_mode,
+    )
+
+    assert assessment_provenance_label("operator_attested") == (
+        "operator_attested_unverified"
+    )
+    assert is_verified_review_mode("operator_attested") is False
 
 
 @pytest.mark.parametrize("attest", [None, "", "   "])
@@ -174,7 +192,7 @@ def _stub_review_runtime(monkeypatch) -> None:
     monkeypatch.setattr(
         review_cmd,
         "command_runtime",
-        lambda _args: SimpleNamespace(
+        lambda _args, **_kwargs: SimpleNamespace(
             state_path=None,
             state={},
             config={},
@@ -306,6 +324,8 @@ def test_operator_attested_unsigned_batch_applies_durable_scores_and_clears_queu
 
     audit = state["assessment_import_audit"]
     assert audit[-1]["mode"] == "operator_attested"
+    assert audit[-1]["provenance_label"] == "operator_attested_unverified"
+    assert audit[-1]["attest"] == _ATTEST
     assert audit[-1]["trusted"] is True
     assert audit[-1]["operator_attested"] is True
     assert audit[-1]["provisional"] is False

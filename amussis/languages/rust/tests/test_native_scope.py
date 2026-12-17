@@ -138,8 +138,8 @@ def test_phase_keeps_partial_findings_but_direct_command_refuses(
     assert "1 finding" in excinfo.value.message
 
 
-def test_clean_tool_run_publishes_zero_potential(workspace, monkeypatch):
-    """A successful cargo run with no diagnostics is authoritative zero."""
+def test_clean_tool_run_publishes_measured_file_denominator(workspace, monkeypatch):
+    """A successful cargo run publishes the measured source-file denominator."""
     def runner(args, **kwargs):
         return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -147,7 +147,7 @@ def test_clean_tool_run_publishes_zero_potential(workspace, monkeypatch):
     lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
     issues, potentials = tool_phase_clippy().run(workspace / "a", lang)
     assert issues == []
-    assert potentials == {"clippy_warning": 0}
+    assert potentials == {"clippy_warning": 1}
     assert "clippy_warning" not in lang.detector_coverage
 
 

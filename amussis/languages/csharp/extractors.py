@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
@@ -101,6 +102,20 @@ def normalize_csharp_body(body: str) -> str:
     return "\n".join(out)
 
 
+def iter_csharp_methods(content: str) -> Iterator[tuple[re.Match[str], int]]:
+    """Yield each C# method declaration and the index of its closing token."""
+    for match in _METHOD_DECL_RE.finditer(content):
+        if match.group(1) in _METHOD_KEYWORDS:
+            continue
+        if match.group(3) == "{":
+            end = _find_matching_brace(content, match.end() - 1)
+        else:
+            end = _find_expression_end(content, match.end())
+        if end is None:
+            continue
+        yield match, end
+
+
 def extract_csharp_functions(filepath: str) -> list[FunctionInfo]:
     """Extract C# methods as FunctionInfo objects."""
     content = _read_file(filepath)
@@ -108,28 +123,14 @@ def extract_csharp_functions(filepath: str) -> list[FunctionInfo]:
         return []
 
     functions: list[FunctionInfo] = []
-    for m in _METHOD_DECL_RE.finditer(content):
+    for m, end in iter_csharp_methods(content):
         name = m.group(1)
-        if name in _METHOD_KEYWORDS:
-            continue
         params = _extract_csharp_params(m.group(2))
         body_kind = m.group(3)
         start = m.start()
         start_line = content.count("\n", 0, start) + 1
-
-        if body_kind == "{":
-            open_pos = m.end() - 1
-            end = _find_matching_brace(content, open_pos)
-            if end is None:
-                continue
-            end_line = content.count("\n", 0, end) + 1
-            body = content[start : end + 1]
-        else:
-            end = _find_expression_end(content, m.end())
-            if end is None:
-                continue
-            end_line = content.count("\n", 0, end) + 1
-            body = content[start : end + 1]
+        end_line = content.count("\n", 0, end) + 1
+        body = content[start : end + 1]
 
         normalized = normalize_csharp_body(body)
         min_normalized_lines = 1 if body_kind == "=>" else 3

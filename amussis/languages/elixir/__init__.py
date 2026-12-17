@@ -10,6 +10,10 @@ ELIXIR_ZONE_RULES = [
     ZoneRule(Zone.VENDOR, ["/deps/"]),
 ] + COMMON_ZONE_RULES
 
+# Credo exits 0 when clean and 1-127 when it reports issues (category bit
+# flags plus custom checks); >=128 signals an analysis or config error.
+CREDO_ISSUE_EXIT_CODES = list(range(128))
+
 generic_tool_lang(
     name="elixir",
     extensions=[".ex", ".exs"],
@@ -20,6 +24,7 @@ generic_tool_lang(
             "fmt": "credo",
             "id": "credo_issue",
             "tier": 2,
+            "accepted_exit_codes": CREDO_ISSUE_EXIT_CODES,
             "capabilities": ["reads_project_config", "executes_project_build"],
         },
     ],

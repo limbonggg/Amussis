@@ -98,7 +98,7 @@ Detectors are grouped into dimensions based on what they measure:
 | Dimension | Pool weight | Detectors |
 |-----------|-------------|-----------|
 | **File health** | 2.0 | structural |
-| **Code quality** | 1.0 | unused, logs, exports, smells, orphaned, flat_dirs, naming, single_use, coupling, facade, props, react, nextjs, next_lint, patterns, dict_keys, deprecated, stale_exclude, clippy_warning, cargo_error, rust_import_hygiene, rust_feature_hygiene, rust_api_convention, rust_error_boundary, rust_future_proofing, rust_async_locking, rust_drop_safety, rust_unsafe_api, global_mutable_config, private_imports, layer_violation, responsibility_cohesion, satd |
+| **Code quality** | 1.0 | unused, logs, exports, smells, cppcheck_issue, orphaned, flat_dirs, naming, single_use, coupling, facade, props, react, nextjs, next_lint, patterns, dict_keys, deprecated, stale_exclude, clippy_warning, cargo_error, rust_import_hygiene, rust_feature_hygiene, rust_api_convention, rust_error_boundary, rust_future_proofing, rust_async_locking, rust_drop_safety, rust_unsafe_api, global_mutable_config, private_imports, layer_violation, responsibility_cohesion, satd |
 | **Duplication** | 1.0 | dupes, boilerplate_duplication |
 | **Test health** | 1.0 | test_coverage, rustdoc_warning, rust_doctest, rust_thread_safety |
 | **Security** | 1.0 | cycles, security |
@@ -124,7 +124,7 @@ qualification inspectable without interpreting the headline score as provenance.
 
 ### Sample dampening
 
-Dimensions with fewer than 200 checks get their weight reduced proportionally. A dimension with 50 checks contributes at 25% of its configured weight. This prevents a dimension with only a handful of checks from having outsized influence.
+Dimensions with fewer than 200 checks get their weight reduced proportionally within their pool. A dimension with 50 checks contributes at 25% of its configured weight. This dampens sparse dimensions inside a pool; it does not move pool allocation (mechanical and subjective pools keep their fixed shares). Certification separately gates evidence completeness, score confidence, and reduced coverage.
 
 ## Subjective dimensions
 

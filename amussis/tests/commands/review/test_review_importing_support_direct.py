@@ -154,11 +154,11 @@ def test_sync_plan_after_import_no_living_plan(monkeypatch) -> None:
 def test_protected_review_issue_ids_for_import_reads_living_plan(monkeypatch, tmp_path) -> None:
     plan_path = tmp_path / "plan.json"
     monkeypatch.setattr(import_cmd_mod, "plan_path_for_state", lambda _path: plan_path)
-    monkeypatch.setattr(import_cmd_mod, "has_living_plan", lambda _path: True)
+    monkeypatch.setattr(import_cmd_mod, "has_living_plan", lambda _path, **_kw: True)
     monkeypatch.setattr(
         import_cmd_mod,
         "load_plan",
-        lambda _path: {
+        lambda _path, **_kw: {
             "epic_triage_meta": {"protected_review_issue_ids": ["review::held"]}
         },
     )
@@ -1338,11 +1338,6 @@ def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
         "print_open_review_summary",
         lambda *_a, **_k: "amussis next",
     )
-    monkeypatch.setattr(
-        results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [{"name": "Design coherence", "score": 95.0}],
-    )
     monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(results_mod, "write_query", lambda payload: captured.append(payload))
 
@@ -1355,7 +1350,6 @@ def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
         label="Holistic review",
         provisional_count=0,
         assessment_policy=SimpleNamespace(mode="issues_only", trusted=False, reason="untrusted"),
-        scorecard_subjective_at_target_fn=lambda *_a, **_k: [],
     )
 
     assert captured
@@ -1364,6 +1358,8 @@ def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
     assert payload["action"] == "import"
     assert payload["next_command"] == "amussis next"
     assert payload["assessment_import"]["mode"] == "issues_only"
+    assert payload["assessment_import"]["provenance_label"] == "none"
+    assert "subjective_at_target" not in payload
 
 
 def test_report_review_import_outcome_reports_provisional_warning(capsys, monkeypatch) -> None:
@@ -1374,11 +1370,6 @@ def test_report_review_import_outcome_reports_provisional_warning(capsys, monkey
         results_mod,
         "print_open_review_summary",
         lambda *_a, **_k: "amussis next",
-    )
-    monkeypatch.setattr(
-        results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [],
     )
     monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(results_mod, "write_query", lambda _payload: None)
@@ -1392,7 +1383,6 @@ def test_report_review_import_outcome_reports_provisional_warning(capsys, monkey
         label="Holistic review",
         provisional_count=2,
         assessment_policy=SimpleNamespace(mode="manual_override", trusted=False, reason="manual"),
-        scorecard_subjective_at_target_fn=lambda *_a, **_k: [],
     )
 
     out = capsys.readouterr().out
@@ -1413,11 +1403,6 @@ def test_report_review_import_outcome_renders_diff_warnings(capsys, monkeypatch)
         "print_open_review_summary",
         lambda *_a, **_k: "amussis next",
     )
-    monkeypatch.setattr(
-        results_mod,
-        "print_review_import_scores_and_integrity",
-        lambda *_a, **_k: [],
-    )
     monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(results_mod, "write_query", lambda _payload: None)
 
@@ -1437,7 +1422,6 @@ def test_report_review_import_outcome_renders_diff_warnings(capsys, monkeypatch)
         label="Holistic review",
         provisional_count=0,
         assessment_policy=SimpleNamespace(mode="issues_only", trusted=False, reason="untrusted"),
-        scorecard_subjective_at_target_fn=lambda *_a, **_k: [],
     )
 
     out = capsys.readouterr().out

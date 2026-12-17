@@ -217,6 +217,7 @@ def _fixer_tool():
         "tier": 2,
         "fix_cmd": CMD,
         "capabilities": ["reads_project_config"],
+        "fix_target_files": True,
     }
 
 

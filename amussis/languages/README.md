@@ -1,16 +1,18 @@
 # Languages
 
-Amussis supports 31 languages through a plugin system with three presentation tiers: **deep plugins** (3) with hand-written detectors, fixers, and review guidance; **standard plugins** (5) that ship the full plugin contract with shared framework phases; and **adapter plugins** (23) that wrap external linters and/or tree-sitter for AST analysis.
+Amussis supports 31 languages through a plugin system with three documentation presentation tiers: **deep plugins** (3) with hand-written detectors and review guidance; **standard plugins** (5) that ship the full plugin contract with shared framework phases; and **adapter plugins** (23) that wrap external linters and/or tree-sitter for AST analysis.
+
+These tiers are presentation names, not the runtime depth printed by `amussis langs`. `amussis langs` reports each plugin's runtime `integration_depth` (`full`, `standard`, `shallow`, or `minimal`) and tools; the eight full-contract plugins show `full`, generic plugins may show `standard`/`shallow`/`minimal`, and `(auto-fix)` is shown only when the plugin registers fixers.
 
 ## Deep Plugins
 
-These have custom detectors, language-specific smell analysis, subjective review dimensions, auto-fixers, and deep scoring. They're multi-module packages with the full plugin contract.
+These have custom detectors, language-specific smell analysis, subjective review dimensions, and deep scoring. They're multi-module packages with the full plugin contract; auto-fixers are registered where a language ships them.
 
 | Language | Path | Key capabilities |
 |----------|------|-----------------|
-| **Python** | `python/` | AST smell detection, ruff/bandit adapters, import-linter, unused detection, security, auto-fix |
-| **TypeScript** | `typescript/` | React-aware detectors, knip adapter, 7 auto-fixers, props/exports/concerns analysis |
-| **Rust** | `rust/` | Clippy/rustdoc best-practice phases, module-aware dep graph, inline + integration test coverage |
+| **Python** | `python/` | AST smell detection, ruff/bandit adapters, import-linter, unused detection, security; no auto-fixers today |
+| **TypeScript** | `typescript/` | React-aware detectors, knip adapter, 6 auto-fixers, props/exports/concerns analysis |
+| **Rust** | `rust/` | Clippy/rustdoc best-practice phases, module-aware dep graph, inline + integration test coverage, 3 auto-fixers |
 
 Example: `python/` — see `python/__init__.py` for the full plugin registration flow (`register_full_plugin(...)`) with 15+ detector phases, custom extractors, security hooks, and review guidance.
 
@@ -30,7 +32,7 @@ For C/C++ setup requirements for a full tool-backed scan, see `cxx/README.md`.
 
 ## Adapter Plugins
 
-These are mostly single-file plugins that call `generic_tool_lang()` with external tool specs (some add small helper modules for zone rules, dep graphs, or coverage hooks). When `tree-sitter-language-pack` is installed, they also get AST-powered analysis for free.
+These are mostly single-file plugins that call `generic_tool_lang()` with external tool specs (some add small helper modules for zone rules, dep graphs, or coverage hooks). When `tree-sitter-language-pack` is installed, they also get AST-powered analysis for free. A generic tool spec may declare `fix_cmd` together with `fix_target_files: true`, which registers file-scoped generic auto-fix support; JavaScript, Ruby, and SCSS declare that contract, Kotlin ships a custom ktlint fixer, and other adapters do not advertise auto-fix.
 
 | Language | Path | Tools | Tree-sitter |
 |----------|------|-------|-------------|
@@ -83,14 +85,14 @@ All of the above, plus:
 
 ### Standard and deep plugins additionally get
 - Custom per-line smell detectors (language-specific patterns)
-- Language-aware auto-fixers
 - Custom subjective review dimensions
 - Hand-tuned coupling and dependency rules
 - Framework-specific detectors (e.g., React hooks, Flutter widgets)
+- Language-aware auto-fixers where registered: TypeScript 6, Rust 3, Python none today; generic adapters with a file-scoped `fix_cmd` contract (JavaScript, Ruby, SCSS) expose auto-fix, and Kotlin ships a custom ktlint fixer.
 
 ## The Difference
 
-A deep Rust plugin combines official toolchain guidance from Clippy and rustdoc with Rust-specific graphing, review guidance, and coverage hooks. A deep Python plugin has 15+ hand-written detector phases that understand Python-specific patterns like mutable class variables, `lru_cache` on methods with mutable args, subprocess calls without timeouts, naive regex backtracking, and dozens more. It has auto-fixers that can rewrite imports. It has subjective review dimensions tuned for Python conventions.
+A deep Rust plugin combines official toolchain guidance from Clippy and rustdoc with Rust-specific graphing, review guidance, coverage hooks, and 3 auto-fixers (crate imports, Cargo features, README doctests). A deep TypeScript plugin ships 6 auto-fixers, including unused-import rewriting. A deep Python plugin has 15+ hand-written detector phases that understand Python-specific patterns like mutable class variables, `lru_cache` on methods with mutable args, subprocess calls without timeouts, naive regex backtracking, and dozens more; it ships no auto-fixers today. It has subjective review dimensions tuned for Python conventions.
 
 The adapter system is the right starting point for any language. Only invest in a full plugin (standard or deep) when you need detectors that understand language idioms beyond what AST pattern matching and external linters can catch.
 
@@ -107,7 +109,9 @@ generic_tool_lang(
     tools=[
         {"label": "mylinter", "cmd": "mylinter --json .",
          "fmt": "json", "id": "mylinter_issue", "tier": 2,
-         "fix_cmd": "mylinter --fix ."},  # omit fix_cmd for a manual-fix tool
+         "fix_cmd": "mylinter --fix", "fix_target_files": True},
+         # fix_cmd requires fix_target_files for generic file-scoped auto-fix;
+         # omit fix_cmd for a manual-fix tool
     ],
     exclude=["vendor"],
     detect_markers=["myproject.toml"],

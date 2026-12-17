@@ -903,3 +903,96 @@ def test_scores_payload_lands_assessments_end_to_end(tmp_path: Path) -> None:
     stored = state["subjective_assessments"]["naming_quality"]
     assert stored["score"] == 82.0
     assert stored["assessed_at"] == _NOW
+
+
+def test_target_matching_import_emits_no_fake_reset_warning(
+    tmp_path: Path, set_project_root: Path, capsys
+) -> None:
+    """Matching the target is not evidence of gaming; no reset warning is emitted."""
+    from types import SimpleNamespace
+
+    from amussis.app.commands.review.importing.cmd import do_import
+    from amussis.app.commands.review.importing.flags import ReviewImportConfig
+    from amussis.state import empty_state
+
+    state = empty_state()
+    state["dimension_scores"] = {
+        "Naming quality": {
+            "score": 85.0,
+            "strict": 85.0,
+            "checks": 5,
+            "failing": 1,
+            "detectors": {
+                "subjective_assessment": {"dimension_key": "naming_quality"}
+            },
+        }
+    }
+    payload_path = tmp_path / "issues.json"
+    payload_path.write_text(
+        json.dumps({"issues": [], "assessments": {"naming_quality": 85.0}}),
+        encoding="utf-8",
+    )
+    state_file = tmp_path / "state.json"
+
+    do_import(
+        str(payload_path),
+        state,
+        SimpleNamespace(name="python"),
+        state_file,
+        import_config=ReviewImportConfig(
+            manual_override=True,
+            manual_attest="reviewed the target-matching assessment",
+        ),
+    )
+
+    captured = capsys.readouterr()
+    combined = (captured.out + captured.err).lower()
+    assert "will be reset" not in combined
+    assert "high risk of gaming" not in combined
+    assert "anti-gaming" not in combined
+    query = json.loads(
+        (tmp_path / ".amussis" / "query.json").read_text(encoding="utf-8")
+    )
+    assert "subjective_at_target" not in query
+    assert state["subjective_assessments"]["naming_quality"]["score"] == 85.0
+
+
+def test_disabled_subjective_integrity_never_synthesizes_at_target_notice() -> None:
+    from amussis.app.commands.helpers.subjective import (
+        subjective_integrity_followup,
+        subjective_integrity_notice_lines,
+    )
+
+    entries = [
+        {
+            "name": "Naming quality",
+            "strict": 85.0,
+            "score": 85.0,
+            "cli_keys": ["naming_quality"],
+        }
+    ]
+    for state in (
+        {},
+        {"subjective_integrity": {"status": "disabled", "target_score": 85.0}},
+        {"subjective_integrity": {"status": "pass", "target_score": 85.0}},
+    ):
+        assert (
+            subjective_integrity_followup(state, entries, threshold=85.0) is None
+        )
+
+    legacy = subjective_integrity_followup(
+        {
+            "subjective_integrity": {
+                "status": "warn",
+                "target_score": 85.0,
+                "matched_dimensions": ["naming_quality"],
+            }
+        },
+        entries,
+        threshold=85.0,
+    )
+    assert legacy is not None and legacy["status"] == "warn"
+    lines = subjective_integrity_notice_lines(legacy)
+    assert any("parked on the scoring target" in line for _, line in lines)
+    assert not any("high risk of gaming" in line.lower() for _, line in lines)
+    assert not any("will be reset" in line.lower() for _, line in lines)

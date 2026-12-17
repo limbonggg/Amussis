@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .certification_policy import validate_certification_policy
 from .operator import OPERATOR_SCOPE_KEYS
 from .paths import _default_config_file
 from .schema import (
@@ -133,6 +134,9 @@ def _set_bool_config_value(config: dict, key: str, raw: str) -> None:
 def _set_str_config_value(config: dict, key: str, raw: str) -> None:
     if key == "badge_path":
         config[key] = _validate_badge_path(raw)
+        return
+    if key == "certification_policy":
+        config[key] = validate_certification_policy(raw)
         return
     config[key] = raw
 

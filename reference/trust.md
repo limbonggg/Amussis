@@ -1,7 +1,7 @@
 # Trust model
 
 Amussis scans code it did not write, including `.amussis/config.json` from the
-repository under scan. That file is **input**, not authority. Twelve settings
+repository under scan. That file is **input**, not authority. Thirteen settings
 decide what the tool *does* rather than what it *reports*, so they are read
 from the operator's own configuration and never from the scanned repository:
 
@@ -10,7 +10,8 @@ from the operator's own configuration and never from the scanned repository:
 | `trust_plugins` | Authorises executing `./.amussis/plugins/*.py` — code from the repo |
 | `trusted_plugins` | The path-to-sha256 pin map that grant is checked against |
 | `exclude` | Decides which files are invisible to every detector |
-| `target_strict_score` | Decides whether a run passes |
+| `target_strict_score` | Sets the strict-score target `amussis check` evaluates and `status` displays |
+| `certification_policy` | Decides which certification standard `amussis check` applies (`certified` by default, or `mechanical-only`) |
 | `badge_path` | Decides where a file gets written |
 | `ignore` / `ignore_metadata` | Decide which findings leave a scoring channel |
 | `zone_overrides` | Decides which detectors run for a path and which findings leave the score; each entry is scoped to the project root that recorded it |
@@ -25,6 +26,31 @@ results instead of replaying stale findings.
 
 If a scanned repository sets any of them, they are ignored with a warning
 naming the file and the keys.
+
+## Stored state is input, not authority
+
+`.amussis/state.json` is repository-writable input. Stored scores are never
+authority. Stored scalar scores and any cached certification fields never
+decide the gate: `amussis check` recomputes measured evidence from the state's
+detector evidence before evaluating the target and policy, so editing a stored
+score cannot turn an unmet gate into a pass. `amussis status` and
+`status --json` are reports and exit `0` below target; they expose
+`strict_target` (`target`, `current`, `gap`, `state`, `warning`, `met`,
+`certified`, `policy`, `blockers`) and a `certification` object as data. Only
+`amussis check` fails the gate: exit `0` when certification
+passes, exit `3` when unmet with blockers, exit `2` for a bad invocation (such
+as an invalid `--policy`).
+
+Under the default `certified` policy, the target must be met and both mechanical
+and subjective evidence must be complete and verified. Verified review
+provenance means `verified_blind_packet` (`--attested-external`) or
+`trusted_internal`; `operator_attested_unverified` and `self_declared` scores
+may score, but are never certified review evidence. Under `mechanical-only`
+(`--policy mechanical-only` or the configured `certification_policy`),
+subjective blockers move to `certification.advisory` and the result is labeled
+`mechanical-only`, never `certified`. An unreadable or invalid configured
+policy falls back to `certified` with a warning combined into
+`strict_target.warning`; an invalid `--policy` flag is a usage error (exit `2`).
 
 ## Where the operator configuration lives
 
@@ -69,12 +95,14 @@ amussis config set bandit_skip_tests B104 --attest "..."
 amussis config set large_files_threshold 1200 --attest "..."
 amussis config set props_threshold 20 --attest "..."
 amussis config set allow_jscpd_npx true --attest "..."
+amussis config set certification_policy mechanical-only --attest "..."
 ```
 
 Except for `plugins trust` — which records a sha256 pin, not an attested choice
-— the attested routes above take the same anti-gaming attestation `suppress`
-does: it must include `not gaming` and either `i have actually` or `reviewed`,
-it is recorded in the state's `attestation_log`, and it marks the project
+— the attested routes above require only a **non-empty** `--attest` statement:
+validation is presence-only, with no magic phrase, keyword, or minimum-length
+requirement. The statement is recorded verbatim in the state's
+`attestation_log` as an audit note, not proof, and it marks the project
 `needs_rescan`. A scope change makes every score already on disk stale.
 `config set` refuses six keys whose value only a dedicated command (or the
 tools that change scope) can write honestly: `ignore`, `ignore_metadata`,
@@ -86,9 +114,9 @@ likewise refuses `zone_overrides` (one bucket per project — remove entries per
 file with `zone clear`) and `needs_rescan`. The route listed for each refused
 key is its dedicated command, never the generic setter.
 
-In the commands above, `--attest "..."` stands for the full anti-gaming
-sentence: it must include `not gaming` and either `i have actually` or
-`reviewed`, and it should describe the review you performed.
+In the commands above, `--attest "..."` should describe the review you performed,
+but only non-emptiness is enforced; any text, including junk, is accepted and
+recorded verbatim. Write a real reason so the audit log says what happened.
 
 ## Zones
 
@@ -340,12 +368,30 @@ executables outside the tree are not a sandboxed adversary.
 `.amussis/review_packets/` lives inside the scanned tree, so like everything
 else under `.amussis` it is **input**, not authority — and it can arrive with
 the clone itself, because nothing stops a repository from committing that
-directory. The directory holds only blind packets: `review --prepare` does
-not write the full, score-carrying packet to disk at all (nothing reads that
-file — prepare republishes the in-memory packet as `query.json`), so a
-reviewer subagent globbing the packet directory cannot read the anchors the
-blind copy strips (and the blind transform strips score anchors at every
-depth, not only at the packet root). A blind packet's SHA-256 is a content address over those retained
+directory. `review --prepare` writes two artifacts with different contracts:
+
+- an immutable blind packet under `.amussis/review_packets/` with a unique
+  stamped filename that no later prepare overwrites; prepare prints its path,
+  SHA-256, and (when the anchor key is set) HMAC, and **reviewers read that
+  printed packet only**;
+- a sanitized `.amussis/query.json` snapshot for local convenience. It is
+  mutable: later `status`, `next`, import, and other payload-emitting commands
+  rewrite it — including with score-bearing payloads — so it is never the
+  reviewer input or a provenance source.
+
+The blind packet is an allowlist transform that strips score anchors at every
+depth and does not persist the full score-carrying packet. It embeds only a
+sanitized retrospective contract (the `retrospective` boolean plus its caps),
+bound by the packet's SHA-256/HMAC. `review --prepare` enables retrospective
+mode by default (historical issue context is stripped from the blind packet and
+never persisted, while the sanitized contract records it), so the default
+packet is **not blind** and `--attested-external` refuses it. Prepare with
+`--no-retrospective` for a blind packet eligible for attested-external import;
+a retained packet with a missing or malformed retrospective contract also fails
+closed. The same rule applies to
+a default prepare's `query.json`: it is not authority and not a blind packet.
+
+A blind packet's SHA-256 is a content address over those retained
 bytes: it binds an import's expected evidence to exactly the bytes that hash
 to it, never to a prepare operation you actually ran. Anyone who can write
 the directory — a local actor, or the repository under scan — can plant bytes
@@ -368,7 +414,23 @@ controls — and joins only when the digest verifies. A mismatching HMAC, or
 any HMAC while the key is unset at import time, degrades to the same honest
 unknown with a warning instead of joining. When no HMAC is supplied the join
 proceeds on the content address alone, exactly as in the unkeyed mode above —
-setting the key does not enforce it.
+setting the key does not enforce it. That content-address join is display-only
+coverage metadata; it does not make an import trusted.
+
+`--attested-external` additionally requires all of: valid blind-packet
+provenance (`kind`, `blind: true`, and a runner token), a retained blind packet
+matching `packet_sha256` with a valid `packet_hmac` under
+`AMUSSIS_REVIEW_ANCHOR_KEY`, and a retained blind packet prepared with
+`--no-retrospective` whose retrospective contract is present and `false`. Its
+`--attest` statement is presence-only (non-empty), recorded verbatim as an
+audit note. Attested imports succeed with provenance label
+`verified_blind_packet`; trusted internal imports use `trusted_internal`.
+Operator-attested recovery is `operator_attested_unverified`, explicit
+self-declared overrides are `self_declared`, and issues-only imports are `none`.
+No automatic target-match reset exists: a fresh assessment replaces the stored
+one and is scored as written. Use `amussis scan --reset-subjective` explicitly
+when you want to clear resettable subjective assessments (dimensions with
+`reset_on_scan: false` survive).
 
 While the key is set, amussis itself holds it in the parent process
 environment, and every child it spawns for tooling through the
@@ -438,25 +500,29 @@ prepare actually produced.
 ## Operator-attested recovery for unsigned batches
 
 `amussis review --import issues.json --operator-attested --attest "..."` is
-the durable recovery path for a blind review that was prepared without
-`AMUSSIS_REVIEW_ANCHOR_KEY`. That packet carries no HMAC, so its provenance
-can never verify and `--attested-external` can never accept it; the queue's
-`workflow::import-scores` item would otherwise stay unresolvable. The
-operator-attested import instead applies the scores durably on the
-operator's explicit attestation alone — `--attest` must still contain
-`without awareness` and `unbiased`, but no provenance or runner check is
-enforced; the self-reported runner is recorded, not trusted. The import
-audit keeps the mode `operator_attested` distinct from every HMAC-verified
-mode and records the unverified provenance reason verbatim, so the basis
-stays visible: zero evidence beyond the operator's own vouching. These
-scores are durable, not provisional like `--manual-override` — a later scan
-does not reset them — and `--operator-attested` conflicts with
+the explicit **unverified** durable recovery path for a blind review prepared
+without `AMUSSIS_REVIEW_ANCHOR_KEY` (or whose provenance otherwise cannot
+verify). `--attested-external` can never accept such a packet; the
+operator-attested import instead applies the scores durably on the operator's
+statement alone. It never verifies provenance, HMAC, or the self-reported
+runner, and `--attest` needs only to be non-empty — validation is presence-only,
+with no magic phrase or keyword requirement; the statement is recorded verbatim
+as an audit note. The import audit keeps mode `operator_attested` with
+provenance label `operator_attested_unverified` distinct from every HMAC-verified
+mode and records the unverified provenance reason verbatim, so the basis stays
+visible: no evidence beyond the operator's own vouching. It is never certified
+or independent evidence, and `amussis check` under the default `certified`
+policy does not treat operator-attested subjective scores as verified review
+provenance.
+
+These scores are durable, not provisional like `--manual-override` — a later
+scan does not reset them — and `--operator-attested` conflicts with
 `--manual-override`, `--attested-external` **and `--allow-partial`**
 (operator-attested score imports require fully valid payloads; combining it
-with `--allow-partial` is a usage refusal). It is a recovery path, not
-the default: set `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) before
-prepare whenever you can, so the anchored path can verify the packet
-cryptographically instead of taking the operator's word for it.
+with `--allow-partial` is a usage refusal). It is a recovery path, not the
+default: set `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) before prepare
+whenever you can, so the anchored path can verify the packet cryptographically
+instead of taking the operator's word for it.
 
 ## Related
 

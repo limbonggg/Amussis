@@ -31,6 +31,7 @@ from amussis.languages._framework.generic_parts.tool_runner import (
 )
 
 KTLINT_COMMAND = "ktlint --reporter=json --log-level=none"
+KTLINT_EXIT_CODES = (0, 1)
 
 # Matches the generic kotlin descriptor in ``kotlin/__init__.py``: ktlint is
 # a fixed binary outside the tree, but it interprets the project's
@@ -101,7 +102,7 @@ def _format_source(
     report = checked.stdout if checked.stdout.strip() else checked.stderr
     remaining = parse_ktlint(report, root)
     if (
-        checked.returncode not in (0, 1)
+        checked.returncode not in KTLINT_EXIT_CODES
         or (checked.returncode == 1 and not remaining)
         or any(not entry["detail"]["rule"] for entry in remaining)
     ):
@@ -145,6 +146,7 @@ def make_ktlint_fixer(
         result = run_tool_result(
             KTLINT_COMMAND, scan_path, parse_ktlint,
             run_subprocess=run_subprocess, capabilities=KTLINT_CAPABILITIES,
+            accepted_exit_codes=KTLINT_EXIT_CODES,
         )
         if from_command and result.status == "error":
             raise CommandError(tool_failure_message(KTLINT_COMMAND, result))

@@ -34,6 +34,26 @@ Required jobs:
   - `make tests-full PYTEST_XML=pytest-full.xml`
 - `package-smoke`:
   - `make package-smoke`
+  - Builds the wheel and sdist with `python -m build --no-isolation` using
+    the pinned `setuptools`/`wheel` in `requirements/ci.txt` (refusing to run
+    if `build`, `twine`, `setuptools` or `wheel` do not match their exact pins)
+  - Runs `twine check dist/*`
+  - Installs the wheel with `[full]` into a throwaway `.pkg-smoke` venv under
+    `requirements/ci.txt`, runs `python -m pip check`, then runs
+    `.github/scripts/package_smoke.py` from the venv directory with
+    `PYTHONPATH` cleared and `python -P` so the source checkout cannot shadow
+    the installed package
+  - The script verifies the wheel and sdist are the single version-matched
+    artifacts, checks their metadata and package data directly, asserts the
+    imported package and distribution metadata live inside the venv, validates
+    the installed version, extras metadata and import probes for every extras
+    group, verifies installed package data and bundled `docs/*.md` byte-match
+    the source tree, and exercises the installed console script's `--version`
+    and `--help` contract
+  - The script then scans a throwaway fixture project with `amussis scan` and
+    evaluates `amussis check --json --policy mechanical-only` against the
+    scan it persisted: exit 0 or 3, with a JSON document that agrees with the
+    exit code
 
 Additional jobs:
 - `tests-windows`: the full suite on `windows-latest` without `make`, so the
@@ -57,6 +77,9 @@ does not require downloading artifacts.
 Every third-party action reference is pinned to a full-length commit SHA with
 its version tag in a trailing comment, and `requirements/ci.txt` freezes the
 full CI toolchain closure (including `pip` itself) to exact `==` pins.
+The packaging smoke gate refuses to build unless `build`, `twine`,
+`setuptools` and `wheel` match their exact `requirements/ci.txt` pins, and it
+builds with `--no-isolation` so the frozen toolchain is the one used.
 Dependabot (`.github/dependabot.yml`) proposes weekly grouped updates for
 both the `github-actions` and `pip` ecosystems; nothing auto-merges, so an
 upstream breakage surfaces in a reviewable pull request rather than in a
@@ -119,10 +142,12 @@ Triggers:
 Job:
 - `publish`
   - Requires the pushed tag to equal `v` + the `pyproject.toml` version
-  - Runs `make package-smoke` (which builds and smoke-tests `dist/` with
-    `--no-isolation` from the pinned toolchain), and publishes that same
-    verified `dist/` with `pypa/gh-action-pypi-publish` via OIDC trusted
-    publishing
+  - Ordered tag/version check → `make package-smoke` → publish
+  - Runs `make package-smoke` (which builds the wheel and sdist with
+    `--no-isolation` from the pinned toolchain, checks them with `twine`, and
+    smoke-tests the installed wheel from outside the source-tree import path),
+    then publishes that same verified `dist/` with
+    `pypa/gh-action-pypi-publish` via OIDC trusted publishing
   - Uses the `pypi` GitHub environment with `id-token: write`; no PyPI API
     token is stored in the repository
   - Not a PR check; release timing and criteria live in

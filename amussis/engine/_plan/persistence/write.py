@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
+from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
 from amussis.engine._plan.persistence.backup import _quarantine_copy
 from amussis.engine._plan.persistence.document import load_plan, resolve_plan_load_status
@@ -69,7 +70,7 @@ def _is_legacy_plan_file(path: Path) -> bool:
     if not path.exists():
         return False
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_document_text(path))
     except (OSError, ValueError):
         return False
     return (
@@ -260,10 +261,12 @@ def plan_path_for_state(state_path: Path) -> Path:
     return state_path
 
 
-def has_living_plan(path: Path | None = None) -> bool:
+def has_living_plan(
+    path: Path | None = None, *, read_only: bool = False
+) -> bool:
     """Return True if a plan exists and has user intent."""
     plan_path = path or _default_plan_file()
-    plan = load_plan(plan_path)
+    plan = load_plan(plan_path, read_only=read_only)
     return bool(
         plan.get("queue_order")
         or plan.get("overrides")

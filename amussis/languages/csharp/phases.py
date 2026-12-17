@@ -8,6 +8,7 @@ from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import log
+from amussis.base.text_utils import mask_string_literals, strip_c_style_comments
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
@@ -25,14 +26,27 @@ from amussis.languages._framework.base.types import (
     LangRuntimeContract,
 )
 from amussis.languages.csharp.detectors.deps import ROSLYN_CAPABILITIES, build_dep_graph
-from amussis.languages.csharp.extractors import extract_csharp_classes
+from amussis.languages.csharp.extractors import (
+    extract_csharp_classes,
+    iter_csharp_methods,
+)
 from amussis.state_io import Issue
+
+_CSHARP_USING_PATTERN = (
+    r"(?m)^[ \t]*(?:global\s+)?using\s+(?:static\s+)?"
+    r"[A-Za-z_][\w.]*\s*(?:=\s*[^;]+)?;"
+)
+
+
+def _mask_csharp(content: str) -> str:
+    """Blank comments and string contents while preserving line offsets."""
+    return mask_string_literals(strip_c_style_comments(content))
 
 
 def _compute_max_nesting(content: str, _lines: list[str]):
     depth = 0
     max_depth = 0
-    for ch in content:
+    for ch in _mask_csharp(content):
         if ch == "{":
             depth += 1
             max_depth = max(max_depth, depth)
@@ -44,33 +58,20 @@ def _compute_max_nesting(content: str, _lines: list[str]):
 
 
 def _compute_method_count(content: str, _lines: list[str]):
-    count = len(
-        re.findall(
-            r"(?m)^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|"
-            r"sealed|partial|async|extern|unsafe|new|required)\s+)+"
-            r"(?:[\w<>\[\],\.\?]+\s+)+[A-Za-z_]\w*\s*\(",
-            content,
-        )
-    )
+    count = sum(1 for _match, _end in iter_csharp_methods(_mask_csharp(content)))
     if count > 20:
         return count, f"{count} methods"
     return None
 
 
 def _compute_long_methods(content: str, _lines: list[str]):
-    blocks = re.findall(
-        r"(?ms)^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|"
-        r"sealed|partial|async|extern|unsafe|new|required)\s+)+"
-        r"(?:[\w<>\[\],\.\?]+\s+)+[A-Za-z_]\w*\s*\([^)]*\)\s*\{(.*?)^\s*\}",
-        content,
-    )
+    masked = _mask_csharp(content)
     long_count = 0
-    for body in blocks:
-        logical = [
-            ln
-            for ln in body.splitlines()
-            if ln.strip() and not ln.strip().startswith("//")
-        ]
+    for match, end in iter_csharp_methods(masked):
+        if match.group(3) != "{":
+            continue
+        span = masked[match.start() : end + 1]
+        logical = [line for line in span.splitlines() if line.strip()]
         if len(logical) >= 60:
             long_count += 1
     if long_count > 0:
@@ -79,9 +80,7 @@ def _compute_long_methods(content: str, _lines: list[str]):
 
 
 CSHARP_COMPLEXITY_SIGNALS = [
-    ComplexitySignal(
-        "imports", r"(?m)^\s*(?:global\s+)?using\s+", weight=1, threshold=20
-    ),
+    ComplexitySignal("imports", _CSHARP_USING_PATTERN, weight=1, threshold=20),
     ComplexitySignal(
         "TODOs", r"(?m)//\s*(?:TODO|FIXME|HACK|XXX)", weight=2, threshold=0
     ),

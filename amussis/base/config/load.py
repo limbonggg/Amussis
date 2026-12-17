@@ -70,8 +70,13 @@ def _load_config_json(path: Path) -> dict[str, Any]:
 
 
 def _load_config_payload(
-    path: Path, *, strip_config_fn: Callable[[Path], None] | None = None
+    path: Path,
+    *,
+    strip_config_fn: Callable[[Path], None] | None = None,
+    read_only: bool = False,
 ) -> dict[str, Any]:
+    if read_only:
+        strip_config_fn = None
     if path.exists():
         try:
             payload = _load_config_json(path)
@@ -123,20 +128,27 @@ def _load_config_payload(
                     ex,
                 )
                 print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
-            try:
-                preserved = quarantine_copy(path)
-                logger.debug("Preserved corrupted config bytes at %s", preserved)
-            except OSError as quarantine_ex:
-                logger.debug(
-                    "Failed to preserve corrupted config file %s: %s",
-                    path,
-                    quarantine_ex,
-                )
+            if not read_only:
+                try:
+                    preserved = quarantine_copy(path)
+                    logger.debug("Preserved corrupted config bytes at %s", preserved)
+                except OSError as quarantine_ex:
+                    logger.debug(
+                        "Failed to preserve corrupted config file %s: %s",
+                        path,
+                        quarantine_ex,
+                    )
             return {}
         else:
             if strip_config_fn is not None:
                 _strip_embedded_impl(path, strip_config_fn)
             return payload
+    if read_only:
+        # In-memory migration only: a read-only caller must not create
+        # config.json or strip the embedded blocks it reads.
+        return _migrate_from_state_files_impl(
+            path, save_config_fn=None, strip_config_fn=None
+        )
     return _migrate_from_state_files(path, strip_config_fn=strip_config_fn)
 
 
@@ -307,6 +319,7 @@ def load_config(
     path: Path | None = None,
     *,
     strip_config_fn: Callable[[Path], None] | None = None,
+    read_only: bool = False,
 ) -> dict[str, Any]:
     """Load config from disk, auto-migrating from state files if needed.
 
@@ -328,9 +341,16 @@ def load_config(
     Operator-scoped keys are never sourced from *path*: they come from the
     operator config (see :mod:`amussis.base.config.operator`), which the scan
     target cannot write.
+
+    *read_only* suppresses every write a load can make: a missing
+    ``config.json`` is migrated from the state files in memory only, an
+    embedded ``config`` block is left in place, and a corrupt file is not
+    copied aside. The returned dict is the same either way.
     """
     p = path or _default_config_file()
-    config = _load_config_payload(p, strip_config_fn=strip_config_fn)
+    config = _load_config_payload(
+        p, strip_config_fn=strip_config_fn, read_only=read_only
+    )
     _ignored = _ignore_operator_scope_keys(config, p)
 
     drop_removed_agent_steering_keys(config, source=str(p.resolve()))

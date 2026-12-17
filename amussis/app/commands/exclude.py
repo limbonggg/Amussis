@@ -55,7 +55,7 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     The pattern decides what the tool looks at, so it changes the scope of
     every scan from now on -- at least as much as ``suppress`` silences one
     finding at a time, and it removes scope rather than a single record. It
-    therefore takes the same anti-gaming attestation ``suppress`` does.
+    therefore takes the same written attestation ``suppress`` does.
     """
     attestation: str = getattr(args, "attest", None) or ""
     if not validate_attestation(attestation):

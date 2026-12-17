@@ -18,8 +18,12 @@ MAKEFILE = REPO_ROOT / "Makefile"
 README = REPO_ROOT / "README.md"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 CODEQL_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "codeql.yml"
+PYPI_PUBLISH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pypi-publish.yml"
 DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
 CI_REQUIREMENTS = REPO_ROOT / "requirements" / "ci.txt"
+SECURITY = REPO_ROOT / "SECURITY.md"
+CI_PLAN = REPO_ROOT / "dev" / "ci_plan.md"
+PACKAGE_SMOKE_SCRIPT = REPO_ROOT / ".github" / "scripts" / "package_smoke.py"
 
 SETUP_PYTHON_PIN = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_DOTNET_PIN = "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73"
@@ -41,6 +45,30 @@ def _optional_dependencies() -> dict[str, list[str]]:
     doc = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     optional = doc.get("project", {}).get("optional-dependencies", {})
     return {str(key): list(value) for key, value in optional.items()}
+
+
+def _makefile_recipe(target: str) -> str:
+    """Return every recipe line for a Makefile target, in order."""
+    lines = MAKEFILE.read_text(encoding="utf-8").splitlines()
+    start = next(
+        (
+            index
+            for index, line in enumerate(lines)
+            if re.match(rf"^{re.escape(target)}\s*:", line)
+        ),
+        None,
+    )
+    assert start is not None, f"Makefile target {target!r} not found"
+    recipe_lines: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.startswith("\t"):
+            recipe_lines.append(line)
+        elif line.strip() == "":
+            continue
+        else:
+            break
+    assert recipe_lines, f"Makefile target {target!r} has no recipe"
+    return "\n".join(recipe_lines)
 
 
 def test_ci_workflow_jobs_are_bound_to_make_targets() -> None:
@@ -382,11 +410,16 @@ def test_codeql_workflow_has_automatic_triggers() -> None:
     The repository is public, where code scanning needs no paid plan, so a
     manual-only trigger would leave the dangerous-pattern reader dark.
     """
-    on_block = _on_block(_load_yaml(CODEQL_WORKFLOW))
-    assert "push" in on_block
+    workflow = _load_yaml(CODEQL_WORKFLOW)
+    on_block = _on_block(workflow)
+    assert on_block["push"]["branches"] == ["main"]
     assert "pull_request" in on_block
-    assert "schedule" in on_block
+    assert on_block["schedule"] == [{"cron": "43 5 * * 1"}]
     assert "workflow_dispatch" in on_block
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["analyze"]
+    assert job["permissions"]["security-events"] == "write"
+    assert job["permissions"]["contents"] == "read"
 
 
 def test_windows_pytest_invocation_matches_makefile_tests() -> None:
@@ -498,3 +531,194 @@ def test_timeout_contract_covers_workflows_outside_ci_yml(tmp_path: Path) -> Non
     )
 
     assert _jobs_without_timeout([probe]) == ["integration-probe.yml:roslyn"]
+
+
+def test_pypi_publish_workflow_gates_upload_on_verified_distribution() -> None:
+    """Publish runs only on v* tags and orders tag check → smoke → upload."""
+    workflow = _load_yaml(PYPI_PUBLISH_WORKFLOW)
+    on_block = _on_block(workflow)
+    assert set(on_block) == {"push"}
+    assert on_block["push"]["tags"] == ["v*"]
+    assert workflow["permissions"] == {"contents": "read"}
+
+    job = workflow["jobs"]["publish"]
+    assert job["environment"]["name"] == "pypi"
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert job["env"]["PIP_CONSTRAINT"].endswith("requirements/ci.txt")
+
+    steps = job["steps"]
+    runs = [
+        (index, step.get("run", ""))
+        for index, step in enumerate(steps)
+        if "run" in step
+    ]
+    tag_checks = [
+        index
+        for index, run in runs
+        if "GITHUB_REF_NAME" in run
+        and "pyproject.toml" in run
+        and "version" in run
+    ]
+    install_steps = [
+        index
+        for index, run in runs
+        if "python -m pip install -r requirements/ci.txt" in run
+    ]
+    smoke_steps = [
+        index for index, run in runs if "make package-smoke" in run
+    ]
+    publish_steps = [
+        index
+        for index, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith(
+            "pypa/gh-action-pypi-publish@"
+        )
+    ]
+    assert len(tag_checks) == 1, f"tag/version check steps: {tag_checks}"
+    assert len(install_steps) == 1, f"pinned tool install steps: {install_steps}"
+    assert len(smoke_steps) == 1, f"package-smoke steps: {smoke_steps}"
+    assert len(publish_steps) == 1, f"publish steps: {publish_steps}"
+    assert install_steps[0] < tag_checks[0] < smoke_steps[0] < publish_steps[0]
+
+    publish_step = steps[publish_steps[0]]
+    publish_text = str(publish_step).lower()
+    assert "password" not in publish_text
+    assert "secrets." not in publish_text
+    publish_with = {
+        str(key).lower() for key in (publish_step.get("with") or {})
+    }
+    assert not ({"password", "user", "token"} & publish_with)
+
+
+def test_security_doc_matches_publish_and_codeql_workflows() -> None:
+    """SECURITY.md claims must match the checked-in workflows."""
+    text = SECURITY.read_text(encoding="utf-8")
+    lowered = text.lower()
+    stale_claims = [
+        "no publish workflow",
+        "disabled until public launch",
+        "automatic analysis is not running",
+        "unavailable before the repository is public",
+        "only a manual dispatch",
+        "not available yet",
+    ]
+    found = [phrase for phrase in stale_claims if phrase in lowered]
+    assert found == [], f"SECURITY.md still contains stale claims: {found}"
+
+    publish = _load_yaml(PYPI_PUBLISH_WORKFLOW)
+    publish_job = publish["jobs"]["publish"]
+    tags = _on_block(publish)["push"]["tags"]
+    assert "pypi-publish.yml" in text
+    assert all(tag in text for tag in tags)
+    assert publish_job["environment"]["name"] in text
+    assert "id-token: write" in text
+    assert "trusted publishing" in lowered or "trusted-publishing" in lowered
+    assert "pypa/gh-action-pypi-publish" in text
+    assert "make package-smoke" in text
+
+    codeql = _load_yaml(CODEQL_WORKFLOW)
+    codeql_triggers = set(_on_block(codeql))
+    assert "codeql.yml" in text
+    assert {"push", "pull_request", "schedule", "workflow_dispatch"} <= codeql_triggers
+    for trigger in ("push", "pull_request", "workflow_dispatch"):
+        assert trigger in text
+    assert "weekly" in lowered
+    assert "not a required merge" in lowered
+
+    assert "ci-contracts" in text
+    assert "package-smoke" in text
+    assert "--protect-security-files" in text
+    assert "operator-invoked" in lowered
+    assert "neither the pre-commit hook nor ci enables that mode" in lowered
+    assert "secret scanning" in lowered
+    assert "push protection" in lowered
+    assert "outside the tree" in lowered
+
+
+def test_package_smoke_makefile_invokes_script_without_source_shadowing() -> None:
+    """The package-smoke target runs the stdlib script with a neutral import path."""
+    assert PACKAGE_SMOKE_SCRIPT.is_file()
+    header = re.search(
+        r"^package-smoke:.*$", MAKEFILE.read_text(encoding="utf-8"), re.MULTILINE
+    )
+    assert header is not None and "check-build-tools" in header.group(0)
+    recipe = _makefile_recipe("package-smoke")
+    expected = [
+        "$(RM_RF) dist .pkg-smoke",
+        "python -m build --no-isolation",
+        "twine check dist/*",
+        "python -m venv .pkg-smoke",
+        ". .pkg-smoke/$(VENV_BIN)/activate",
+        'python -m pip install "$$WHEEL[full]" -c requirements/ci.txt',
+        "python -m pip check",
+        "cd .pkg-smoke",
+        'PYTHONPATH= python -P "$(CURDIR)/.github/scripts/package_smoke.py"',
+        '--source-root "$(CURDIR)"',
+        '--dist-dir "$(CURDIR)/dist"',
+        "PYTHONPATH= amussis --help > /dev/null",
+    ]
+    missing = [snippet for snippet in expected if snippet not in recipe]
+    assert missing == [], f"package-smoke recipe is missing: {missing}"
+    assert "os.path.abspath" in recipe, (
+        "the installed wheel path must stay valid after cd into the venv"
+    )
+    order = [
+        "python -m build --no-isolation",
+        "twine check dist/*",
+        "python -m venv .pkg-smoke",
+        "python -m pip install",
+        "python -m pip check",
+        "cd .pkg-smoke",
+        "python -P",
+        "package_smoke.py",
+    ]
+    positions = [recipe.index(snippet) for snippet in order]
+    assert positions == sorted(positions), "package-smoke steps are out of order"
+    assert "importlib.resources" not in recipe
+    assert "Provides-Extra" not in recipe
+
+
+def test_package_smoke_uses_exact_pinned_build_toolchain() -> None:
+    """Packaging builds only with the exact pinned build/twine toolchain."""
+    pins: dict[str, str] = {}
+    for line in CI_REQUIREMENTS.read_text(encoding="utf-8").splitlines():
+        spec = line.strip()
+        if not spec or spec.startswith("#"):
+            continue
+        name, separator, remainder = spec.partition("==")
+        if separator:
+            pins[name.strip().lower()] = remainder.split(";", 1)[0].strip()
+    for name in ("build", "twine", "setuptools", "wheel"):
+        assert pins.get(name), f"{name} must be exact-pinned in requirements/ci.txt"
+
+    makefile = MAKEFILE.read_text(encoding="utf-8")
+    assert "names=('build','twine','setuptools','wheel')" in makefile
+    recipe = _makefile_recipe("package-smoke")
+    assert "python -m build --no-isolation" in recipe
+    assert "twine check dist/*" in recipe
+
+    package_job = _load_yaml(CI_WORKFLOW)["jobs"]["package-smoke"]
+    package_runs = _run_commands(package_job)
+    assert any("make package-smoke" in run for run in package_runs)
+    assert any(
+        "python -m pip install -r requirements/ci.txt" in run
+        for run in package_runs
+    )
+
+
+def test_ci_plan_documents_package_smoke_artifact_checks() -> None:
+    """dev/ci_plan.md stays coherent with the expanded package-smoke gate."""
+    plan = CI_PLAN.read_text(encoding="utf-8")
+    expected = [
+        ".github/scripts/package_smoke.py",
+        "twine check",
+        "pip check",
+        "python -P",
+        "sdist",
+        "docs/*.md",
+        "Ordered tag/version check",
+        "amussis scan",
+        "amussis check --json --policy mechanical-only",
+    ]
+    missing = [phrase for phrase in expected if phrase not in plan]
+    assert missing == [], f"dev/ci_plan.md is missing package-smoke details: {missing}"

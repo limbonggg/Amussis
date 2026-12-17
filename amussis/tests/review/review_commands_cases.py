@@ -333,8 +333,8 @@ class TestCmdReviewPrepare:
             }
 
             with (
-                patch("amussis.app.commands.review.importing.cmd.has_living_plan", lambda _path=None: True),
-                patch("amussis.app.commands.review.importing.cmd.load_plan", lambda _path=None: pending_plan),
+                patch("amussis.app.commands.review.importing.cmd.has_living_plan", lambda _path=None, **_kw: True),
+                patch("amussis.app.commands.review.importing.cmd.load_plan", lambda _path=None, **_kw: pending_plan),
             ):
                 with pytest.raises(CommandError) as exc:
                     _do_import(
@@ -519,6 +519,7 @@ class TestCmdReviewPrepare:
         assert "provisional_override" not in saved
         audit = empty_state.get("assessment_import_audit", [])
         assert audit and audit[-1]["mode"] == "attested_external"
+        assert audit[-1]["provenance_label"] == "verified_blind_packet"
         assert audit[-1]["attested_external"] is True
         assert audit[-1]["packet_sha256"] == packet_hash
 

@@ -10,6 +10,15 @@ here; monkeypatch seams belong to the sibling that looks the name up.
 
 from __future__ import annotations
 
+from .certification_policy import (
+    CERTIFICATION_POLICIES,
+    DEFAULT_CERTIFICATION_POLICY,
+    MECHANICAL_ONLY_CERTIFICATION_POLICY,
+    is_certification_policy,
+    resolve_certification_policy,
+    resolve_target_strict_score,
+    validate_certification_policy,
+)
 from .load import (
     _ignore_operator_scope_keys,
     _load_config_payload,
@@ -57,9 +66,12 @@ from .settings import (
 )
 
 __all__ = [
+    "CERTIFICATION_POLICIES",
     "CONFIG_SCHEMA",
     "ConfigView",
+    "DEFAULT_CERTIFICATION_POLICY",
     "DEFAULT_TARGET_STRICT_SCORE",
+    "MECHANICAL_ONLY_CERTIFICATION_POLICY",
     "MAX_TARGET_STRICT_SCORE",
     "MIGRATION_REFUSED_KEYS",
     "MIN_TARGET_STRICT_SCORE",
@@ -75,11 +87,14 @@ __all__ = [
     "coerce_target_score",
     "config_for_query",
     "default_config",
+    "is_certification_policy",
     "load_config",
     "load_operator_config",
     "migrate_operator_scope",
     "mutate_operator_config",
     "operator_config_path",
+    "resolve_certification_policy",
+    "resolve_target_strict_score",
     "operator_zone_override_view",
     "require_out_of_tree_operator_config",
     "save_config",
@@ -89,4 +104,5 @@ __all__ = [
     "target_strict_for_state",
     "target_strict_score_from_config",
     "unset_config_value",
+    "validate_certification_policy",
 ]

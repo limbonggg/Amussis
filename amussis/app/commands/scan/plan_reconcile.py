@@ -68,7 +68,7 @@ def load_scan_false_positive_skip_ids(state_path: Path | None) -> frozenset[str]
     return active_false_positive_skip_ids(plan)
 
 
-def peek_scan_deferred(runtime: Any) -> bool:
+def peek_scan_deferred(runtime: Any, *, scan_path: str | None = None) -> bool:
     """True when this scan is not a cycle boundary (pre-merge peek).
 
     A plain scan whose queue still holds served substantive work defers
@@ -107,7 +107,11 @@ def peek_scan_deferred(runtime: Any) -> bool:
         Path(state_path) if state_path else None, state
     )
     return not queue_boundary_ready(
-        state, plan, other_state_ids=known_ids, has_unreadable_sibling=unreadable_sibling
+        state,
+        plan,
+        other_state_ids=known_ids,
+        has_unreadable_sibling=unreadable_sibling,
+        scan_path=scan_path,
     )
 
 
@@ -281,7 +285,10 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
 
 
 def reconcile_plan_post_scan(
-    runtime: Any, *, persist_state: Callable[[], None] | None = None
+    runtime: Any,
+    *,
+    persist_state: Callable[[], None] | None = None,
+    scan_path: str | None = None,
 ) -> None:
     """Reconcile plan queue metadata and report the engine outcome.
 
@@ -318,6 +325,7 @@ def reconcile_plan_post_scan(
             force_rescan=force_rescan,
             persist_state=persist_state,
             sync_cycle_meta=sync_cycle_meta,
+            scan_path=scan_path,
             on_boundary_verdict=lambda boundary_crossed: _correct_deferred_stamps(
                 runtime, boundary_crossed
             ),
@@ -350,7 +358,9 @@ def reconcile_plan_post_scan(
                 result,
                 plan,
                 mid_cycle=(
-                    _is_mid_cycle_scan(plan, runtime.state, runtime.state_path)
+                    _is_mid_cycle_scan(
+                        plan, runtime.state, runtime.state_path, scan_path=scan_path
+                    )
                     or force_rescan
                 ),
             )

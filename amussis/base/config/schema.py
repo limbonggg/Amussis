@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from typing import Any, Self, cast
 
 from amussis.base.text_utils import is_numeric
-
-from .target_score import (  # noqa: F401  (re-exported: one identity)
+from .certification_policy import (
+    DEFAULT_CERTIFICATION_POLICY,
+    is_certification_policy,
+)
+from .target_score import (  # noqa: F401 (re-exported: one identity)
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
     MIN_TARGET_STRICT_SCORE,
@@ -54,6 +57,12 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
         int,
         85,
         "North-star strict score target used to prioritize guidance (operator scope)",
+    ),
+    "certification_policy": ConfigKey(
+        str,
+        DEFAULT_CERTIFICATION_POLICY,
+        "Certification gate policy: certified (default) or mechanical-only "
+        "(operator scope)",
     ),
     "review_max_age_days": ConfigKey(
         int, 30, "Days before a file review is considered stale (0 = never)"
@@ -192,6 +201,10 @@ def _is_dict(value: object) -> bool:
     return isinstance(value, dict)
 
 
+def _is_certification_policy(value: object) -> bool:
+    return is_certification_policy(value)
+
+
 @dataclass(frozen=True)
 class ConfigView(Mapping[str, Any]):
     """Read-only typed view over a config mapping.
@@ -269,6 +282,13 @@ class ConfigView(Mapping[str, Any]):
     @property
     def target_strict_score(self) -> int:
         return cast(int, self._typed("target_strict_score", _is_int))
+
+    @property
+    def certification_policy(self) -> str:
+        return cast(
+            str,
+            self._typed("certification_policy", _is_certification_policy),
+        )
 
     @property
     def review_max_age_days(self) -> int:

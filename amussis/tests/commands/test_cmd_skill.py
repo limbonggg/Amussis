@@ -97,6 +97,43 @@ class TestSkillInstall:
         assert f"v{SKILL_VERSION - 1}" in out
         assert f"v{SKILL_VERSION}" in out
 
+    def test_same_version_different_bytes_refreshes_target(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        from amussis.app.commands.skill import cmd_skill
+
+        target = _target(tmp_path / ".agents" / "skills")
+        target.parent.mkdir(parents=True)
+        target.write_text(_stamped(SKILL_VERSION), encoding="utf-8")
+        assert target.read_bytes() != _bundled_bytes()
+
+        cmd_skill(_install_args(tmp_path))
+
+        out = capsys.readouterr().out
+        assert target.read_bytes() == _bundled_bytes()
+        assert "refreshed" in out.lower()
+        assert "already installed" not in out.lower()
+        assert f"v{SKILL_VERSION}" in out
+
+    def test_same_version_different_bytes_refresh_reports_changed_json(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        from amussis.app.commands.skill import cmd_skill
+
+        target = _target(tmp_path / ".agents" / "skills")
+        target.parent.mkdir(parents=True)
+        target.write_text(_stamped(SKILL_VERSION), encoding="utf-8")
+
+        cmd_skill(_install_args(tmp_path, json=True))
+
+        doc = json.loads(capsys.readouterr().out)
+        assert doc["action"] == "install"
+        assert doc["version"] == SKILL_VERSION
+        assert doc["changed"] is True
+        assert target.read_bytes() == _bundled_bytes()
+
     def test_unstamped_foreign_file_refused_until_force(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -265,6 +302,34 @@ class TestSkillPath:
         assert doc["action"] == "path"
         assert doc["path"] == str(bundled_skill_path().resolve())
         assert doc["version"] == SKILL_VERSION
+
+    def test_skill_path_reports_stamped_bundled_version(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import amussis.app.commands.skill as skill_mod
+        from amussis.app.commands.skill import cmd_skill
+
+        bundled = tmp_path / "SKILL.md"
+        bundled.write_text(
+            "<!-- amussis-skill-version: 999 -->\nstamped body\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(skill_mod, "bundled_skill_path", lambda: bundled)
+
+        cmd_skill(
+            argparse.Namespace(
+                command="skill", skill_action="path", path=None, force=False, json=False
+            )
+        )
+        out = capsys.readouterr().out
+        assert "v999" in out
+
+        cmd_skill(
+            argparse.Namespace(
+                command="skill", skill_action="path", path=None, force=False, json=True
+            )
+        )
+        assert json.loads(capsys.readouterr().out)["version"] == 999
 
 
 class TestSkillWiring:

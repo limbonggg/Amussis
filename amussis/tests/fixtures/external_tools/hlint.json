@@ -1,0 +1,32 @@
+[
+  {
+    "module": ["Main"],
+    "decl": ["main"],
+    "severity": "Warning",
+    "hint": "Use infix",
+    "file": "src/Main.hs",
+    "startLine": 14,
+    "startColumn": 7,
+    "endLine": 14,
+    "endColumn": 28,
+    "from": "foldl (\\x y -> x + y) 0 xs",
+    "to": null,
+    "note": ["This is a note"],
+    "refactorings": "[Replace ...]"
+  },
+  {
+    "module": [],
+    "decl": [],
+    "severity": "Suggestion",
+    "hint": "Redundant bracket",
+    "file": "src/Nested/Util.hs",
+    "startLine": 3,
+    "startColumn": 11,
+    "endLine": 3,
+    "endColumn": 17,
+    "from": "(x)",
+    "to": "x",
+    "note": [],
+    "refactorings": "[]"
+  }
+]

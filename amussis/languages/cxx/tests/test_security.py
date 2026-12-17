@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import shlex
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
 from amussis.languages._framework.base.types import LangSecurityResult
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import CxxConfig
@@ -845,6 +847,136 @@ def test_regex_fallback_still_flags_real_calls_with_context_anywhere():
     assert "insecure_random" in kinds
     assert "unsafe_c_string" in kinds
     assert "command_injection" in kinds
+
+
+def _cxx_zone_map(tmp_path, relative_paths):
+    files = []
+    for rel_path in relative_paths:
+        target = tmp_path / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        files.append(str(target))
+    zone_map = FileZoneMap(
+        files,
+        [
+            ZoneRule(Zone.TEST, ["/tests/"]),
+            ZoneRule(Zone.CONFIG, ["/config/"]),
+            ZoneRule(Zone.GENERATED, ["/generated/"]),
+            ZoneRule(Zone.VENDOR, ["/vendor/"]),
+        ],
+        rel_fn=lambda path: Path(path).resolve().relative_to(tmp_path.resolve()).as_posix(),
+    )
+    return files, zone_map
+
+
+def test_detect_cxx_security_excludes_test_config_generated_vendor_from_denominator(
+    tmp_path, monkeypatch
+):
+    relative_paths = [
+        "src/app.cpp",
+        "tests/test_app.cpp",
+        "config/settings.cpp",
+        "generated/proto.cpp",
+        "vendor/lib.cpp",
+    ]
+    files, zone_map = _cxx_zone_map(tmp_path, relative_paths)
+    Path(files[0]).write_text("int token = rand();\n", encoding="utf-8")
+    for path in files[1:]:
+        Path(path).write_text("void f(const char *cmd) { system(cmd); }\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        security_tools_mod,
+        "resolve_tool_path",
+        lambda *_a, **_k: None,
+        raising=True,
+    )
+
+    result = detect_cxx_security(files, zone_map=zone_map)
+
+    assert result.files_scanned == 1
+    assert len(result.entries) == 1
+    assert result.entries[0]["file"] == str(Path(files[0]).resolve())
+    assert result.entries[0]["detail"]["kind"] == "insecure_random"
+
+
+def test_detect_cxx_security_test_config_only_scope_reports_zero_scanned(
+    tmp_path, monkeypatch
+):
+    relative_paths = ["tests/test_app.cpp", "config/settings.cpp"]
+    files, zone_map = _cxx_zone_map(tmp_path, relative_paths)
+    for path in files:
+        Path(path).write_text("void f(const char *cmd) { system(cmd); }\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        security_tools_mod,
+        "resolve_tool_path",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("tools must not run")),
+        raising=True,
+    )
+
+    result = detect_cxx_security(files, zone_map=zone_map)
+
+    assert result.files_scanned == 0
+    assert result.entries == []
+    assert result.coverage is None
+
+
+def test_detect_cxx_security_merges_regex_with_tool_entries_and_tool_precedence(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "src" / "unsafe.cpp"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "#include <cstring>\n"
+        "#include <cstdlib>\n"
+        "void copy(char *dst, const char *src) {\n"
+        "    std::strcpy(dst, src);\n"
+        "}\n"
+        "int token = rand();\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "compile_commands.json").write_text("[]\n")
+
+    def _fake_which(cmd: str) -> str | None:
+        if cmd in {"clang-tidy", "cppcheck"}:
+            return f"C:/tools/{cmd}.exe"
+        return None
+
+    def _fake_run_tool_result(cmd, path, parser, **_kwargs):
+        if cmd.startswith("clang-tidy "):
+            output = (
+                f"{source}:4:5: warning: call to 'strcpy' is insecure "
+                "[clang-analyzer-security.insecureAPI.strcpy]\n"
+            )
+            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        if cmd.startswith("cppcheck "):
+            output = f"{source}:4:warning:dangerousFunction:Using 'strcpy' can be unsafe\n"
+            return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(
+        security_tools_mod,
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: _fake_which(cmd),
+        raising=True,
+    )
+    monkeypatch.setattr(
+        security_tools_mod,
+        "run_tool_result",
+        _fake_run_tool_result,
+        raising=True,
+    )
+
+    result = detect_cxx_security([str(source.resolve())], zone_map=None)
+
+    assert result.files_scanned == 1
+    assert result.coverage is None
+    assert [
+        (entry["detail"]["kind"], entry["detail"]["source"], entry["detail"]["line"])
+        for entry in result.entries
+    ] == [
+        ("unsafe_c_string", "clang-tidy", 4),
+        ("insecure_random", "regex", 6),
+    ]
 
 
 def test_regex_fallback_requires_identifier_subword_security_contexts():

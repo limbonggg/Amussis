@@ -8,8 +8,8 @@ generic_tool_lang(
     tools=[
         {
             "label": "hlint",
-            "cmd": "hlint --json .",
-            "fmt": "json",
+            "cmd": "hlint --json --no-exit-code .",
+            "fmt": "hlint",
             "id": "hlint_suggestion",
             "tier": 2,
             "capabilities": ["reads_project_config"],

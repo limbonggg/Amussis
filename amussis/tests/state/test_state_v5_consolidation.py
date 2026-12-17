@@ -207,10 +207,16 @@ class TestForwardIncompatible:
         loaded = load_state(state_path)
 
         assert loaded.get("_forward_incompatible") is True
+        before = state_path.read_bytes()
         with pytest.raises(ForwardIncompatibleWriteRefused):
             save_state(loaded, state_path)
         with pytest.raises(ForwardIncompatibleWriteRefused):
             mutate_state(lambda s: None, state_path)
+        calls: list[tuple[object, object]] = []
+        with pytest.raises(ForwardIncompatibleWriteRefused):
+            mutate_state_and_plan(lambda state, plan: calls.append((state, plan)), state_path)
+        assert calls == []
+        assert state_path.read_bytes() == before
 
 
 class TestRecordScanMetadata:
@@ -1242,6 +1248,118 @@ class TestDifferingCollisionBlocksRotation:
         )
         assert outcome.differing == 0
         assert outcome.blocked == {}
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "subjective_assessments",
+            "subjective_integrity",
+            "runner_usage",
+            "concern_dismissals",
+            "dimension_contexts",
+            "dimension_scores",
+        ],
+    )
+    def test_user_map_collision_blocks_rotation(self, key: str) -> None:
+        from amussis.engine._state.sibling_merge import merge_sibling_documents
+
+        target: dict[str, Any] = {
+            "work_items": {},
+            key: {"shared": {"value": "target"}},
+        }
+        source = (
+            Path("state-python.json"),
+            {
+                "work_items": {},
+                key: {
+                    "shared": {"value": "source"},
+                    "sibling_only": {"value": "source"},
+                },
+            },
+        )
+
+        outcome = merge_sibling_documents(target, [source])
+
+        assert outcome.differing == 1
+        assert outcome.blocked == {Path("state-python.json"): (f"{key}:shared",)}
+        assert target[key]["shared"] == {"value": "target"}
+        assert target[key]["sibling_only"] == {"value": "source"}
+
+    def test_user_map_deep_equal_and_reminder_max_are_not_collisions(self) -> None:
+        from amussis.engine._state.sibling_merge import merge_sibling_documents
+
+        target: dict[str, Any] = {
+            "work_items": {},
+            "subjective_assessments": {"naming": {"score": 80}},
+            "reminder_history": {"low": 3, "stale": 9},
+        }
+        source = (
+            Path("state-python.json"),
+            {
+                "work_items": {},
+                "subjective_assessments": {"naming": {"score": 80}},
+                "reminder_history": {"low": 5, "stale": 2},
+            },
+        )
+
+        outcome = merge_sibling_documents(target, [source])
+
+        assert outcome.differing == 0
+        assert outcome.blocked == {}
+        assert target["subjective_assessments"] == {"naming": {"score": 80}}
+        assert target["reminder_history"] == {"low": 5, "stale": 9}
+
+    def test_non_int_reminder_history_conflict_blocks_rotation(self) -> None:
+        from amussis.engine._state.sibling_merge import merge_sibling_documents
+
+        target: dict[str, Any] = {
+            "work_items": {},
+            "reminder_history": {"low": "3"},
+        }
+        source = (
+            Path("state-python.json"),
+            {"work_items": {}, "reminder_history": {"low": "5"}},
+        )
+
+        outcome = merge_sibling_documents(target, [source])
+
+        assert outcome.differing == 1
+        assert outcome.blocked == {
+            Path("state-python.json"): ("reminder_history:low",)
+        }
+
+    def test_user_map_collision_keeps_sibling_on_disk_and_names_it(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        target = state_dir / "state.json"
+        sibling = state_dir / "state-python.json"
+        _write(
+            target,
+            _v4_doc(
+                subjective_assessments={"naming": {"score": 80, "source": "target"}}
+            ),
+        )
+        _write(
+            sibling,
+            _v4_doc(
+                subjective_assessments={
+                    "naming": {"score": 10, "source": "sibling"},
+                    "contracts": {"score": 70, "source": "sibling"},
+                }
+            ),
+        )
+
+        loaded = load_state(target)
+        err = capsys.readouterr().err
+
+        assert loaded["subjective_assessments"]["naming"]["source"] == "target"
+        assert loaded["subjective_assessments"]["contracts"]["score"] == 70
+        assert sibling.exists()
+        assert not (state_dir / "state-python.json.bak").exists()
+        assert "state-python.json" in err
+        assert "subjective_assessments:naming" in err
 
     def test_identical_records_rotate_without_collision(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]

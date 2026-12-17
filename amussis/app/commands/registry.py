@@ -21,6 +21,12 @@ def _load_status() -> CommandHandler:
     return cmd_status
 
 
+def _load_check() -> CommandHandler:
+    from amussis.app.commands.check import cmd_check
+
+    return cmd_check
+
+
 def _load_show() -> CommandHandler:
     from amussis.app.commands.show import cmd_show
 
@@ -138,6 +144,7 @@ def _load_skill() -> CommandHandler:
 _HANDLER_LOADERS: dict[str, Callable[[], CommandHandler]] = {
     "scan": _load_scan,
     "status": _load_status,
+    "check": _load_check,
     "show": _load_show,
     "next": _load_next,
     "backlog": _load_backlog,

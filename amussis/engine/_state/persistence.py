@@ -36,6 +36,7 @@ from amussis.base.discovery.backup_rotation import (
     atomic_backup,
     backup_path,
     quarantine_copy_best_effort,
+    read_document_text,
     take_backup_once,
 )
 from amussis.base.discovery.file_paths import (
@@ -161,7 +162,7 @@ def _file_lock(lock_path: Path, *, timeout: float) -> Generator[None, None, None
 
 
 def _load_json(path: Path) -> dict[str, object]:
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(read_document_text(path))
     if not isinstance(data, dict):
         raise ValueError("state file root must be a JSON object")
     return data
@@ -855,6 +856,7 @@ def mutate_state_and_plan(
     rotation_mark = state_consolidation.pending_rotation_mark()
     with _file_lock(effective_state_path.with_suffix(".json.lock"), timeout=timeout):
         state = load_state(effective_state_path)
+        _refuse_forward_incompatible_state(state, effective_state_path)
         plan = state["plan"]
         result = fn(state, plan)
         if not isinstance(state.get("plan"), dict):

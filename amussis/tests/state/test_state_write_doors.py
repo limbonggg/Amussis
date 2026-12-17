@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import errno
 import importlib
+import json
 import os
 import subprocess
 import sys
@@ -18,7 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.exception_sets import (
+    EXIT_FAILURE,
+    CommandError,
+    ForwardIncompatibleWriteRefused,
+)
 from amussis.base.file_lock import exclusive_file_lock
 from amussis.engine._plan.persistence import (
     load_plan,
@@ -31,7 +36,7 @@ from amussis.engine._state.persistence import (
     mutate_state,
     mutate_state_and_plan,
 )
-from amussis.engine._state.schema import empty_state
+from amussis.engine._state.schema import CURRENT_VERSION, empty_state
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -74,6 +79,30 @@ def test_mutate_plan_holds_lock_for_the_whole_mutation(tmp_path: Path) -> None:
 
     with pytest.raises(TimeoutError, match="Could not acquire state lock"):
         mutate_plan(_nested, plan_path)
+
+
+@pytest.mark.parametrize("kind", ["state", "embedded_plan"])
+def test_mutate_state_and_plan_refuses_forward_like_mutate_state(
+    tmp_path: Path, kind: str
+) -> None:
+    """The paired door refuses forward-incompatible docs before the mutator."""
+    state_path = tmp_path / "state.json"
+    state = empty_state()
+    if kind == "state":
+        state["version"] = CURRENT_VERSION + 1
+    else:
+        state["plan"]["version"] = 99
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    before = state_path.read_bytes()
+    calls: list[tuple[object, object]] = []
+
+    with pytest.raises(ForwardIncompatibleWriteRefused):
+        mutate_state_and_plan(
+            lambda current, plan: calls.append((current, plan)), state_path
+        )
+
+    assert calls == []
+    assert state_path.read_bytes() == before
 
 
 def test_mutate_state_and_plan_holds_the_state_lock(tmp_path: Path) -> None:

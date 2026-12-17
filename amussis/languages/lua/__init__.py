@@ -12,6 +12,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "luacheck_warning",
             "tier": 2,
+            "accepted_exit_codes": [0, 1, 2],
             "capabilities": ["reads_project_config", "executes_project_tool"],
         },
     ],

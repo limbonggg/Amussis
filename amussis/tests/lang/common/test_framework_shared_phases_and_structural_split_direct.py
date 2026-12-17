@@ -53,7 +53,10 @@ def test_phase_dupes_filters_non_production_functions(monkeypatch) -> None:
 
 
 def test_phase_boilerplate_duplication_handles_none_and_entries(monkeypatch) -> None:
-    lang = SimpleNamespace(zone_map=None)
+    lang = SimpleNamespace(
+        zone_map=None,
+        file_finder=lambda _path: ["src/a.py", "src/b.py"],
+    )
     monkeypatch.setattr(
         review_mod,
         "detect_with_jscpd_result",
@@ -136,7 +139,7 @@ def test_phase_boilerplate_duplication_reuses_cached_entries(monkeypatch, tmp_pa
         zone_map=None,
         name="python",
         review_cache={},
-        file_finder=lambda _path: ["src/a.py"],
+        file_finder=lambda _path: ["src/a.py", "src/b.py"],
     )
 
     def _fake_detect(_path):
@@ -177,7 +180,7 @@ def test_phase_boilerplate_duplication_corrupt_cached_entries_recompute(monkeypa
         zone_map=None,
         name="python",
         review_cache={},
-        file_finder=lambda _path: ["src/a.py"],
+        file_finder=lambda _path: ["src/a.py", "src/b.py"],
     )
 
     def _fake_detect(_path):
@@ -282,7 +285,7 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
         zone_map=None,
         name="python",
         review_cache={},
-        file_finder=lambda _path: ["src/a.py"],
+        file_finder=lambda _path: ["src/a.py", "src/b.py"],
     )
 
     monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
@@ -410,7 +413,7 @@ def test_phase_boilerplate_duplication_runs_jscpd_when_prefetch_failed(
         zone_map=None,
         name="python",
         review_cache={},
-        file_finder=lambda _path: ["src/a.py"],
+        file_finder=lambda _path: ["src/a.py", "src/b.py"],
     )
 
     def _fake_detect(_path):

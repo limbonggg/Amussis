@@ -108,12 +108,12 @@ def generic_lang(
     from amussis.languages import register_generic_lang
 
     tool_specs = normalize_tool_specs(tools, supported_formats=set(_PARSERS))
-    fixers = _register_generic_tool_specs(tool_specs)
     file_finder, extract_fn, dep_graph_fn, has_treesitter, ts_spec = _resolve_generic_extractors(
         path_extensions=extensions,
         opts=opts,
         frameworks=frameworks,
     )
+    fixers = _register_generic_tool_specs(tool_specs, file_finder=file_finder)
 
     record_spec_ownership(name, ts_spec)
     phases = _build_generic_phases(
@@ -123,6 +123,7 @@ def generic_lang(
         extract_fn=extract_fn,
         dep_graph_fn=dep_graph_fn,
         custom_phases=opts.custom_phases,
+        file_finder=file_finder,
     )
 
     cfg = LangConfig(
@@ -140,6 +141,9 @@ def generic_lang(
             tool["id"]: make_detect_fn(
                 tool["cmd"], _PARSERS[tool["fmt"]],
                 capabilities=tool.get("capabilities"),
+                file_finder=file_finder,
+                target_files=bool(tool.get("target_files", False)),
+                accepted_exit_codes=tool.get("accepted_exit_codes") or (),
             )
             for tool in tool_specs
         },

@@ -68,6 +68,7 @@ class AssessmentImportAuditEntry(TypedDict, total=False):
     scan_timestamp: str
     assessment_timestamps: dict[str, str]
     mode: str
+    provenance_label: str
     trusted: bool
     reason: str
     override_used: bool

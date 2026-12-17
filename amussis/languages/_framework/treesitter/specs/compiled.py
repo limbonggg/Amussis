@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ..imports.resolvers_backend import (
-    resolve_csharp_import,
     resolve_dart_import,
     resolve_go_import,
     resolve_java_import,
@@ -146,11 +145,6 @@ CSHARP_SPEC = TreeSitterLangSpec(
             body: (block) @body) @func
     """,
     comment_node_types=frozenset({"comment"}),
-    import_query="""
-        (using_directive
-            (identifier) @path) @import
-    """,
-    resolve_import=resolve_csharp_import,
     class_query="""
         (class_declaration
             name: (identifier) @name

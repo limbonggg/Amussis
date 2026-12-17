@@ -5,15 +5,14 @@ from __future__ import annotations
 import amussis.intelligence.narrative.core as narrative_core
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
-from amussis.app.output import dimensions as reporting_dimensions
-from amussis.base.config import ConfigView, target_strict_score_from_config
+from amussis.base.config import ConfigView
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.engine.assessment_modes import assessment_provenance_label
 from amussis.intelligence.narrative.core import NarrativeContext
 
 from .output import (
     print_assessments_summary,
     print_open_review_summary,
-    print_review_import_scores_and_integrity,
     print_skipped_validation_details,
 )
 
@@ -28,14 +27,15 @@ def report_review_import_outcome(
     label: str,
     provisional_count: int,
     assessment_policy,
-    scorecard_subjective_at_target_fn,
     write_query_artifact: bool = True,
+    read_only: bool = False,
 ) -> None:
     """Render review import output and, unless previewing, refresh query.json.
 
     ``write_query_artifact=False`` keeps a ``--dry-run`` preview from replacing
     the prepare packet the evidence join was read from: the rendering is the
-    same, only the artifact write is skipped.
+    same, only the artifact write is skipped. ``read_only`` keeps the preview's
+    plan reads from preserving pre-repair copies.
     """
     narrative = narrative_core.compute_narrative(
         state,
@@ -117,15 +117,7 @@ def report_review_import_outcome(
         state,
         colorize_fn=colorize,
     )
-    show_score_with_plan_context(state, prev)
-    at_target = print_review_import_scores_and_integrity(
-        state,
-        config,
-        target_strict_score_from_config_fn=target_strict_score_from_config,
-        subjective_at_target_fn=scorecard_subjective_at_target_fn,
-        subjective_rerun_command_fn=reporting_dimensions.subjective_rerun_command,
-        colorize_fn=colorize,
-    )
+    show_score_with_plan_context(state, prev, read_only=read_only)
 
     print(
         colorize(
@@ -141,12 +133,14 @@ def report_review_import_outcome(
                 "mode": "holistic",
                 "diff": diff,
                 "next_command": next_command,
-                "subjective_at_target": [
-                    {"dimension": entry["name"], "score": entry["score"]}
-                    for entry in at_target
-                ],
                 "assessment_import": {
                     "mode": assessment_policy.mode,
+                    "provenance_label": (
+                        getattr(assessment_policy, "provenance_label", "")
+                        or assessment_provenance_label(
+                            getattr(assessment_policy, "mode", None)
+                        )
+                    ),
                     "trusted": bool(assessment_policy.trusted),
                     "reason": assessment_policy.reason,
                 },

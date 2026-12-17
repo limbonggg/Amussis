@@ -19,16 +19,14 @@ from amussis.engine._scoring.attribution import (
     scoring_item_snapshot,
 )
 from amussis.engine._state import recompute_stats
-from amussis.engine.contracts.issues import (
-    ensure_work_item_semantics,
-    is_scoring_excluded_detector,
-)
+from amussis.engine.contracts.issues import ensure_work_item_semantics
 from amussis.engine._state.merge_history import (
     _append_scan_history,
     _build_merge_diff,
     _compute_suppression,
     _merge_scan_inputs,
     _record_scan_metadata,
+    carried_clean_zero_detectors,
 )
 from amussis.engine._state.merge_issues import (
     apply_semantic_corrections,
@@ -275,6 +273,15 @@ def merge_scan(
         )
     _new_scope = resolved_options.scan_path
     _is_partial_scan = isinstance(_new_scope, str) and _new_scope not in ("", ".")
+    carried_clean_zero = carried_clean_zero_detectors(
+        previous_potentials.get(resolved_options.lang, {}) if resolved_options.lang else {},
+        resolved_options.potentials,
+        include_slow=resolved_options.include_slow,
+        import_merge=resolved_options.import_merge,
+        unconfirmed_detectors=frozenset(resolved_options.unconfirmed_detectors),
+        unexecuted_detectors=frozenset(resolved_options.unexecuted_detectors),
+        declared_detectors=resolved_options.declared_detectors,
+    )
     _merge_scan_inputs(
         state,
         lang=resolved_options.lang,
@@ -289,6 +296,7 @@ def merge_scan(
         ),
         scan_time=now,
         scope=_new_scope if _is_partial_scan else "project",
+        preserve_potentials=carried_clean_zero,
     )
 
     existing = state["work_items"]
@@ -317,44 +325,11 @@ def merge_scan(
     )
     confirmed_detectors = set(current_by_detector) - unconfirmed_detectors
     if ran_detectors is not None:
-        confirmed_detectors.update(ran_detectors)
-    if (
-        ran_detectors is not None
-        and resolved_options.include_slow
-        and not resolved_options.import_merge
-        and resolved_options.lang
-    ):
-        # Clean-zero runs: some phases publish no potentials entry when they
-        # find nothing, so a successful zero is indistinguishable from
-        # "never ran" in this scan's inventory alone. The previous scan's
-        # inventory for this language is the phase-set evidence: with slow
-        # phases included, a detector that ran last scan and has no reduced
-        # coverage this scan ran clean. Genuine failures record reduced
-        # coverage (``unconfirmed_detectors``) and stay suspect.
-        #
-        # Carryover is evidence-bounded: it only confirms ids
-        # still registered globally (``DetectorMeta`` has no lang, so the
-        # registry cannot prove this language's phase set — ids deregistered
-        # everywhere drop here), only ids in the declared phase set when
-        # one is supplied, and never ids a crashed phase left unexecuted
-        # (``unexecuted_detectors``, by real id). The scan workflow
-        # supplies both sets from its selected phases, so the label
-        # fallback (a crashed phase recorded under its label) cannot
-        # confirm: undeclared ids intersect out, declared-but-crashed
-        # ids are unexecuted. Without a declared set the legacy
-        # behaviour stands for direct/review callers.
-        declared = resolved_options.declared_detectors
-        unexecuted = frozenset(resolved_options.unexecuted_detectors)
-        for detector in previous_potentials.get(resolved_options.lang, {}):
-            if detector in unconfirmed_detectors or detector in unexecuted:
-                continue
-            if is_scoring_excluded_detector(detector):
-                continue
-            if detector not in DETECTORS:
-                continue
-            if declared is not None and detector not in declared:
-                continue
-            ran_detectors.add(detector)
+        # Clean-zero runs: a detector absent from this scan's potentials map
+        # still ran clean when the previous inventory proves it executed and
+        # the declared/coverage filters allow it. Its prior potential record
+        # was carried through the replace-mode merge untouched.
+        ran_detectors.update(carried_clean_zero)
         confirmed_detectors.update(ran_detectors)
     deregistered_detectors: set[str] = set()
     if resolved_options.potentials is not None and not resolved_options.import_merge:

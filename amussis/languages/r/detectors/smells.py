@@ -22,6 +22,8 @@ _R_COMMENT_RE = re.compile(r"#[^\n]*")
 _FUNCTION_DEF_RE = re.compile(
     r"(?m)^\s*\w+\s*<-\s*function\s*\(",
 )
+_R_FUNCTION_DECL_RE = re.compile(r"\bfunction\s*\(")
+_R_RETURN_STMT_RE = re.compile(r"return\s*\(.*\)\s*;?$")
 _LIBRARY_IN_FN_RE = re.compile(
     r"(?<!\w)(?:library|require)\s*\(",
 )
@@ -208,11 +210,11 @@ def _detect_lowercase_extension(
     _stripped_content: str,
     smell_counts: dict[str, list[dict]],
 ) -> None:
-    """Detect .r or .q file extensions (CRAN requires .R)."""
+    """Detect lowercase .r file extension (CRAN requires .R)."""
     if _LOWERCASE_EXT_CHECK_ID not in smell_counts:
         return
 
-    if filepath.endswith(".r") or filepath.endswith(".q"):
+    if filepath.endswith(".r"):
         smell_counts[_LOWERCASE_EXT_CHECK_ID].append(
             {
                 "file": filepath,
@@ -222,47 +224,83 @@ def _detect_lowercase_extension(
         )
 
 
+def _mask_r_strings(content: str) -> str:
+    """Blank quoted R string contents while preserving offsets and newlines."""
+    return _R_STRING_RE.sub(
+        lambda match: re.sub(r"[^\n]", " ", match.group(0)),
+        content,
+    )
+
+
+def _r_function_body_ranges(code: str) -> list[tuple[int, int]]:
+    """Return brace spans for R function bodies in string-masked code."""
+    ranges: list[tuple[int, int]] = []
+    for match in _R_FUNCTION_DECL_RE.finditer(code):
+        paren_pos = code.find("(", match.start())
+        depth = 0
+        pos = paren_pos
+        while pos < len(code):
+            if code[pos] == "(":
+                depth += 1
+            elif code[pos] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            pos += 1
+        if depth != 0:
+            continue
+        pos += 1
+        while pos < len(code) and code[pos].isspace():
+            pos += 1
+        if pos >= len(code) or code[pos] != "{":
+            continue
+        open_pos = pos
+        depth = 0
+        while pos < len(code):
+            if code[pos] == "{":
+                depth += 1
+            elif code[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    ranges.append((open_pos, pos))
+                    break
+            pos += 1
+    return ranges
+
+
 def _detect_unnecessary_return(
     filepath: str,
     raw_content: str,
     stripped_content: str,
     smell_counts: dict[str, list[dict]],
 ) -> None:
-    """Detect unnecessary return() at end of functions."""
+    """Detect unnecessary return() as the last statement of a function."""
     if _UNNECESSARY_RETURN_CHECK_ID not in smell_counts:
         return
 
+    code = _mask_r_strings(stripped_content)
     lines = stripped_content.splitlines()
-    fn_depth = 0
-    last_non_empty: dict[int, int] = {}
-
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        opens = line.count("{") - line.count("}")
-
-        if opens > 0:
-            for _ in range(opens):
-                fn_depth += 1
-                last_non_empty[fn_depth] = -1
-        elif opens < 0:
-            for _ in range(-opens):
-                if fn_depth > 0:
-                    last_line = last_non_empty.get(fn_depth, -1)
-                    if last_line >= 0:
-                        last_stripped = lines[last_line].strip()
-                        if last_stripped.startswith("return(") and last_stripped.endswith(")"):
-                            smell_counts[_UNNECESSARY_RETURN_CHECK_ID].append(
-                                {
-                                    "file": filepath,
-                                    "line": last_line + 1,
-                                    "content": line_preview(raw_content, last_line + 1),
-                                }
-                            )
-                    del last_non_empty[fn_depth]
-                fn_depth = max(0, fn_depth - 1)
-
-        if stripped and fn_depth > 0:
-            last_non_empty[fn_depth] = i
+    for open_pos, close_pos in _r_function_body_ranges(code):
+        open_line = code.count("\n", 0, open_pos)
+        close_line = code.count("\n", 0, close_pos)
+        last_candidate = close_line
+        if close_line > open_line and lines[close_line].strip().startswith("}"):
+            last_candidate = close_line - 1
+        last_line: int | None = None
+        for line_index in range(last_candidate, open_line, -1):
+            if lines[line_index].strip():
+                last_line = line_index
+                break
+        if last_line is None:
+            continue
+        if _R_RETURN_STMT_RE.match(lines[last_line].strip()):
+            smell_counts[_UNNECESSARY_RETURN_CHECK_ID].append(
+                {
+                    "file": filepath,
+                    "line": last_line + 1,
+                    "content": line_preview(raw_content, last_line + 1),
+                }
+            )
 
 
 def _find_r_files(path: Path) -> list[str]:

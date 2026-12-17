@@ -194,6 +194,21 @@ def test_auto_detect_csharp_project(tmp_path):
     assert result == "csharp"
 
 
+def test_auto_detect_csharp_project_from_csproj(tmp_path):
+    (tmp_path / "App.csproj").write_text("<Project Sdk=\"Microsoft.NET.Sdk\"></Project>")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "Program.cs").write_text("namespace App; class Program {}")
+
+    result = auto_detect_lang(tmp_path)
+    assert result == "csharp"
+
+
+def test_csharp_detect_markers_include_project_files():
+    cfg = get_lang("csharp")
+    assert cfg.detect_markers == ["global.json", "*.sln", "*.csproj"]
+
+
 def test_auto_detect_dart_project(tmp_path):
     """Project with pubspec.yaml and .dart files auto-detects as dart."""
     (tmp_path / "pubspec.yaml").write_text("name: demo_app\n")

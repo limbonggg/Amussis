@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import TypedDict
 
@@ -99,11 +100,104 @@ def _signature_group_keys(name: str) -> list[tuple[str, str]]:
     return keys
 
 
+_PARAM_MODIFIERS = frozenset({
+    "const", "final", "in", "mut", "out", "params", "ref", "required", "var",
+})
+
+
+def _normalize_type_text(text: str) -> str:
+    collapsed = " ".join(text.split())
+    return re.sub(r"\s*([,\[\]()<>|&])\s*", r"\1", collapsed)
+
+
+def _find_top_level(text: str, target: str) -> int:
+    depth = 0
+    for index, char in enumerate(text):
+        if char in "([{<":
+            depth += 1
+            continue
+        if char in ")]}>":
+            depth = max(0, depth - 1)
+            continue
+        if char != target or depth != 0:
+            continue
+        if target == ":" and (
+            (index > 0 and text[index - 1] == ":")
+            or (index + 1 < len(text) and text[index + 1] == ":")
+        ):
+            continue
+        if target == "=" and (
+            (index > 0 and text[index - 1] in "=!<>")
+            or (index + 1 < len(text) and text[index + 1] in "=>")
+        ):
+            continue
+        return index
+    return -1
+
+
+def _normalize_param_shape(
+    token: str,
+) -> tuple[str, str | None, str | None, bool] | None:
+    """Return one parameter's semantic shape, dropping its arbitrary name.
+
+    Language extractors currently emit bare names, so for those inputs the
+    shape reduces to arity after receiver filtering. Raw tokens carrying
+    annotations/defaults/varargs retain type, default, optional, and
+    keyword-only distinctions.
+    """
+    text = token.strip()
+    if not text:
+        return None
+    if text in {"*", "**", "/"}:
+        marker = {"*": "kwonly_sep", "**": "kwargs_sep", "/": "posonly_sep"}[text]
+        return (marker, None, None, False)
+    kind = "positional"
+    if text.startswith("**"):
+        kind = "kwargs"
+        text = text[2:].strip()
+    elif text.startswith("*"):
+        kind = "vararg"
+        text = text[1:].strip()
+    elif text.startswith("..."):
+        kind = "vararg"
+        text = text[3:].strip()
+    default: str | None = None
+    equals_at = _find_top_level(text, "=")
+    if equals_at != -1:
+        default = " ".join(text[equals_at + 1 :].split())
+        text = text[:equals_at].strip()
+    colon_at = _find_top_level(text, ":")
+    optional = False
+    type_text: str | None
+    if colon_at != -1:
+        left = text[:colon_at].strip()
+        type_text = _normalize_type_text(text[colon_at + 1 :]) or None
+    else:
+        left = text.strip()
+        type_text = None
+    parts = [part for part in left.split() if part not in _PARAM_MODIFIERS]
+    name = parts[-1] if parts else ""
+    if name.endswith("?"):
+        optional = True
+        name = name[:-1]
+    if name in {"self", "cls"}:
+        return None
+    if type_text is None and len(parts) > 1:
+        type_text = _normalize_type_text(" ".join(parts[:-1]))
+    return (kind, type_text, default, optional)
+
+
 def detect_signature_variance(
     functions: list[FunctionInfo],
     min_occurrences: int = 3,
 ) -> tuple[list[_SignatureEntry], int]:
     """Find function names appearing 3+ times across files with different signatures.
+
+    Parameter variance compares normalized shapes (types, defaults, optional,
+    varargs, keyword-only markers), not arbitrary parameter names. Extractors
+    currently store bare parameter names in ``FunctionInfo.params``; for those
+    inputs shape variance is filtered arity, while rich tokens retain their
+    annotations. Raw ``params`` stay in each variant for detail.
 
     Returns (entries, total_functions_checked).
 
@@ -135,8 +229,25 @@ def detect_signature_variance(
             continue
 
         variants: list[_SignatureVariant] = []
+        param_signatures: set[
+            tuple[tuple[str, str | None, str | None, bool], ...]
+        ] = set()
         for fn in fns:
             params = [p for p in fn.params if p not in ("self", "cls")]
+            shape: list[tuple[str, str | None, str | None, bool]] = []
+            kwonly_mode = False
+            for param in params:
+                component = _normalize_param_shape(param)
+                if component is None:
+                    continue
+                if component[0] == "kwonly_sep":
+                    kwonly_mode = True
+                elif component[0] == "vararg":
+                    kwonly_mode = True
+                elif component[0] == "positional" and kwonly_mode:
+                    component = ("kwonly", component[1], component[2], component[3])
+                shape.append(component)
+            param_signatures.add(tuple(shape))
             variants.append(
                 {
                     "file": fn.file,
@@ -147,14 +258,14 @@ def detect_signature_variance(
                 }
             )
 
-        param_signatures: set[tuple[str, ...]] = set()
+        return_signatures: set[str] = set()
         for v in variants:
-            param_signatures.add(tuple(v["params"]))
-        return_signatures = {
-            str(v["return_annotation"]).strip()
-            for v in variants
-            if v.get("return_annotation")
-        }
+            annotation = v.get("return_annotation")
+            if not annotation:
+                continue
+            normalized_annotation = _normalize_type_text(str(annotation))
+            if normalized_annotation:
+                return_signatures.add(normalized_annotation)
         has_param_variance = len(param_signatures) >= 2
         has_return_variance = len(return_signatures) >= 2
 

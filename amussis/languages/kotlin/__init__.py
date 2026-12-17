@@ -1,6 +1,9 @@
 """Kotlin language plugin — ktlint, package-aware import graph."""
 
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
+from amussis.languages._framework.generic_support.registration import (
+    declare_tool_fixer,
+)
 from amussis.languages.kotlin._zones import KOTLIN_ZONE_RULES
 from amussis.languages.kotlin.deps import build_kotlin_dep_graph
 from amussis.languages.kotlin.fixers import make_ktlint_fixer
@@ -15,7 +18,7 @@ _config = generic_tool_lang(
             "fmt": "ktlint",
             "id": "ktlint_violation",
             "tier": 2,
-            "fix_cmd": "ktlint --format --log-level=none",
+            "accepted_exit_codes": [0, 1],
             "capabilities": ["reads_project_config"],
         },
     ],
@@ -29,3 +32,4 @@ _config = generic_tool_lang(
 
 _config.fixers["ktlint-violation"] = make_ktlint_fixer(_config.file_finder)
 _config.detect_commands["ktlint_violation"] = _config.fixers["ktlint-violation"].detect
+declare_tool_fixer("ktlint_violation", "ktlint-violation")

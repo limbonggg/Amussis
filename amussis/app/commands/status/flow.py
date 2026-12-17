@@ -11,6 +11,10 @@ from amussis.app.commands.helpers.guardrails import (
     print_triage_guardrail_info,
     print_triage_state_line,
 )
+from amussis.app.commands.helpers.certification import (
+    evaluate_command_certification,
+    render_status_certification_line,
+)
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.score_update import is_score_confidence_reduced
 from amussis.app.commands.helpers.queue_progress import (
@@ -30,6 +34,7 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_tool_staleness
+from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.engine.work_queue import queue_context
 from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
@@ -38,7 +43,7 @@ from amussis.intelligence.narrative.review_staleness import (
     review_staleness,
 )
 from amussis.state_io import StateModel
-from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
+from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot, suppression_metrics
 
 from .render import (
     StatusQueryRequest,
@@ -90,6 +95,7 @@ def _build_status_context(
     state: dict,
     config: ConfigView,
     target_strict_score: float,
+    certification: object | None = None,
 ) -> tuple[dict, object, dict, list[str]]:
     lang = resolve_lang(args)
     lang_name = lang.name if lang else None
@@ -97,7 +103,13 @@ def _build_status_context(
     active_plan = _active_plan(plan)
     narrative = compute_narrative(
         state,
-        context=NarrativeContext(lang=lang_name, command="status", plan=active_plan),
+        context=NarrativeContext(
+            lang=lang_name,
+            command="status",
+            plan=active_plan,
+            config=config,
+            certification=certification,
+        ),
     )
     queue_ctx = queue_context(
         state,
@@ -151,6 +163,8 @@ def print_score_section(
     plan: dict,
     target_strict_score: float | None,
     ctx: object | None = None,
+    *,
+    strict_target: dict | None = None,
 ):
     """Print score header using live or frozen plan-start mode."""
     plan_start_strict = get_plan_start_strict(plan)
@@ -178,6 +192,7 @@ def print_score_section(
             verified_strict_score=scores.verified,
             target_strict=target_strict_score,
             score_confidence_reduced=is_score_confidence_reduced(state),
+            strict_target=strict_target,
         ):
             print(colorize(line, style))
         try:
@@ -217,10 +232,31 @@ def render_terminal_status(
     scorecard_dims: list[dict],
     subjective_measures: list[dict],
     suppression: dict,
+    strict_target: dict | None = None,
+    certification: dict | None = None,
+    evaluation: object | None = None,
 ) -> None:
     """Render full terminal status output and write status query payload."""
-    _print_status_warnings(state, config_warning=config_warning)
-    scores = measured_score_snapshot(state)
+    if evaluation is None:
+        evaluation = evaluate_command_certification(state, config)
+    raw_evaluated = getattr(evaluation, "state", state)
+    effective_state = raw_evaluated if isinstance(raw_evaluated, dict) else state
+    if effective_state is not state:
+        stats = coerce_mapping(effective_state.get("stats"))
+        dim_scores = coerce_mapping(effective_state.get("dimension_scores")) or dim_scores
+        scorecard_dims = scorecard_dimensions_payload(
+            effective_state, dim_scores=dim_scores
+        )
+        subjective_measures = [row for row in scorecard_dims if row.get("subjective")]
+        suppression = suppression_metrics(effective_state)
+    if strict_target is None:
+        strict_target = getattr(evaluation, "strict_target", None)
+    if certification is None:
+        certification = getattr(evaluation, "certification", None)
+    _print_status_warnings(effective_state, config_warning=config_warning)
+    if isinstance(strict_target, dict) and strict_target.get("warning"):
+        print(colorize(f"  ⚠ {strict_target['warning']}", "yellow"))
+    scores = measured_score_snapshot(effective_state)
     by_tier = {
         tier: coerce_mapping(value)
         for tier, value in coerce_mapping(stats.get("by_tier")).items()
@@ -228,22 +264,31 @@ def render_terminal_status(
     target_strict_score = target_strict_score_from_config(config)
     plan, queue_ctx, narrative, ignores = _build_status_context(
         args,
-        state=state,
+        state=effective_state,
         config=config,
         target_strict_score=target_strict_score,
+        certification=evaluation,
     )
     active_plan = _active_plan(plan)
 
-    print_triage_guardrail_info(plan=plan, state=state)
+    print_triage_guardrail_info(plan=plan, state=effective_state)
 
-    print_score_section(state, scores, plan, target_strict_score, queue_ctx)
-    print_scan_metrics(state)
-    print_open_scope_breakdown(state)
-    print_scan_completeness(state)
+    render_status_certification_line(certification, strict_target)
+    print_score_section(
+        effective_state,
+        scores,
+        plan,
+        target_strict_score,
+        queue_ctx,
+        strict_target=strict_target if isinstance(strict_target, dict) else None,
+    )
+    print_scan_metrics(effective_state)
+    print_open_scope_breakdown(effective_state)
+    print_scan_completeness(effective_state)
 
     objective_backlog = queue_ctx.snapshot.objective_in_scope_count
     _show_status_progress(
-        state=state,
+        state=effective_state,
         dim_scores=dim_scores,
         by_tier=by_tier,
         objective_backlog=objective_backlog,
@@ -251,8 +296,8 @@ def render_terminal_status(
         target_strict_score=target_strict_score,
     )
 
-    show_review_summary(state)
-    show_structural_areas(state)
+    show_review_summary(effective_state)
+    show_structural_areas(effective_state)
 
     try:
         render_uncommitted_reminder(active_plan)
@@ -260,7 +305,7 @@ def render_terminal_status(
         _logger.debug("commit tracking reminder skipped", exc_info=True)
 
     show_agent_plan(narrative, plan=active_plan)
-    print_triage_state_line(plan=plan, state=state)
+    print_triage_state_line(plan=plan, state=effective_state)
 
     if narrative.get("headline"):
         print(colorize(f"  -> {narrative['headline']}", "cyan"))
@@ -269,12 +314,12 @@ def render_terminal_status(
     if ignores:
         show_ignore_summary(ignores, suppression)
 
-    _print_review_staleness(state, config)
+    _print_review_staleness(effective_state, config)
     print()
 
     write_status_query(
         StatusQueryRequest(
-            state=state,
+            state=effective_state,
             stats=stats,
             by_tier=by_tier,
             dim_scores=dim_scores,

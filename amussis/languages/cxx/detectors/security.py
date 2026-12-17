@@ -9,7 +9,7 @@ from pathlib import Path
 from amussis.base.coercions import coerce_mapping
 from amussis.base.text_utils import mask_string_literals, strip_c_style_comments
 from amussis.engine.detectors.security import rules as security_detector_mod
-from amussis.engine.contracts.zones import FileZoneMap, Zone
+from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     LangSecurityResult,
@@ -169,7 +169,7 @@ def _cxx_files_in_scope(files: list[str], zone_map: FileZoneMap | None) -> list[
         suffix = Path(filepath).suffix.lower()
         if suffix not in _CXX_SUFFIXES:
             continue
-        if zone_map is not None and zone_map.get(filepath) in (Zone.GENERATED, Zone.VENDOR):
+        if zone_map is not None and zone_map.get(filepath) in EXCLUDED_ZONES:
             continue
         scoped.append(str(Path(filepath).resolve()))
     return scoped
@@ -274,11 +274,11 @@ def detect_cxx_security(
     if not scoped_files:
         return LangSecurityResult(entries=[], files_scanned=0)
 
+    regex_entries = _regex_fallback(scoped_files)
     scan_root = _scan_root_from_files(scoped_files)
     if scan_root is None:
-        fallback_entries = _dedupe_entries(_regex_fallback(scoped_files))
         return LangSecurityResult(
-            entries=fallback_entries,
+            entries=_dedupe_entries(regex_entries),
             files_scanned=len(scoped_files),
             coverage=_scan_root_failure_coverage(),
         )
@@ -302,27 +302,15 @@ def detect_cxx_security(
     }
     uncovered_files = [filepath for filepath in scoped_files if filepath not in covered_files]
     any_failure = any(not result.is_success() for result in tool_results)
-
-    if uncovered_files:
-        merged_entries = _dedupe_entries(tool_entries + _regex_fallback(uncovered_files))
-        return LangSecurityResult(
-            entries=merged_entries,
-            files_scanned=len(scoped_files),
-            coverage=_fallback_coverage(tool_results),
-        )
-
-    if tool_entries:
-        return LangSecurityResult(
-            entries=_dedupe_entries(tool_entries),
-            files_scanned=len(scoped_files),
-            coverage=_fallback_coverage(tool_results) if any_failure else None,
-        )
-
-    fallback_entries = _dedupe_entries(_regex_fallback(scoped_files))
+    coverage = (
+        _fallback_coverage(tool_results)
+        if uncovered_files or any_failure
+        else None
+    )
     return LangSecurityResult(
-        entries=fallback_entries,
+        entries=_dedupe_entries(tool_entries + regex_entries),
         files_scanned=len(scoped_files),
-        coverage=_fallback_coverage(tool_results),
+        coverage=coverage,
     )
 
 

@@ -7,7 +7,8 @@ import subprocess  # nosec B404
 import sys
 from dataclasses import dataclass
 
-from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.command_runtime import (
+    command_runtime, read_only_mode)
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     refuse_target_outside_state_root,
@@ -272,7 +273,12 @@ def cmd_review(args: argparse.Namespace) -> None:
     target = getattr(args, "path", None)
     if target:
         refuse_target_outside_state_root(args, target, command="review")
-    runtime = command_runtime(args)
+    # Validation reads config and the payload only; loading state here would
+    # consolidate a legacy layout right before printing that nothing changed.
+    validate_only = bool(getattr(args, "validate_import_file", None))
+    runtime = command_runtime(
+        args, read_only=read_only_mode(args), with_state=not validate_only
+    )
     state_file = runtime.state_path
     state = runtime.state
     lang = resolve_lang(args)

@@ -36,13 +36,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
-from amussis.engine.contracts.zones import FileZoneMap, Zone
+from amussis.engine.contracts.zones import FileZoneMap
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
+from amussis.languages.python.detectors.bandit_metrics import (
+    count_scanned_files,
+    is_excluded_security_zone,
+    normalize_bandit_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -226,12 +230,10 @@ def _to_security_entry(
     if not filepath:
         return None
 
-    rel_path = rel(filepath)
+    rel_path = normalize_bandit_path(filepath)
 
-    if zone_map is not None:
-        zone = zone_map.get(rel_path)
-        if zone in (Zone.TEST, Zone.CONFIG, Zone.GENERATED, Zone.VENDOR):
-            return None
+    if zone_map is not None and is_excluded_security_zone(zone_map.get(rel_path)):
+        return None
 
     test_id = result.get("test_id", "")
     if test_id in _CROSS_LANG_OVERLAP:
@@ -446,11 +448,7 @@ def _run_bandit(
     if not isinstance(metrics, dict):
         metrics = {}
 
-    files_scanned = sum(
-        1
-        for key in metrics
-        if key != "_totals" and not key.endswith("_totals")
-    )
+    files_scanned = count_scanned_files(metrics, zone_map)
 
     entries: list[dict] = []
     if noqa_index is None:

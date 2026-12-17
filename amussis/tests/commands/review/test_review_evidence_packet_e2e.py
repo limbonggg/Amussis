@@ -1000,3 +1000,113 @@ def test_honest_cycle_judgment_finding_reachable_behind_promoted_trivia(
     issues = state.get("work_items") or state.get("issues") or {}
     eval_issue = issues.get("smells::src/app.py::eval_exec")
     assert eval_issue is None or eval_issue.get("status") != "open"
+
+
+def test_retrospective_packet_is_refused_for_attested_external(tmp_path: Path) -> None:
+    """Default retrospective prepare cannot be attested external; opt out works."""
+    root = _project(tmp_path)
+    (root / "src" / "real.py").write_text(
+        "open(__file__).close()\n", encoding="utf-8"
+    )
+    _scan(tmp_path, root)
+    anchor_key = "e2e-retrospective-contract-anchor-key-32chars"
+
+    def _payload(query: dict, name: str, score: float = 80.0) -> Path:
+        payload = {
+            "issues": [],
+            "assessments": {"mid_level_elegance": score},
+            "dimension_judgment": {
+                "mid_level_elegance": {
+                    "dimension_character": "mixed",
+                    "score_rationale": "evidence based fixture rationale",
+                }
+            },
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "external",
+                "packet_path": query["blind_packet_path"],
+                "packet_sha256": query["blind_packet_sha256"],
+                "packet_hmac": query["blind_packet_hmac"],
+            },
+        }
+        path = root / name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    prepared = _prepare(
+        tmp_path,
+        root,
+        "--dimensions",
+        "mid_level_elegance",
+        anchor_key=anchor_key,
+    )
+    assert "NOT valid for --attested-external" in prepared.stdout
+    assert "--no-retrospective" in prepared.stdout
+    query = _query(root)
+    assert query["retrospective"] is True
+    assert "narrative" not in query
+    assert "prepared_packet_contract" not in query
+    blind_path = Path(query["blind_packet_path"])
+    blind_bytes = blind_path.read_bytes()
+    assert hashlib.sha256(blind_bytes).hexdigest() == query["blind_packet_sha256"]
+    assert (
+        hmac_mod.new(anchor_key.encode(), blind_bytes, hashlib.sha256).hexdigest()
+        == query["blind_packet_hmac"]
+    )
+    assert json.loads(blind_bytes)["retrospective"] is True
+
+    refused = _import(
+        tmp_path,
+        root,
+        _payload(query, "retro_refused.json"),
+        "--attested-external",
+        "--attest",
+        "I reviewed this blind packet without seeing prior scores.",
+        anchor_key=anchor_key,
+    )
+    assert refused.returncode == 2, refused.stdout + refused.stderr
+    assert "retrospective" in refused.stderr.lower()
+    assert "--no-retrospective" in refused.stderr
+    state_after_refusal = _state(root)
+    assert "mid_level_elegance" not in (
+        state_after_refusal.get("subjective_assessments") or {}
+    )
+
+    _prepare(
+        tmp_path,
+        root,
+        "--dimensions",
+        "mid_level_elegance",
+        "--no-retrospective",
+        anchor_key=anchor_key,
+    )
+    non_retro = _query(root)
+    assert non_retro["retrospective"] is False
+    assert non_retro["blind_packet_sha256"] != query["blind_packet_sha256"]
+    non_retro_bytes = Path(non_retro["blind_packet_path"]).read_bytes()
+    assert hashlib.sha256(non_retro_bytes).hexdigest() == non_retro["blind_packet_sha256"]
+    assert (
+        hmac_mod.new(
+            anchor_key.encode(), non_retro_bytes, hashlib.sha256
+        ).hexdigest()
+        == non_retro["blind_packet_hmac"]
+    )
+    assert json.loads(non_retro_bytes)["retrospective"] is False
+
+    accepted = _import(
+        tmp_path,
+        root,
+        _payload(non_retro, "non_retro_ok.json"),
+        "--attested-external",
+        "--attest",
+        "I reviewed this blind packet without seeing prior scores.",
+        anchor_key=anchor_key,
+    )
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    state = _state(root)
+    saved = state["subjective_assessments"]["mid_level_elegance"]
+    assert saved["score"] == 80.0
+    audit = state["assessment_import_audit"]
+    assert audit[-1]["mode"] == "attested_external"
+    assert audit[-1]["provenance_label"] == "verified_blind_packet"

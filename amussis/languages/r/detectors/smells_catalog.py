@@ -63,6 +63,19 @@ R_SMELL_CHECKS = [
         "pattern": None,
         "severity": "low",
     },
+    # pattern=None rows are matched by custom detectors in smells.py.
+    {
+        "id": "lowercase_r_extension",
+        "label": "lowercase .r extension — CRAN packages use .R",
+        "pattern": None,
+        "severity": "low",
+    },
+    {
+        "id": "unnecessary_return",
+        "label": "unnecessary return() at end of function",
+        "pattern": None,
+        "severity": "low",
+    },
 ]
 
 __all__ = ["R_SMELL_CHECKS"]

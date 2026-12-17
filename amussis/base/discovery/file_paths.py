@@ -346,14 +346,52 @@ def quarantine_path(path: Path, suffix: str = QUARANTINE_SUFFIX) -> Path:
     return path.with_name(f"{path.name}.{suffix}.{int(time.time())}")
 
 
+_STREAM_CHUNK = 64 * 1024
+
+
+def _same_contents(source: Path, candidate: Path) -> bool:
+    """Chunked byte comparison so large files never load whole."""
+    if source.stat().st_size != candidate.stat().st_size:
+        return False
+    with source.open("rb") as left, candidate.open("rb") as right:
+        while True:
+            chunk = left.read(_STREAM_CHUNK)
+            if not chunk:
+                return right.read(1) == b""
+            if right.read(len(chunk)) != chunk:
+                return False
+
+
+def _stream_copy_atomic(source: Path, target: Path) -> None:
+    """Copy *source* to *target* via temp+fsync+replace without loading it."""
+    with source.open("rb") as src:
+        fd, tmp = tempfile.mkstemp(
+            dir=target.parent, prefix=target.name + ".", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "wb") as dst:
+                while chunk := src.read(_STREAM_CHUNK):
+                    dst.write(chunk)
+                dst.flush()
+                os.fsync(dst.fileno())
+            os.chmod(tmp, _destination_mode(target))
+            os.replace(tmp, str(target))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+    fsync_dir(target.parent)
+
+
 def _existing_quarantine_copy(
-    path: Path, content: bytes, *, suffix: str = QUARANTINE_SUFFIX
+    path: Path, *, suffix: str = QUARANTINE_SUFFIX
 ) -> Path | None:
-    """Return an existing quarantine holding exactly *content*, if there is one.
+    """Return an existing quarantine holding *path*'s bytes, if there is one.
 
     One corruption is met again on every load: a scan calls ``load_config``
     a dozen times against the same unparseable file, so without this each
-    observation would cost another identical archive.
+    observation would cost another identical archive. The comparison streams
+    both files, so an oversized source is never read whole.
 
     Symlinked candidates are skipped.  Reporting a repository-shipped
     ``config.json.corrupted -> elsewhere`` as "the archive" would tell the
@@ -364,7 +402,7 @@ def _existing_quarantine_copy(
     for candidate in sorted(path.parent.glob(f"{path.name}.{suffix}*")):
         try:
             if candidate.is_file() and not candidate.is_symlink():
-                if candidate.read_bytes() == content:
+                if _same_contents(path, candidate):
                     return candidate
         except OSError:
             continue
@@ -381,21 +419,21 @@ def quarantine_copy(path: Path, *, suffix: str = QUARANTINE_SUFFIX) -> Path:
     keeps the bytes and leaves the file where its owner left it -- which is why
     this primitive needs no ownership test, while a rename does.
 
-    The write goes through :func:`atomic_write_bytes` (temp + ``os.replace``),
-    never ``write_bytes``: opening a destination for writing *follows* a
-    symlink, so a repository shipping ``<artifact>.corrupted ->
+    The write goes through a streamed temp + ``os.replace``, never
+    ``write_bytes``: opening a destination for writing *follows* a symlink,
+    so a repository shipping ``<artifact>.corrupted ->
     ../../.config/autostart/x.desktop`` would choose where the tool writes.  A
-    rename cannot follow anything.
+    rename cannot follow anything. The copy streams chunks so an oversized
+    corrupt file is preserved without materialising it in memory.
 
     Raises ``OSError`` from the read or the write.  The caller owns the
     artifact, so the caller owns the diagnostic and the fallback.
     """
-    content = path.read_bytes()
-    existing = _existing_quarantine_copy(path, content, suffix=suffix)
+    existing = _existing_quarantine_copy(path, suffix=suffix)
     if existing is not None:
         return existing
     target = quarantine_path(path, suffix)
-    atomic_write_bytes(target, content)
+    _stream_copy_atomic(path, target)
     return target
 
 

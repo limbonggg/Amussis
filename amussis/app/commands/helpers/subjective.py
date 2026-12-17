@@ -40,7 +40,7 @@ def print_subjective_followup(
 
     When *objective_backlog* > 0, quality nudges are suppressed entirely — the
     queue already surfaces subjective work when it becomes actionable.
-    Integrity warnings are always shown (anti-gaming safeguard).
+    Legacy persisted integrity notices are always shown.
 
     Returns True when any line is rendered.
     """
@@ -152,8 +152,8 @@ def coerce_str_keys(value: object) -> list[str]:
 def _may_have_open_review_issues(entry: dict) -> bool:
     """True when an entry has — or may have — open review issues.
 
-    An *absent* count means the caller supplied none (``subjective_at_target``
-    builds such rows), so it is no evidence either way and keeps the rerun path.
+    An *absent* count means the caller supplied none (integrity notice rows
+    carry no count), so it is no evidence either way and keeps the rerun path.
     A *present but unreadable* count is corrupt data: reading it as zero is the
     bug this gate exists to prevent, so it routes to the inspectable queue.
     """
@@ -266,27 +266,6 @@ def _integrity_notice_for_explicit_status(
     return None
 
 
-def _at_target_entries(
-    subjective_entries: list[dict],
-    *,
-    threshold_value: float,
-) -> list[dict]:
-    ranked = [
-        (strict, entry)
-        for entry in subjective_entries
-        if not entry.get("placeholder")
-        and (strict := _entry_strict(entry)) is not None
-    ]
-    return sorted(
-        [
-            entry
-            for strict, entry in ranked
-            if subjective_integrity_mod.matches_target_score(strict, threshold_value)
-        ],
-        key=lambda entry: str(entry.get("name", "")).lower(),
-    )
-
-
 def subjective_integrity_followup(
     state: dict,
     subjective_entries: list[dict],
@@ -294,6 +273,11 @@ def subjective_integrity_followup(
     threshold: float = DEFAULT_TARGET_STRICT_SCORE,
     max_items: int = 5,
 ) -> dict[str, object] | None:
+    """Surface only legacy persisted penalized/warn notices.
+
+    The anti-gaming reset policy is disabled; matching the target is not
+    evidence of gaming and must never synthesize a warning.
+    """
     threshold_value = coerce_target_score(threshold)
     raw_integrity_state = state.get("subjective_integrity")
     integrity_state: dict[str, object] = (
@@ -305,7 +289,7 @@ def subjective_integrity_followup(
     matched_keys = coerce_str_keys(integrity_state.get("matched_dimensions", []))
     reset_keys = coerce_str_keys(integrity_state.get("reset_dimensions", []))
 
-    explicit_notice = _integrity_notice_for_explicit_status(
+    return _integrity_notice_for_explicit_status(
         status=status,
         matched_keys=matched_keys,
         reset_keys=reset_keys,
@@ -313,24 +297,6 @@ def subjective_integrity_followup(
         subjective_entries=subjective_entries,
         max_items=max_items,
     )
-    if explicit_notice is not None:
-        return explicit_notice
-
-    at_target = _at_target_entries(
-        subjective_entries,
-        threshold_value=threshold_value,
-    )
-    if not at_target:
-        return None
-
-    return {
-        "status": "at_target",
-        "count": len(at_target),
-        "target": threshold_value,
-        "entries": at_target,
-        "rendered": format_subjective_names(at_target),
-        "command": subjective_rerun_command(at_target, max_items=max_items),
-    }
 
 
 def _coerce_integrity_notice_fields(
@@ -395,21 +361,6 @@ def _warn_integrity_notice_lines(
     ]
 
 
-def _at_target_integrity_notice_lines(
-    *,
-    count: int,
-    command: str,
-) -> list[tuple[str, str]]:
-    return [
-        (
-            "yellow",
-            "WARNING: "
-            f"{count} of your subjective scores matches the target score, indicating a high risk of gaming. "
-            f"Can you rerun them by running {command} taking extra care to be objective.",
-        ),
-    ]
-
-
 def subjective_integrity_notice_lines(
     integrity_notice: dict[str, object] | None,
     *,
@@ -437,12 +388,6 @@ def subjective_integrity_notice_lines(
         return _warn_integrity_notice_lines(
             count=count,
             target_display=target_display,
-            command=command,
-        )
-
-    if status == "at_target":
-        return _at_target_integrity_notice_lines(
-            count=count,
             command=command,
         )
 

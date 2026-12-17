@@ -38,7 +38,11 @@ from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from .apply import _resolve_all_patterns, _write_resolve_query_entry
 from .living_plan import update_living_plan_after_resolve
 from .messages import no_match_message, print_fixed_next_user_message
-from .plan_load import load_resolve_plan_access
+from .plan_load import (
+    DegradedPlanWarningState,
+    ResolvePlanAccess,
+    load_resolve_plan_access,
+)
 from .queue_guard import _check_queue_order_guard
 from .render import (
     _print_next_command,
@@ -47,6 +51,7 @@ from .render import (
     render_commit_guidance,
 )
 from .selection import (
+    ResolveOutcome,
     ResolveQueryContext,
     _previous_score_snapshot,
     _validate_resolve_inputs,
@@ -104,6 +109,7 @@ def _run_guards(
     args: argparse.Namespace,
     *,
     plan_access,
+    bypass_events: list[str] | None = None,
 ) -> None:
     """Refuse the resolve against the *locked* document, before any mutation.
 
@@ -114,19 +120,28 @@ def _run_guards(
 
     The guards read the document the write door just loaded under the lock, so
     they cannot approve a queue head that a concurrent command already changed.
+    A gate that ``--force-resolve`` steps over is recorded in *bypass_events*
+    instead of refusing.
     """
     if args.status == Status.FIXED:
         _refuse_protected_targets(state, args, plan_access=plan_access)
-    if not getattr(args, "force_resolve", False):
-        if _check_queue_order_guard(
-            state,
-            args.patterns,
-            args.status,
-            plan_access=plan_access,
-        ):
-            raise PlanGateBlockedError(
-                "Queue order guard refused the resolve; clear the queue head first."
-            )
+    force = bool(getattr(args, "force_resolve", False))
+    remedies: list[str] = []
+    out_of_order = _check_queue_order_guard(
+        state,
+        args.patterns,
+        args.status,
+        plan_access=plan_access,
+        announce=not force,
+        remedy_out=remedies,
+    )
+    if out_of_order and not force:
+        raise PlanGateBlockedError(
+            "Queue order guard refused the resolve; clear the queue head first.",
+            details={"gate": "queue_order", "remedy": "".join(remedies).strip()},
+        )
+    if out_of_order:
+        bypass_events.append("queue_order")
 
     if args.status == Status.FIXED:
         require_triage_current_or_exit(
@@ -136,16 +151,53 @@ def _run_guards(
             bypass=bool(getattr(args, "force_resolve", False)),
             attest=getattr(args, "attest", "") or "",
             note=getattr(args, "note", "") or "",
+            bypass_events=bypass_events,
         )
 
 
-class _ResolveOutcome(NamedTuple):
+def preflight_resolve_guards(
+    state: dict,
+    *,
+    patterns: list[str],
+    status: str,
+    plan: dict,
+    force_resolve: bool,
+    attest: str,
+    note: str,
+) -> None:
+    """Raise when the resolve guards would refuse, mutating nothing.
+
+    ``plan resolve`` runs this for the real half of a mixed batch before it
+    commits the synthetic half, against a plan copy that already carries the
+    synthetic purge, so a refusal leaves the project byte-identical.
+    """
+    _run_guards(
+        state,
+        argparse.Namespace(
+            status=status,
+            patterns=patterns,
+            force_resolve=force_resolve,
+            attest=attest,
+            note=note,
+        ),
+        plan_access=ResolvePlanAccess(
+            plan=plan,
+            degraded=False,
+            error_kind=None,
+            warning_state=DegradedPlanWarningState(),
+        ),
+        bypass_events=[],
+    )
+
+
+class _AppliedResolve(NamedTuple):
     """Post-mutation document plus the pre-mutation context needed to render."""
 
     state: dict
     prev: object
     prev_subjective_scores: dict[str, float]
     all_resolved: list[str]
+    bypassed_gates: list[str]
 
 
 def _apply_resolve(
@@ -154,14 +206,17 @@ def _apply_resolve(
     *,
     attestation: str | None,
     plan_access,
-) -> _ResolveOutcome:
+) -> _AppliedResolve:
     """Guards, snapshot, and resolve patterns — the locked half of the command.
 
     ``mutate_state`` persists the document it hands us, so everything here
     mutates ``state`` in place. Rendering runs afterwards against this object,
     which is the document that actually reached disk.
     """
-    _run_guards(state, args, plan_access=plan_access)
+    bypassed_gates: list[str] = []
+    _run_guards(
+        state, args, plan_access=plan_access, bypass_events=bypassed_gates
+    )
 
     prev = _previous_score_snapshot(state)
     prev_subjective_scores = {
@@ -175,11 +230,12 @@ def _apply_resolve(
         attestation=attestation,
         plan_access=plan_access,
     )
-    return _ResolveOutcome(
+    return _AppliedResolve(
         state=state,
         prev=prev,
         prev_subjective_scores=prev_subjective_scores,
         all_resolved=all_resolved,
+        bypassed_gates=bypassed_gates,
     )
 
 
@@ -202,7 +258,8 @@ def _refuse_protected_targets(
     except ProtectedIdsCorrupt as exc:
         raise PlanGateBlockedError(
             "Protected review holds are unreadable; nothing was resolved. "
-            f"{protection_refusal_detail(exc.detail)}"
+            f"{protection_refusal_detail(exc.detail)}",
+            details={"gate": "protected_review"},
         ) from exc
     if not protected:
         return
@@ -217,12 +274,13 @@ def _refuse_protected_targets(
     if protected_targets:
         raise PlanGateBlockedError(
             "Protected review item(s) cannot be resolved: "
-            + ", ".join(protected_targets)
+            + ", ".join(protected_targets),
+            details={"gate": "protected_review"},
         )
 
 
-def cmd_resolve(args: argparse.Namespace) -> None:
-    """Resolve issue(s) matching one or more patterns.
+def resolve_with_outcome(args: argparse.Namespace) -> ResolveOutcome:
+    """Resolve issue(s) and return the actual mutation outcome.
 
     ``plan resolve`` attaches ``args.plan_save_transaction`` when its
     synthetic half already saved the plan in this invocation; the living-plan
@@ -311,7 +369,7 @@ def cmd_resolve(args: argparse.Namespace) -> None:
     if narrative.get("milestone"):
         print(colorize(f"  → {narrative['milestone']}", "green"))
 
-    next_command = _print_next_command(state, plan)
+    next_command = _print_next_command(state, plan) or "amussis next"
     _write_resolve_query_entry(
         ResolveQueryContext(
             patterns=args.patterns,
@@ -334,6 +392,22 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         mid_cluster=mid_cluster,
         cluster_ctx=cluster_ctx,
     )
+    return ResolveOutcome(
+        resolved=tuple(all_resolved),
+        next_command=next_command,
+        bypassed_gates=tuple(dict.fromkeys(outcome.bypassed_gates)),
+    )
 
 
-__all__ = ["_check_queue_order_guard", "_refuse_protected_targets", "cmd_resolve"]
+def cmd_resolve(args: argparse.Namespace) -> None:
+    """Resolve issue(s) matching one or more patterns."""
+    resolve_with_outcome(args)
+
+
+__all__ = [
+    "_check_queue_order_guard",
+    "_refuse_protected_targets",
+    "cmd_resolve",
+    "preflight_resolve_guards",
+    "resolve_with_outcome",
+]

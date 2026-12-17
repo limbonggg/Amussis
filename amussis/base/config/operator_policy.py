@@ -14,6 +14,7 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         "trusted_plugins",
         "exclude",
         "target_strict_score",
+        "certification_policy",
         "badge_path",
         "ignore",
         "ignore_metadata",
@@ -31,6 +32,7 @@ ATTESTED_OPERATOR_LEVER_KEYS: frozenset[str] = frozenset(
     {
         "exclude",
         "target_strict_score",
+        "certification_policy",
         "badge_path",
         "bandit_skip_tests",
         "large_files_threshold",
@@ -43,43 +45,46 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
     "trust_plugins": "`amussis plugins trust <path>`",
     "trusted_plugins": "`amussis plugins trust <path>`",
     "exclude": (
-        '`amussis exclude <pattern> --attest '
-        '"<anti-gaming attestation>"`'
+        '`amussis exclude <pattern> --attest "<non-empty attestation>"`'
     ),
     "target_strict_score": (
         '`amussis config set target_strict_score <0-100> --attest '
-        '"<anti-gaming attestation>"`'
+        '"<non-empty attestation>"`'
+    ),
+    "certification_policy": (
+        '`amussis config set certification_policy <certified|mechanical-only> '
+        '--attest "<non-empty attestation>"`'
     ),
     "badge_path": (
         '`amussis config set badge_path <path> --attest '
-        '"<anti-gaming attestation>"`'
+        '"<non-empty attestation>"`'
     ),
-    "ignore": '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`',
+    "ignore": '`amussis suppress <pattern> --attest "<non-empty attestation>"`',
     "ignore_metadata": (
-        '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`'
+        '`amussis suppress <pattern> --attest "<non-empty attestation>"`'
     ),
     "zone_overrides": (
         "`amussis zone set <file> <zone>` records this project's override "
-        '(a finding-removing zone requires `--attest "<anti-gaming '
+        '(a finding-removing zone requires `--attest "<non-empty '
         'attestation>"`); `amussis zone adopt <file>` moves one legacy/global '
         "entry into this project; `amussis zone clear --global <file>` removes "
         "one global entry for every project"
     ),
     "bandit_skip_tests": (
         '`amussis config set bandit_skip_tests B104 --attest '
-        '"<anti-gaming attestation>"`'
+        '"<non-empty attestation>"`'
     ),
     "large_files_threshold": (
         '`amussis config set large_files_threshold <lines> --attest '
-        '"<anti-gaming attestation>"`'
+        '"<non-empty attestation>"`'
     ),
     "props_threshold": (
         '`amussis config set props_threshold <count> --attest '
-        '"<anti-gaming attestation>"`'
+        '"<non-empty attestation>"`'
     ),
     "allow_jscpd_npx": (
         '`amussis config set allow_jscpd_npx true --attest '
-        '"<anti-gaming attestation>"`'
+        '"<non-empty attestation>"`'
     ),
 }
 

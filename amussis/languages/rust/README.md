@@ -205,7 +205,7 @@ Important settings:
 - `typecheck_cmd`: `"cargo check"`
 - `large_threshold`: `500`
 - `complexity_threshold`: `15`
-- `default_scan_profile`: `"full"`
+- `default_scan_profile`: `"objective"`
 - `detect_markers`: `["Cargo.toml"]`
 
 Entry patterns used for orphan detection:

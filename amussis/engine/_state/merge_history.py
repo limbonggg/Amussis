@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -12,7 +13,9 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.registry import DETECTORS
 from amussis.base.tooling import compute_tool_hash, current_tool_version
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.potential_api import updated_potential_record
 from amussis.engine.contracts.state_types import (
     SCAN_METADATA_RESERVED_KEYS,
@@ -139,6 +142,49 @@ def _record_scan_metadata(
     state["scan_metadata"] = cast(ScanMetadataModel, metadata)
 
 
+def carried_clean_zero_detectors(
+    previous_map: Mapping[str, object],
+    potentials: Mapping[str, object] | None,
+    *,
+    include_slow: bool,
+    import_merge: bool,
+    unconfirmed_detectors: frozenset[str],
+    unexecuted_detectors: frozenset[str],
+    declared_detectors: frozenset[str] | None,
+) -> frozenset[str]:
+    """Prior-inventory detectors proven to have run clean this scan.
+
+    A detector present in last scan's inventory but absent from this scan's
+    potentials map ran with zero findings only when slow phases were included
+    and this is a real scan merge. The evidence stays bounded: the detector
+    must still be registered globally, not scoring-excluded, not unconfirmed
+    or unexecuted, and — when the caller supplies the scan's declared phase
+    set — declared by this scan.
+    """
+    if potentials is None or not include_slow or import_merge:
+        return frozenset()
+    if not potentials and declared_detectors is None:
+        # Legacy callers pass an empty map to mean "this scan measured
+        # nothing", not "every prior detector ran clean". Without an
+        # explicit declared phase set there is no evidence to tell the two
+        # apart, so carry nothing.
+        return frozenset()
+    carried: set[str] = set()
+    for detector in previous_map:
+        if detector in potentials:
+            continue
+        if detector in unconfirmed_detectors or detector in unexecuted_detectors:
+            continue
+        if is_scoring_excluded_detector(detector):
+            continue
+        if detector not in DETECTORS:
+            continue
+        if declared_detectors is not None and detector not in declared_detectors:
+            continue
+        carried.add(detector)
+    return frozenset(carried)
+
+
 def _merge_scan_inputs(
     state: StateModel,
     *,
@@ -150,6 +196,7 @@ def _merge_scan_inputs(
     unconfirmed_detectors: frozenset[str] = frozenset(),
     scan_time: str | None = None,
     scope: str | None = None,
+    preserve_potentials: frozenset[str] = frozenset(),
 ) -> None:
     if potentials is not None and lang:
         all_potentials = state.setdefault("potentials", {})
@@ -168,6 +215,10 @@ def _merge_scan_inputs(
         updated: dict[str, Any] = (
             {} if not merge_potentials and not partial_scan else dict(previous_map)
         )
+        if not merge_potentials and not partial_scan:
+            for detector in preserve_potentials:
+                if detector in previous_map:
+                    updated[detector] = copy.deepcopy(previous_map[detector])
         effective_scope = scope or ("partial" if partial_scan else "project")
         for detector, raw_count in potentials.items():
             updated[detector] = updated_potential_record(

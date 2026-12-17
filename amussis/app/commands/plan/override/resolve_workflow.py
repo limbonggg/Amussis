@@ -41,7 +41,8 @@ from amussis.engine.plan_triage import (
 )
 from amussis.engine.work_queue import queue_boundary_ready
 
-from .resolve_helpers import preflight_real_patterns
+from .resolve_helpers import (
+    preflight_real_patterns, print_and_capture, print_dependency_block)
 from ..save_transaction import PlanSaveTransaction
 
 _logger = logging.getLogger(__name__)
@@ -51,17 +52,21 @@ _WORKFLOW_PLAN_JUST_RESOLVED_KEY = "workflow_plan_just_resolved"
 
 @dataclass(frozen=True)
 class WorkflowResolveOutcome:
-    """Result of the synthetic half of ``plan resolve``.
-
-    ``save_transaction`` is the invocation's rotation ledger whenever this
-    call saved the plan. ``cmd_plan_resolve`` hands it to ``cmd_resolve`` so
-    the real-half living-plan save joins the same transaction instead of
-    rotating ``plan.json.bak`` over the workflow intermediate.
-    """
+    """Synthetic-half result: expanded ids, gate facts, and the save ledger."""
 
     status: Literal["handled", "blocked", "fall_through"]
     remaining_patterns: list[str]
     save_transaction: PlanSaveTransaction | None = None
+    resolved_ids: tuple[str, ...] = ()
+    blocked_gate: str | None = None
+    bypassed_gates: tuple[str, ...] = ()
+    remedy: str = ""
+
+
+def _blocked_outcome(gate: str, remedy: str = "") -> WorkflowResolveOutcome:
+    return WorkflowResolveOutcome(
+        status="blocked", remaining_patterns=[], blocked_gate=gate, remedy=remedy
+    )
 
 
 @dataclass(frozen=True)
@@ -174,12 +179,7 @@ def _print_triage_gate_block(
         print(colorize(f"  Cannot resolve {workflow_id} — triage not complete.", "red"))
     print()
     _print_stage_prompt_guidance(next_stage)
-    print(
-        colorize(
-            f"  Manual fallback: {triage_manual_stage_command(next_stage)}",
-            "dim",
-        )
-    )
+    print(colorize(f"  Manual fallback: {triage_manual_stage_command(next_stage)}", "dim"))
     print()
     _print_stage_coaching(next_stage)
     print()
@@ -199,20 +199,19 @@ def _handle_missing_triage_stages(
     note: str | None,
     force: bool,
     save: PlanSaveTransaction,
+    bypassed: list[str],
 ) -> WorkflowResolveOutcome | None:
     missing = missing_triage_stages(plan)
     if not missing:
         return None
     if force:
         if not note or not note.strip():
-            print(
-                colorize(
-                    "  --force-resolve still requires a non-empty --note explaining "
-                    "why you're skipping triage.",
-                    "red",
-                )
+            missing_note = (
+                "  --force-resolve still requires a non-empty --note explaining "
+                "why you're skipping triage."
             )
-            return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+            print(colorize(missing_note, "red"))
+            return _blocked_outcome("triage", missing_note)
         print(
             colorize(
                 "  WARNING: Skipping triage requirement — this is logged.", "yellow"
@@ -227,13 +226,16 @@ def _handle_missing_triage_stages(
             detail={"forced": True, "missing_stages": sorted(missing)},
         )
         save(plan)
+        bypassed.append("triage")
         return None
 
     if ensure_triage_queue(plan):
         save(plan)
     stage_order = triage_gate_stage_order()
     next_stage = next((stage for stage in stage_order if stage in missing), "observe")
-    _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
+    remedy = print_and_capture(
+        lambda: _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
+    )
     _log_workflow_blocked(
         plan,
         gated_ids=gated_ids,
@@ -242,7 +244,7 @@ def _handle_missing_triage_stages(
         next_stage=next_stage,
         save=save,
     )
-    return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+    return _blocked_outcome("triage", remedy)
 
 
 def _scan_gate_status(
@@ -261,28 +263,12 @@ def _print_scan_gate_block(
     current_scan_count: int,
 ) -> None:
     for workflow_id in gated_ids:
-        print(
-            colorize(
-                f"  Cannot resolve {workflow_id} — no scan has run this cycle.",
-                "red",
-            )
-        )
+        print(colorize(f"  Cannot resolve {workflow_id} — no scan has run this cycle.", "red"))
     print()
-    print(
-        colorize(
-            "  You must run a scan before resolving workflow items:",
-            "yellow",
-        )
-    )
+    print(colorize("  You must run a scan before resolving workflow items:", "yellow"))
     print(colorize("    amussis scan", "dim"))
     print()
-    print(
-        colorize(
-            f"  Scans at cycle start: {scan_count_at_start}  "
-            f"Current: {current_scan_count}",
-            "dim",
-        )
-    )
+    print(colorize(f"  Scans at cycle start: {scan_count_at_start}  Current: {current_scan_count}", "dim"))
     print(
         colorize(
             "  To skip scan requirement: amussis plan scan-gate --skip "
@@ -306,20 +292,23 @@ def _handle_scan_gate(
     note: str | None,
     force: bool,
     save: PlanSaveTransaction,
+    bypassed: list[str],
 ) -> WorkflowResolveOutcome | None:
     status = _scan_gate_status(args, plan)
     if status is None:
         return None
     scan_ran, scan_count_at_start, current_scan_count = status
     scan_skipped = plan.get("scan_gate_skipped", False)
-    if scan_ran or scan_skipped or force:
+    if scan_ran or scan_skipped:
+        return None
+    if force:
+        bypassed.append("scan")
         return None
 
-    _print_scan_gate_block(
-        gated_ids,
-        scan_count_at_start=scan_count_at_start,
-        current_scan_count=current_scan_count,
-    )
+    remedy = print_and_capture(
+        lambda: _print_scan_gate_block(
+            gated_ids, scan_count_at_start=scan_count_at_start,
+            current_scan_count=current_scan_count))
     append_log_entry(
         plan,
         "scan_gate_blocked",
@@ -332,7 +321,7 @@ def _handle_scan_gate(
         },
     )
     save(plan)
-    return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+    return _blocked_outcome("scan", remedy)
 
 
 def _reconcile_if_queue_drained(
@@ -341,9 +330,14 @@ def _reconcile_if_queue_drained(
     *,
     synthetic_ids: list[str],
     phase_before: str | None,
-    save: PlanSaveTransaction,
+    save: PlanSaveTransaction | None = None,
 ) -> None:
-    """Advance postflight when resolving a workflow item drains the live queue."""
+    """Advance postflight when resolving a workflow item drains the live queue.
+
+    Without *save* it applies the plan changes only — no write, no progression
+    event — so a mixed-batch preflight can run it on a copy and guard the
+    document the real half will see.
+    """
     resolved_state_path = state_path(args)
     state_data = state_mod.load_state(resolved_state_path)
     known_ids, unreadable_sibling = collect_known_issue_ids(
@@ -362,6 +356,8 @@ def _reconcile_if_queue_drained(
         state_data,
         target_strict=target_strict_for_state(state_data, config=getattr(getattr(args, "runtime", None), "config", None)),
     )
+    if save is None:
+        return
     save(plan)
     try:
         maybe_append_execution_drain(
@@ -402,9 +398,7 @@ def resolve_workflow_patterns(
     document).
     """
     if not synthetic_ids:
-        return WorkflowResolveOutcome(
-            status="fall_through", remaining_patterns=real_patterns
-        )
+        return WorkflowResolveOutcome("fall_through", real_patterns)
 
     save_once = PlanSaveTransaction(save_plan)
     with plan_lock():
@@ -433,6 +427,7 @@ def _resolve_workflow_patterns_locked(
 
     resolvable = resolvable_synthetic_ids(plan)
     synthetic_ids = expand_synthetic_patterns(synthetic_ids, resolvable)
+    bypassed: list[str] = []
 
     blocked_map = blocked_triage_stages(plan)
     for synthetic_id in synthetic_ids:
@@ -441,25 +436,20 @@ def _resolve_workflow_patterns_locked(
         blocked_text = ", ".join(
             dep.replace("triage::", "") for dep in blocked_map[synthetic_id]
         )
-        print(
-            colorize(
-                f"  Cannot resolve {synthetic_id} — blocked by: {blocked_text}",
-                "red",
-            )
-        )
-        print(
-            colorize(
-                "  Complete those stages first, or use --force-resolve to override.",
-                "dim",
-            )
+        remedy = print_and_capture(
+            lambda: print_dependency_block(synthetic_id, blocked_text)
         )
         if not force:
-            return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
+            return _blocked_outcome("triage_dependency", remedy)
+        bypassed.append("triage_dependency")
 
     if real_patterns and not isinstance(state, dict):
         state = state_mod.load_state(state_path(args))
     if real_patterns:
-        preflight_real_patterns(plan, real_patterns, state=state)
+        preflight_real_patterns(
+            plan, real_patterns, args, state=state, purge=synthetic_ids,
+            post_commit=lambda copy: _reconcile_if_queue_drained(
+                args, copy, synthetic_ids=synthetic_ids, phase_before=None))
 
     gated_ids = [
         synthetic_id
@@ -473,6 +463,7 @@ def _resolve_workflow_patterns_locked(
             note=note,
             force=force,
             save=save_once,
+            bypassed=bypassed,
         )
         if blocked is not None:
             return blocked
@@ -483,6 +474,7 @@ def _resolve_workflow_patterns_locked(
             note=note,
             force=force,
             save=save_once,
+            bypassed=bypassed,
         )
         if blocked is not None:
             return blocked
@@ -503,9 +495,17 @@ def _resolve_workflow_patterns_locked(
     )
 
     if not real_patterns:
-        return WorkflowResolveOutcome(status="handled", remaining_patterns=[])
+        return WorkflowResolveOutcome(
+            status="handled",
+            remaining_patterns=[],
+            resolved_ids=tuple(synthetic_ids),
+            bypassed_gates=tuple(dict.fromkeys(bypassed)),
+        )
     return WorkflowResolveOutcome(
-        status="fall_through", remaining_patterns=real_patterns
+        status="fall_through",
+        remaining_patterns=real_patterns,
+        resolved_ids=tuple(synthetic_ids),
+        bypassed_gates=tuple(dict.fromkeys(bypassed)),
     )
 
 

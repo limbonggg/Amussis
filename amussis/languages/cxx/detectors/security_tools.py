@@ -22,7 +22,7 @@ from amussis.languages.cxx.detectors.security_results import (
 )
 
 from amussis.languages.cxx.cppcheck_diagnostics import configuration_checked_result
-from amussis.languages.cxx.tool_argv import run_tool_argv
+from amussis.languages.cxx.tool_argv import run_tool_argv, tool_path_arg
 
 # Consent declarations for --untrusted-project mode. clang-tidy loads the
 # project's compile database (-p .) and .clang-tidy configuration and runs
@@ -291,7 +291,9 @@ def _scan_root_from_files(files: list[str]) -> Path | None:
 
 def _relative_tool_argv(files: list[str], scan_root: Path) -> list[str]:
     return [
-        str(Path(filepath).resolve().relative_to(scan_root.resolve())).replace("\\", "/")
+        tool_path_arg(
+            str(Path(filepath).resolve().relative_to(scan_root.resolve()))
+        )
         for filepath in files
     ]
 

@@ -44,6 +44,7 @@ generic_tool_lang(
             "fmt": "gnu",
             "id": "selene_warning",
             "tier": 2,
+            "accepted_exit_codes": [0, 1],
             "capabilities": ["reads_project_config"],
         },
     ],

@@ -6,7 +6,7 @@ from __future__ import annotations
 def _subjective_integrity_baseline(target: float | None) -> dict[str, object]:
     """Create baseline subjective-integrity metadata for scan/reporting output."""
     return {
-        "status": "disabled" if target is None else "pass",
+        "status": "disabled",
         "target_score": None if target is None else round(float(target), 2),
         "matched_count": 0,
         "matched_dimensions": [],
@@ -27,9 +27,7 @@ def _apply_subjective_integrity_policy(
     (legitimate score convergence) more likely than actual gaming.
     """
     normalized_target = max(0.0, min(100.0, float(target)))
-    meta = _subjective_integrity_baseline(normalized_target)
-    meta["status"] = "disabled"
-    return subjective_assessments, meta
+    return subjective_assessments, _subjective_integrity_baseline(normalized_target)
 
 
 def _normalize_integrity_target(

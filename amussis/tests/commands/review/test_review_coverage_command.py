@@ -400,7 +400,7 @@ def _stub_runtime(monkeypatch) -> None:
     monkeypatch.setattr(
         review_cmd,
         "command_runtime",
-        lambda _args: SimpleNamespace(
+        lambda _args, **_kwargs: SimpleNamespace(
             state_path=None,
             state={},
             config={},
@@ -461,7 +461,7 @@ def test_coverage_command_is_read_only(tmp_path, monkeypatch, capsys) -> None:
         settings={},
     )
     before = state_file.read_bytes()
-    monkeypatch.setattr(review_cmd, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(review_cmd, "command_runtime", lambda _args, **_kwargs: runtime)
     monkeypatch.setattr(
         review_cmd,
         "resolve_lang",

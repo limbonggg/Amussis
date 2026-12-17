@@ -29,6 +29,14 @@ MORE_DETECTORS: dict[str, DetectorMeta] = {
         "run `amussis review --prepare` to evaluate files against quality dimensions",
         tier=4,
     ),
+    "cppcheck_issue": DetectorMeta(
+        "cppcheck_issue",
+        "cppcheck",
+        "Code quality",
+        "manual_fix",
+        "fix cppcheck diagnostics or justify narrow suppressions close to the code",
+        tier=2,
+    ),
 }
 
 __all__ = ["MORE_DETECTORS"]

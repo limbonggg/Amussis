@@ -15,6 +15,15 @@ from amussis.base.exception_sets import UsageError
 
 
 @dataclass(frozen=True)
+class ResolveOutcome:
+    """Actual result of one resolve mutation, independent of query.json."""
+
+    resolved: tuple[str, ...]
+    next_command: str
+    bypassed_gates: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ResolveQueryContext:
     patterns: list[str]
     status: str

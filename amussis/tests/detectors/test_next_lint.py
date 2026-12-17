@@ -26,6 +26,7 @@ def test_nextjs_lint_tool_has_legacy_default_and_version_resolver():
     assert lint.label == "Next.js lint"
     assert lint.cmd == "npx --no-install next lint --format json"
     assert lint.cmd_resolver is nextjs_spec._next_lint_command
+    assert lint.accepted_exit_codes == (0, 1)
 
 
 @pytest.mark.parametrize(
@@ -56,11 +57,21 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     calls = []
 
     capabilities_seen = []
+    accepted_seen = []
 
     def fake_make_tool_phase(
-        label, command, _fmt, tool_id, _tier, *, confidence="medium", capabilities=None
+        label,
+        command,
+        _fmt,
+        tool_id,
+        _tier,
+        *,
+        confidence="medium",
+        capabilities=None,
+        accepted_exit_codes=None,
     ):
         capabilities_seen.append(capabilities)
+        accepted_seen.append(accepted_exit_codes)
         return SimpleNamespace(
             label=label,
             slow=False,
@@ -81,6 +92,9 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     assert phase.tool_capabilities == tool.capabilities
     assert capabilities_seen and all(
         seen == tool.capabilities for seen in capabilities_seen
+    )
+    assert accepted_seen and all(
+        seen == tool.accepted_exit_codes for seen in accepted_seen
     )
     assert phase.run(project_root, SimpleNamespace()) == ([], {})
     assert calls == [(expected_command, project_root.resolve())]
@@ -189,6 +203,51 @@ def test_next_lint_tool_phase_emits_issues_and_potential(monkeypatch, tmp_path):
     assert issues[0]["detail"]["count"] == 1
 
 
+@pytest.mark.parametrize(
+    ("returncode", "reduced"),
+    [(1, False), (2, True)],
+)
+def test_next_lint_framework_phase_uses_accepted_exit_codes(
+    monkeypatch, tmp_path, set_project_root, returncode, reduced
+):
+    (tmp_path / "package.json").write_text('{"dependencies":{"next":"15.5.0"}}')
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "page.tsx").write_text(
+        "export default function Page(){return null}\n"
+    )
+    payload = [
+        {
+            "filePath": str(tmp_path / "app" / "page.tsx"),
+            "messages": [{"line": 3, "message": "x", "severity": 2}],
+        }
+    ]
+    output = json.dumps(payload)
+
+    def fake_run(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, returncode, stdout=output, stderr="")
+
+    monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
+    monkeypatch.setattr(
+        tool_runner_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/npx"
+    )
+    tool = next(tool for tool in NEXTJS_SPEC.tools if tool.id == "next_lint")
+    phase = framework_phases._framework_tool_phase(NEXTJS_SPEC, tool)
+    lang = SimpleNamespace(
+        detector_coverage={}, coverage_warnings=[], runtime_cache={}
+    )
+
+    issues, signals = phase.run(tmp_path, lang)
+
+    assert len(issues) == 1
+    assert signals == {"next_lint": 1}
+    if reduced:
+        assert lang.detector_coverage["next_lint"]["status"] == "reduced"
+        assert lang.detector_coverage["next_lint"]["reason"] == "tool_failed"
+    else:
+        assert lang.detector_coverage == {}
+        assert lang.coverage_warnings == []
+
+
 def test_next_lint_tool_phase_reports_potential_when_clean(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     scan_path = tmp_path / "apps" / "web"
@@ -288,8 +347,16 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
         exclusions_mod, "get_exclusions", lambda: (".claude/worktrees",)
     )
 
-    phase = make_tool_phase("lint", "lint", "gnu", "lint_id", 2)
-    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[], exclusions=["vendor"])
+    phase = make_tool_phase(
+        "lint", "lint", "gnu", "lint_id", 2,
+        file_finder=lambda _root: ["src/a.kt"],
+    )
+    lang = SimpleNamespace(
+        detector_coverage={},
+        coverage_warnings=[],
+        exclusions=["vendor"],
+        file_finder=lambda _root: ["src/a.kt"],
+    )
     issues, signals = phase.run(tmp_path, lang)
 
     assert seen_capabilities == [None]

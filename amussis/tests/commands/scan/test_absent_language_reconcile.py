@@ -262,6 +262,27 @@ def test_unparsable_state_is_left_untouched(tmp_path, set_project_root):
     assert state_path.read_text(encoding="utf-8") == "{not json"
     assert not (root / ".amussis" / "state.json.bak").exists()
 
+def test_oversized_state_fails_closed_bytes_untouched(
+    tmp_path, set_project_root, monkeypatch
+):
+    root = set_project_root
+    state_path = _write_state(
+        root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
+    )
+    raw = state_path.read_bytes()
+    from amussis.base.discovery import backup_rotation
+
+    monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 64)
+    assert len(raw) > 64
+
+    summaries = mod.reconcile_absent_language_states(root, ".")
+
+    assert summaries == []
+    assert state_path.read_bytes() == raw
+    assert not list((root / ".amussis").glob("state.json.corrupted*"))
+    assert not (root / ".amussis" / "state.json.bak").exists()
+
+
 def test_plan_references_to_swept_findings_are_superseded(
     tmp_path, set_project_root
 ):

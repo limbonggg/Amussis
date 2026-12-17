@@ -26,6 +26,7 @@ from amussis.languages._framework.generic_parts.tool_factories import (
     _record_tool_failure_coverage,
     tool_entry_name,
 )
+from amussis.languages._framework.generic_parts.tool_files import scanned_file_count
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages._framework.issue_factories import (
     make_orphaned_issues,
@@ -44,6 +45,7 @@ from amussis.languages.rust.detectors import (
     detect_unsafe_api_usage,
 )
 from amussis.languages.rust.detectors.deps import build_dep_graph
+from amussis.languages.rust.support import find_rust_files
 from amussis.languages.rust.tools import (
     CARGO_ERROR_CMD as RUST_CHECK_CMD,
 )
@@ -222,6 +224,19 @@ def phase_custom_policy(
 ToolResultRunner = Callable[[Path], ToolRunResult]
 
 
+def _measured_rust_potential(path: Path, lang, result: ToolRunResult) -> int:
+    """Measured Rust source-file denominator, independent of finding count."""
+    finder = getattr(lang, "file_finder", None) or find_rust_files
+    measured = scanned_file_count(finder, path, lang)
+    if measured is not None:
+        return measured
+    meta = result.meta if isinstance(result.meta, dict) else {}
+    meta_potential = meta.get("potential")
+    if isinstance(meta_potential, int) and not isinstance(meta_potential, bool):
+        return meta_potential if meta_potential > 0 else 0
+    return 0
+
+
 def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, tier: int):
     def run(path: Path, lang) -> tuple[list[dict], dict[str, int]]:
         result = runner(path)
@@ -232,20 +247,20 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
                 label=label,
                 result=result,
             )
+        meta = result.meta if isinstance(result.meta, dict) else {}
         if not result.entries:
-            # A completed run — clean or with findings — keeps the detector's
-            # denominator. Only a failed run publishes no potential. Rustdoc's
-            # no-library-packages skip also publishes none here; the merge may
-            # still retire stale items from its previous-inventory evidence,
-            # which is sound because a bin-only scope cannot emit rustdoc
-            # findings at all. The zero-weight backlog detector publishes
-            # no potential at all (excluded from the score pool).
-            meta = result.meta if isinstance(result.meta, dict) else {}
+            # A completed run publishes the measured source-file denominator,
+            # so a clean run votes 100% independent of findings. A failed run
+            # (or rustdoc's no-library-packages skip) publishes no potential;
+            # the merge may still retire stale items from previous-inventory
+            # evidence, which is sound because a bin-only scope cannot emit
+            # rustdoc findings at all. The zero-weight backlog detector
+            # publishes no potential at all (excluded from the score pool).
             if result.status == "error" or meta.get("skipped"):
                 return [], {}
             if detector == "clippy_pedantic":
                 return [], {}
-            return [], {detector: 0}
+            return [], {detector: _measured_rust_potential(path, lang, result)}
         issues = []
         for entry in result.entries:
             entry_tier = tier
@@ -265,7 +280,7 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
             )
         if detector == "clippy_pedantic":
             return issues, {}
-        return issues, {detector: len(result.entries)}
+        return issues, {detector: _measured_rust_potential(path, lang, result)}
 
     return DetectorPhase(label, run, detector_ids=(detector,))
 

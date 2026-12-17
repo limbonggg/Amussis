@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +14,6 @@ from amussis.app.commands.scan.artifacts import (
     emit_scorecard_badge,
     enforce_explicit_badge_request,
 )
-from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
@@ -27,11 +25,15 @@ from amussis.base.exception_sets import (
 )
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
+from amussis.engine.state_api import load_state_read_only
 from amussis.engine.plan_ops import (
     import_scores_meta_matches,
     pending_import_scores_meta,
 )
-from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
+from amussis.engine.assessment_modes import (
+    TRUSTED_ASSESSMENT_MODES,
+    assessment_provenance_label,
+)
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,
@@ -39,7 +41,6 @@ from amussis.engine.plan_triage import (
 )
 from amussis.state_io import load_state, mutate_state
 from amussis.state_io import utc_now, work_items_of
-from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )
@@ -58,10 +59,6 @@ from amussis.intelligence.review.runtime.paths import review_packet_dir
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
 
-from amussis.intelligence.review.assessment_integrity import (
-    bind_scorecard_subjective_at_target,
-    subjective_at_target_dimensions,
-)
 from amussis.intelligence.review.state_payloads import append_assessment_import_audit
 from .flags import (
     ReviewImportConfig,
@@ -91,25 +88,13 @@ from .results import report_review_import_outcome
 if TYPE_CHECKING:
     from amussis.state_io import ScanDiff, StateModel
 
-_SCORECARD_SUBJECTIVE_AT_TARGET = bind_scorecard_subjective_at_target(
-    reporting_dimensions_mod=reporting_dimensions_mod,
-    subjective_integrity_mod=subjective_integrity_mod,
-)
-
 
 def _drift_packet_for_import(import_file) -> dict | None:
-    """Return the retained full packet for the payload's blind SHA, or None.
+    """Return the retained blind packet matching the payload's declared SHA.
 
-    Drift context: read the payload's declared packet SHA
-    (provenance or reviewed_packet), match retained blind bytes by
-    content, then resolve the sibling full packet by shared run stamp
-    (``holistic_packet_<stamp>.json`` beside ``review_packet_blind_
-    <stamp>.json``). The full packet carries
-    ``prepared_packet_contract`` — the retrospective flag the reviewer
-    cannot self-declare honestly — and its blind transform hashes
-    identically for drift evaluation. Falls back to the blind packet
-    itself when no sibling exists (contract then reads as absent).
-    Any miss degrades to None (no drift check).
+    The blind packet's root carries the sanitized retrospective contract
+    bound by its SHA/HMAC; there is no sibling full-packet artifact. A miss
+    returns None so the policy can fail closed on a missing contract.
     """
     try:
         import json as _json
@@ -129,34 +114,10 @@ def _drift_packet_for_import(import_file) -> dict | None:
                 break
     if not supplied_sha:
         return None
-    packet_dir = review_packet_dir()
-    packet_bytes = _read_sha256_matched_bytes(packet_dir, supplied_sha)
+    packet_bytes = _read_sha256_matched_bytes(review_packet_dir(), supplied_sha)
     if packet_bytes is None:
         return None
-    blind_packet = _parse_retained_packet(packet_bytes)
-    if blind_packet is None:
-        return None
-    stamp = ""
-    try:
-        for candidate_file in sorted(packet_dir.glob("review_packet_blind_*.json"), reverse=True):
-            try:
-                if hashlib.sha256(candidate_file.read_bytes()).hexdigest() == supplied_sha:
-                    stamp = candidate_file.stem.removeprefix("review_packet_blind_")
-                    break
-            except OSError:
-                continue
-    except OSError:
-        stamp = ""
-    if stamp:
-        sibling = packet_dir / f"holistic_packet_{stamp}.json"
-        try:
-            if sibling.is_file():
-                full = _parse_retained_packet(sibling.read_bytes())
-                if full is not None:
-                    return full
-        except OSError:
-            pass
-    return blind_packet
+    return _parse_retained_packet(packet_bytes)
 
 
 def _resolve_import_payload(
@@ -181,7 +142,7 @@ def _resolve_import_payload(
                 override_attest=override_attest,
                 drift_state=drift_state,
                 drift_packet=_drift_packet_for_import(import_file)
-                if drift_state is not None and import_config.attested_external
+                if import_config.attested_external
                 else None,
                 drift_project_root=get_project_root()
                 if drift_state is not None and import_config.attested_external
@@ -228,10 +189,14 @@ def _expected_evidence_for_import(
 
 
 def _build_working_state(state: dict, state_file) -> dict:
-    """Return state snapshot used for import mutation/dry-run rendering."""
+    """Return state snapshot used for import mutation/dry-run rendering.
+
+    The dry-run preview reads read-only: a repairable document is still
+    normalized in memory, but the preview preserves no pre-repair copy.
+    """
     state_path = Path(state_file) if state_file is not None else None
     if state_path is not None and state_path.exists():
-        return copy.deepcopy(cast(dict, load_state(state_path)))
+        return copy.deepcopy(cast(dict, load_state_read_only(state_path)))
     return copy.deepcopy(state)
 
 
@@ -317,6 +282,10 @@ def _append_assessment_import_audit(
             "scan_timestamp": str(working_state.get("last_scan", "") or ""),
             "assessment_timestamps": assessment_timestamps,
             "mode": assessment_policy.mode,
+            "provenance_label": (
+                assessment_policy.provenance_label
+                or assessment_provenance_label(assessment_policy.mode)
+            ),
             "trusted": bool(assessment_policy.trusted),
             "reason": assessment_policy.reason,
             "override_used": bool(assessment_policy.mode == "manual_override"),
@@ -482,14 +451,19 @@ def _guard_pending_import_scores_match(
     import_file: str,
     issues_data: NormalizedReviewImportPayload,
     assessment_policy: AssessmentImportPolicyModel,
+    dry_run: bool = False,
 ) -> None:
-    """Refuse durable imports that do not match the queued score-import batch."""
+    """Refuse durable imports that do not match the queued score-import batch.
+
+    *dry_run* reads the plan without preserving a pre-repair copy, so a
+    preview never writes into the project.
+    """
     if assessment_policy.mode not in TRUSTED_ASSESSMENT_MODES:
         return
     plan_path = plan_path_for_state(Path(state_file))
-    if not has_living_plan(plan_path):
+    if not has_living_plan(plan_path, read_only=dry_run):
         return
-    plan = load_plan(plan_path)
+    plan = load_plan(plan_path, read_only=dry_run)
     if WORKFLOW_IMPORT_SCORES_ID not in coerce_sequence(plan.get("queue_order")):
         return
     pending_meta = pending_import_scores_meta(plan, cast("StateModel", state))
@@ -560,7 +534,7 @@ def _protected_review_issue_ids_for_import(state_file) -> set[str]:
     """
     if state_file is None:
         return set()
-    plan = load_plan(plan_path_for_state(Path(state_file)))
+    plan = load_plan(plan_path_for_state(Path(state_file)), read_only=True)
     try:
         return require_protected_review_issue_ids(plan)
     except ProtectedIdsCorrupt as exc:
@@ -647,6 +621,7 @@ def do_import(
         import_file=str(import_file),
         issues_data=issues_data,
         assessment_policy=assessment_policy,
+        dry_run=dry_run,
     )
 
     prev = score_snapshot(state)
@@ -694,8 +669,8 @@ def do_import(
         label=label,
         provisional_count=provisional_count,
         assessment_policy=assessment_policy,
-        scorecard_subjective_at_target_fn=_SCORECARD_SUBJECTIVE_AT_TARGET,
         write_query_artifact=not dry_run,
+        read_only=dry_run,
     )
     if dry_run:
         return None
@@ -730,6 +705,11 @@ def do_validate_import(
                 import_config=resolved_import_config,
                 override_enabled=override_enabled,
                 override_attest=override_attest,
+                drift_packet=(
+                    _drift_packet_for_import(import_file)
+                    if resolved_import_config.attested_external
+                    else None
+                ),
             ),
         )
     except ImportPayloadLoadError as exc:
@@ -781,5 +761,4 @@ __all__ = [
     "ReviewImportConfig",
     "do_import",
     "do_validate_import",
-    "subjective_at_target_dimensions",
 ]

@@ -161,6 +161,8 @@ def test_review_prepare_query_redacts_target_score():
     assert isinstance(config, dict)
     assert "target_strict_score" not in config
     assert config.get("noise_budget") == 10
+    assert "narrative" not in captured
+    assert "prepared_packet_contract" not in captured
 
 
 def test_review_prepare_publishes_the_blind_packet_it_announces(tmp_path, capsys):

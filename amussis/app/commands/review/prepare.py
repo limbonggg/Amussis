@@ -78,7 +78,7 @@ def do_prepare(
     *,
     config: dict,
 ) -> None:
-    """Prepare mode: holistic-only review packet in query.json."""
+    """Prepare mode: build the blind packet and its sanitized query artifact."""
     context = resolve_review_packet_context(args)
     next_command = build_import_next_command(context)
 
@@ -116,7 +116,9 @@ def do_prepare(
 
     stamp = run_identity()
     blind_path = blind_packet_path(stamp=stamp)
-    _write_blind_packet_snapshot(data, blind_path=blind_path, stamp=stamp)
+    blind_payload = _write_blind_packet_snapshot(
+        data, blind_path=blind_path, stamp=stamp
+    )
     blind_bytes = blind_path.read_bytes()
     data["blind_packet_sha256"] = hashlib.sha256(blind_bytes).hexdigest()
     key = review_anchor_key()
@@ -124,14 +126,14 @@ def do_prepare(
         print(
             colorize(
                 f"\n  WARNING: {REVIEW_ANCHOR_ENV} is unset or shorter than 32 "
-                "characters; the blind packet has no HMAC anchor. Findings can "
-                "still be imported, but assessment scores from this batch will "
-                "never verify, so they can never be imported as trusted scores "
-                "— the score-import queue item becomes unresolvable (a "
-                "--manual-override import would only apply provisional scores "
-                "that expire at the second scan after import). Set "
+                "characters; the blind packet has no HMAC anchor. This batch "
+                "cannot verify via --attested-external. Findings can still be "
+                "imported. To apply durable assessment scores, either set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
-                "the review, then prepare again.",
+                "the review and prepare again, or use "
+                "`--operator-attested --attest \"<why>\"` as an explicit "
+                "unverified durable recovery path — scores on the operator's "
+                "vouching, not certified or independent evidence.",
                 "yellow",
                 stream=sys.stderr,
             ),
@@ -145,7 +147,14 @@ def do_prepare(
     # The session_baseline was stamped onto the packet by
     # packet/build.py during build_review_packet_payload; the printed
     # provenance template below exposes it for the import drift guard.
-    write_query(data)
+    write_query(
+        _prepare_query_payload(
+            blind_payload,
+            data,
+            blind_path=blind_path,
+            next_command=next_command,
+        )
+    )
     _print_prepare_summary(
         data,
         next_command=next_command,
@@ -154,9 +163,37 @@ def do_prepare(
     )
 
 
+def _prepare_query_payload(
+    blind_payload: dict[str, Any],
+    data: dict[str, Any],
+    *,
+    blind_path: Path,
+    next_command: str,
+) -> dict[str, Any]:
+    """Return the prepare query artifact: blind projection plus metadata.
+
+    The blind packet is already anchor-free; only tiny operational fields
+    are added on top of it. Full-packet extras (narrative, score snapshots,
+    contracts, contexts, history, scan evidence) never enter query.json.
+    """
+    payload = dict(blind_payload)
+    payload["blind_packet_path"] = str(blind_path)
+    packet_sha = data.get("blind_packet_sha256")
+    if isinstance(packet_sha, str) and packet_sha:
+        payload["blind_packet_sha256"] = packet_sha
+    packet_hmac = data.get("blind_packet_hmac")
+    if isinstance(packet_hmac, str) and packet_hmac:
+        payload["blind_packet_hmac"] = packet_hmac
+    payload["next_command"] = next_command
+    baseline = data.get("session_baseline")
+    if isinstance(baseline, dict) and baseline:
+        payload["session_baseline"] = baseline
+    return payload
+
+
 def _write_blind_packet_snapshot(
     data: dict[str, Any], *, stamp: str, blind_path: Path
-) -> None:
+) -> dict[str, Any]:
     """Persist the blind packet snapshot and prove it matches the query.
 
     ``review --prepare`` is the documented first step for every blind-review
@@ -182,9 +219,12 @@ def _write_blind_packet_snapshot(
             exit_code=1,
             details={"blind_packet_path": str(blind_path)},
         ) from exc
-    _verify_blind_packet_matches_query(written_blind_path, data)
+    return _verify_blind_packet_matches_query(written_blind_path, data)
 
-def _verify_blind_packet_matches_query(blind_path: Path, data: dict[str, Any]) -> None:
+
+def _verify_blind_packet_matches_query(
+    blind_path: Path, data: dict[str, Any]
+) -> dict[str, Any]:
     """Refuse a blind packet that does not describe the packet just prepared."""
     try:
         blind_payload = json.loads(blind_path.read_text())
@@ -210,6 +250,8 @@ def _verify_blind_packet_matches_query(blind_path: Path, data: dict[str, Any]) -
             exit_code=1,
             details={"blind_packet_path": str(blind_path)},
         )
+    return blind_payload
+
 
 def _dimension_key(raw: object) -> tuple[str, ...] | None:
     """Return a comparable, order-insensitive key for a packet dimension list."""
@@ -263,7 +305,10 @@ def _print_prepare_summary(
     if retrospective:
         print(
             colorize(
-                "  Retrospective context enabled: historical review issues injected into packet.",
+                "  Retrospective mode enabled: this packet is NOT blind "
+                "(historical issue context is stripped and never persisted); "
+                "--attested-external refuses it. Re-prepare with "
+                "--no-retrospective for a blind packet.",
                 "dim",
             )
         )
@@ -322,13 +367,28 @@ def _print_prepare_summary(
             )
         )
     if hmac_digest and isinstance(packet_sha, str) and packet_sha:
-        print(
-            colorize(
-                "  Trusted import (--attested-external) needs this exact "
-                "provenance block in issues.json — every field required:",
-                "dim",
+        if retrospective:
+            print(
+                colorize(
+                    "  NOTE: retrospective context was enabled, so this "
+                    "provenance block is NOT valid for --attested-external "
+                    "(a retrospective review is not blind). Re-prepare with "
+                    "--no-retrospective for an attested-external import, or "
+                    "recover with `--operator-attested --attest \"<why>\"` as "
+                    "an explicit unverified durable recovery path (scores on "
+                    "the operator's vouching — not certified or independent "
+                    "evidence).",
+                    "yellow",
+                )
             )
-        )
+        else:
+            print(
+                colorize(
+                    "  Trusted import (--attested-external) needs this exact "
+                    "provenance block in issues.json — every field required:",
+                    "dim",
+                )
+            )
         try:
             display_path = blind_path.resolve().relative_to(
                 runtime_project_root().resolve()

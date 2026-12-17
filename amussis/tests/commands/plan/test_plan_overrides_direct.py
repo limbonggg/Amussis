@@ -20,6 +20,7 @@ from amussis.engine.plan_state import WORKFLOW_SCORE_CHECKPOINT_ID
 import amussis.app.commands.plan.override.skip as override_skip_mod
 import amussis.app.commands.plan.reorder_handlers as reorder_handlers_mod
 import amussis.state as state_mod
+from amussis.app.commands.resolve.selection import ResolveOutcome
 from amussis.engine.plan_state import save_plan
 from amussis.base.exception_sets import (
     EXIT_USAGE,
@@ -38,6 +39,16 @@ def _engine_log_uses_app_binding(monkeypatch):
         lambda *_a, **_k: resolve_workflow_mod.append_log_entry(*_a, **_k),
     )
 
+
+
+def _recording_resolve(delegated: list[argparse.Namespace]):
+    """Resolve stub recording the namespace and returning an empty outcome."""
+
+    def _resolve(resolve_args: argparse.Namespace) -> ResolveOutcome:
+        delegated.append(resolve_args)
+        return ResolveOutcome(resolved=(), next_command="amussis next")
+
+    return _resolve
 
 
 def test_override_io_snapshot_restore_and_plan_file_resolution(
@@ -139,7 +150,11 @@ def test_override_resolve_cmd_confirm_allows_small_cluster(monkeypatch) -> None:
         lambda _args: SimpleNamespace(state=state),
     )
     monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda: plan)
-    monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
+    monkeypatch.setattr(
+        override_resolve_cmd_mod,
+        "resolve_with_outcome",
+        _recording_resolve(delegated),
+    )
 
     override_resolve_cmd_mod.cmd_plan_resolve(
         argparse.Namespace(
@@ -178,7 +193,11 @@ def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog
         lambda _args: SimpleNamespace(state=state),
     )
     monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", _bad_load)
-    monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
+    monkeypatch.setattr(
+        override_resolve_cmd_mod,
+        "resolve_with_outcome",
+        _recording_resolve(delegated),
+    )
     caplog.set_level(logging.WARNING, logger=override_resolve_cmd_mod.logger.name)
 
     override_resolve_cmd_mod.cmd_plan_resolve(
@@ -251,7 +270,7 @@ def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -
         ),
     )
 
-    def resolve_state_backed_item(resolve_args: argparse.Namespace) -> None:
+    def resolve_state_backed_item(resolve_args: argparse.Namespace) -> ResolveOutcome:
         delegated.append(resolve_args)
         state_mod.resolve_issues(
             state,
@@ -260,9 +279,10 @@ def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -
             resolve_args.note,
             attestation=resolve_args.attest,
         )
+        return ResolveOutcome(resolved=(strategy_id,), next_command="amussis next")
 
     monkeypatch.setattr(
-        override_resolve_cmd_mod, "cmd_resolve", resolve_state_backed_item
+        override_resolve_cmd_mod, "resolve_with_outcome", resolve_state_backed_item
     )
 
     override_resolve_cmd_mod.cmd_plan_resolve(
@@ -620,8 +640,8 @@ def test_cmd_plan_resolve_refuses_mixed_real_and_synthetic_batch(
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
         override_resolve_cmd_mod,
-        "cmd_resolve",
-        lambda resolve_args: resolve_calls.append(resolve_args),
+        "resolve_with_outcome",
+        _recording_resolve(resolve_calls),
     )
 
     args = argparse.Namespace(
@@ -1388,8 +1408,8 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     )
     monkeypatch.setattr(
         override_resolve_cmd_mod,
-        "cmd_resolve",
-        lambda resolve_args: resolve_calls.append(resolve_args),
+        "resolve_with_outcome",
+        _recording_resolve(resolve_calls),
     )
 
     current_plan = {
