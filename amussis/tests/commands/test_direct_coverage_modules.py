@@ -72,7 +72,6 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.output.presentation", "show_score_model_breakdown", "amussis.app.output.presentation"),
     ("amussis.app.output.presentation", "show_detector_progress", "amussis.app.output.presentation"),
     ("amussis.app.commands.helpers.subjective", "subjective_rerun_command", "amussis.app.commands.helpers.subjective"),
-    ("amussis.app.commands.helpers.subjective", "subjective_integrity_followup", "amussis.app.commands.helpers.subjective"),
     ("amussis.app.commands.helpers.subjective", "build_subjective_followup", "amussis.app.commands.helpers.subjective"),
 )
 

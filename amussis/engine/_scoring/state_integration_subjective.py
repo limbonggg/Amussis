@@ -14,22 +14,6 @@ def _subjective_integrity_baseline(target: float | None) -> dict[str, object]:
     }
 
 
-def _apply_subjective_integrity_policy(
-    subjective_assessments: dict,
-    *,
-    target: float,
-) -> tuple[dict, dict[str, object]]:
-    """Subjective integrity check (disabled).
-
-    Previously applied anti-gaming penalties when multiple dimensions
-    scored near the target. Disabled because blind-packet subagent
-    reviews cannot anchor to the target score, making false positives
-    (legitimate score convergence) more likely than actual gaming.
-    """
-    normalized_target = max(0.0, min(100.0, float(target)))
-    return subjective_assessments, _subjective_integrity_baseline(normalized_target)
-
-
 def _normalize_integrity_target(
     subjective_integrity_target: float | None,
 ) -> float | None:
@@ -40,7 +24,6 @@ def _normalize_integrity_target(
 
 
 __all__ = [
-    "_apply_subjective_integrity_policy",
     "_normalize_integrity_target",
     "_subjective_integrity_baseline",
 ]

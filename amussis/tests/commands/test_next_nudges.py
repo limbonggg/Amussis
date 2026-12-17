@@ -49,7 +49,6 @@ def test_render_followup_nudges_prints_subjective_summary(monkeypatch, capsys) -
         "build_subjective_followup",
         lambda *_args, **_kwargs: SimpleNamespace(
             low_assessed=["naming_quality"],
-            integrity_lines=[("yellow", "integrity check")],
         ),
     )
     monkeypatch.setattr(
@@ -70,7 +69,6 @@ def test_render_followup_nudges_prints_subjective_summary(monkeypatch, capsys) -
 
     out = capsys.readouterr().out
     assert "North star: strict 90/100" in out
-    assert "integrity check" in out
     assert "Subjective:" in out
     assert "below target" in out
     assert "stale" in out
@@ -127,7 +125,7 @@ def test_followup_scan_tip_notes_scan_anytime(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         nudges_mod,
         "build_subjective_followup",
-        lambda *_a, **_k: SimpleNamespace(low_assessed=[], integrity_lines=[]),
+        lambda *_a, **_k: SimpleNamespace(low_assessed=[]),
     )
     monkeypatch.setattr(
         nudges_mod, "unassessed_subjective_dimensions", lambda *_a, **_k: []

@@ -72,9 +72,6 @@ def test_scan_reporting_aggregator_uses_split_modules():
         "build_subjective_followup",
         "flatten_cli_keys",
         "show_subjective_paths",
-        "subjective_entries_for_dimension_keys",
-        "subjective_integrity_followup",
-        "subjective_integrity_notice_lines",
         "subjective_rerun_command",
     ):
         assert getattr(dimensions, name) is getattr(subjective, name), name

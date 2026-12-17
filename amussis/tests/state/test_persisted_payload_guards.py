@@ -63,7 +63,6 @@ from amussis.app.commands.status.render_dimensions import (
 from amussis.engine._scoring.detection import merge_potentials
 from amussis.engine._state.merge_history import (
     _scan_score_snapshot,
-    _subjective_integrity_snapshot,
 )
 from amussis.engine._state.progression_events import _dimensions_snapshot
 from amussis.engine._state.progression import build_scan_complete_event
@@ -1357,27 +1356,21 @@ def test_scan_llm_table_renders_unreadable_numbers_as_na(capsys) -> None:
     assert "| 2 |" in out
 
 
-def test_subjective_integrity_snapshot_survives_unreadable_fields() -> None:
-    """Recording scan history must not crash on a corrupt integrity verdict.
+def test_scan_score_snapshot_does_not_record_subjective_integrity() -> None:
+    """Planted legacy subjective-integrity state is not fed back into scan history."""
+    state = empty_state()
+    state["subjective_integrity"] = {
+        "status": "penalized",
+        "target_score": 95.0,
+        "matched_count": 2,
+        "matched_dimensions": ["naming_quality"],
+        "reset_dimensions": ["naming_quality"],
+    }
 
-    ``int(integrity.get("matched_count", 0) or 0)`` raised ``ValueError`` on
-    ``"x"``, and iterating a bare string ``reset_dimensions`` counted one reset
-    per *character* (``"abc"`` -> 3) — a silent wrong answer.
-    """
-    for malformed in NOT_A_NUMBER:
-        snapshot = _subjective_integrity_snapshot(
-            {"status": "ok", "matched_count": malformed, "reset_dimensions": malformed}
-        )
-        assert snapshot is not None
-        assert snapshot["matched_count"] == 0
-        assert snapshot["reset_count"] == 0
+    snapshot = _scan_score_snapshot(state)
 
-    snapshot = _subjective_integrity_snapshot(
-        {"status": "ok", "matched_count": "3", "reset_dimensions": ["a", "", None, "b"]}
-    )
-    assert snapshot is not None
-    assert snapshot["matched_count"] == 3
-    assert snapshot["reset_count"] == 2
+    assert "subjective_integrity" not in snapshot
+    assert state["subjective_integrity"]["status"] == "penalized"
 
 
 def test_state_door_normalizes_a_non_finite_scan_count() -> None:

@@ -26,9 +26,8 @@ from amussis.app.commands.scan.reporting.unscored_callout import (  # noqa: F401
     _unscored_subjective_callout,
     _unscored_subjective_message,
 )
-from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
 from amussis.app.commands.helpers.rendering import format_strict_target_progress
-from amussis.base.coercions import coerce_mapping, coerce_percent
+from amussis.base.coercions import coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
 from amussis.engine.concerns import generate_concerns
@@ -40,27 +39,6 @@ from amussis.state_score_snapshot import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _consecutive_subjective_integrity_status(
-    state: StateModel, status: str
-) -> int:
-    """Return consecutive trailing scans with the given subjective-integrity status."""
-    history: object = state.get("scan_history", [])
-    if not isinstance(history, list):
-        return 0
-
-    streak = 0
-    for entry in reversed(history):
-        if not isinstance(entry, dict):
-            break
-        integrity = entry.get("subjective_integrity")
-        if not isinstance(integrity, dict):
-            break
-        if integrity.get("status") != status:
-            break
-        streak += 1
-    return streak
 
 
 def _show_score_reveal(
@@ -162,63 +140,6 @@ def _print_score_guide(state: StateModel) -> None:
         print(colorize(f"    {line}", "dim"))
 
 
-def _print_subjective_integrity_warning(
-    state: StateModel,
-    integrity: dict[str, Any],
-) -> None:
-    status = integrity.get("status")
-    matched_count = int(integrity.get("matched_count", 0) or 0)
-    if status == "penalized":
-        print(
-            colorize(
-                "  ⚠ Subjective integrity: "
-                f"{matched_count} target-matched dimensions were reset to 0.0 "
-                "(target-matched).",
-                "red",
-            )
-        )
-        print(colorize("    " + BLIND_PACKET_POINTER, "dim"))
-        print(
-            colorize(
-                "    See docs/SKILL.md for the workflow.",
-                "dim",
-            )
-        )
-        streak = _consecutive_subjective_integrity_status(state, "penalized")
-        if streak < 2:
-            return
-        print(
-            colorize(
-                "    Repeated penalty across scans. Use a blind, isolated reviewer "
-                "and re-import before trusting subjective scores.",
-                "yellow",
-            )
-        )
-        return
-
-    if status != "warn":
-        return
-    print(
-        colorize(
-            "  ⚠ Subjective integrity: "
-            f"{matched_count} dimension matched the target "
-            "(near target). Re-review recommended.",
-            "yellow",
-        )
-    )
-    streak = _consecutive_subjective_integrity_status(state, "warn")
-    if streak < 2:
-        return
-    print(
-        colorize(
-            "    This warning has repeated. Prefer "
-            "`amussis review --prepare` and run a trusted review "
-            "(see skill doc for options).",
-            "yellow",
-        )
-    )
-
-
 def _print_score_quartet(
     new: state_mod.ScoreSnapshot,
     prev_overall: float | None,
@@ -278,13 +199,6 @@ def _print_score_legend(
     scan_count = state.get("scan_count", 0)
     if scan_count <= 1 or gap > 10 or is_agent_environment():
         _print_score_guide(state)
-
-
-def _print_integrity_warnings(state: StateModel) -> None:
-    """Print subjective-integrity warnings when present."""
-    integrity = coerce_mapping(state.get("subjective_integrity"))
-    if isinstance(integrity, dict):
-        _print_subjective_integrity_warning(state, integrity)
 
 
 def show_score_delta(
@@ -368,8 +282,6 @@ def show_score_delta(
             show_next=False,
             score_confidence_reduced=is_score_confidence_reduced(state),
         )
-
-    _print_integrity_warnings(state)
 
 
 def show_concern_count(state: StateModel, lang_name: str | None = None) -> None:

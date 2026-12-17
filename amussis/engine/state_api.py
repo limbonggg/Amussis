@@ -90,9 +90,7 @@ from amussis.engine._state.schema_scores import (
 from amussis.engine.contracts.state_types_review import AssessmentImportAuditEntry
 from amussis.engine._scoring.policy.core import (
     HOLISTIC_POTENTIAL,
-    SUBJECTIVE_TARGET_MATCH_TOLERANCE,
     detector_policy,
-    matches_target_score,
 )
 from amussis.engine._scoring.results.core import (
     compute_score_impact,
@@ -215,7 +213,6 @@ __all__ = [
     "HOLISTIC_POTENTIAL",
     "Issue",
     "MergeScanOptions",
-    "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "ScanDiff",
     "ScoreSnapshot",
     "StateModel",
@@ -245,7 +242,6 @@ __all__ = [
     "is_assessment_request",
     "is_review_work_item",
     "json_default",
-    "matches_target_score",
     "merge_group_adjacency",
     "merge_group_representative",
     "merge_potentials",

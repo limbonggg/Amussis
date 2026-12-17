@@ -10,16 +10,10 @@ from collections.abc import Iterable, Mapping
 
 from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.engine.contracts.issues import is_assessment_request
-from amussis.engine.state_api import (
-    SUBJECTIVE_TARGET_MATCH_TOLERANCE,
-    matches_target_score,
-)
 
 __all__ = [
-    "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "is_holistic_subjective_issue",
     "is_subjective_review_open",
-    "matches_target_score",
     "subjective_review_open_breakdown",
     "unassessed_subjective_dimensions",
 ]

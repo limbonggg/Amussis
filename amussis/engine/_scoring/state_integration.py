@@ -45,7 +45,6 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _measured_subjective_dimensions,
 )
 from amussis.engine._scoring.state_integration_subjective import (
-    _apply_subjective_integrity_policy,
     _normalize_integrity_target,
     _subjective_integrity_baseline,
 )
@@ -329,14 +328,8 @@ def _update_objective_health(
 
     subjective_assessments = state.get("subjective_assessments") or None
     integrity_target = _normalize_integrity_target(subjective_integrity_target)
-    integrity_meta = _subjective_integrity_baseline(integrity_target)
-    if subjective_assessments and integrity_target is not None:
-        subjective_assessments, integrity_meta = _apply_subjective_integrity_policy(
-            subjective_assessments,
-            target=integrity_target,
-        )
     mutable = cast(dict[str, Any], state)
-    mutable["subjective_integrity"] = integrity_meta
+    mutable["subjective_integrity"] = _subjective_integrity_baseline(integrity_target)
 
     has_active_checks = any(
         (count or 0) > 0 and _can_contribute_to_score(detector)

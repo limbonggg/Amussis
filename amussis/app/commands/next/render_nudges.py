@@ -280,7 +280,6 @@ def render_subjective_followup_summary(
         subjective_entries,
         threshold=target_strict_score,
         max_quality_items=3,
-        max_integrity_items=5,
     )
     unassessed_subjective = unassessed_subjective_dimensions(dim_scores)
     _render_subjective_summary_block(
@@ -311,7 +310,6 @@ def render_followup_nudges(
         subjective_entries,
         threshold=subjective_threshold,
         max_quality_items=3,
-        max_integrity_items=5,
     )
     unassessed_subjective = unassessed_subjective_dimensions(dim_scores)
     rendered_frozen = _render_frozen_queue_status(
@@ -339,9 +337,6 @@ def render_followup_nudges(
         )
     if strict_score is not None and dim_scores and not objective_open:
         _render_subjective_bottleneck(dim_scores)
-
-    for style, message in followup.integrity_lines:
-        print(colorize(f"\n  {message}", style))
 
     if queue_total > 10:
         print(colorize(

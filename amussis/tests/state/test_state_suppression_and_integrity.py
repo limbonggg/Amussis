@@ -113,8 +113,8 @@ class TestSuppressionAccounting:
         assert sup["recent_suppressed_pct"] == 40.0
 
 
-class TestScoreAntiGaming:
-    def test_scan_history_records_subjective_integrity_snapshot(self):
+class TestSubjectiveIntegrityCompatibility:
+    def test_scan_history_does_not_record_subjective_integrity_snapshot(self):
         st = empty_state()
         st["subjective_assessments"] = {
             "naming_quality": {"score": 95},
@@ -126,10 +126,13 @@ class TestScoreAntiGaming:
             MergeScanOptions(lang="python", potentials={"unused": 0}, force_resolve=True, subjective_integrity_target=95.0),
         )
 
+        assert st["subjective_integrity"]["status"] == "disabled"
+        assert st["subjective_integrity"]["target_score"] == 95.0
+        assert st["subjective_integrity"]["matched_count"] == 0
+        assert st["subjective_integrity"]["reset_dimensions"] == []
+
         hist = st["scan_history"][-1]
-        assert hist["subjective_integrity"]["status"] == "disabled"
-        assert hist["subjective_integrity"]["matched_count"] == 0
-        assert hist["subjective_integrity"]["reset_count"] == 0
+        assert "subjective_integrity" not in hist
 
     def test_save_state_preserves_subjective_integrity_target(self, tmp_path):
         st = empty_state()
@@ -217,7 +220,7 @@ class TestScoreAntiGaming:
 
         Regression test for bounty S249 (@Tib-Gridello, verified by @xliry):
         _recompute_stats was called without subjective_integrity_target,
-        silently resetting the anti-gaming protection to disabled.
+        silently erasing the persisted target score.
         """
         from amussis.state import resolve_issues
 
@@ -247,7 +250,7 @@ class TestScoreAntiGaming:
 
         Regression test for bounty S249 (@Tib-Gridello, verified by @xliry):
         _recompute_stats was called without subjective_integrity_target,
-        silently resetting the anti-gaming protection to disabled.
+        silently erasing the persisted target score.
         """
         from amussis.state import remove_ignored_issues
 

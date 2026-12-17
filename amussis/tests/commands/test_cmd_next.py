@@ -436,13 +436,17 @@ class TestCmdNextOutput:
         assert "below target" in out
         assert "show subjective" in out
 
-    def test_subjective_integrity_penalty_is_always_reported(self, monkeypatch, capsys):
+    @pytest.mark.parametrize("legacy_status", ["penalized", "warn"])
+    def test_legacy_subjective_integrity_status_is_not_reported(
+        self, monkeypatch, capsys, legacy_status
+    ):
+        """Planted legacy penalized/warn state produces no anti-gaming output."""
         _patch_common(
             monkeypatch,
             state={
                 "issues": {},
                 "subjective_integrity": {
-                    "status": "penalized",
+                    "status": legacy_status,
                     "target_score": 95.0,
                     "matched_count": 2,
                     "matched_dimensions": ["naming_quality", "logic_clarity"],
@@ -492,14 +496,13 @@ class TestCmdNextOutput:
 
         cmd_next(_args())
         out = capsys.readouterr().out
-        assert "were reset to 0.0 this scan" in out
-        assert "Anti-gaming safeguard applied" in out
-        assert (
-            "review --prepare --force-review-rerun --dimensions"
-            in out
-        )
-        assert "naming_quality" in out
-        assert "logic_clarity" in out
+        assert "were reset to 0.0" not in out
+        assert "Anti-gaming safeguard applied" not in out
+        assert "Subjective integrity" not in out
+        assert "parked on the scoring target" not in out
+        assert "review --prepare --force-review-rerun --dimensions" not in out
+        assert "naming_quality" not in out
+        assert "logic_clarity" not in out
 
     def test_explain_payload_serializes_item_explain(self, monkeypatch, capsys):
         written = []

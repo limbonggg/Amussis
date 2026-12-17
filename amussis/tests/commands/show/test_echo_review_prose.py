@@ -424,7 +424,6 @@ class _Followup:
     low_assessed = True
     threshold_label = "80"
     command = "amussis review --prepare"
-    integrity_lines: list[tuple[str, str]] = []
 
     def __init__(self, rendered: str) -> None:
         self.rendered = rendered

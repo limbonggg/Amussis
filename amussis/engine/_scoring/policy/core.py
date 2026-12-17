@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from amussis.base.coercions import coerce_number
 from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS, DetectorMeta
 from amussis.base.registry import on_detector_registered, on_detector_unregistered
@@ -287,23 +286,6 @@ def _scan_corroborated(issue: Mapping[str, Any]) -> bool:
     return attestation.get("scan_verified") is True
 
 
-SUBJECTIVE_TARGET_MATCH_TOLERANCE = 0.05
-
-
-def matches_target_score(
-    score: object,
-    target: object,
-    *,
-    tolerance: float = SUBJECTIVE_TARGET_MATCH_TOLERANCE,
-) -> bool:
-    """Return True when score is within tolerance of target."""
-    score_value = coerce_number(score)
-    target_value = coerce_number(target)
-    if score_value is None or target_value is None:
-        return False
-    return abs(score_value - target_value) <= max(0.0, tolerance)
-
-
 # Names whose policy was registered explicitly (callers/tests that own their
 # policy object), as opposed to derived from a DetectorMeta by the sync.
 _EXPLICIT_POLICY_DETECTORS: set[str] = set()
@@ -455,14 +437,12 @@ __all__ = [
     "SECURITY_EXCLUDED_ZONES",
     "SUBJECTIVE_CHECKS",
     "SUBJECTIVE_CONFIGURED_WEIGHT_TOTAL",
-    "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "SUBJECTIVE_WEIGHT_FRACTION",
     "subjective_pool_fraction",
     "DetectorScoringPolicy",
     "Dimension",
     "ScoreMode",
     "detector_policy",
-    "matches_target_score",
     "register_scoring_policy",
     "unregister_scoring_policy",
 ]

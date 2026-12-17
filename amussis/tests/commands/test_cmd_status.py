@@ -226,16 +226,8 @@ class TestShowIgnoreSummary:
 
 
 class TestStatusSubjectiveFollowup:
-    def test_penalty_state_prints_warning_and_next_step(self, capsys):
-        state = {
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-                "matched_dimensions": ["naming_quality", "logic_clarity"],
-                "reset_dimensions": ["naming_quality", "logic_clarity"],
-            }
-        }
+    def test_legacy_penalty_state_prints_no_anti_gaming_warning(self, capsys):
+        """Planted legacy penalized/warn state produces no anti-gaming output."""
         dim_scores = {
             "Naming quality": {
                 "score": 0.0,
@@ -253,14 +245,25 @@ class TestStatusSubjectiveFollowup:
             },
         }
 
-        show_subjective_followup(state, dim_scores, target_strict_score=95.0)
-        out = capsys.readouterr().out
-        assert "were reset to 0.0 this scan" in out
-        assert "Anti-gaming safeguard applied" in out
-        assert (
-            "review --prepare --force-review-rerun --dimensions"
-            in out
-        )
+        for status in ("penalized", "warn"):
+            state = {
+                "subjective_integrity": {
+                    "status": status,
+                    "target_score": 95.0,
+                    "matched_count": 2,
+                    "matched_dimensions": ["naming_quality", "logic_clarity"],
+                    "reset_dimensions": ["naming_quality", "logic_clarity"],
+                }
+            }
+            show_subjective_followup(state, dim_scores, target_strict_score=95.0)
+            out = capsys.readouterr().out
+            assert "were reset to 0.0" not in out
+            assert "Anti-gaming safeguard applied" not in out
+            assert "Subjective integrity" not in out
+            assert "parked on the scoring target" not in out
+            assert "review --prepare --force-review-rerun --dimensions" not in out
+            assert "naming_quality" not in out
+            assert "logic_clarity" not in out
 
 class TestScoreSummaryRounding:
     """The headline quartet is a persisted score, so it uses display rounding."""

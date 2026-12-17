@@ -11,16 +11,7 @@ import amussis.app.commands.scan.reporting.integrity_report as integrity_report_
 import amussis.app.commands.scan.reporting.summary as scan_reporting_summary_mod
 import amussis.state as state_mod
 
-_BLIND_PACKET_POINTER = (
-    "Use a blind, isolated reviewer on the packet `amussis review --prepare`"
-    " prints (`Blind packet: <path>`) to avoid score anchoring."
-)
-
-
-def test_both_scan_integrity_notices_point_at_the_published_blind_packet(
-    monkeypatch, capsys
-):
-    """Neither scan notice names a file; both carry the same pointer sentence."""
+def _mock_measured_scores(monkeypatch):
     monkeypatch.setattr(
         scan_reporting_summary_mod,
         "measured_score_snapshot",
@@ -31,58 +22,78 @@ def test_both_scan_integrity_notices_point_at_the_published_blind_packet(
             verified=88.0,
         ),
     )
+
+
+def _assert_no_anti_gaming_output(out: str) -> None:
+    assert "were reset to 0.0" not in out
+    assert "reset to 0.0" not in out
+    assert "Anti-gaming" not in out
+    assert "Subjective integrity" not in out
+    assert "parked on the scoring target" not in out
+    assert "Repeated penalty" not in out
+    assert "Blind packet" not in out
+    assert "review_packet_blind" not in out
+
+
+def _legacy_integrity_state(status: str) -> dict:
+    return {
+        "subjective_integrity": {
+            "status": status,
+            "target_score": 95.0,
+            "matched_count": 2,
+            "matched_dimensions": ["naming_quality", "logic_clarity"],
+            "reset_dimensions": ["naming_quality", "logic_clarity"],
+        }
+    }
+
+
+def test_scan_integrity_surfaces_silence_legacy_penalized_and_warn_state(
+    monkeypatch, capsys
+):
+    """Planted legacy penalized/warn state produces no anti-gaming output."""
+    _mock_measured_scores(monkeypatch)
     monkeypatch.setattr(state_mod, "path_scoped_issues", lambda *_a, **_k: {})
-
-    scan_reporting_summary_mod.show_score_delta(
-        state={
-            "stats": {"open": 2, "total": 10, "wontfix": 0},
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-            },
+    dim_scores = {
+        "Naming quality": {
+            "score": 0.0,
+            "strict": 0.0,
+            "failing": 0,
+            "detectors": {"subjective_assessment": {}},
         },
-        prev_overall=90.0,
-        prev_objective=92.0,
-        prev_strict=90.0,
-        prev_verified=89.0,
-    )
-    score_delta_out = capsys.readouterr().out
-
-    scan_reporting_dimensions_mod.show_subjective_paths_section(
-        {
-            "issues": {},
-            "scan_path": ".",
-            "strict_score": 94.0,
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-                "matched_dimensions": ["naming_quality", "logic_clarity"],
-                "reset_dimensions": ["naming_quality", "logic_clarity"],
-            },
+        "Logic clarity": {
+            "score": 0.0,
+            "strict": 0.0,
+            "failing": 0,
+            "detectors": {"subjective_assessment": {}},
         },
-        {
-            "Naming quality": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-            "Logic clarity": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-        },
-    )
-    paths_out = capsys.readouterr().out
+    }
 
-    for out in (score_delta_out, paths_out):
-        assert _BLIND_PACKET_POINTER in out
-        assert "Blind packet:" in out
-        assert "review_packet_blind" not in out
+    for legacy_status in ("penalized", "warn"):
+        scan_reporting_summary_mod.show_score_delta(
+            state={
+                "stats": {"open": 2, "total": 10, "wontfix": 0},
+                **_legacy_integrity_state(legacy_status),
+            },
+            prev_overall=90.0,
+            prev_objective=92.0,
+            prev_strict=90.0,
+            prev_verified=89.0,
+        )
+        score_delta_out = capsys.readouterr().out
+
+        scan_reporting_dimensions_mod.show_subjective_paths_section(
+            {
+                "issues": {},
+                "scan_path": ".",
+                "strict_score": 94.0,
+                **_legacy_integrity_state(legacy_status),
+            },
+            dim_scores,
+        )
+        paths_out = capsys.readouterr().out
+
+        _assert_no_anti_gaming_output(score_delta_out)
+        _assert_no_anti_gaming_output(paths_out)
 
 
 def test_show_diff_summary_prints_changes_and_suspects(capsys):
@@ -260,50 +271,30 @@ def test_show_score_delta_prints_scores_without_open_breakdown(monkeypatch, caps
     assert "open (in-scope)" not in out
 
 
-def test_show_score_delta_surfaces_subjective_integrity_penalty(monkeypatch, capsys):
-    monkeypatch.setattr(
-        scan_reporting_summary_mod,
-        "measured_score_snapshot",
-        lambda _state: state_mod.ScoreSnapshot(
-            overall=89.0,
-            objective=92.0,
-            strict=89.0,
-            verified=88.0,
-        ),
-    )
+def test_show_score_delta_ignores_legacy_subjective_integrity_penalty(
+    monkeypatch, capsys
+):
+    """Planted legacy penalized state produces no anti-gaming output."""
+    _mock_measured_scores(monkeypatch)
 
     scan_reporting_summary_mod.show_score_delta(
         state={
             "stats": {"open": 2, "total": 10, "wontfix": 0},
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-            },
+            **_legacy_integrity_state("penalized"),
         },
         prev_overall=90.0,
         prev_objective=92.0,
         prev_strict=90.0,
         prev_verified=89.0,
     )
-    out = capsys.readouterr().out
-    assert "Subjective integrity" in out
-    assert "reset to 0.0" in out
+    _assert_no_anti_gaming_output(capsys.readouterr().out)
 
 
-def test_show_score_delta_escalates_repeated_subjective_integrity_penalty(
+def test_show_score_delta_ignores_legacy_repeated_subjective_integrity_penalty(
     monkeypatch, capsys
 ):
-    monkeypatch.setattr(
-        scan_reporting_summary_mod,
-        "measured_score_snapshot",
-        lambda _state: state_mod.ScoreSnapshot(
-            overall=89.0,
-            objective=92.0,
-            strict=89.0,
-            verified=88.0,
-        ),
-    )
+    """Repeated legacy penalized scan-history rows produce no escalation."""
+    _mock_measured_scores(monkeypatch)
 
     scan_reporting_summary_mod.show_score_delta(
         state={
@@ -312,21 +303,14 @@ def test_show_score_delta_escalates_repeated_subjective_integrity_penalty(
                 {"subjective_integrity": {"status": "penalized"}},
                 {"subjective_integrity": {"status": "penalized"}},
             ],
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-            },
+            **_legacy_integrity_state("penalized"),
         },
         prev_overall=90.0,
         prev_objective=92.0,
         prev_strict=90.0,
         prev_verified=89.0,
     )
-    out = capsys.readouterr().out
-    assert "Repeated penalty across scans" in out
-    assert _BLIND_PACKET_POINTER in out
-    assert "review_packet_blind" not in out
+    _assert_no_anti_gaming_output(capsys.readouterr().out)
 
 
 def test_show_post_scan_analysis_surfaces_warnings_and_headline(monkeypatch, capsys):

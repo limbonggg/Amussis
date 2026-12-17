@@ -1180,19 +1180,16 @@ def test_sync_workflow_injection_removes_stale_skip_entries() -> None:
 
 
 def test_subjective_integrity_helpers_disabled_policy() -> None:
-    assessments = {
-        "naming_quality": {"score": 95},
-        "design_coherence": {"score": 96},
-        "error_consistency": {"score": 60},
+    meta = scoring_subjective_mod._subjective_integrity_baseline(95.0)
+
+    assert meta == {
+        "status": "disabled",
+        "target_score": 95.0,
+        "matched_count": 0,
+        "matched_dimensions": [],
+        "reset_dimensions": [],
     }
-    adjusted, meta = scoring_subjective_mod._apply_subjective_integrity_policy(
-        assessments,
-        target=95,
-    )
-    assert meta["status"] == "disabled"
-    assert meta["reset_dimensions"] == []
-    assert adjusted["naming_quality"]["score"] == 95
-    assert adjusted["design_coherence"]["score"] == 96
+    assert not hasattr(scoring_subjective_mod, "_apply_subjective_integrity_policy")
 
     assert scoring_subjective_mod._normalize_integrity_target(120.0) == 100.0
     assert scoring_subjective_mod._normalize_integrity_target(None) is None

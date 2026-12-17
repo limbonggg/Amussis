@@ -6,7 +6,7 @@ from typing import Any, TypedDict
 
 
 class SubjectiveIntegrity(TypedDict, total=False):
-    """Anti-gaming metadata for subjective assessment scores."""
+    """Subjective-integrity metadata for subjective assessment scores."""
 
     status: str
     target_score: float | None
@@ -34,7 +34,6 @@ class SubjectiveAssessment(TypedDict, total=False):
     placeholder: bool
     components: list[str]
     component_scores: dict[str, float]
-    integrity_penalty: str | None
     provisional_override: bool
     provisional_until_scan: int
     needs_review_refresh: bool

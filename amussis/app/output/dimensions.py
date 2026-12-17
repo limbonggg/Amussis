@@ -12,9 +12,6 @@ from amussis.app.commands.helpers.subjective import (
     build_subjective_followup,
     flatten_cli_keys,
     show_subjective_paths,
-    subjective_entries_for_dimension_keys,
-    subjective_integrity_followup,
-    subjective_integrity_notice_lines,
     subjective_rerun_command,
 )
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
@@ -284,9 +281,6 @@ __all__ = [
     "dimension_cli_key",
     "flatten_cli_keys",
     "scorecard_dimension_entries",
-    "subjective_entries_for_dimension_keys",
-    "subjective_integrity_followup",
-    "subjective_integrity_notice_lines",
     "subjective_rerun_command",
     "show_detector_progress",
     "show_score_model_breakdown",

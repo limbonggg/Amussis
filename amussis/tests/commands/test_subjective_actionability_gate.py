@@ -3,7 +3,6 @@
 When the objective queue is non-empty, subjective refresh commands are
 suppressed entirely — the queue already surfaces them when actionable.
 When the objective queue is empty, actionable commands appear normally.
-Integrity warnings always render regardless of backlog.
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ def _make_followup(**overrides):
         "threshold_label": "95",
         "rendered": "dim_a, dim_b",
         "command": "amussis review --prepare --dimensions dim_a",
-        "integrity_lines": [],
     }
     payload.update(overrides)
     return SimpleNamespace(**payload)
@@ -54,17 +52,6 @@ class TestPrintSubjectiveFollowup:
         out = capsys.readouterr().out
         assert "Next command to improve subjective scores" not in out
         assert "Subjective quality" not in out
-
-    def test_integrity_lines_always_shown(self, monkeypatch, capsys):
-        """Integrity warnings must appear regardless of backlog."""
-        monkeypatch.setattr(subjective_mod, "colorize", lambda text, _s: text)
-        followup = _make_followup(
-            low_assessed=False,
-            integrity_lines=[("yellow", "Integrity alert: check review coverage")],
-        )
-        subjective_mod.print_subjective_followup(followup, objective_backlog=500)
-        out = capsys.readouterr().out
-        assert "Integrity alert" in out
 
     def test_default_backlog_zero_backward_compat(self, monkeypatch, capsys):
         """Calling without objective_backlog should behave as before (actionable)."""

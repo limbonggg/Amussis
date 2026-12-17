@@ -63,31 +63,6 @@ def test_subjective_rerun_command_prefers_open_review_queue_when_issues_exist():
     assert command == "`amussis show review --status open`"
 
 
-def test_subjective_integrity_followup_handles_none_threshold_and_target():
-    notice = scan_reporting_dimensions_mod.subjective_integrity_followup(
-        {
-            "subjective_integrity": {
-                "status": "warn",
-                "target_score": None,
-                "matched_dimensions": ["naming_quality"],
-            }
-        },
-        [
-            {
-                "name": "Naming quality",
-                "score": 96.0,
-                "strict": 96.0,
-                "failing": 0,
-                "placeholder": False,
-                "cli_keys": ["naming_quality"],
-            }
-        ],
-        threshold=None,
-    )
-    assert notice is not None
-    assert notice["status"] == "warn"
-    assert notice["target"] == 85.0
-
 
 def test_show_subjective_paths_prioritizes_integrity_gap(monkeypatch, capsys):
     import amussis.state as state_mod
@@ -173,45 +148,50 @@ def test_show_subjective_paths_prints_out_of_scope_subjective_breakdown(monkeypa
     assert "show subjective" in out
 
 
-def test_show_subjective_paths_shows_target_match_reset_warning(monkeypatch, capsys):
+def test_show_subjective_paths_ignores_legacy_integrity_penalty_state(monkeypatch, capsys):
+    """Planted legacy penalized/warn state produces no anti-gaming output."""
     import amussis.state as state_mod
 
     monkeypatch.setattr(state_mod, "path_scoped_issues", lambda *_args, **_kwargs: {})
-    scan_reporting_dimensions_mod.show_subjective_paths_section(
-        {
-            "issues": {},
-            "scan_path": ".",
-            "strict_score": 94.0,
-            "subjective_integrity": {
-                "status": "penalized",
-                "target_score": 95.0,
-                "matched_count": 2,
-                "matched_dimensions": ["naming_quality", "logic_clarity"],
-                "reset_dimensions": ["naming_quality", "logic_clarity"],
-            },
+    dim_scores = {
+        "Naming quality": {
+            "score": 0.0,
+            "strict": 0.0,
+            "failing": 0,
+            "detectors": {"subjective_assessment": {}},
         },
-        {
-            "Naming quality": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
-            "Logic clarity": {
-                "score": 0.0,
-                "strict": 0.0,
-                "failing": 0,
-                "detectors": {"subjective_assessment": {}},
-            },
+        "Logic clarity": {
+            "score": 0.0,
+            "strict": 0.0,
+            "failing": 0,
+            "detectors": {"subjective_assessment": {}},
         },
-    )
-    out = capsys.readouterr().out
-    assert "were reset to 0.0 this scan" in out
-    assert "Anti-gaming safeguard applied" in out
-    assert (
-        "review --prepare --force-review-rerun --dimensions naming_quality,logic_clarity"
-        in out
-    )
+    }
+
+    for legacy_status in ("penalized", "warn"):
+        scan_reporting_dimensions_mod.show_subjective_paths_section(
+            {
+                "issues": {},
+                "scan_path": ".",
+                "strict_score": 94.0,
+                "subjective_integrity": {
+                    "status": legacy_status,
+                    "target_score": 95.0,
+                    "matched_count": 2,
+                    "matched_dimensions": ["naming_quality", "logic_clarity"],
+                    "reset_dimensions": ["naming_quality", "logic_clarity"],
+                },
+            },
+            dim_scores,
+        )
+        out = capsys.readouterr().out
+        assert "were reset to 0.0" not in out
+        assert "Anti-gaming safeguard applied" not in out
+        assert "Subjective integrity" not in out
+        assert "parked on the scoring target" not in out
+        assert "review --prepare --force-review-rerun --dimensions" not in out
+        assert "naming_quality" not in out
+        assert "logic_clarity" not in out
 
 
 def test_show_subjective_paths_does_not_swallow_stale_only_entries(monkeypatch, capsys):

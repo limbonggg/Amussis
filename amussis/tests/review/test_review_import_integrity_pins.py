@@ -957,10 +957,11 @@ def test_target_matching_import_emits_no_fake_reset_warning(
     assert state["subjective_assessments"]["naming_quality"]["score"] == 85.0
 
 
-def test_disabled_subjective_integrity_never_synthesizes_at_target_notice() -> None:
+def test_legacy_subjective_integrity_status_produces_no_anti_gaming_output(capsys) -> None:
+    """Planted legacy penalized/warn state produces no anti-gaming warning/output."""
     from amussis.app.commands.helpers.subjective import (
-        subjective_integrity_followup,
-        subjective_integrity_notice_lines,
+        build_subjective_followup,
+        print_subjective_followup,
     )
 
     entries = [
@@ -971,28 +972,21 @@ def test_disabled_subjective_integrity_never_synthesizes_at_target_notice() -> N
             "cli_keys": ["naming_quality"],
         }
     ]
-    for state in (
-        {},
-        {"subjective_integrity": {"status": "disabled", "target_score": 85.0}},
-        {"subjective_integrity": {"status": "pass", "target_score": 85.0}},
-    ):
-        assert (
-            subjective_integrity_followup(state, entries, threshold=85.0) is None
-        )
-
-    legacy = subjective_integrity_followup(
-        {
+    for status in ("penalized", "warn"):
+        state = {
             "subjective_integrity": {
-                "status": "warn",
+                "status": status,
                 "target_score": 85.0,
+                "matched_count": 1,
                 "matched_dimensions": ["naming_quality"],
+                "reset_dimensions": ["naming_quality"],
             }
-        },
-        entries,
-        threshold=85.0,
-    )
-    assert legacy is not None and legacy["status"] == "warn"
-    lines = subjective_integrity_notice_lines(legacy)
-    assert any("parked on the scoring target" in line for _, line in lines)
-    assert not any("high risk of gaming" in line.lower() for _, line in lines)
-    assert not any("will be reset" in line.lower() for _, line in lines)
+        }
+        followup = build_subjective_followup(state, entries, threshold=85.0)
+        assert print_subjective_followup(followup) is False
+        out = capsys.readouterr().out
+        assert out == ""
+        assert "were reset to 0.0" not in out
+        assert "Anti-gaming safeguard applied" not in out
+        assert "Subjective integrity" not in out
+        assert "parked on the scoring target" not in out

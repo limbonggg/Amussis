@@ -440,7 +440,6 @@ def show_subjective_followup(
         subjective,
         threshold=target_strict_score,
         max_quality_items=3,
-        max_integrity_items=5,
     )
     if print_subjective_followup(followup, objective_backlog=objective_backlog):
         print()

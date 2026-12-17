@@ -476,14 +476,13 @@ def _make_followup(**overrides) -> SimpleNamespace:
         "threshold_label": "60",
         "rendered": "dim1, dim2",
         "command": "amussis review",
-        "integrity_lines": [],
     }
     payload.update(overrides)
     return SimpleNamespace(**payload)
 
 
 def test_subjective_followup_nothing_to_show(capsys):
-    """When nothing is low and no integrity lines, returns False."""
+    """When nothing is low, returns False."""
     followup = _make_followup()
     assert print_subjective_followup(followup) is False
     assert capsys.readouterr().out == ""
@@ -498,27 +497,6 @@ def test_subjective_followup_low_assessed(capsys):
     assert "naming, complexity" in out
     assert "amussis review" in out
 
-
-def test_subjective_followup_integrity_lines(capsys):
-    """Integrity lines are printed when present."""
-    followup = _make_followup(
-        integrity_lines=[("yellow", "Check naming conventions")]
-    )
-    assert print_subjective_followup(followup) is True
-    out = capsys.readouterr().out
-    assert "Check naming conventions" in out
-
-
-def test_subjective_followup_both(capsys):
-    """Low assessed + integrity lines both appear."""
-    followup = _make_followup(
-        low_assessed=True,
-        integrity_lines=[("dim", "integrity note")],
-    )
-    assert print_subjective_followup(followup) is True
-    out = capsys.readouterr().out
-    assert "Subjective quality" in out
-    assert "integrity note" in out
 
 
 def test_subjective_followup_leading_newline(capsys):

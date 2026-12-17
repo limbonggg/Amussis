@@ -9,9 +9,7 @@ from typing import Any, cast
 from amussis.base.coercions import (
     coerce_mapping,
     coerce_non_negative_int,
-    coerce_number,
     coerce_percent,
-    coerce_sequence,
 )
 from amussis.base.registry import DETECTORS
 from amussis.base.tooling import compute_tool_hash, current_tool_version
@@ -241,29 +239,6 @@ def _compute_suppression(raw_issues: int, ignored_count: int) -> float:
     return round(ignored_count / raw_issues * 100, 1) if raw_issues else 0.0
 
 
-def _subjective_integrity_snapshot(integrity: Mapping[str, Any] | None) -> dict[str, object] | None:
-    """Snapshot the subjective-integrity verdict into the scan history.
-
-    ``integrity`` is persisted input, so ``matched_count`` can be a string and
-    ``reset_dimensions`` a bare string. ``int(... or 0)`` raised ``ValueError``
-    on ``"x"`` (crashing the scan that was recording history), and iterating a
-    string counted one "reset dimension" per *character* — a silent wrong
-    answer. Counts read through ``coerce_number`` (unreadable = absent) and the
-    list through ``coerce_sequence`` (not a list = no resets).
-    """
-    if not isinstance(integrity, dict):
-        return None
-    resets = [
-        key for key in coerce_sequence(integrity.get("reset_dimensions")) if isinstance(key, str) and key
-    ]
-    return {
-        "status": integrity.get("status"),
-        "matched_count": max(0, int(coerce_number(integrity.get("matched_count"), default=0.0))),
-        "reset_count": len(resets),
-        "target_score": integrity.get("target_score"),
-    }
-
-
 def _score_confidence_snapshot(confidence: Mapping[str, Any] | None) -> dict[str, object] | None:
     if not isinstance(confidence, dict):
         return None
@@ -326,9 +301,6 @@ def _scan_score_snapshot(state: StateModel) -> dict[str, object]:
         "objective_score": scores["objective"],
         "overall_score": scores["overall"],
         "open": coerce_non_negative_int(stats.get("open"), default=0),
-        "subjective_integrity": _subjective_integrity_snapshot(
-            state.get("subjective_integrity")
-        ),
         "score_confidence": _score_confidence_snapshot(state.get("score_confidence")),
         "dimension_scores": {
             str(name): _history_score_row(ds)
@@ -458,5 +430,4 @@ __all__ = [
     "_merge_scan_inputs",
     "_record_scan_metadata",
     "refresh_scan_history_scores",
-    "_subjective_integrity_snapshot",
 ]
