@@ -6,6 +6,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.coercions import coerce_line_numbers, coerce_percent, coerce_sequence
 from amussis.base.enums import Status
 from amussis.base.rounding import display_score
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.output.terminal import (
     colorize,
@@ -351,8 +352,9 @@ def _render_cluster_drill_header(
     print(colorize("  └" + "─" * 60 + "┘", "cyan"))
     print(colorize("  Back to full queue: amussis next", "dim"))
     if steps:
-        print(colorize(f"  Step detail: amussis plan cluster show {cluster_name}", "dim"))
-        print(colorize(f"  Mark step done: amussis plan cluster update {cluster_name} --done-step N", "dim"))
+        quoted_cluster = quote_shell_arg(cluster_name)
+        print(colorize(f"  Step detail: amussis plan cluster show {quoted_cluster}", "dim"))
+        print(colorize(f"  Mark step done: amussis plan cluster update {quoted_cluster} --done-step N", "dim"))
     return bool(steps)
 
 

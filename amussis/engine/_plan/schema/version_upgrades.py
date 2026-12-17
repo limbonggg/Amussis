@@ -17,6 +17,7 @@ from amussis.engine._plan.schema.normalize import (
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence, rename_key
 from amussis.base.repair import RepairReport
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.contracts.issues import utc_now
 
 V7_SCHEMA_VERSION = 7
@@ -65,7 +66,7 @@ def migrate_epics_to_clusters(plan: dict[str, Any]) -> None:
             "issue_ids": coerce_sequence(epic.get("issue_ids")),
             "auto": True,
             "cluster_key": f"epic::{name}",
-            "action": f"amussis plan focus {name}",
+            "action": f"amussis plan focus {quote_shell_arg(name)}",
             "user_modified": False,
             "created_at": epic.get("created_at", now),
             "updated_at": epic.get("updated_at", now),

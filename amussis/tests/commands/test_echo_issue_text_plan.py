@@ -21,6 +21,7 @@ import amussis.app.commands.plan.triage.display.layout as layout_mod
 import amussis.app.commands.plan.triage.display.progress as progress_mod
 import amussis.app.commands.plan.triage.stages.rendering as stage_rendering_mod
 from amussis.base.output.terminal import safe_display
+from amussis.base.shell_quoting import quote_shell_arg
 
 _HOSTILE = "\x1b[2J\x1b[31mFAKE\x07\u202e\nFORGED"
 _CLEAN = safe_display(_HOSTILE, limit=0)
@@ -122,7 +123,7 @@ def test_cluster_banner_sanitizes_name_summary_and_command(monkeypatch, capsys) 
     assert f"     Cluster: {_CLEAN}" in lines
     assert f"     {_CLEAN}" in lines
     assert f"     Run:      Run {_CLEAN}" in lines
-    assert f"     Drill in: amussis plan queue --cluster {_CLEAN}" in lines
+    assert f"     Drill in: amussis plan queue --cluster {quote_shell_arg(_CLEAN)}" in lines
     for line in lines:
         if "FAKE" in line:
             _assert_clean_line(line)

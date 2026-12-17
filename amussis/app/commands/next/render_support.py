@@ -19,6 +19,7 @@ from amussis.app.commands.helpers.rendering import (
 from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score, display_score_int
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.state_ops import is_review_defect_work_item
 from amussis.engine.scorecard.projection import scorecard_subjective_entries
 from amussis.engine.work_queue import group_queue_items, is_auto_fix_item, item_temporal, temporal_label
@@ -148,14 +149,15 @@ def _render_cluster_sample(members: list[dict]) -> None:
 
 def cluster_action_commands(cluster_name: str) -> dict[str, str]:
     """Return semantic cluster action commands independent of terminal labels."""
+    quoted_name = quote_shell_arg(cluster_name)
     return {
         "resolve_all": (
-            f'amussis plan resolve "{cluster_name}" '
+            f"amussis plan resolve {quoted_name} "
             '--note "<what you did>" --confirm'
         ),
-        "drill_in": f"amussis next --cluster {cluster_name} --count 10",
-        "focus": f"amussis plan focus {cluster_name}",
-        "skip": f"amussis plan skip {cluster_name}",
+        "drill_in": f"amussis next --cluster {quoted_name} --count 10",
+        "focus": f"amussis plan focus {quoted_name}",
+        "skip": f"amussis plan skip {quoted_name}",
     }
 
 

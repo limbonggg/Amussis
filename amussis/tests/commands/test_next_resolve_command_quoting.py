@@ -1,4 +1,4 @@
-"""Regression grid for shell-safe emitted ``plan resolve`` commands."""
+"""Regression grid for shell-safe emitted issue and cluster commands."""
 
 from __future__ import annotations
 
@@ -8,11 +8,21 @@ import subprocess
 
 import pytest
 
+import amussis.app.commands.helpers.queue_progress_render as queue_progress_render_mod
+import amussis.app.commands.next.render as next_render_mod
 import amussis.app.commands.next.render_nudges as nudges_mod
+import amussis.app.commands.next.render_support as render_support_mod
+import amussis.app.commands.plan.cluster.ops_display as cluster_ops_display_mod
+import amussis.app.commands.plan.queue_render as queue_render_mod
+import amussis.app.commands.plan.triage.confirmations.organize as organize_confirmation_mod
+from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 from amussis.base.exec_resolution import split_windows_command
 from amussis.cli import create_parser
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine._work_queue.helpers import primary_command_for_issue
+from amussis.engine._work_queue.plan_order import collapse_clusters
+from amussis.engine.plan_ops import create_cluster
 
 MARKER_NAME = "pwned"
 
@@ -25,6 +35,15 @@ HOSTILE_IDS = [
     pytest.param("smells::a b.py::f", id="space"),
     pytest.param("smells::a; touch pwned; b.py::f", id="semicolon"),
     pytest.param("smells::$(touch pwned).py::f", id="command-substitution"),
+]
+
+HOSTILE_CLUSTER_NAMES = [
+    pytest.param("xc$(touch pwned) y", id="command-substitution"),
+    pytest.param('xc"quoted" y', id="double-quote"),
+    pytest.param("xc`touch pwned` y", id="backtick"),
+    pytest.param("xc\\path y", id="backslash"),
+    pytest.param("xc\\", id="trailing-backslash"),
+    pytest.param("xc; touch pwned; y", id="semicolon"),
 ]
 
 
@@ -45,6 +64,302 @@ def _hint_commands(monkeypatch, capsys, item_id: str) -> tuple[str, str]:
     )
     skip = next(line for line in lines if line.startswith("amussis plan skip "))
     return resolve, skip
+
+
+def _command_from_line(line: str) -> str:
+    idx = line.find("amussis ")
+    assert idx >= 0, line
+    return line[idx:]
+
+
+def _cluster_emitted_commands(
+    monkeypatch, capsys, cluster_name: str
+) -> dict[str, tuple[str, list[str]]]:
+    plan = empty_plan()
+    cluster = create_cluster(plan, cluster_name, description="Cleanup")
+    assert cluster["name"] == cluster_name
+    plan["clusters"][cluster_name]["issue_ids"] = ["smells::src/a.py::x"]
+    plan["clusters"][cluster_name]["action_steps"] = [{"title": "Do work"}]
+
+    actions = render_support_mod.cluster_action_commands(cluster_name)
+    commands: dict[str, tuple[str, list[str]]] = {
+        "cluster_action.resolve_all": (
+            actions["resolve_all"],
+            [
+                "amussis",
+                "plan",
+                "resolve",
+                cluster_name,
+                "--note",
+                "<what you did>",
+                "--confirm",
+            ],
+        ),
+        "cluster_action.drill_in": (
+            actions["drill_in"],
+            ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
+        ),
+        "cluster_action.focus": (
+            actions["focus"],
+            ["amussis", "plan", "focus", cluster_name],
+        ),
+        "cluster_action.skip": (
+            actions["skip"],
+            ["amussis", "plan", "skip", cluster_name],
+        ),
+    }
+
+    monkeypatch.setattr(cluster_ops_display_mod, "colorize", lambda text, _style: text)
+    cluster_ops_display_mod._print_cluster_commands(cluster_name)
+    out = capsys.readouterr().out
+    ops_commands = [
+        _command_from_line(line)
+        for line in out.splitlines()
+        if "amussis " in line
+    ]
+    commands["cluster_show.resolve_all"] = (
+        next(c for c in ops_commands if c.startswith("amussis plan resolve ")),
+        [
+            "amussis",
+            "plan",
+            "resolve",
+            cluster_name,
+            "--note",
+            "<what you did>",
+            "--attest",
+            "...",
+        ],
+    )
+    commands["cluster_show.drill_in"] = (
+        next(c for c in ops_commands if c.startswith("amussis next ")),
+        ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
+    )
+    commands["cluster_show.skip"] = (
+        next(c for c in ops_commands if c.startswith("amussis plan skip ")),
+        ["amussis", "plan", "skip", cluster_name],
+    )
+
+    monkeypatch.setattr(queue_render_mod, "colorize", lambda text, _style: text)
+    queue_item = {
+        "id": f"cluster::{cluster_name}",
+        "cluster_name": cluster_name,
+        "summary": "Cluster summary",
+        "primary_command": "",
+        "member_count": 1,
+        "action_type": "manual_fix",
+        "members": [],
+    }
+    queue_render_mod._render_cluster_banner(queue_item, 1, set())
+    out = capsys.readouterr().out
+    drill_line = next(line for line in out.splitlines() if "Drill in:" in line)
+    commands["queue_banner.drill_in"] = (
+        _command_from_line(drill_line),
+        ["amussis", "plan", "queue", "--cluster", cluster_name],
+    )
+
+    for source, ephemeral in (
+        ("queue_progress.persisted_focus", False),
+        ("queue_progress.ephemeral_focus", True),
+    ):
+        block = queue_progress_render_mod.format_queue_block(
+            QueueBreakdown(
+                queue_total=1,
+                plan_ordered=1,
+                focus_cluster=cluster_name,
+                focus_cluster_count=1,
+                focus_cluster_total=1,
+                focus_ephemeral=ephemeral,
+            )
+        )
+        focus_line = next(
+            text for text, _style in block if "amussis next --cluster " in text
+        )
+        command = focus_line[focus_line.index("amussis next --cluster "):].rstrip("`")
+        commands[source] = (
+            command,
+            ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
+        )
+
+    action = "amussis autofix unused-imports --dry-run"
+    members = [
+        {
+            "id": f"unused::src/f{index}.py::u",
+            "detector": "unused",
+            "file": f"src/f{index}.py",
+            "summary": "Unused import",
+            "primary_command": action,
+            "detail": {},
+        }
+        for index in range(2)
+    ]
+    member_ids = [member["id"] for member in members]
+    autofix_plan = {
+        "clusters": {
+            cluster_name: {
+                "auto": True,
+                "action": action,
+                "action_type": "auto_fix",
+                "issue_ids": member_ids,
+            }
+        },
+        "queue_order": member_ids,
+    }
+    autofix_items = collapse_clusters(
+        [dict(member) for member in members], autofix_plan
+    )
+    assert len(autofix_items) == 1
+    assert autofix_items[0]["autofix_hint"] == action
+    commands["plan_order.autofix_hint"] = (
+        str(autofix_items[0]["primary_command"]),
+        ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
+    )
+
+    fallback_plan = {
+        "clusters": {
+            cluster_name: {
+                "auto": False,
+                "action": "",
+                "issue_ids": member_ids,
+            }
+        },
+        "queue_order": member_ids,
+    }
+    fallback_items = collapse_clusters(
+        [dict(member) for member in members], fallback_plan
+    )
+    assert len(fallback_items) == 1
+    assert fallback_items[0]["autofix_hint"] is None
+    commands["plan_order.fallback"] = (
+        str(fallback_items[0]["primary_command"]),
+        ["amussis", "next", "--cluster", cluster_name, "--count", "10"],
+    )
+
+    monkeypatch.setattr(
+        organize_confirmation_mod, "colorize", lambda text, _style: text
+    )
+    organize_plan = {
+        "clusters": {
+            cluster_name: {"depends_on_clusters": []},
+            "beta": {"depends_on_clusters": []},
+        }
+    }
+    organize_confirmation_mod._print_cluster_overlap_notes(
+        organize_plan, [(cluster_name, "beta", ["src/shared.py"])]
+    )
+    out = capsys.readouterr().out
+    organize_commands = [
+        _command_from_line(line)
+        for line in out.splitlines()
+        if "amussis plan cluster update " in line
+    ]
+    assert len(organize_commands) == 2
+    commands["organize.depends_on"] = (
+        organize_commands[0],
+        [
+            "amussis",
+            "plan",
+            "cluster",
+            "update",
+            "beta",
+            "--depends-on",
+            cluster_name,
+        ],
+    )
+    commands["organize.inverse"] = (
+        organize_commands[1],
+        [
+            "amussis",
+            "plan",
+            "cluster",
+            "update",
+            cluster_name,
+            "--depends-on",
+            "beta",
+        ],
+    )
+
+    monkeypatch.setattr(next_render_mod, "colorize", lambda text, _style: text)
+    monkeypatch.setattr(
+        next_render_mod, "read_contained_code_snippet", lambda *a, **k: None
+    )
+    monkeypatch.setattr(render_support_mod, "colorize", lambda text, _style: text)
+    issue_item = {
+        "id": "smells::src/a.py::x",
+        "detector": "smells",
+        "file": "src/a.py",
+        "summary": "Issue summary",
+        "confidence": "high",
+        "detail": {},
+        "primary_command": "",
+    }
+    next_render_mod.render_terminal_items(
+        [issue_item],
+        {},
+        {},
+        group="item",
+        explain=False,
+        plan=plan,
+        cluster_filter=cluster_name,
+    )
+    out = capsys.readouterr().out
+    step_line = next(line for line in out.splitlines() if "Step detail:" in line)
+    done_line = next(line for line in out.splitlines() if "Mark step done:" in line)
+    commands["next_drill.step_detail"] = (
+        _command_from_line(step_line),
+        ["amussis", "plan", "cluster", "show", cluster_name],
+    )
+    commands["next_drill.mark_step_done"] = (
+        _command_from_line(done_line),
+        [
+            "amussis",
+            "plan",
+            "cluster",
+            "update",
+            cluster_name,
+            "--done-step",
+            "N",
+        ],
+    )
+    return commands
+
+
+def _install_fake_amussis(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_amussis = bin_dir / "amussis"
+    argv_file = tmp_path / "argv.txt"
+    fake_amussis.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' \"$@\" > \"$AMUSSIS_ARGV_FILE\"\n",
+        encoding="utf-8",
+    )
+    fake_amussis.chmod(0o755)
+
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join(
+        [str(bin_dir), env.get("PATH", ""), "/usr/bin", "/bin"]
+    )
+    env["AMUSSIS_ARGV_FILE"] = str(argv_file)
+    return env, argv_file
+
+
+def _assert_posix_shell_commands_safe(commands: dict[str, str], tmp_path) -> None:
+    env, argv_file = _install_fake_amussis(tmp_path)
+    for source, command in commands.items():
+        argv_file.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, f"{source}: {result.stderr}"
+        assert not (tmp_path / MARKER_NAME).exists(), source
+        executed = argv_file.read_text(encoding="utf-8").splitlines()
+        assert executed == shlex.split(command)[1:], source
 
 
 @pytest.fixture(scope="module")
@@ -114,39 +429,7 @@ def test_posix_shell_executes_emitted_commands_without_substitution(
         "resolution_hint_resolve": hint_resolve,
         "resolution_hint_skip": hint_skip,
     }
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_amussis = bin_dir / "amussis"
-    argv_file = tmp_path / "argv.txt"
-    fake_amussis.write_text(
-        "#!/bin/sh\n"
-        "printf '%s\\n' \"$@\" > \"$AMUSSIS_ARGV_FILE\"\n",
-        encoding="utf-8",
-    )
-    fake_amussis.chmod(0o755)
-
-    env = os.environ.copy()
-    env["PATH"] = os.pathsep.join(
-        [str(bin_dir), env.get("PATH", ""), "/usr/bin", "/bin"]
-    )
-    env["AMUSSIS_ARGV_FILE"] = str(argv_file)
-
-    for source, command in commands.items():
-        argv_file.unlink(missing_ok=True)
-        result = subprocess.run(
-            ["/bin/sh", "-c", command],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert result.returncode == 0, f"{source}: {result.stderr}"
-        assert not (tmp_path / MARKER_NAME).exists(), source
-        executed = argv_file.read_text(encoding="utf-8").splitlines()
-        assert executed == shlex.split(command)[1:], source
+    _assert_posix_shell_commands_safe(commands, tmp_path)
 
 
 @pytest.mark.parametrize("item_id", HOSTILE_IDS)
@@ -173,3 +456,25 @@ def test_emitted_resolve_command_parser_round_trip_no_usage_exit(
         assert args.patterns == [item_id]
         assert args.note == "<what you did>"
         assert args.confirm is True
+
+
+@pytest.mark.parametrize("cluster_name", HOSTILE_CLUSTER_NAMES)
+def test_hostile_cluster_names_round_trip_through_shell_parsers(
+    cluster_name, monkeypatch, capsys
+) -> None:
+    commands = _cluster_emitted_commands(monkeypatch, capsys, cluster_name)
+    for source, (command, expected) in commands.items():
+        assert shlex.split(command) == expected, source
+        assert split_windows_command(command) == expected, source
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX /bin/sh quoting contract")
+@pytest.mark.parametrize("cluster_name", HOSTILE_CLUSTER_NAMES)
+def test_posix_shell_executes_cluster_commands_without_substitution(
+    cluster_name, monkeypatch, capsys, tmp_path
+) -> None:
+    commands = _cluster_emitted_commands(monkeypatch, capsys, cluster_name)
+    _assert_posix_shell_commands_safe(
+        {source: command for source, (command, _expected) in commands.items()},
+        tmp_path,
+    )

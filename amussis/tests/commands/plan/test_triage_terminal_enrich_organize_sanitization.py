@@ -25,6 +25,7 @@ from amussis.app.commands.plan.triage.stages import organize as organize_stage
 from amussis.app.commands.plan.triage.validation import organize_rendering
 from amussis.app.commands.plan.triage.validation.refusals import refuse_blocked
 from amussis.base.exception_sets import PlanGateBlockedError, TriageValidationError
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine._plan.triage.stages import evidence_parsing
 from amussis.engine._plan.triage.stages import helpers as stage_helpers
 from amussis.engine._plan.triage.validation.enrich_quality import (
@@ -336,8 +337,9 @@ def test_organize_confirmation_rows_sanitize_names_and_paths(monkeypatch, capsys
     assert f"      {CLEAN_PATH}\n" in output
     assert f"    {CLEAN}: 4 steps for 2 issues (2.0x)\n" in output
     assert f"    {CLEAN} ↔ right: 1 shared file(s)\n" in output
-    assert f"    amussis plan cluster update right --depends-on {CLEAN}\n" in output
-    assert f"    # or: amussis plan cluster update {CLEAN} --depends-on right\n" in output
+    quoted_clean = quote_shell_arg(CLEAN)
+    assert f"    amussis plan cluster update right --depends-on {quoted_clean}\n" in output
+    assert f"    # or: amussis plan cluster update {quoted_clean} --depends-on right\n" in output
     assert f"  Warning: {CLEAN} depends on itself.\n" in output
     assert f"    {CLEAN}: 1 steps, 0 issues\n" in output
     assert plan == before
