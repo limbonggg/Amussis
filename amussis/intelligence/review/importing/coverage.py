@@ -4,12 +4,9 @@ The reviewer reports, per dimension, which files it read and how much a batch
 cost. That data is untrusted input until it passes this boundary: a path is
 kept only when it is project-relative and resolves inside the project root
 (symlink escapes fail closed), and only for a dimension the language scores.
-There is deliberately no existence check and no file read -- containment is
-the entire safety property. The validated paths are consumed only by display
-and by the unreported-finding quarantine auto-resolve heuristic, which
-compares self-reported coverage against packet-joined expected evidence as a
-heuristic hint, never as proof of reading. What happens next depends on
-whose spelling it is: a reviewer's
+There is deliberately no existence check and no file read -- containment is the
+entire safety property; validated paths feed only display and the quarantine
+auto-resolve heuristic (self-reported hint, never proof). A reviewer's
 ``files_read`` are canonicalized to the resolved project-relative POSIX
 identity, so a symlink alias (``src/link.py`` for ``src/real.py``) and a
 doubled separator (``src//real.py``) measure as the single physical file they

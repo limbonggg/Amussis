@@ -131,18 +131,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
   now describes `AMUSSIS_REVIEW_ANCHOR_KEY` as blind-packet byte authenticity
   shared with the agent harness, not a blanket trust switch.
 - **TypeScript and Python detector denominators are measured, not finding
-  counts.** The prop detectors in both languages, plus the TypeScript
-  dead-export, deprecated-symbol, and pattern detectors, now report the
-  population they actually inspected (interfaces or functions for props, plus
-  exports, deprecated symbols, and areas) instead of echoing the finding count
-  or a matched-only subset, so clean or sparsely matched trees are honestly
-  weighted.
-- **Framework-specific detectors only count as coverage when the framework
-  is present.** Next.js, Astro, Svelte, and Vue scan phases no longer read
-  as missing detector coverage on projects that do not use the framework;
-  the measured-coverage ratio and the certification gate now reflect the
-  detectors that apply to the scanned project instead of every registered
-  phase.
+  counts.** TypeScript props counts candidate prop interfaces and passthrough
+  components; Python props counts candidate functions; TypeScript exports and
+  deprecated symbols count eligible files; and TypeScript pattern areas count
+  every readable source area. Clean or sparsely matched trees are no longer
+  omitted or weighted by their finding count, and pattern anomaly ratios now
+  include clean areas.
+- **Framework-specific detectors only count as coverage when they apply.**
+  Absent Next.js publishes measured-zero `nextjs`/`next_lint` coverage instead
+  of leaving declared detectors missing; Astro, Svelte, and Vue no longer
+  register no-op detector phases while keeping their source-extension and
+  detection support. A malformed or unreadable `package.json` keeps framework
+  coverage reduced instead of being mistaken for proven absence.
 - **A failed plan-reconcile save no longer leaks into the scan's final state
   write.** The scan restores the last successfully persisted state in place
   before its enclosing transaction flushes, so the failed reconcile mutation
@@ -956,10 +956,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   persisted legacy state: the reset policy is disabled — matching the strict
   target is not evidence of gaming — so no live reset policy remains and
   stale persisted notices no longer appear.
-- Rust's unsupported `cycles` detector and its always-clean `detect cycles`
-  command are removed: the Rust plugin no longer declares or advertises a
-  cycle analysis it never performed, so coverage no longer counts a detector
-  that always reported zero.
+- Rust's unsupported `cycles` scan detector is no longer declared or emitted
+  in phase potentials, so coverage no longer counts a cycle analysis that
+  always reported zero. The `detect cycles` command remains as an explicit
+  disabled diagnostic.
 - Synthetic `subjective::<dimension>` queue rows and the subjective
   deferral pacing built on them (`subjective_defer_meta`, the
   `auto/initial-review` / `auto/stale-review` mirror clusters):
