@@ -99,6 +99,27 @@ def test_mixed_test_config_naming_directory_is_not_charged(tmp_path):
     assert naming_stats["weighted_failures"] > 0.0
 
 
+def test_colocated_tests_do_not_shape_scored_naming_directory(tmp_path):
+    """Test naming conventions cannot charge a production directory."""
+    for index in range(15):
+        _write_source(tmp_path, f"src/feature/comp-{index}.ts")
+    for index in range(6):
+        _write_source(tmp_path, f"src/feature/CompTest{index}.test.ts")
+    for index in range(5):
+        _write_source(tmp_path, f"src/other/comp-{index}.ts")
+
+    issues, potentials = _scan_naming(tmp_path)
+
+    assert [issue for issue in issues if issue["detector"] == "naming"] == []
+    assert potentials["naming"] == 2
+
+    naming_stats = _naming_stats(issues, potentials)
+    assert naming_stats["potential"] == 2
+    assert naming_stats["pass_rate"] == 1.0
+    assert naming_stats["failing"] == 0
+    assert naming_stats["weighted_failures"] == 0.0
+
+
 def test_production_naming_directory_still_scores(tmp_path):
     _write_mixed_conventions(tmp_path, "src/feature")
 

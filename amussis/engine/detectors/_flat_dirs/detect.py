@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from amussis.engine.contracts.zones import FileZoneMap
+from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap
 
 from .config import (
     DEFAULT_THIN_WRAPPER_NAMES,
@@ -105,21 +105,30 @@ def detect_flat_dirs(
         settings = config or FlatDirDetectionConfig()
     files = file_finder(path)
     scan_root = path.resolve()
-    dir_counts, child_dirs = build_dir_stats(scan_root, files)
-    tracked_dirs = all_tracked_dirs(dir_counts, child_dirs)
+    scan_counts, scan_child_dirs = build_dir_stats(scan_root, files)
+    tracked_dirs = all_tracked_dirs(scan_counts, scan_child_dirs)
 
     thin_names = {name.lower() for name in settings.thin_wrapper_names}
     if not thin_names:
         thin_names = set(THIN_WRAPPER_NAMES)
 
     ordered_dirs = sorted(tracked_dirs)
-    scored_dirs = set(ordered_dirs)
+    scored_counts, scored_child_dirs = scan_counts, scan_child_dirs
+    scored_dirs = tracked_dirs
     if zone_map is not None:
-        scored_dirs = {
-            dir_path for dir_path in ordered_dirs if zone_map.has_scored_files(dir_path)
-        }
+        scored_files = [
+            filepath
+            for filepath in files
+            if zone_map.get(filepath) not in EXCLUDED_ZONES
+        ]
+        scored_counts, scored_child_dirs = build_dir_stats(scan_root, scored_files)
+        scored_dirs = all_tracked_dirs(scored_counts, scored_child_dirs)
     entries: list[dict] = []
     for dir_path in ordered_dirs:
+        if dir_path in scored_dirs:
+            dir_counts, child_dirs = scored_counts, scored_child_dirs
+        else:
+            dir_counts, child_dirs = scan_counts, scan_child_dirs
         file_count = int(dir_counts.get(dir_path, 0))
         direct_children = child_dirs.get(dir_path, set())
         direct_child_count = len(direct_children)

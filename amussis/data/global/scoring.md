@@ -372,7 +372,7 @@ Not all files are scored equally. Files are classified into zones, and most non-
 
 Issues in your test files, generated code, or vendored dependencies do not drag down your health score.
 
-Aggregate detectors can also report an informational finding outside the population they measured — for example, pattern fragmentation in a test-only area while the detector's denominator is production areas, or a naming/flat-directory check whose files are all in test, config, generated, or vendor zones. Those findings carry `scoring_excluded: true` and are never charged in lenient, strict, or verified-strict scoring. The marker is scan-owned measurement metadata, not an operator override; a later scan that measures the finding's population refreshes or removes it.
+Aggregate detectors can also report an informational finding outside the population they measured — for example, pattern fragmentation in a test-only area while the detector's denominator is production areas, or a naming/flat-directory check whose files are all in test, config, generated, or vendor zones. Those findings carry `scoring_excluded: true` and are never charged in lenient, strict, or verified-strict scoring. For scored directories, directory-level naming and flat-directory measurements use only the production/script files beneath them, so colocated test or config files cannot create charged production findings. The marker is scan-owned measurement metadata, not an operator override; a later scan that measures the finding's population refreshes or removes it.
 
 ## Test coverage evidence
 

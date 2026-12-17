@@ -98,6 +98,25 @@ def test_mixed_excluded_flat_dir_is_visible_but_not_charged(tmp_path):
     assert flat_stats["weighted_failures"] == 0.0
 
 
+def test_colocated_tests_do_not_shape_scored_flat_dir(tmp_path):
+    """Test files inside a production directory cannot create charged debt."""
+    _write_source(tmp_path, "src/feature/main.ts")
+    for index in range(20):
+        _write_source(tmp_path, f"src/feature/case{index}.test.ts")
+    _write_source(tmp_path, "src/other/main.ts")
+
+    issues, potentials = _scan_flat_dirs(tmp_path)
+
+    assert [issue for issue in issues if issue["detector"] == "flat_dirs"] == []
+    assert potentials["flat_dirs"] == 3
+
+    flat_stats = _flat_stats(issues, potentials)
+    assert flat_stats["potential"] == 3
+    assert flat_stats["pass_rate"] == 1.0
+    assert flat_stats["failing"] == 0
+    assert flat_stats["weighted_failures"] == 0.0
+
+
 def test_overloaded_production_flat_dir_still_scores(tmp_path):
     """Scored directories remain in the denominator and charge a failure."""
     for index in range(21):

@@ -135,7 +135,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   zone of the files beneath their directory/area; generated evidence is skipped
   before it can shape aggregate pattern results, and directories without any
   scored file beneath them no longer inflate the `flat_dirs` or `naming`
-  denominators. Scan-only findings in unscored areas stay visible with
+  denominators. For scored directories, directory-level measurements use only
+  production/script files, so colocated test/config files cannot create charged
+  findings. Scan-only findings in unscored areas stay visible with
   `scoring_excluded` metadata instead of charging production scoring
   denominators.
 - **TypeScript and Python detector denominators are measured, not finding

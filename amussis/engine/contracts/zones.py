@@ -286,15 +286,6 @@ class FileZoneMap:
                 )
         return PurePath(rel_path)
 
-    def has_scored_files(self, path: str) -> bool:
-        """Whether any file beneath a directory belongs to a scored zone."""
-        directory = self._relative_directory(path)
-        return any(
-            zone not in EXCLUDED_ZONES
-            for file_path, zone in self._rel_map.items()
-            if PurePath(file_path).is_relative_to(directory)
-        )
-
     def get_directory(self, path: str) -> Zone:
         """Get the common zone for classified files beneath a directory."""
         directory = self._relative_directory(path)

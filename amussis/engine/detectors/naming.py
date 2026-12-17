@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
-from amussis.engine.contracts.zones import FileZoneMap
+from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap
 
 
 def _classify_convention(filename: str) -> str | None:
@@ -43,30 +43,42 @@ def detect_naming_inconsistencies(
     all_skip_dirs = skip_dirs or set()
     files = file_finder(path)
 
-    dir_files: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    def _group(filepaths) -> dict[str, dict[str, list[str]]]:
+        grouped: dict[str, dict[str, list[str]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
+        for filepath in filepaths:
+            p = Path(filepath)
+            dirname = str(p.parent)
+            rdir = rel_to_project(dirname)
+            filename = p.name
 
-    for filepath in files:
-        p = Path(filepath)
-        dirname = str(p.parent)
-        rdir = rel_to_project(dirname)
-        filename = p.name
+            if filename in all_skip_names:
+                continue
+            if rdir in all_skip_dirs:
+                continue
 
-        if filename in all_skip_names:
-            continue
-        if rdir in all_skip_dirs:
-            continue
+            convention = _classify_convention(filename)
+            if convention:
+                grouped[dirname][convention].append(filename)
+        return grouped
 
-        convention = _classify_convention(filename)
-        if convention:
-            dir_files[dirname][convention].append(filename)
-
-    scored_dirs = set(dir_files)
+    scan_dir_files = _group(files)
     if zone_map is not None:
-        scored_dirs = {
-            dirname for dirname in dir_files if zone_map.has_scored_files(dirname)
-        }
+        scored_dir_files = _group(
+            filepath for filepath in files if zone_map.get(filepath) not in EXCLUDED_ZONES
+        )
+    else:
+        scored_dir_files = scan_dir_files
+    scored_dirs = set(scored_dir_files)
     entries = []
-    for dirname, conventions in dir_files.items():
+    for dirname, scan_conventions in scan_dir_files.items():
+        scoring_excluded = zone_map is not None and dirname not in scored_dirs
+        conventions = (
+            scan_conventions
+            if scoring_excluded
+            else scored_dir_files.get(dirname, {})
+        )
         if len(conventions) < 2:
             continue
 
@@ -91,7 +103,7 @@ def detect_naming_inconsistencies(
                 "total_files": total,
                 "outliers": sorted(conv_files)[:10],
             }
-            if zone_map is not None and dirname not in scored_dirs:
+            if scoring_excluded:
                 entry["scoring_excluded"] = True
             entries.append(entry)
 
