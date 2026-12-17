@@ -48,7 +48,7 @@ def _fixture_project(tmp_path: Path) -> Path:
     return root
 
 
-def _scanned_project(tmp_path: Path) -> Path:
+def _scanned_project(tmp_path: Path, *, legacy: bool = True) -> Path:
     from amussis.engine._state.schema import empty_state
 
     root = _fixture_project(tmp_path)
@@ -60,9 +60,8 @@ def _scanned_project(tmp_path: Path) -> Path:
     state["scan_count"] = 1
     state["overall_score"] = 90.0
     state["strict_score"] = 84.0
-    (state_dir / "state-python.json").write_text(
-        json.dumps(state), encoding="utf-8"
-    )
+    filename = "state-python.json" if legacy else "state.json"
+    (state_dir / filename).write_text(json.dumps(state), encoding="utf-8")
     return root
 
 
@@ -571,7 +570,7 @@ class TestC9ReviewFormatRefusal:
         assert "--coverage" in result.stderr
 
     def test_coverage_json_still_accepted(self, tmp_path: Path):
-        root = _scanned_project(tmp_path)
+        root = _scanned_project(tmp_path, legacy=False)
         result = _run_cli(
             tmp_path, root, "review", "--coverage", "--format", "json"
         )
