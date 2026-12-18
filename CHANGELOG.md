@@ -557,6 +557,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **Skill document version reset to v1 for the 0.1.2 baseline.**
+  `SKILL_VERSION` and the bundled `SKILL.md` stamp start at 1 after the
+  pre-release counter ended at 53; future revisions increment monotonically
+  from 1. Pre-0.1.2 installs with a higher stamp are treated as newer by
+  `amussis skill install` and migrate once with `amussis skill install
+  --force`.
 - **Deterministic parallel scan phase execution (`AMUSSIS_SCAN_WORKERS`).**
   Independent detector phases now run concurrently across worker threads backed
   by a thread-safe `FileTextCache`, preserving deterministic phase-order
@@ -584,7 +590,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   the single reviewer input.
 - **Skill guide enrichment wording corrected.** The guide and enrich prompt now
   require an extension-bearing slashed path such as `src/app.py` (extensionless
-  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 1 and the
+  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 52 and the
   bundled copy is synced.
 - **Language presentation names three tiers.** Documentation now presents
   3 deep plugins (Python, TypeScript, Rust), 5 standard plugins (C#, C++,

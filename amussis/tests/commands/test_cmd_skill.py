@@ -116,6 +116,27 @@ class TestSkillInstall:
         cmd_skill(_install_args(tmp_path, force=True))
         assert target.read_bytes() == _bundled_bytes()
 
+    def test_pre_reset_skill_stamp_requires_explicit_force_migration(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        from amussis.app.commands.skill import cmd_skill
+
+        target = _target(tmp_path / ".agents" / "skills")
+        target.parent.mkdir(parents=True)
+        legacy = _stamped(53)
+        target.write_text(legacy, encoding="utf-8")
+
+        with pytest.raises(UsageError) as excinfo:
+            cmd_skill(_install_args(tmp_path))
+        assert excinfo.value.exit_code == 2
+        assert "0.1.2 skill-version reset" in str(excinfo.value)
+        assert "--force" in str(excinfo.value)
+        assert target.read_text(encoding="utf-8") == legacy
+
+        cmd_skill(_install_args(tmp_path, force=True))
+        assert target.read_bytes() == _bundled_bytes()
+
     def test_newer_version_stamp_refused_until_force(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
