@@ -126,7 +126,9 @@ def trusted_dimension_overlay_pins(project_root: Path | None = None) -> dict[str
     raw = load_operator_config().get(TRUSTED_DIMENSION_OVERLAYS_KEY)
     if not isinstance(raw, dict):
         if raw is not None:
-            logger.warning("Operator config %r is not an object; ignoring it.", TRUSTED_DIMENSION_OVERLAYS_KEY)
+            logger.warning(
+                "Trusted dimension overlays setting is not an object; ignoring it."
+            )
         return {}
     return {
         path: digest.strip().lower()

@@ -49,10 +49,12 @@ from amussis.app.commands.scan.workflow_reporting import (
     resolve_noise_snapshot,
 )
 from amussis.base.config import ConfigView
+from amussis.base.exception_sets import CommandError
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import disable_file_cache, enable_file_cache, get_exclusions
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.app.commands.scan.changed_since import (
+    ChangedSinceDiscoveryError,
     NoChangedFilesError,
     deleted_files_match_available_language,
     filter_issues_to_scoped_files,
@@ -271,9 +273,12 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     deleted_since_ref: str | None = None
     if changed_since_ref is not None and changed_files is not None:
         if lang_config is not None:
-            scoped_files = filter_supported_changed_files(
-                lang_config, path, changed_files, project_root=project_root
-            )
+            try:
+                scoped_files = filter_supported_changed_files(
+                    lang_config, path, changed_files, project_root=project_root
+                )
+            except ChangedSinceDiscoveryError as exc:
+                raise CommandError(str(exc)) from exc
             if not scoped_files:
                 raise NoChangedFilesError(changed_since_ref)
             if is_deleted_only_scope(scoped_files, project_root):

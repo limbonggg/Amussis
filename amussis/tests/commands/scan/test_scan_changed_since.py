@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from amussis.app.commands.scan.changed_since import (
+    ChangedSinceDiscoveryError,
     deleted_files_match_available_language,
     filter_issues_to_scoped_files,
     filter_supported_changed_files,
@@ -311,21 +312,22 @@ class TestGitChangedFilesHelper(unittest.TestCase):
             _, root_files = resolve_changed_since_files(args, root, root)
             self.assertEqual(root_files, frozenset({"other/gone.py", "sub/gone.py"}))
 
-    def test_filter_supported_changed_files_finder_failure_yields_empty(self) -> None:
+    def test_filter_supported_changed_files_finder_failure_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
 
             def _boom(_path: Path) -> list[str]:
                 raise OSError("finder failed")
 
-            lang = SimpleNamespace(file_finder=_boom, extensions=[".py"])
-            result = filter_supported_changed_files(
-                lang,
-                root,
-                frozenset({"deleted.py"}),
-                project_root=root,
-            )
-            self.assertEqual(result, frozenset())
+            lang = SimpleNamespace(name="python", file_finder=_boom, extensions=[".py"])
+            with self.assertRaises(ChangedSinceDiscoveryError) as excinfo:
+                filter_supported_changed_files(
+                    lang,
+                    root,
+                    frozenset({"deleted.py"}),
+                    project_root=root,
+                )
+            self.assertIn("finder failed", str(excinfo.exception))
 
     def test_deleted_only_scope_helpers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -417,7 +419,7 @@ class TestScopedDiscoveryAndMerge(unittest.TestCase):
 
     def test_scoped_files_scope_filters_discovery_and_restores(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             (root / "a.py").write_text("a = 1\n", encoding="utf-8")
             (root / "b.py").write_text("b = 2\n", encoding="utf-8")
             rt = make_runtime_context()
@@ -531,6 +533,9 @@ class TestScanChangedSinceCLI(unittest.TestCase):
             **child_sandbox_env(),
             "PATH": os.environ.get("PATH", ""),
             "HOME": str(repo),
+            "USERPROFILE": str(repo),
+            "APPDATA": str(repo / "AppData" / "Roaming"),
+            "LOCALAPPDATA": str(repo / "AppData" / "Local"),
             "PYTHONPATH": os.pathsep.join(python_path),
             "PYTHONDONTWRITEBYTECODE": "1",
             "NO_COLOR": "1",
@@ -543,6 +548,17 @@ class TestScanChangedSinceCLI(unittest.TestCase):
             "GIT_CONFIG_NOSYSTEM": "1",
             "LC_ALL": "C",
         }
+        for name in (
+            "SYSTEMROOT",
+            "SYSTEMDRIVE",
+            "PATHEXT",
+            "COMSPEC",
+            "TEMP",
+            "TMP",
+        ):
+            value = os.environ.get(name)
+            if value:
+                env[name] = value
         return subprocess.run(
             [sys.executable, "-m", "amussis", *args],
             cwd=repo,

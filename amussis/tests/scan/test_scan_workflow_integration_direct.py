@@ -14,6 +14,8 @@ from amussis.app.commands.review.importing.flags import (
     mark_manual_override_assessments_provisional,
 )
 from amussis.app.commands.scan.cmd import _print_expired_provisional_overrides
+from amussis.app.commands.scan import workflow as scan_workflow_mod
+from amussis.app.commands.scan.changed_since import ChangedSinceDiscoveryError
 from amussis.app.commands.scan.workflow import (
     merge_scan_results,
     prepare_scan_runtime,
@@ -26,7 +28,7 @@ from amussis.app.commands.scan.workflow_reporting import (
 from amussis.base.discovery.file_paths import rel
 
 from amussis.base.config import ConfigView, load_config
-from amussis.base.exception_sets import TargetOutsideProjectError
+from amussis.base.exception_sets import CommandError, TargetOutsideProjectError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.policy.stale import current_unscored_ids
 from amussis.engine.contracts.state_reads import scan_path_of
@@ -41,6 +43,44 @@ from amussis.languages._framework.runtime_support.runtime import (
     make_lang_run,
 )
 from amussis.languages.typescript import TypeScriptConfig
+
+
+def test_prepare_scan_runtime_surfaces_changed_since_finder_failure(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    args = SimpleNamespace(
+        path=str(tmp_path),
+        runtime=runtime,
+        lang=None,
+        reset_subjective=False,
+        skip_slow=False,
+        profile=None,
+        changed_since="HEAD",
+    )
+    monkeypatch.setattr(
+        scan_workflow_mod,
+        "resolve_changed_since_files",
+        lambda *_args, **_kwargs: ("HEAD", frozenset({"foo.py"})),
+    )
+    monkeypatch.setattr(
+        scan_workflow_mod,
+        "resolve_lang",
+        lambda _args: SimpleNamespace(name="python"),
+    )
+
+    def _boom(*_args, **_kwargs):
+        raise ChangedSinceDiscoveryError(
+            "File discovery failed while filtering python files for --changed-since: boom"
+        )
+
+    monkeypatch.setattr(
+        scan_workflow_mod, "filter_supported_changed_files", _boom
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        with pytest.raises(CommandError, match="File discovery failed"):
+            prepare_scan_runtime(args)
 
 
 def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):

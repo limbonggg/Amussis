@@ -33,6 +33,10 @@ class NoChangedFilesError(Exception):
         self.ref = ref
 
 
+class ChangedSinceDiscoveryError(Exception):
+    """Raised when language file discovery fails while filtering changed files."""
+
+
 def validate_changed_since_arg(args: argparse.Namespace) -> str | None:
     """Validate ``args.changed_since`` if provided; raise ``UsageError`` (exit 2) if invalid."""
     raw = getattr(args, "changed_since", None)
@@ -133,8 +137,12 @@ def filter_supported_changed_files(
     with scoped_files_scope(changed_files):
         try:
             discovered = finder(scan_path)
-        except (OSError, ValueError, RuntimeError, AttributeError):
-            return frozenset()
+        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+            language = getattr(lang_config, "name", "selected language")
+            raise ChangedSinceDiscoveryError(
+                f"File discovery failed while filtering {language} files for "
+                f"--changed-since: {exc}"
+            ) from exc
     supported = {
         normalize_path_separators(item).removeprefix("./")
         for item in discovered
@@ -257,6 +265,7 @@ def print_changed_since_disclosure(ref: str, files: frozenset[str]) -> None:
 
 
 __all__ = [
+    "ChangedSinceDiscoveryError",
     "NoChangedFilesError",
     "deleted_files_match_available_language",
     "filter_issues_to_scoped_files",

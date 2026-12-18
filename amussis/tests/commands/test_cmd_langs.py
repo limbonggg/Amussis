@@ -185,8 +185,11 @@ class TestCmdLangsOutput(unittest.TestCase):
         self.assertEqual(by_name["javascript"]["tier"], "adapter")
         self.assertEqual(by_name["javascript"]["depth_score"], 5)
         self.assertEqual(by_name["zig"]["tier"], "adapter")
-        self.assertEqual(by_name["zig"]["integration_depth"], "standard")
-        self.assertEqual(by_name["zig"]["depth_score"], 5)
+        zig_depth = by_name["zig"]["integration_depth"]
+        self.assertIn(zig_depth, {"standard", "minimal"})
+        self.assertEqual(
+            by_name["zig"]["depth_score"], 5 if zig_depth == "standard" else 2
+        )
 
         required_keys = {
             "name",

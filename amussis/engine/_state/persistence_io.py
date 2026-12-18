@@ -141,25 +141,20 @@ def _write_state_file(
                 quarantined = support.quarantine_owned_sqlite(db_path)
                 if quarantined is not None:
                     logger.warning(
-                        "Quarantined corrupt SQLite state %s -> %s; retrying",
-                        db_path,
-                        quarantined,
+                        "Quarantined corrupt SQLite state and retrying with a "
+                        "fresh database."
                     )
                 sqlite_store.save_state_sqlite(
                     db_path, parsed_state, content_sha256=digest
                 )
             try:
                 safe_write_text(state_path, content, durable=True)
-            except OSError as mirror_error:
+            except OSError:
                 logger.warning(
-                    "SQLite state committed to %s; JSON mirror %s failed: %s",
-                    db_path,
-                    state_path,
-                    mirror_error,
+                    "SQLite state committed, but JSON mirror could not be written."
                 )
                 print(
-                    f"  Warning: SQLite state saved, but JSON mirror {state_path} "
-                    f"could not be written: {mirror_error}",
+                    "  Warning: SQLite state saved, but JSON mirror could not be written.",
                     file=sys.stderr,
                 )
         else:
