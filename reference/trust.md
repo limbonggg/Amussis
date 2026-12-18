@@ -184,12 +184,12 @@ project installed, executed as trusted code. Bare tool names (`cargo`,
 tree: the *leading* executable token of each bare lookup goes through
 `amussis.base.exec_resolution.resolve_tool_path`, which searches absolute
 `PATH` entries outside the scan root only, on every platform. That scoping
-covers the leading token only. Secondary pipeline tokens (`find … | xargs
-shellcheck`) are looked up by the shell itself, and
-`.cmd`/`.bat` shims (`npx.CMD`, `tsc.CMD`) run through `cmd.exe`: both are
-shell/cmd-mediated execution, governed by the operator's declared
-tool-execution consent (`--allow-tool-execution`), not by the zero-consent
-inert path. The
+covers the leading token only. No built-in adapter currently declares a shell
+pipeline; a third-party tool spec that does still has its secondary pipeline
+tokens looked up by the shell itself. `.cmd`/`.bat` shims (`npx.CMD`,
+`tsc.CMD`) run through `cmd.exe`: both are shell/cmd-mediated execution,
+governed by the operator's declared tool-execution consent
+(`--allow-tool-execution`), not by the zero-consent inert path. The
 `npx jscpd` fallback is pinned to an exact version (`jscpd@5.4.3`), never
 the mutable registry latest. The TypeScript unused-declaration check
 prefers the local `node_modules/.bin/tsc` and falls back to

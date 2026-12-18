@@ -57,6 +57,56 @@ def test_member_commands_preserve_checks_without_selecting_siblings(tmp_path, co
     assert scope_cargo_command(command, workspace) == command
 
 
+def test_cargo_commands_carry_no_shell_redirection():
+    from amussis.languages.rust.tools import (
+        CARGO_ERROR_DEFAULT_FEATURES_CMD,
+        CLIPPY_BACKLOG_CMD,
+        RUSTDOC_WARNING_CMD,
+        build_rustdoc_warning_cmd,
+    )
+
+    commands = (
+        CARGO_ERROR_CMD,
+        CARGO_ERROR_DEFAULT_FEATURES_CMD,
+        CLIPPY_WARNING_CMD,
+        CLIPPY_BACKLOG_CMD,
+        RUSTDOC_WARNING_CMD,
+        RUSTDOC_CONSOLIDATED_CMD,
+        build_rustdoc_warning_cmd("demo-crate"),
+    )
+    assert all("2>&1" not in command for command in commands)
+
+
+def test_run_cargo_result_spawns_direct_argv_without_redirection(tmp_path, monkeypatch):
+    from amussis.languages._framework.generic_parts import tool_runner
+    from amussis.languages.rust.tools import run_cargo_result
+    from amussis.languages.rust.tools_messages import parse_clippy_messages
+
+    workspace = workspace_with_members(tmp_path / "workspace")
+    captured: list = []
+
+    def runner(args, **kwargs):
+        captured.append((args, kwargs))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(
+        tool_runner, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/cargo"
+    )
+    result = run_cargo_result(
+        CLIPPY_WARNING_CMD,
+        workspace / "a",
+        parse_clippy_messages,
+        run_subprocess=runner,
+    )
+
+    assert result.status == "empty"
+    args, kwargs = captured[0]
+    assert args[0] == "/usr/bin/cargo"
+    assert "2>&1" not in args
+    assert "/bin/sh" not in args and "cmd.exe" not in args
+    assert kwargs["shell"] is False
+
+
 @pytest.mark.parametrize("member_scan", [False, True])
 def test_rustdoc_scopes_members_and_accepts_metadata_stderr(tmp_path, member_scan):
     workspace = workspace_with_members(tmp_path / "workspace")

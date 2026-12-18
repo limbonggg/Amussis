@@ -21,7 +21,7 @@ def _pmd_threads_arg(raw: str | None = None) -> str:
 
 PMD_COMMAND = (
     "pmd check -d . -R rulesets/java/quickstart.xml "
-    f"{_pmd_threads_arg()} -f text 2>&1"
+    f"{_pmd_threads_arg()} -f text"
 )
 
 generic_tool_lang(

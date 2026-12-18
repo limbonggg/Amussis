@@ -119,6 +119,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Built-in tool adapters run as literal argv.** Erlang, Java, Lua, Perl, and
+  Rust tool specs no longer append `2>&1`; the runner already captures both
+  streams and uses stderr when stdout is empty. Quoted shell metacharacters are
+  treated as literal arguments, and the leading-token-hardened shell fallback
+  remains only for third-party specs that declare an actual shell pipeline.
 - **Certified policy requires a drained work queue.** `amussis check` under
   the default `certified` policy reports `queue_not_drained` while any work
   item is open; `--policy mechanical-only` remains the explicit lower gate and

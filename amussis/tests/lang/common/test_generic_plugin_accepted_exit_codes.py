@@ -236,6 +236,11 @@ _CASES = (
 )
 
 
+_DIRECT_ARGV_CASES = tuple(
+    case for case in _CASES if case.language in {"erlang", "java", "lua", "perl"}
+)
+
+
 def _lang_stub() -> SimpleNamespace:
     return SimpleNamespace(
         detector_coverage={},
@@ -253,12 +258,13 @@ def _install_runner(
     *,
     returncode: int,
     output: str,
+    stderr: str = "",
     calls: list[list[str]],
 ) -> None:
     def fake_run(argv, **_kwargs):
         calls.append(argv)
         return subprocess.CompletedProcess(
-            argv, returncode, stdout=output, stderr=""
+            argv, returncode, stdout=output, stderr=stderr
         )
 
     monkeypatch.setattr(tool_runner_mod, "run_bounded", fake_run)
@@ -287,6 +293,54 @@ def test_perlcritic_command_uses_gnu_compatible_verbose_format() -> None:
     case = next(case for case in _CASES if case.language == "perl")
     cmd = _phase_freevar(_phase(case), "cmd")
     assert "--verbose 1" in cmd
+
+
+@pytest.mark.parametrize(
+    "case",
+    _DIRECT_ARGV_CASES,
+    ids=lambda case: f"{case.language}:{case.detector_id}",
+)
+def test_builtin_tool_commands_spawn_direct_argv_and_preserve_stream_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: _Case,
+) -> None:
+    phase = _phase(case)
+    cmd = _phase_freevar(phase, "cmd")
+    assert "2>&1" not in cmd
+    accepted_code = case.probe_codes[-1]
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        calls: list[list[str]] = []
+        _install_runner(
+            monkeypatch,
+            returncode=accepted_code,
+            output="",
+            stderr=case.output,
+            calls=calls,
+        )
+        lang = _lang_stub()
+        issues, _signals = phase.run(tmp_path, lang)
+
+        assert calls
+        argv = calls[0]
+        assert argv[0] == "/usr/bin/tool"
+        assert len(issues) == 1
+        assert issues[0]["summary"] == "problem"
+
+        calls = []
+        _install_runner(
+            monkeypatch,
+            returncode=accepted_code,
+            output=case.output,
+            stderr="src/stderr_only.txt:99:1: stderr diagnostic\n",
+            calls=calls,
+        )
+        lang = _lang_stub()
+        issues, _signals = phase.run(tmp_path, lang)
+
+        assert len(issues) == 1
+        assert [issue["summary"] for issue in issues] == ["problem"]
 
 
 @pytest.mark.parametrize(

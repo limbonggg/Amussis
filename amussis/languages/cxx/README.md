@@ -102,7 +102,7 @@ cppcheck --version
 
 If `cppcheck` is missing or times out, the scan still completes, but detector coverage for `cppcheck_issue` is reduced.
 
-On Windows, cppcheck and clang-tidy are spawned as a literal argv list (tool resolved outside the scanned tree, no shell): a hostile filename such as `x&calc.exe&.cpp` stays one argument instead of becoming a `cmd.exe` operator. The `cppcheck_issue` phase passes `--inline-suppr`, so suppression comments in scanned sources are honoured there. Adapters that still declare shell metacharacters (for example `2>&1`) run through the platform shell with only the leading command resolved outside the tree, so secondary bare commands can be selected from the scanned root on Windows and those scans require trust in the tree; the Bash adapter instead invokes ShellCheck with target files directly.
+On Windows, cppcheck and clang-tidy are spawned as a literal argv list (tool resolved outside the scanned tree, no shell): a hostile filename such as `x&calc.exe&.cpp` stays one argument instead of becoming a `cmd.exe` operator. The `cppcheck_issue` phase passes `--inline-suppr`, so suppression comments in scanned sources are honoured there. A third-party adapter that declares shell metacharacters (none of the built-in adapters does today) runs through the platform shell with only the leading command resolved outside the tree, so secondary bare commands can be selected from the scanned root on Windows and those scans require trust in the tree; the Bash adapter invokes ShellCheck with target files directly.
 
 ### 4. Python environment
 

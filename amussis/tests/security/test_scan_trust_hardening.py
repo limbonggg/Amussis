@@ -144,9 +144,10 @@ def test_run_tool_result_refuses_bare_unresolvable_without_executing(
 
 
 def test_shell_arm_rewrites_leading_bare_tool_outside_tree(tmp_path: Path) -> None:
-    # Generic tools ship ``dialyzer ... 2>&1``: the shell arm must rewrite
-    # argv0 to the resolved outside-tree path, never leave it bare for the
-    # shell's cwd-first lookup (Windows CreateProcess).
+    # A third-party shell-meta command (unquoted ``2>&1``) still reaches
+    # the shell arm, which must rewrite argv0 to the resolved outside-tree
+    # path, never leave it bare for the shell's cwd-first lookup (Windows
+    # CreateProcess).
     repo = tmp_path / "repo"
     repo.mkdir()
     _executable(repo / "dialyzer", "echo hijacked\n")

@@ -8,7 +8,7 @@ generic_tool_lang(
     tools=[
         {
             "label": "luacheck",
-            "cmd": "luacheck . --formatter=plain 2>&1",
+            "cmd": "luacheck . --formatter=plain",
             "fmt": "gnu",
             "id": "luacheck_warning",
             "tier": 2,
