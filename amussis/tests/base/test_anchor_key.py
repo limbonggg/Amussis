@@ -110,7 +110,8 @@ class TestAnchorKeyHardening(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(created.path.parent.stat().st_mode), 0o700)
         original = created.path.read_text(encoding="utf-8")
 
-        os.chmod(created.path, 0o640)
+        loose_read_mode = 0o600 | stat.S_IRGRP
+        os.chmod(created.path, loose_read_mode)
         self.assertIsNone(read_operator_anchor_key(config_path=cfg))
 
         repaired = init_review_anchor_key(config_path=cfg)
@@ -121,7 +122,8 @@ class TestAnchorKeyHardening(unittest.TestCase):
         self.assertEqual(repaired.path.read_text(encoding="utf-8"), original)
         self.assertIsNotNone(read_operator_anchor_key(config_path=cfg))
 
-        os.chmod(repaired.path, 0o660)
+        loose_read_write_mode = 0o600 | stat.S_IRGRP | stat.S_IWGRP
+        os.chmod(repaired.path, loose_read_write_mode)
         rotated = init_review_anchor_key(config_path=cfg, force=True)
         self.assertTrue(rotated.overwritten)
         self.assertEqual(stat.S_IMODE(rotated.path.stat().st_mode), 0o600)
