@@ -102,6 +102,9 @@ def test_import_manual_override_requires_attestation(tmp_path, capsys):
         )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "--manual-override requires --attest" in err
+    assert "Hint: rerun with a substantive --attest statement" in err
+    assert "Manual override after reviewing the blind-packet findings." in err
+    assert "<why" not in err
 
 
 def test_import_manual_override_allows_untrusted_assessments(tmp_path):
@@ -188,7 +191,7 @@ def test_import_attested_external_requires_nonempty_attest(tmp_path, capsys):
         )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "--attested-external requires a non-empty --attest" in err
-    assert "Hint: rerun with the required attestation template" in err
+    assert "Hint: rerun with a substantive --attest statement" in err
     assert "review --validate-import" in err
 
 
@@ -215,6 +218,53 @@ def test_import_attested_external_rejects_untrusted_provenance(tmp_path, capsys)
     assert "--attested-external requires valid blind packet provenance" in err
     assert "Hint: if provenance is valid, rerun with" in err
     assert "Issues-only fallback" in err
+
+
+def test_import_attested_external_accepts_uppercase_packet_sha256(tmp_path, monkeypatch):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (
+        _blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        payload = {
+            "issues": [],
+            "assessments": {"naming_quality": 100},
+            "dimension_judgment": {
+                "naming_quality": {
+                    "dimension_character": "mixed",
+                    "score_rationale": "evidence based test fixture",
+                }
+            },
+            "dimension_notes": {
+                "naming_quality": {
+                    "issues_preventing_higher_score": "residual generic names in two modules"
+                }
+            },
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "claude",
+                "packet_sha256": packet_hash.upper(),
+                "packet_hmac": packet_hmac,
+            },
+        }
+        issues_path = tmp_path / "issues_upper_sha.json"
+        issues_path.write_text(json.dumps(payload))
+
+        parsed = load_import_issues_data(
+            str(issues_path),
+            options=ImportParseOptions(
+                attested_external=True,
+                manual_attest=(
+                    "I validated this review was completed without awareness of overall score "
+                    "and is unbiased."
+                ),
+            ),
+        )
+    assert parsed["assessments"]["naming_quality"] == 100
+    policy = parsed.get("_assessment_policy", {})
+    assert policy["mode"] == "attested_external"
+    assert policy["trusted"] is True
 
 
 def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monkeypatch):
@@ -266,7 +316,7 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monk
 def test_import_attested_external_rejects_empty_attestation(
     tmp_path, capsys, monkeypatch
 ):
-    """Attested-external needs a non-empty operator --attest.
+    """Attested-external needs a substantive operator --attest (>= 10 chars, not placeholder).
 
     (The old negation-aware phrase matching -- refusing an attestation
     that negated 'without awareness'/'unbiased' -- was phrase theater:

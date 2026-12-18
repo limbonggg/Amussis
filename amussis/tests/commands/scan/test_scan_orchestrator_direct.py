@@ -118,6 +118,8 @@ def test_run_scan_generation_uses_planning_scan_surface(monkeypatch) -> None:
         args=SimpleNamespace(lang=None),
         state={},
         config={},
+        changed_since_ref=None,
+        scoped_files=None,
     )
 
     issues, potentials, metrics = scan_workflow_mod.run_scan_generation(runtime)

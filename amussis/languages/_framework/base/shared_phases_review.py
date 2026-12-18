@@ -11,16 +11,9 @@ from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.detectors.dupes import detect_duplicates
-from amussis.engine.detectors.jscpd_adapter import (
-    JscpdResult,
-    detect_with_jscpd_result,
-)
-from amussis.engine.detectors.security.detector import (
-    detect_security_issues as _engine_detect_security_issues,
-)
-from amussis.engine.detectors.test_coverage.degradation import (
-    hook_degradation_tracker,
-)
+from amussis.engine.detectors.jscpd_adapter import JscpdResult, detect_with_jscpd_result
+from amussis.engine.detectors.security.detector import detect_security_issues as _engine_detect_security_issues
+from amussis.engine.detectors.test_coverage.degradation import hook_degradation_tracker
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap, filter_entries
 from amussis.languages._framework.base.shared_phases_cache import (
@@ -59,6 +52,7 @@ from amussis.languages._framework.base.types import (
 from amussis.languages._framework.issue_factories import make_dupe_issues
 from amussis.state_io import Issue
 from .shared_phases_helpers import (
+    _COVERAGE_LOCK,
     _entries_to_issues,
     _filter_boilerplate_entries_by_zone,
     _find_external_test_files,
@@ -100,7 +94,6 @@ def _filter_typed_detector_entries(
     the legacy annotation without copying or mutating detector payloads.
     """
     return filter_entries(zone_map, cast(list[dict[str, Any]], entries), detector)
-
 
 
 def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
@@ -162,7 +155,10 @@ def phase_boilerplate_duplication(
     )
     refusal: str | None = None
     if entries is None:
-        prefetched = _consume_prefetch_result(lang, _PREFETCH_BOILERPLATE_KEY)
+        prefetched = _consume_prefetch_result(
+            lang, _PREFETCH_BOILERPLATE_KEY, scan_root=path, zone_map=None,
+            files=detector_files, fingerprint=fingerprint,
+        )
         raw_result = (
             detect_with_jscpd_result(path)
             if prefetched is _NO_PREFETCH
@@ -343,7 +339,10 @@ def phase_security(
         else None
     )
     if lang_result is None:
-        prefetched = _consume_prefetch_result(lang, _PREFETCH_SECURITY_KEY)
+        prefetched = _consume_prefetch_result(
+            lang, _PREFETCH_SECURITY_KEY, scan_root=path, zone_map=zone_map,
+            files=files, fingerprint=security_fingerprint,
+        )
         lang_result = prefetched if isinstance(prefetched, LangSecurityResult) else None
         if lang_result is None:
             lang_result = lang.detect_lang_security_detailed(files, zone_map)
@@ -400,17 +399,16 @@ def phase_security(
     else:
         _log_phase_summary("security", results, potential, "files scanned")
 
-    coverage_map = getattr(lang, "detector_coverage", None)
-    if not isinstance(coverage_map, dict) or "security" not in coverage_map:
-        _record_detector_coverage(
-            lang,
-            DetectorCoverageStatus(
-                detector="security",
-                status="full",
-                confidence=1.0,
-                summary="Security coverage complete for enabled detectors.",
-            ),
-        )
+    with _COVERAGE_LOCK:
+        coverage_map = getattr(lang, "detector_coverage", None)
+        if not isinstance(coverage_map, dict) or "security" not in coverage_map:
+            _record_detector_coverage(
+                lang,
+                DetectorCoverageStatus(
+                    detector="security", status="full", confidence=1.0,
+                    summary="Security coverage complete for enabled detectors.",
+                ),
+            )
 
     return results, {"security": potential}
 
@@ -427,14 +425,16 @@ def phase_test_coverage(
 
     graph = lang.dep_graph or lang.build_dep_graph(path)
     extra = _find_external_test_files(path, lang)
+    cache = getattr(lang, "runtime_cache", None)
+    cov_metrics = cache.get("coverage_report_metrics") if isinstance(cache, dict) else None
+    cov_kwargs: dict[str, Any] = {
+        "extra_test_files": extra or None,
+        "complexity_map": lang.complexity_map or None,
+    }
+    if cov_metrics:
+        cov_kwargs["coverage_metrics"] = cov_metrics
     with hook_degradation_tracker() as degradation:
-        entries, potential = detect_test_coverage(
-            graph,
-            zone_map,
-            lang.name,
-            extra_test_files=extra or None,
-            complexity_map=lang.complexity_map or None,
-        )
+        entries, potential = detect_test_coverage(graph, zone_map, lang.name, **cov_kwargs)
     _record_test_coverage_degradation(lang, degradation)
     entries = filter_entries(zone_map, entries, "test_coverage")
 

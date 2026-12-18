@@ -36,7 +36,6 @@ SMELL_CHECKS = [
         "low",
         r"(?:==|!=|>=?|<=?|[+\-*/])\s*\d{4,}",
     ),
-    _smell("todo_fixme", "TODO/FIXME/HACK comments", "low", r"#\s*(?:TODO|FIXME|HACK|XXX)"),
     _smell(
         "hardcoded_url",
         "Hardcoded URL in source code",

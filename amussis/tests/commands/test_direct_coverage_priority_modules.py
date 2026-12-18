@@ -74,7 +74,7 @@ def test_command_registry_loads_handlers_lazily():
     imported_without_lookup = _modules_after(
         "from amussis.app.commands.registry import get_command_handlers\n"
         "handlers = get_command_handlers()\n"
-        "assert len(handlers) == 21\n"
+        "assert len(handlers) == 24\n"
         "assert 'review' in handlers\n"
     )
     eager_modules = sorted(

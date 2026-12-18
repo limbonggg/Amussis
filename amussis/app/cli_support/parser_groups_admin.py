@@ -127,7 +127,8 @@ def _add_zone_parser(sub) -> None:
         "Attestation required when the zone removes findings "
         "from any detector or excludes the file from scoring ("
         + ", ".join(sorted(FINDING_REMOVING_ZONE_VALUES))
-        + "). A non-empty statement of what you did, recorded on the audit log."
+        + "). A substantive statement of what you did (at least 10 characters, "
+        "not a placeholder), recorded on the audit log."
     )
     z_set = zone_sub.add_parser(
         "set",
@@ -212,7 +213,8 @@ def _add_config_parser(sub) -> None:
             "lever ("
             + ", ".join(sorted(ATTESTED_OPERATOR_LEVER_KEYS))
             + "), each of which applies to every project this user scans. "
-            "A non-empty statement of what you did, recorded on the audit log."
+            "A substantive statement of what you did (at least 10 characters, "
+            "not a placeholder), recorded on the audit log."
         ),
     )
     c_set.add_argument(
@@ -433,7 +435,11 @@ def _add_dev_parser(sub) -> None:
 
 
 def _add_langs_parser(sub) -> None:
-    sub.add_parser("langs", help="List all available language plugins with depth and tools")
+    p_langs = sub.add_parser(
+        "langs",
+        help="List all available language plugins with tier, depth, and tools",
+    )
+    add_output_options(p_langs, formats=("terminal", "json"))
 
 
 

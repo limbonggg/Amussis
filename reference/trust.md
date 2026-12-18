@@ -1,7 +1,7 @@
 # Trust model
 
 Amussis scans code it did not write, including `.amussis/config.json` from the
-repository under scan. That file is **input**, not authority. Twelve settings
+repository under scan. That file is **input**, not authority. Thirteen settings
 decide what the tool *does* rather than what it *reports*, so they are read
 from the operator's own configuration and never from the scanned repository:
 
@@ -9,6 +9,7 @@ from the operator's own configuration and never from the scanned repository:
 | --- | --- |
 | `trust_plugins` | Authorises executing `./.amussis/plugins/*.py` — code from the repo |
 | `trusted_plugins` | The path-to-sha256 pin map that grant is checked against |
+| `trusted_dimension_overlays` | The path-to-sha256 pin map authorizing project-local custom review dimensions (`.amussis/dimensions.json`) |
 | `exclude` | Decides which files are invisible to every detector |
 | `target_strict_score` | Decides whether a run passes |
 | `badge_path` | Decides where a file gets written |
@@ -59,8 +60,9 @@ After reviewing the repository, set the value yourself. The refusal prints the
 same route for each key it names:
 
 ```bash
-amussis plugins trust .amussis/plugins/foo.py      # trust_plugins, trusted_plugins
-amussis suppress 'legacy/**' --attest "..."        # ignore, ignore_metadata
+amussis plugins trust .amussis/plugins/foo.py            # trust_plugins, trusted_plugins
+amussis review --trust-dimensions .amussis/dimensions.json  # trusted_dimension_overlays (--untrust-dimensions revokes)
+amussis suppress 'legacy/**' --attest "..."              # ignore, ignore_metadata
 amussis exclude 'vendor/**' --attest "..."         # exclude
 amussis zone set src/gen/models.py generated --attest "..."  # zone_overrides
 amussis config set target_strict_score 95 --attest "..."
@@ -71,24 +73,28 @@ amussis config set props_threshold 20 --attest "..."
 amussis config set allow_jscpd_npx true --attest "..."
 ```
 
-Except for `plugins trust` — which records a sha256 pin, not an attested choice
-— the attested routes above take the same anti-gaming attestation `suppress`
-does: it must include `not gaming` and either `i have actually` or `reviewed`,
-it is recorded in the state's `attestation_log`, and it marks the project
-`needs_rescan`. A scope change makes every score already on disk stale.
-`config set` refuses six keys whose value only a dedicated command (or the
-tools that change scope) can write honestly: `ignore`, `ignore_metadata`,
-`zone_overrides`, `needs_rescan`, `trust_plugins` and `trusted_plugins`
-(`needs_rescan` is managed by the scope-changing tools and clearing it by hand
-would hide the stale-scores warning; the plugin keys must go through the
-sha256-pinning `plugins trust`). `config unset`
+Except for `plugins trust` and `review --trust-dimensions` — which record
+sha256 pins, not attested choices (revoke with `plugins untrust` or
+`review --untrust-dimensions`) — the attested routes above take the same
+substantive audit attestation `suppress` does: a non-empty trimmed statement of
+at least 10 characters that is not an unedited placeholder (`...`, `<reason>`,
+`<why>`, `TBD`), recorded verbatim in the state's `attestation_log`, and
+marking the project `needs_rescan`. A scope change makes every score already on
+disk stale. `config set` refuses seven keys whose value only a dedicated
+command (or the tools that change scope) can write honestly: `ignore`,
+`ignore_metadata`, `zone_overrides`, `needs_rescan`, `trust_plugins`,
+`trusted_plugins`, and `trusted_dimension_overlays` (`needs_rescan` is managed
+by the scope-changing tools and clearing it by hand would hide the stale-scores
+warning; the plugin and dimension-overlay keys must go through their
+sha256-pinning commands `plugins trust` and `review --trust-dimensions`). `config unset`
 likewise refuses `zone_overrides` (one bucket per project — remove entries per
 file with `zone clear`) and `needs_rescan`. The route listed for each refused
 key is its dedicated command, never the generic setter.
 
-In the commands above, `--attest "..."` stands for the full anti-gaming
-sentence: it must include `not gaming` and either `i have actually` or
-`reviewed`, and it should describe the review you performed.
+In the commands above, `--attest "..."` stands for a substantive audit
+statement (at least 10 characters, not an unedited placeholder like `...`,
+`<reason>`, `<why>`, or `TBD`) describing the review or decision you performed.
+No magic phrases are required.
 
 ## Zones
 
@@ -357,10 +363,11 @@ nothing degrades — but it stays display-only metadata, never evidence of
 reading, understanding, or trust in the assessment, and it is not
 cryptographically secure.
 
-When the harness needs packet authenticity, set `AMUSSIS_REVIEW_ANCHOR_KEY`
-(at least 32 characters) in your own environment before running prepare — an
-environment variable outside the scanned repository, so the tree cannot
-supply it. Prepare then prints an HMAC alongside the SHA-256, and the import
+When the harness needs packet authenticity, initialize an operator-scoped
+key file with `amussis review --init-key` (stored outside the scanned
+repository with `0600` permissions) or set `AMUSSIS_REVIEW_ANCHOR_KEY`
+(at least 32 characters) in your own environment before running prepare —
+both live outside the scanned repository, so the tree cannot supply them. Prepare then prints an HMAC alongside the SHA-256, and the import
 carries it as `provenance.packet_hmac` (or `reviewed_packet.packet_hmac`).
 The importer recomputes the HMAC over the exact retained packet bytes with
 your key — it never reads the `.hmac` sidecar or anything else the tree
@@ -443,9 +450,10 @@ the durable recovery path for a blind review that was prepared without
 can never verify and `--attested-external` can never accept it; the queue's
 `workflow::import-scores` item would otherwise stay unresolvable. The
 operator-attested import instead applies the scores durably on the
-operator's explicit attestation alone — `--attest` must still contain
-`without awareness` and `unbiased`, but no provenance or runner check is
-enforced; the self-reported runner is recorded, not trusted. The import
+operator's explicit attestation alone — `--attest` must be a substantive
+audit statement (at least 10 characters, not an unedited placeholder), and
+no provenance or runner check is enforced; the self-reported runner is
+recorded, not trusted. The import
 audit keeps the mode `operator_attested` distinct from every HMAC-verified
 mode and records the unverified provenance reason verbatim, so the basis
 stays visible: zero evidence beyond the operator's own vouching. These

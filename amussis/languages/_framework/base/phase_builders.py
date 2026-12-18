@@ -32,6 +32,7 @@ def _make_detector_phase_factory(
     slow: bool = False,
     exclusive_detector: str | None = None,
     detector_ids: tuple[str, ...] = (),
+    parallel_safe: bool = False,
 ) -> _PhaseFactory:
     """Return a phase factory with explicit label/run/slow semantics.
 
@@ -39,7 +40,13 @@ def _make_detector_phase_factory(
     Language-specific phase files must not import that module directly.
     """
     def factory() -> DetectorPhase:
-        return DetectorPhase(label, run_fn, slow=slow, detector_ids=detector_ids)
+        return DetectorPhase(
+            label,
+            run_fn,
+            slow=slow,
+            detector_ids=detector_ids,
+            parallel_safe=parallel_safe,
+        )
     typed_factory = cast(_PhaseFactory, factory)
     typed_factory.exclusive_detector = exclusive_detector
     return typed_factory
@@ -50,6 +57,7 @@ SHARED_PHASE_FACTORIES = {
         "Test coverage", phase_test_coverage,
         exclusive_detector="amussis.engine.detectors.test_coverage",
         detector_ids=("test_coverage",),
+        parallel_safe=True,
     ),
     "security": _make_detector_phase_factory(
         "Security",
@@ -59,11 +67,13 @@ SHARED_PHASE_FACTORIES = {
         ),
         exclusive_detector="amussis.engine.detectors.security",
         detector_ids=("security",),
+        parallel_safe=True,
     ),
     "signature": _make_detector_phase_factory(
         "Signature analysis", phase_signature,
         exclusive_detector="amussis.engine.detectors.signature",
         detector_ids=("signature",),
+        parallel_safe=True,
     ),
     "subjective_review": _make_detector_phase_factory(
         "Subjective review", phase_subjective_review,
@@ -73,11 +83,13 @@ SHARED_PHASE_FACTORIES = {
         "Duplicates", phase_dupes, slow=True,
         exclusive_detector="amussis.engine.detectors.dupes",
         detector_ids=("dupes",),
+        parallel_safe=True,
     ),
     "boilerplate_duplication": _make_detector_phase_factory(
         "Boilerplate duplication", phase_boilerplate_duplication, slow=True,
         exclusive_detector="amussis.engine.detectors.jscpd_adapter",
         detector_ids=("boilerplate_duplication",),
+        parallel_safe=True,
     ),
 }
 

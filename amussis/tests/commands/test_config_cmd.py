@@ -397,11 +397,11 @@ def test_config_set_exclude_refusal_names_the_flag_and_the_phrases(monkeypatch, 
 
 
 def test_config_set_exclude_vague_attestation_is_refused(monkeypatch, tmp_path, capsys):
-    """Presence-only gate: a blank attestation refuses and writes nothing.
+    """Substantive gate: a blank/placeholder attestation refuses and writes nothing.
 
     (The old test refused 'this is not gaming the score' for lacking the
     alternative phrase -- mandatory-phrase theater, now removed: any
-    non-empty statement passes, a blank one refuses.)
+    substantive statement >= 10 chars passes, while blank/placeholder ones refuse.)
     """
     _config, state_path, operator_path, _saved = _lever_scope(monkeypatch, tmp_path)
 
@@ -715,6 +715,7 @@ def test_gate_table_decides_every_operator_scope_key():
     assert undecided == {
         "trust_plugins",
         "trusted_plugins",
+        "trusted_dimension_overlays",
         "ignore",
         "ignore_metadata",
         "zone_overrides",

@@ -116,9 +116,15 @@ amussis scan --path .
 `scan` prints the score, the dimension table, and the instructions your agent should follow. The full instructions print by default after every scan; suppress them with `AMUSSIS_AGENT=0` (or any of `false`, `no`, `off`). Then:
 
 ```bash
-amussis status   # dashboard: scores, dimensions, queue
-amussis next     # the one item to do now
+amussis status       # dashboard: scores, dimensions, queue
+amussis next         # the one item to do now
+amussis gate --min-strict 85  # policy-as-code quality gate (also --max-t1, --policy FILE)
+amussis trend        # historical score velocity and regression analytics
+amussis state stats  # inspect the active state storage backend
+amussis state migrate --to sqlite  # migrate JSON state to SQLite WAL (or --to json)
 ```
+
+For incremental result updates after a full scan, run `amussis scan --changed-since main`: it analyzes the full project corpus (preserving full-project denominators and avoiding false test-gap or orphan findings), then upserts findings for changed files and resolves findings for deleted or renamed-away files. External linters still run project-wide. You can also ingest LCOV/Cobertura coverage via `--coverage-report FILE`. Independent detector phases run in parallel by default; set `AMUSSIS_SCAN_WORKERS=1` to force sequential execution.
 
 Everything a script or agent needs to verify is grep-able:
 
@@ -159,14 +165,16 @@ uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussi
 
 ## Hand it to your agent
 
-Before pasting, the operator (not the agent) chooses a review anchor secret of 32+ characters and exports it in the environment the agent harness inherits — `export AMUSSIS_REVIEW_ANCHOR_KEY="<the secret>"`. It is the HMAC key that makes review imports trusted; it must never appear in the repository, in chat, or in any paste. Then paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
+Before pasting, the operator (not the agent) initializes an operator-scoped review anchor key with `amussis review --init-key` (stored outside the repo with mode `0600`) or exports a 32+ character secret via `export AMUSSIS_REVIEW_ANCHOR_KEY="<the secret>"`. It is the HMAC key that makes review imports trusted; it must never appear in the repository, in chat, or in any paste. Then paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
 
 ```text
 Install Amussis (Python 3.11+) and use it to improve this codebase.
 
-If AMUSSIS_REVIEW_ANCHOR_KEY is unset or shorter than 32 characters in your
-environment, STOP and ask the operator to set it themselves — never invent,
-generate, or write down a key yourself.
+Trusted review imports rely on an operator-configured review anchor key
+(initialized by the operator with `amussis review --init-key` or exported via
+`AMUSSIS_REVIEW_ANCHOR_KEY`, 32+ characters). If neither is configured when a
+trusted review import is needed, STOP and ask the operator to configure one
+themselves — never invent, generate, or write down a key yourself.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 amussis skill install
@@ -215,7 +223,7 @@ State persists in `.amussis/`, so work carries across sessions. Rescanning is wh
 | **File health** | Structural issues, stale exclusions, large files. |
 | **Code quality** | Unused code, smells, coupling, naming, facade violations. |
 | **Duplication** | Duplicate blocks and boilerplate. |
-| **Test health** | Coverage gaps and test-specific findings. |
+| **Test health** | Coverage gaps (plus optional LCOV / Cobertura XML via `--coverage-report`) and test-specific findings. |
 | **Security** | Security and cycle findings. |
 
 **20 subjective dimensions**, scored by review: high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
@@ -234,7 +242,18 @@ The full model, including resolution kinds and the strict predicate, is in [the 
 
 ## CI
 
-The minimal GitHub Actions job, running the CI profile on every pull request and every push to `main`:
+Use the turnkey composite GitHub Action (`action.yml`) to run `amussis scan`, publish a job summary, export SARIF 2.1.0 findings, and optionally gate on `min-strict-score`:
+
+```yaml
+- uses: limbonggg/Amussis@<commit-sha> # replace with a release commit SHA
+  with:
+    path: .
+    profile: ci
+    min-strict-score: "80"
+    sarif-output: amussis.sarif
+```
+
+Or run the minimal GitHub Actions job directly on every pull request and every push to `main`:
 
 ```yaml
 on:
@@ -247,8 +266,8 @@ jobs:
   health:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
       - run: pip install -e ".[full]"
@@ -270,7 +289,7 @@ scan a Rust tree you would not build. See the
 
 ## When not to use it
 
-- **You want a diff-only linter.** Amussis scans a whole project and compares runs; incremental scanning is not supported.
+- **You want a diff-only linter.** Amussis scores the whole project and compares runs; `--changed-since <git-ref>` updates findings for changed and deleted files after a full baseline scan using full-project evidence, not diff-only linting. Full scans remain the source of truth.
 - **You need a package-index release.** There is none yet; install from source.
 - **You cannot run an LLM.** Subjective review needs a reviewing agent with LLM access and tokens; Amussis prepares the packet and imports the result, but never calls the model itself. Without that agent, only the mechanical pool scores.
 - **You have a monorepo of unrelated projects.** Scan each coherent project path separately; scanning the parent mixes state and path context.
@@ -284,6 +303,7 @@ scan a Rust tree you would not build. See the
 | [Trust model](reference/trust.md) | Operator configuration, zones, plugins |
 | [CI usage](reference/ci.md) | Profiles, badge control, thresholds |
 | [Agent skill](docs/SKILL.md) | The full operating workflow |
+| [Stability contract](reference/stability.md) | SemVer guarantees, CLI exit codes, JSON envelopes, SDK & state schema |
 | [Changelog](CHANGELOG.md) | Release notes |
 
 <hr>

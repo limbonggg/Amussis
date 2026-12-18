@@ -88,12 +88,6 @@ TS_SMELL_CHECKS = [
         "severity": "medium",
     },
     {
-        "id": "todo_fixme",
-        "label": "TODO/FIXME/HACK comments",
-        "pattern": r"//\s*(?:TODO|FIXME|HACK|XXX)",
-        "severity": "low",
-    },
-    {
         "id": "debug_tag",
         "label": "Vestigial debug tag in log/print",
         "pattern": r"""(?:['"`])\[([A-Z][A-Z0-9_]{2,})\]\s""",

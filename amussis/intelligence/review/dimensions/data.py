@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from amussis.base.config.dimension_trust import (
+    project_dimensions_path,
+    read_verified_dimension_overlay,
+)
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import ReviewDimensionDataError
 from amussis.intelligence.review.dimensions.validation import (
     parse_dimensions_payload,
     validate_canonical_dimension_name,
 )
+
+logger = logging.getLogger(__name__)
 
 _LANG_DIR = Path(__file__).resolve().parents[3] / "languages"
 _LANG_DATA_SUBDIR = "review_data"
@@ -20,26 +29,40 @@ _DATA_DIR = _LANG_DIR / "_framework" / _LANG_DATA_SUBDIR
 _DIMENSIONS_FILE = "dimensions.json"
 
 
-def _load_json_payload_from_path(path: Path) -> dict:
-    """Load a JSON payload from *path* and return a dict."""
+def _parse_json_payload_bytes(raw_bytes: bytes, *, context: str) -> dict:
+    """Decode and parse a JSON object payload from verified *raw_bytes*."""
     try:
-        raw = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise RuntimeError(f"Unable to read dimensions payload: {path}") from exc
+        raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(f"Unable to read dimensions payload: {context}") from exc
 
     try:
         payload = json.loads(raw)
     except (json.JSONDecodeError, RecursionError) as exc:
-        raise ValueError(f"Invalid JSON in dimensions payload: {path}") from exc
+        raise ValueError(f"Invalid JSON in dimensions payload: {context}") from exc
 
     if not isinstance(payload, dict):
-        raise ValueError(f"Dimensions payload must be a JSON object: {path}")
+        raise ValueError(f"Dimensions payload must be a JSON object: {context}")
     return payload
+
+
+def _load_json_payload_from_path(path: Path) -> dict:
+    """Load a JSON payload from *path* and return a dict."""
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError as exc:
+        raise RuntimeError(f"Unable to read dimensions payload: {path}") from exc
+    return _parse_json_payload_bytes(raw_bytes, context=str(path))
 
 
 def _lang_payload_path(lang_name: str, filename: str) -> Path:
     """Resolve the per-language review payload path."""
-    return _LANG_DIR / lang_name / _LANG_DATA_SUBDIR / filename
+    if not lang_name or ".." in lang_name or "/" in lang_name or "\\" in lang_name:
+        raise ValueError(f"Invalid language name: {lang_name!r}")
+    candidate = (_LANG_DIR / lang_name / _LANG_DATA_SUBDIR / filename).resolve()
+    if not candidate.is_relative_to(_LANG_DIR.resolve()):
+        raise ValueError(f"Language payload path escapes languages directory: {lang_name!r}")
+    return candidate
 
 
 def _override_filename(filename: str) -> str:
@@ -78,12 +101,12 @@ def _validate_optional_string_list(value: object, *, context: str) -> list[str]:
 
 def _apply_dimensions_override(
     base_payload: dict,
-    override_payload: dict,
+    override_payload: object,
     *,
     dims_key: str,
     context: str,
 ) -> dict:
-    """Apply a language override payload to a base dimensions payload."""
+    """Apply a language or project-local override payload to a base payload."""
     if not isinstance(override_payload, dict):
         raise ValueError(f"{context} must be a JSON object")
 
@@ -188,6 +211,54 @@ def _load_payload_for_lang(
     return base_payload, context
 
 
+def _resolve_trusted_project_overlay(
+    project_root: Path | None = None,
+) -> tuple[str, str, bytes]:
+    """Return ``(resolved_path, sha256, verified_bytes)`` for a trusted overlay, else empty.
+
+    If ``.amussis/dimensions.json`` exists in the project tree but is not
+    pinned (or its bytes changed since pinning), log a clear warning and skip
+    it so untrusted repository overlays are never loaded.
+    """
+    try:
+        root = project_root if project_root is not None else get_project_root()
+    except Exception:
+        return "", "", b""
+    overlay_path = project_dimensions_path(Path(root))
+    if not os.path.lexists(overlay_path):
+        return "", "", b""
+
+    verified_bytes, digest, reason = read_verified_dimension_overlay(
+        overlay_path, Path(root)
+    )
+    if verified_bytes is not None and digest:
+        return str(overlay_path.resolve()), digest, verified_bytes
+
+    if reason == "unpinned":
+        logger.warning(
+            "Skipping untrusted project dimension overlay %s (not pinned in "
+            "operator config). Review the file and pin it with "
+            "`amussis review --trust-dimensions %s`.",
+            overlay_path,
+            overlay_path,
+        )
+    elif reason == "changed":
+        logger.warning(
+            "Skipping project dimension overlay %s — its contents changed "
+            "since it was pinned. Review the change and re-pin with "
+            "`amussis review --trust-dimensions %s`.",
+            overlay_path,
+            overlay_path,
+        )
+    else:
+        logger.warning(
+            "Skipping project dimension overlay %s (%s).",
+            overlay_path,
+            reason,
+        )
+    return "", "", b""
+
+
 @lru_cache(maxsize=1)
 def load_dimensions() -> tuple[list[str], dict[str, dict[str, object]], str]:
     """Load and validate the unified review dimension definitions."""
@@ -201,19 +272,53 @@ def load_dimensions() -> tuple[list[str], dict[str, dict[str, object]], str]:
 
 
 @lru_cache(maxsize=16)
-def load_dimensions_for_lang(
+def _load_dimensions_for_lang_cached(
     lang_name: str,
+    overlay_path_str: str,
+    overlay_digest: str,
+    overlay_bytes: bytes,
 ) -> tuple[list[str], dict[str, dict[str, object]], str]:
-    """Load unified review dimensions for a language (with lang override applied)."""
+    """Cached implementation of :func:`load_dimensions_for_lang`."""
+    del overlay_digest  # part of the cache key so content edits never serve stale overlays
     try:
         payload, context = _load_payload_for_lang(
             lang_name,
             _DIMENSIONS_FILE,
             dims_key="default_dimensions",
         )
+        if overlay_path_str and overlay_bytes:
+            overlay_payload = _parse_json_payload_bytes(
+                overlay_bytes, context=overlay_path_str
+            )
+            payload = _apply_dimensions_override(
+                payload,
+                overlay_payload,
+                dims_key="default_dimensions",
+                context=overlay_path_str,
+            )
+            context = f"{context} + {overlay_path_str}"
         return parse_dimensions_payload(payload, context_prefix=context)
     except (ValueError, RuntimeError) as exc:
         raise ReviewDimensionDataError(str(exc)) from exc
+
+
+def load_dimensions_for_lang(
+    lang_name: str,
+    *,
+    project_root: Path | None = None,
+) -> tuple[list[str], dict[str, dict[str, object]], str]:
+    """Load unified review dimensions for a language (with lang + trusted project overlay)."""
+    overlay_path_str, overlay_digest, overlay_bytes = _resolve_trusted_project_overlay(
+        project_root
+    )
+    return _load_dimensions_for_lang_cached(
+        lang_name, overlay_path_str, overlay_digest, overlay_bytes
+    )
+
+
+load_dimensions_for_lang.cache_clear = _load_dimensions_for_lang_cached.cache_clear  # type: ignore[attr-defined]
+load_dimensions_for_lang.cache_info = _load_dimensions_for_lang_cached.cache_info  # type: ignore[attr-defined]
+
 
 def scored_dimensions_for_lang(lang_name: str) -> list[str]:
     """Return the dimensions one language scores, in payload order.

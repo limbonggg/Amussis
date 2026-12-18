@@ -12,51 +12,32 @@ from amussis.base.enums import Status
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
 
-from amussis.app.commands.scan.coverage import (
-    persist_scan_coverage as _persist_scan_coverage,
-)
+from amussis.app.commands.scan.changed_since import is_deleted_only_scope
 from amussis.app.commands.scan.coverage import (
     declared_detector_ids as _declared_detector_ids,
+    persist_scan_coverage as _persist_scan_coverage,
     reduced_detector_ids as _reduced_detector_ids,
     unexecuted_detector_ids as _unexecuted_detector_ids,
 )
 from amussis.app.commands.scan.plan_reconcile import (
-    load_scan_false_positive_skip_ids,
-    peek_scan_deferred,
-)
-from amussis.app.commands.scan.plan_reconcile import (
+    load_scan_false_positive_skip_ids, peek_scan_deferred,
     reconcile_plan_post_scan as _reconcile_plan_post_scan_impl,
 )
 from amussis.base.coercions import coerce_mapping
-from amussis.base.config import ConfigView
-from amussis.base.config import save_config as _save_config
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, save_config as _save_config, target_strict_score_from_config
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exception_sets import EXIT_BLOCKED
 from amussis.base.output.emit import emit_warning
-from amussis.engine.contracts.review_dimensions.metadata import (
-    resettable_default_dimensions,
-)
-from amussis.state_ops import open_scope_breakdown, path_scoped_issues
-from amussis.state_ops import MergeScanOptions, merge_scan
-from amussis.state_ops import (
-    apply_issue_noise_budget,
-    resolve_issue_noise_settings,
-)
+from amussis.engine.contracts.review_dimensions.metadata import resettable_default_dimensions
+from amussis.state_ops import open_scope_breakdown, path_scoped_issues, MergeScanOptions, merge_scan
+from amussis.state_ops import apply_issue_noise_budget, resolve_issue_noise_settings
 from amussis.engine.work_queue import mark_stale_holistic
 from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_total, scan_path_of
-from amussis.languages.framework import (
-    DetectorCoverageRecord,
-)
+from amussis.languages.framework import DetectorCoverageRecord
 from amussis.state_io import (
-    StateModel,
-    load_detector_cache,
-    mutate_state,
-    save_detector_cache,
-    save_state,
-    utc_now,
+    StateModel, load_detector_cache, mutate_state, save_detector_cache, save_state, utc_now,
 )
 
 logger = logging.getLogger(__name__)
@@ -323,6 +304,8 @@ class ScanRuntime:
     prev_last_scan: str | None = None
     state_baseline: dict[str, Any] = field(default_factory=dict)
     detector_cache_fingerprint: str = ""
+    changed_since_ref: str | None = None
+    scoped_files: frozenset[str] | None = None
 
 @dataclass
 class ScanMergeResult:
@@ -481,6 +464,7 @@ def merge_scan_results(
     def _merge(state: StateModel) -> ScanMergeResult:
         _carry_scan_accumulated_state(runtime, state)
         runtime.state = state
+        deleted_only = is_deleted_only_scope(runtime.scoped_files, get_project_root())
 
         scan_path_rel = rel(str(runtime.path))
         lang_name = runtime.lang.name if runtime.lang else None
@@ -495,22 +479,32 @@ def merge_scan_results(
             coerce_mapping(runtime.state.get("dimension_scores")) if not path_changed else {}
         )
 
-        if runtime.lang and runtime.lang.zone_map is not None:
+        if runtime.lang and runtime.lang.zone_map is not None and not deleted_only:
             runtime.state["zone_distribution"] = runtime.lang.zone_map.counts()
-        _persist_scan_coverage(runtime.state, runtime.lang)
-        unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
-        declared_detectors = _declared_detector_ids(
-            runtime.lang,
-            include_slow=runtime.effective_include_slow,
-            profile=runtime.profile,
-        )
+        if deleted_only:
+            unconfirmed_detectors = frozenset[str]()
+            declared_detectors = frozenset[str]()
+            unexecuted_detectors = frozenset[str]()
+        else:
+            _persist_scan_coverage(runtime.state, runtime.lang)
+            unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
+            declared_detectors = _declared_detector_ids(
+                runtime.lang,
+                include_slow=runtime.effective_include_slow,
+                profile=runtime.profile,
+            )
+            unexecuted_detectors = _unexecuted_detector_ids(runtime.lang)
         runtime.declared_detectors = declared_detectors
 
         runtime.prev_last_scan = last_scan_for_lang(runtime.state, lang_name) or None
 
         # Boundary peek folds lifecycle counts; expiry runs unconditionally.
-        runtime.deferred_scan = peek_scan_deferred(runtime)
-        runtime.expired_provisional_keys = _expire_provisional_overrides(runtime.state, now=utc_now())
+        if deleted_only:
+            runtime.deferred_scan = False
+            runtime.expired_provisional_keys = []
+        else:
+            runtime.deferred_scan = peek_scan_deferred(runtime)
+            runtime.expired_provisional_keys = _expire_provisional_overrides(runtime.state, now=utc_now())
 
         diff = merge_scan(
             runtime.state,
@@ -521,14 +515,15 @@ def merge_scan_results(
                 force_resolve=getattr(runtime.args, "force_resolve", False),
                 unconfirmed_detectors=unconfirmed_detectors,
                 declared_detectors=declared_detectors,
-                unexecuted_detectors=_unexecuted_detector_ids(runtime.lang),
+                unexecuted_detectors=unexecuted_detectors,
+                record_scan=not deleted_only,
                 canonical_false_positive_ids=load_scan_false_positive_skip_ids(
                     runtime.state_path
                 ),
                 exclude=get_exclusions(),
                 attested_excludes=_attested_excludes(runtime.settings),
-                potentials=potentials,
-                codebase_metrics=codebase_metrics,
+                potentials=None if deleted_only else potentials,
+                codebase_metrics=None if deleted_only else codebase_metrics,
                 include_slow=runtime.effective_include_slow,
                 ignore=runtime.settings.ignore,
                 subjective_integrity_target=target_score,
@@ -537,26 +532,29 @@ def merge_scan_results(
                 zone_map=runtime.lang.zone_map if runtime.lang else None,
                 semantic_corrections=(
                     getattr(runtime.lang, "semantic_corrections", None)
-                    if runtime.lang is not None and scan_path_rel == "."
+                    if runtime.lang is not None and scan_path_rel == "." and runtime.scoped_files is None
                     else None
                 ),
+                scoped_files=runtime.scoped_files,
+                partial_scope_label=(f"changed-since:{runtime.changed_since_ref}" if runtime.changed_since_ref else None),
             ),
         )
 
-        mark_stale_holistic(runtime.state, runtime.settings.holistic_max_age_days)
         runtime.scan_diff = diff
         runtime.prev_dim_scores = prev_dim_scores
-        save_state(
-            runtime.state,
-            runtime.state_path,
-            subjective_integrity_target=target_score,
-            # ``merge_scan`` just recomputed stats/score; the only mutation
-            # since (``mark_stale_holistic``) writes a human note, not scoring.
-            stats_fresh=True,
-        )
-        _persist_detector_cache(runtime)
-        _reconcile_plan_post_scan(runtime)
-        _clear_needs_rescan_flag(runtime.config)
+        if not deleted_only:
+            mark_stale_holistic(runtime.state, runtime.settings.holistic_max_age_days)
+            save_state(
+                runtime.state,
+                runtime.state_path,
+                subjective_integrity_target=target_score,
+                # ``merge_scan`` just recomputed stats/score; the only mutation
+                # since (``mark_stale_holistic``) writes a human note, not scoring.
+                stats_fresh=True,
+            )
+            _persist_detector_cache(runtime)
+            _reconcile_plan_post_scan(runtime)
+            _clear_needs_rescan_flag(runtime.config)
 
         carried_open = open_scope_breakdown(
             _state_issues(runtime.state), scan_path_rel

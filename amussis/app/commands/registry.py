@@ -135,6 +135,24 @@ def _load_skill() -> CommandHandler:
     return cmd_skill
 
 
+def _load_gate() -> CommandHandler:
+    from amussis.app.commands.gate import cmd_gate
+
+    return cmd_gate
+
+
+def _load_trend() -> CommandHandler:
+    from amussis.app.commands.trend import cmd_trend
+
+    return cmd_trend
+
+
+def _load_state() -> CommandHandler:
+    from amussis.app.commands.state_cmd import cmd_state
+
+    return cmd_state
+
+
 _HANDLER_LOADERS: dict[str, Callable[[], CommandHandler]] = {
     "scan": _load_scan,
     "status": _load_status,
@@ -157,6 +175,9 @@ _HANDLER_LOADERS: dict[str, Callable[[], CommandHandler]] = {
     "langs": _load_langs,
     "export": _load_export,
     "skill": _load_skill,
+    "gate": _load_gate,
+    "trend": _load_trend,
+    "state": _load_state,
 }
 
 

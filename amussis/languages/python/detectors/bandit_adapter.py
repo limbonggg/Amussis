@@ -50,17 +50,17 @@ _SEVERITY_TO_TIER = {"HIGH": 4, "MEDIUM": 3, "LOW": 3}
 _SEVERITY_TO_CONFIDENCE = {"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 _TARGET_BYTES_PER_BATCH = 32768
 
-_CROSS_LANG_OVERLAP = frozenset(
-    {
-        "B105", "B106",
-        "B107",
-        "B501",
-        "B502",
-        "B503",
-        "B504",
-        "B505",
-    }
+_CROSS_LANG_OVERLAP = frozenset({"B105", "B106", "B107", "B501", "B502", "B503", "B504", "B505"})
+_MISSING_BANDIT_RE = re.compile(
+    r"(?:No module named ['\"]?bandit['\"]?(?:\W|$)"
+    r"|Error while finding module specification for ['\"]?bandit['\"]?(?:\W|$))",
+    re.IGNORECASE,
 )
+
+
+def _missing_bandit_module(stderr: object) -> bool:
+    """Whether the ``-m bandit`` child reported that bandit is not importable."""
+    return isinstance(stderr, str) and _MISSING_BANDIT_RE.search(stderr) is not None
 
 _BANDIT_IMPACT_TEXT = (
     "Python-specific security checks were skipped; this can miss shell injection, "
@@ -384,19 +384,13 @@ def _run_bandit(
                 owned_ini.unlink()
     except FileNotFoundError:
         logger.debug("bandit: not installed — Python-specific security checks will be skipped")
-        return BanditScanResult(
-            entries=[], files_scanned=0, status=BanditRunStatus(state="missing_tool")
-        )
+        return BanditScanResult([], 0, BanditRunStatus(state="missing_tool"))
     except subprocess.TimeoutExpired:
         logger.debug("bandit: timed out after %ds", timeout)
-        return BanditScanResult(
-            entries=[], files_scanned=0, status=BanditRunStatus(state="timeout", detail=f"timeout={timeout}s")
-        )
+        return BanditScanResult([], 0, BanditRunStatus(state="timeout", detail=f"timeout={timeout}s"))
     except OSError as exc:
         logger.debug("bandit: OSError: %s", exc)
-        return BanditScanResult(
-            entries=[], files_scanned=0, status=BanditRunStatus(state="error", detail=str(exc))
-        )
+        return BanditScanResult([], 0, BanditRunStatus(state="error", detail=str(exc)))
 
     if (
         getattr(result, "output_truncated", False) is True
@@ -405,6 +399,10 @@ def _run_bandit(
     ):
         truncated = "bandit output exceeded the capture cap and was truncated; its findings are incomplete"
         return BanditScanResult([], 0, BanditRunStatus(state="parse_error", detail=truncated))
+
+    if _missing_bandit_module(getattr(result, "stderr", None)):
+        logger.debug("bandit: not installed — Python-specific security checks will be skipped")
+        return BanditScanResult(entries=[], files_scanned=0, status=BanditRunStatus(state="missing_tool"))
 
     returncode = getattr(result, "returncode", 0)
     fatal_returncode = isinstance(returncode, int) and returncode > 1
@@ -422,11 +420,7 @@ def _run_bandit(
             )
         else:
             status = BanditRunStatus(state="ok")
-        return BanditScanResult(
-            entries=[],
-            files_scanned=0,
-            status=status,
-        )
+        return BanditScanResult([], 0, status)
 
     try:
         data = json.loads(stdout)
@@ -622,10 +616,10 @@ def _detect_discovered_targets(
             entries_by_name.setdefault(f"{entry.get('file','')}::{entry.get('name','')}::{int(_dl.get('line') or 0)}", entry)
         if result.status.state != "ok":
             detail = result.status.detail or result.status.state
-            # A consent refusal keeps its detail verbatim: the coverage
-            # remediation must remain the exact policy message naming the
-            # --allow-tool-execution flag, with no batch prefix in front.
-            if result.status.state != "refused":
+            # Consent refusals and missing-tool statuses keep their detail verbatim.
+            if result.status.state == "missing_tool":
+                detail = result.status.detail
+            elif result.status.state != "refused":
                 detail = f"batch {batch_number}/{len(batches)}: {detail}"
             return BanditScanResult(
                 list(entries_by_name.values()),

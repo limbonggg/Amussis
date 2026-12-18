@@ -51,6 +51,8 @@ class TestCmdScanExecution:
             effective_include_slow=True,
             profile="full",
             lang=SimpleNamespace(name="python"),
+            changed_since_ref=None,
+            scoped_files=None,
         )
         merge = SimpleNamespace(
             diff={"new": 0, "auto_resolved": 0, "reopened": 0},
@@ -172,6 +174,8 @@ class TestCmdScanExecution:
             effective_include_slow=True,
             profile="full",
             lang=SimpleNamespace(name="python"),
+            changed_since_ref=None,
+            scoped_files=None,
             coverage_warnings=[
                 {
                     "detector": "security",

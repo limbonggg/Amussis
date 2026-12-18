@@ -136,6 +136,7 @@ files = [
   "amussis/engine/contracts/coverage_types.py",
   "amussis/engine/contracts/plan_annotations.py",
   "amussis/engine/contracts/plan_types.py",
+  "amussis/engine/contracts/state_boundary.py",
   "amussis/engine/contracts/state_reads.py",
   "amussis/engine/contracts/state_types.py",
   "amussis/engine/contracts/state_types_issues.py",
@@ -147,6 +148,13 @@ files = [
   "amussis/languages/_framework/",
   "amussis/state_score_snapshot.py",
   "amussis/state_scoring.py",
+  "amussis/sdk.py",
+  "amussis/engine/gate.py",
+  "amussis/engine/trend.py",
+  "amussis/app/commands/gate.py",
+  "amussis/app/commands/trend.py",
+  "amussis/app/commands/state_cmd.py",
+  "amussis/app/cli_support/parser_groups_v1.py",
 ]
 
 # Untyped bodies in the newly allowlisted packages are checked too; keep this
@@ -159,6 +167,8 @@ module = [
   "amussis.engine.planning.*",
   "amussis.app.commands.review",
   "amussis.app.commands.review.*",
+  "amussis.app.commands.scan",
+  "amussis.app.commands.scan.*",
   "amussis.app.commands.helpers",
   "amussis.app.commands.helpers.*",
   "amussis.app.commands.plan",
@@ -177,6 +187,7 @@ module = [
   "amussis.engine.contracts.coverage_types",
   "amussis.engine.contracts.plan_annotations",
   "amussis.engine.contracts.plan_types",
+  "amussis.engine.contracts.state_boundary",
   "amussis.engine.contracts.state_reads",
   "amussis.engine.contracts.state_types",
   "amussis.engine.contracts.state_types_issues",

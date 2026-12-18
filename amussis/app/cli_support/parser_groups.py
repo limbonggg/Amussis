@@ -94,6 +94,9 @@ examples:
         ),
     )
     p_scan.add_argument("--state", type=str, default=None, help="Path to state file")
+    p_scan.add_argument("--changed-since", type=str, default=None, metavar="REF",
+        help="Scope scan to files changed since Git ref (partial scan; preserves full-project denominators)",
+    )
     p_scan.add_argument(
         "--by-language",
         action="store_true",
@@ -129,6 +132,10 @@ examples:
         default=None,
         metavar="PATH",
         help="Output path for scorecard image (default: scorecard.png)",
+    )
+    p_scan.add_argument(
+        "--coverage-report", type=str, default=None, metavar="FILE",
+        help="Path to LCOV (lcov.info) or Cobertura XML (coverage.xml) coverage report",
     )
     p_scan.add_argument(
         "--lang-opt",
@@ -219,8 +226,8 @@ examples:
 
 `show` is a read-only view. To record what you found use
 `amussis plan note <id> "text"`, or attach the note to the decision itself:
-`amussis plan resolve <id> --note "..." --confirm` /
-`amussis plan skip <id> --note "..."`.""",
+`amussis plan resolve <id> --note "Resolved after applying the reviewed fix" --confirm` /
+`amussis plan skip <id> --note "Accepted debt until the next refactor"`.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p_show.add_argument(
@@ -424,8 +431,9 @@ def _add_suppress_parser(sub) -> None:
         type=str,
         default=None,
         help=(
-            "Required attestation: a non-empty statement of what you did "
-            "and why this is right, recorded on the audit log."
+            "Required attestation: a substantive statement (at least 10 "
+            "characters, not a placeholder) of what you did and why this "
+            "is right, recorded on the audit log."
         ),
     )
     p_suppress.add_argument("--state", type=str, default=None, help="Path to state file")
@@ -441,8 +449,9 @@ def _add_exclude_parser(sub) -> None:
         type=str,
         default=None,
         help=(
-            "Required attestation: a non-empty statement of what you did "
-            "and why this is right, recorded on the audit log."
+            "Required attestation: a substantive statement (at least 10 "
+            "characters, not a placeholder) of what you did and why this "
+            "is right, recorded on the audit log."
         ),
     )
 

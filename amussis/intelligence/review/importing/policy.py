@@ -11,9 +11,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal, TypeGuard
 
+from amussis.base.attestation import validate_substantive_attestation
+from amussis.base.config.anchor_key import read_operator_anchor_key
 from amussis.intelligence.review.importing.contracts_models import (
-    AssessmentImportPolicyModel,
-    AssessmentProvenanceModel,
+    AssessmentImportPolicyModel, AssessmentProvenanceModel,
 )
 from amussis.intelligence.review.importing.contracts_types import (
     AssessmentImportPolicy,
@@ -57,13 +58,13 @@ def _is_sha256_hex(raw: object) -> TypeGuard[str]:
 def review_anchor_key() -> bytes | None:
     """Return the operator's blind-packet HMAC key, or ``None`` when unusable.
 
-    A key shorter than 32 characters is treated as absent: a guessable key
-    would make the anchor look verified while proving nothing.
+    Checks ``AMUSSIS_REVIEW_ANCHOR_KEY`` first, then falls back to the
+    operator-scoped key file outside the scanned repo (``review --init-key``).
     """
-    value = os.environ.get(REVIEW_ANCHOR_ENV, "")
-    if len(value) < 32:
-        return None
-    return value.encode()
+    value = os.environ.get(REVIEW_ANCHOR_ENV, "").strip()
+    if value:
+        return value.encode() if len(value) >= 32 else None
+    return read_operator_anchor_key()
 
 
 def packet_hmac_hex(data: bytes, key: bytes) -> str:
@@ -162,6 +163,7 @@ def _assessment_provenance_status(
             reason="missing or invalid packet_sha256 in provenance",
             import_file=import_file,
         )
+    packet_hash = packet_hash.lower()
 
     raw_packet_path = provenance.get("packet_path")
     packet_path: Path | None = None
@@ -199,9 +201,7 @@ def _assessment_provenance_status(
             ),
             import_file=import_file,
         )
-    _matched_path = packet_path
-    if _matched_path is None:
-        _matched_path = legacy_blind_packet_path()
+    _matched_path = packet_path if packet_path is not None else legacy_blind_packet_path()
 
     packet_hmac = provenance.get("packet_hmac")
     if not _is_sha256_hex(packet_hmac):
@@ -215,7 +215,7 @@ def _assessment_provenance_status(
         return AssessmentProvenanceModel(
             trusted=False,
             reason=(
-                "blind packet HMAC key missing: set "
+                "blind packet HMAC key missing: run `amussis review --init-key` or set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters"
             ),
             import_file=import_file,
@@ -239,17 +239,14 @@ def _assessment_provenance_status(
 
 
 def validate_attested_external_attestation(attest: str | None) -> str | None:
-    """Validate and normalize attestation text for attested external imports.
+    """Validate and normalize substantive attestation text for review imports.
 
-    Presence only: a non-empty operator statement, returned stripped.
-    Mandatory magic phrases ("without awareness", "unbiased") proved
-    nothing -- any caller could echo them -- while the actual trust in
-    this mode comes from blind-packet provenance (SHA-256/HMAC), drift
-    and contamination checks, which are unchanged.
+    Requires a trimmed statement of at least 10 characters and rejects
+    unedited placeholders without requiring magic phrases; trust in
+    attested-external mode still comes from blind-packet provenance
+    (SHA-256/HMAC), drift, and contamination checks.
     """
-    if not isinstance(attest, str) or not attest.strip():
-        return None
-    return attest.strip()
+    return validate_substantive_attestation(attest)
 
 
 def _session_baseline_drift_errors(
@@ -368,7 +365,7 @@ def apply_assessment_import_policy(
         return None, ["--attested-external requires a non-empty --attest"]
     if operator_attested and validate_attested_external_attestation(operator_attest) is None:
         return None, ["--operator-attested requires a non-empty --attest"]
-    if manual_override and not (isinstance(manual_attest, str) and manual_attest.strip()):
+    if manual_override and validate_substantive_attestation(manual_attest) is None:
         return None, ["--manual-override requires --attest"]
 
     if not has_assessments:
@@ -490,13 +487,14 @@ def _apply_manual_override_policy(
     policy: AssessmentImportPolicyModel,
     manual_attest: str | None,
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
-    if not isinstance(manual_attest, str) or not manual_attest.strip():
+    normalized_attest = validate_substantive_attestation(manual_attest)
+    if normalized_attest is None:
         return None, ["--manual-override requires --attest"]
     override_policy = replace(
         policy,
         mode="manual_override",
         reason="manual override attested by operator",
-        attest=manual_attest.strip(),
+        attest=normalized_attest,
     )
     return _attach_assessment_policy(issues_data, override_policy), []
 

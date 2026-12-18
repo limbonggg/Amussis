@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -289,9 +289,131 @@ def update_pr_body(pr_number: int, body: str) -> bool:
         return False
 
 
+
+
+class GitChangedFilesError(RuntimeError):
+    """Raised when ``git diff`` cannot determine changed files for a ref."""
+
+
+def validate_git_ref(git_ref: object) -> str:
+    """Validate a user-supplied git ref and reject option-injection spellings."""
+    if not isinstance(git_ref, str):
+        raise ValueError("git ref must be a non-empty string")
+    cleaned = git_ref.strip()
+    if not cleaned:
+        raise ValueError("git ref must not be empty")
+    if cleaned.startswith("-"):
+        raise ValueError(
+            f"invalid git ref {cleaned!r}: refs must not start with '-'"
+        )
+    if "\x00" in cleaned or "\n" in cleaned or "\r" in cleaned:
+        raise ValueError(f"invalid git ref {cleaned!r}: contains control characters")
+    return cleaned
+
+
+def list_changed_files_since(
+    project_root: Path,
+    git_ref: str,
+    untrusted_project: bool = False,
+) -> list[str]:
+    """Return sorted project-relative POSIX paths changed since *git_ref*.
+
+    Runs ``git diff --name-only --relative -z --no-ext-diff --no-textconv
+    --no-renames --diff-filter=ACDMRT <git_ref> --`` using
+    :func:`read_only_git_argv` and :func:`read_only_git_env`. Because
+    ``git diff <ref> --`` diffs *git_ref* against the working tree, this
+    includes committed changes since *git_ref* as well as staged and unstaged
+    modifications to tracked files. ``--no-renames`` is required so a rename
+    yields both its deleted source path and its added destination path
+    (rename detection otherwise reports only the destination).
+
+    When *untrusted_project* is ``True``, diffs tree-to-tree
+    (``<git_ref> HEAD --``) instead of against the working tree so repository-
+    defined ``filter.<name>.clean`` commands cannot be triggered during
+    worktree conversion.
+
+    Raises :class:`ValueError` if *git_ref* is empty or starts with ``-``
+    (preventing git option injection), and :class:`GitChangedFilesError` if
+    git is unavailable, times out, truncates output, or rejects *git_ref*.
+    """
+    validated_ref = validate_git_ref(git_ref)
+    root = Path(project_root)
+    git_path = resolve_tool_path("git", root)
+    if not git_path:
+        raise GitChangedFilesError("git executable not found")
+    diff_range = (
+        (validated_ref, "HEAD", "--")
+        if untrusted_project
+        else (validated_ref, "--")
+    )
+    try:
+        result = run_bounded(
+            prepare_spawn_command(
+                read_only_git_argv(
+                    git_path,
+                    "-C",
+                    str(root),
+                    "diff",
+                    "--name-only",
+                    "--relative",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-renames",
+                    "--diff-filter=ACDMRT",
+                    *diff_range,
+                )
+            ),
+            capture_output=True,
+            text=False,
+            timeout=_GIT_TIMEOUT * 3,
+            max_output_bytes=LARGE_MAX_OUTPUT_BYTES,
+            env=read_only_git_env(),
+            scan_root=root,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitChangedFilesError(
+            f"git diff timed out after {_GIT_TIMEOUT * 3} seconds"
+        ) from exc
+    except OSError as exc:
+        raise GitChangedFilesError(f"failed to run git diff: {exc}") from exc
+    if getattr(result, "truncated", False):
+        raise GitChangedFilesError("git diff output exceeded size cap")
+    if result.returncode != 0:
+        stderr_raw = result.stderr
+        stderr_text = (
+            stderr_raw.decode("utf-8", errors="replace").strip()
+            if isinstance(stderr_raw, bytes)
+            else str(stderr_raw or "").strip()
+        )
+        first_line = stderr_text.splitlines()[0].strip() if stderr_text else ""
+        detail = f": {first_line[:200]}" if first_line else ""
+        raise GitChangedFilesError(
+            f"git diff failed for ref {validated_ref!r} (exit {result.returncode}){detail}"
+        )
+    stdout_raw = result.stdout
+    stdout_bytes = (
+        stdout_raw
+        if isinstance(stdout_raw, bytes)
+        else str(stdout_raw or "").encode("utf-8", errors="replace")
+    )
+    entries = stdout_bytes.decode("utf-8", errors="surrogateescape").split("\0")
+    normalized: set[str] = set()
+    for entry in entries:
+        if not entry:
+            continue
+        cleaned = entry.replace("\\", "/").removeprefix("./")
+        if cleaned:
+            normalized.add(cleaned)
+    return sorted(normalized)
+
+
 __all__ = [
     "GIT_PROBE_ENV_OVERLAY",
+    "GitChangedFilesError",
     "GitContext",
+    "list_changed_files_since",
+    "validate_git_ref",
     "READ_ONLY_GIT_CONFIG",
     "detect_git_context",
     "git_ignored_paths",

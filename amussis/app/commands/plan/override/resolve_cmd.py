@@ -183,7 +183,14 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         # statement ("I have actually ... not gaming ...") and then
         # validate its own fabrication.
         if not validate_attestation(attestation):
-            attestation = note.strip()
+            candidate = note.strip()
+            if not validate_attestation(candidate):
+                raise UsageError(
+                    "  --confirm requires a substantive --note: describe what you did "
+                    "(at least 10 characters, not a placeholder), or pass a "
+                    "substantive --attest."
+                )
+            attestation = candidate
             args.attest = attestation
 
     strategy_state = None
@@ -207,7 +214,7 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             raise UsageError(
                 "  --attest is required to resolve as "
                 + (verdict or "fixed")
-                + "."
+                + " (or pass --confirm to record --note as the attestation)."
             )
 
     save_once = None

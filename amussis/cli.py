@@ -349,10 +349,8 @@ def _wants_error_document(
         return bool(getattr(args, "json", False)) or (
             getattr(args, "format", "terminal") == "json"
         )
-    if command == "review":
-        return bool(getattr(args, "json", False)) or getattr(
-            args, "format", "terminal"
-        ) == "json"
+    if command in {"review", "gate", "trend", "langs", "state"}:
+        return bool(getattr(args, "json", False)) or getattr(args, "format", "terminal") == "json"
     if command == "plan":
         action = getattr(args, "plan_action", None)
         if action == "queue" and not handler_started:
@@ -406,6 +404,7 @@ _ATTEMPT_SUBCOMMAND_DESTS = (
     "plugins_action",
     "dev_action",
     "skill_action",
+    "state_action",
 )
 
 _TRIAGE_STAGE_DESTS = ("stage", "confirm", "stage_prompt", "stage_prompt_preview")
@@ -665,7 +664,7 @@ def main() -> None:
                 _refuse_untrusted_state_dir(inferred)
             attempt_state_dir = get_state_dir()
             _resolve_default_path(args)
-            _load_shared_runtime(args)
+            if args.command != "state": _load_shared_runtime(args)
             handler = _resolve_handler(args.command)
             handler_started = True
             try:

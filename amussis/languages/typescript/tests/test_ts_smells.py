@@ -126,8 +126,8 @@ def test_hardcoded_url_skips_module_constants(tmp_path):
     assert len(url_entries) == 0
 
 
-def test_detect_todo_fixme(tmp_path):
-    """Detects TODO/FIXME/HACK/XXX comments."""
+def test_todo_fixme_not_duplicated_in_ts_smells(tmp_path):
+    """TODO/FIXME/HACK/XXX comments are owned by the canonical satd detector."""
 
     _write(
         tmp_path,
@@ -135,8 +135,8 @@ def test_detect_todo_fixme(tmp_path):
         ("// TODO: fix this\n// FIXME: broken\n// HACK: workaround\nconst x = 1;\n"),
     )
     entries, _ = detect_smells(tmp_path)
-    todo_entry = next(e for e in entries if e["id"] == "todo_fixme")
-    assert todo_entry["count"] == 3
+    ids = {e["id"] for e in entries}
+    assert "todo_fixme" not in ids
 
 
 def test_detect_as_any_cast(tmp_path):

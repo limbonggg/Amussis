@@ -19,6 +19,13 @@ from amussis.engine._state.persistence import (
     save_state,
     state_dir_anchor,
 )
+from amussis.engine._state.sqlite_store import (
+    export_sqlite_to_json,
+    is_sqlite_backend_enabled,
+    load_state_sqlite,
+    migrate_json_to_sqlite,
+    state_db_path,
+)
 from amussis.engine.contracts.issues import Issue, WorkItem
 from amussis.engine.contracts.state_types import (
     ContextInsight,
@@ -73,12 +80,16 @@ __all__ = [
     "detector_cache_path",
     "empty_state",
     "ensure_state_defaults",
+    "export_sqlite_to_json",
     "get_state_dir",
     "get_state_file",
     "is_addressable_state_path",
+    "is_sqlite_backend_enabled",
     "json_default",
     "load_detector_cache",
     "load_state",
+    "load_state_sqlite",
+    "migrate_json_to_sqlite",
     "migrate_state_keys",
     "mutate_state",
     "mutate_state_and_plan",
@@ -90,6 +101,7 @@ __all__ = [
     "scan_metrics_available",
     "scan_reconstructed_issue_count",
     "scan_source",
+    "state_db_path",
     "state_dir_anchor",
     "utc_now",
     "validate_state_invariants",

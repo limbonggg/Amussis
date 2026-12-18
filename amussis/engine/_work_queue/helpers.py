@@ -22,7 +22,7 @@ _OCCURRENCE_SUFFIX_RE = re.compile(r"#\d+$")
 ALL_STATUSES = set(issue_status_tokens(include_all=True))
 ACTION_TYPE_PRIORITY = {"auto_fix": 0, "refactor": 1, "manual_fix": 2, "reorganize": 3}
 ATTEST_EXAMPLE = (
-    "Describe the concrete change you made and how you verified it."
+    "State what you changed or why this disposition is right."
 )
 
 

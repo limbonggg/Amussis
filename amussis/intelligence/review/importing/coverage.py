@@ -508,8 +508,8 @@ def bind_expected_evidence_to_reviewed_packet(
             return ExpectedEvidenceExtraction.empty(
                 [
                     "reviewed packet HMAC cannot be verified because the "
-                    "operator anchor key (AMUSSIS_REVIEW_ANCHOR_KEY) is unset "
-                    "or too short; recording coverage expectations as unknown"
+                    "operator anchor key (AMUSSIS_REVIEW_ANCHOR_KEY or `review --init-key`) "
+                    "is unset or too short; recording coverage expectations as unknown"
                 ]
             )
         computed = hmac.new(anchor_key, packet_bytes, hashlib.sha256).hexdigest()

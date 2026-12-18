@@ -116,8 +116,7 @@ __all__ = [
 ]
 
 REMOVED_AGENT_STEERING_KEYS: tuple[str, ...] = (
-    "hermes_enabled", "hermes_models",
-    "transition_messages",
+    "hermes_enabled", "hermes_models", "transition_messages",
 )
 
 _REMOVED_AGENT_STEERING_NOTED: set[tuple[str, tuple[str, ...]]] = set()
@@ -177,7 +176,7 @@ def operator_config_in_project(path: Path | None = None) -> bool:
     try:
         resolved = resolved.resolve()
     except OSError:  # pragma: no cover - unresolvable path
-        return False
+        return True
 
     candidates: list[Path] = []
     try:

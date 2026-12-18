@@ -2,17 +2,11 @@
 
 from __future__ import annotations
 
-from .mapping import (
-    analyze_test_quality,
-    import_based_mapping,
-    naming_based_mapping,
-    promote_owner_coverage,
-    transitive_coverage,
-)
-from .mapping.imports import (
-    _discover_additional_test_mapping_files,
-)
+import os
+
+from amussis.base.discovery.paths import get_project_root
 from amussis.engine.contracts.zones import FileZoneMap
+from amussis.engine.detectors.coverage_reports import FileCoverageMetrics
 
 from .discovery import (
     _discover_scorable_and_tests,
@@ -24,6 +18,38 @@ from .io import coverage_read_scope
 from .issues import (
     _generate_issues,
 )
+from .mapping import (
+    analyze_test_quality,
+    import_based_mapping,
+    naming_based_mapping,
+    promote_owner_coverage,
+    transitive_coverage,
+)
+from .mapping.imports import (
+    _discover_additional_test_mapping_files,
+)
+
+
+def _covered_files_from_report(
+    production_files: set[str],
+    coverage_metrics: dict[str, FileCoverageMetrics] | None,
+) -> set[str]:
+    """Return production files credited by measured test-coverage report data."""
+    if not coverage_metrics:
+        return set()
+    root_prefix = str(get_project_root()) + os.sep
+    covered: set[str] = set()
+    for filepath in production_files:
+        rel_key = (
+            filepath[len(root_prefix) :]
+            if filepath.startswith(root_prefix)
+            else filepath
+        )
+        rel_key = rel_key.replace("\\", "/").removeprefix("./")
+        metrics = coverage_metrics.get(rel_key)
+        if metrics is not None and metrics.is_covered:
+            covered.add(filepath)
+    return covered
 
 
 def detect_test_coverage(
@@ -32,6 +58,7 @@ def detect_test_coverage(
     lang_name: str,
     extra_test_files: set[str] | None = None,
     complexity_map: dict[str, float] | None = None,
+    coverage_metrics: dict[str, FileCoverageMetrics] | None = None,
 ) -> tuple[list[dict], int]:
     with coverage_read_scope():
         graph = _normalize_graph_paths(graph)
@@ -50,8 +77,9 @@ def detect_test_coverage(
             for filepath in scorable
             if filepath in production_files and _has_inline_tests(filepath, lang_name)
         }
+        report_covered = _covered_files_from_report(production_files, coverage_metrics)
 
-        if not test_files and not inline_tested:
+        if not test_files and not inline_tested and not report_covered:
             entries = _no_tests_issues(scorable, graph, lang_name, complexity_map)
             return entries, potential
 
@@ -63,7 +91,7 @@ def detect_test_coverage(
                 lang_name,
             )
 
-        directly_tested = set(inline_tested)
+        directly_tested = set(inline_tested) | report_covered
         if mapping_test_files:
             directly_tested |= import_based_mapping(
                 graph,

@@ -18,6 +18,14 @@ def _smell_ids(entries: list[dict]) -> set[str]:
     return {e["id"] for e in entries}
 
 
+def _smell_matches(entries: list[dict], smell_id: str) -> list[dict]:
+    """Extract match rows for one smell ID from detect_smells output."""
+    for entry in entries:
+        if entry["id"] == smell_id:
+            return entry["matches"]
+    return []
+
+
 class TestEmptyExcept:
     def test_except_pass(self, tmp_path):
         path = _write_py(
@@ -30,7 +38,170 @@ class TestEmptyExcept:
         """,
         )
         entries, _ = detect_smells(path)
-        assert "empty_except" in _smell_ids(entries)
+        ids = _smell_ids(entries)
+        assert "empty_except" in ids
+        assert "silent_except" not in ids
+
+    def test_broad_exception_pass_only_emits_empty_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except Exception:
+                pass
+            try:
+                risky()
+            except BaseException:
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "empty_except" in ids
+        assert "silent_except" not in ids
+
+    def test_narrow_except_pass_only_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except ValueError:
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+
+    def test_broad_except_continue_only_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            for item in items:
+                try:
+                    risky(item)
+                except Exception:
+                    continue
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+
+    def test_narrow_except_continue_only_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            for item in items:
+                try:
+                    risky(item)
+                except ValueError:
+                    continue
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+        matches = _smell_matches(entries, "silent_except")
+        assert [match["line"] for match in matches] == [4]
+
+    def test_inline_exception_pass_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except Exception: pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+        matches = _smell_matches(entries, "silent_except")
+        assert len(matches) == 1
+        assert matches[0]["line"] == 3
+        assert "except Exception: pass" in matches[0]["content"]
+
+    def test_inline_base_exception_pass_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except BaseException: pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+        matches = _smell_matches(entries, "silent_except")
+        assert len(matches) == 1
+        assert matches[0]["line"] == 3
+        assert "except BaseException: pass" in matches[0]["content"]
+
+    def test_pass_with_noqa_comment_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except Exception:
+                pass  # noqa
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+        matches = _smell_matches(entries, "silent_except")
+        assert [match["line"] for match in matches] == [3]
+
+    def test_multiline_commented_pass_emits_silent_except(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except Exception:
+                # intentionally suppressed
+                pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        ids = _smell_ids(entries)
+        assert "silent_except" in ids
+        assert "empty_except" not in ids
+        matches = _smell_matches(entries, "silent_except")
+        assert [match["line"] for match in matches] == [3]
+
+    def test_silent_except_deduped_only_on_empty_except_lines(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            try:
+                risky()
+            except Exception:
+                pass
+            try:
+                risky()
+            except BaseException: pass
+        """,
+        )
+        entries, _ = detect_smells(path)
+        empty = _smell_matches(entries, "empty_except")
+        silent = _smell_matches(entries, "silent_except")
+        assert [match["line"] for match in empty] == [3]
+        assert [match["line"] for match in silent] == [7]
+        assert not {(m["file"], m["line"]) for m in empty} & {
+            (m["file"], m["line"]) for m in silent
+        }
 
     def test_except_with_handling_ok(self, tmp_path):
         path = _write_py(
@@ -43,7 +214,9 @@ class TestEmptyExcept:
         """,
         )
         entries, _ = detect_smells(path)
-        assert "empty_except" not in _smell_ids(entries)
+        ids = _smell_ids(entries)
+        assert "empty_except" not in ids
+        assert "silent_except" not in ids
 
 
 class TestSwallowedError:

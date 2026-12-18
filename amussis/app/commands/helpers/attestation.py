@@ -1,13 +1,13 @@
-"""Shared attestation presence and audit-log helpers.
+"""Shared attestation validation and audit-log helpers.
 
 Attestation is an explicit operator statement recorded on the audit
-trail. The check is presence only: a non-empty ``--attest`` text. Keyword
-or phrase matching ("not gaming", "i have actually", ...) proved nothing
-about the statement -- any operator who saw the error message could echo
-the words back -- and character-count minimums proved nothing about the
-note, so both were removed. What remains meaningful is that the operator
-actually supplied a statement, which :func:`record_attested_lever`
-persists.
+trail. Literal magic-phrase matching ("not gaming", "i have actually",
+"reviewed", ...) proved nothing about the statement -- any operator who
+saw the error message could echo the words back. Validation instead
+requires a substantive non-empty trimmed statement of at least 10
+characters and rejects obvious unedited placeholders ("...", "<reason>",
+"<why>", "TBD"). :func:`record_attested_lever` persists the statement
+verbatim on ``attestation_log``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,10 @@ from pathlib import Path
 
 from amussis.app.commands.helpers.state_persistence import (
     mutate_state_or_exit,
+)
+from amussis.base.attestation import (
+    MIN_ATTESTATION_LENGTH,
+    validate_substantive_attestation,
 )
 from amussis.base.output.terminal import colorize
 from amussis.state_io import utc_now
@@ -30,20 +34,22 @@ def _emit_warning(message: str) -> None:
 
 
 def validate_attestation(attestation: str | None) -> bool:
-    """Return True when the operator supplied a non-empty attestation.
+    """Return True when the operator supplied a substantive attestation.
 
-    Presence is the whole gate: the text is recorded verbatim on the
-    audit log, where a human can read what was actually claimed. No
-    keyword, phrase, or length requirement is imposed -- those were
-    satisfiable by echoing the error message back.
+    Delegates to :func:`amussis.base.attestation.validate_substantive_attestation`:
+    requires a trimmed non-empty string of at least 10 characters and
+    rejects obvious unedited placeholders (``"..."``, ``"<reason>"``,
+    ``"<why>"``, ``"TBD"``, etc.) without requiring any magic phrases.
     """
-    return bool(attestation and attestation.strip())
+    return validate_substantive_attestation(attestation) is not None
 
 
 def show_attestation_requirement(label: str) -> None:
-    """Emit a warning that a non-empty ``--attest`` statement is required."""
+    """Emit a warning that a substantive ``--attest`` statement is required."""
     _emit_warning(
-        f"{label} requires a non-empty --attest stating what you did."
+        f"{label} requires a non-empty --attest "
+        f"(at least {MIN_ATTESTATION_LENGTH} characters, not a placeholder) "
+        "stating what you did."
     )
 
 

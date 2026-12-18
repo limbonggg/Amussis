@@ -8,8 +8,6 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
-from amussis.base.text_utils import is_numeric
-
 from .target_score import (  # noqa: F401  (re-exported: one identity)
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
@@ -157,6 +155,12 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
         {},
         "Operator-approved plugin files pinned by sha256 (operator scope; "
         "written by `amussis plugins trust`)",
+    ),
+    "trusted_dimension_overlays": ConfigKey(
+        dict,
+        {},
+        "Operator-approved project dimension overlay files pinned by sha256 "
+        "(operator scope; written by `amussis review --trust-dimensions`)",
     ),
     "allow_jscpd_npx": ConfigKey(
         bool,
@@ -369,6 +373,12 @@ class ConfigView(Mapping[str, Any]):
     @property
     def trusted_plugins(self) -> dict[str, Any]:
         return cast(dict[str, Any], self._typed("trusted_plugins", _is_dict))
+
+    @property
+    def trusted_dimension_overlays(self) -> dict[str, Any]:
+        return cast(
+            dict[str, Any], self._typed("trusted_dimension_overlays", _is_dict)
+        )
 
     @property
     def allow_jscpd_npx(self) -> bool:

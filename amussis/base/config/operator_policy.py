@@ -12,6 +12,7 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
     {
         "trust_plugins",
         "trusted_plugins",
+        "trusted_dimension_overlays",
         "exclude",
         "target_strict_score",
         "badge_path",
@@ -42,6 +43,7 @@ ATTESTED_OPERATOR_LEVER_KEYS: frozenset[str] = frozenset(
 MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
     "trust_plugins": "`amussis plugins trust <path>`",
     "trusted_plugins": "`amussis plugins trust <path>`",
+    "trusted_dimension_overlays": "`amussis review --trust-dimensions <path>`",
     "exclude": (
         '`amussis exclude <pattern> --attest '
         '"<anti-gaming attestation>"`'

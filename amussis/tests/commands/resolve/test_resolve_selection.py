@@ -1,10 +1,8 @@
 """Tests for resolve selection validation helpers.
 
-The note-length quota this file used to pin (``validate_note_length`` /
-``_MIN_NOTE_LENGTH``) was character-count theater: ``"x" * 50`` passed
-and a truthful short note failed. Resolve now requires presence only --
-a non-empty note and a non-empty attestation -- so these tests pin that
-contract instead.
+Attestation validation rejects empty strings, very short strings (< 10 chars),
+and obvious unedited placeholders (``...``, ``<reason>``, ``<why>``, ``TBD``,
+repeated single characters) without requiring brittle magic phrases.
 """
 
 from __future__ import annotations
@@ -19,16 +17,34 @@ from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 
 
-def test_validate_attestation_requires_non_empty_text():
+def test_validate_attestation_rejects_empty_short_and_placeholders():
     assert validate_attestation(None) is False
     assert validate_attestation("") is False
     assert validate_attestation("   ") is False
+    assert validate_attestation("short") is False
+    assert validate_attestation("...") is False
+    assert validate_attestation("<reason>") is False
+    assert validate_attestation("<why>") is False
+    assert validate_attestation("TBD") is False
+    assert validate_attestation("x" * 50) is False
+    for placeholder in (
+        "TBD TBD TBD",
+        "TBD, TBD, TBD",
+        "reason reason",
+        "placeholder placeholder",
+        "todo todo todo",
+        "N/A N/A N/A",
+        "TBD reason",
+        "<reason> <why>",
+        "fixed fixed fixed",
+    ):
+        assert validate_attestation(placeholder) is False, placeholder
 
 
-def test_validate_attestation_accepts_any_statement():
-    # No magic phrases and no minimum length: the operator's own words.
-    assert validate_attestation("short") is True
+def test_validate_attestation_accepts_substantive_statements():
+    # No magic phrases required; substantive statements and legacy phrasing pass.
     assert validate_attestation("Removed the unused import in foo.py.") is True
+    assert validate_attestation("I have actually reviewed this and I am not gaming the score.") is True
 
 
 def test_validate_resolve_inputs_refuses_fixed_without_attestation():
@@ -41,7 +57,7 @@ def test_validate_resolve_inputs_refuses_fixed_without_attestation():
 
 def test_validate_resolve_inputs_accepts_fixed_with_attestation():
     args = argparse.Namespace(status=Status.FIXED)
-    assert _validate_resolve_inputs(args, "fixed it") is None
+    assert _validate_resolve_inputs(args, "Fixed the unused import in foo.py.") is None
     with pytest.raises(UsageError):
         _validate_resolve_inputs(args, None)
 

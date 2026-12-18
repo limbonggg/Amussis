@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import concurrent.futures
+import contextvars
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +12,14 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import colorize
+from amussis.base.process_cancel import (
+    ProcessCancelError,
+    ProcessCancelToken,
+    current_process_cancel_token,
+    process_cancel_scope,
+)
 from amussis.engine.contracts.issues import Issue, suffix_occurrences
+from amussis.engine.detectors.coverage_reports import FileCoverageMetrics
 from amussis.engine.contracts.zones import (
     ZONE_POLICIES,
     FileZoneMap,
@@ -40,6 +50,7 @@ class PlanScanOptions:
     include_slow: bool = True
     zone_overrides: dict[str, str] | None = None
     profile: str = "full"
+    coverage_metrics: dict[str, FileCoverageMetrics] | None = None
 
 
 def _stderr(msg: str, color: str = "dim") -> None:
@@ -142,6 +153,95 @@ def _select_phases(
     return phases
 
 
+_DEFAULT_MAX_SCAN_WORKERS = 4
+
+
+def _resolve_scan_workers() -> int:
+    """Return max worker threads for parallel-safe detector waves.
+
+    Controlled by ``AMUSSIS_SCAN_WORKERS`` (set to ``1`` to force sequential
+    execution). Unset or non-integer values default to
+    ``min(4, max(1, os.cpu_count() or 1))``.
+    """
+    default_workers = min(_DEFAULT_MAX_SCAN_WORKERS, max(1, os.cpu_count() or 1))
+    raw = os.environ.get("AMUSSIS_SCAN_WORKERS", "").strip()
+    if not raw:
+        return default_workers
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return default_workers
+    return max(1, parsed)
+
+
+def _partition_phase_waves(
+    phases: list[DetectorPhase],
+) -> list[list[tuple[int, DetectorPhase]]]:
+    """Group consecutive ``parallel_safe`` phases into concurrent waves.
+
+    Any phase with ``parallel_safe=False`` acts as a sequential barrier: all
+    prior waves finish before it starts, and it finishes before any subsequent
+    wave starts.
+    """
+    waves: list[list[tuple[int, DetectorPhase]]] = []
+    current_parallel: list[tuple[int, DetectorPhase]] = []
+    for idx, phase in enumerate(phases, start=1):
+        if getattr(phase, "parallel_safe", False) is True:
+            current_parallel.append((idx, phase))
+        else:
+            if current_parallel:
+                waves.append(current_parallel)
+                current_parallel = []
+            waves.append([(idx, phase)])
+    if current_parallel:
+        waves.append(current_parallel)
+    return waves
+
+
+def _execute_phase_isolated(
+    path: Path, lang: LangRun, phase: DetectorPhase
+) -> tuple[list[Issue], dict[str, int], Exception | None]:
+    """Execute one detector phase and capture any exception without mutating failure ledgers."""
+    try:
+        # Prefetched cargo slots consume the background outcome
+        # instead of re-running their tool; every other phase (and
+        # any slot without a prefetched outcome) runs normally.
+        prefetched = consume_cargo_prefetch_outcome(
+            lang, phase.label, scan_root=path
+        )
+        if prefetched is not None:
+            return prefetched.issues, prefetched.potentials, None
+        phase_issues, phase_potentials = phase.run(path, lang)
+        return phase_issues, phase_potentials, None
+    except ProcessCancelError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - isolation boundary
+        return [], {}, exc
+
+
+def _merge_phase_outcome(
+    lang: LangRun,
+    idx: int,
+    total: int,
+    phase: DetectorPhase,
+    outcome: tuple[list[Issue], dict[str, int], Exception | None],
+    issues: list[Issue],
+    all_potentials: dict[str, int],
+) -> None:
+    """Merge one phase outcome onto main-thread accumulators in phase-index order."""
+    phase_issues, phase_potentials, exc = outcome
+    if exc is not None:
+        record_phase_failure(lang, phase, exc)
+        _stderr(
+            f"  [{idx}/{total}] {phase.label} FAILED: "
+            f"{_phase_failure_detail(exc)} — continuing with remaining phases.",
+            "yellow",
+        )
+        return
+    all_potentials.update(phase_potentials)
+    issues.extend(phase_issues)
+
+
 def _run_phases(
     path: Path, lang: LangRun, phases: list[DetectorPhase]
 ) -> tuple[list[Issue], dict[str, int]]:
@@ -149,27 +249,53 @@ def _run_phases(
     all_potentials: dict[str, int] = {}
 
     total = len(phases)
-    for idx, phase in enumerate(phases, start=1):
-        _stderr(f"  [{idx}/{total}] {phase.label}...")
+    workers = _resolve_scan_workers()
+    waves = _partition_phase_waves(phases)
+
+    for wave in waves:
+        if workers <= 1 or len(wave) <= 1:
+            for idx, phase in wave:
+                _stderr(f"  [{idx}/{total}] {phase.label}...")
+                outcome = _execute_phase_isolated(path, lang, phase)
+                _merge_phase_outcome(
+                    lang, idx, total, phase, outcome, issues, all_potentials
+                )
+            continue
+
+        max_workers = min(workers, len(wave))
+        for idx, phase in wave:
+            _stderr(f"  [{idx}/{total}] {phase.label}...")
+        futures: list[
+            tuple[
+                int,
+                DetectorPhase,
+                concurrent.futures.Future[
+                    tuple[list[Issue], dict[str, int], Exception | None]
+                ],
+            ]
+        ] = []
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
         try:
-            # Prefetched cargo slots consume the background outcome
-            # instead of re-running their tool; every other phase (and
-            # any slot without a prefetched outcome) runs normally.
-            prefetched = consume_cargo_prefetch_outcome(lang, phase.label)
-            if prefetched is not None:
-                phase_issues = prefetched.issues
-                phase_potentials = prefetched.potentials
-            else:
-                phase_issues, phase_potentials = phase.run(path, lang)
-            all_potentials.update(phase_potentials)
-            issues.extend(phase_issues)
-        except Exception as exc:  # noqa: BLE001 - isolation boundary, see below
-            record_phase_failure(lang, phase, exc)
-            _stderr(
-                f"  [{idx}/{total}] {phase.label} FAILED: "
-                f"{_phase_failure_detail(exc)} — continuing with remaining phases.",
-                "yellow",
-            )
+            for idx, phase in wave:
+                ctx = contextvars.copy_context()
+                fut = pool.submit(ctx.run, _execute_phase_isolated, path, lang, phase)
+                futures.append((idx, phase, fut))
+            # Collect and merge strictly in deterministic phase-index order.
+            for idx, phase, fut in futures:
+                outcome = fut.result()
+                _merge_phase_outcome(
+                    lang, idx, total, phase, outcome, issues, all_potentials
+                )
+        except BaseException:
+            token = current_process_cancel_token()
+            if token is not None:
+                token.cancel()
+            for _, _, pending in futures:
+                pending.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
 
     return issues, all_potentials
 
@@ -230,19 +356,28 @@ def _generate_issues_from_lang(
     include_slow: bool = True,
     zone_overrides: dict[str, str] | None = None,
     profile: str = "full",
+    coverage_metrics: dict[str, FileCoverageMetrics] | None = None,
 ) -> tuple[list[Issue], dict[str, int]]:
     """Run detector phases from a LangRun."""
+    if coverage_metrics is not None:
+        lang.runtime_cache["coverage_report_metrics"] = coverage_metrics
     _build_zone_map(path, lang, zone_overrides)
     phases = _select_phases(lang, include_slow=include_slow, profile=profile)
+    cancel_token = ProcessCancelToken(
+        parent=current_process_cancel_token(), name="scan"
+    )
     try:
-        prewarm_review_phase_detectors(path, lang, phases)
-    except Exception as exc:  # noqa: BLE001 - prefetch is an optimization
-        _stderr(
-            f"  Phase prefetch unavailable: {_phase_failure_detail(exc)}", "yellow"
-        )
-    try:
-        issues, all_potentials = _run_phases(path, lang, phases)
+        with process_cancel_scope(cancel_token):
+            try:
+                prewarm_review_phase_detectors(path, lang, phases)
+            except Exception as exc:  # noqa: BLE001 - prefetch is an optimization
+                _stderr(
+                    f"  Phase prefetch unavailable: {_phase_failure_detail(exc)}",
+                    "yellow",
+                )
+            issues, all_potentials = _run_phases(path, lang, phases)
     finally:
+        cancel_token.cancel()
         try:
             clear_review_phase_prefetch(lang)
         except Exception as exc:  # noqa: BLE001 - cleanup must not lose results
@@ -280,4 +415,5 @@ def generate_issues(
         include_slow=resolved_options.include_slow,
         zone_overrides=resolved_options.zone_overrides,
         profile=resolved_options.profile,
+        coverage_metrics=resolved_options.coverage_metrics,
     )

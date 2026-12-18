@@ -641,6 +641,56 @@ platform = "win32"
 reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific plugin-file shape."
 
 [[skip]]
+nodeid = "amussis.tests.base.test_anchor_key.TestAnchorKeyHardening.test_read_operator_anchor_key_rejects_fifo_without_blocking"
+platform = "win32"
+reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific anchor-key shape."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_anchor_key.TestAnchorKeyHardening.test_init_and_read_reject_symlink_key"
+platform = "win32"
+reason = "the test is skipUnless(os.name != 'nt'): POSIX symlink creation required."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_anchor_key.TestAnchorKeyHardening.test_modes_are_0600_and_loose_existing_mode_is_repaired"
+platform = "win32"
+reason = "the test is skipUnless(os.name != 'nt'): POSIX file mode bits required."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.coverage.test_coverage_reports.TestCoberturaXmlParsing.test_load_coverage_report_rejects_fifo_without_blocking"
+platform = "win32"
+reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific report-file shape."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_project_dimension_overlays.TestProjectDimensionOverlays.test_fifo_overlay_is_rejected_without_blocking"
+platform = "win32"
+reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific overlay-file shape."
+
+[[skip]]
+nodeid = "amussis.tests.commands.scan.test_scan_changed_since.TestGitChangedFilesHelper.test_list_changed_files_since_untrusted_never_runs_clean_filter"
+platform = "win32"
+reason = "The planted clean-filter executable is a POSIX shell script; the positive-control git status runs it only on POSIX."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_project_dimension_overlays.TestProjectDimensionOverlays.test_symlink_escaping_project_root_is_refused"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
+nodeid = "amussis.tests.state.test_sqlite_storage_regressions.test_symlinked_db_and_sidecar_refused_without_touching_victim"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
+nodeid = "amussis.tests.state.test_sqlite_storage_regressions.test_read_only_db_in_read_only_dir_loads_and_queries_without_sidecars"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): POSIX read-only directory/file mode semantics are not portable to Windows."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_cmd_state_regressions.test_cli_state_migrate_refuses_symlinked_db_exit3_victim_untouched"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
 nodeid = "amussis.tests.base.test_exec_resolution.TestRunBounded.test_timeout_kills_child_process"
 platform = "win32"
 reason = "POSIX process-group kill: the timeout fixture needs POSIX process-group termination to exercise the child-tree contract."

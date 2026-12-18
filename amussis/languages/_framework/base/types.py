@@ -59,6 +59,12 @@ class DetectorPhase:
     a tool-backed phase (empty tuple = explicitly inert), ``None`` for a
     purely internal phase — and, for a tool phase built without a
     declaration, ``None`` too, which the untrusted-project gate refuses.
+
+    `parallel_safe` opts a phase into concurrent wave execution in
+    ``amussis/engine/scan.py::_run_phases``. Only mark a phase
+    ``parallel_safe=True`` when it does not write shared ``lang`` fields read
+    by sibling phases (such as ``complexity_map`` or ``dep_graph``); phases
+    with ``parallel_safe=False`` act as sequential barriers.
     """
 
     label: str
@@ -66,6 +72,7 @@ class DetectorPhase:
     slow: bool = False
     detector_ids: tuple[str, ...] = ()
     tool_capabilities: tuple[str, ...] | None = None
+    parallel_safe: bool = False
 
 
 class LangRuntimeContract(Protocol):

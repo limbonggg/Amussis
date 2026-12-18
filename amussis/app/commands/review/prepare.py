@@ -129,7 +129,8 @@ def do_prepare(
                 "never verify, so they can never be imported as trusted scores "
                 "— the score-import queue item becomes unresolvable (a "
                 "--manual-override import would only apply provisional scores "
-                "that expire at the second scan after import). Set "
+                "that expire at the second scan after import). Run "
+                "`amussis review --init-key` or set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
                 "the review, then prepare again.",
                 "yellow",
@@ -402,7 +403,7 @@ def _print_prepare_summary(
     )
     print(
         colorize(
-            "  4. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires at the second scan after import)",
+            '  4. Emergency only: `--manual-override --attest "Manual override after reviewing the blind-packet findings."` (provisional; expires at the second scan after import)',
             "dim",
         )
     )

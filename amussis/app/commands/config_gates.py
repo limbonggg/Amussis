@@ -107,7 +107,18 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
     )
 }
 
+_PINNED_SET_REFUSALS: dict[str, str] = {
+    "trusted_dimension_overlays": (
+        "cannot set 'trusted_dimension_overlays' via config set: it is the "
+        "path-to-sha256 pin map for project-local custom review dimensions, "
+        "and an honest pin is a digest the tool computed from the file it "
+        "read -- a raw CLI value cannot express one. Use: amussis review "
+        "--trust-dimensions <path>"
+    ),
+}
+
 __all__ = [
     "_OPERATOR_LEVER_GATES",
+    "_PINNED_SET_REFUSALS",
     "_LeverGate",
 ]

@@ -275,6 +275,49 @@ class UsageError(CommandError):
     code: str = "usage"
 
 
+class StateStoragePathError(UsageError):
+    """The invocation asked for SQLite on a state path that cannot own a DB."""
+
+
+class StateMigrationConflictError(UsageError):
+    """A migration target exists with different state and was not forced."""
+
+
+class StateReservedKeyError(ValueError):
+    """A state document uses a key reserved for SQLite metadata."""
+
+
+class StateStorageCorruptError(CommandError):
+    """Persisted SQLite state is corrupt, unreadable, or fails integrity parity.
+
+    Deliberately a bare ``CommandError`` (never ``ValueError`` or ``OSError``):
+    ``JSON_PARSE_EXCEPTIONS`` contains both, and ``load_state`` catches that
+    tuple to trigger the JSON backup/quarantine fallback. A SQLite integrity
+    failure must fail closed instead of degrading to a JSON read.
+    """
+
+    code: str = "state-corrupt"
+
+
+class StateStorageForwardIncompatibleError(CommandError):
+    """SQLite state was written by a newer schema version and is read-only."""
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: str = "forward-incompatible-state"
+
+
+class StateStorageOwnershipError(CommandError):
+    """A SQLite target is not proven to be owned by Amussis; refuse to touch it."""
+
+    code: str = "state-ownership"
+
+
+class StateStorageReadOnlyError(CommandError):
+    """SQLite state could not be read without writing or opening sidecars."""
+
+    code: str = "state-read-only"
+
+
 class GrammarUnavailable(Exception):
     """A tree-sitter grammar could not be initialised for a detector.
 
@@ -348,6 +391,13 @@ __all__ = [
     "PlanGateBlockedError",
     "ReviewDimensionDataError",
     "ScanRequiredError",
+    "StateMigrationConflictError",
+    "StateReservedKeyError",
+    "StateStorageCorruptError",
+    "StateStorageForwardIncompatibleError",
+    "StateStorageOwnershipError",
+    "StateStoragePathError",
+    "StateStorageReadOnlyError",
     "TargetOutsideProjectError",
     "TriageValidationError",
     "UntrustedStateDirectoryError",
