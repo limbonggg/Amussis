@@ -65,7 +65,7 @@ When the opt-in SQLite WAL-mode state backend is enabled for a `.json` state fil
   - Language adapters: `amussis.languages` (`LANGUAGE_ENTRYPOINT_GROUP`)
 - **Public types & helpers**: `PluginFinding`, `PluginManifest`, `DetectorPlugin`, `LanguageAdapterPlugin`, `validate_plugin_manifest`, and `discover_entrypoint_plugins`.
 - **SDK compatibility**: Plugins declaring `sdk_version` in the `0.1.x` compatibility line are accepted by `validate_plugin_manifest`; incompatible compatibility-line values fail validation. Manifest validation is total: non-string `kind` values and other malformed fields return an error string rather than raising.
-- **Discovery isolation**: metadata enumeration, per-distribution entry-point metadata, and sorting failures are isolated; malformed metadata yields a fail-closed error descriptor instead of crashing discovery or `plugins list`.
+- **Discovery error containment**: metadata enumeration, per-distribution entry-point metadata, and sorting failures are contained; malformed metadata yields a fail-closed error descriptor instead of crashing discovery or `plugins list`.
 - **Operator-trust fail-closed guarantee**: `discover_entrypoint_plugins()` enumerates installed metadata via `importlib.metadata.entry_points`, but **never** imports or executes any entry point unless its name is explicitly listed in `trusted_names`. Untrusted plugins remain metadata-only (`trusted=False`, `loaded=None`). Duplicate entry-point names across distributions are ambiguous and never trusted or loaded, even when the name is listed.
 
 ## 6. Deprecation Policy
