@@ -1,4 +1,4 @@
-"""Unit tests for the v1.0 Public Detector & Language Plugin SDK."""
+"""Unit tests for the Public Detector & Language Plugin SDK."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ class _SampleDetector:
     manifest = PluginManifest(
         name="sample-detector",
         version="0.1.0",
-        sdk_version="1.0",
+        sdk_version="0.1.2",
         kind="detector",
         languages=("python",),
         description="Sample custom detector",
@@ -75,7 +75,7 @@ class _SampleLanguageAdapter:
     manifest = PluginManifest(
         name="sample-lang",
         version="0.1.0",
-        sdk_version="1.0",
+        sdk_version="0.1.2",
         kind="language",
         languages=("sample",),
     )
@@ -89,7 +89,7 @@ class _InvalidManifestDetector:
     manifest = PluginManifest(
         name="Invalid Name!",
         version="",
-        sdk_version="2.0",
+        sdk_version="0.2.0",
         kind="detector",
     )
 
@@ -121,7 +121,7 @@ class _MismatchedKindDetector:
     manifest = PluginManifest(
         name="wrong-kind-detector",
         version="0.1.0",
-        sdk_version="1.0",
+        sdk_version="0.1.2",
         kind="language",
     )
 
@@ -133,7 +133,7 @@ class _MismatchedKindLanguageAdapter:
     manifest = PluginManifest(
         name="wrong-kind-lang",
         version="0.1.0",
-        sdk_version="1.0",
+        sdk_version="0.1.2",
         kind="detector",
     )
     extensions = (".wkl",)
@@ -144,7 +144,7 @@ class _MismatchedKindLanguageAdapter:
 
 class TestPluginSDK(unittest.TestCase):
     def test_sdk_constants(self) -> None:
-        self.assertEqual(SDK_API_VERSION, "1.0")
+        self.assertEqual(SDK_API_VERSION, "0.1.2")
         self.assertEqual(DETECTOR_ENTRYPOINT_GROUP, "amussis.detectors")
         self.assertEqual(LANGUAGE_ENTRYPOINT_GROUP, "amussis.languages")
 
@@ -187,13 +187,13 @@ class TestPluginSDK(unittest.TestCase):
             PluginManifest(
                 name="my-detector_1",
                 version="1.2.3",
-                sdk_version="1.0",
+                sdk_version="0.1.2",
                 kind="detector",
             ),
             PluginManifest(
                 name="lang_adapter",
                 version="0.4.0",
-                sdk_version="1.5.2",
+                sdk_version="0.1.5",
                 kind="language",
                 languages=("zig",),
             ),
@@ -204,7 +204,7 @@ class TestPluginSDK(unittest.TestCase):
         bad = PluginManifest(
             name="Bad Name!",
             version="   ",
-            sdk_version="2.0",
+            sdk_version="0.2.0",
             kind="other",  # type: ignore[arg-type]
         )
         errors = validate_plugin_manifest(bad)
@@ -220,7 +220,7 @@ class TestPluginSDK(unittest.TestCase):
                 manifest = PluginManifest(
                     name="valid-name",
                     version="0.1.0",
-                    sdk_version="1.0",
+                    sdk_version="0.1.2",
                     kind=bad_kind,  # type: ignore[arg-type]
                 )
                 errors = validate_plugin_manifest(manifest)

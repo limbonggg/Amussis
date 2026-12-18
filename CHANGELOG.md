@@ -3,7 +3,7 @@
 All notable changes to Amussis are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-18
 
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
@@ -19,7 +19,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   database (`foo.json -> foo.db`; default `.amussis/state.db`) migration and
   integrity verification, with automatic companion-database detection on
   load/save when owned by Amussis and no environment variables required.
-- Public v1.0 plugin SDK (`amussis.sdk`, `SDK_API_VERSION = "1.0"`) with
+- Public plugin SDK (`amussis.sdk`, `SDK_API_VERSION = "0.1.2"`) with
   fail-closed `importlib.metadata.entry_points` discovery (`amussis.detectors`,
   `amussis.languages`) and formal stability contract (`reference/stability.md`).
 - Runtime opt-in direct-mode guardrail bypass (`AMUSSIS_WORKFLOW_MODE=direct`)
@@ -34,7 +34,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `amussis.engine.contracts`) for strongly-typed read-only state projections.
 - Workflow-mode resolver (`workflow_mode.py`, `AMUSSIS_WORKFLOW_MODE=direct|triage`):
   triage guardrails remain the default; `direct` is explicit opt-in and
-  `triage` explicitly keeps guardrails active, alongside the documented v0.2
+  `triage` explicitly keeps guardrails active, alongside the documented
   deprecation and extraction roadmap in `dev/ARCHITECTURE.md`.
 - `amussis scan --changed-since REF` adds an incremental result-update scan
   mode: it analyzes the full project corpus using committed and working-tree
@@ -584,7 +584,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   the single reviewer input.
 - **Skill guide enrichment wording corrected.** The guide and enrich prompt now
   require an extension-bearing slashed path such as `src/app.py` (extensionless
-  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 52 and the
+  paths, bare filenames, and URLs do not count); `SKILL_VERSION` is 1 and the
   bundled copy is synced.
 - **Language presentation names three tiers.** Documentation now presents
   3 deep plugins (Python, TypeScript, Rust), 5 standard plugins (C#, C++,

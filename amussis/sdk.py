@@ -1,7 +1,7 @@
-"""Public v1.0 Detector & Language Plugin SDK for Amussis.
+"""Public Detector & Language Plugin SDK for Amussis.
 
 Pure Python 3.11+ stdlib leaf module (zero internal Amussis imports) defining
-the stable v1.0 plugin boundary, manifest validation, and fail-closed
+the stable plugin boundary, manifest validation, and fail-closed
 ``importlib.metadata.entry_points`` discovery.
 """
 
@@ -14,13 +14,14 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import cast, Literal, Protocol, runtime_checkable
 
-SDK_API_VERSION = "1.0"
+SDK_API_VERSION = "0.1.2"
 DETECTOR_ENTRYPOINT_GROUP = "amussis.detectors"
 LANGUAGE_ENTRYPOINT_GROUP = "amussis.languages"
 
 _VALID_KINDS = frozenset({"detector", "language"})
 _NAME_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_SDK_MAJOR_RE = re.compile(r"^1\.\d+(?:\.\d+)?$")
+_SDK_COMPAT_LINE = ".".join(SDK_API_VERSION.split(".")[:2])
+_SDK_COMPAT_RE = re.compile(rf"^{re.escape(_SDK_COMPAT_LINE)}(?:\.\d+)?$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +82,7 @@ class LanguageAdapterPlugin(Protocol):
 
 
 def validate_plugin_manifest(manifest: PluginManifest) -> list[str]:
-    """Validate a plugin manifest against the v1.0 SDK contract.
+    """Validate a plugin manifest against the SDK contract.
 
     Returns a list of human-readable validation error strings; an empty list
     indicates a valid manifest.
@@ -96,12 +97,13 @@ def validate_plugin_manifest(manifest: PluginManifest) -> list[str]:
     if not isinstance(manifest.version, str) or not manifest.version.strip():
         errors.append("manifest.version must be a non-empty string")
 
-    if not isinstance(manifest.sdk_version, str) or not _SDK_MAJOR_RE.fullmatch(
+    if not isinstance(manifest.sdk_version, str) or not _SDK_COMPAT_RE.fullmatch(
         manifest.sdk_version.strip()
     ):
         errors.append(
             f"manifest.sdk_version {manifest.sdk_version!r} is incompatible with "
-            f"SDK major line 1.x (current SDK_API_VERSION={SDK_API_VERSION!r})"
+            f"SDK compatibility line {_SDK_COMPAT_LINE}.x "
+            f"(current SDK_API_VERSION={SDK_API_VERSION!r})"
         )
 
     if not isinstance(manifest.kind, str) or manifest.kind not in _VALID_KINDS:

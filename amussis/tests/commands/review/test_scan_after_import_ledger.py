@@ -83,7 +83,7 @@ def _seed_project(project_root: Path, *, queue_blocked: bool) -> tuple[Path, dic
         {"timestamp": LAST_SCAN, "lang": "python", "diff_new": 1}
     ]
     state["tool_hash"] = "deadbeef"
-    state["tool_version"] = "0.1.1"
+    state["tool_version"] = "0.1.2"
     state["scan_completeness"] = {"python": "full"}
     if queue_blocked:
         state["work_items"][REVIEW_ID] = {

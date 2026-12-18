@@ -517,11 +517,11 @@ without relaxing any ratchet in §1–§4:
   explicit integration tier (`deep`, `standard`, or `adapter`) surfaced by
   `amussis langs`, making AST/semantic depth versus generic or external-adapter
   coverage visible without inspecting plugin internals.
-* **Policy-as-code gating, trend analytics, and public v1.0 plugin SDK.**
+* **Policy-as-code gating, trend analytics, and public plugin SDK.**
   `amussis gate` (`engine/gate.py`), `amussis trend` (`engine/trend.py`), and
-  the zero-dependency `amussis.sdk` (`SDK_API_VERSION = "1.0"`, with
+  the zero-dependency `amussis.sdk` (`SDK_API_VERSION = "0.1.2"`, with
   fail-closed `importlib.metadata.entry_points` discovery for
-  `amussis.detectors` and `amussis.languages`) provide stable v1.0 building
+  `amussis.detectors` and `amussis.languages`) provide stable 0.1.2 building
   blocks backed by `StateSnapshotView`.
 * **Opt-in `AMUSSIS_WORKFLOW_MODE=direct` runtime bypass.**
   `app/commands/helpers/workflow_mode.py` codifies two workflow modes —
@@ -532,11 +532,11 @@ without relaxing any ratchet in §1–§4:
   `AMUSSIS_WORKFLOW_MODE=direct` is the explicit opt-in runtime bypass that
   skips those gates.
 
-### v0.2 Deprecation & Extraction Roadmap
+### Deprecation & Extraction Roadmap
 
 The following legacy surfaces remain in place for v0.1 compatibility and are
-scheduled for retirement or extraction in **v0.2** once the full CI deprecation
-window completes:
+scheduled for retirement or extraction in a future release once the full CI
+deprecation window completes:
 
 1. **Retire pre-v7 state/plan migration shims.** Remove legacy
    `state-<lang>.json` consolidation paths, standalone `plan.json` /

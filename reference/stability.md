@@ -1,8 +1,8 @@
-# Amussis Pre-1.0 / v0.2 Stability Contract (Preview)
+# Amussis Pre-1.0 / 0.1.2 Stability Contract (Preview)
 
-This document defines the stability contract preview for the pre-1.0 / `v0.2` release line (currently `0.1.1` in `pyproject.toml`), establishing the public surfaces that are intended to carry [Semantic Versioning 2.0.0](https://semver.org/) guarantees into `1.0`:
+This document defines the stability contract preview for the pre-1.0 release line (currently `0.1.2` in `pyproject.toml`), establishing the public surfaces that are intended to carry [Semantic Versioning 2.0.0](https://semver.org/) guarantees into `1.0`:
 
-- **Pre-1.0 (`0.x.y`)**: Public contracts below are stabilized as the `v0.2` preview baseline; breaking changes before `1.0.0` are called out explicitly in `CHANGELOG.md`.
+- **Pre-1.0 (`0.x.y`)**: Public contracts below are stabilized as the `0.1.2` preview baseline; breaking changes before `1.0.0` are called out explicitly in `CHANGELOG.md`.
 - **Patch (`1.0.x`)**: Bug fixes, detector precision improvements, and internal refactors with no breaking changes to public contracts.
 - **Minor (`1.x.0`)**: Backward-compatible additions (new CLI subcommands/flags, additive JSON keys, new SDK helpers, new built-in detectors or language adapters).
 - **Major (`2.0.0`)**: Breaking changes to any public contract documented below.
@@ -58,13 +58,13 @@ When the opt-in SQLite WAL-mode state backend is enabled for a `.json` state fil
 
 ## 5. Public Plugin SDK (`amussis.sdk`)
 
-`amussis.sdk` is a pure Python 3.11+ standard-library leaf module with zero internal Amussis dependencies (`SDK_API_VERSION = "1.0"`).
+`amussis.sdk` is a pure Python 3.11+ standard-library leaf module with zero internal Amussis dependencies (`SDK_API_VERSION = "0.1.2"`).
 
 - **Entry-point groups**:
   - Detectors: `amussis.detectors` (`DETECTOR_ENTRYPOINT_GROUP`)
   - Language adapters: `amussis.languages` (`LANGUAGE_ENTRYPOINT_GROUP`)
 - **Public types & helpers**: `PluginFinding`, `PluginManifest`, `DetectorPlugin`, `LanguageAdapterPlugin`, `validate_plugin_manifest`, and `discover_entrypoint_plugins`.
-- **SDK compatibility**: Plugins declaring `sdk_version` in the `1.x` line are accepted by `validate_plugin_manifest`; major version mismatches fail validation. Manifest validation is total: non-string `kind` values and other malformed fields return an error string rather than raising.
+- **SDK compatibility**: Plugins declaring `sdk_version` in the `0.1.x` compatibility line are accepted by `validate_plugin_manifest`; incompatible compatibility-line values fail validation. Manifest validation is total: non-string `kind` values and other malformed fields return an error string rather than raising.
 - **Discovery isolation**: metadata enumeration, per-distribution entry-point metadata, and sorting failures are isolated; malformed metadata yields a fail-closed error descriptor instead of crashing discovery or `plugins list`.
 - **Operator-trust fail-closed guarantee**: `discover_entrypoint_plugins()` enumerates installed metadata via `importlib.metadata.entry_points`, but **never** imports or executes any entry point unless its name is explicitly listed in `trusted_names`. Untrusted plugins remain metadata-only (`trusted=False`, `loaded=None`). Duplicate entry-point names across distributions are ambiguous and never trusted or loaded, even when the name is listed.
 

@@ -1,4 +1,4 @@
-"""Unit tests for v1.0 historical trend and regression analytics."""
+"""Unit tests for historical trend and regression analytics."""
 
 from __future__ import annotations
 
