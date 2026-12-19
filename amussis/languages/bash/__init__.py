@@ -1,6 +1,11 @@
 """Bash/Shell language plugin — shellcheck."""
 
+import shlex
+
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
+from amussis.languages._framework.generic_parts.tool_runner import (
+    python_module_launcher,
+)
 
 generic_tool_lang(
     name="bash",
@@ -8,7 +13,9 @@ generic_tool_lang(
     tools=[
         {
             "label": "shellcheck",
-            "cmd": "find . -name '*.sh' -o -name '*.bash' | xargs shellcheck -f gcc 2>/dev/null",
+            "cmd": shlex.join(
+                python_module_launcher("amussis.languages.bash.shellcheck_tool")
+            ),
             "fmt": "gnu",
             "id": "shellcheck_warning",
             "tier": 2,

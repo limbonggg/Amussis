@@ -9,6 +9,7 @@ from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, coerce_target_score
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
@@ -181,9 +182,8 @@ def subjective_rerun_command(
     if has_prior_review is False:
         command_parts = ["amussis", "review", "--prepare"]
         if dim_keys:
-            command_parts.extend(["--dimensions", dim_keys])
-        cmd = f"`{' '.join(command_parts)}`"
-        return cmd
+            command_parts.extend(["--dimensions", quote_shell_arg(dim_keys)])
+        return f"`{' '.join(command_parts)}`"
 
     command_parts = [
         "amussis",
@@ -192,7 +192,7 @@ def subjective_rerun_command(
         "--force-review-rerun",
     ]
     if dim_keys:
-        command_parts.extend(["--dimensions", dim_keys])
+        command_parts.extend(["--dimensions", quote_shell_arg(dim_keys)])
     return f"`{' '.join(command_parts)}`"
 
 

@@ -49,9 +49,7 @@ def _fixture_project(tmp_path: Path) -> Path:
 def _scanned_project(tmp_path: Path) -> Path:
     """A fixture project with a completed scan recorded in its state file.
 
-    The state file is language-scoped: ``state_path`` auto-detects Python and
-    reads ``.amussis/state-python.json``, so a plain ``state.json`` is
-    invisible to every command and the scan gate would still refuse.
+    Every language shares the one ``.amussis/state.json`` project document.
     """
     root = _fixture_project(tmp_path)
     state_dir = root / ".amussis"
@@ -59,7 +57,7 @@ def _scanned_project(tmp_path: Path) -> Path:
     state = empty_state()
     state["last_scan"] = "2026-01-01"
     state["scan_path"] = "."
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     return root
 
 def _plan_project(tmp_path: Path) -> Path:
@@ -94,14 +92,14 @@ def _plan_project(tmp_path: Path) -> Path:
     )
     for issue in (review, unused):
         state["work_items"][issue["id"]] = issue
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
     plan = empty_plan()
     plan["queue_order"] = [review["id"], unused["id"]]
     plan["clusters"] = {"c1": {"name": "c1", "issue_ids": [unused["id"]]}}
     plan["uncommitted_issues"] = [unused["id"]]
     plan["epic_triage_meta"] = {"protected_review_issue_ids": [review["id"]]}
-    save_plan(plan, plan_path_for_state(state_dir / "state-python.json"))
+    save_plan(plan, plan_path_for_state(state_dir / "state.json"))
     return root
 
 
@@ -177,7 +175,7 @@ def test_exit_0_successful_command(tmp_path: Path) -> None:
     must be pinned on a project the gate lets through.
     """
     root = _scanned_project(tmp_path)
-    state_path = root / ".amussis" / "state-python.json"
+    state_path = root / ".amussis" / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["overall_score"] = 90.0
     state["objective_score"] = 88.0

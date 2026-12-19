@@ -105,7 +105,8 @@ def test_state_command_degrades_instead_of_tracebacking(
         "tier": 3,
         "detail": {"dimension": "design_coherence"},
     }
-    (state_dir / "state-rust.json").write_text(json.dumps(state), encoding="utf-8")
+    state.pop("plan", None)  # the sibling plan.json stays authoritative
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     (state_dir / "plan.json").write_text(
         json.dumps(_plan_with_kind(kind)), encoding="utf-8"
     )

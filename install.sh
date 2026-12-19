@@ -13,10 +13,8 @@ UV_BOOTSTRAP_URL="https://astral.sh/uv/${UV_BOOTSTRAP_VERSION}/install.sh"
 UV_BOOTSTRAP_SHA256="1cf969be5fcc047c827961e3d01261692caa370a456a3c422cdb1e8baed247f3"
 
 REF="${AMUSSIS_REF:-main}"
-REF_EXPLICIT=0
 EXTRAS="${AMUSSIS_EXTRAS:-full}"
 PYTHON="${AMUSSIS_PYTHON:-3.11}"
-PYPI_VERSION=""
 FORCE=0
 DRY_RUN=0
 OFFLINE=0
@@ -56,7 +54,6 @@ Usage:
 Options:
   --ref REF           Git ref (branch, tag, or commit) to install (default: main)
   --git-ref REF       Alias for --ref
-  --version VERSION   Install an exact PyPI release (when one is published)
   --extras EXTRAS     Optional dependency extras, comma separated (default: full)
   --core              Alias for --extras '' (zero-dependency core)
   --python VERSION    Python version requested from uv (default: 3.11)
@@ -135,13 +132,6 @@ validate_python() {
     esac
 }
 
-validate_version() {
-    [ -n "$PYPI_VERSION" ] || return 0
-    case "$PYPI_VERSION" in
-        [!0-9]*|*[!A-Za-z0-9.!+_-]*) usage_error "invalid package version: $PYPI_VERSION" ;;
-    esac
-}
-
 detect_platform() {
     os=$(uname -s 2>/dev/null || printf unknown)
     arch=$(uname -m 2>/dev/null || printf unknown)
@@ -164,13 +154,9 @@ while [ $# -gt 0 ]; do
         -h|--help) usage; exit 0 ;;
         --ref|--git-ref)
             [ $# -ge 2 ] || usage_error "$1 requires a value"
-            REF=$2; REF_EXPLICIT=1; shift 2 ;;
+            REF=$2; shift 2 ;;
         --ref=*|--git-ref=*)
-            REF=${1#*=}; REF_EXPLICIT=1; shift ;;
-        --version)
-            [ $# -ge 2 ] || usage_error "--version requires a value"
-            PYPI_VERSION=$2; shift 2 ;;
-        --version=*) PYPI_VERSION=${1#*=}; shift ;;
+            REF=${1#*=}; shift ;;
         --extras)
             [ $# -ge 2 ] || usage_error "--extras requires a value"
             EXTRAS=$2; shift 2 ;;
@@ -192,13 +178,9 @@ while [ $# -gt 0 ]; do
 done
 [ $# -eq 0 ] || usage_error "unexpected argument: $1 (try --help)"
 
-if [ -n "$PYPI_VERSION" ] && [ "$REF_EXPLICIT" -eq 1 ]; then
-    usage_error "--version and --ref are mutually exclusive"
-fi
 validate_ref
 validate_extras
 validate_python
-validate_version
 detect_platform
 
 UV_BIN=""
@@ -246,20 +228,12 @@ if [ -z "$UV_BIN" ]; then
     fi
 fi
 
-if [ -n "$PYPI_VERSION" ]; then
-    if [ -n "$EXTRAS" ]; then
-        REQUIREMENT="amussis[${EXTRAS}]==${PYPI_VERSION}"
-    else
-        REQUIREMENT="amussis==${PYPI_VERSION}"
-    fi
+if [ -n "$EXTRAS" ]; then
+    PACKAGE="amussis[${EXTRAS}]"
 else
-    if [ -n "$EXTRAS" ]; then
-        PACKAGE="amussis[${EXTRAS}]"
-    else
-        PACKAGE="amussis"
-    fi
-    REQUIREMENT="${PACKAGE} @ git+${REPO_URL}.git@${REF}"
+    PACKAGE="amussis"
 fi
+REQUIREMENT="${PACKAGE} @ git+${REPO_URL}.git@${REF}"
 
 set -- tool install --no-config --python "$PYTHON"
 [ "$FORCE" -eq 1 ] && set -- "$@" --force

@@ -19,6 +19,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, format_name_list
+from amussis.base.shell_quoting import quote_shell_arg
 
 from amussis.intelligence.review.packet.build import (
     ReviewPacketContext,
@@ -104,8 +105,8 @@ def do_prepare(
         )
         if scan_path:
             msg += (
-                f"\nHint: your last scan used --path {scan_path}. "
-                f"Try: amussis review --prepare --path {scan_path}"
+                f"\nHint: your last scan used --path {quote_shell_arg(str(scan_path))}. "
+                f"Try: amussis review --prepare --path {quote_shell_arg(str(scan_path))}"
             )
         else:
             msg += "\nHint: pass --path <dir> matching the path used during scan."

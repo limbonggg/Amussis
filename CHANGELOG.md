@@ -9,7 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - One-line POSIX installer (`install.sh`) that installs Amussis as a persistent
   `uv` tool, bootstraps a checksum-pinned `uv` when missing without `sudo`, and
-  supports `--ref`, `--version`, `--extras`, `--core`, `--python`, `--offline`,
+  supports `--ref`, `--extras`, `--core`, `--python`, `--offline`,
   `--force`, `--modify-path`, `--uninstall`, and `--dry-run`.
 - Unified documentation tree under `docs/`: landing page and indexes for user
   reference (`docs/reference/`), contributor internals
@@ -25,11 +25,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Non-mutating `amussis review` modes (`--validate-import`, `--coverage`, and
-  the `--dry-run` previews of `--import`/`--merge`) load state, plan, and
-  configuration without repairing, creating, or rewriting project files; a
-  state file that would require recovery is refused with a recovery hint.
-  `amussis status` resolves its persisted language and language-plugin trust
-  through the same read-only config path.
+  the `--dry-run` previews of `--import`/`--merge`) and `amussis status` load
+  state, plan, and configuration without repairing, creating, or rewriting
+  project files; a state file that would require recovery is refused with a
+  recovery hint. `status` still writes its documented `query.json` reporting
+  artifact.
 - `amussis langs` now reports each plugin's declared integration depth instead
   of promoting shallow/minimal plugins that expose extra surfaces (for example,
   JavaScript reports its declared shallow depth).
@@ -38,18 +38,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - CodeQL skips Markdown/assets-only pull requests and cancels superseded PR
   runs; CI comments and fixtures reference `tools/ci/`.
 
+### Removed
+
+- The unused PyPI publishing workflow and the installer's `--version` PyPI
+  install path. Amussis releases are annotated Git tags with GitHub Release
+  notes; there is no package-index release.
+
 ### Fixed
 
-- Emitted resolve and plan command hints quote interpolated file paths and
-  issue text safely for POSIX shells.
+- Emitted command hints across resolve, plan, review, detect, and state-root
+  refusals quote interpolated paths, dimension keys, and import filenames
+  safely for POSIX shells.
 - Document-producing commands (`next`, `show`, `plan`, `export`) refuse to
   overwrite an existing `--output` file instead of silently destroying it.
 - Generic external-tool specs use literal argv execution, and diagnostic-shaped
   external-tool output that yields no parsed entries fails closed instead of
   reporting a clean zero.
+- The built-in bash shellcheck phase launches a direct interpreter argv that
+  discovers shell files in-process and resolves `shellcheck` outside the
+  scanned tree, instead of a shell pipeline through `find`/`xargs`.
 - The TypeScript unused-export scanner reads the project's `tsconfig.json`
   through a non-mutating wrapper instead of creating and removing temporary
-  config files in the scan tree.
+  config files in the scan tree, refuses project references outside the
+  scanned root, and never selects a project-local compiler outside it.
 - A failed post-scan plan reconciliation restores the previous state backup
   instead of leaving the state partially updated.
 

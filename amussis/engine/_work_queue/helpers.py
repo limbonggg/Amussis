@@ -177,7 +177,10 @@ def primary_command_for_issue(
     if is_assessment_request(item):
         dim_key = (coerce_mapping(item.get("detail"))).get("dimension", "")
         if dim_key:
-            return f"amussis review --prepare --dimensions {dim_key}"
+            return (
+                "amussis review --prepare --dimensions "
+                f"{quote_shell_arg(str(dim_key))}"
+            )
         return "amussis review --prepare"
     item_id = quote_shell_arg(str(item.get("id", "")))
     return (

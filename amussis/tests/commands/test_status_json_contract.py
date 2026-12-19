@@ -165,7 +165,7 @@ def _single_doc_state(overall: float = 80.0, strict: float = 70.0) -> dict:
 
 def _install_single_doc(monkeypatch, state: dict) -> None:
     """Make the by-language path read the one *state* doc, loaded once."""
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: state)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: state)
 
 
 def _run_cli(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -190,7 +190,9 @@ def test_json_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys)
     It used to print a payload of nulls and exit ``0``, so a script could not
     tell "nothing has been scanned" from "nothing was found".
     """
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: _runtime())
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: _runtime()
+    )
 
     with pytest.raises(ScanRequiredError) as excinfo:
         status_cmd_mod.cmd_status(SimpleNamespace(json=True))
@@ -204,7 +206,9 @@ def test_json_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys)
 
 def test_plain_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys) -> None:
     """The human form keeps its refusal: exit 3, and nothing on stdout."""
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: _runtime())
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: _runtime()
+    )
 
     with pytest.raises(ScanRequiredError) as excinfo:
         status_cmd_mod.cmd_status(SimpleNamespace(json=False))
@@ -217,7 +221,9 @@ def test_both_forms_refuse_with_the_same_condition(monkeypatch, capsys) -> None:
     """One precondition, one message: the JSON form learns what the human learns."""
     messages = {}
     for json_mode in (False, True):
-        monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: _runtime())
+        monkeypatch.setattr(
+            status_cmd_mod, "command_runtime", lambda _args, **_kwargs: _runtime()
+        )
         with pytest.raises(ScanRequiredError) as excinfo:
             status_cmd_mod.cmd_status(SimpleNamespace(json=json_mode))
         messages[json_mode] = excinfo.value.message
@@ -230,7 +236,9 @@ def test_by_language_json_form_refuses_with_a_machine_readable_error(
     monkeypatch, capsys
 ) -> None:
     """The per-language JSON form owes its caller a document, not prose."""
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: empty_state())
+    monkeypatch.setattr(
+        status_cmd_mod, "load_state_read_only", lambda _path: empty_state()
+    )
 
     with pytest.raises(ScanRequiredError) as excinfo:
         status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
@@ -266,7 +274,11 @@ def test_cli_plain_form_exits_3_on_an_unscanned_project(tmp_path: Path) -> None:
 def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) -> None:
     """One schema: the same top-level keys in both forms, whatever the flag."""
     state = _scanned_state()
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: _runtime(state=state))
+    monkeypatch.setattr(
+        status_cmd_mod,
+        "command_runtime",
+        lambda _args, **_kwargs: _runtime(state=state),
+    )
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)
 
@@ -287,7 +299,11 @@ def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) 
 def test_both_json_forms_expose_the_same_overall_score(monkeypatch, capsys, tmp_path) -> None:
     """``overall_score`` is read the same way in both forms."""
     state = _scanned_state()
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: _runtime(state=state))
+    monkeypatch.setattr(
+        status_cmd_mod,
+        "command_runtime",
+        lambda _args, **_kwargs: _runtime(state=state),
+    )
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)
 
@@ -308,7 +324,11 @@ def test_both_json_forms_expose_the_same_overall_score(monkeypatch, capsys, tmp_
 def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> None:
     """No documented key was renamed or dropped on the way to one envelope."""
     state = _scanned_state()
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: _runtime(state=state))
+    monkeypatch.setattr(
+        status_cmd_mod,
+        "command_runtime",
+        lambda _args, **_kwargs: _runtime(state=state),
+    )
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))
     plain = json.loads(capsys.readouterr().out)

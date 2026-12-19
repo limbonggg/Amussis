@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -26,6 +27,7 @@ from amussis.languages.rust.tools import (
 )
 
 GENERIC_TOOL_PHASES = {
+    "bash": "shellcheck_warning",
     "erlang": "dialyzer_warning",
     "java": "pmd_violation",
     "lua": "luacheck_warning",
@@ -74,7 +76,11 @@ def test_generic_builtin_specs_have_no_shell_redirection(
         return_value="/usr/bin/tool",
     ):
         argv = resolve_command_argv(cmd, scan_root=tmp_path)
-    assert argv[0] == "/usr/bin/tool"
+    if lang_name == "bash":
+        assert argv[0] == sys.executable
+    else:
+        assert argv[0] == "/usr/bin/tool"
+    assert "/bin/sh" not in argv and "cmd.exe" not in argv
 
 
 def test_rust_builtin_specs_have_no_shell_redirection() -> None:

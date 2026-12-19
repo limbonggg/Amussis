@@ -265,14 +265,14 @@ def test_status_json_carried_partial_dimension_qualifies_headline() -> None:
 
 def test_status_by_language_terminal_names_partial_scope(monkeypatch, capsys) -> None:
     dirty = _dirty_partial_state()
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: dirty)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: dirty)
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
     assert "partial scope" in out
     assert "src/dirty" in out
 
     clean = _clean_complete_state()
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: clean)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: clean)
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     clean_out = capsys.readouterr().out
     assert "partial scope" not in clean_out
@@ -308,7 +308,7 @@ def test_status_by_language_mixed_row_agrees_with_aggregate(monkeypatch, capsys)
     assert python_row["partial_scope"] == aggregate["partial_scope"]
     assert python_row["scope_qualification"] == aggregate["scope_qualification"]
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: state)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: state)
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
     python_line = next(

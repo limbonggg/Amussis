@@ -219,14 +219,14 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
 
 def _load_shared_runtime(args: argparse.Namespace) -> None:
     """Load config/state and attach shared objects to parsed args."""
-    if read_only_mode(args): return  # read-only modes build their own runtime
-    config = load_config(strip_config_fn=strip_embedded_state_config)
-
+    if (read_only := read_only_mode(args)) and args.command != "status":
+        return  # read-only review modes build their own runtime
+    strip = None if read_only else strip_embedded_state_config
+    config = load_config(read_only=read_only, strip_config_fn=strip)
     state_file = state_path(args)
-    state = load_state(state_file)
+    state = (load_state_read_only if read_only else load_state)(state_file)
     _apply_persisted_exclusions(args, config)
     _apply_gitignore_preference(config)
-
     args.runtime = CommandRuntime(config=config, state=state, state_path=state_file)
 
 

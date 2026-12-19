@@ -118,7 +118,8 @@ def _project(
             }
             for name in ("design_coherence", "error_handling")
         }
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    state.pop("plan", None)  # the sibling plan.json stays authoritative
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     if plan is not None:
         (state_dir / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     return root

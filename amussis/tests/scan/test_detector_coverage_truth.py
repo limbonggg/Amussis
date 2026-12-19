@@ -768,7 +768,7 @@ def test_plain_status_json_retains_coverage_evidence(monkeypatch, capsys) -> Non
     monkeypatch.setattr(
         status_cmd_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(
+        lambda _args, **_kwargs: SimpleNamespace(
             state=state,
             config={},
             settings=ConfigView.from_mapping({}),
@@ -833,7 +833,7 @@ def test_by_language_status_json_carries_rows_and_envelope_keys(
     monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
     monkeypatch.setattr(
         status_cmd_mod,
-        "load_state",
+        "load_state_read_only",
         lambda path: single,
     )
 

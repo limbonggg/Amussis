@@ -44,9 +44,8 @@ from amussis.engine.scorecard.projection import (
     scorecard_dimensions_payload,
 )
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
-from amussis.state_io import load_state
 from amussis.engine.plan_state import load_plan
-from amussis.engine.state_api import build_score_evidence
+from amussis.engine.state_api import build_score_evidence, load_state_read_only
 from amussis.engine.contracts.state_reads import (
     scan_metadata_by_lang,
     scan_path_of,
@@ -161,7 +160,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
     if getattr(args, "by_language", False):
         _cmd_status_by_language(args)
         return
-    runtime = command_runtime(args)
+    runtime = command_runtime(args, read_only=True)
     state = runtime.state
     settings = runtime.settings
 
@@ -188,7 +187,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
                     measured_score_snapshot(state).strict,
                     settings,
                 ),
-                plan=load_plan(),
+                plan=load_plan(read_only=True),
             )
         )
         return
@@ -251,7 +250,7 @@ def _fmt_count(value: object) -> str:
 
 def _cmd_status_by_language(args: argparse.Namespace) -> None:
     state_file = state_path(args)
-    state = load_state(state_file)
+    state = load_state_read_only(state_file)
     load_language_plugins_read_only()
     rows = language_score_rows(state, state_file=state_file)
 
@@ -262,7 +261,7 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
 
     aggregate = whole_document_aggregate(state, rows)
     if getattr(args, "json", False):
-        settings = command_runtime(args).settings
+        settings = command_runtime(args, read_only=True).settings
         emit_document(
             _by_language_json_payload(
                 rows,

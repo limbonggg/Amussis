@@ -64,7 +64,9 @@ def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
     }
     runtime = _runtime(state=state)
 
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
+    )
     monkeypatch.setattr(
         status_cmd_mod,
         "scorecard_dimensions_payload",
@@ -152,7 +154,9 @@ def test_cmd_status_resolves_persisted_language_read_only_plugins(
     }
 
     runtime = _runtime(state=state)
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
+    )
     monkeypatch.setattr(
         status_cmd_mod,
         "scorecard_dimensions_payload",
@@ -184,7 +188,9 @@ def test_cmd_status_resolves_persisted_language_read_only_plugins(
 
 def test_cmd_status_terminal_mode_stops_when_scan_incomplete(monkeypatch) -> None:
     runtime = _runtime()
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
+    )
     monkeypatch.setattr(status_cmd_mod, "scorecard_dimensions_payload", lambda *_a, **_k: [])
     monkeypatch.setattr(status_cmd_mod, "suppression_metrics", lambda _state: {})
     def _refuse(_state) -> None:
@@ -215,8 +221,13 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
         {"name": "design", "subjective": True},
     ]
     captured: dict[str, object] = {}
+    runtime_calls: list[dict[str, object]] = []
 
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    def _runtime_factory(_args, **kwargs):
+        runtime_calls.append(kwargs)
+        return runtime
+
+    monkeypatch.setattr(status_cmd_mod, "command_runtime", _runtime_factory)
     monkeypatch.setattr(
         status_cmd_mod,
         "scorecard_dimensions_payload",
@@ -242,6 +253,44 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
     assert captured["scorecard_dims"] == scorecard
     assert captured["subjective_measures"] == [{"name": "design", "subjective": True}]
     assert captured["suppression"] == {"x": 1}
+    assert runtime_calls == [{"read_only": True}]
+
+
+def test_status_cli_keeps_a_repairable_state_and_writes_its_query(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """Status normalizes a repairable state in memory, never on disk.
+
+    A write-capable load replaces the bad ``review_cache`` container on disk
+    and keeps a pre-repair copy. The read-only promise covers state, plan and
+    configuration, while the command's own ``query.json`` reporting artifact
+    remains documented output.
+    """
+    from amussis.tests._cli_harness import invoke_cli
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state = empty_state()
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "scan_count": 1,
+            "last_scan": "2026-12-01T00:00:00+00:00",
+        },
+    }
+    state["review_cache"] = []
+    state_file = state_dir / "state.json"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    (tmp_path / "main.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    before = state_file.read_bytes()
+
+    code, out, err = invoke_cli(monkeypatch, capsys, tmp_path, ["status"])
+
+    assert code == 0, out + err
+    assert state_file.read_bytes() == before
+    assert not (state_dir / "state.json.corrupted").exists()
+    assert (state_dir / "query.json").exists()
 
 
 def _record(fid: str, lang: str, file: str) -> dict:
@@ -297,7 +346,7 @@ def test_cmd_status_by_language_json_reports_rows_and_aggregate(
         loads.append(path)
         return doc
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", _load)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", _load)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
 
@@ -342,7 +391,7 @@ def test_cmd_status_by_language_never_fabricates_a_score(
         {"timestamp": "2026-01-01T00:00:00+00:00", "lang": "python"}
     ]
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
@@ -393,7 +442,7 @@ def test_cmd_status_by_language_reads_unreadable_counts_as_na(
     }
     doc["potentials"] = {"python": {"smells": 10}}
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
@@ -438,7 +487,7 @@ def test_cmd_status_by_language_history_only_language_reads_no_score(
         },
     }
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     payload = json.loads(capsys.readouterr().out)

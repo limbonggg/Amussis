@@ -75,14 +75,32 @@ def declares_root_files(effective: dict[str, Any]) -> bool:
 
 
 def extract_references(
-    config: Path, effective: dict[str, Any] | None
+    config: Path,
+    effective: dict[str, Any] | None,
+    *,
+    allowed_root: Path | None = None,
 ) -> list[Path]:
-    """Resolve project-reference config paths from normalized showConfig."""
+    """Resolve project-reference config paths from normalized showConfig.
+
+    With *allowed_root*, every reference is resolved to its real path and
+    must stay inside that root: a reference escaping the scanned tree is
+    refused instead of followed, because the compiler it names belongs to
+    an external project. Unresolvable references are refused too, since
+    containment cannot be proved for them.
+    """
     if not isinstance(effective, dict):
         return []
     raw = effective.get("references")
     if not isinstance(raw, list):
         return []
+    root: Path | None = None
+    if allowed_root is not None:
+        try:
+            root = Path(allowed_root).resolve()
+        except (OSError, RuntimeError) as exc:
+            raise CommandError(
+                f"Cannot resolve TypeScript scan root {allowed_root}: {exc}"
+            ) from exc
     references: list[Path] = []
     for reference in raw:
         if not isinstance(reference, dict):
@@ -90,7 +108,22 @@ def extract_references(
         path = reference.get("path")
         if not isinstance(path, str) or not path:
             continue
-        target = (config.parent / path).resolve()
+        unresolved = config.parent / path
+        try:
+            target = unresolved.resolve()
+        except (OSError, RuntimeError) as exc:
+            if root is None:
+                raise
+            raise CommandError(
+                "Cannot resolve TypeScript project reference "
+                f"{unresolved} to prove it stays inside {root}: {exc}"
+            ) from exc
+        if root is not None and not is_within(target, root):
+            raise CommandError(
+                "Refusing to follow TypeScript project reference outside "
+                f"the scanned tree: {target} (referenced from {config}) "
+                f"is outside {root}"
+            )
         references.append(
             target / "tsconfig.json" if target.is_dir() else target
         )

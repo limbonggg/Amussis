@@ -93,7 +93,7 @@ def _build_status_context(
 ) -> tuple[dict, object, dict, list[str]]:
     lang = resolve_lang(args, read_only=True)
     lang_name = lang.name if lang else None
-    plan = load_plan()
+    plan = load_plan(read_only=True)
     active_plan = _active_plan(plan)
     narrative = compute_narrative(
         state,

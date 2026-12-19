@@ -12,7 +12,7 @@ documents are [SKILL.md](../SKILL.md) and [scoring.md](../scoring.md).
 - [`ci_plan.md`](ci_plan.md) — CI operating model and required checks.
 - [`typecheck-ratchet.md`](typecheck-ratchet.md) — mypy allowlist ratchet: coverage floor, per-round error budgets, expansion procedure.
 - [`release/RELEASE_NOTES_TEMPLATE.md`](release/RELEASE_NOTES_TEMPLATE.md) — release-notes template.
-- [`release/PUBLISHING.md`](release/PUBLISHING.md) — release and publishing process.
+- [`release/PUBLISHING.md`](release/PUBLISHING.md) — tag and GitHub release process.
 - [`release/D18-EXTERNAL-CYCLE.md`](release/D18-EXTERNAL-CYCLE.md) — external-cycle release criteria and evidence.
 
 CI fixtures live with the rest of the repository tooling, not in the

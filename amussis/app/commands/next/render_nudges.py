@@ -75,7 +75,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
         primary = item.get("primary_command", "")
         if not primary:
             primary = (
-                f"amussis review --prepare --dimensions {dim_key}"
+                f"amussis review --prepare --dimensions {quote_shell_arg(str(dim_key))}"
                 if dim_key
                 else "amussis review --prepare"
             )

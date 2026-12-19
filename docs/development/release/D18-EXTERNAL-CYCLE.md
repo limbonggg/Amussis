@@ -1,7 +1,6 @@
 # D-18 external honest-cycle evidence
 
-Status: **full honest cycle recorded — public PyPI release remains
-owner-triggered.**
+Status: **full honest cycle recorded — public release remains owner-triggered.**
 
 The public release gate in `docs/development/release/PUBLISHING.md` requires a full honest
 external cycle: a fresh agent drains the queue on a real external repository
@@ -112,8 +111,8 @@ test-recognition effects, not rewrites of those findings.
 - **Final tree rescanned:** yes; the 2026-12-16 rescan above ran after the
   last follow-up commit `9995699`, confirming 1 open / 6 fixed / 0 wontfix
   and queue 0.
-- **Public PyPI release:** still owner-triggered; no tag or PyPI release has
-  been published.
+- **Public release:** still owner-triggered; no tag or release has been
+  published.
 
 ## Earlier partial run — `psf/requests` (superseded for the gate)
 
@@ -130,8 +129,8 @@ test-recognition effects, not rewrites of those findings.
 
 ## Public release
 
-The external honest-cycle criterion is met by the `texttable` run. PyPI
-publishing itself remains owner-triggered and still requires the other
-release criteria in `docs/development/release/PUBLISHING.md` (green required CI, finalized
-CHANGELOG/version, annotated tag, owner approval). No tag or PyPI release has
-been published.
+The external honest-cycle criterion is met by the `texttable` run. Publishing
+itself remains owner-triggered and still requires the other release criteria
+in `docs/development/release/PUBLISHING.md` (green required CI, finalized
+CHANGELOG/version, annotated tag, owner approval). No tag or release has been
+published.

@@ -26,6 +26,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
 from amussis.engine.state_api import load_state_read_only
 from amussis.engine.plan_ops import (
@@ -754,9 +755,7 @@ def do_validate_import(
             "Re-copy the packet_sha256 printed by `amussis review --prepare`, "
             "or omit reviewed_packet to record coverage as unknown."
         )
-    assessment_policy = assessment_policy_model_from_payload(
-        issues_data
-    )
+    assessment_policy = assessment_policy_model_from_payload(issues_data)
     print_assessment_mode_banner(
         assessment_policy.to_dict(),
         colorize_fn=colorize,
@@ -774,7 +773,7 @@ def do_validate_import(
         count = int(assessment_policy.assessment_count)
         print(colorize(f"  Assessment entries in payload: {count}", "dim"))
     print(colorize("  No state changes were made (--validate-import).", "dim"))
-    print(colorize(f"  Next: amussis review --import {import_file}", "cyan"))
+    print(colorize(f"  Next: amussis review --import {quote_shell_arg(str(import_file))}", "cyan"))
 
 
 __all__ = [

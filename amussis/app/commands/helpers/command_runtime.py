@@ -143,15 +143,20 @@ def command_runtime(
 
 
 def read_only_mode(args: argparse.Namespace) -> bool:
-    """True when the invocation promises to leave state, plan and config untouched.
+    """True when the invocation promises to leave state, plan and configuration untouched.
 
-    ``review --validate-import``, ``review --coverage`` and the ``--dry-run``
-    previews of ``--import`` and ``--merge`` print that nothing changed.
+    ``status`` and the reporting review modes -- ``review --validate-import``,
+    ``review --coverage`` and the ``--dry-run`` previews of ``--import`` and
+    ``--merge`` -- read without changing state, plan or configuration.
     Loading their runtime write-capably would migrate configuration and
-    consolidate or quarantine state before they run, so the CLI skips its
-    preload and they build a read-only runtime.
+    consolidate or quarantine state before they run, so they load read-only.
+    ``status`` may still write its own explicit ``query.json`` reporting
+    artifact: that document is the output the command exists to produce, not
+    a state change.
     """
     command = getattr(args, "command", None)
+    if command == "status":
+        return True
     if command != "review":
         return False
     if getattr(args, "validate_import_file", None) or getattr(args, "coverage", False):

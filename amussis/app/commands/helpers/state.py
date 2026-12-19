@@ -10,6 +10,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.discovery.paths import get_project_root, is_within
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.state_io import is_addressable_state_path
 from amussis.state_io import (
     scan_inventory_available,
@@ -289,9 +290,10 @@ def refuse_target_outside_state_root(
         "would write findings about different code into this project's scores,\n"
         "plan and history.\n"
         "Run from the target instead:\n"
-        f"  cd {resolved} && amussis {command}\n"
+        f"  cd {quote_shell_arg(str(resolved))} && amussis {command}\n"
         "Or make it the active project for this run:\n"
-        f"  AMUSSIS_ROOT={resolved} amussis {command} --path {resolved}\n"
+        f"  AMUSSIS_ROOT={quote_shell_arg(str(resolved))} amussis {command} "
+        f"--path {quote_shell_arg(str(resolved))}\n"
         f"{state_remedy}"
     )
 

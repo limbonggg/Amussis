@@ -1,9 +1,7 @@
 # Security model
 
 This repository is the source of the Amussis codebase. There is no
-package-index release yet: the PyPI project is absent and the repository has no
-releases or tags. The `pypi-publish.yml` workflow exists for a future
-trusted-publishing release, but it has not published an artifact.
+package-index release: Amussis is distributed from this repository only.
 
 Install from a Git ref with the one-line installer (`install.sh`),
 `uv tool install`, `uvx`, or `pip`. The installer bootstraps `uv` when it is
