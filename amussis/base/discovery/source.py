@@ -119,7 +119,7 @@ def set_exclusions(
     resolved_runtime = resolve_runtime_context(runtime)
     resolved_runtime.exclusions = tuple(patterns)
     resolved_runtime.source_file_cache.clear()
-    resolved_runtime.gitignore_cache.clear()
+    resolved_runtime.clear_gitignore_cache()
 
 
 def get_exclusions(*, runtime: RuntimeContext | None = None) -> tuple[str, ...]:
@@ -136,7 +136,7 @@ def set_respect_gitignore(
     resolved_runtime = resolve_runtime_context(runtime)
     resolved_runtime.respect_gitignore = bool(value)
     resolved_runtime.source_file_cache.clear()
-    resolved_runtime.gitignore_cache.clear()
+    resolved_runtime.clear_gitignore_cache()
 
 
 def get_respect_gitignore(*, runtime: RuntimeContext | None = None) -> bool:
@@ -164,7 +164,7 @@ def enable_file_cache(*, runtime: RuntimeContext | None = None) -> None:
     """
     resolved_runtime = resolve_runtime_context(runtime)
     resolved_runtime.source_file_cache.clear()
-    resolved_runtime.gitignore_cache.clear()
+    resolved_runtime.clear_gitignore_cache()
     resolved_runtime.file_text_cache.enable()
     clear_text_caches()
     resolved_runtime.cache_enabled = True
@@ -176,7 +176,7 @@ def disable_file_cache(*, runtime: RuntimeContext | None = None) -> None:
     resolved_runtime.cache_enabled = False
     resolved_runtime.file_text_cache.disable()
     resolved_runtime.source_file_cache.clear()
-    resolved_runtime.gitignore_cache.clear()
+    resolved_runtime.clear_gitignore_cache()
     clear_text_caches()
 
 
@@ -228,7 +228,7 @@ def read_file_text_result(
 def clear_source_file_cache_for_tests(*, runtime: RuntimeContext | None = None) -> None:
     resolved = resolve_runtime_context(runtime)
     resolved.source_file_cache.clear()
-    resolved.gitignore_cache.clear()
+    resolved.clear_gitignore_cache()
 
 
 def collect_exclude_dirs(
@@ -444,14 +444,13 @@ def _ignored_relpaths_for_root(
     if not runtime.cache_enabled:
         return _git_ignored_relpaths(root)
     key = gitignore_cache_key(root)
-    if key not in runtime.gitignore_cache:
-        runtime.gitignore_cache[key] = _git_ignored_relpaths(root)
-    return runtime.gitignore_cache[key]
+    with runtime.gitignore_cache_lock:
+        if key not in runtime.gitignore_cache:
+            runtime.gitignore_cache[key] = _git_ignored_relpaths(root)
+        return runtime.gitignore_cache[key]
 
 
-def _resolve_scan_root(
-    scan_root: Path, *, runtime: RuntimeContext
- ) -> Path:
+def _resolve_scan_root(scan_root: Path, *, runtime: RuntimeContext) -> Path:
     return (
         scan_root
         if scan_root.is_absolute()
@@ -543,13 +542,11 @@ def _find_source_files_cached(
     cache = resolved_options.source_file_cache
     if cache is None and resolved_runtime.cache_enabled:
         cache = resolved_runtime.source_file_cache
+    scoped_files = resolved_runtime.scoped_files
     cache_key = (
-        str(root),
-        extensions,
-        resolved_options.exclusions,
-        resolved_options.extra_exclusions,
-        str(resolved_project_root),
-        effective_respect_gitignore,
+        str(root), extensions, resolved_options.exclusions,
+        resolved_options.extra_exclusions, str(resolved_project_root),
+        effective_respect_gitignore, scoped_files,
     )
     if cache is not None:
         cached = cache.get(cache_key)
@@ -619,6 +616,8 @@ def _find_source_files_cached(
                 ):
                     continue
                 files.append(rel_file)
+    if scoped_files is not None:
+        files = [f for f in files if f in scoped_files]
     result = tuple(sorted(files))
     if cache is not None:
         cache.put(cache_key, result)

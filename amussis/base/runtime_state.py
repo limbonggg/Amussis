@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import threading
 import time
 
 from collections import OrderedDict
@@ -58,17 +59,19 @@ class FileTextCache:
         *,
         max_bytes: int = _DEFAULT_FILE_TEXT_CACHE_BYTES,
     ) -> None:
+        self._lock = threading.RLock()
         self._runtime = runtime
         self._enabled = False
         self.max_bytes = max_bytes
         self._values: OrderedDict[str, FileTextReadResult] = OrderedDict()
         self._sizes: dict[str, int] = {}
         self._total_bytes = 0
-        self._last_result: tuple[str, FileTextReadResult] | None = None
+        self._local = threading.local()
 
     def bind_runtime(self, runtime: RuntimeContext) -> None:
         """Record the owning runtime so relative keys anchor at its root."""
-        self._runtime = runtime
+        with self._lock:
+            self._runtime = runtime
 
     def _resolve(self, filepath: str, project_root: Path | str | None) -> str:
         """Return the absolute path for a (possibly project-relative) key.
@@ -96,14 +99,16 @@ class FileTextCache:
         self._total_bytes = 0
 
     def enable(self) -> None:
-        self._enabled = True
-        self._reset_entries()
-        self._last_result = None
+        with self._lock:
+            self._enabled = True
+            self._reset_entries()
+            self._local = threading.local()
 
     def disable(self) -> None:
-        self._enabled = False
-        self._reset_entries()
-        self._last_result = None
+        with self._lock:
+            self._enabled = False
+            self._reset_entries()
+            self._local = threading.local()
 
     def _evict_to_budget(self) -> None:
         while self._total_bytes > self.max_bytes and self._values:
@@ -113,7 +118,10 @@ class FileTextCache:
     def _store(self, filepath: str, result: FileTextReadResult, size: int) -> None:
         if size > self.max_bytes:
             return
+        if filepath in self._sizes:
+            self._total_bytes -= self._sizes[filepath]
         self._values[filepath] = result
+        self._values.move_to_end(filepath)
         self._sizes[filepath] = size
         self._total_bytes += size
         self._evict_to_budget()
@@ -121,14 +129,21 @@ class FileTextCache:
     def read_result(
         self, filepath: str, *, project_root: Path | str | None = None
     ) -> FileTextReadResult:
-        if self._enabled and filepath in self._values:
-            result = self._values[filepath]
-            self._values.move_to_end(filepath)
-            self._last_result = (filepath, result)
-            return result
+        with self._lock:
+            if self._enabled and filepath in self._values:
+                result = self._values[filepath]
+                self._values.move_to_end(filepath)
+                self._local.last_result = (filepath, result)
+                return result
+            root = (
+                project_root
+                if project_root is not None
+                else (self._runtime.project_root if self._runtime is not None else None)
+            )
+
+        target = self._resolve(filepath, root)
 
         try:
-            target = self._resolve(filepath, project_root)
             st = os.stat(target)
             if not stat.S_ISREG(st.st_mode):
                 raise OSError(errno.EINVAL, "refusing non-regular file", str(target))
@@ -144,9 +159,10 @@ class FileTextCache:
         except OSError as exc:
             result = FileTextReadResult(content=None, error_kind=exc.__class__.__name__)
             size = 1
-        self._last_result = (filepath, result)
-        if self._enabled:
-            self._store(filepath, result, size)
+        with self._lock:
+            self._local.last_result = (filepath, result)
+            if self._enabled:
+                self._store(filepath, result, size)
         return result
 
     def read(
@@ -155,11 +171,13 @@ class FileTextCache:
         return self.read_result(filepath, project_root=project_root).content
 
     def last_error_kind(self, filepath: str) -> str | None:
-        if self._last_result and self._last_result[0] == filepath:
-            return self._last_result[1].error_kind
-        if self._enabled and filepath in self._values:
-            return self._values[filepath].error_kind
-        return None
+        with self._lock:
+            last_result = getattr(self._local, "last_result", None)
+            if last_result and last_result[0] == filepath:
+                return last_result[1].error_kind
+            if self._enabled and filepath in self._values:
+                return self._values[filepath].error_kind
+            return None
 
 
 class SourceFileCache:
@@ -174,19 +192,23 @@ class SourceFileCache:
     """
 
     def __init__(self, *, max_entries: int) -> None:
+        self._lock = threading.RLock()
         self.max_entries = max_entries
         self.values: dict[tuple, tuple[str, ...]] = {}
 
     def get(self, key: tuple) -> tuple[str, ...] | None:
-        return self.values.get(key)
+        with self._lock:
+            return self.values.get(key)
 
     def put(self, key: tuple, value: tuple[str, ...]) -> None:
-        if len(self.values) >= self.max_entries:
-            self.values.pop(next(iter(self.values)))
-        self.values[key] = value
+        with self._lock:
+            if key not in self.values and len(self.values) >= self.max_entries:
+                self.values.pop(next(iter(self.values)))
+            self.values[key] = value
 
     def clear(self) -> None:
-        self.values.clear()
+        with self._lock:
+            self.values.clear()
 
 
 @dataclass
@@ -205,6 +227,9 @@ class RuntimeContext:
     )
     respect_gitignore: bool = True
     gitignore_cache: dict[str, frozenset[str] | None] = field(default_factory=dict)
+    gitignore_cache_lock: threading.RLock = field(
+        default_factory=threading.RLock, repr=False, compare=False
+    )
     child_process_deadline: float | None = None
     # Operator tool-execution consent for --untrusted-project mode.
     # ``None`` means no command runtime has established a decision yet
@@ -214,6 +239,7 @@ class RuntimeContext:
     # instead of re-deriving (and possibly resetting) it per language.
     untrusted_project: bool | None = None
     allowed_tool_capabilities: frozenset[str] = frozenset()
+    scoped_files: frozenset[str] | None = None
 
     def remaining_child_process_seconds(
         self, *, now: float | None = None
@@ -224,6 +250,11 @@ class RuntimeContext:
         return self.child_process_deadline - (
             time.monotonic() if now is None else now
         )
+
+    def clear_gitignore_cache(self) -> None:
+        """Clear gitignore cache entries under its lock."""
+        with self.gitignore_cache_lock:
+            self.gitignore_cache.clear()
 
     def __post_init__(self) -> None:
         if isinstance(self.file_text_cache, FileTextCache):
@@ -312,6 +343,35 @@ def runtime_scope(runtime: RuntimeContext | None = None):
         _RUNTIME_CONTEXT.reset(token)
 
 
+
+
+@contextmanager
+def scoped_files_scope(
+    files: Iterable[str] | None,
+    *,
+    runtime: RuntimeContext | None = None,
+):
+    """Temporarily restrict source-file discovery to *files* (project-relative POSIX paths)."""
+    active = resolve_runtime_context(runtime)
+    previous = active.scoped_files
+    if files is None:
+        normalized: frozenset[str] | None = None
+    else:
+        normalized = frozenset(
+            cleaned
+            for item in files
+            if isinstance(item, str)
+            and (cleaned := item.replace("\\", "/").removeprefix("./"))
+        )
+    active.scoped_files = normalized
+    active.source_file_cache.clear()
+    try:
+        yield normalized
+    finally:
+        active.scoped_files = previous
+        active.source_file_cache.clear()
+
+
 __all__ = [
     "ChildProcessDeadlineExceeded",
     "FileTextReadResult",
@@ -324,4 +384,5 @@ __all__ = [
     "make_runtime_context",
     "resolve_runtime_context",
     "runtime_scope",
+    "scoped_files_scope",
 ]

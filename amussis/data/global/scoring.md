@@ -161,7 +161,25 @@ These are the framework defaults. A language can also carry **custom review dime
 
 ### Custom review dimensions
 
-Dimension definitions come from one source per language: the shared base file `amussis/languages/_framework/review_data/dimensions.json`, plus an optional per-language overlay `amussis/languages/<lang>/review_data/dimensions.override.json` (for example `amussis/languages/python/review_data/dimensions.override.json`). Both files are part of the amussis package itself -- under `site-packages` when amussis is installed -- and are never read from the scanned project. Defining or editing an overlay is therefore a amussis-source/extension mechanism for contributors or downstream language packages, not a per-repo operator drop-in: an operator-facing way to add custom dimensions to a scanned project does not exist today (no config or CLI hook loads project-local dimension files). The overlay is where a custom dimension is defined:
+Dimension definitions are layered in order from three sources per language:
+
+1. The shared base file `amussis/languages/_framework/review_data/dimensions.json`.
+2. An optional per-language overlay `amussis/languages/<lang>/review_data/dimensions.override.json` (for example `amussis/languages/python/review_data/dimensions.override.json`), shipped with the amussis package.
+3. An optional **operator-pinned project-local overlay** at `<project>/.amussis/dimensions.json`.
+
+Project-local overlays use the same adversarial trust model as `amussis plugins trust` so a scanned repository can never self-approve custom scoring dimensions. An unpinned `.amussis/dimensions.json` is skipped with a warning until the operator pins its exact bytes by SHA-256 in the out-of-tree operator config (`trusted_dimension_overlays`):
+
+```bash
+amussis review --trust-dimensions .amussis/dimensions.json
+```
+
+If `.amussis/dimensions.json` is edited after pinning, its digest no longer matches and Amussis skips it with a warning until you review the change and re-pin it. Symlinks escaping the project root and in-tree operator configs are refused. To revoke trust, run:
+
+```bash
+amussis review --untrust-dimensions .amussis/dimensions.json
+```
+
+Both package-level and project-local overlays use the same JSON schema to define custom dimensions:
 
 ```json
 {
@@ -346,8 +364,8 @@ A `fixed` or `false_positive` record stops counting against strict and verified 
 | `resolution_kind` | What the scan checked | How a reader produces it |
 |-------------------|-----------------------|--------------------------|
 | `file_deleted` | The file named in the finding is gone from the tree. | Delete the file the finding pointed at. |
-| `zone_policy` | The policy for the file's zone now skips that detector, so the finding can never be reported for that file again. | Two ways. Move the file so its path classifies into such a zone -- `classify_file` maps `/vendor/`, `/third_party/`, `/vendored/`, `/generated/`, `/__generated__/`, `/tests/`, `/test/`, `/fixtures/`, `/scripts/` and `/bin/`, and defaults to `production`, so a plain `git mv` needs no attestation. Or record an override: `amussis zone set <file> <zone> --attest "..."`, which writes an operator decision for the current resolved project root, so the same relative path in another repository is unaffected. Every zone whose policy removes findings (`zone_removes_findings`: it skips a detector or leaves the denominator) takes the same judgment attestation `suppress` does -- which leaves `production` as the only value that lands ungated. Either way the zone map is rebuilt by the next scan, and the record is stamped then, not when the command runs. |
-| `excluded` | The file matches an operator-attested exclusion, so no future scan will ever see it. | `amussis exclude <pattern> --attest "..."` -- it takes the same attestation `suppress` does and is recorded in the operator config, so it applies to every project that user scans. The pattern is a scan-time fact: the exemption lands on the next scan, when the merge re-measures those records. |
+| `zone_policy` | The policy for the file's zone now skips that detector, so the finding can never be reported for that file again. | Two ways. Move the file so its path classifies into such a zone -- `classify_file` maps `/vendor/`, `/third_party/`, `/vendored/`, `/generated/`, `/__generated__/`, `/tests/`, `/test/`, `/fixtures/`, `/scripts/` and `/bin/`, and defaults to `production`, so a plain `git mv` needs no attestation. Or record an override: `amussis zone set <file> <zone> --attest "Generated model file confirmed non-maintained"`, which writes an operator decision for the current resolved project root, so the same relative path in another repository is unaffected. Every zone whose policy removes findings (`zone_removes_findings`: it skips a detector or leaves the denominator) takes the same judgment attestation `suppress` does -- which leaves `production` as the only value that lands ungated. Either way the zone map is rebuilt by the next scan, and the record is stamped then, not when the command runs. |
+| `excluded` | The file matches an operator-attested exclusion, so no future scan will ever see it. | `amussis exclude <pattern> --attest "Vendored dependency excluded from scoring"` -- it takes the same attestation `suppress` does and is recorded in the operator config, so it applies to every project that user scans. The pattern is a scan-time fact: the exemption lands on the next scan, when the merge re-measures those records. |
 | `scan_absent` | The finding's detector ran over the scan scope that covers the file and no longer reports the finding. | Fix the underlying code and rescan: when a confirmed detector's output no longer contains the finding, the merge stamps `scan_absent`. A detector that failed or was skipped proves nothing and stamps nothing. |
 | `lang_absent` | No source files of the finding's language remain under the scan path (the language's file finder finds nothing), so no detector will ever run for it again. | Delete the last source file of the language and rescan: the scan's absent-language sweep stamps `lang_absent`. |
 

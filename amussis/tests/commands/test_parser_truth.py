@@ -484,14 +484,15 @@ def _attest_help(parser_path: tuple[str, ...]) -> str:
 
 
 @pytest.mark.parametrize("path,argv", _ATTESTED_COMMANDS)
-def test_attest_help_states_the_presence_requirement(
+def test_attest_help_states_the_substantive_requirement(
     path: tuple[str, ...], argv: list[str]
 ) -> None:
-    """The gate is presence-only now: help must say non-empty, and must not
-    resurrect the mandatory magic phrases ('not gaming', 'i have actually')
-    that operators could satisfy by echoing the error message."""
+    """The gate requires a substantive statement now: help must say so, and
+    must not resurrect the mandatory magic phrases ('not gaming', 'i have
+    actually') that operators could satisfy by echoing the error message."""
     help_text = _attest_help(path)
-    assert "non-empty" in help_text
+    assert "substantive" in help_text
+    assert "not a placeholder" in help_text
     assert "not gaming" not in help_text.lower()
     assert "i have actually" not in help_text.lower()
 

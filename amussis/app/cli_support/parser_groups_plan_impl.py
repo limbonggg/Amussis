@@ -129,7 +129,7 @@ typical workflow:
   amussis plan cluster create ...    # group related issues
   amussis plan focus <cluster>       # narrow scope
   amussis next                       # work on the next item
-  amussis plan resolve <id> --attest .. # mark as fixed
+  amussis plan resolve <id> --note "Resolved after applying the reviewed fix" --confirm  # mark as fixed
 
 patterns (used by reorder, skip, resolve, describe, note, etc.):
   Patterns match issues by detector, file, ID prefix, glob, or name.

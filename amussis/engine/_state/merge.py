@@ -212,6 +212,8 @@ class MergeScanOptions:
     import_merge: bool = False
     deferred: bool = False
     scan_profile: str | None = None
+    scoped_files: frozenset[str] | None = None
+    partial_scope_label: str | None = None
 
 
 def merge_scan(
@@ -274,7 +276,8 @@ def merge_scan(
             declared_detectors=resolved_options.declared_detectors,
         )
     _new_scope = resolved_options.scan_path
-    _is_partial_scan = isinstance(_new_scope, str) and _new_scope not in ("", ".")
+    _is_file_scoped = resolved_options.scoped_files is not None
+    _is_partial_scan = _is_file_scoped or (isinstance(_new_scope, str) and _new_scope not in ("", "."))
     _merge_scan_inputs(
         state,
         lang=resolved_options.lang,
@@ -288,7 +291,7 @@ def merge_scan(
             else _record_ineligible
         ),
         scan_time=now,
-        scope=_new_scope if _is_partial_scan else "project",
+        scope=(resolved_options.partial_scope_label or "changed-since") if _is_file_scoped else (_new_scope if _is_partial_scan else "project"),
     )
 
     existing = state["work_items"]
@@ -401,6 +404,7 @@ def merge_scan(
         confirmed_detectors=confirmed_detectors,
         semantic_correction_ids=semantic_correction_ids,
         import_merge=resolved_options.import_merge,
+        scoped_files=resolved_options.scoped_files,
     )
     if deregistered_detectors:
         for issue in existing.values():

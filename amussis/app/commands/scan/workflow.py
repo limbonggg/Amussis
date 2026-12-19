@@ -20,8 +20,6 @@ from amussis.app.commands.helpers.runtime_options import resolve_lang_runtime_op
 from amussis.app.commands.helpers.state import refuse_target_outside_state_root
 from amussis.app.commands.scan.coverage import (
     coerce_int as _coerce_int,
-)
-from amussis.app.commands.scan.coverage import (
     seed_runtime_coverage_warnings as _seed_runtime_coverage_warnings,
 )
 from amussis.app.commands.scan.helpers import (
@@ -51,17 +49,23 @@ from amussis.app.commands.scan.workflow_reporting import (
     resolve_noise_snapshot,
 )
 from amussis.base.config import ConfigView
+from amussis.base.exception_sets import CommandError
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.discovery.source import (
-    disable_file_cache,
-    enable_file_cache,
-    get_exclusions,
-)
+from amussis.base.discovery.source import disable_file_cache, enable_file_cache, get_exclusions
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.app.commands.scan.changed_since import (
+    ChangedSinceDiscoveryError,
+    NoChangedFilesError,
+    deleted_files_match_available_language,
+    filter_issues_to_scoped_files,
+    filter_supported_changed_files,
+    is_deleted_only_scope,
+    resolve_changed_since_files,
+)
 from amussis.base.runtime_state import current_runtime_context
 from amussis.base.tool_execution_policy import apply_operator_tool_consent
-from amussis.engine.scan import PlanScanOptions
-from amussis.engine.scan import generate_issues as generate_plan_issues
+from amussis.engine.detectors.coverage_reports import CoverageReportError, load_coverage_report
+from amussis.engine.scan import PlanScanOptions, generate_issues as generate_plan_issues
 from amussis.languages.framework import (
     LangRunOverrides,
     available_langs,
@@ -70,10 +74,7 @@ from amussis.languages.framework import (
     make_lang_run,
     reset_script_import_caches,
 )
-from amussis.state_io import (
-    StateModel,
-    ensure_state_defaults,
-)
+from amussis.state_io import StateModel, ensure_state_defaults
 
 _WONTFIX_DECAY_SCANS_DEFAULT = 20
 
@@ -197,7 +198,10 @@ def _configure_lang_runtime(
     return runtime_lang
 
 def _refuse_when_target_has_no_source_files(
-    lang_config: Any, path: Path
+    lang_config: Any,
+    path: Path,
+    *,
+    deleted_since_ref: str | None = None,
 ) -> None:
     """Refuse a target the chosen language's finder cannot see any file in.
 
@@ -227,6 +231,13 @@ def _refuse_when_target_has_no_source_files(
     if found:
         return
     lang_name = getattr(lang_config, "name", "the selected language")
+    if deleted_since_ref is not None:
+        raise ScanTargetUnscannableError(
+            f"No {lang_name} source files remain under {path} after deletions "
+            f"since {safe_display(deleted_since_ref)}.\n"
+            "Deleted-file findings are reconciled; there is no source left to scan.\n"
+            "Refusing rather than reporting a score for code that was not read."
+        )
     raise ScanTargetUnscannableError(
         f"No {lang_name} source files under {path}, so there is nothing to scan.\n"
         f"The language was selected from the target's marker files, but no file\n"
@@ -242,6 +253,12 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
             f"scan --path must point to an existing directory: {path}"
         )
     refuse_target_outside_state_root(args, path, command="scan")
+    project_root = get_project_root()
+    changed_since_ref, changed_files = resolve_changed_since_files(
+        args, project_root, path
+    )
+    if changed_since_ref is not None and not changed_files:
+        raise NoChangedFilesError(changed_since_ref)
     _apply_scan_timeout_deadline(args)
     _apply_untrusted_project_consent(args)
     runtime = command_runtime(args)
@@ -252,7 +269,32 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     reset_script_import_caches(str(path))
     config = runtime.config if isinstance(runtime.config, dict) else {}
     lang_config = resolve_lang(args)
+    scoped_files: frozenset[str] | None = None
+    deleted_since_ref: str | None = None
+    if changed_since_ref is not None and changed_files is not None:
+        if lang_config is not None:
+            try:
+                scoped_files = filter_supported_changed_files(
+                    lang_config, path, changed_files, project_root=project_root
+                )
+            except ChangedSinceDiscoveryError as exc:
+                raise CommandError(str(exc)) from exc
+            if not scoped_files:
+                raise NoChangedFilesError(changed_since_ref)
+            if is_deleted_only_scope(scoped_files, project_root):
+                deleted_since_ref = changed_since_ref
+        elif deleted_files_match_available_language(changed_files, project_root):
+            deleted_since_ref = changed_since_ref
+        elif is_deleted_only_scope(changed_files, project_root):
+            raise NoChangedFilesError(changed_since_ref)
     if lang_config is None:
+        if deleted_since_ref is not None:
+            raise ScanTargetUnscannableError(
+                f"No supported source files remain under {path} after deletions "
+                f"since {safe_display(deleted_since_ref)}.\n"
+                "Deleted-file findings are reconciled; there is no source left to scan.\n"
+                "Refusing rather than reporting a score for code that was not read."
+            )
         raise ScanTargetUnscannableError(
             f"Could not detect a language under {path}: no source files of any "
             "supported language were found.\n"
@@ -261,7 +303,9 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
             "project root.\n"
             f"Available: {', '.join(available_langs())}"
         )
-    _refuse_when_target_has_no_source_files(lang_config, path)
+    _refuse_when_target_has_no_source_files(
+        lang_config, path, deleted_since_ref=deleted_since_ref
+    )
     reset_subjective_count = 0
     if getattr(args, "reset_subjective", False):
         reset_subjective_count = _reset_subjective_assessments_for_scan_reset(
@@ -276,6 +320,14 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     scan_review_cache, detector_cache_fingerprint = _scan_review_cache(
         state, state_file
     )
+    coverage_report_arg = getattr(args, "coverage_report", None)
+    coverage_metrics = None
+    if coverage_report_arg:
+        try:
+            coverage_metrics = load_coverage_report(coverage_report_arg, get_project_root())
+        except CoverageReportError as exc:
+            raise ScanStateContractError(f"Invalid --coverage-report: {exc}") from exc
+
     lang = _configure_lang_runtime(
         args,
         runtime.settings,
@@ -283,6 +335,8 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         lang_config,
         review_cache=scan_review_cache,
     )
+    if lang is not None and coverage_metrics is not None:
+        lang.runtime_cache["coverage_report_metrics"] = coverage_metrics
     coverage_warnings = _seed_runtime_coverage_warnings(lang)
     zone_overrides_raw = config.get("zone_overrides")
     zone_overrides = zone_overrides_raw if isinstance(zone_overrides_raw, dict) else None
@@ -304,6 +358,8 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         force_rescan=bool(getattr(args, "force_rescan", False)),
         state_baseline=state_baseline,
         detector_cache_fingerprint=detector_cache_fingerprint,
+        changed_since_ref=changed_since_ref,
+        scoped_files=scoped_files,
     )
 
 def _augment_with_stale_exclusion_issues(
@@ -364,9 +420,20 @@ def run_scan_generation(
     runtime: ScanRuntime,
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None]:
     """Run detector pipeline and return issues, potentials, and codebase metrics."""
+    if is_deleted_only_scope(runtime.scoped_files, get_project_root()):
+        # A pure-deletion re-scan proves no code was read: emit no detector
+        # evidence and fabricate no full-scan metrics. The merge still resolves
+        # vanished-file findings via tree probes.
+        return [], {}, None
     enable_file_cache()
     enable_parse_cache(root=runtime.path)
     try:
+        runtime_cache = getattr(runtime.lang, "runtime_cache", None)
+        coverage_metrics = (
+            runtime_cache.get("coverage_report_metrics")
+            if isinstance(runtime_cache, dict)
+            else None
+        )
         issues, potentials = generate_plan_issues(
             runtime.path,
             lang=runtime.lang,
@@ -374,22 +441,22 @@ def run_scan_generation(
                 include_slow=runtime.effective_include_slow,
                 zone_overrides=runtime.zone_overrides,
                 profile=runtime.profile,
+                coverage_metrics=coverage_metrics,
             ),
         )
         scanned_files = _resolve_scanned_files(runtime)
+        # Generation always sees the full corpus, so its file/LOC counts are
+        # complete denominators even for a partial result update.
         codebase_metrics = collect_codebase_metrics(
-            runtime.lang,
-            runtime.path,
-            files=scanned_files,
+            runtime.lang, runtime.path, files=scanned_files,
         )
         warn_explicit_lang_with_no_files(
             runtime.args, runtime.lang, runtime.path, codebase_metrics
         )
-        issues = _augment_with_stale_exclusion_issues(
-            issues,
-            runtime,
-            scanned_files=scanned_files,
-        )
+        if runtime.scoped_files is None:
+            issues = _augment_with_stale_exclusion_issues(
+                issues, runtime, scanned_files=scanned_files,
+            )
         decay_scans = _coerce_int(
             runtime.config.get("wontfix_decay_scans"),
             default=_WONTFIX_DECAY_SCANS_DEFAULT,
@@ -399,6 +466,8 @@ def run_scan_generation(
             runtime,
             decay_scans=max(decay_scans, 0),
         )
+        if runtime.scoped_files is not None:
+            issues = filter_issues_to_scoped_files(issues, runtime.scoped_files)
         potentials["stale_wontfix"] = monitored_wontfix
         return issues, potentials, codebase_metrics
     finally:

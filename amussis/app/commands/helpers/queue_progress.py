@@ -136,6 +136,7 @@ class QueueBreakdown:
     focus_queue_total: int | None = None
     focus_ephemeral: bool = False
     focus_plan_ordered: int = 0
+    non_queued_objective_backlog: int = 0
 
     @property
     def display_total(self) -> int:
@@ -312,6 +313,19 @@ def plan_aware_queue_breakdown(
         scan_path_of(state),
         skipped_ids=set(coerce_mapping((effective_plan or {}).get("skipped")).keys()),
     )
+    canonical_objective = sum(
+        1
+        for item in canonical_items
+        if not is_subjective_queue_item(item)
+        and item.get("kind") not in ("workflow_stage", "workflow_action")
+    )
+    non_queued_objective_backlog = (
+        max(0, objective_backlog - canonical_objective)
+        if lifecycle_phase not in {
+            "scan", "review_initial", "review", "assessment", "workflow", "triage",
+        }
+        else 0
+    )
 
     focus_cluster = None
     focus_cluster_count = 0
@@ -349,6 +363,7 @@ def plan_aware_queue_breakdown(
             and focus_cluster != (effective_plan or {}).get("active_cluster")
         ),
         focus_plan_ordered=focus_plan_ordered,
+        non_queued_objective_backlog=non_queued_objective_backlog,
     )
 
 

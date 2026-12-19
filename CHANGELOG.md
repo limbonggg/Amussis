@@ -3,13 +3,63 @@
 All notable changes to Amussis are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-18
 
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis gate` policy-as-code quality gate (`--min-strict`, `--min-objective`,
+  `--max-t1`, `--max-open`, `--max-coverage-warnings`, `--policy FILE`,
+  `--json`) backed by typed `StateSnapshotView` contracts.
+- `amussis trend` historical score velocity and regression analytics
+  (`--window N`, `--json`) over `scan_history` and current state snapshots.
+- `amussis state {migrate,stats,verify}` first-class SQLite WAL companion
+  database (`foo.json -> foo.db`; default `.amussis/state.db`) migration and
+  integrity verification, with automatic companion-database detection on
+  load/save when owned by Amussis and no environment variables required.
+- Public plugin SDK (`amussis.sdk`, `SDK_API_VERSION = "0.1.2"`) with
+  fail-closed `importlib.metadata.entry_points` discovery (`amussis.detectors`,
+  `amussis.languages`) and formal stability contract (`reference/stability.md`).
+- Runtime opt-in direct-mode guardrail bypass (`AMUSSIS_WORKFLOW_MODE=direct`)
+  skipping optional triage-stage ceremony gates in `guardrails.py`.
+- Opt-in ACID SQLite WAL state backend (`AMUSSIS_STATE_BACKEND=sqlite`,
+  storing normalized indexed `work_items`, `scan_history`, and
+  `dimension_scores` tables in a per-state companion database (`foo.json ->
+  foo.db`; default `.amussis/state.db`) with lossless JSON↔SQLite migration)
+  plus compact JSON serialization (`AMUSSIS_COMPACT_STATE=1`).
+- Frozen typed state boundary contracts (`StateSnapshotView`, `WorkItemRecord`,
+  `DimensionScoreRecord`, `ScanCoverageRecord` under
+  `amussis.engine.contracts`) for strongly-typed read-only state projections.
+- Workflow-mode resolver (`workflow_mode.py`, `AMUSSIS_WORKFLOW_MODE=direct|triage`):
+  triage guardrails remain the default; `direct` is explicit opt-in and
+  `triage` explicitly keeps guardrails active, alongside the documented
+  deprecation and extraction roadmap in `dev/ARCHITECTURE.md`.
+- `amussis scan --changed-since REF` adds an incremental result-update scan
+  mode: it analyzes the full project corpus using committed and working-tree
+  changes since a Git ref, then upserts findings for changed files and resolves
+  findings for deleted or renamed-away files. Full-project denominators and
+  unchanged findings are preserved when a prior full scan exists; first-run
+  scoped scans are marked partial, and external linters still run project-wide.
+- `amussis scan --coverage-report FILE` ingests optional LCOV (`lcov.info`) and
+  Cobertura XML (`coverage.xml`) coverage reports (with XXE and size hardening)
+  into the test-coverage detector alongside structural test-gap analysis.
+- Turnkey composite GitHub Action (`action.yml`, pinned to a release commit
+  SHA, e.g. `limbonggg/Amussis@<commit-sha>`) sets up Python, installs Amussis,
+  runs `amussis scan`, publishes a job summary, exports SARIF 2.1.0 findings,
+  and optionally gates on `min-strict-score`.
+- `amussis review --init-key` generates an operator-scoped review anchor key
+  file outside the scanned repository (`0600` permissions) for blind-packet
+  HMAC signing, removing the need to manually craft and export
+  `AMUSSIS_REVIEW_ANCHOR_KEY` in every shell.
+- `amussis review --trust-dimensions <path>` and `--untrust-dimensions <path>`
+  pin and revoke SHA-256 digests for project-local custom review dimension
+  overlays (`.amussis/dimensions.json`) in operator-scoped
+  `trusted_dimension_overlays` config (fail-closed until explicitly pinned).
+- `amussis langs` now reports each language plugin's explicit integration tier
+  (`deep`, `standard`, or `adapter`) and supports `--json` machine-readable
+  output.
 - `amussis plan queue --json` / `--format json` emits one JSON queue document
   on stdout (zero-match included) with triage prose on stderr; `--output FILE`
   stays file-only and JSON refusals carry the standard error envelope.
@@ -95,6 +145,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
   same-file, cross-dimension contract is unchanged.
 
 ### Fixed
+- **Bounded child-process pipes are always closed in `finally:`.**
+  `amussis.base.process_runner.run_bounded` now closes `stdout`, `stderr`, and
+  `stdin` pipes after drain/writer threads join on both normal and error paths,
+  eliminating `ResourceWarning: unclosed file` file-descriptor leaks.
+- **Detector double-counting eliminated for `satd`/`todo_fixme` and
+  `empty_except`/`silent_except`.** Python and TypeScript smell detectors no
+  longer duplicate markers already owned by the dedicated `satd` detector or
+  double-count empty exception handlers as silent-except smells.
+- **Missing-tool Bandit coverage warnings are deduplicated and `scan`/`next`
+  queue counts align.** When Bandit is unavailable, reduced coverage is
+  reported once instead of duplicated across adapters, and the scan summary's
+  queue count matches `amussis next`.
 - **A failed plan-reconcile save no longer leaks into the scan's final state
   write.** The scan restores the last successfully persisted state in place
   before its enclosing transaction flushes, so the failed reconcile mutation
@@ -495,6 +557,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- **Skill document version reset to v1 for the 0.1.2 baseline.**
+  `SKILL_VERSION` and the bundled `SKILL.md` stamp start at 1 after the
+  pre-release counter ended at 53; future revisions increment monotonically
+  from 1. Pre-0.1.2 installs with a higher stamp are treated as newer by
+  `amussis skill install` and migrate once with `amussis skill install
+  --force`.
+- **Deterministic parallel scan phase execution (`AMUSSIS_SCAN_WORKERS`).**
+  Independent detector phases now run concurrently across worker threads backed
+  by a thread-safe `FileTextCache`, preserving deterministic phase-order
+  aggregation; set `AMUSSIS_SCAN_WORKERS=1` to force sequential execution.
 - Command handlers load lazily on lookup instead of importing all 21 command
   modules on first registry access.
 - **Python smell results are cached across unchanged rescans.** The custom
@@ -582,8 +654,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Scans are queue-safe and run anytime: the mid-queue scan gate (exit 3)
   and ``--measure-only`` are gone. A mid-queue scan is a full findings
   refresh with lifecycle effects deferred — plan-start consumption,
-  phase advance, provisional expiry and skip resurfacing wait for the
-  boundary scan that runs when the queue drains; ``--force-rescan
+  phase advance, and skip resurfacing wait for the boundary scan that runs
+  when the queue drains (provisional expiry is not deferred and runs on every
+  genuine scan); ``--force-rescan
   --attest …`` remains the attested cycle reset that fires the boundary
   immediately. Deferred scans are recorded as such in state
   (``deferred_scans_since_boundary``) and folded out of lifecycle

@@ -180,16 +180,15 @@ _BRIDGE = textwrap.dedent(
 
 
 def _fixture_project(tmp_path: Path) -> Path:
-    """A one-file Python project with a real TODO smell and an unused import."""
+    """A one-file Python project with a real custom smell and an unused import."""
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)
     (project / "src" / "app.py").write_text(
         '"""Small fixture module."""\n'
         "import math\n"
         "\n"
-        "# TODO: replace the placeholder arithmetic with the real formula.\n"
         "def compute(value):\n"
-        "    return value + 1\n",
+        "    return value + 10000\n",
         encoding="utf-8",
     )
     (project / "pyproject.toml").write_text(
@@ -407,5 +406,5 @@ def test_scan_with_ruff_smells_refused_keeps_custom_potential_and_open_findings(
     work_items = load_state(state_path)["work_items"]
     assert work_items[issue_id]["status"] == "open"
     assert work_items[issue_id].get("resolved_at") is None
-    custom_id = "smells::src/app.py::todo_fixme"
+    custom_id = "smells::src/app.py::magic_number"
     assert work_items[custom_id]["status"] == "open"

@@ -190,6 +190,41 @@ def test_reduced_ruff_coverage_is_recorded_on_smell_cache_hit(tmp_path, monkeypa
     assert lang.detector_coverage["smells"]["status"] == "reduced"
 
 
+def test_stale_version_4_payload_with_matching_fingerprint_recomputes(
+    tmp_path, monkeypatch
+):
+    _write_source(tmp_path)
+    calls = [0]
+    _count_smells(monkeypatch, calls)
+    _ruff_ok(monkeypatch)
+    review_cache: dict = {}
+
+    quality_mod.phase_smells(tmp_path, _lang(review_cache))
+    payload = review_cache["detectors"]["smells"]["python"]
+    fingerprint = payload["fingerprint"]
+    assert fingerprint
+    payload["version"] = 4
+    payload["entries"] = [
+        {
+            "id": "stale_unrelated",
+            "label": "stale cached smell",
+            "severity": "high",
+            "matches": [{"file": "a.py", "line": 1, "content": "stale"}],
+        }
+    ]
+
+    issues, _ = quality_mod.phase_smells(tmp_path, _lang(review_cache))
+
+    assert calls == [2]
+    stored = review_cache["detectors"]["smells"]["python"]
+    assert stored["fingerprint"] == fingerprint
+    assert stored["version"] == 5
+    assert stored["version"] == cache_mod._DETECTOR_CACHE_VERSION
+    assert [entry["id"] for entry in stored["entries"]] == ["eval_exec"]
+    assert len(issues) == 1
+    assert issues[0]["detail"]["smell_id"] == "eval_exec"
+
+
 @pytest.mark.parametrize(
     "payload",
     [

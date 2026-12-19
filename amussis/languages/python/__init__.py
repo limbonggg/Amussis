@@ -100,8 +100,12 @@ class PythonConfig(LangConfig):
             barrel_names={"__init__.py"},
             phases=[
                 DetectorPhase(
-                    "Unused (ruff)", phase_unused, detector_ids=("unused",)
+                    "Unused (ruff)",
+                    phase_unused,
+                    detector_ids=("unused",),
+                    parallel_safe=True,
                 ),
+                # Barrier: populates lang.complexity_map consumed by test_coverage.
                 DetectorPhase(
                     "Structural analysis",
                     phase_structural,
@@ -111,7 +115,10 @@ class PythonConfig(LangConfig):
                     "Responsibility cohesion",
                     phase_responsibility_cohesion,
                     detector_ids=("responsibility_cohesion",),
+                    parallel_safe=True,
                 ),
+                # Barrier: populates lang.dep_graph consumed by uncalled_functions,
+                # test_coverage, and private_imports.
                 DetectorPhase(
                     "Coupling + cycles + orphaned",
                     phase_coupling,
@@ -127,33 +134,46 @@ class PythonConfig(LangConfig):
                     "Uncalled functions",
                     phase_uncalled_functions,
                     detector_ids=("uncalled_functions",),
+                    parallel_safe=True,
                 ),
                 detector_phase_test_coverage(),
                 detector_phase_signature(),
-                DetectorPhase("Code smells", phase_smells, detector_ids=("smells",)),
+                DetectorPhase(
+                    "Code smells",
+                    phase_smells,
+                    detector_ids=("smells",),
+                    parallel_safe=True,
+                ),
                 DetectorPhase(
                     "Mutable state",
                     phase_mutable_state,
                     detector_ids=("global_mutable_config",),
+                    parallel_safe=True,
                 ),
                 detector_phase_security(),
                 DetectorPhase(
                     "Private imports",
                     phase_private_imports,
                     detector_ids=("private_imports",),
+                    parallel_safe=True,
                 ),
                 DetectorPhase(
                     "Layer violations",
                     phase_layer_violation,
                     detector_ids=("layer_violation",),
+                    parallel_safe=True,
                 ),
                 DetectorPhase(
-                    "Dict key flow", phase_dict_keys, detector_ids=("dict_keys",)
+                    "Dict key flow",
+                    phase_dict_keys,
+                    detector_ids=("dict_keys",),
+                    parallel_safe=True,
                 ),
                 DetectorPhase(
                     "Unused enums",
                     phase_unused_enums,
                     detector_ids=("unused_enums",),
+                    parallel_safe=True,
                 ),
                 *shared_subjective_duplicates_tail(),
             ],

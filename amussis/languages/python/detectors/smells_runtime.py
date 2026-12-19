@@ -434,6 +434,16 @@ def _run_semantic_detectors(
     collect_module_constants(filepath, content, constants_by_key)
 
 
+def _dedupe_silent_except(smell_counts: dict[str, list[dict]]) -> None:
+    """Drop silent_except where empty_except already owns the same line."""
+    owned = {(e["file"], e["line"]) for e in smell_counts.get("empty_except", [])}
+    silent = smell_counts.get("silent_except")
+    if silent and owned:
+        smell_counts["silent_except"] = [
+            e for e in silent if (e["file"], e["line"]) not in owned
+        ]
+
+
 def detect_smells_runtime(
     path: Path,
     *,
@@ -479,6 +489,7 @@ def detect_smells_runtime(
         )
 
     detect_duplicate_constants(constants_by_key, smell_counts)
+    _dedupe_silent_except(smell_counts)
     entries = build_sorted_entries(smell_checks, smell_counts, SEVERITY_ORDER)
     return entries, len(files)
 

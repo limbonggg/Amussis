@@ -10,6 +10,13 @@ here; monkeypatch seams belong to the sibling that looks the name up.
 
 from __future__ import annotations
 
+from .anchor_key import (
+    AnchorKeyInitResult,
+    REVIEW_ANCHOR_KEY_FILENAME,
+    init_review_anchor_key,
+    operator_anchor_key_path,
+    read_operator_anchor_key,
+)
 from .load import (
     _ignore_operator_scope_keys,
     _load_config_payload,
@@ -57,6 +64,7 @@ from .settings import (
 )
 
 __all__ = [
+    "AnchorKeyInitResult",
     "CONFIG_SCHEMA",
     "ConfigView",
     "DEFAULT_TARGET_STRICT_SCORE",
@@ -66,6 +74,7 @@ __all__ = [
     "OPERATOR_SCOPE_KEYS",
     "OperatorConfigInTreeError",
     "REMOVED_AGENT_STEERING_KEYS",
+    "REVIEW_ANCHOR_KEY_FILENAME",
     "clear_removed_agent_steering_note_cache_for_tests",
     "drop_removed_agent_steering_keys",
     "add_exclude_pattern",
@@ -76,11 +85,14 @@ __all__ = [
     "config_for_query",
     "default_config",
     "load_config",
+    "init_review_anchor_key",
     "load_operator_config",
     "migrate_operator_scope",
     "mutate_operator_config",
+    "operator_anchor_key_path",
     "operator_config_path",
     "operator_zone_override_view",
+    "read_operator_anchor_key",
     "require_out_of_tree_operator_config",
     "save_config",
     "save_operator_config",

@@ -7,6 +7,8 @@ consumed by the review phase runners and the prefetch machinery.
 
 from __future__ import annotations
 
+import threading
+
 import hashlib
 import importlib.metadata
 import json
@@ -34,9 +36,10 @@ from amussis.languages._framework.base.shared_phases_cache_validation import (
     _valid_cached_smell_entry,
 )
 
-_DETECTOR_CACHE_VERSION = 4
+_DETECTOR_CACHE_VERSION = 5
 
 
+_CACHE_LOCK = threading.RLock()
 _FUNCTION_CACHE_ATTR = "_shared_review_function_cache"
 
 
@@ -58,21 +61,22 @@ def _detector_cache(
     """
     if not isinstance(review_cache, dict):
         return None
-    detectors = review_cache.get("detectors")
-    if not isinstance(detectors, dict):
-        detectors = {}
-        review_cache["detectors"] = detectors
-    slots = detectors.get(detector)
-    if not isinstance(slots, dict):
-        slots = {}
-        detectors[detector] = slots
-    elif any(not isinstance(value, dict) for value in slots.values()):
-        slots.clear()
-    payload = slots.get(lang_name)
-    if not isinstance(payload, dict):
-        payload = {}
-        slots[lang_name] = payload
-    return payload
+    with _CACHE_LOCK:
+        detectors = review_cache.get("detectors")
+        if not isinstance(detectors, dict):
+            detectors = {}
+            review_cache["detectors"] = detectors
+        slots = detectors.get(detector)
+        if not isinstance(slots, dict):
+            slots = {}
+            detectors[detector] = slots
+        elif any(not isinstance(value, dict) for value in slots.values()):
+            slots.clear()
+        payload = slots.get(lang_name)
+        if not isinstance(payload, dict):
+            payload = {}
+            slots[lang_name] = payload
+        return payload
 
 
 def _dupes_cache(
@@ -141,19 +145,21 @@ def _store_cached_smell_entries(
 
 def _resolve_review_functions(path: Path, lang: LangRuntimeContract):
     """Resolve language function extraction once per scan path."""
-    cache = getattr(lang, _FUNCTION_CACHE_ATTR, None)
-    if not isinstance(cache, dict):
-        cache = {}
-        setattr(lang, _FUNCTION_CACHE_ATTR, cache)
     cache_key = str(path.resolve())
-    cached = cache.get(cache_key)
-    if isinstance(cached, list):
-        return cached
+    with _CACHE_LOCK:
+        cache = getattr(lang, _FUNCTION_CACHE_ATTR, None)
+        if not isinstance(cache, dict):
+            cache = {}
+            setattr(lang, _FUNCTION_CACHE_ATTR, cache)
+        cached = cache.get(cache_key)
+        if isinstance(cached, list):
+            return cached
     extract_functions = lang.extract_functions
     if extract_functions is None:
         return []
     extracted = extract_functions(path)
-    cache[cache_key] = extracted
+    with _CACHE_LOCK:
+        cache[cache_key] = extracted
     return extracted
 
 
@@ -227,7 +233,8 @@ def _detector_tool_key(
     runtime_cache = getattr(lang, "runtime_cache", None)
     cache_key = (_TOOL_KEY_CACHE_KEY, tools)
     if isinstance(runtime_cache, dict):
-        cached = runtime_cache.get(cache_key)
+        with _CACHE_LOCK:
+            cached = runtime_cache.get(cache_key)
         if isinstance(cached, str):
             return cached
     key = "|".join(
@@ -237,7 +244,8 @@ def _detector_tool_key(
         ]
     )
     if isinstance(runtime_cache, dict):
-        runtime_cache[cache_key] = key
+        with _CACHE_LOCK:
+            runtime_cache[cache_key] = key
     return key
 
 

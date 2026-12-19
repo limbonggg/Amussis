@@ -27,6 +27,11 @@ from amussis.base.config.trust import (
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import EXIT_USAGE, CommandError, LockTimeoutError
 from amussis.base.output.terminal import colorize
+from amussis.sdk import (
+    DETECTOR_ENTRYPOINT_GROUP,
+    LANGUAGE_ENTRYPOINT_GROUP,
+    discover_entrypoint_plugins,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +104,29 @@ def _plugins_list(args: argparse.Namespace) -> None:
                         f"    would skip ({decision.reason}) {candidate.name}", "yellow"
                     )
                 )
+
+    print("\n  installed entry-point plugins (read-only discovery):")
+    ep_groups = (
+        ("detectors", DETECTOR_ENTRYPOINT_GROUP),
+        ("languages", LANGUAGE_ENTRYPOINT_GROUP),
+    )
+    found_any_ep = False
+    for kind_label, group in ep_groups:
+        for desc in discover_entrypoint_plugins(group=group):
+            found_any_ep = True
+            error = desc.get("error")
+            if error:
+                print(
+                    f"    [{kind_label}] {desc['name']}: "
+                    f"{colorize(str(error), 'red')}"
+                )
+                continue
+            print(
+                f"    [{kind_label}] {desc['name']} -> {desc['value']} "
+                f"({colorize('untrusted', 'dim')})"
+            )
+    if not found_any_ep:
+        print(colorize("    (none installed)", "dim"))
 
     print(f"\n  operator config: {operator_config_path()}")
     print()

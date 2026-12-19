@@ -42,6 +42,15 @@ LINT_IMPORTS := $(shell python -c "import pathlib,sys; print(pathlib.Path(sys.ex
 IMPORTLINTER_CONFIG ?= .github/importlinter.ini
 PYTEST_XML ?=
 PYTEST_XML_FLAG := $(if $(PYTEST_XML),--junitxml=$(PYTEST_XML),)
+# Optional parallel/extra pytest arguments (e.g. `make tests PYTEST_WORKERS=auto`
+# when pytest-xdist is installed, or `PYTEST_ARGS="-k foo"`). Passed via
+# PYTEST_ADDOPTS so the `tests` target command line stays contract-identical to
+# the Windows CI lane (`test_windows_pytest_invocation_matches_makefile_tests`).
+PYTEST_WORKERS ?=
+PYTEST_ARGS ?=
+ifneq ($(strip $(PYTEST_WORKERS)$(PYTEST_ARGS)),)
+export PYTEST_ADDOPTS := $(strip $(PYTEST_ADDOPTS) $(if $(PYTEST_WORKERS),-n $(PYTEST_WORKERS),) $(PYTEST_ARGS))
+endif
 
 sync-docs:
 	mkdir -p amussis/data/global

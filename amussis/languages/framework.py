@@ -47,6 +47,16 @@ from amussis.languages._framework.contract_validation import validate_lang_contr
 from amussis.languages._framework.policy import REQUIRED_DIRS, REQUIRED_FILES
 from amussis.languages._framework.registry.registration import register_lang_class
 from amussis.languages._framework.structure_validation import validate_lang_structure
+from amussis.languages._framework.tiers import (
+    INTEGRATION_TIERS,
+    TIER_DESCRIPTIONS,
+    TIER_ORDER,
+    IntegrationTier,
+    classify_integration_tier,
+    custom_phase_labels,
+    format_tier_summary,
+    summarize_tiers,
+)
 from amussis.languages._framework.base.signal_patterns import (
     AUTH_GUARD_TOKEN_RE,
     AUTH_LOOKUP_TOKEN_RE,
@@ -192,7 +202,11 @@ def prewarm_review_phase_detectors(
     _prewarm_review_phase_detectors(path, lang, phases)
 
 
-def consume_cargo_prefetch_outcome(lang: LangRuntimeContract, phase_label: str):
+def consume_cargo_prefetch_outcome(
+    lang: LangRuntimeContract,
+    phase_label: str,
+    scan_root: Path | None = None,
+):
     """Return the prefetched cargo outcome for one phase slot, or None.
 
     Imported lazily so the facade stays importable without loading the
@@ -203,7 +217,7 @@ def consume_cargo_prefetch_outcome(lang: LangRuntimeContract, phase_label: str):
         _consume_cargo_prefetch_outcome,
     )
 
-    return _consume_cargo_prefetch_outcome(lang, phase_label)
+    return _consume_cargo_prefetch_outcome(lang, phase_label, scan_root=scan_root)
 
 
 def clear_review_phase_prefetch(lang: object) -> None:
@@ -337,4 +351,12 @@ __all__ = [
     "register_lang_hooks",
     "shared_phase_labels",
     "treesitter_extras_coverage_records",
+    "INTEGRATION_TIERS",
+    "IntegrationTier",
+    "TIER_DESCRIPTIONS",
+    "TIER_ORDER",
+    "classify_integration_tier",
+    "custom_phase_labels",
+    "format_tier_summary",
+    "summarize_tiers",
 ]

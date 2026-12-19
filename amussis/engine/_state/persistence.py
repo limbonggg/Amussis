@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import logging
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -433,7 +432,7 @@ def load_state(path: Path | None = None) -> StateModel:
     )
     if consolidated is not None:
         return consolidated
-    if not state_path.exists():
+    if not persistence_io._state_exists(state_path):
         plan_path = _legacy_plan_source(state_path)
         if plan_path.exists():
             _stderr_best_effort(
@@ -448,7 +447,7 @@ def load_state(path: Path | None = None) -> StateModel:
         return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
 
     try:
-        data = _load_json(state_path)
+        data = persistence_io._load_state_raw(state_path, _load_json)
     except JSON_PARSE_EXCEPTIONS as ex:
         backup = backup_path(state_path)
         if backup.exists():
@@ -542,7 +541,7 @@ def load_state(path: Path | None = None) -> StateModel:
             )
         try:
             salvaged = _normalize_loaded_state(
-                _load_json(state_path), source_file=state_path
+                persistence_io._load_state_raw(state_path, _load_json), source_file=state_path
             )
             return _reconstruct_from_saved_plan_if_available(state_path, salvaged)
         except JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError):
@@ -696,7 +695,7 @@ def _serialize_state(
     serialized_state["plan"] = {
         key: value for key, value in plan.items() if key != "_forward_incompatible"
     }
-    return json.dumps(serialized_state, indent=2, default=json_default) + "\n"
+    return persistence_io._dumps_state(serialized_state, default=json_default)
 
 
 def save_state(

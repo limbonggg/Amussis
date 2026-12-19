@@ -14,13 +14,18 @@ amussis status --json
 `--profile ci` skips slow and subjective phases and bypasses the mid-cycle scan
 queue gate, so a CI job can collect a fresh mechanical snapshot without waiting
 for review work. The three profiles are `objective` (mechanical only), `full`
-(mechanical plus subjective review), and `ci`. When `--profile` is omitted each
-language plugin supplies its default: `full` for Python, Rust, TypeScript, Go,
-Dart, and GDScript; `objective` for the generic plugins and for C# and C++.
+(mechanical plus subjective review), and `ci`. When `--profile` is omitted,
+`scan` defaults to `objective`: mechanical findings are executable without
+initial-review/workflow/triage placeholders (pass `--profile full` to include
+subjective-review placeholders).
 
-Integration depth is separate from the scan-profile default: C# and C++ have
-full-depth detector integrations, although they still select `objective`
-unless a profile is explicitly requested.
+For incremental result updates after a full baseline scan, `amussis scan
+--changed-since <git-ref>` analyzes the full project corpus (preserving
+full-project denominators and unchanged findings), then upserts findings for
+changed files and resolves findings for deleted or renamed-away files.
+External linters still run project-wide. Pass `--coverage-report FILE` to
+ingest LCOV (`lcov.info`) or Cobertura XML (`coverage.xml`) test coverage
+reports alongside structural test-gap analysis.
 
 `--no-badge` keeps the run from writing `scorecard.png`. Badge output is
 controlled by:
@@ -47,6 +52,69 @@ branch on.
 On constrained Java runners, the PMD detector defaults to `--threads 0` to
 avoid worker-thread fanout. Set `AMUSSIS_PMD_THREADS` to a PMD thread value such
 as `2` or `0.5C` for more throughput.
+
+## Policy-as-code gating (`amussis gate`)
+
+Use `amussis gate` after `amussis scan` to enforce explicit quality thresholds
+in CI without parsing `status --json` by hand:
+
+```bash
+amussis gate --min-strict 85 --min-objective 80 --max-t1 0 --max-open 25 --json
+```
+
+`amussis gate` also loads a JSON policy file via an explicit `--policy FILE`
+(`.amussis/gate.json` is never auto-loaded) and supports `--max-coverage-warnings`.
+CLI flags override file values, and the command exits `0` when all checks pass
+or `1` when any threshold fails.
+
+## Reusable GitHub Action
+
+Use the turnkey composite action `limbonggg/Amussis` pinned to a release commit SHA to set up Python,
+install Amussis, run the scan, publish a job summary table, export SARIF 2.1.0
+findings, and optionally gate on `min-strict-score`:
+
+```yaml
+name: Amussis Health
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  amussis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run Amussis scan
+        id: amussis
+        uses: limbonggg/Amussis@<commit-sha> # replace with a release commit SHA
+        with:
+          path: .
+          profile: ci
+          min-strict-score: "80"
+          sarif-output: amussis.sarif
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: ${{ !cancelled() && steps.amussis.outputs.sarif-file != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.amussis.outputs.sarif-file }}
+```
+
+The action exposes `strict-score`, `overall-score`, `objective-score`,
+`open-issues`, and `sarif-file` outputs. Set `min-strict-score` to fail the job
+when `strict_score` falls below a threshold (SARIF export and the step summary
+still run before the gate fails), or leave it empty to report only. Additional
+inputs: `python-version` (default `3.11`), `extras` (default `full`), and
+`extra-args` (extra flags passed to `amussis scan`). For production workflows,
+pin the action to a full 40-character commit SHA (e.g.
+`limbonggg/Amussis@<commit-sha>`) rather than a mutable tag such as `@v0`.
 
 ## Minimal GitHub Actions job
 

@@ -28,11 +28,14 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `langs` | List language plugins with depth and tools |
 | `dev` | Developer utilities for working on Amussis itself |
 | `export` | Export open findings as SARIF 2.1.0 for code-scanning tools |
+| `gate` | Evaluate a policy-as-code quality gate against current project state (`--min-strict`, `--min-objective`, `--max-t1`, `--max-open`, `--max-coverage-warnings`, `--policy FILE`) |
+| `trend` | Show historical score trends, velocity, and regression analytics (`--window N`) |
+| `state` | Manage state storage backend (`migrate --to {sqlite,json}`, `stats`, `verify`) |
 | `skill` | Install the bundled skill document into a harness skills directory (`install`), or print its package path (`path`) |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
-`plugins`, `zone`, `dev`, and `skill` have subcommands; `review` exposes
-its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`, `--coverage`).
+`plugins`, `zone`, `state`, `dev`, and `skill` have subcommands; `review` exposes
+its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`, `--coverage`, `--init-key`, `--trust-dimensions`, `--untrust-dimensions`).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
 path exclusion for this run (persisted operator exclusions also apply),
@@ -44,11 +47,12 @@ to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
 running from a monorepo root against one sub-project. Without it, a scan
 target outside the active root is refused with `AMUSSIS_ROOT=…` named as
 the remedy. Scans are safe mid-queue: a plain scan refreshes findings
-(merge, structural reconciliation, staleness) while every lifecycle
-effect stays deferred — no plan-start score is consumed, the phase does
-not advance, and provisional overrides do not expire — because the cycle
-boundary fires only when the queue drains; a queue-empty scan owns the
-transition. `--force-rescan --attest "…"` is the attested cycle reset:
+(merge, structural reconciliation, staleness) while lifecycle effects stay
+deferred — no plan-start score is consumed and the phase does not advance —
+because the cycle boundary fires only when the queue drains; a queue-empty
+scan owns the transition. Provisional expiry is not a deferred lifecycle
+effect: it runs on every genuine scan, deferred or not, and malformed
+stamps fail closed to expired. `--force-rescan --attest "…"` is the attested cycle reset:
 it ends the current cycle early, fires the boundary immediately, and
 resets the plan-start score.
 
@@ -185,6 +189,10 @@ completion authority stays with `plan resolve` / `plan skip
 | `status --json` score evidence | `score_evidence` reports complete measured checks `M` and verified detector coverage `K` as a 0–1 ratio. Missing declarations leave it `null`; partial/unconfirmed results never claim complete coverage |
 | `show --json` / `show --output FILE` | JSON issue detail on stdout or written to a file |
 | `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |
+| `gate --json` | Policy-as-code gate evaluation verdict, active thresholds, and violations |
+| `trend --json` | Historical score series, velocity, and regression analytics over the requested window |
+| `state stats --json` | Active state backend (`json` or `sqlite`), file sizes, and record counts |
+| `langs --json` | Registered language plugins with integration tier (`deep`, `standard`, `adapter`) and tools |
 | `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |
 | `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
 | `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
@@ -279,8 +287,8 @@ Review import trust flags: a bare `--import` applies issues only.
 `--manual-override --attest "..."` applies provisional scores that reset on
 the next scan. `--attested-external --attest "..."` applies durable scores
 when the payload carries valid HMAC-anchored blind-packet provenance.
-`--operator-attested --attest "..."` (attestation must contain `without
-awareness` and `unbiased`) applies durable scores on the operator's
+`--operator-attested --attest "..."` (substantive statement of at least 10
+characters, not an unedited placeholder) applies durable scores on the operator's
 explicit attestation alone, without verified provenance — the recovery
 path for reviews prepared without `AMUSSIS_REVIEW_ANCHOR_KEY`; it conflicts
 with `--manual-override`, `--attested-external` **and `--allow-partial`**

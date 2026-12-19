@@ -76,9 +76,10 @@ examples:
     p_skip.add_argument(
         "--attest", type=str, default=None,
         help=(
-            "Attestation: a non-empty statement of what you did. Required "
-            "for --permanent and --false-positive, and for a temporary "
-            "skip that passes --confirm."
+            "Attestation: a substantive statement of what you did (at "
+            "least 10 characters, not a placeholder). Required for "
+            "--permanent and --false-positive, and for a temporary skip "
+            "that passes --confirm."
         ),
     )
     p_skip.add_argument(
@@ -212,15 +213,19 @@ examples:
         type=str,
         default=None,
         help=(
-            "Required attestation: a non-empty statement of what you did, "
-            "or --confirm with --note (the note is recorded)."
+            "Required attestation: a substantive statement of what you did "
+            "(at least 10 characters, not a placeholder), or --confirm with "
+            "a substantive --note (the note is recorded)."
         ),
     )
     p_resolve.add_argument(
         "--confirm",
         action="store_true",
         default=False,
-        help="Record the --note as the attestation (requires a non-empty --note)",
+        help=(
+            "Record the --note as the attestation (requires a substantive "
+            "--note unless a substantive --attest is supplied)"
+        ),
     )
     p_resolve.add_argument(
         "--force-resolve",

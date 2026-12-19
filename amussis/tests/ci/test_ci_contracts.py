@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import ast
+import os
 import re
 import shlex
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -20,6 +24,7 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 CODEQL_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "codeql.yml"
 DEPENDABOT = REPO_ROOT / ".github" / "dependabot.yml"
 CI_REQUIREMENTS = REPO_ROOT / "requirements" / "ci.txt"
+ACTION_YML = REPO_ROOT / "action.yml"
 
 SETUP_PYTHON_PIN = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_DOTNET_PIN = "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73"
@@ -498,3 +503,286 @@ def test_timeout_contract_covers_workflows_outside_ci_yml(tmp_path: Path) -> Non
     )
 
     assert _jobs_without_timeout([probe]) == ["integration-probe.yml:roslyn"]
+
+
+def test_action_yml_uses_isolated_python_sha_pins_and_valid_inline_python() -> None:
+    """Composite action.yml must isolate Python (-I), SHA-pin uses:, and parse cleanly."""
+    raw_lines = ACTION_YML.read_text(encoding="utf-8").splitlines()
+    for line_no, line in enumerate(raw_lines, 1):
+        match = re.search(r"uses:\s*(\S+)", line)
+        if match is None:
+            continue
+        ref = match.group(1)
+        action, _, revision = ref.partition("@")
+        assert re.fullmatch(r"[0-9a-f]{40}", revision), (
+            f"action.yml:{line_no} uses floating {action}@{revision}"
+        )
+        assert re.search(r"#\s*v\d+\.\d+\.\d+\s*$", line), (
+            f"action.yml:{line_no} SHA pin missing trailing version comment"
+        )
+
+    action_doc = _load_yaml(ACTION_YML)
+    steps = action_doc.get("runs", {}).get("steps", [])
+    py_blocks: list[str] = []
+    for step in steps:
+        run_script = step.get("run")
+        if not isinstance(run_script, str):
+            continue
+        assert not re.search(r"\bpython\s+-\s*<<", run_script), (
+            f"Step {step.get('name')!r} invokes python without -I isolated mode"
+        )
+        for match in re.finditer(
+            r"python\s+-I\s+-\s*<<['\"]?PY['\"]?\n(.*?)\nPY(?:\s|$)",
+            run_script,
+            flags=re.DOTALL,
+        ):
+            code = match.group(1)
+            ast.parse(code)
+            py_blocks.append(code)
+
+    assert len(py_blocks) >= 2, (
+        f"Expected at least 2 isolated inline Python blocks in action.yml, found {len(py_blocks)}"
+    )
+
+
+def test_action_yml_rejects_state_override_in_extra_args() -> None:
+    """Composite action.yml must reject --state and --state= in extra-args."""
+    action_doc = _load_yaml(ACTION_YML)
+    steps = action_doc.get("runs", {}).get("steps", [])
+    scan_step = next(
+        (step for step in steps if step.get("id") == "amussis"),
+        None,
+    )
+    assert scan_step is not None, "Expected step with id 'amussis' in action.yml"
+    run_script = scan_step.get("run", "")
+    match = re.search(
+        r"python\s+-I\s+-\s*<<['\"]?PY['\"]?\n(.*?)\nPY(?:\s|$)",
+        run_script,
+        flags=re.DOTALL,
+    )
+    assert match is not None, "Expected isolated inline Python block in scan step"
+    script_code = match.group(1)
+
+    for bad_extra in ("--state custom.json", "--state=custom.json", "--lang python --state=/tmp/s.json"):
+        env = {
+            **os.environ,
+            "INPUT_PATH": ".",
+            "INPUT_PROFILE": "ci",
+            "INPUT_MIN_STRICT_SCORE": "",
+            "INPUT_SARIF_OUTPUT": "",
+            "INPUT_EXTRA_ARGS": bad_extra,
+        }
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", script_code],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 2, (bad_extra, proc.returncode, proc.stderr)
+        assert "--state is not allowed in extra-args." in proc.stderr, (bad_extra, proc.stderr)
+
+    for bad_extra in (
+        "--trust-plugins",
+        "--trust-plugins=1",
+        "--lang python --trust-plugins",
+    ):
+        env = {
+            **os.environ,
+            "INPUT_PATH": ".",
+            "INPUT_PROFILE": "ci",
+            "INPUT_MIN_STRICT_SCORE": "",
+            "INPUT_SARIF_OUTPUT": "",
+            "INPUT_EXTRA_ARGS": bad_extra,
+        }
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", script_code],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert proc.returncode == 2, (bad_extra, proc.returncode, proc.stderr)
+        assert "--trust-plugins is not allowed in extra-args." in proc.stderr, (
+            bad_extra,
+            proc.stderr,
+        )
+
+
+def test_action_install_script_normalizes_comma_separated_extras(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Action extras accept spaces around commas and reject empty segments."""
+    action_doc = _load_yaml(ACTION_YML)
+    steps = action_doc.get("runs", {}).get("steps", [])
+    install_step = next(
+        (step for step in steps if step.get("name") == "Install Amussis"),
+        None,
+    )
+    assert install_step is not None, "Expected Install Amussis step in action.yml"
+    run_script = install_step.get("run", "")
+    match = re.search(
+        r"python\s+-I\s+-\s*<<['\"]?PY['\"]?\n(.*?)\nPY(?:\s|$)",
+        run_script,
+        flags=re.DOTALL,
+    )
+    assert match is not None, "Expected isolated inline Python block in install step"
+    script_code = match.group(1)
+
+    captured: dict[str, object] = {}
+
+    class _Completed:
+        returncode = 0
+
+    def _fake_run(cmd: list[str], *, env=None, check=False):
+        captured["cmd"] = cmd
+        captured["env"] = env
+        return _Completed()
+
+    monkeypatch.setenv("ACTION_PATH", "/tmp/amussis action")
+    monkeypatch.setenv("INPUT_EXTRAS", "full, treesitter")
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    with pytest.raises(SystemExit) as exc_info:
+        exec(compile(script_code, "action-install.py", "exec"), {"__name__": "__main__"})
+    assert exc_info.value.code == 0
+    cmd = captured["cmd"]
+    assert isinstance(cmd, list)
+    assert cmd[-1] == "/tmp/amussis action[full,treesitter]"
+
+    monkeypatch.setenv("INPUT_EXTRAS", "full,,treesitter")
+    with pytest.raises(SystemExit) as invalid_exc:
+        exec(compile(script_code, "action-install.py", "exec"), {"__name__": "__main__"})
+    assert invalid_exc.value.code == 2
+
+
+def _action_scan_script_code() -> str:
+    action_doc = _load_yaml(ACTION_YML)
+    steps = action_doc.get("runs", {}).get("steps", [])
+    scan_step = next(
+        (step for step in steps if step.get("id") == "amussis"),
+        None,
+    )
+    if scan_step is None:
+        raise LookupError("Expected step with id 'amussis' in action.yml")
+    match = re.search(
+        r"python\s+-I\s+-\s*<<['\"]?PY['\"]?\n(.*?)\nPY(?:\s|$)",
+        scan_step.get("run", ""),
+        flags=re.DOTALL,
+    )
+    if match is None:
+        raise LookupError("Expected isolated inline Python block in scan step")
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_error"),
+    [
+        ({"INPUT_PROFILE": "bogus"}, "Invalid profile"),
+        ({"INPUT_MIN_STRICT_SCORE": "nan"}, "expected a finite number"),
+        ({"INPUT_MIN_STRICT_SCORE": "101"}, "expected a finite number"),
+        ({"INPUT_SARIF_OUTPUT": "../escape.sarif"}, "must resolve inside the workspace"),
+        ({"INPUT_SARIF_OUTPUT": "line1\nline2"}, "must be a single-line path"),
+    ],
+)
+def test_action_scan_script_rejects_invalid_inputs(
+    overrides: dict[str, str],
+    expected_error: str,
+) -> None:
+    script_code = _action_scan_script_code()
+    env = {
+        **os.environ,
+        "INPUT_PATH": ".",
+        "INPUT_PROFILE": "ci",
+        "INPUT_MIN_STRICT_SCORE": "",
+        "INPUT_SARIF_OUTPUT": "",
+        "INPUT_EXTRA_ARGS": "",
+        **overrides,
+    }
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", script_code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 2, (overrides, proc.returncode, proc.stderr)
+    assert expected_error in proc.stderr, (overrides, proc.stderr)
+
+
+def test_action_scan_script_publishes_outputs_and_fails_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    output_file = tmp_path / "github-output.txt"
+    summary_file = tmp_path / "step-summary.md"
+    script_code = _action_scan_script_code()
+    commands: list[list[str]] = []
+
+    class _Completed:
+        def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+            self.stderr = stderr
+
+    def _fake_run(cmd, *, capture_output=False, text=False, check=False, **_kwargs):
+        commands.append(list(cmd))
+        if cmd[:2] == ["amussis", "status"]:
+            return _Completed(
+                0,
+                '{"strict_score": 72.5, "overall_score": 80.0, '
+                '"objective_score": 81.0, "stats": {"open": 4}}',
+            )
+        if cmd[:2] == ["amussis", "export"]:
+            Path(cmd[-1]).write_text("<sarif/>", encoding="utf-8")
+            return _Completed(0)
+        if cmd[:2] == ["amussis", "gate"]:
+            return _Completed(
+                1,
+                '{"strict_score": 72.5, "checks": [{"passed": false, '
+                '"message": "strict score below threshold"}]}',
+            )
+        return _Completed(0)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("INPUT_PATH", ".")
+    monkeypatch.setenv("INPUT_PROFILE", "ci")
+    monkeypatch.setenv("INPUT_MIN_STRICT_SCORE", "85")
+    monkeypatch.setenv("INPUT_SARIF_OUTPUT", "out/amussis.sarif")
+    monkeypatch.setenv("INPUT_EXTRA_ARGS", "")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    with pytest.raises(SystemExit) as exc_info:
+        exec(
+            compile(script_code, "action-scan.py", "exec"),
+            {"__name__": "__main__"},
+        )
+    assert exc_info.value.code == 1
+    assert any(cmd[:2] == ["amussis", "scan"] for cmd in commands)
+    assert any(cmd[:2] == ["amussis", "gate"] for cmd in commands)
+    output_text = output_file.read_text(encoding="utf-8")
+    assert "strict-score=72.5" in output_text
+    assert "sarif-file=out/amussis.sarif" in output_text
+    captured = capsys.readouterr()
+    assert "strict score below threshold" in captured.err
+    summary_text = summary_file.read_text(encoding="utf-8")
+    assert "### Amussis Codebase Health" in summary_text
+    assert "failed (72.5 < 85.0)" in summary_text
+    assert (tmp_path / "out" / "amussis.sarif").is_file()
+
+
+
+def test_documented_action_examples_pin_immutable_refs() -> None:
+    for path in (README, REPO_ROOT / "reference" / "ci.md"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.search(r"uses:\s*([^\s#]+)", line)
+            if match is None:
+                continue
+            action, _, revision = match.group(1).partition("@")
+            assert revision == "<commit-sha>" or re.fullmatch(
+                r"[0-9a-f]{40}", revision
+            ), f"{path.name}: {action}@{revision} must pin an immutable ref"

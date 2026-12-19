@@ -405,7 +405,7 @@ def verify_disappeared(
     zone_map=None,
     confirmed_detectors: set[str] | None = None,
     semantic_correction_ids: set[str] | None = None,
-    import_merge: bool = False,
+    import_merge: bool = False, scoped_files: frozenset[str] | None = None,
 ) -> tuple[int, int, int, set[str]]:
     """Update scan corroboration for issues absent from scan.
 
@@ -441,7 +441,6 @@ def verify_disappeared(
             existence_cache[rel_file] = cached
         return cached
 
-
     for issue_id, previous in existing.items():
         if semantic_correction_ids and issue_id in semantic_correction_ids:
             continue
@@ -465,6 +464,8 @@ def verify_disappeared(
             continue
 
         previous_file = coerce_text(previous.get("file"))
+        if scoped_files is not None and previous_file.replace("\\", "/").removeprefix("./") not in scoped_files:
+            continue
         detector_text = coerce_text(previous.get("detector"))
         detector_key = detector_text or "unknown"
         # Stranded ``scan_excluded`` recovery, after the lang gate: direct
@@ -613,7 +614,6 @@ def verify_disappeared(
                         resolved_detectors.add(detector_key)
                         resolved_out_of_scope += 1
                 continue
-
         # Non-open records still reach the exclusion guard, after scope:
         # an excluded file never collects scan-verified evidence.
         if excluded is None:

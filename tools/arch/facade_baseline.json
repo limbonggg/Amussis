@@ -33,8 +33,6 @@
     "amussis.engine.scorecard.rows -> amussis.engine._scoring.policy.core.DIMENSIONS"
   ],
   "state": [
-    "amussis.engine._plan.persistence.locking -> amussis.engine._state.schema",
-    "amussis.engine._plan.persistence.locking -> amussis.engine._state.schema.get_state_dir",
     "amussis.engine._plan.policy.subjective -> amussis.engine._state.filtering",
     "amussis.engine._plan.policy.subjective -> amussis.engine._state.filtering.issue_in_scan_scope",
     "amussis.engine._plan.sync.reconcile -> amussis.engine._state.schema",

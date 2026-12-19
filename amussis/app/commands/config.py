@@ -40,12 +40,10 @@ from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.tooling import check_config_staleness
-from amussis.state_io import work_items_of
-from amussis.state_io import StateModel
+from amussis.state_io import StateModel, work_items_of
 
 from amussis.app.commands.config_gates import (  # noqa: F401  (re-exported: one identity)
-    _OPERATOR_LEVER_GATES,
-    _LeverGate,
+    _OPERATOR_LEVER_GATES, _PINNED_SET_REFUSALS, _LeverGate,
 )
 
 _SET_REFUSALS: dict[str, str] = {
@@ -95,6 +93,7 @@ _SET_REFUSALS: dict[str, str] = {
         "it read -- a raw CLI value cannot express one. Use: amussis plugins "
         "trust <path>"
     ),
+    **_PINNED_SET_REFUSALS,
 }
 
 _UNSET_REFUSALS: dict[str, str] = {

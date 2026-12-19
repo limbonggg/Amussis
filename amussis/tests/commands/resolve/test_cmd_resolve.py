@@ -658,15 +658,23 @@ class TestCmdResolve:
 
 
 class TestCmdSuppress:
-    def test_attestation_is_presence_only(self):
+    def test_attestation_requires_substantive_statement(self):
         """Phrase matching was theater: any operator shown the error could
-        echo 'not gaming' back. The gate now requires only a non-empty
-        operator statement (recorded verbatim on the audit log)."""
+        echo 'not gaming' back. The gate requires a substantive statement
+        (>= 10 trimmed chars, rejecting unedited placeholders) while still
+        accepting legacy phrasing."""
         assert not validate_attestation(None)
         assert not validate_attestation("")
         assert not validate_attestation("   ")
+        assert not validate_attestation("fixed it")
+        assert not validate_attestation("...")
+        assert not validate_attestation("<reason>")
+        assert not validate_attestation("<why>")
+        assert not validate_attestation("TBD")
         assert validate_attestation("reviewed the suppress decision")
-        assert validate_attestation("fixed it")
+        assert validate_attestation(
+            "I have actually reviewed this finding and I am not gaming the score."
+        )
 
     def test_suppress_without_attestation_exits(self, monkeypatch, capsys):
         monkeypatch.setattr(resolve_mod, "state_path", lambda a: "/tmp/fake.json")

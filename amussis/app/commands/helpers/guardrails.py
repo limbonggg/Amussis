@@ -8,6 +8,7 @@ from typing import TextIO
 
 from amussis import state as state_mod
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
+from amussis.app.commands.helpers.workflow_mode import resolve_workflow_mode
 from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, PlanGateBlockedError
 from amussis.base.output.terminal import colorize
@@ -42,6 +43,9 @@ def triage_guardrail_status(
     state: dict | None = None,
 ) -> TriageGuardrailResult:
     """Pure detection: is triage stale? Returns structured result, no side effects."""
+    if resolve_workflow_mode() == "direct":
+        return TriageGuardrailResult()
+
     try:
         resolved_plan = plan if isinstance(plan, dict) else load_plan()
     except PLAN_LOAD_EXCEPTIONS as exc:
@@ -221,7 +225,8 @@ def require_triage_current_or_exit(
 
     The bypass is the unified contract: ``bypass`` (--force-resolve)
     plus a non-empty ``note`` and a non-empty attestation (see
-    :func:`_bypass_attestation_ok`).
+    :func:`_bypass_attestation_ok`). When ``AMUSSIS_WORKFLOW_MODE=direct``
+    is explicitly set, optional triage-stage ceremony blocks are bypassed.
     """
     result = triage_guardrail_status(plan=plan, state=state)
     if not result.is_stale:
@@ -253,7 +258,7 @@ def require_triage_current_or_exit(
             " behind the current objective backlog.",
             "",
             "  Finish current objective work first; triage will activate after the backlog clears.",
-            f"  To bypass: {_BYPASS_SPELLING}",
+            f"  To bypass: {_BYPASS_SPELLING} (or set AMUSSIS_WORKFLOW_MODE=direct)",
         ]
         raise PlanGateBlockedError("\n".join(lines))
 
@@ -275,6 +280,7 @@ def require_triage_current_or_exit(
     lines.append("  View new execution items:  amussis plan queue --sort recent")
     lines.append("  View broader backlog:      amussis backlog")
     lines.append(f"  To bypass: {_BYPASS_SPELLING}")
+    lines.append("  Or skip triage ceremony:   AMUSSIS_WORKFLOW_MODE=direct")
     raise PlanGateBlockedError("\n".join(lines))
 
 

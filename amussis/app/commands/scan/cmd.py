@@ -10,28 +10,18 @@ from pathlib import Path
 from amussis.app.commands.helpers.by_language import detect_present_languages
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import query_file_path
-from amussis.app.commands.helpers.runtime_options import (
-    LangRuntimeOptionsError,
-    resolve_lang_runtime_options,
-)
-from amussis.app.commands.scan.absent_language_reconcile import (
-    reconcile_absent_language_states,
-)
-from amussis.app.commands.helpers.state import (
-    refuse_empty_target_args,
-    refuse_target_outside_state_root,
-)
+from amussis.app.commands.helpers.runtime_options import LangRuntimeOptionsError, resolve_lang_runtime_options
+from amussis.app.commands.scan.absent_language_reconcile import reconcile_absent_language_states
+from amussis.app.commands.helpers.state import refuse_empty_target_args, refuse_target_outside_state_root
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config
-from amussis.app.commands.scan.artifacts import (
-    build_scan_query_payload,
-    emit_scorecard_badge,
-    enforce_explicit_badge_request,
+from amussis.app.commands.scan.artifacts import build_scan_query_payload, emit_scorecard_badge, enforce_explicit_badge_request
+from amussis.app.commands.scan.changed_since import (
+    NoChangedFilesError, print_changed_since_disclosure,
+    print_no_changed_files_message, validate_changed_since_arg,
 )
 from amussis.app.commands.scan.orchestrator import ScanOrchestrator
-from amussis.app.commands.scan.plan_nudge import (
-    print_plan_workflow_nudge as _print_plan_workflow_nudge_impl,
-)
+from amussis.app.commands.scan.plan_nudge import print_plan_workflow_nudge as _print_plan_workflow_nudge_impl
 from amussis.app.commands.scan.reporting.agent_context import print_llm_summary
 from amussis.app.output.dimensions import (
     show_dimension_deltas,
@@ -371,6 +361,7 @@ def _validate_scan_target(args: argparse.Namespace) -> None:
         )
     refuse_target_outside_state_root(args, path, command="scan")
     _refuse_invalid_lang_runtime_options(args)
+    validate_changed_since_arg(args)
 
 
 def cmd_scan(args: argparse.Namespace) -> None:
@@ -412,6 +403,9 @@ def cmd_scan(args: argparse.Namespace) -> None:
         refusal_path = Path(getattr(args, "path", None) or get_project_root())
         _reconcile_absent_languages(args, refusal_path, rel(str(refusal_path)))
         raise CommandError(str(exc), exit_code=exc.exit_code) from exc
+    except NoChangedFilesError as exc:
+        print_no_changed_files_message(exc.ref)
+        return
     except ScanStateContractError as exc:
         raise CommandError(str(exc), exit_code=2) from exc
     orchestrator = ScanOrchestrator(
@@ -422,6 +416,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
         persist_reminder_history_fn=persist_reminder_history,
     )
     _print_scan_header(runtime.lang_label)
+    if runtime.changed_since_ref and runtime.scoped_files:
+        print_changed_since_disclosure(runtime.changed_since_ref, runtime.scoped_files)
     _disclose_unscanned_languages(args, runtime)
     if runtime.reset_subjective_count > 0:
         print(
@@ -449,7 +445,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
     )
     _print_scan_complete_banner()
     runtime_path = getattr(runtime, "path", None) or get_project_root()
-    _reconcile_absent_languages(args, Path(runtime_path), rel(str(runtime_path)))
+    if runtime.scoped_files is None:
+        _reconcile_absent_languages(args, Path(runtime_path), rel(str(runtime_path)))
 
     noise = orchestrator.noise_snapshot()
 

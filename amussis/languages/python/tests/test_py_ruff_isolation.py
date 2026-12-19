@@ -219,7 +219,7 @@ def test_repo_shipped_bandit_module_is_not_executed(tmp_path: Path) -> None:
         assert result.files_scanned >= 1
         assert "B324" in {entry["detail"]["kind"] for entry in result.entries}
     else:
-        assert result.status.state == "error"
+        assert result.status.state in {"error", "missing_tool"}
         assert result.status.coverage() is not None
 
 

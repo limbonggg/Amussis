@@ -49,6 +49,7 @@ investigate:
   tree       Annotated codebase tree (zoom with --focus)
   viz        Interactive HTML treemap
   detect     Run a single detector directly (bypass state)
+  trend      Historical score trends, velocity, and regression analytics
 
 improve:
   autofix    Auto-fix mechanical issues
@@ -59,11 +60,13 @@ improve:
 
 integrate:
   export     Export open findings as SARIF for code-scanning tools
+  gate       Evaluate policy-as-code quality gate against project state
   skill      Install or locate the bundled skill document
 
 configure:
   zone       Show/set zone classifications
   config     Project configuration
+  state      Manage state storage backend (migrate, stats, verify)
   plugins    Inspect/manage which plugin files may execute
   langs      List language plugins
   dev        Developer utilities
@@ -243,6 +246,9 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
     _add_dev_parser(sub)
     _add_export_parser(sub)
     _add_skill_parser(sub)
+    from amussis.app.cli_support.parser_groups_v1 import register_v1_parsers
+
+    register_v1_parsers(sub)
     return parser
 
 

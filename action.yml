@@ -1,0 +1,360 @@
+name: Amussis Codebase Health
+description: Run Amussis codebase health scan, export SARIF 2.1.0 findings, publish a job summary, and optionally gate on strict score.
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Target project path to scan (relative to the repository root).
+    required: false
+    default: '.'
+  profile:
+    description: Scan profile to run (ci, objective, or full).
+    required: false
+    default: ci
+  python-version:
+    description: Python version to set up for Amussis.
+    required: false
+    default: '3.11'
+  extras:
+    description: Optional comma-separated Amussis extras to install (e.g. full,treesitter, or empty string for core only).
+    required: false
+    default: full
+  min-strict-score:
+    description: Optional minimum strict score threshold (0-100). Leave empty to report without failing.
+    required: false
+    default: ''
+  sarif-output:
+    description: Output file path for SARIF 2.1.0 findings. Set to empty string to skip SARIF export.
+    required: false
+    default: amussis.sarif
+  extra-args:
+    description: Optional additional CLI flags appended to 'amussis scan' (parsed safely via shlex).
+    required: false
+    default: ''
+
+outputs:
+  strict-score:
+    description: Measured strict score from amussis status --json.
+    value: ${{ steps.amussis.outputs.strict-score }}
+  overall-score:
+    description: Measured overall score from amussis status --json.
+    value: ${{ steps.amussis.outputs.overall-score }}
+  objective-score:
+    description: Measured objective score from amussis status --json.
+    value: ${{ steps.amussis.outputs.objective-score }}
+  open-issues:
+    description: Count of open issues from amussis status --json.
+    value: ${{ steps.amussis.outputs.open-issues }}
+  sarif-file:
+    description: Path to the generated SARIF 2.1.0 file (empty if SARIF export was skipped).
+    value: ${{ steps.amussis.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install Amussis
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_EXTRAS: ${{ inputs.extras }}
+        PIP_CONFIG_FILE: /dev/null
+      run: |
+        python -I - <<'PY'
+        import os
+        import re
+        import subprocess
+        import sys
+
+        action_path = os.environ["ACTION_PATH"]
+        extras_raw = os.environ.get("INPUT_EXTRAS", "").strip()
+        extras = ""
+        if extras_raw:
+            extras_parts = [part.strip() for part in extras_raw.split(",")]
+            if any(not part for part in extras_parts):
+                print(
+                    f"::error::Invalid extras specification: {extras_raw!r}",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            extras = ",".join(extras_parts)
+            if not re.fullmatch(r"[A-Za-z0-9_,-]+", extras):
+                print(
+                    f"::error::Invalid extras specification: {extras_raw!r}",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            target = f"{action_path}[{extras}]"
+        else:
+            target = action_path
+
+        pip_env = {**os.environ, "PIP_CONFIG_FILE": "/dev/null"}
+        cmd = [sys.executable, "-m", "pip", "install", "--no-cache-dir", target]
+        raise SystemExit(subprocess.run(cmd, env=pip_env, check=False).returncode)
+        PY
+
+    - name: Run Amussis scan and evaluate gate
+      id: amussis
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_MIN_STRICT_SCORE: ${{ inputs.min-strict-score }}
+        INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        python -I - <<'PY'
+        import json
+        import math
+        import os
+        import shlex
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        target_path = os.environ.get("INPUT_PATH", ".").strip() or "."
+        profile = os.environ.get("INPUT_PROFILE", "ci").strip() or "ci"
+        min_strict_raw = os.environ.get("INPUT_MIN_STRICT_SCORE", "").strip()
+        sarif_output = os.environ.get("INPUT_SARIF_OUTPUT", "").strip()
+        extra_args_raw = os.environ.get("INPUT_EXTRA_ARGS", "").strip()
+
+        if "\n" in sarif_output or "\r" in sarif_output:
+            print("::error::sarif-output must be a single-line path.", file=sys.stderr)
+            sys.exit(2)
+
+        workspace_root = Path.cwd().resolve()
+        sarif_resolved: Path | None = None
+        if sarif_output:
+            sarif_resolved = (workspace_root / sarif_output).resolve()
+            if (
+                not sarif_resolved.is_relative_to(workspace_root)
+                or sarif_resolved == workspace_root
+            ):
+                print(
+                    f"::error::sarif-output {sarif_output!r} must resolve inside the workspace.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+
+        if profile not in {"ci", "objective", "full"}:
+            print(
+                f"::error::Invalid profile {profile!r}; expected one of: ci, objective, full.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
+        min_strict: float | None = None
+        if min_strict_raw:
+            try:
+                min_strict = float(min_strict_raw)
+            except ValueError:
+                print(
+                    f"::error::Invalid min-strict-score {min_strict_raw!r}; expected a number.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if not (math.isfinite(min_strict) and 0.0 <= min_strict <= 100.0):
+                print(
+                    f"::error::Invalid min-strict-score {min_strict_raw!r}; expected a finite number between 0 and 100.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+
+        try:
+            extra_args = shlex.split(extra_args_raw) if extra_args_raw else []
+        except ValueError as exc:
+            print(f"::error::Invalid extra-args: {exc}", file=sys.stderr)
+            sys.exit(2)
+
+        for arg in extra_args:
+            if arg == "--trust-plugins" or arg.startswith("--trust-plugins="):
+                print(
+                    "::error::--trust-plugins is not allowed in extra-args.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if arg == "--state" or arg.startswith("--state="):
+                print(
+                    "::error::--state is not allowed in extra-args.",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+
+        # 1. Run scan
+        scan_cmd = [
+            "amussis",
+            "scan",
+            "--path",
+            target_path,
+            "--profile",
+            profile,
+            "--no-badge",
+            *extra_args,
+        ]
+        scan_result = subprocess.run(scan_cmd, check=False)
+        if scan_result.returncode != 0:
+            sys.exit(scan_result.returncode)
+
+        # 2. Read status JSON
+        status_result = subprocess.run(
+            ["amussis", "status", "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if status_result.stderr:
+            sys.stderr.write(status_result.stderr)
+        if status_result.returncode != 0:
+            if status_result.stdout:
+                sys.stderr.write(status_result.stdout)
+            sys.exit(status_result.returncode)
+
+        try:
+            status = json.loads(status_result.stdout)
+        except json.JSONDecodeError as exc:
+            print(
+                f"::error::Failed to parse amussis status --json output: {exc}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+        strict_score = status.get("strict_score")
+        overall_score = status.get("overall_score")
+        objective_score = status.get("objective_score")
+
+        stats = status.get("stats") if isinstance(status.get("stats"), dict) else {}
+        open_scope = (
+            status.get("open_scope") if isinstance(status.get("open_scope"), dict) else {}
+        )
+        open_issues = stats.get("open")
+        if open_issues is None:
+            open_issues = open_scope.get("in_scope")
+        if open_issues is None:
+            open_issues = open_scope.get("global")
+
+        # 3. Export SARIF 2.1.0 if requested
+        exported_sarif = ""
+        if sarif_resolved is not None:
+            sarif_resolved.parent.mkdir(parents=True, exist_ok=True)
+            export_result = subprocess.run(
+                ["amussis", "export", "--format", "sarif", "--output", str(sarif_resolved)],
+                check=False,
+            )
+            if export_result.returncode != 0:
+                sys.exit(export_result.returncode)
+            exported_sarif = sarif_output
+
+        # 4. Write action outputs (strip CR/LF to prevent output injection)
+        def _out_str(value: object) -> str:
+            text = "" if value is None else str(value)
+            if "\n" in text or "\r" in text:
+                raise ValueError(f"Multiline value rejected for GITHUB_OUTPUT: {text!r}")
+            return text
+
+        github_output = os.environ.get("GITHUB_OUTPUT")
+        if github_output:
+            with Path(github_output).open("a", encoding="utf-8") as fh:
+                fh.write(f"strict-score={_out_str(strict_score)}\n")
+                fh.write(f"overall-score={_out_str(overall_score)}\n")
+                fh.write(f"objective-score={_out_str(objective_score)}\n")
+                fh.write(f"open-issues={_out_str(open_issues)}\n")
+                fh.write(f"sarif-file={_out_str(exported_sarif)}\n")
+
+        # 5. Evaluate strict-score gate via amussis gate --json
+        def _fmt_score(value: object) -> str:
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)):
+                return f"{float(value):.1f}"
+            return "n/a"
+
+        def _fmt_count(value: object) -> str:
+            if isinstance(value, int) and not isinstance(value, bool):
+                return str(value)
+            return "n/a"
+
+        def _md_cell(value: object) -> str:
+            return (
+                str(value)
+                .replace("\r", " ")
+                .replace("\n", " ")
+                .replace("`", "'")
+                .replace("|", "\\|")
+            )
+
+        gate_status = "not configured"
+        gate_failed = False
+        gate_error = ""
+        gate_exit_code = 1
+        if min_strict is not None:
+            gate_result = subprocess.run(
+                ["amussis", "gate", "--min-strict", str(min_strict), "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if gate_result.stderr:
+                sys.stderr.write(gate_result.stderr)
+            gate_payload: dict[str, object] = {}
+            if gate_result.stdout.strip():
+                try:
+                    parsed_gate = json.loads(gate_result.stdout)
+                    if isinstance(parsed_gate, dict):
+                        gate_payload = parsed_gate
+                except json.JSONDecodeError:
+                    gate_payload = {}
+            gate_score = gate_payload.get("strict_score", strict_score)
+            if gate_result.returncode == 0:
+                gate_status = f"passed ({_fmt_score(gate_score)} >= {min_strict:.1f})"
+            else:
+                gate_failed = True
+                gate_exit_code = gate_result.returncode
+                failed_msgs: list[str] = []
+                checks = gate_payload.get("checks")
+                if isinstance(checks, list):
+                    for chk in checks:
+                        if isinstance(chk, dict) and chk.get("passed") is False:
+                            msg = chk.get("message")
+                            if isinstance(msg, str) and msg.strip():
+                                failed_msgs.append(msg.strip())
+                if failed_msgs:
+                    gate_error = "; ".join(failed_msgs)
+                    gate_status = f"failed ({_fmt_score(gate_score)} < {min_strict:.1f})"
+                else:
+                    gate_error = (
+                        f"Amussis quality gate failed (exit code {gate_result.returncode}) "
+                        f"for min-strict-score {min_strict:.1f}."
+                    )
+                    gate_status = f"failed (exit code {gate_result.returncode})"
+
+        # 6. Write step summary markdown table
+        github_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if github_summary:
+            summary_lines = [
+                "### Amussis Codebase Health\n\n",
+                "| Metric | Value |\n",
+                "| --- | --- |\n",
+                f"| Path | `{_md_cell(target_path)}` |\n",
+                f"| Profile | `{_md_cell(profile)}` |\n",
+                f"| Strict score | {_fmt_score(strict_score)} |\n",
+                f"| Overall score | {_fmt_score(overall_score)} |\n",
+                f"| Objective score | {_fmt_score(objective_score)} |\n",
+                f"| Open issues | {_fmt_count(open_issues)} |\n",
+                f"| Strict-score gate | {_md_cell(gate_status)} |\n",
+            ]
+            if exported_sarif:
+                summary_lines.append(f"| SARIF file | `{_md_cell(exported_sarif)}` |\n")
+            summary_lines.append("\n")
+            with Path(github_summary).open("a", encoding="utf-8") as fh:
+                fh.writelines(summary_lines)
+
+        # 7. Enforce strict-score gate after outputs and summary are published
+        if gate_failed:
+            print(f"::error::{_md_cell(gate_error)}", file=sys.stderr)
+            sys.exit(gate_exit_code)
+        PY

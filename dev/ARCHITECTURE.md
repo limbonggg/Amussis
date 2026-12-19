@@ -115,7 +115,7 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 `python tools/arch/arch_graph.py --scope runtime` prints the measurements;
 budgets are ceilings, not required counts. Current measurements (the exact
 command is `python tools/arch/arch_graph.py --scope runtime`, and the count
-below is that runtime-scope measurement): **5**
+below is that runtime-scope measurement): **4**
 runtime upward edges against the **5** ceiling, **0** cross-layer runtime
 SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 
@@ -137,7 +137,7 @@ detector language-loader still crosses).
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured budgeted sources are at or below the ceilings
-(currently L4 measures 6 against its ceiling of 7; the engine-local
+(currently L4 measures 7 against its ceiling of 7; the engine-local
 `engine.state_api` door imports only `engine._state`/`engine._scoring`
 internals, so engine consumers of score getters pay no root edge); L6-to-root
 and root-to-root edges are deliberately unbudgeted. The L5 ceiling moved
@@ -156,7 +156,7 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 6 | 16 | 155 | 7 |
+| measured now | 1 | 10 | 13 | 7 | 15 | 172 | 7 |
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
@@ -175,7 +175,7 @@ Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 5 intra-layer SCCs totalling 17 modules (largest 7, treesitter),
+holds 7 intra-layer SCCs totalling 41 modules (largest 22, engine state/plan boundary cluster),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -185,8 +185,8 @@ cross-layer cycle budget is therefore **0**
 (`MAX_STATIC_CROSS_LAYER_MODULES`): any future cross-layer cycle,
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
 intra-layer cycles are pre-existing, layer-local, and unchanged by this
-refactor; `module+tc` scope shows the same 3 intra-layer SCCs with no
-engine (`_state`/`_plan`/`_scoring`) participation.
+refactor; `module+tc` scope shows 4 intra-layer SCCs totalling 9 modules
+(largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
 
 ---
 
@@ -202,7 +202,7 @@ not real.
 | `engine._work_queue` | `engine.work_queue` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli and engine-internal callers route through the facades; the single pinned pair is `_state.recovery` → skip-policy (cycle-safe) | 2 bypass pairs |
-| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot`, `engine.state_api` | enforced, may only shrink; nothing exempt | 14 bypass pairs |
+| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot`, `engine.state_api` | enforced, may only shrink; nothing exempt | 12 bypass pairs |
 | `engine._scoring` | `state_scoring`, `engine.state_api`, `engine.potential_api` | enforced, may only shrink; nothing exempt | 25 bypass pairs |
 | `languages._framework` | `languages.framework` | enforced, may only shrink; the 31 L3 plugin packages are **exempt** (they build on the framework by design); app/engine/intelligence route fully through the facade | **0 bypass pairs** |
 
@@ -239,7 +239,7 @@ recorded size fails, and a baseline entry whose file dropped to ≤500
 (or disappeared) is stale and fails until the baseline is regenerated
 — the two-way discipline of the expected-skip manifest. Regenerate
 with `python tools/arch/filesize_lint.py --write-baseline` and review
-the diff; the entry count is pinned at 55 (`MAX_BASELINE_FILES` in
+the diff; the entry count is pinned at 48 (`MAX_BASELINE_FILES` in
 `test_filesize_ratchet.py`) and may only shrink as modules are split,
 and each file's recorded size is pinned by a per-file ceiling
 (`MAX_BASELINE_LINES`, the analogue of the facade `MAX_BASELINE_PAIRS`)
@@ -256,6 +256,7 @@ Everything the tool remembers is under `.amussis/` at the project root
 | Path | Owner | Contents |
 | --- | --- | --- |
 | `state.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 7`) | work items, scores, per-language scan metadata, and the embedded plan (`PLAN_VERSION = 8`; shapes in `engine/contracts/plan_types.py`) — one project-wide file for every language; legacy `state-<lang>.json` files consolidate into it on load and stay addressable when named explicitly with `--state`; legacy `plan.json` folds into it on load and archives to `plan.json.pre-v7` after the first unified write |
+| `foo.db` (companion to `foo.json`; default `.amussis/state.db`) | `engine/_state/sqlite_store.py` | opt-in SQLite WAL state backend storing normalized indexed `work_items`, `scan_history`, and `dimension_scores` tables alongside lossless JSON payloads; auto-detected on load/save when present and owned by Amussis, managed via `amussis state {migrate,stats,verify}` or `AMUSSIS_STATE_BACKEND=sqlite` |
 | `state.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
 | `state.json.lock` | same | advisory lock held across read-modify-write; the one lock serializes every language and the plan |
 | `cache.json` | `engine/_state/persistence.py` | detector caches with lang-keyed payloads (per-function metadata, near pairs, boilerplate samples, security entries) beside the state file, written under the same lock; per-language fingerprints, atomic but not fsynced, safe to delete |
@@ -479,3 +480,74 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
 
 Nothing pins the prose. When a ratchet budget changes, update this file in the
 same change — a stale map is worse than no map, because it is believed.
+
+---
+
+## 8. Release capabilities and roadmap
+
+Capabilities added in this release build on the seven-layer boundary model
+without relaxing any ratchet in §1–§4:
+
+* **Parallel deterministic phase execution.** `engine/scan.py` executes
+  `parallel_safe` detector phases concurrently across a bounded worker pool
+  controlled by `AMUSSIS_SCAN_WORKERS` (set to `1` to force sequential
+  execution), backed by a thread-safe `FileTextCache`. Results are folded back
+  in deterministic phase order so issue IDs, potentials, and scores are
+  independent of thread scheduling.
+* **First-class SQLite WAL state backend & compact JSON mode.** Alongside the
+  default `state.json` persistence path (§5), persistence supports an opt-in
+  ACID SQLite WAL companion database (`foo.json -> foo.db`; default
+  `.amussis/state.db`), managed via `amussis state {migrate,stats,verify}` or
+  `AMUSSIS_STATE_BACKEND=sqlite` and auto-detected on load/save only when owned
+  by Amussis, for atomic transactional state updates. A compact JSON serializer
+  (`AMUSSIS_COMPACT_STATE=1`) reduces on-disk footprint and serialization
+  overhead for large repositories.
+* **Typed frozen boundary contracts.** Cross-layer state consumers can read
+  through immutable, typed boundary views
+  (`amussis.engine.contracts.state_boundary.StateSnapshotView`) at L1 instead
+  of mutating raw state dictionaries across package seams.
+* **Operator-scoped review integrity & pinned dimension overlays.** Blind
+  review packet signing uses an operator-scoped HMAC anchor key stored outside
+  the repository (`amussis review --init-key`, `0600` permissions, or
+  `AMUSSIS_REVIEW_ANCHOR_KEY`), keeping signing secrets out of scanned working
+  trees. Project-local custom review dimensions (`.amussis/dimensions.json`)
+  are fail-closed until explicitly SHA-256 pinned into operator config via
+  `amussis review --trust-dimensions <path>`.
+* **Explicit language integration tiers.** Language plugins declare an
+  explicit integration tier (`deep`, `standard`, or `adapter`) surfaced by
+  `amussis langs`, making AST/semantic depth versus generic or external-adapter
+  coverage visible without inspecting plugin internals.
+* **Policy-as-code gating, trend analytics, and public plugin SDK.**
+  `amussis gate` (`engine/gate.py`), `amussis trend` (`engine/trend.py`), and
+  the zero-dependency `amussis.sdk` (`SDK_API_VERSION = "0.1.2"`, with
+  fail-closed `importlib.metadata.entry_points` discovery for
+  `amussis.detectors` and `amussis.languages`) provide stable 0.1.2 building
+  blocks backed by `StateSnapshotView`.
+* **Opt-in `AMUSSIS_WORKFLOW_MODE=direct` runtime bypass.**
+  `app/commands/helpers/workflow_mode.py` codifies two workflow modes —
+  `direct` (`amussis scan -> amussis next -> amussis plan resolve`) and
+  `triage`. `resolve_workflow_mode()` returns `"triage"` by default, keeping
+  optional triage-stage ceremony guardrails in `guardrails.py` active;
+  `AMUSSIS_WORKFLOW_MODE=triage` explicitly keeps the default, while
+  `AMUSSIS_WORKFLOW_MODE=direct` is the explicit opt-in runtime bypass that
+  skips those gates.
+
+### Deprecation & Extraction Roadmap
+
+The following legacy surfaces remain in place for v0.1 compatibility and are
+scheduled for retirement or extraction in a future release once the full CI
+deprecation window completes:
+
+1. **Retire pre-v7 state/plan migration shims.** Remove legacy
+   `state-<lang>.json` consolidation paths, standalone `plan.json` /
+   `plan.json.pre-v7` fold-in loaders, and pre-v7 schema upgrade ladders once
+   unified v7 `state.json` (and opt-in `state.db`) checkouts are universal.
+2. **Remove the root `amussis/state.py` compat shim.** Finish migrating
+   remaining test/runtime imports onto the canonical doors (`state_io`,
+   `state_ops`, `state_scoring`, `state_score_snapshot`, and `engine.state_api`)
+   and delete the frozen umbrella module along with
+   `state_umbrella_baseline.json`.
+3. **Extract optional 7-stage `triage/` into an opt-in package.** Decouple the
+   multi-stage triage engine (`engine/_plan/triage/`) and its command adapters
+   (`app/commands/plan/triage/`) from the core `direct` workflow into an
+   opt-in extension package once the CI deprecation window completes.

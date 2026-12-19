@@ -116,11 +116,11 @@ def test_operator_attested_is_trusted_and_real_review_mode_with_label():
     )
 
 
-@pytest.mark.parametrize("attest", [None, "", "   "])
+@pytest.mark.parametrize("attest", [None, "", "   ", "too short", "...", "<reason>", "<why>", "TBD"])
 def test_operator_attested_requires_nonempty_attest(tmp_path, attest):
-    """Operator-attested needs a non-empty --attest (presence only).
+    """Operator-attested needs a substantive --attest (>= 10 chars, not placeholder).
 
-    Any plain statement now satisfies it; the old mandatory phrases
+    Any substantive statement satisfies it; the old mandatory phrases
     ('without awareness', 'unbiased') were echoable theater.
     """
     payload = {"issues": [], "assessments": {"naming_quality": 100}}

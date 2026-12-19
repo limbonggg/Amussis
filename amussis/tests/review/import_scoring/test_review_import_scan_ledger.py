@@ -62,7 +62,7 @@ def _seeded_state() -> dict:
         {"timestamp": LAST_SCAN, "lang": "typescript", "diff_new": 2}
     ]
     state["tool_hash"] = "deadbeef"
-    state["tool_version"] = "0.1.1"
+    state["tool_version"] = "0.1.2"
     state["scan_completeness"] = {"typescript": "full"}
     return state
 

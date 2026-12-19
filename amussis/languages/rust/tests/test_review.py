@@ -390,7 +390,7 @@ def test_holistic_context_populates_rust_hooks_via_config(tmp_path, set_project_
     from amussis.intelligence.review import build_holistic_context
     from amussis.languages._framework.runtime_support.runtime import LangRun
     from amussis.languages.rust import RustConfig
-    from amussis.state import empty_state
+    from amussis.state_io import empty_state
 
     src = tmp_path / "src"
     src.mkdir()

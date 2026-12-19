@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -354,25 +355,24 @@ def _merge_detector_coverage(
         coerce_confidence(existing.get("confidence")),
         coerce_confidence(incoming.get("confidence")),
     )
-    reduced = (
-        _coverage_is_reduced(existing)
-        or _coverage_is_reduced(incoming)
-        or confidence < 1.0
-    )
+    reduced = _coverage_is_reduced(existing) or _coverage_is_reduced(incoming) or confidence < 1.0
     merged["status"] = "reduced" if reduced else "full"
     merged["confidence"] = round(confidence, 2)
-
+    same_missing_tool = (
+        bool(str(existing.get("tool", "") or "").strip())
+        and str(existing.get("tool", "") or "").strip() == str(incoming.get("tool", "") or "").strip()
+        and str(existing.get("reason", "") or "").strip() == "missing_dependency"
+        and str(incoming.get("reason", "") or "").strip() == "missing_dependency"
+    )
     for key in ("summary", "impact", "remediation", "tool", "reason"):
         current = str(merged.get(key, "") or "").strip()
         update = str(incoming.get(key, "") or "").strip()
         if not update:
             continue
-        if not current:
+        if not current or same_missing_tool or current in update:
             merged[key] = update
         elif update in current:
             merged[key] = current
-        elif current in update:
-            merged[key] = update
         else:
             merged[key] = f"{current} | {update}"
     return merged
@@ -396,17 +396,13 @@ def _publish_coverage_warning(
         if isinstance(entry, dict)
         and str(entry.get("detector") or "").strip() == detector
     ]
-    if not _coverage_is_reduced(record):
-        for index in reversed(matches):
-            del warnings[index]
-        return
-    payload = dict(record)
-    if matches:
-        warnings[matches[0]] = payload
-        for index in reversed(matches[1:]):
-            del warnings[index]
-    else:
-        warnings.append(payload)
+    for index in reversed(matches):
+        del warnings[index]
+    if _coverage_is_reduced(record):
+        warnings.append(dict(record))
+    warnings.sort(key=lambda w: (str(w.get("detector", "")), str(w.get("status", ""))) if isinstance(w, Mapping) else ("", ""))
+
+_COVERAGE_LOCK = threading.RLock()
 
 
 def _record_detector_coverage(
@@ -443,18 +439,15 @@ def _record_detector_coverage(
         return
     normalized["detector"] = detector
 
-    existing = coverage_map.get(detector)
-    merged = (
-        _merge_detector_coverage(existing, normalized)
-        if isinstance(existing, dict)
-        else normalized
-    )
-    merged["detector"] = detector
-    coverage_map[detector] = merged
+    with _COVERAGE_LOCK:
+        existing = coverage_map.get(detector)
+        merged = _merge_detector_coverage(existing, normalized) if isinstance(existing, dict) else normalized
+        merged["detector"] = detector
+        coverage_map[detector] = merged
 
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list):
-        _publish_coverage_warning(warnings, detector, merged)
+        warnings = getattr(lang, "coverage_warnings", None)
+        if isinstance(warnings, list):
+            _publish_coverage_warning(warnings, detector, merged)
 
 
 _PHASE_FAILURE_IMPACT = (
@@ -540,24 +533,23 @@ def record_phase_failure(
         "tool": "",
         "reason": PHASE_FAILURE_REASON,
     }
-    ledger = getattr(lang, "phase_failures", None)
-    if isinstance(ledger, list):
-        ledger.append(dict(failure))
-
-    detector_ids = _phase_detector_ids(phase) or (label,)
-    for detector in detector_ids:
-        _record_detector_coverage(
-            lang,
-            DetectorCoverageStatus(
-                detector=detector,
-                status="reduced",
-                confidence=0.0,
-                summary=summary,
-                impact=_PHASE_FAILURE_IMPACT,
-                remediation=_PHASE_FAILURE_REMEDIATION,
-                reason=PHASE_FAILURE_REASON,
-            ),
-        )
+    with _COVERAGE_LOCK:
+        ledger = getattr(lang, "phase_failures", None)
+        if isinstance(ledger, list):
+            ledger.append(dict(failure))
+        detector_ids = _phase_detector_ids(phase) or (label,)
+        for detector in detector_ids:
+            _record_detector_coverage(
+                lang,
+                DetectorCoverageStatus(
+                    detector=detector,
+                    status="reduced", confidence=0.0,
+                    summary=summary,
+                    impact=_PHASE_FAILURE_IMPACT,
+                    remediation=_PHASE_FAILURE_REMEDIATION,
+                    reason=PHASE_FAILURE_REASON,
+                ),
+            )
 
 
 __all__ = [

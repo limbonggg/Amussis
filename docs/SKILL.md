@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 52 -->
+<!-- amussis-skill-version: 1 -->
 
 # Amussis
 
@@ -35,13 +35,15 @@ Each `--path` target should be a single coherent project. Scanning a parent that
 
 ### Phase 1: Scan and review — understand the codebase
 
-**Prerequisite — set the review anchor key first.** Before the first scan or review, export `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) in your own operator environment, outside the scanned repository:
+**Prerequisite — initialize the review anchor key first.** Before the first review, initialize the operator-scoped key file outside the scanned repository (mode `0600`), or export `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) in your operator environment:
 
 ```bash
+amussis review --init-key                                        # creates <operator_config_dir>/review_anchor.key (0600)
+# or override per shell:
 export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo
 ```
 
-Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "<reason>"` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
+Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "Manual review completed before anchor key setup."` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
 
 ```bash
 amussis scan --path .       # mechanical-first; no subjective-review placeholders
@@ -110,11 +112,11 @@ amussis plan triage --confirm sense-check --attestation "<statement naming a clu
 amussis plan triage --complete --strategy "same"   # or a required strategy summary describing order, clusters and verification
 ```
 
-Attestations are an audit record, not machine-trusted proof: each `--confirm` (and `--complete --attestation`) needs a **non-empty** statement, recorded verbatim — the tool checks only that it names the right thing (observe: a dimension; reflect: a dimension or cluster; organize/enrich/sense-check: a cluster), never that the prose is true. Keyword/phrase matching and character-count minimums were removed by design (denial-phrase parsing included): echoing an error message proved nothing, so no length or keyword quota applies anywhere. Genuine completion still requires the real fix plus a rescan — attestation text alone verifies nothing and completes nothing. The completion strategy is **required** — a non-empty summary or the literal `same`. `--complete --attestation "<statement naming a cluster>"` can auto-confirm organize/enrich/sense-check if you recorded those stages but skipped their `--confirm` steps (enrich auto-confirm additionally requires no underspecified steps). `--stage-prompt <stage>` prints the full prompt for a stage — follow its template; there is no length gate on reports (see below).
+Attestations are an audit record, not machine-trusted proof: each `--confirm` (and `--complete --attestation`) needs a substantive statement, recorded verbatim. For the optional triage stages, validation checks that the statement names the right thing (observe: a dimension; reflect: a dimension or cluster; organize/enrich/sense-check: a cluster), never that the prose is true. Operator attestations and notes elsewhere must be at least 10 characters, not an unedited placeholder (`...`, `<reason>`, `<why>`, `TBD`, etc.) and not repeated padding tokens; no magic phrase is required. Genuine completion still requires the real fix plus a rescan — attestation text alone verifies nothing and completes nothing. The completion strategy is **required** — a non-empty summary or the literal `same`. `--complete --attestation "<statement naming a cluster>"` can auto-confirm organize/enrich/sense-check if you recorded those stages but skipped their `--confirm` steps (enrich auto-confirm additionally requires no underspecified steps). `--stage-prompt <stage>` prints the full prompt for a stage — follow its template; there is no length gate on reports (see below).
 
 Stage reports are simply required (non-empty where a report is taken); there is no character-count gate. Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time, and observe confirmation requires citing at least 10% of issue IDs or 5, whichever is smaller (at least 1 when issues exist). Enrich detail is refused when it **names no file path** (a slashed path to an extension-bearing file such as `src/app.py`; extensionless paths, bare filenames, and URLs do not count, and empty detail never counts); every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
-A `false-positive`/`exaggerated` observe verdict is pending only (`triage_observe_auto`): it does not complete the issue, flip its state to `false_positive`, or satisfy triage coverage. Re-verify each at organize with an explicit operator skip — `amussis plan skip --false-positive <pat> --attest "…"` (or `--permanent` where appropriate) — or cluster it, which re-queues it as genuine work (clustering is the re-verification).
+A `false-positive`/`exaggerated` observe verdict is pending only (`triage_observe_auto`): it does not complete the issue, flip its state to `false_positive`, or satisfy triage coverage. Re-verify each at organize with an explicit operator skip — `amussis plan skip --false-positive <pat> --attest "Observed false positive after rechecking parser behavior."` (or `--permanent` where appropriate) — or cluster it, which re-queues it as genuine work (clustering is the re-verification).
 
 Triage, when invoked, is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for that stage, and the stage commands above record and confirm what you produced. There is no automated stage runner — `plan apply` above is not one: it materializes bulk organization only and completes no triage stage, which is exactly why the stages remain optional tools rather than a gate on planning or execution.
 
@@ -180,8 +182,8 @@ fully guarded. Use focus when you intend to work that cluster to completion.
 (or the named item) to the front of the persisted queue order — use reorder when
 the plan's priority itself was wrong, since it rewrites the queue for everyone.
 If triage is stale and a gate refuses with exit 3, the one bypass spelling
-everywhere is `amussis plan resolve <pat> --force-resolve --note "<reason>" --confirm`
-— `--confirm` records your own non-empty note as the attestation audit record (or an explicit non-empty `--attest` if supplied); the tool never fabricates attestation prose, and no length or keyword requirement applies. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.) There is no
+everywhere is `amussis plan resolve <pat> --force-resolve --note "Resolved after fixing the parser and rescanning" --confirm`
+— `--confirm` records your own substantive note (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.) There is no
 `--attest`-only bypass: it fails the plan-resolve attestation check before the
 gate runs.
 
@@ -214,7 +216,7 @@ The review flow is deterministic; the reviewing agent is yours to choose:
 
 - **Prepare**: `amussis review --prepare` writes `query.json` and announces a blind packet (score-anchoring fields stripped) plus its SHA-256. Review every batch in the blind packet only — do not open `query.json`, because its score anchors contaminate the review. Batches sharing evidence collectors are consolidated into one family batch; evaluate **every** entry in that batch's `dimensions`, not just the first. Read each dimension's own `evidence_by_dimension[dimension]` list and `evidence_truncated_by_dimension[dimension]` disclosure; legacy single-dimension batches retain `evidence_files`/`evidence_files_truncated`. Report per-dimension files actually read under `dimension_coverage`; batch-level collector errors omit only the affected dimension's expected coverage, not its siblings. Copy the printed blind-packet SHA-256 into `reviewed_packet.packet_sha256` so the import can bind coverage to the exact packet reviewed. Write ALL findings to one `issues.json` in the documented format.
 - **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
-- **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that expire at the second scan after import. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
+- **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "Manual review after inspecting the findings."` applies provisional scores that expire at the second scan after import. `--attested-external --attest "Review completed without access to prior scores."` remains supported for an externally run review that carries valid blind-packet provenance.
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
 - **Coverage**: `amussis review --coverage` inspects what reviewers self-reported: per dimension the packet's expected files, files read, their overlap percentage, whether a real assessment exists, and the last import. Add `--format json` for the machine document. Coverage is self-reported, display-only metadata — not evidence of reading, understanding, or assessment trust.
 
@@ -302,9 +304,9 @@ Return machine-readable JSON for review imports:
 #### Import paths
 
 - Issues only (default): `amussis review --import issues.json` — findings enter state; no subjective scores move.
-- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the **second** scan after import (the importing command's own `--scan-after-import` follow-up scan does not expire them; the next independent scan does). Code requires only a non-empty attest string here (no phrase check, unlike the attested modes below), so write a real reason anyway: any string passes, including junk, and junk is what lands in the audit.
-- Attested external (legacy): `amussis review --import issues.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."` — requires valid blind-packet provenance.
-- Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "I validated this review was completed without awareness of overall score and is unbiased."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`, `--attested-external` **and `--allow-partial`** (operator-attested score imports require fully valid payloads — a partial import is a usage error). Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
+- Provisional scores: `amussis review --import issues.json --manual-override --attest "Manual override after reviewing the findings."` — provisional until the **second** scan after import (the importing command's own `--scan-after-import` follow-up scan does not expire them; the next independent scan does). All attested modes require a substantive `--attest` statement (at least 10 characters, rejecting empty strings, unedited placeholders like `...`, `<reason>`, `<why>`, or `TBD`, and repeated padding tokens); no magic phrases are required, and the text is recorded verbatim in the audit log.
+- Attested external: `amussis review --import issues.json --attested-external --attest "This review was completed without seeing prior scores."` — requires valid blind-packet provenance.
+- Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "This review was completed without seeing prior scores."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`, `--attested-external` **and `--allow-partial`** (operator-attested score imports require fully valid payloads — a partial import is a usage error). Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
 
 #### Reviewer agent prompt
 
@@ -327,8 +329,8 @@ amussis plan reorder <cluster> top       # move all cluster members at once
 amussis plan reorder <a> <b> top        # mix clusters + findings in one reorder
 amussis plan reorder <pat> before -t X  # position relative to another item/cluster
 amussis plan cluster reorder a,b top    # reorder multiple clusters as one block
-amussis plan resolve <pat> --attest "..."   # mark complete (attestation required)
-amussis plan resolve <pat> --verdict false_positive --verdict-reason strict-is-corroborated --attest "..."  # typed verdict; strict credit waits for a covering scan
+amussis plan resolve <pat> --note "Resolved after extracting the shared parser and rescanning." --confirm  # mark complete (--note + --confirm or --attest)
+amussis plan resolve <pat> --verdict false_positive --verdict-reason strict-is-corroborated --attest "Confirmed false positive after checking the parser invariants."  # typed verdict; strict credit waits for a covering scan
 amussis plan reopen <pat>               # reopen
 amussis plan schema [--output FILE]     # print the plan apply payload contract as JSON
 amussis plan apply payload.json [--dry-run]  # bulk-organize from a payload (one transaction)
@@ -358,8 +360,8 @@ amussis backlog --count 5                      # top 5 backlog items outside exe
 amussis show <pattern>                         # filter by file/detector/ID
 amussis show '*' --status open --no-budget     # all open findings (bypasses the noise budget)
 amussis export --format sarif --output findings.sarif # SARIF 2.1.0 for code-scanning integrations
-amussis plan skip --permanent "<id>" --note "reason" --attest "..." # accept debt
-amussis exclude <path> --attest "Reviewed <path>; excluding it because <reason>"  # exclude a directory from scanning
+amussis plan skip --permanent "<id>" --note "Accepted debt until the scheduled parser rewrite" --attest "Accepted debt until the scheduled parser rewrite." # accept debt
+amussis exclude vendor/generated --attest "Reviewed vendor/generated; excluding generated third-party output from source fixes."  # exclude a directory from scanning
 amussis config show                            # show all config including excludes
 amussis config set test_roots 'apps/*/__tests__/**' # additional test-zone globs outside the scan path; coverage is static mapping and never runs tests
 amussis scan --path . --reset-subjective       # reset subjective baseline to 0

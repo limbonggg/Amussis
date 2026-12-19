@@ -103,6 +103,8 @@ def test_cmd_scan_forwards_runtime_config_to_the_narrative(
         profile="full",
         effective_include_slow=False,
         reset_subjective_count=0,
+        changed_since_ref=None,
+        scoped_files=None,
         coverage_warnings=[],
         args=SimpleNamespace(path=".", force_resolve=False),
         state_path=None,

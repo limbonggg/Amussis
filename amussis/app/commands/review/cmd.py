@@ -28,6 +28,8 @@ from .followup_scan import (
     run_followup_scan_or_raise,
 )
 from .importing.cmd import do_import, do_validate_import
+from .init_key import do_init_key
+from .trust_dimensions import do_trust_dimensions, do_untrust_dimensions
 from .importing.flags import ReviewImportConfig
 from .merge import do_merge
 from .preflight import review_rerun_preflight
@@ -52,6 +54,10 @@ class ReviewOptions:
     resolve_missing: bool = False
     prepare: bool = False
     coverage: bool = False
+    init_key: bool = False
+    force: bool = False
+    trust_dimensions: str | None = None
+    untrust_dimensions: str | None = None
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> ReviewOptions:
@@ -70,6 +76,10 @@ class ReviewOptions:
             resolve_missing=bool(getattr(args, "resolve_missing", False)),
             prepare=bool(getattr(args, "prepare", False)),
             coverage=bool(getattr(args, "coverage", False)),
+            init_key=bool(getattr(args, "init_key", False)),
+            force=bool(getattr(args, "force", False)),
+            trust_dimensions=getattr(args, "trust_dimensions", None),
+            untrust_dimensions=getattr(args, "untrust_dimensions", None),
         )
 
 
@@ -116,11 +126,30 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
 
 def _mode_flags(opts: ReviewOptions) -> list[bool]:
     return [
+        opts.init_key,
+        opts.trust_dimensions is not None,
+        opts.untrust_dimensions is not None,
         opts.merge,
         bool(opts.import_file),
         bool(opts.validate_import_file),
         opts.coverage,
     ]
+
+
+def _require_nonempty_trust_paths(opts: ReviewOptions) -> None:
+    """Reject blank ``--trust-dimensions`` / ``--untrust-dimensions`` strings.
+
+    These are sentinel-dispatch flags; the original truthiness test treated
+    the empty string as "flag not supplied" and silently fell through to the
+    default prepare flow.
+    """
+    for label, value in (
+        ("--trust-dimensions", opts.trust_dimensions),
+        ("--untrust-dimensions", opts.untrust_dimensions),
+    ):
+        if value is not None and not value.strip():
+            raise UsageError(f"{label} requires a non-empty FILE path.")
+
 
 def _validate_mode_selection(
     opts: ReviewOptions,
@@ -130,8 +159,11 @@ def _validate_mode_selection(
     if sum(1 for enabled in mode_flags if enabled) > 1:
         raise UsageError(
             "choose one review mode per command "
-            "(--merge | --import | --validate-import | --coverage)."
+            "(--init-key | --trust-dimensions | --untrust-dimensions | "
+            "--merge | --import | --validate-import | --coverage)."
         )
+    if opts.force and not opts.init_key:
+        raise UsageError("--force is only valid with --init-key.")
     if opts.operator_attested and opts.manual_override:
         raise UsageError(
             "--operator-attested cannot be combined with --manual-override."
@@ -147,6 +179,12 @@ def _validate_mode_selection(
         )
     if opts.prepare and any(mode_flags):
         explicit_modes = []
+        if opts.init_key:
+            explicit_modes.append("--init-key")
+        if opts.trust_dimensions is not None:
+            explicit_modes.append("--trust-dimensions")
+        if opts.untrust_dimensions is not None:
+            explicit_modes.append("--untrust-dimensions")
         if opts.merge:
             explicit_modes.append("--merge")
         if opts.import_file:
@@ -269,22 +307,33 @@ def _run_review_mode(
 def cmd_review(args: argparse.Namespace) -> None:
     """Prepare or import subjective code review issues."""
     _enable_live_review_output()
-    target = getattr(args, "path", None)
-    if target:
-        refuse_target_outside_state_root(args, target, command="review")
+    opts = ReviewOptions.from_args(args)
+    mode_flags = _mode_flags(opts)
+    _require_nonempty_trust_paths(opts)
+    if not opts.init_key:
+        target = getattr(args, "path", None)
+        if target:
+            refuse_target_outside_state_root(args, target, command="review")
+    _refuse_json_outside_coverage(args, opts)
+    _validate_mode_selection(
+        opts,
+        mode_flags=mode_flags,
+    )
+    if opts.init_key:
+        do_init_key(force=opts.force)
+        return
+    if opts.trust_dimensions is not None:
+        do_trust_dimensions(opts.trust_dimensions)
+        return
+    if opts.untrust_dimensions is not None:
+        do_untrust_dimensions(opts.untrust_dimensions)
+        return
+
     runtime = command_runtime(args)
     state_file = runtime.state_path
     state = runtime.state
     lang = resolve_lang(args)
     _require_lang(lang)
-
-    opts = ReviewOptions.from_args(args)
-    _refuse_json_outside_coverage(args, opts)
-    mode_flags = _mode_flags(opts)
-    _validate_mode_selection(
-        opts,
-        mode_flags=mode_flags,
-    )
 
     if _is_default_prepare_mode(opts, mode_flags):
         require_scan_metrics(state)

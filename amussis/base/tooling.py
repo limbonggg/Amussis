@@ -17,7 +17,7 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 TOOL_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 
-PACKAGE_VERSION_FALLBACK = "0.1.1"
+PACKAGE_VERSION_FALLBACK = "0.1.2"
 
 
 def _compute_tool_hash_with_diagnostics(

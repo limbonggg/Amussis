@@ -5,6 +5,11 @@ skill document natively, but each harness keeps its skills in a different
 directory. ``skill install`` copies the bundled document into the detected
 harness skills directory; ``skill path`` prints the bundled location so a
 harness can load it directly without installing anything.
+
+Skill versions are compared as integers. The 0.1.2 release intentionally reset
+the skill document counter to 1 from the pre-release lineage (which ended at
+53); a pre-reset install stamped above the bundled version is refused as newer
+and migrates explicitly with ``--force``.
 """
 
 from __future__ import annotations
@@ -126,7 +131,9 @@ def _skill_install(args: argparse.Namespace) -> None:
             raise _refuse(
                 f"Refusing to overwrite {target}: it is skill v{existing_version}, "
                 f"newer than the bundled v{bundled_version}. "
-                "Pass --force to replace it, or update amussis."
+                "If this install predates the 0.1.2 skill-version reset, run "
+                "`amussis skill install --force` to adopt the baseline; "
+                "otherwise update amussis."
             )
 
     if changed:

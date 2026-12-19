@@ -204,6 +204,25 @@ def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog
     )
 
 
+def test_override_resolve_cmd_confirm_rejects_placeholder_note() -> None:
+    args = argparse.Namespace(
+        patterns=["unused::src/a.py::X"],
+        attest=None,
+        note="TBD TBD TBD",
+        confirm=True,
+        force_resolve=False,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
+    )
+    with pytest.raises(UsageError) as excinfo:
+        override_resolve_cmd_mod.cmd_plan_resolve(args)
+    message = str(excinfo.value)
+    assert "--confirm requires a substantive --note" in message
+    assert "or pass --confirm" not in message
+
+
 def test_override_resolve_cmd_confirm_requires_note(capsys) -> None:
     args = argparse.Namespace(
         patterns=["unused::src/a.py::X"],
@@ -2668,12 +2687,13 @@ def test_cmd_plan_skip_invalid_permanent_skip_exits_nonzero(monkeypatch) -> None
     assert excinfo.value.exit_code == 2
 
 
-def test_validate_skip_requirements_is_presence_only() -> None:
-    """Any non-empty attestation satisfies a permanent skip; blank refuses.
+def test_validate_skip_requirements_requires_substantive_attestation() -> None:
+    """A substantive attestation satisfies a permanent skip; blank/short/placeholders refuse.
 
     The old magic-phrase gate ('not gaming' + 'reviewed'/'i have
     actually') was echoable theater -- the error message taught the
-    exact words. Presence is the whole check.
+    exact words. Substantive validation (>= 10 chars, not a placeholder)
+    replaces it.
     """
     assert override_skip_mod._validate_skip_requirements(
         kind="permanent",
@@ -2689,6 +2709,11 @@ def test_validate_skip_requirements_is_presence_only() -> None:
         kind="false_positive",
         attestation="   ",
         note=None,
+    )
+    assert not override_skip_mod._validate_skip_requirements(
+        kind="permanent",
+        attestation="<reason>",
+        note="Reviewed and intentionally accepted for now.",
     )
 
 
