@@ -293,6 +293,40 @@ def test_status_cli_keeps_a_repairable_state_and_writes_its_query(
     assert (state_dir / "query.json").exists()
 
 
+def test_status_cli_repairs_an_embedded_plan_in_memory(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """A repairable embedded plan is normalized without a pre-repair copy."""
+    from amussis.engine._plan.schema import empty_plan
+    from amussis.tests._cli_harness import invoke_cli
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state = empty_state()
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "scan_count": 1,
+            "last_scan": "2026-12-01T00:00:00+00:00",
+        },
+    }
+    plan = empty_plan()
+    plan["clusters"] = {"c1": {"issue_ids": "not-a-list"}}
+    state["plan"] = plan
+    state_file = state_dir / "state.json"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    (tmp_path / "main.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    before = state_file.read_bytes()
+
+    code, out, err = invoke_cli(monkeypatch, capsys, tmp_path, ["status"])
+
+    assert code == 0, out + err
+    assert state_file.read_bytes() == before
+    assert list(state_dir.glob("*.corrupted*")) == []
+    assert (state_dir / "query.json").exists()
+
+
 def _record(fid: str, lang: str, file: str) -> dict:
     return {
         "id": fid,
