@@ -1314,6 +1314,7 @@ class TestReadOnlyScanSafety:
                 }
             ),
         )
+        _write(project, "tsconfig.lib.json", "{}\n")
         _write(project, "src/app.ts", "const unused = 1;\n")
         before = _tree_snapshot(project)
         compile_calls: list = []

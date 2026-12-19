@@ -96,7 +96,7 @@ def extract_references(
     root: Path | None = None
     if allowed_root is not None:
         try:
-            root = Path(allowed_root).resolve()
+            root = Path(allowed_root).resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             raise CommandError(
                 f"Cannot resolve TypeScript scan root {allowed_root}: {exc}"
@@ -110,7 +110,10 @@ def extract_references(
             continue
         unresolved = config.parent / path
         try:
-            target = unresolved.resolve()
+            # Strict resolution is the containment proof: a dangling link or
+            # a symlink loop must fail here on every Python version instead of
+            # yielding a lexical path that later becomes a project root.
+            target = unresolved.resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             if root is None:
                 raise
@@ -124,9 +127,16 @@ def extract_references(
                 f"the scanned tree: {target} (referenced from {config}) "
                 f"is outside {root}"
             )
-        references.append(
-            target / "tsconfig.json" if target.is_dir() else target
-        )
+        resolved_config = target / "tsconfig.json" if target.is_dir() else target
+        if not resolved_config.is_file():
+            if root is None:
+                references.append(resolved_config)
+                continue
+            raise CommandError(
+                "Cannot resolve TypeScript project reference "
+                f"{unresolved}: no config file at {resolved_config}"
+            )
+        references.append(resolved_config)
     return references
 
 

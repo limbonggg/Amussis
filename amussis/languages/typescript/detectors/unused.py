@@ -92,8 +92,8 @@ def _compiler_inside(
     """
     root = allowed_root if allowed_root is not None else project_root
     try:
-        resolved_root = Path(root).resolve()
-        resolved_candidate = candidate.resolve()
+        resolved_root = Path(root).resolve(strict=True)
+        resolved_candidate = candidate.resolve(strict=True)
     except (OSError, RuntimeError):
         return False
     return is_within(resolved_candidate, resolved_root)
@@ -151,7 +151,10 @@ def _tsc_prefix_for(
     if allowed_root is None:
         return _tsc_prefix(project_root)
     try:
-        narrows = Path(allowed_root).resolve() != Path(project_root).resolve()
+        narrows = (
+            Path(allowed_root).resolve(strict=True)
+            != Path(project_root).resolve(strict=True)
+        )
     except (OSError, RuntimeError):
         narrows = True
     if not narrows:
