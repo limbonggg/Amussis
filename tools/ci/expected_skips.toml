@@ -1015,3 +1015,25 @@ reason = "the CLI hardening probe reads /proc/<ppid>/environ, a Linux procfs sur
 nodeid = "amussis.tests.security.test_child_env_scrub.test_hardening_is_noop_without_anchor_key"
 platform = "win32"
 reason = "the no-op hardening probe asserts /proc-based markers of the parent's dumpable state, a Linux procfs surface; Windows lacks /proc so the probe would test nothing."
+
+# --- POSIX-only shell execution and filesystem primitives ---
+
+[[skip]]
+module = "amussis.tests.commands.test_next_resolve_command_quoting"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization half still runs there."
+
+[[skip]]
+nodeid = "amussis.languages.typescript.tests.test_ts_unused.TestReadOnlyScanSafety.test_detect_unused_refuses_unresolvable_reference"
+platform = "win32"
+reason = "the symlink-loop reference test needs POSIX symlink semantics; Windows cannot create the loop without privileges."
+
+[[skip]]
+nodeid = "amussis.languages.typescript.tests.test_ts_unused.TestReadOnlyScanSafety.test_detect_unused_succeeds_in_read_only_checkout"
+platform = "win32"
+reason = "the read-only checkout assertion checks POSIX permission bits, which Windows cannot express."
+
+[[skip]]
+nodeid = "amussis.languages.typescript.tests.test_ts_unused.TestReadOnlyScanSafety.test_extract_references_refuses_symlinked_config_outside_root"
+platform = "win32"
+reason = "the escaping-config test needs an unprivileged symlink; Windows symlink creation requires developer mode or elevation."
