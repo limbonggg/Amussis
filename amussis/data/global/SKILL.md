@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 2 -->
+<!-- amussis-skill-version: 3 -->
 
 # Amussis
 
@@ -27,7 +27,7 @@ Verify with:
 
 `command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run the install command above"`
 
-The `[full]` extra matters: without it the binary lacks the optional tree-sitter/Pillow/bandit detectors and runs degraded. There is no package-index release yet, so the installer pulls from the repository; for a reproducible install pass `--ref <tag-or-commit>` after `sh -s --`, or run a one-off without installing: `uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussis`. On Windows use WSL, or install uv with PowerShell and run `uv tool install`.
+The `[full]` extra matters: without it the binary lacks the optional tree-sitter/Pillow/bandit detectors and runs degraded. The installer pulls from the repository; for a reproducible install pass `--ref <tag-or-commit>` after `sh -s --`, or run a one-off without installing: `uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussis`. On Windows use WSL, or install uv with PowerShell and run `uv tool install`.
 
 ## 1. Your Job
 

@@ -6,7 +6,8 @@ and the regex that reads it back out of the document text.
 
 Version lineage: ``SKILL_VERSION`` was reset to ``1`` for the 0.1.2 public
 baseline (the pre-release development counter ended at 53) and advances to
-``2`` with the metadata and install-prerequisite update. From 0.1.2 onward it
+``3``: ``2`` carried the metadata and install-prerequisite update, and ``3``
+drops the stale package-index wording. From 0.1.2 onward it
 increments monotonically. An installed copy stamped above the bundled version
 -- including any pre-0.1.2 development stamp -- is treated as newer by
 ``amussis skill install`` and requires an explicit ``--force`` to move onto the
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-SKILL_VERSION = 2
+SKILL_VERSION = 3
 
 SKILL_VERSION_RE = re.compile(r"<!--\s*amussis-skill-version:\s*(\d+)\s*-->")
 

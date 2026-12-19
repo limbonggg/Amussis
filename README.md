@@ -59,7 +59,7 @@ amussis --version   # prints the version and exits 0 — install proof
 amussis scan --path .
 ```
 
-There is no package-index release yet, so the installer pulls from Git. For a reproducible install, pass a tag or commit with `sh -s -- --ref <tag-or-commit>`, or use the direct commands in the details below.
+The installer pulls from Git. For a reproducible install, pass a tag or commit with `sh -s -- --ref <tag-or-commit>`, or use the direct commands in the details below.
 
 `scan` prints the score, the dimension table, and the instructions your agent should follow. The full instructions print by default after every scan; suppress them with `AMUSSIS_AGENT=0` (or any of `false`, `no`, `off`). Then:
 
@@ -202,7 +202,7 @@ clear, not a blocker. Stop when `amussis next` reports no matching items and
 blockers instead of working around them.
 ```
 
-The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill version is v2 on the 0.1.2 line (reset below the pre-release v53 counter; this update advances v1 to v2): if an existing install carries a pre-0.1.2 stamp above v2, `amussis skill install` refuses it as newer, so rerun once with `amussis skill install --force` to adopt the 0.1.2 line.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill version is v3 on the 0.1.2 line (reset below the pre-release v53 counter; this update advances v2 to v3): if an existing install carries a pre-0.1.2 stamp above v3, `amussis skill install` refuses it as newer, so rerun once with `amussis skill install --force` to adopt the 0.1.2 line.
 
 ## How the loop works
 
@@ -290,7 +290,6 @@ scan a Rust tree you would not build. See the
 ## When not to use it
 
 - **You want a diff-only linter.** Amussis scores the whole project and compares runs; `--changed-since <git-ref>` updates findings for changed and deleted files after a full baseline scan using full-project evidence, not diff-only linting. Full scans remain the source of truth.
-- **You need a package-index release.** There is none yet; install from source.
 - **You cannot run an LLM.** Subjective review needs a reviewing agent with LLM access and tokens; Amussis prepares the packet and imports the result, but never calls the model itself. Without that agent, only the mechanical pool scores.
 - **You have a monorepo of unrelated projects.** Scan each coherent project path separately; scanning the parent mixes state and path context.
 
