@@ -2,7 +2,7 @@
 
 The public release is gated on the D-18 evidence: one full honest external
 cycle with zero force flags and a strict score reflecting only verified work.
-`dev/release/D18-EXTERNAL-CYCLE.md` records the full `foutaise/texttable`
+`docs/development/release/D18-EXTERNAL-CYCLE.md` records the full `foutaise/texttable`
 cycle (queue drained, zero force flags, strict 98.2 == verified 98.2), so the
 external-cycle gate is met. The mechanics below are prepared in-repo;
 publishing itself is owner-triggered by pushing a version tag and still
@@ -17,11 +17,11 @@ requires the remaining release criteria.
   the publish workflow fails closed unless the tag equals `v` + the
   `pyproject.toml` version.
 - A full external honest-cycle evidence entry is recorded in
-  `dev/release/D18-EXTERNAL-CYCLE.md` (or a tracked release note linked here)
+  `docs/development/release/D18-EXTERNAL-CYCLE.md` (or a tracked release note linked here)
   with zero force flags and a strict score that reflects only verified work.
   The `texttable` entry satisfies this criterion; the earlier `requests` entry
   is kept as partial mechanics evidence only.
-- Release notes are drafted from `dev/release/RELEASE_NOTES_TEMPLATE.md`.
+- Release notes are drafted from `docs/development/release/RELEASE_NOTES_TEMPLATE.md`.
 - The owner has approved the release timing and created the `pypi` trusted
   publisher/environment; no tag has been pushed yet.
 

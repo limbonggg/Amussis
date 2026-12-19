@@ -1329,7 +1329,7 @@ class TestDetectUnreadablePathRefusal:
         class _DefaultSrc:
             default_src = "src"
 
-        monkeypatch.setattr(cli_mod, "resolve_lang", lambda args: _DefaultSrc())
+        monkeypatch.setattr(cli_mod, "resolve_lang", lambda args, **_kwargs: _DefaultSrc())
 
         args = _detect_args("large", None, lang=None)
         cli_mod._resolve_default_path(args)
@@ -1370,7 +1370,7 @@ class TestDetectUnreadablePathRefusal:
         class _DefaultSrc:
             default_src = "src"
 
-        monkeypatch.setattr(cli_mod, "resolve_lang", lambda args: _DefaultSrc())
+        monkeypatch.setattr(cli_mod, "resolve_lang", lambda args, **_kwargs: _DefaultSrc())
 
         args = _detect_args("large", None, lang=None)
         cli_mod._resolve_default_path(args)

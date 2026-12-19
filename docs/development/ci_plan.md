@@ -126,7 +126,7 @@ Job:
   - Uses the `pypi` GitHub environment with `id-token: write`; no PyPI API
     token is stored in the repository
   - Not a PR check; release timing and criteria live in
-    `dev/release/PUBLISHING.md`
+    `docs/development/release/PUBLISHING.md`
 
 ## Binary and blob policy
 

@@ -35,7 +35,7 @@ def detector_cache_path(state_path: Path) -> Path:
     Every state stem pairs with the one ``cache.json``: payloads are keyed
     by language inside it (cache format v2), so a pinned ``--state`` file
     shares the artifact without sharing a language's subtree. The artifact
-    is regenerable data — see ``dev/ARCHITECTURE.md`` §5.
+    is regenerable data — see ``docs/development/ARCHITECTURE.md`` §5.
     """
     return state_path.with_name("cache.json")
 

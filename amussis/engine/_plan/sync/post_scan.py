@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine.plan_state import plan_has_content
@@ -34,6 +34,9 @@ from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     reconcile_plan,
+)
+from amussis.engine._plan.sync.post_scan_restore import (
+    restore_persisted_state as _restore_persisted_state,
 )
 from amussis.engine._plan.sync.workflow import (
     clear_create_plan_sentinel,
@@ -237,37 +240,6 @@ def apply_plan_reconciliation(
         raw_members=raw_members,
     )
     return bool(recon.changes), len(recon.resurfaced)
-
-
-def _restore_persisted_state(state: StateModel, target_path: Path | None) -> bool:
-    """Adopt the last good disk document; False when no checkpoint is usable.
-
-    Restoring in place makes the enclosing ``mutate_state`` write a no-op.
-    """
-    if target_path is None or not target_path.exists():
-        return False
-    try:
-        payload = json.loads(target_path.read_text(encoding="utf-8"))
-    except JSON_PARSE_EXCEPTIONS as exc:
-        logger.warning(
-            "Could not restore persisted state from %s after failed plan "
-            "reconciliation save: %s",
-            target_path,
-            exc,
-        )
-        return False
-    if not isinstance(payload, dict) or not isinstance(
-        payload.get("work_items"), dict
-    ):
-        logger.warning(
-            "Could not restore persisted state from %s after failed plan "
-            "reconciliation save: not a state document",
-            target_path,
-        )
-        return False
-    cast(dict[str, Any], state).clear()
-    cast(dict[str, Any], state).update(payload)
-    return True
 
 
 def reconcile_plan_post_scan(

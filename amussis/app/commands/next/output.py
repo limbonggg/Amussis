@@ -8,9 +8,10 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from amussis.app.commands.helpers.state import refuse_existing_output
+from amussis.app.commands.next.render_support import behavioral_hotspot_multiplier
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
-from amussis.app.commands.next.render_support import behavioral_hotspot_multiplier
 from amussis.engine.work_queue import (
     ItemTemporal,
     SerializedClusterMember,
@@ -391,8 +392,10 @@ def write_output_file(
 
     A write failure does not print here: the caller's ``CommandError`` funnel
     prints exactly one error, so the detail travels in the exception rather
-    than in a stderr line the funnel would duplicate.
+    than in a stderr line the funnel would duplicate.  An existing target is
+    refused before writing so its bytes stay untouched.
     """
+    refuse_existing_output(output_file)
     try:
         safe_write_text_fn(
             output_file,

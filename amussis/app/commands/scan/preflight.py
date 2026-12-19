@@ -110,7 +110,7 @@ def warn_cargo_build_execution(scan_path: Path) -> None:
     print(
         colorize(
             "  Building a trusted workspace is required before scanning it; "
-            "see reference/trust.md.",
+            "see docs/reference/trust.md.",
             "yellow",
         ),
         file=sys.stderr,

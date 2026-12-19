@@ -534,7 +534,7 @@ def test_both_refused_records_consent_remediation_not_install(
 def test_unused_token_shared_across_flavours_remediation_distinguishes(
     tmp_path, monkeypatch
 ):
-    """Documented mapping (reference/trust.md): the ``unused`` coverage
+    """Documented mapping (docs/reference/trust.md): the ``unused`` coverage
     ``reason`` token is ``tool_execution_refused`` for BOTH the consent
     flavour and the missing-linter flavour; only ``remediation``
     distinguishes them. Pinning the sharing stops a future reader from

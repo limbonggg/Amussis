@@ -1,0 +1,101 @@
+name: Bug report
+description: Report a reproducible defect in Amussis
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Amussis. Please include a minimal reproduction and the exact command/output.
+
+        Security problems: follow the [security policy](https://github.com/limbonggg/Amussis/blob/main/SECURITY.md); do not paste credentials or private repository contents.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: State the expected result and the actual result.
+      placeholder: When I run ..., Amussis prints ... but I expected ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Smallest project, path, fixture, or command sequence that shows the defect.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: command-output
+    attributes:
+      label: Command and output
+      description: Paste the command, exit code, and relevant stdout/stderr. Exit codes are documented in docs/reference/cli.md#exit-codes.
+      render: shell
+    validations:
+      required: true
+
+  - type: input
+    id: amussis-version
+    attributes:
+      label: "`amussis --version`"
+      placeholder: "amussis 0.1.2"
+    validations:
+      required: true
+
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      placeholder: "3.11.9"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - WSL
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Installation method
+      options:
+        - One-line installer (install.sh)
+        - uv tool install from Git
+        - uvx
+        - pip install from a Git checkout
+        - pip install from a wheel
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: extras
+    attributes:
+      label: Installed extras
+      description: For example `full`, `treesitter`, `python-security`, or `none` for the base install.
+      placeholder: "full"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I reproduced the defect on the latest `main` (or the latest published release).
+          required: true
+        - label: I removed credentials and private repository contents from this report.
+          required: true

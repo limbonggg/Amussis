@@ -201,12 +201,12 @@ def test_filesize_limit_matches_the_convention() -> None:
     """The 500-line ceiling is a policy value, pinned once here.
 
     It is the number the oversized-module guidance cites
-    (``AGENTS.md`` "Where do I put this?" and ``dev/ARCHITECTURE.md``
+    (``AGENTS.md`` "Where do I put this?" and ``docs/development/ARCHITECTURE.md``
     §4).  Changing it silently reclassifies the whole census; the pin
     forces the doc move in the same change.
     """
     assert filesize_lint.MAX_LINES == 500, (
-        "module-size ceiling changed — update dev/ARCHITECTURE.md §4 "
+        "module-size ceiling changed — update docs/development/ARCHITECTURE.md §4 "
         "in the same change"
     )
 

@@ -8,11 +8,19 @@ import subprocess
 import sys
 
 
+def _imported_names(source: str, module: str) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            names.update(alias.name for alias in node.names)
+    return names
+
+
 def test_runtime_modules_use_canonical_state_and_plan_surfaces() -> None:
     package_root = Path(__file__).resolve().parents[2]
     checks = {
         "cli.py": (
-            ["from amussis.state_io import load_state"],
+            ["from amussis.state_io import"],
             ["from amussis.state import"],
         ),
         "app/commands/review/preflight.py": (
@@ -38,6 +46,14 @@ def test_runtime_modules_use_canonical_state_and_plan_surfaces() -> None:
             ["from amussis.state import"],
         ),
     }
+
+    cli_source = (package_root / "cli.py").read_text(encoding="utf-8")
+    assert {
+        "get_state_dir",
+        "load_state",
+        "resolve_state_path",
+        "state_dir_anchor",
+    } <= _imported_names(cli_source, "amussis.state_io")
 
     for rel, (required, forbidden) in checks.items():
         source = (package_root / rel).read_text(encoding="utf-8")

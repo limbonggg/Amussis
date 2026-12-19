@@ -6,6 +6,7 @@ import argparse
 
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.agent_guidance import print_agent_guidance
+from amussis.base.shell_quoting import quote_shell_arg
 
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from ..display.dashboard import show_plan_summary
@@ -123,8 +124,10 @@ def _print_cluster_overlap_notes(plan: dict, overlaps: list[tuple[str, str, list
         return
     print(colorize("  These pairs have no dependency relationship — add one to prevent merge conflicts:", "dim"))
     for left, right, _files in needs_dep[:5]:
-        print(colorize(f"    amussis plan cluster update {safe_display(right, limit=0)} --depends-on {safe_display(left, limit=0)}", "dim"))
-        print(colorize(f"    # or: amussis plan cluster update {safe_display(left, limit=0)} --depends-on {safe_display(right, limit=0)}", "dim"))
+        quoted_left = quote_shell_arg(safe_display(left, limit=0))
+        quoted_right = quote_shell_arg(safe_display(right, limit=0))
+        print(colorize(f"    amussis plan cluster update {quoted_right} --depends-on {quoted_left}", "dim"))
+        print(colorize(f"    # or: amussis plan cluster update {quoted_left} --depends-on {quoted_right}", "dim"))
 
 
 def _print_orphaned_cluster_notes(all_clusters: dict) -> None:

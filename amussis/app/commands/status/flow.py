@@ -91,7 +91,7 @@ def _build_status_context(
     config: ConfigView,
     target_strict_score: float,
 ) -> tuple[dict, object, dict, list[str]]:
-    lang = resolve_lang(args)
+    lang = resolve_lang(args, read_only=True)
     lang_name = lang.name if lang else None
     plan = load_plan()
     active_plan = _active_plan(plan)

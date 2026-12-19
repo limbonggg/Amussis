@@ -44,19 +44,33 @@ def _coerce_line(value: object) -> int | None:
     return None
 
 
+def _looks_like_json(output: str) -> bool:
+    """Return True when *output* looks like JSON (even if malformed)."""
+    for line in output.splitlines():
+        text = line.strip()
+        if text.startswith("{") or re.match(r'^\[\s*(?:[\[\]{}"0-9-]|$)', text):
+            return True
+    return False
+
+
 def parse_gnu(output: str, scan_path: Path) -> list[dict]:
     """Parse `file:line: message` or `file:line:col: message` format."""
     entries: list[dict] = []
     for line in output.splitlines():
-        match = re.match(r"^(.+?):(\d+)(?::\d+)?:\s*(.+)$", line)
+        match = re.match(r"^(.+?):(\d+):(?:(?:(\d+):\s*(\S.*))|(?!\d+(?::|\s|$))\s*(\S.*))$", line)
         if match:
             entries.append(
                 {
                     "file": match.group(1).strip(),
                     "line": int(match.group(2)),
-                    "message": match.group(3).strip(),
+                    "message": (match.group(4) or match.group(5)).strip(),
                 }
             )
+    if not entries and (
+        _looks_like_json(output)
+        or any(re.match(r"^.+?:\d+(?::\d+)?(?::|\s|$)", line) for line in output.splitlines())
+    ):
+        raise ToolParserError("gnu parser could not parse diagnostic-shaped output")
     return entries
 
 
@@ -320,7 +334,7 @@ def parse_air(output: str, scan_path: Path) -> list[dict]:
     del scan_path
     entries: list[dict] = []
     for line in output.splitlines():
-        match = re.match(r"^Would reformat:\s+(.+)$", line)
+        match = re.match(r"^Would reformat:\s+(\S.*)$", line)
         if match:
             entries.append(
                 {
@@ -329,6 +343,11 @@ def parse_air(output: str, scan_path: Path) -> list[dict]:
                     "message": "needs formatting (air)",
                 }
             )
+    if not entries and (
+        _looks_like_json(output)
+        or any(line.strip().lower().startswith("would reformat") for line in output.splitlines())
+    ):
+        raise ToolParserError("air parser could not parse diagnostic-shaped output")
     return entries
 
 

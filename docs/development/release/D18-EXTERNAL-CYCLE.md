@@ -3,7 +3,7 @@
 Status: **full honest cycle recorded — public PyPI release remains
 owner-triggered.**
 
-The public release gate in `dev/release/PUBLISHING.md` requires a full honest
+The public release gate in `docs/development/release/PUBLISHING.md` requires a full honest
 external cycle: a fresh agent drains the queue on a real external repository
 with zero force flags, and the strict score reflects only verified work.
 
@@ -132,6 +132,6 @@ test-recognition effects, not rewrites of those findings.
 
 The external honest-cycle criterion is met by the `texttable` run. PyPI
 publishing itself remains owner-triggered and still requires the other
-release criteria in `dev/release/PUBLISHING.md` (green required CI, finalized
+release criteria in `docs/development/release/PUBLISHING.md` (green required CI, finalized
 CHANGELOG/version, annotated tag, owner approval). No tag or PyPI release has
 been published.

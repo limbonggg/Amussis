@@ -125,12 +125,16 @@ def _load_validated_plan(
     data: dict[str, Any],
     *,
     state_path: Path | None = None,
+    read_only: bool = False,
 ) -> PlanModel:
     """Normalize and validate an already-parsed plan payload.
 
     The caller parses so that a validation failure leaves the document in
     hand for salvage. Raising stays load-bearing: it is what sends the caller
     to the ``.bak`` fallback, so this must never return a partial plan.
+
+    *read_only* normalizes exactly the same way but preserves no pre-repair
+    copy: a command that only previews must leave the project untouched.
     """
     version = _declared_plan_version(data)
     forward_incompatible = False
@@ -160,7 +164,7 @@ def _load_validated_plan(
     ensure_plan_defaults(cast(PlanModel, data))
     migrate_legacy_phase(data)
     validate_plan(data)
-    if report.changed():
+    if report.changed() and not read_only:
         quarantine = _quarantine_copy(plan_path)
         _report_plan_repair(report, plan_path, quarantine)
     if forward_incompatible:
@@ -269,8 +273,13 @@ def resolve_plan_load_status(
     path: Path | None = None,
     *,
     state_path: Path | None = None,
+    read_only: bool = False,
 ) -> PlanLoadStatus:
-    """Load a plan with explicit degraded-mode metadata."""
+    """Load a plan with explicit degraded-mode metadata.
+
+    *read_only* keeps the load from writing: a repairable document is still
+    normalized in memory, but no pre-repair copy is preserved.
+    """
     plan_path = path or _default_plan_file()
     if plan_path.name == "plan.json":
         unified = plan_path.parent / "state.json"
@@ -285,19 +294,19 @@ def resolve_plan_load_status(
                 or not _is_forward_state_payload(unified_payload)
             ):
                 return resolve_plan_load_status(
-                    unified, state_path=state_path or unified
+                    unified, state_path=state_path or unified, read_only=read_only
                 )
     if not plan_path.exists():
         if plan_path.name == "plan.json":
             unified = plan_path.parent / "state.json"
             if unified.exists():
                 return resolve_plan_load_status(
-                    unified, state_path=state_path or unified
+                    unified, state_path=state_path or unified, read_only=read_only
                 )
         legacy = plan_path.parent / "plan.json"
         if legacy != plan_path and legacy.exists():
             return resolve_plan_load_status(
-                legacy, state_path=state_path or plan_path
+                legacy, state_path=state_path or plan_path, read_only=read_only
             )
         return PlanLoadStatus(plan=None, degraded=False, error_kind=None, recovery=None)
     payload: dict[str, Any] | None = None
@@ -316,7 +325,7 @@ def resolve_plan_load_status(
                 legacy = plan_path.parent / "plan.json"
                 if legacy != plan_path and legacy.exists():
                     return resolve_plan_load_status(
-                        legacy, state_path=origin_state_path
+                        legacy, state_path=origin_state_path, read_only=read_only
                     )
             if plan_payload is None:
                 return PlanLoadStatus(
@@ -327,7 +336,10 @@ def resolve_plan_load_status(
                 )
         raw_members = _raw_cluster_memberships_from_payload(plan_payload)
         plan = _load_validated_plan(
-            plan_path, plan_payload, state_path=origin_state_path
+            plan_path,
+            plan_payload,
+            state_path=origin_state_path,
+            read_only=read_only,
         )
         return PlanLoadStatus(
             plan=plan,
@@ -349,7 +361,9 @@ def resolve_plan_load_status(
                     fallback = _legacy_plan_fallback(plan_path, origin_state_path)
                     if fallback is not None:
                         return resolve_plan_load_status(
-                            fallback, state_path=origin_state_path
+                            fallback,
+                            state_path=origin_state_path,
+                            read_only=read_only,
                         )
                 else:
                     backup_state_path = state_path or _state_path_for_payload(
@@ -362,6 +376,7 @@ def resolve_plan_load_status(
                         backup,
                         backup_plan_payload,
                         state_path=backup_state_path,
+                        read_only=read_only,
                     )
                     backup_raw_members = _rewrite_raw_members(
                         backup_raw_members, backup, backup_state_path
@@ -444,9 +459,13 @@ def resolve_plan_load_status(
 
 
 
-def load_plan(path: Path | None = None) -> PlanModel:
-    """Load plan from disk, or return empty plan on missing/corruption."""
-    status = resolve_plan_load_status(path)
+def load_plan(path: Path | None = None, *, read_only: bool = False) -> PlanModel:
+    """Load plan from disk, or return empty plan on missing/corruption.
+
+    *read_only* keeps the load from writing: a repairable document is still
+    normalized in memory, but no pre-repair copy is preserved.
+    """
+    status = resolve_plan_load_status(path, read_only=read_only)
     return status.plan or empty_plan()
 
 

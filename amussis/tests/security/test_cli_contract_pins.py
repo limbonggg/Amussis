@@ -60,7 +60,7 @@ def _scanned_project(tmp_path: Path) -> Path:
     state["scan_count"] = 1
     state["overall_score"] = 90.0
     state["strict_score"] = 84.0
-    (state_dir / "state-python.json").write_text(
+    (state_dir / "state.json").write_text(
         json.dumps(state), encoding="utf-8"
     )
     return root
@@ -74,7 +74,7 @@ def _plan_project(tmp_path: Path) -> Path:
 
     root = _scanned_project(tmp_path)
     state_dir = root / ".amussis"
-    state_file = state_dir / "state-python.json"
+    state_file = state_dir / "state.json"
     state = json.loads(state_file.read_text(encoding="utf-8"))
     unused = make_issue(
         "unused",

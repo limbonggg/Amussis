@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Auto-sync docs/*.md → amussis/data/global/ before commit.
-# Only runs the sync if any docs/*.md files are staged.
+# Auto-sync docs/SKILL.md and docs/scoring.md → amussis/data/global/ before commit.
+# Only runs the sync if either bundled runtime document is staged.
 # Then gates every staged file against binaries, archives and encoded payloads.
 
 fail=0
 
-staged_docs=$(git diff --cached --name-only -- 'docs/*.md')
+staged_docs=$(git diff --cached --name-only -- docs/SKILL.md docs/scoring.md)
 
 if [ -n "$staged_docs" ]; then
     # Sync copies from working tree into data/global.

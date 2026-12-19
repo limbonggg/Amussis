@@ -7,21 +7,18 @@ import pytest
 from amussis.app.commands.next.output import write_output_file
 from amussis.app.commands.show.render import write_show_output_file
 from amussis.app.output.visualize import generate_visualization
-from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
 
 
-def _directory_target(tmp_path):
-    target = tmp_path / "out.json"
-    target.mkdir()
-    return target
+def _fail_write(*_args, **_kwargs):
+    raise OSError("disk full")
 
 
 def test_next_output_write_failure_raises_one_detailed_error(
     tmp_path, capsys
 ) -> None:
-    target = _directory_target(tmp_path)
+    target = tmp_path / "out.json"
     payload: dict = {}
 
     with pytest.raises(CommandError) as excinfo:
@@ -29,28 +26,33 @@ def test_next_output_write_failure_raises_one_detailed_error(
             str(target),
             payload,
             0,
-            safe_write_text_fn=safe_write_text,
+            safe_write_text_fn=_fail_write,
             colorize_fn=colorize,
             label="next output",
         )
 
     assert capsys.readouterr().err == ""
     assert f"Could not write next output to {target}" in excinfo.value.message
-    assert payload["output_error"]
+    assert payload["output_error"] == "disk full"
+    assert not target.exists()
 
 
 def test_show_output_write_failure_raises_one_detailed_error(
-    tmp_path, capsys
+    tmp_path, monkeypatch, capsys
 ) -> None:
-    target = _directory_target(tmp_path)
+    target = tmp_path / "out.json"
     payload: dict = {"command": "show"}
+    monkeypatch.setattr(
+        "amussis.app.commands.show.render.safe_write_text", _fail_write
+    )
 
     with pytest.raises(CommandError) as excinfo:
         write_show_output_file(str(target), payload, 0)
 
     assert capsys.readouterr().err == ""
     assert f"Could not write show output to {target}" in excinfo.value.message
-    assert payload["output_error"]
+    assert payload["output_error"] == "disk full"
+    assert not target.exists()
 
 
 def test_visualization_write_failure_reports_detail_without_printing(

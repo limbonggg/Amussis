@@ -15,7 +15,8 @@ from amussis.base.exception_sets import UsageError
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.runtime_state import current_runtime_context
 from amussis.base.tool_execution_policy import apply_operator_tool_consent
-from amussis.state_io import StateModel, load_state, mutate_state
+from amussis.engine.state_api import load_state_read_only
+from amussis.state_io import StateModel, empty_state, load_state, mutate_state
 
 logger = logging.getLogger(__name__)
 
@@ -107,19 +108,62 @@ def _apply_tool_consent(args: argparse.Namespace) -> None:
         raise UsageError(str(exc)) from exc
 
 
-def command_runtime(args: argparse.Namespace) -> CommandRuntime:
-    """Return runtime context from explicit args.runtime or construct one."""
+def command_runtime(
+    args: argparse.Namespace,
+    *,
+    read_only: bool = False,
+    with_state: bool = True,
+) -> CommandRuntime:
+    """Return runtime context from explicit args.runtime or construct one.
+
+    *read_only* loads config and state without writing anything: no
+    config.json migration, no embedded-config strip, no sibling consolidation
+    or quarantine. A legacy layout that still needs consolidating is refused.
+    *with_state=False* skips the state load entirely and hands back an empty
+    state, for a mode that never reads it.
+    """
     _apply_tool_consent(args)
     runtime = getattr(args, "runtime", None)
     if isinstance(runtime, CommandRuntime):
         return runtime
 
-    config = load_config(strip_config_fn=strip_embedded_state_config)
     state_file = state_path(args)
+    if not with_state:
+        config = load_config(read_only=True)
+        state = empty_state()
+    elif read_only:
+        config = load_config(read_only=True)
+        state = cast(StateModel, load_state_read_only(state_file))
+    else:
+        config = load_config(strip_config_fn=strip_embedded_state_config)
 
-    state = load_state(state_file)
+        state = load_state(state_file)
 
     return CommandRuntime(config=config, state=state, state_path=state_file)
 
 
-__all__ = ["CommandRuntime", "command_runtime", "strip_embedded_state_config"]
+def read_only_mode(args: argparse.Namespace) -> bool:
+    """True when the invocation promises to leave state, plan and config untouched.
+
+    ``review --validate-import``, ``review --coverage`` and the ``--dry-run``
+    previews of ``--import`` and ``--merge`` print that nothing changed.
+    Loading their runtime write-capably would migrate configuration and
+    consolidate or quarantine state before they run, so the CLI skips its
+    preload and they build a read-only runtime.
+    """
+    command = getattr(args, "command", None)
+    if command != "review":
+        return False
+    if getattr(args, "validate_import_file", None) or getattr(args, "coverage", False):
+        return True
+    return bool(getattr(args, "dry_run", False)) and bool(
+        getattr(args, "merge", False) or getattr(args, "import_file", None)
+    )
+
+
+__all__ = [
+    "CommandRuntime",
+    "command_runtime",
+    "read_only_mode",
+    "strip_embedded_state_config",
+]

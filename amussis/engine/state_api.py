@@ -184,6 +184,13 @@ def load_state(path: Path | None = None) -> dict[str, Any]:
     return fn(path)
 
 
+def load_state_read_only(path: Path | None = None) -> StateModel:
+    """Load state for inspection without writing, through the state package."""
+    from amussis.engine._state.persistence_read_only import load_state_read_only as fn
+
+    return fn(path)
+
+
 def save_state(state: dict[str, Any], path: Path | None = None, **kwargs: Any) -> None:
     """Save state through the state package."""
     from amussis.engine._state.persistence import save_state as fn
@@ -276,6 +283,7 @@ __all__ = [
     "has_sibling_state_files",
     "legacy_plan_source",
     "load_state",
+    "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",
     "save_state",

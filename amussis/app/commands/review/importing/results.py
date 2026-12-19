@@ -30,12 +30,14 @@ def report_review_import_outcome(
     assessment_policy,
     scorecard_subjective_at_target_fn,
     write_query_artifact: bool = True,
+    read_only: bool = False,
 ) -> None:
     """Render review import output and, unless previewing, refresh query.json.
 
     ``write_query_artifact=False`` keeps a ``--dry-run`` preview from replacing
     the prepare packet the evidence join was read from: the rendering is the
-    same, only the artifact write is skipped.
+    same, only the artifact write is skipped. ``read_only`` keeps the preview's
+    plan reads from preserving pre-repair copies.
     """
     narrative = narrative_core.compute_narrative(
         state,
@@ -117,7 +119,7 @@ def report_review_import_outcome(
         state,
         colorize_fn=colorize,
     )
-    show_score_with_plan_context(state, prev)
+    show_score_with_plan_context(state, prev, read_only=read_only)
     at_target = print_review_import_scores_and_integrity(
         state,
         config,

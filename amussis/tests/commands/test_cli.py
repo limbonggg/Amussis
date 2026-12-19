@@ -1184,7 +1184,7 @@ class TestResolveLang:
         monkeypatch.setattr(lang_helpers_mod, "get_project_root", lambda: project_root)
         probed: list[Path] = []
 
-        def _record(root):
+        def _record(root, **_kwargs):
             probed.append(Path(root))
             return None
 
@@ -1282,7 +1282,7 @@ class TestResolveLang:
 
         monkeypatch.setattr(lang_helpers_mod, "get_project_root", lambda: cwd_root)
         monkeypatch.setattr(
-            lang_helpers_mod, "_lang_config_markers", lambda: ("deno.json",)
+            lang_helpers_mod, "_lang_config_markers", lambda **_kwargs: ("deno.json",)
         )
 
         args = SimpleNamespace(path=str(target_src))
@@ -1336,7 +1336,7 @@ class TestResolveLang:
 
         monkeypatch.setattr(lang_helpers_mod, "get_project_root", lambda: project_root)
         monkeypatch.setattr(
-            lang_helpers_mod, "_lang_config_markers", lambda: ("package.json",)
+            lang_helpers_mod, "_lang_config_markers", lambda **_kwargs: ("package.json",)
         )
 
         args = SimpleNamespace(path=path)

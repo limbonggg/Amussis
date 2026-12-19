@@ -1,12 +1,20 @@
 # Security model
 
-This repository is a source-only snapshot of the Amussis codebase.
-It has no package-index release and no publish workflow: installing it means
-cloning this repository or installing directly from a Git ref with `pip` or
-`uvx`. That avoids a package-index artifact surface, but it is not a proof of
-supply-chain integrity — the build backend, the dependencies, and the mutability
-of a branch ref all still run on your machine. Pin a commit and review the
-source you install.
+This repository is the source of the Amussis codebase. There is no
+package-index release yet: the PyPI project is absent and the repository has no
+releases or tags. The `pypi-publish.yml` workflow exists for a future
+trusted-publishing release, but it has not published an artifact.
+
+Install from a Git ref with the one-line installer (`install.sh`),
+`uv tool install`, `uvx`, or `pip`. The installer bootstraps `uv` when it is
+missing, verifies the pinned SHA-256 of the `uv` installer it downloads, and
+installs Amussis as a persistent `uv` tool; it does not use `sudo` and does not
+edit your shell configuration unless you pass `--modify-path`. Piping a remote
+script into a shell executes it, so inspect it first if you want to review the
+code you run. Installing from a branch is convenient but is not a proof of
+supply-chain integrity — the build backend, the dependencies, and the
+mutability of a branch ref all still run on your machine. Pin `--ref` to a tag or
+commit and review the source you install.
 
 ## What the tree enforces
 
@@ -23,15 +31,12 @@ the gate is to make binary additions and weakening edits visible.
 
 ## What depends on repository settings, not the tree
 
-- **Secret scanning and push protection** are GitHub repository features, and
-  they are not available yet: the API reports both as unavailable before the
-  repository is public. Nothing in the tree enables them, and no file in the
-  tree proves their state.
-- **CodeQL** is kept in `.github/workflows/codeql.yml`, but its automatic
-  `push`, `pull_request` and schedule triggers are disabled until public
-  launch: code scanning requires GitHub Advanced Security on a non-public
-  repository, and this repository does not have it. Only a manual dispatch can
-  run the workflow, and a green tree does not prove that CodeQL ran.
+- **Secret scanning and push protection** are GitHub repository features
+  configured outside the tree. Enable them in repository settings; no file in
+  the tree proves their state.
+- **CodeQL** is kept in `.github/workflows/codeql.yml`. Whether code scanning
+  is enabled is a repository setting this tree cannot prove; a green tree does
+  not prove that CodeQL ran.
 - **Branch protection, required reviews and merge queues** are configured
   outside the repository.
 

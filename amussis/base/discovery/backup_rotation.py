@@ -31,6 +31,31 @@ from amussis.base.log_fallbacks import log_best_effort
 
 DocumentPredicate = Callable[[bytes], bool]
 
+#: Shared byte ceiling for one persisted state/plan document read. Oversized
+#: documents fail closed as unreadable instead of loading a partial prefix or
+#: materialising an unbounded payload in memory.
+DOCUMENT_MAX_BYTES = 64 * 1024 * 1024
+
+
+def read_document_bytes(path: Path, *, max_bytes: int | None = None) -> bytes:
+    """Read one document under the shared byte cap.
+
+    Reads at most ``limit + 1`` bytes so an oversized file is refused without
+    loading it whole. ``ValueError`` names the path and limit so callers'
+    parse/corruption recovery treats it like any other unusable document.
+    """
+    limit = DOCUMENT_MAX_BYTES if max_bytes is None else max_bytes
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"Document {path} exceeds the {limit}-byte read cap")
+    return data
+
+
+def read_document_text(path: Path, *, max_bytes: int | None = None) -> str:
+    """Read one UTF-8 document under the shared byte cap."""
+    return read_document_bytes(path, max_bytes=max_bytes).decode("utf-8")
+
 
 @dataclass(frozen=True)
 class QuarantineMessages:
@@ -74,10 +99,13 @@ def backup_is_current(primary: Path, backup: Path) -> bool:
     loses the copy worth keeping.
     """
     try:
-        if backup.stat().st_size != primary.stat().st_size:
+        primary_size = primary.stat().st_size
+        if backup.stat().st_size != primary_size:
             return False
-        return backup.read_bytes() == primary.read_bytes()
-    except OSError:
+        if primary_size > DOCUMENT_MAX_BYTES:
+            return False
+        return read_document_bytes(backup) == read_document_bytes(primary)
+    except (OSError, ValueError):
         return False
 
 
@@ -101,7 +129,10 @@ def atomic_backup(primary: Path, backup: Path, *, loadable: DocumentPredicate | 
     unusable-primary case is a deliberate refusal; the fail-closed decision
     is made once, in :func:`take_backup_once`.
     """
-    data = primary.read_bytes()
+    try:
+        data = read_document_bytes(primary)
+    except ValueError:
+        return False
     predicate = loadable or parses_as_json_object
     if not predicate(data):
         return False
@@ -180,6 +211,7 @@ def take_backup_once(
 
 
 __all__ = [
+    "DOCUMENT_MAX_BYTES",
     "DocumentPredicate",
     "QuarantineMessages",
     "atomic_backup",
@@ -187,5 +219,7 @@ __all__ = [
     "backup_path",
     "parses_as_json_object",
     "quarantine_copy_best_effort",
+    "read_document_bytes",
+    "read_document_text",
     "take_backup_once",
 ]

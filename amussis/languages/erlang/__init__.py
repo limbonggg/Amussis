@@ -8,7 +8,7 @@ generic_tool_lang(
     tools=[
         {
             "label": "dialyzer",
-            "cmd": "dialyzer --src -r . 2>&1",
+            "cmd": "dialyzer --src -r .",
             "fmt": "gnu",
             "id": "dialyzer_warning",
             "tier": 2,

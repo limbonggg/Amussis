@@ -2,7 +2,7 @@
 
 Replaces the CI step that rejected any skip whose
 message contained ``"not installed"`` — 365 of 384 skips on a healthy core
-checkout — with a reviewed manifest (``dev/expected_skips.toml``) checked in
+checkout — with a reviewed manifest (``tools/ci/expected_skips.toml``) checked in
 both directions.
 
 Three layers are covered here:
@@ -33,8 +33,8 @@ def _child_env() -> dict[str, str]:
 from amussis.tests.ci import skip_manifest as sm
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-MANIFEST = REPO_ROOT / "dev" / "expected_skips.toml"
-COLLECTION_BASELINE = REPO_ROOT / "dev" / "collection_baseline.toml"
+MANIFEST = REPO_ROOT / "tools" / "ci" / "expected_skips.toml"
+COLLECTION_BASELINE = REPO_ROOT / "tools" / "ci" / "collection_baseline.toml"
 
 DEGRADATION_POSITIVE_GUARDS = (
     "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[cxx]",

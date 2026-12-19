@@ -9,6 +9,7 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.enums import issue_status_tokens
 from amussis.base.registry import DETECTORS
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import ACTION_TYPE_AUTO_FIX, is_triage_id
 from amussis.engine.contracts.issues import (
     is_assessment_request,
@@ -178,9 +179,10 @@ def primary_command_for_issue(
         if dim_key:
             return f"amussis review --prepare --dimensions {dim_key}"
         return "amussis review --prepare"
+    item_id = quote_shell_arg(str(item.get("id", "")))
     return (
-        f'amussis plan resolve "{item.get("id", "")}" '
-        f'--note "<what you did>" --confirm'
+        f"amussis plan resolve {item_id} "
+        '--note "<what you did>" --confirm'
     )
 
 

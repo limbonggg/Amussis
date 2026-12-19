@@ -6,8 +6,8 @@ declaration that is runtime-inert (so no behavioural probe can see it):
 * **L1** — a generic plugin that borrows another language's tree-sitter spec
   under its own name must still report the phases it loses on a bare host.
   The capability contract is keyed on the spec object, not on ``cfg.name``.
-* **L4** — ``integration_depth`` reflects what the plugin declares (a spec, a
-  whole-graph dep builder, or hand-written detectors), and first-party
+* **L4** — ``integration_depth`` is the value the plugin declares, never
+  promoted by the runtime capabilities it happens to have, and first-party
   detector phases are reported as ``custom detectors``, never as ``linting``.
 * **L5** — ``TreeSitterLangSpec.implicit_import_uses`` is one field with
   ``(name_pattern, body_pattern)`` semantics.
@@ -155,7 +155,7 @@ def test_cxx_declares_its_surface_by_spec_identity():
 
 
 @pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
-def test_depth_reflects_the_declared_surface():
+def test_depth_is_never_promoted_by_runtime_capabilities():
     dep_only = generic_lang(
         name="_probe_dep",
         extensions=[".dep"],
@@ -179,9 +179,11 @@ def test_depth_reflects_the_declared_surface():
         depth="shallow",
     )
 
-    assert dep_only.integration_depth == "standard"
-    assert custom_only.integration_depth == "standard"
+    assert dep_only.integration_depth == "shallow"
+    assert custom_only.integration_depth == "shallow"
     assert plain.integration_depth == "shallow"
+    assert "Coupling + cycles + orphaned" in {p.label for p in dep_only.phases}
+    assert "Probe smells" in {p.label for p in custom_only.phases}
     _, dep_missing = cap.capability_report(dep_only)
     assert "custom detectors" not in dep_missing
 

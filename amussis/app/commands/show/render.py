@@ -12,6 +12,7 @@ from amussis.app.commands.helpers.rendering import (
 from amussis.app.commands.helpers.rendering import (
     print_ranked_actions,
 )
+from amussis.app.commands.helpers.state import refuse_existing_output
 from amussis.app.commands.helpers.subjective import print_subjective_followup
 from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_line_numbers, coerce_mapping
@@ -32,8 +33,10 @@ def write_show_output_file(output_file: str, payload: dict, surfaced_count: int)
     The confirmation goes to **stderr**, mirroring ``next --output``: with
     ``--output`` the payload is the file, so stdout has nothing left to
     carry. Printing it there made ``amussis show ... --output F | jq``
-    fail on prose.
+    fail on prose. An existing target is refused before writing so its bytes
+    stay untouched.
     """
+    refuse_existing_output(output_file)
     try:
         safe_write_text(output_file, json.dumps(payload, indent=2) + "\n")
         print(

@@ -120,7 +120,7 @@ def test_cluster_action_commands_are_parseable_semantic_fields() -> None:
     assert commands["skip"] == "amussis plan skip manual/refactor-a"
     assert (
         commands["resolve_all"]
-        == 'amussis plan resolve "manual/refactor-a" --note "<what you did>" --confirm'
+        == 'amussis plan resolve manual/refactor-a --note "<what you did>" --confirm'
     )
 
 

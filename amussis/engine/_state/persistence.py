@@ -243,10 +243,9 @@ def _report_repair(report: RepairReport, state_path: Path, quarantine: Path | No
 
 
 def _normalize_loaded_state(
-    data: object,
-    *,
+    data: object, *,
     source_file: Path | None = None,
-    strict_plan: bool = False,
+    strict_plan: bool = False, read_only: bool = False,
 ) -> StateModel:
     """Default, migrate, repair, and validate one loaded payload.
 
@@ -262,7 +261,10 @@ def _normalize_loaded_state(
     had_plan_key = "plan" in data
     migration = migrate_state_version(data)
     if source_file is not None:
-        _fold_legacy_plan(data, source_file, migration.start, had_plan_key=had_plan_key)
+        _fold_legacy_plan(
+            data, source_file, migration.start,
+            had_plan_key=had_plan_key, read_only=read_only,
+        )
         if migration.start < 4:
             plan = data.get("plan")
             if isinstance(plan, dict):
@@ -275,9 +277,8 @@ def _normalize_loaded_state(
     validate_state_invariants(normalized)
 
     if report.changed():
-        quarantine = _quarantine_copy(source_file) if source_file else None
-        if source_file is not None:
-            _report_repair(report, source_file, quarantine)
+        if source_file is not None and not read_only:
+            _report_repair(report, source_file, _quarantine_copy(source_file))
         else:
             _log_best_effort(
                 logging.WARNING,
@@ -317,8 +318,7 @@ def _load_forward_incompatible(data: dict[str, Any], state_path: Path) -> StateM
 
 
 def _reconstruct_from_saved_plan_if_available(
-    state_path: Path,
-    state: StateModel,
+    state_path: Path, state: StateModel, *, read_only: bool = False
 ) -> StateModel:
     if state.get("_forward_incompatible"):
         return state
@@ -330,7 +330,7 @@ def _reconstruct_from_saved_plan_if_available(
     if not isinstance(plan, dict) or (
         not _plan_has_content(plan) and not explicit_empty
     ):
-        plan_status = _saved_plan_load_status(state_path)
+        plan_status = _saved_plan_load_status(state_path, read_only=read_only)
         if plan_status.degraded:
             _log_best_effort(
                 logging.WARNING,
@@ -355,13 +355,13 @@ def _reconstruct_from_saved_plan_if_available(
     return state
 
 
-def _saved_plan_load_status(state_path: Path) -> PlanLoadStatus:
+def _saved_plan_load_status(state_path: Path, *, read_only: bool = False) -> PlanLoadStatus:
     plan_path = _legacy_plan_source(state_path, include_archive=not state_path.exists())
     if not plan_path.exists():
         return PlanLoadStatus(plan=None, degraded=False, error_kind=None)
     try:
         return PlanLoadStatus(
-            plan=load_plan_state(plan_path),
+            plan=load_plan_state(plan_path, read_only=read_only),
             degraded=False,
             error_kind=None,
         )

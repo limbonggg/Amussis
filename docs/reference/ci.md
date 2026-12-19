@@ -118,7 +118,7 @@ pin the action to a full 40-character commit SHA (e.g.
 
 ## Minimal GitHub Actions job
 
-The [README CI section](../README.md#ci) carries the minimal workflow: it
+The [README CI section](../../README.md#ci) carries the minimal workflow: it
 installs with `pip install -e ".[full]"` inside a checkout, runs the CI profile,
 and reads `status --json`. Copy that install line rather than a bare
 `pip install -e .`; the `[full]` extra is what brings the tree-sitter grammars

@@ -66,8 +66,13 @@ def _file_count(cfg: LangConfig, project_root: Path) -> int:
     return len(finder(project_root)) if finder is not None else 0
 
 
-def auto_detect_lang(project_root: Path) -> str | None:
+def auto_detect_lang(
+    project_root: Path, *, read_only: bool = False
+) -> str | None:
     """Auto-detect language from project files.
+
+    ``read_only`` keeps plugin discovery from creating or migrating
+    ``config.json`` while the user-plugin trust gate runs.
 
     When multiple config files are present (e.g. package.json + pyproject.toml),
     counts actual source files to pick the dominant language instead of relying
@@ -82,12 +87,12 @@ def auto_detect_lang(project_root: Path) -> str | None:
     Zero or multiple matches (which need ``file_finder`` counts, or which could
     be a test-double registry) still go through ``load_all()``.
     """
-    if not state.all_keys():
+    if not read_only and not state.all_keys():
         static_match = _static_marker_match(project_root)
         if static_match is not None:
             return static_match
 
-    load_all()
+    load_all(read_only=read_only)
     candidates: list[str] = []
     configs: dict[str, LangConfig] = {}
 
@@ -154,13 +159,15 @@ def _static_marker_match(project_root: Path) -> str | None:
         return None
     return lang_name
 
-def available_langs() -> list[str]:
+def available_langs(*, read_only: bool = False) -> list[str]:
     """Return list of registered language names.
 
     Side effect: calls ``load_all()``, so a first call imports every built-in
-    plugin and can execute trusted ``.amussis/plugins/*.py`` files.
+    plugin and can execute trusted ``.amussis/plugins/*.py`` files.  With
+    ``read_only`` the user-plugin trust gate never creates or migrates
+    ``config.json``.
     """
-    load_all()
+    load_all(read_only=read_only)
     return sorted(state.all_keys())
 
 

@@ -62,7 +62,7 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 "amussis.app.output" = ["_viz_template.html"]
-"amussis.data.global" = ["*.md"]
+"amussis.data.global" = ["SKILL.md", "scoring.md"]
 "amussis.languages._framework" = ["review_data/*.json"]
 "amussis.languages.python" = ["review_data/*.json"]
 "amussis.languages.typescript" = ["review_data/*.json"]

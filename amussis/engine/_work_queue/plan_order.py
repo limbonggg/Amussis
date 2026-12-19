@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 from amussis.engine.plan_state import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine._work_queue.types import (
     ClusterQueueItem,
@@ -231,12 +232,15 @@ def _build_cluster_meta(
 
     action = cluster_data.get("action") or ""
     autofix_hint = cluster_autofix_hint(cluster_data, detector=detector)
+    cluster_command = (
+        f"amussis next --cluster {quote_shell_arg(cluster_name)} --count 10"
+    )
     if autofix_hint:
         if not all(member.get("primary_command") == autofix_hint for member in members):
             autofix_hint = None
-        primary_command = f"amussis next --cluster {cluster_name} --count 10"
+        primary_command = cluster_command
     else:
-        primary_command = action or f"amussis next --cluster {cluster_name} --count 10"
+        primary_command = action or cluster_command
 
     estimated_impact = max(
         (m.get("estimated_impact", 0.0) for m in members), default=0.0

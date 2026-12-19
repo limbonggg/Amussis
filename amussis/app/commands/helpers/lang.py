@@ -37,32 +37,48 @@ class LangResolutionError(CommandError):
         super().__init__(message, exit_code=exit_code)
 
 
+def load_language_plugins_read_only() -> None:
+    """Load language plugins with read-only config access for scoring.
+
+    Read-only commands recompute scores from stored evidence, so they need the
+    same detector metadata and scoring policies a scan registers.  User-plugin
+    discovery still runs, but its trust gate reads config read-only: a missing
+    ``config.json`` is never created or migrated, while operator-approved user
+    plugins remain eligible exactly as on a writable load.
+    """
+    lang_api.load_all(read_only=True)
+
+
+def _lang_resolution_error(lang_name: str, exc: ValueError) -> LangResolutionError:
+    load_errors = lang_api.get_load_errors()
+    plugin_error = next(
+        (
+            load_errors[key]
+            for key in (
+                f".{lang_name}",
+                f".plugin_{lang_name}",
+                f"user:{lang_name}.py",
+            )
+            if key in load_errors
+        ),
+        None,
+    )
+    if plugin_error is not None:
+        return LangResolutionError(
+            f"Language plugin '{lang_name}' failed to load: {plugin_error}",
+            exit_code=EXIT_FAILURE,
+        )
+    return LangResolutionError(
+        f"{exc}\n  Hint: use --lang to select manually."
+    )
+
+
 def load_lang_config(lang_name: str):
     """Load one language config with explicit broken-plugin signaling."""
     try:
         return lang_api.get_lang(lang_name)
     except ValueError as exc:
-        load_errors = lang_api.get_load_errors()
-        plugin_error = next(
-            (
-                load_errors[key]
-                for key in (
-                    f".{lang_name}",
-                    f".plugin_{lang_name}",
-                    f"user:{lang_name}.py",
-                )
-                if key in load_errors
-            ),
-            None,
-        )
-        if plugin_error is not None:
-            raise LangResolutionError(
-                f"Language plugin '{lang_name}' failed to load: {plugin_error}",
-                exit_code=EXIT_FAILURE,
-            ) from exc
-        raise LangResolutionError(
-            f"{exc}\n  Hint: use --lang to select manually."
-        ) from exc
+        raise _lang_resolution_error(lang_name, exc) from exc
     except (ImportError, TypeError, AttributeError) as exc:
         raise LangResolutionError(
             f"Language plugin '{lang_name}' failed to load: {exc}",
@@ -70,9 +86,28 @@ def load_lang_config(lang_name: str):
         ) from exc
 
 
-def load_lang_config_metadata(lang_name: str) -> LangConfig | None:
+def load_lang_config_read_only(lang_name: str) -> LangConfig:
+    """Load one language config using read-only plugin discovery."""
+    load_language_plugins_read_only()
+    registered = {name for name, _cfg in lang_api.all_items()}
+    if lang_name not in registered:
+        available = ", ".join(sorted(registered))
+        raise _lang_resolution_error(
+            lang_name,
+            ValueError(
+                f"Unknown language: {lang_name!r}. Available: {available}"
+            ),
+        )
+    return load_lang_config(lang_name)
+
+
+def load_lang_config_metadata(
+    lang_name: str, *, read_only: bool = False
+) -> LangConfig | None:
     """Load language metadata, isolating broken plugins from unrelated commands."""
     try:
+        if read_only:
+            return load_lang_config_read_only(lang_name)
         return load_lang_config(lang_name)
     except LangResolutionError as exc:
         logger.warning("Skipping broken language plugin metadata for %s: %s", lang_name, exc)
@@ -89,12 +124,17 @@ EXTRA_ROOT_MARKERS = (
 )
 
 
-def _lang_config_markers() -> tuple[str, ...]:
+def _lang_config_markers(*, read_only: bool = False) -> tuple[str, ...]:
     """Collect current root marker files from language plugins + fallbacks."""
     markers = set(EXTRA_ROOT_MARKERS)
 
-    for lang_name in lang_api.available_langs():
-        cfg = load_lang_config_metadata(lang_name)
+    if read_only:
+        load_language_plugins_read_only()
+        lang_names = sorted(name for name, _cfg in lang_api.all_items())
+    else:
+        lang_names = lang_api.available_langs()
+    for lang_name in lang_names:
+        cfg = load_lang_config_metadata(lang_name, read_only=read_only)
         if cfg is None:
             continue
         for marker in getattr(cfg, "detect_markers", []) or []:
@@ -111,9 +151,12 @@ def resolve_detection_root(
     *,
     project_root: Path | None = None,
     marker_provider: Callable[[], tuple[str, ...]] | None = None,
+    read_only: bool = False,
 ) -> Path:
     """Best root to auto-detect language from."""
-    marker_provider = marker_provider or _lang_config_markers
+    marker_provider = marker_provider or (
+        lambda: _lang_config_markers(read_only=read_only)
+    )
     project_root_path = Path(
         project_root if project_root is not None else get_project_root()
     ).resolve()
@@ -145,22 +188,30 @@ def resolve_detection_root(
     return candidate_root
 
 
-def auto_detect_lang_name(args: object) -> str | None:
+def auto_detect_lang_name(
+    args: object, *, read_only: bool = False
+) -> str | None:
     """Auto-detect language using the most relevant root for this command."""
-    root = resolve_detection_root(args)
-    detected = lang_api.auto_detect_lang(root)
+    root = resolve_detection_root(args, read_only=read_only)
+    detected = lang_api.auto_detect_lang(root, read_only=read_only)
     if detected is None and root != get_project_root():
-        detected = lang_api.auto_detect_lang(get_project_root())
+        detected = lang_api.auto_detect_lang(
+            get_project_root(), read_only=read_only
+        )
     return detected
 
 
-def resolve_lang(args: object) -> LangConfig | None:
+def resolve_lang(
+    args: object, *, read_only: bool = False
+) -> LangConfig | None:
     """Resolve language config from args, with auto-detection fallback."""
     lang_name = getattr(args, "lang", None)
     if lang_name is None:
-        lang_name = auto_detect_lang_name(args)
+        lang_name = auto_detect_lang_name(args, read_only=read_only)
     if lang_name is None:
         return None
+    if read_only:
+        return load_lang_config_read_only(lang_name)
     return load_lang_config(lang_name)
 
 

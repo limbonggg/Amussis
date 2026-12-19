@@ -16,7 +16,11 @@ from importlib.metadata import version as get_version
 from pathlib import Path
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.app.commands.helpers.state import require_issue_inventory
+from amussis.app.commands.helpers.state import (
+    refuse_empty_output_arg,
+    refuse_existing_output,
+    require_issue_inventory,
+)
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.emit import emit_document
@@ -37,18 +41,13 @@ def _tool_version() -> str:
 
 
 def _resolve_output_path(args: argparse.Namespace) -> Path | None:
-    """Existing ``--output`` target is a usage refusal (exit 2)."""
+    """Resolve ``--output``, refusing empty or existing targets (exit 2)."""
+    refuse_empty_output_arg(args)
     output = getattr(args, "output", None)
     if not output:
         return None
-    output_path = Path(output)
-    if output_path.exists():
-        raise UsageError(
-            f"{output} already exists — refusing to overwrite. "
-            f"Choose a different filename with `--output <file>`, or move "
-            f"the existing file aside first (`mv {output} {output}.bak`)."
-        )
-    return output_path
+    refuse_existing_output(output)
+    return Path(output)
 
 
 def cmd_export(args: argparse.Namespace) -> None:

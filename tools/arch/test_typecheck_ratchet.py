@@ -8,7 +8,7 @@ The allowlist is a ratchet, not a wish list:
 * every package not yet allowlisted carries a measured error budget that may
   only fall; a budget of 0 is allowed only after the package is onboarded.
 
-The per-round protocol is documented in ``dev/typecheck-ratchet.md``.
+The per-round protocol is documented in ``docs/development/typecheck-ratchet.md``.
 
 Run directly:
 

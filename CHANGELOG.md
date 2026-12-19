@@ -3,6 +3,56 @@
 All notable changes to Amussis are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- One-line POSIX installer (`install.sh`) that installs Amussis as a persistent
+  `uv` tool, bootstraps a checksum-pinned `uv` when missing without `sudo`, and
+  supports `--ref`, `--version`, `--extras`, `--core`, `--python`, `--offline`,
+  `--force`, `--modify-path`, `--uninstall`, and `--dry-run`.
+- Unified documentation tree under `docs/`: landing page and indexes for user
+  reference (`docs/reference/`), contributor internals
+  (`docs/development/`), and CI fixtures under `tools/ci/`; only
+  `docs/SKILL.md` and `docs/scoring.md` remain bundled runtime documents.
+- Structured GitHub issue forms, a pull request checklist, a Python 3.11 dev
+  container, `.editorconfig`, and `.python-version` for consistent development
+  environments.
+- SKILL metadata now declares `license`, `compatibility`, and trigger-oriented
+  usage; the install prerequisite moved to the top of the skill document and
+  the bundled skill version advances to `2`.
+
+### Changed
+
+- Non-mutating `amussis review` modes (`--validate-import`, `--coverage`, and
+  the `--dry-run` previews of `--import`/`--merge`) load state, plan, and
+  configuration without repairing, creating, or rewriting project files; a
+  state file that would require recovery is refused with a recovery hint.
+  `amussis status` resolves its persisted language and language-plugin trust
+  through the same read-only config path.
+- `amussis langs` now reports each plugin's declared integration depth instead
+  of promoting shallow/minimal plugins that expose extra surfaces (for example,
+  JavaScript reports its declared shallow depth).
+- `README.md` surfaces the one-line installer before the demo, updates the
+  install guidance and bundled-skill notes, and links to the unified docs tree.
+- CodeQL skips Markdown/assets-only pull requests and cancels superseded PR
+  runs; CI comments and fixtures reference `tools/ci/`.
+
+### Fixed
+
+- Emitted resolve and plan command hints quote interpolated file paths and
+  issue text safely for POSIX shells.
+- Document-producing commands (`next`, `show`, `plan`, `export`) refuse to
+  overwrite an existing `--output` file instead of silently destroying it.
+- Generic external-tool specs use literal argv execution, and diagnostic-shaped
+  external-tool output that yields no parsed entries fails closed instead of
+  reporting a clean zero.
+- The TypeScript unused-export scanner reads the project's `tsconfig.json`
+  through a non-mutating wrapper instead of creating and removing temporary
+  config files in the scan tree.
+- A failed post-scan plan reconciliation restores the previous state backup
+  instead of leaving the state partially updated.
+
 ## [0.1.2] - 2026-12-18
 
 Initial public release: a codebase health scanner that scores mechanical and
@@ -21,7 +71,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   load/save when owned by Amussis and no environment variables required.
 - Public plugin SDK (`amussis.sdk`, `SDK_API_VERSION = "0.1.2"`) with
   fail-closed `importlib.metadata.entry_points` discovery (`amussis.detectors`,
-  `amussis.languages`) and formal stability contract (`reference/stability.md`).
+  `amussis.languages`) and formal stability contract (`docs/reference/stability.md`).
 - Runtime opt-in direct-mode guardrail bypass (`AMUSSIS_WORKFLOW_MODE=direct`)
   skipping optional triage-stage ceremony gates in `guardrails.py`.
 - Opt-in ACID SQLite WAL state backend (`AMUSSIS_STATE_BACKEND=sqlite`,
@@ -35,7 +85,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Workflow-mode resolver (`workflow_mode.py`, `AMUSSIS_WORKFLOW_MODE=direct|triage`):
   triage guardrails remain the default; `direct` is explicit opt-in and
   `triage` explicitly keeps guardrails active, alongside the documented
-  deprecation and extraction roadmap in `dev/ARCHITECTURE.md`.
+  deprecation and extraction roadmap in `docs/development/ARCHITECTURE.md`.
 - `amussis scan --changed-since REF` adds an incremental result-update scan
   mode: it analyzes the full project corpus using committed and working-tree
   changes since a Git ref, then upserts findings for changed files and resolves
@@ -901,7 +951,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   set `AMUSSIS_REVIEW_ANCHOR_KEY` before reviewing.
 
 - Documentation-only clarification of the review-evidence trust model in
-  `reference/trust.md`, `docs/SKILL.md`, and `reference/cli.md`: a blind
+  `docs/reference/trust.md`, `docs/SKILL.md`, and `docs/reference/cli.md`: a blind
   packet's SHA-256 is a content address over bytes retained under
   `.amussis/review_packets/` — a directory inside the scanned tree that a
   local writer can plant or a repository can commit into a clone — so the
@@ -1053,7 +1103,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   and states zero-issue vacuity; `dev workflow` reclassifies `focus` as
   productive and carries the top blocker message per stage. SKILL.md
   documents `AMUSSIS_ROOT`, the `--force-rescan` hatch, and the unified
-  bypass; `reference/cli.md` gains the `dev workflow --format json` row.
+  bypass; `docs/reference/cli.md` gains the `dev workflow --format json` row.
   Note: the `--stage-prompt-output-only` parser flag and the funnel-side
   blocker-message capture are cross-owner follow-ups.
 
@@ -1173,7 +1223,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   gate, next command), `status --json` `strict_target` block, and
   `dev workflow --format json` refusal documents; `--format json` on
   non-coverage `review` modes is refused (exit `2`) instead of silently
-  ignored. See `reference/cli.md`.
+  ignored. See `docs/reference/cli.md`.
 - Review-import integrity (skill v34): unreported holistic findings now
   **quarantine** instead of being silently stamped fixed (new canonical
   `quarantined` status; `--resolve-missing` or a full-sweep import meeting
@@ -1210,7 +1260,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   extras (`dimension_judgment`, `context_updates`,
   `issues_preventing_higher_score` above 85), and narrows `provenance`
   "every field mandatory" (`packet_path` falls back to the legacy packet).
-  `reference/cli.md` corrects the `query.json` row (read-only commands such
+  `docs/reference/cli.md` corrects the `query.json` row (read-only commands such
   as `status`/`next` rewrite it); `--operator-attested` × `--allow-partial`
   is documented as a refusal in SKILL, `cli.md` and `trust.md`, alongside the
   full six-key `config set` refusal list; the `script` zone is documented as

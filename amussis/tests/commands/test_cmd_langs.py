@@ -145,7 +145,7 @@ class TestCmdLangsOutput(unittest.TestCase):
         self.assertIn("native extractors", csharp_line)
 
         self.assertIn("adapter", js_line)
-        self.assertIn("\u2588" * 5 + "\u2591" * 3, js_line)
+        self.assertIn("\u2588" * 3 + "\u2591" * 5, js_line)
 
         # Tier ordering: deep before standard before adapter
         self.assertLess(lines.index(python_line), lines.index(csharp_line))
@@ -183,7 +183,8 @@ class TestCmdLangsOutput(unittest.TestCase):
         self.assertEqual(by_name["go"]["tools"], "golangci-lint, go vet")
         self.assertEqual(by_name["cxx"]["tools"], "cppcheck")
         self.assertEqual(by_name["javascript"]["tier"], "adapter")
-        self.assertEqual(by_name["javascript"]["depth_score"], 5)
+        self.assertEqual(by_name["javascript"]["integration_depth"], "shallow")
+        self.assertEqual(by_name["javascript"]["depth_score"], 3)
         self.assertEqual(by_name["zig"]["tier"], "adapter")
         zig_depth = by_name["zig"]["integration_depth"]
         self.assertIn(zig_depth, {"standard", "minimal"})

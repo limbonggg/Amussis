@@ -1,10 +1,10 @@
 """Guard: bundled skill docs match docs/, and docs/scoring.md matches the code.
 
-The first half is byte identity between `docs/` and `amussis/data/global/`.
-The second half pins the two paragraphs of `docs/scoring.md` that an agent
-reads before it trusts a score -- the strict-mode exemption and the synthesized
-denominator -- to the constant, the predicate and the persisted payload that
-actually implement them.
+The first half is byte identity between the runtime docs (`docs/SKILL.md` and
+`docs/scoring.md`) and `amussis/data/global/`. The second half pins the two
+paragraphs of `docs/scoring.md` that an agent reads before it trusts a score --
+the strict-mode exemption and the synthesized denominator -- to the constant,
+the predicate and the persisted payload that actually implement them.
 """
 
 from __future__ import annotations
@@ -30,8 +30,11 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "global"
 PACKAGE_DIR = Path(__file__).resolve().parents[2]
 
 
+_BUNDLED_DOCS = ("SKILL.md", "scoring.md")
+
+
 def _overlay_files() -> list[str]:
-    return sorted(path.name for path in DOCS_DIR.glob("*.md"))
+    return list(_BUNDLED_DOCS)
 
 
 @pytest.mark.parametrize("filename", _overlay_files())
@@ -46,10 +49,9 @@ def test_bundled_matches_docs(filename: str) -> None:
 
 
 def test_no_extra_bundled_files() -> None:
-    docs_names = {path.name for path in DOCS_DIR.glob("*.md")}
     bundled_names = {path.name for path in DATA_DIR.glob("*.md")}
-    extra = bundled_names - docs_names
-    assert not extra, f"Extra bundled files not in docs/: {extra}"
+    extra = bundled_names - set(_BUNDLED_DOCS)
+    assert not extra, f"Extra bundled files not in runtime docs: {extra}"
 
 
 _FIXED_PACKET_NAME = "review_packet_blind.json"

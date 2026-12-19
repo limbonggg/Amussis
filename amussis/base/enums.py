@@ -31,7 +31,7 @@ class Status(enum.StrEnum):
     RESOLVED = "resolved"
     # Quarantined: a holistic finding a re-import did not
     # re-report, held out of the queue without being declared fixed. It is
-    # lifecycle-documented (dev/QUEUE_LIFECYCLE.md): not open (no execution
+    # lifecycle-documented (docs/development/QUEUE_LIFECYCLE.md): not open (no execution
     # work is created from it), not resolved (it earns no score credit and
     # ``resolved_at`` stays None), so the operator can reopen it with
     # ``plan reopen`` or confirm the disappearance with ``--resolve-missing``.

@@ -116,7 +116,7 @@ class PlanGateBlockedError(CommandError):
     The invocation is well-formed and nothing failed: the gate is simply not
     cleared yet (triage incomplete, no scan this cycle, a cluster guard, a
     protected review item). ``EXIT_BLOCKED`` per the exit-code table
-    (reference/cli.md#exit-codes). A caller cannot branch on ``3`` if one
+    (docs/reference/cli.md#exit-codes). A caller cannot branch on ``3`` if one
     gate says ``3`` and another says ``2``.
 
     Distinct from :class:`PacketValidationError`: a malformed packet is a usage
@@ -132,7 +132,7 @@ class ScanRequiredError(CommandError):
 
     The invocation is well-formed and nothing failed: the workflow simply has no
     inventory to read. The exit-code table lists "no supported code under the
-    scan path" under ``3`` (reference/cli.md#exit-codes), and a fresh checkout
+    scan path" under ``3`` (docs/reference/cli.md#exit-codes), and a fresh checkout
     is the same family -- retrying unchanged is
     pointless until ``amussis scan`` runs.
 
@@ -141,11 +141,36 @@ class ScanRequiredError(CommandError):
     code, and a wrapper checking ``== 0`` could not tell a refusal from an
     answer. The remedy now reaches stderr through the ``CommandError`` funnel,
     which is where the diagnostics contract says they belong
-    (reference/cli.md#diagnostics-and-stdout).
+    (docs/reference/cli.md#diagnostics-and-stdout).
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
     code: str = "blocked"
+
+
+class StateConsolidationRequiredError(CommandError):
+    """A read-only load found legacy per-language state files still unmerged.
+
+    Consolidating them rewrites ``.amussis/state.json`` and rotates the
+    siblings, which a read-only command must not do, so the command refuses
+    (exit ``3``) until a write-capable command consolidates.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: str = "state-consolidation-required"
+
+
+class StateUnreadableError(CommandError):
+    """A read-only load met a state document it cannot normalize without writing.
+
+    The write-capable loader repairs such a document, recovers it from its
+    backup or quarantines it; a read-only command must not change the state it
+    judges, so the command refuses (exit ``3``) and names the command that
+    recovers.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: str = "state-unreadable"
 
 
 class TargetOutsideProjectError(CommandError):
@@ -391,6 +416,7 @@ __all__ = [
     "PlanGateBlockedError",
     "ReviewDimensionDataError",
     "ScanRequiredError",
+    "StateConsolidationRequiredError",
     "StateMigrationConflictError",
     "StateReservedKeyError",
     "StateStorageCorruptError",
@@ -398,6 +424,7 @@ __all__ = [
     "StateStorageOwnershipError",
     "StateStoragePathError",
     "StateStorageReadOnlyError",
+    "StateUnreadableError",
     "TargetOutsideProjectError",
     "TriageValidationError",
     "UntrustedStateDirectoryError",

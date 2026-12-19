@@ -3,8 +3,8 @@
 The repository convention is that production modules stay at or under
 500 lines and an oversized module is a signal for a structural split:
 the public facade keeps the public names and new siblings stay at or
-under 500 (see ``dev/PACKAGE_INTERNALS.md`` in ``AGENTS.md``'s
-"Where do I put this?" routing and ``dev/ARCHITECTURE.md`` §4's facade
+under 500 (see ``docs/development/PACKAGE_INTERNALS.md`` in ``AGENTS.md``'s
+"Where do I put this?" routing and ``docs/development/ARCHITECTURE.md`` §4's facade
 discipline).  Until now that convention was prose only, so a new
 oversized module slipped in silently.  This tool makes it a ratchet,
 in the same shape as ``facade_lint.py``:
@@ -20,7 +20,7 @@ in the same shape as ``facade_lint.py``:
     disappeared) is stale and fails until the baseline is regenerated
     — a file dropping under the limit must leave the baseline, the
     same two-way discipline as the expected-skip manifest
-    (``dev/expected_skips.toml``): unused allowances fail, they do
+    (``tools/ci/expected_skips.toml``): unused allowances fail, they do
     not linger.
   * the baseline is a machine-generated census.  Regenerate it with
     ``--write-baseline`` and review the diff; entries may only shrink
@@ -71,7 +71,7 @@ EXCLUDE_DIRS = {"tests", "data", "__pycache__"}
 # The documented module-size convention.  Pinned by
 # ``test_filesize_limit_matches_the_convention`` in
 # ``test_filesize_ratchet.py``; changing it means updating
-# ``dev/ARCHITECTURE.md`` §4 in the same change.
+# ``docs/development/ARCHITECTURE.md`` §4 in the same change.
 MAX_LINES = 500
 
 

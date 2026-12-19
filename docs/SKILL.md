@@ -1,16 +1,33 @@
 ---
 name: amussis
 description: >
-  Multi-language codebase health scanner. Use when the user explicitly asks
-  to run amussis, scan for technical debt, get a health score, or create
-  a cleanup plan. Do NOT trigger for general code review, renaming, or
-  fixing individual bugs.
+  Codebase health scanner. Use when the user says "run amussis", "amussis next",
+  "scan for technical debt", "scan for dead code", "get a health score", or
+  asks for a codebase health audit, strict score, or cleanup plan — even if they
+  do not name amussis. Not for general code review, renaming, or fixing
+  individual bugs outside an amussis workflow.
+license: MIT
+compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is recommended).
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 1 -->
+<!-- amussis-skill-version: 2 -->
 
 # Amussis
+
+## Prerequisite
+
+Requires Python 3.11+. Install once (Linux/macOS; installs the `[full]` extra by default, bootstraps `uv` into `~/.local/bin` if missing, and never uses sudo):
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/limbonggg/Amussis/main/install.sh | sh
+```
+
+Verify with:
+
+`command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run the install command above"`
+
+The `[full]` extra matters: without it the binary lacks the optional tree-sitter/Pillow/bandit detectors and runs degraded. There is no package-index release yet, so the installer pulls from the repository; for a reproducible install pass `--ref <tag-or-commit>` after `sh -s --`, or run a one-off without installing: `uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussis`. On Windows use WSL, or install uv with PowerShell and run `uv tool install`.
 
 ## 1. Your Job
 
@@ -56,7 +73,7 @@ Default shipped scan profiles are `objective`: they run the same mechanical dete
 ```bash
 amussis review --prepare                # writes a blind packet (score anchors stripped)
 # review every investigation batch in the blind packet it prints — never query.json,
-# which carries the score anchors the blind packet removes (run batches in small waves — see the parallelism limit below),
+# which carries the score anchors the blind packet removes (run batches in small groups — see the concurrency limit below),
 # copying the printed blind-packet SHA-256 into reviewed_packet.packet_sha256,
 # write ALL findings to issues.json, then:
 amussis review --import issues.json --scan-after-import
@@ -92,7 +109,7 @@ amussis plan triage --show-requirements             # per-stage validation gates
 # naming a dimension/cluster (see below). Run
 # `amussis plan triage --stage-prompt <stage>` first and follow its template.
 amussis plan triage --stage-prompt strategize   # JSON briefing contract (every string field non-empty; focus_dimensions 1+ entries naming scored dimensions)
-# For a subagent that must NOT record: hand it an analysis-only prompt (output-only mode: the subagent returns a report, you record + confirm it yourself) instead of the default --stage-prompt, which gives the subagent the CLI to record its own stage.
+# For a reviewer that must NOT record: hand it an analysis-only prompt (output-only mode: the reviewer returns a report, you record + confirm it yourself) instead of the default --stage-prompt, which gives the reviewer the CLI to record its own stage.
 amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<big-picture analysis>","observe_guidance":"<guidance>","reflect_guidance":"<guidance>","organize_guidance":"<guidance>","sense_check_guidance":"<guidance>","focus_dimensions":[{"name":"<dimension>"}]}'
 amussis plan triage --stage-prompt observe      # REQUIRED block per issue: - hash: <full issue ID> / verdict: / verdict_reasoning: / files_read: / recommendation:
 amussis plan triage --stage observe --report-file observe.txt   # cite at least 10% of issue IDs or 5, whichever is smaller, in that block
@@ -220,7 +237,7 @@ The review flow is deterministic; the reviewing agent is yours to choose:
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
 - **Coverage**: `amussis review --coverage` inspects what reviewers self-reported: per dimension the packet's expected files, files read, their overlap percentage, whether a real assessment exists, and the last import. Add `--format json` for the machine document. Coverage is self-reported, display-only metadata — not evidence of reading, understanding, or assessment trust.
 
-**Subagent parallelism limit:** Do not launch every review batch at once. Run subagents in small waves, usually **3-5 concurrent agents**, and wait for a wave to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the wave size and retry only failed batches. Launching 20+ subagents at once can exhaust API quota and produce no usable review output.
+**Review concurrency limit:** Do not launch every review batch at once. Run batches in small groups, usually **3-5 concurrent agents**, and wait for a group to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the group size and retry only failed batches. Launching 20+ agents at once can exhaust API quota and produce no usable review output.
 
 - Import first, fix after — import creates tracked state entries for correlation.
 - Target-matching scores trigger auto-reset to prevent gaming. Re-review with the manual path above: a fresh, context-isolated agent per batch, using the blind packet the dry-run prints.
@@ -408,13 +425,5 @@ Clean up after: `rm -rf /tmp/amussis-fix`
 ### File an issue (fallback)
 
 If the fix is unclear or the change needs discussion, open an issue at `https://github.com/limbonggg/Amussis/issues` with a minimal repro: command, path, expected output, actual output.
-
-## Prerequisite
-
-Amussis installs from source; there is no package index release. Requires Python 3.11+. The repository is public, so no Git authentication is needed.
-
-`command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run: uvx --from \"amussis[full] @ git+https://github.com/limbonggg/Amussis.git\" amussis"`
-
-The `[full]` extra matters: without it the binary lacks the optional tree-sitter/Pillow/bandit detectors and runs degraded. If `uvx` is not available: `pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"` — then run `amussis` directly.
 
 <!-- amussis-end -->

@@ -333,8 +333,8 @@ class TestCmdReviewPrepare:
             }
 
             with (
-                patch("amussis.app.commands.review.importing.cmd.has_living_plan", lambda _path=None: True),
-                patch("amussis.app.commands.review.importing.cmd.load_plan", lambda _path=None: pending_plan),
+                patch("amussis.app.commands.review.importing.cmd.has_living_plan", lambda _path=None, **_kw: True),
+                patch("amussis.app.commands.review.importing.cmd.load_plan", lambda _path=None, **_kw: pending_plan),
             ):
                 with pytest.raises(CommandError) as exc:
                     _do_import(

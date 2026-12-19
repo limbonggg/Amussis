@@ -32,7 +32,7 @@ def _stub_runtime(monkeypatch) -> None:
     monkeypatch.setattr(
         review_cmd,
         "command_runtime",
-        lambda _args: SimpleNamespace(
+        lambda _args, **_kwargs: SimpleNamespace(
             state_path=None,
             state={},
             config={},
@@ -42,7 +42,7 @@ def _stub_runtime(monkeypatch) -> None:
     monkeypatch.setattr(
         review_cmd,
         "resolve_lang",
-        lambda _args: SimpleNamespace(name="python"),
+        lambda _args, **_kwargs: SimpleNamespace(name="python"),
     )
 
 
