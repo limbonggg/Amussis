@@ -10,6 +10,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.discovery.paths import get_project_root, is_within
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.state_io import is_addressable_state_path
 from amussis.state_io import (
     scan_inventory_available,
@@ -46,16 +47,33 @@ def refuse_empty_output_arg(args: argparse.Namespace) -> None:
     ``--output "$OUT"`` with an unset shell variable used to reach commands
     whose ``None``/falsy checks treated the empty string as if the flag had
     never been passed: the payload printed to stdout, the promised file was
-    never written, and the invocation exited 0.  ``plan`` already refuses it
-    inside its command, but every ``--output`` declaration shares the same
-    meaning, so the guard lives once here and ``cli.main`` applies it before
-    any state is loaded or dispatched.
+    never written, and the invocation exited 0.  Every ``--output`` declaration
+    shares the same meaning, so the guard lives once here: ``cli.main`` applies
+    it before any state is loaded or dispatched, and command call sites that
+    can be invoked directly apply it too.
     """
     output = getattr(args, "output", None)
     if output is not None and not output.strip():
         raise UsageError(
             "--output must name a file; an empty value is not a path. "
             "Pass a real file, or omit --output to print to stdout."
+        )
+
+
+def refuse_existing_output(output: str) -> None:
+    """Refuse to overwrite an existing ``--output`` target.
+
+    ``--output FILE`` writes the artifact the caller asked for; silently
+    replacing an existing file destroys bytes the user did not ask to lose.
+    Every document-producing command (``plan``, ``export``, ``next``,
+    ``backlog``, ``show``) refuses through this one guard with a usage error
+    (exit 2) instead of quietly overwriting.
+    """
+    if Path(output).exists():
+        raise UsageError(
+            f"{output} already exists — refusing to overwrite. "
+            "Choose a different filename with `--output <file>`, or move "
+            "the existing file aside."
         )
 
 
@@ -272,9 +290,10 @@ def refuse_target_outside_state_root(
         "would write findings about different code into this project's scores,\n"
         "plan and history.\n"
         "Run from the target instead:\n"
-        f"  cd {resolved} && amussis {command}\n"
+        f"  cd {quote_shell_arg(str(resolved))} && amussis {command}\n"
         "Or make it the active project for this run:\n"
-        f"  AMUSSIS_ROOT={resolved} amussis {command} --path {resolved}\n"
+        f"  AMUSSIS_ROOT={quote_shell_arg(str(resolved))} amussis {command} "
+        f"--path {quote_shell_arg(str(resolved))}\n"
         f"{state_remedy}"
     )
 
@@ -301,6 +320,7 @@ def require_scan_metrics(state: dict) -> None:
 __all__ = [
     "refuse_empty_output_arg",
     "refuse_empty_target_args",
+    "refuse_existing_output",
     "refuse_move_path_outside_project",
     "refuse_move_source_outside_source_dir",
     "refuse_state_path_outside_project",

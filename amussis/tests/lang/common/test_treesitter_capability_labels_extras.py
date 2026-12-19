@@ -3,7 +3,7 @@
 Split from ``test_treesitter_capability_labels`` so the pack-dependent half is
 one install-profile unit: every test here needs a real grammar, so the whole
 module skips together on a core install and is covered by a single ``module``
-entry in ``dev/expected_skips.toml``. The sibling module holds the assertions
+entry in ``tools/ci/expected_skips.toml``. The sibling module holds the assertions
 that must run on both profiles.
 
 ``publish_spec_phases`` feeds ``phase_registry``, and ``capability_report``

@@ -26,7 +26,9 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
+from amussis.engine.state_api import load_state_read_only
 from amussis.engine.plan_ops import (
     import_scores_meta_matches,
     pending_import_scores_meta,
@@ -37,8 +39,7 @@ from amussis.engine.plan_triage import (
     protection_refusal_detail,
     require_protected_review_issue_ids,
 )
-from amussis.state_io import load_state, mutate_state
-from amussis.state_io import utc_now, work_items_of
+from amussis.state_io import mutate_state, utc_now, work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
@@ -231,7 +232,7 @@ def _build_working_state(state: dict, state_file) -> dict:
     """Return state snapshot used for import mutation/dry-run rendering."""
     state_path = Path(state_file) if state_file is not None else None
     if state_path is not None and state_path.exists():
-        return copy.deepcopy(cast(dict, load_state(state_path)))
+        return copy.deepcopy(cast(dict, load_state_read_only(state_path)))
     return copy.deepcopy(state)
 
 
@@ -481,15 +482,15 @@ def _guard_pending_import_scores_match(
     state_file,
     import_file: str,
     issues_data: NormalizedReviewImportPayload,
-    assessment_policy: AssessmentImportPolicyModel,
+    assessment_policy: AssessmentImportPolicyModel, dry_run: bool = False,
 ) -> None:
     """Refuse durable imports that do not match the queued score-import batch."""
     if assessment_policy.mode not in TRUSTED_ASSESSMENT_MODES:
         return
     plan_path = plan_path_for_state(Path(state_file))
-    if not has_living_plan(plan_path):
+    if not has_living_plan(plan_path, read_only=dry_run):
         return
-    plan = load_plan(plan_path)
+    plan = load_plan(plan_path, read_only=dry_run)
     if WORKFLOW_IMPORT_SCORES_ID not in coerce_sequence(plan.get("queue_order")):
         return
     pending_meta = pending_import_scores_meta(plan, cast("StateModel", state))
@@ -560,7 +561,7 @@ def _protected_review_issue_ids_for_import(state_file) -> set[str]:
     """
     if state_file is None:
         return set()
-    plan = load_plan(plan_path_for_state(Path(state_file)))
+    plan = load_plan(plan_path_for_state(Path(state_file)), read_only=True)
     try:
         return require_protected_review_issue_ids(plan)
     except ProtectedIdsCorrupt as exc:
@@ -646,7 +647,7 @@ def do_import(
         state_file=state_file,
         import_file=str(import_file),
         issues_data=issues_data,
-        assessment_policy=assessment_policy,
+        assessment_policy=assessment_policy, dry_run=dry_run,
     )
 
     prev = score_snapshot(state)
@@ -695,7 +696,7 @@ def do_import(
         provisional_count=provisional_count,
         assessment_policy=assessment_policy,
         scorecard_subjective_at_target_fn=_SCORECARD_SUBJECTIVE_AT_TARGET,
-        write_query_artifact=not dry_run,
+        write_query_artifact=not dry_run, read_only=dry_run,
     )
     if dry_run:
         return None
@@ -754,9 +755,7 @@ def do_validate_import(
             "Re-copy the packet_sha256 printed by `amussis review --prepare`, "
             "or omit reviewed_packet to record coverage as unknown."
         )
-    assessment_policy = assessment_policy_model_from_payload(
-        issues_data
-    )
+    assessment_policy = assessment_policy_model_from_payload(issues_data)
     print_assessment_mode_banner(
         assessment_policy.to_dict(),
         colorize_fn=colorize,
@@ -774,7 +773,7 @@ def do_validate_import(
         count = int(assessment_policy.assessment_count)
         print(colorize(f"  Assessment entries in payload: {count}", "dim"))
     print(colorize("  No state changes were made (--validate-import).", "dim"))
-    print(colorize(f"  Next: amussis review --import {import_file}", "cyan"))
+    print(colorize(f"  Next: amussis review --import {quote_shell_arg(str(import_file))}", "cyan"))
 
 
 __all__ = [

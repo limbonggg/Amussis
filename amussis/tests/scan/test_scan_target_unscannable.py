@@ -129,7 +129,7 @@ def test_cli_refuses_marker_only_target_without_writing_state(
 def test_default_path_probes_root_when_no_language_is_detected(tmp_path, monkeypatch):
     """Never blame a ``<root>/src`` the user did not name."""
     monkeypatch.setattr(cli_mod, "get_project_root", lambda: tmp_path)
-    monkeypatch.setattr(cli_mod, "resolve_lang", lambda args: None)
+    monkeypatch.setattr(cli_mod, "resolve_lang", lambda args, **_kwargs: None)
     args = SimpleNamespace(path=None, command="scan")
 
     cli_mod._resolve_default_path(args)
@@ -248,7 +248,7 @@ def test_default_path_keeps_the_language_convention_when_it_exists(tmp_path, mon
     lang_src.mkdir()
     monkeypatch.setattr(cli_mod, "get_project_root", lambda: tmp_path)
     monkeypatch.setattr(
-        cli_mod, "resolve_lang", lambda args: SimpleNamespace(default_src="src")
+        cli_mod, "resolve_lang", lambda args, **_kwargs: SimpleNamespace(default_src="src")
     )
     args = SimpleNamespace(path=None, command="scan")
 

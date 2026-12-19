@@ -154,11 +154,11 @@ def test_sync_plan_after_import_no_living_plan(monkeypatch) -> None:
 def test_protected_review_issue_ids_for_import_reads_living_plan(monkeypatch, tmp_path) -> None:
     plan_path = tmp_path / "plan.json"
     monkeypatch.setattr(import_cmd_mod, "plan_path_for_state", lambda _path: plan_path)
-    monkeypatch.setattr(import_cmd_mod, "has_living_plan", lambda _path: True)
+    monkeypatch.setattr(import_cmd_mod, "has_living_plan", lambda _path, **_kw: True)
     monkeypatch.setattr(
         import_cmd_mod,
         "load_plan",
-        lambda _path: {
+        lambda _path, **_kw: {
             "epic_triage_meta": {"protected_review_issue_ids": ["review::held"]}
         },
     )

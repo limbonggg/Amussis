@@ -118,7 +118,10 @@ def similarity_threshold(args: argparse.Namespace) -> float:
 def do_merge(args: argparse.Namespace) -> None:
     """Merge conceptually duplicate open review issues."""
     similarity = similarity_threshold(args)
-    runtime = command_runtime(args)
+    # A dry run reports what a merge would do; loading its runtime
+    # write-capably would consolidate state it promises not to touch.
+    dry_run = bool(getattr(args, "dry_run", False))
+    runtime = command_runtime(args, read_only=dry_run)
     state = runtime.state
     state_file = runtime.state_path
     narrative = compute_narrative(state, context=NarrativeContext(command="review"))
@@ -137,7 +140,6 @@ def do_merge(args: argparse.Namespace) -> None:
         print(colorize("\n  Not enough holistic review issues to merge.\n", "dim"))
         return
 
-    dry_run = bool(getattr(args, "dry_run", False))
     prev = score_snapshot(state)
     timestamp = utc_now()
 

@@ -97,6 +97,7 @@ def _fold_legacy_plan(
     start_version: int,
     *,
     had_plan_key: bool = False,
+    read_only: bool = False,
 ) -> None:
     """Fold a legacy sibling plan.json into a state document without plan content."""
     if start_version >= 7 and had_plan_key:
@@ -104,7 +105,9 @@ def _fold_legacy_plan(
     legacy = _legacy_plan_source(source_file, include_archive=start_version < 7)
     if not legacy.exists() or legacy == source_file:
         return
-    status = resolve_plan_load_status(legacy, state_path=source_file)
+    status = resolve_plan_load_status(
+        legacy, state_path=source_file, read_only=read_only
+    )
     if status.plan is None:
         return
     if (

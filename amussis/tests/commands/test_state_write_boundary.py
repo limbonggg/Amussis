@@ -30,6 +30,7 @@ from amussis.base.exception_sets import (
     TargetOutsideProjectError,
 )
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine._state.persistence import (
     is_addressable_state_path,
     save_state,
@@ -124,7 +125,7 @@ def test_a_local_state_file_does_not_disable_the_target_check(tmp_path):
     assert str(root.resolve()) in message
     assert excinfo.value.exit_code == EXIT_USAGE
     assert excinfo.value.code == "usage"
-    assert f"AMUSSIS_ROOT={sibling.resolve()}" in message
+    assert f"AMUSSIS_ROOT={quote_shell_arg(str(sibling.resolve()))}" in message
 
 
 def test_a_local_state_file_still_allows_a_subdirectory_target(tmp_path):

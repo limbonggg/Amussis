@@ -19,6 +19,7 @@ from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score, display_score_int
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.base.output.agent_guidance import (
     SUBJECTIVE_REVIEW_GUIDANCE,
     print_agent_guidance,
@@ -74,7 +75,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
         primary = item.get("primary_command", "")
         if not primary:
             primary = (
-                f"amussis review --prepare --dimensions {dim_key}"
+                f"amussis review --prepare --dimensions {quote_shell_arg(str(dim_key))}"
                 if dim_key
                 else "amussis review --prepare"
             )
@@ -91,13 +92,13 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
     else:
         print(colorize("\n  Resolve with:", "dim"))
 
-    item_id = safe_display(item["id"], limit=0)
+    item_id = quote_shell_arg(safe_display(item["id"], limit=0))
     print(
-        f'    amussis plan resolve "{item_id}"'
+        f'    amussis plan resolve {item_id}'
         ' --note "<what you did>" --confirm'
     )
     print(
-        f'    amussis plan skip --permanent "{item_id}" --note "<why>" '
+        f'    amussis plan skip --permanent {item_id} --note "<why>" '
         f'--attest "{ATTEST_EXAMPLE}"'
     )
 

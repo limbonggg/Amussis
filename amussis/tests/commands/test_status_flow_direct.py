@@ -64,7 +64,7 @@ def test_print_score_section_phase_transition_renders_live_scores(capsys, monkey
 
 def test_render_terminal_status_writes_query_payload_with_empty_plan(monkeypatch) -> None:
     written: list[flow_mod.StatusQueryRequest] = []
-    monkeypatch.setattr(flow_mod, "load_plan", lambda: {})
+    monkeypatch.setattr(flow_mod, "load_plan", lambda **_kwargs: {})
     monkeypatch.setattr(flow_mod, "write_status_query", lambda request: written.append(request))
 
     flow_mod.render_terminal_status(
@@ -120,7 +120,7 @@ def test_render_terminal_status_never_prints_placeholder_scores_on_plan_reconstr
             "reconstructed_issue_count": 3,
         },
     }
-    monkeypatch.setattr(flow_mod, "load_plan", lambda: {})
+    monkeypatch.setattr(flow_mod, "load_plan", lambda **_kwargs: {})
     monkeypatch.setattr(flow_mod, "write_status_query", lambda request: None)
     monkeypatch.setattr(flow_mod, "colorize", lambda text, _style=None: text)
 
@@ -206,7 +206,7 @@ def test_render_terminal_status_tail_carries_triage_state_line(
             "detail": {"dimension": "naming"},
         },
     }
-    monkeypatch.setattr(flow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(flow_mod, "load_plan", lambda **_kwargs: plan)
     monkeypatch.setattr(flow_mod, "write_status_query", lambda request: None)
 
     flow_mod.render_terminal_status(

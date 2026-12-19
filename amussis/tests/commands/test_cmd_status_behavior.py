@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 
 import pytest
 
+from amussis.app.commands.helpers.lang import LangResolutionError
 from amussis.base.exception_sets import ScanRequiredError
 from amussis.base.config import ConfigView
 from types import SimpleNamespace
@@ -22,6 +25,23 @@ def _runtime(*, state: dict | None = None, config: dict | None = None) -> Simple
         settings=ConfigView.from_mapping(raw_config),
         state_path=None,
     )
+
+
+def _outside_operator_config(tmp_path: Path) -> Path:
+    """Pick an operator-config path git containment treats as operator-owned."""
+    from amussis.base.config.operator import operator_config_in_project
+
+    candidates = [
+        tmp_path / "operator-config.json",
+        tmp_path.parent / f"{tmp_path.name}-operator-config.json",
+        Path(tempfile.gettempdir()) / f"{tmp_path.name}-operator-config.json",
+    ]
+    if Path("/tmp").is_dir():
+        candidates.append(Path("/tmp") / f"{tmp_path.name}-operator-config.json")
+    for candidate in candidates:
+        if not operator_config_in_project(candidate):
+            return candidate
+    return candidates[-1]
 
 
 def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
@@ -44,7 +64,9 @@ def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
     }
     runtime = _runtime(state=state)
 
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
+    )
     monkeypatch.setattr(
         status_cmd_mod,
         "scorecard_dimensions_payload",
@@ -69,9 +91,106 @@ def test_cmd_status_json_mode_runs_the_scan_gate(monkeypatch, capsys) -> None:
     assert payload["subjective_measures"] == [{"name": "api_surface", "subjective": True}]
 
 
+@pytest.mark.parametrize(
+    "trusted",
+    [
+        pytest.param(False, id="untrusted-plugin"),
+        pytest.param(True, id="trusted-operator-plugin"),
+    ],
+)
+def test_cmd_status_resolves_persisted_language_read_only_plugins(
+    tmp_path: Path,
+    trusted: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Status resolves persisted language and keeps trusted plugins read-only.
+
+    A marker-less project has no filesystem language markers, so status must
+    resolve the language from persisted scan metadata before recomputing.
+    Plugin discovery runs with read-only config access: it never creates
+    ``config.json`` from the legacy embedded config, while an operator-approved
+    user plugin still loads.  An unknown explicit ``--lang`` must still refuse
+    with the same read-only plugin behavior.
+    """
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages._framework.registry import discovery as discovery_mod
+
+    project_root = tmp_path / "project"
+    discovery_mod.reset_runtime_state()
+    state = empty_state()
+    state["scan_metadata"] = {
+        "source": "scan",
+        "haskell": {
+            "scan_count": 1,
+            "last_scan": "2026-01-01T00:00:00+00:00",
+            "scan_path": ".",
+        },
+    }
+    state_dir = project_root / ".amussis"
+    plugin_dir = state_dir / "plugins"
+    plugin_dir.mkdir(parents=True)
+    legacy_state = dict(state)
+    legacy_state["config"] = {"review_max_age_days": 30}
+    (state_dir / "state.json").write_text(
+        json.dumps(legacy_state), encoding="utf-8"
+    )
+    marker = project_root / "plugin-ran.txt"
+    (plugin_dir / "side_effect.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    if trusted:
+        operator_config = _outside_operator_config(tmp_path)
+        operator_config.write_text(
+            json.dumps({"trust_plugins": True}), encoding="utf-8"
+        )
+        monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_config))
+    before = {
+        str(path.relative_to(state_dir)): path.read_bytes()
+        for path in sorted(state_dir.rglob("*"))
+        if path.is_file()
+    }
+
+    runtime = _runtime(state=state)
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
+    )
+    monkeypatch.setattr(
+        status_cmd_mod,
+        "scorecard_dimensions_payload",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(status_cmd_mod, "suppression_metrics", lambda _state: {})
+    args = SimpleNamespace(json=True)
+
+    with runtime_scope(RuntimeContext(project_root=project_root)):
+        status_cmd_mod.cmd_status(args)
+
+        payload = json.loads(capsys.readouterr().out)
+        assert "strict_score" in payload
+        assert args.lang == "haskell"
+        assert marker.exists() is trusted
+
+        unknown_args = SimpleNamespace(json=True, lang="klingon")
+        with pytest.raises(LangResolutionError):
+            status_cmd_mod.cmd_status(unknown_args)
+        assert marker.exists() is trusted
+
+    assert not (state_dir / "config.json").exists()
+    assert {
+        str(path.relative_to(state_dir)): path.read_bytes()
+        for path in sorted(state_dir.rglob("*"))
+        if path.is_file()
+    } == before
+
+
 def test_cmd_status_terminal_mode_stops_when_scan_incomplete(monkeypatch) -> None:
     runtime = _runtime()
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(
+        status_cmd_mod, "command_runtime", lambda _args, **_kwargs: runtime
+    )
     monkeypatch.setattr(status_cmd_mod, "scorecard_dimensions_payload", lambda *_a, **_k: [])
     monkeypatch.setattr(status_cmd_mod, "suppression_metrics", lambda _state: {})
     def _refuse(_state) -> None:
@@ -102,8 +221,13 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
         {"name": "design", "subjective": True},
     ]
     captured: dict[str, object] = {}
+    runtime_calls: list[dict[str, object]] = []
 
-    monkeypatch.setattr(status_cmd_mod, "command_runtime", lambda _args: runtime)
+    def _runtime_factory(_args, **kwargs):
+        runtime_calls.append(kwargs)
+        return runtime
+
+    monkeypatch.setattr(status_cmd_mod, "command_runtime", _runtime_factory)
     monkeypatch.setattr(
         status_cmd_mod,
         "scorecard_dimensions_payload",
@@ -129,6 +253,78 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
     assert captured["scorecard_dims"] == scorecard
     assert captured["subjective_measures"] == [{"name": "design", "subjective": True}]
     assert captured["suppression"] == {"x": 1}
+    assert runtime_calls == [{"read_only": True}]
+
+
+def test_status_cli_keeps_a_repairable_state_and_writes_its_query(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """Status normalizes a repairable state in memory, never on disk.
+
+    A write-capable load replaces the bad ``review_cache`` container on disk
+    and keeps a pre-repair copy. The read-only promise covers state, plan and
+    configuration, while the command's own ``query.json`` reporting artifact
+    remains documented output.
+    """
+    from amussis.tests._cli_harness import invoke_cli
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state = empty_state()
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "scan_count": 1,
+            "last_scan": "2026-12-01T00:00:00+00:00",
+        },
+    }
+    state["review_cache"] = []
+    state_file = state_dir / "state.json"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    (tmp_path / "main.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    before = state_file.read_bytes()
+
+    code, out, err = invoke_cli(monkeypatch, capsys, tmp_path, ["status"])
+
+    assert code == 0, out + err
+    assert state_file.read_bytes() == before
+    assert not (state_dir / "state.json.corrupted").exists()
+    assert (state_dir / "query.json").exists()
+
+
+def test_status_cli_repairs_an_embedded_plan_in_memory(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """A repairable embedded plan is normalized without a pre-repair copy."""
+    from amussis.engine._plan.schema import empty_plan
+    from amussis.tests._cli_harness import invoke_cli
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state = empty_state()
+    state["scan_metadata"] = {
+        "source": "scan",
+        "python": {
+            "scan_path": ".",
+            "scan_count": 1,
+            "last_scan": "2026-12-01T00:00:00+00:00",
+        },
+    }
+    plan = empty_plan()
+    plan["clusters"] = {"c1": {"issue_ids": "not-a-list"}}
+    state["plan"] = plan
+    state_file = state_dir / "state.json"
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    (tmp_path / "main.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    before = state_file.read_bytes()
+
+    code, out, err = invoke_cli(monkeypatch, capsys, tmp_path, ["status"])
+
+    assert code == 0, out + err
+    assert state_file.read_bytes() == before
+    assert list(state_dir.glob("*.corrupted*")) == []
+    assert (state_dir / "query.json").exists()
 
 
 def _record(fid: str, lang: str, file: str) -> dict:
@@ -184,7 +380,7 @@ def test_cmd_status_by_language_json_reports_rows_and_aggregate(
         loads.append(path)
         return doc
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", _load)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", _load)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
 
@@ -229,7 +425,7 @@ def test_cmd_status_by_language_never_fabricates_a_score(
         {"timestamp": "2026-01-01T00:00:00+00:00", "lang": "python"}
     ]
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
@@ -280,7 +476,7 @@ def test_cmd_status_by_language_reads_unreadable_counts_as_na(
     }
     doc["potentials"] = {"python": {"smells": 10}}
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
     out = capsys.readouterr().out
@@ -325,7 +521,7 @@ def test_cmd_status_by_language_history_only_language_reads_no_score(
         },
     }
 
-    monkeypatch.setattr(status_cmd_mod, "load_state", lambda _path: doc)
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: doc)
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     payload = json.loads(capsys.readouterr().out)

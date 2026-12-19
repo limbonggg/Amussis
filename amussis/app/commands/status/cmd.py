@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 
 from amussis.state_io import StateModel
 from amussis.app.commands.helpers.by_language import (
     language_score_rows,
+    languages_in_state,
     reduced_coverage_message,
     scan_totals,
     scope_qualification,
     whole_document_aggregate,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.app.commands.helpers.lang import resolve_lang
+from amussis.app.commands.helpers.lang import (
+    LangResolutionError,
+    load_lang_config_read_only,
+    load_language_plugins_read_only,
+)
 from amussis.app.commands.helpers.state import (
     ScanRequiredError,
     require_issue_inventory,
@@ -38,9 +44,8 @@ from amussis.engine.scorecard.projection import (
     scorecard_dimensions_payload,
 )
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
-from amussis.state_io import load_state
 from amussis.engine.plan_state import load_plan
-from amussis.engine.state_api import build_score_evidence
+from amussis.engine.state_api import build_score_evidence, load_state_read_only
 from amussis.engine.contracts.state_reads import (
     scan_metadata_by_lang,
     scan_path_of,
@@ -83,11 +88,50 @@ def _refuse_unknown_explicit_lang(args: argparse.Namespace) -> None:
     the terminal renderer ever resolved the language, so ``status --json
     --lang klingon`` answered with another language's scores.  Resolving the
     explicit name up front makes the JSON form refuse exactly what the
-    terminal form already refused.
+    terminal form already refused.  The lookup uses read-only plugin
+    discovery, so checking trust never creates or migrates ``config.json``;
+    operator-approved user plugins remain eligible.
     """
     if getattr(args, "lang", None) is None:
         return
-    resolve_lang(args)
+    load_lang_config_read_only(str(args.lang))
+
+
+def _persisted_language(state: Mapping[str, object]) -> str | None:
+    """Return the language recorded by the persisted state, if any.
+
+    The state document is the source of truth for what was scanned; relying
+    only on filesystem root markers misses marker-less projects.  When several
+    languages were scanned, the most recent ``last_scan`` metadata entry is
+    used; state carrying evidence without per-language metadata falls back to
+    the same language union the per-language reporting helpers read.
+    """
+    entries = scan_metadata_by_lang(state)
+    if entries:
+        if len(entries) == 1:
+            return next(iter(entries))
+        latest = max(
+            entries.items(),
+            key=lambda item: str(item[1].get("last_scan") or ""),
+        )
+        return latest[0]
+    candidates = languages_in_state(state)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _resolve_persisted_language(
+    args: argparse.Namespace, state: Mapping[str, object]
+) -> None:
+    if getattr(args, "lang", None) is not None:
+        return
+    lang_name = _persisted_language(state)
+    if lang_name is None:
+        return
+    try:
+        load_lang_config_read_only(lang_name)
+    except LangResolutionError:
+        return
+    args.lang = lang_name
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -116,12 +160,14 @@ def _cmd_status(args: argparse.Namespace) -> None:
     if getattr(args, "by_language", False):
         _cmd_status_by_language(args)
         return
-    runtime = command_runtime(args)
+    runtime = command_runtime(args, read_only=True)
     state = runtime.state
     settings = runtime.settings
 
     require_issue_inventory(state)
 
+    load_language_plugins_read_only()
+    _resolve_persisted_language(args, state)
     stats = coerce_mapping(state["stats"])
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     scorecard_dims = scorecard_dimensions_payload(state, dim_scores=dim_scores)
@@ -141,7 +187,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
                     measured_score_snapshot(state).strict,
                     settings,
                 ),
-                plan=load_plan(),
+                plan=load_plan(read_only=True),
             )
         )
         return
@@ -204,7 +250,8 @@ def _fmt_count(value: object) -> str:
 
 def _cmd_status_by_language(args: argparse.Namespace) -> None:
     state_file = state_path(args)
-    state = load_state(state_file)
+    state = load_state_read_only(state_file)
+    load_language_plugins_read_only()
     rows = language_score_rows(state, state_file=state_file)
 
     if not rows:
@@ -214,7 +261,7 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
 
     aggregate = whole_document_aggregate(state, rows)
     if getattr(args, "json", False):
-        settings = command_runtime(args).settings
+        settings = command_runtime(args, read_only=True).settings
         emit_document(
             _by_language_json_payload(
                 rows,

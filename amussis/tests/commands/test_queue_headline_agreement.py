@@ -77,7 +77,8 @@ def _project(
     }
     state["work_items"] = dict(items)
     state["issues"] = dict(items)
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    state.pop("plan", None)  # the sibling plan.json stays authoritative
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
     ids = sorted(items)
     per = (
@@ -287,7 +288,8 @@ def _import_project(tmp_path: Path) -> tuple[Path, set[str]]:
     }
     state["work_items"] = dict(items)
     state["issues"] = dict(items)
-    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    state.pop("plan", None)  # the sibling plan.json stays authoritative
+    (state_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
     plan = {
         "version": 8,
         "queue_order": sorted(items),
@@ -302,7 +304,7 @@ def _import_project(tmp_path: Path) -> tuple[Path, set[str]]:
 
 def _apply_review_import(root: Path, issue_id: str) -> None:
     """Persist one imported review finding through the engine's import sync."""
-    state_path = root / ".amussis" / "state-python.json"
+    state_path = root / ".amussis" / "state.json"
     plan_path = root / ".amussis" / "plan.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     plan = load_plan(plan_path)

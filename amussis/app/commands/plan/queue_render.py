@@ -29,6 +29,7 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, print_table, safe_display
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_ops import compute_new_issue_ids
 from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
@@ -130,6 +131,7 @@ def _render_cluster_banner(item: dict, position: int, new_ids: set[str]) -> None
     summary = item.get("summary", "")
     command = item.get("primary_command", "")
     display_name = safe_display(name, limit=0)
+    quoted_name = quote_shell_arg(display_name)
 
     label = f"{position}. {cluster_type_tag} {type_label} — {member_count} items{step_badge}{new_tag}"
     width = max(len(label) + 4, 50)
@@ -141,7 +143,7 @@ def _render_cluster_banner(item: dict, position: int, new_ids: set[str]) -> None
         print(colorize(f"     {safe_display(summary, limit=0)}", "dim"))
     if command:
         print(colorize(f"     Run:      {safe_display(command, limit=0)}", "cyan"))
-    print(colorize(f"     Drill in: amussis plan queue --cluster {display_name}", "dim"))
+    print(colorize(f"     Drill in: amussis plan queue --cluster {quoted_name}", "dim"))
     print(colorize(f"  {bar}", "dim"))
 
 

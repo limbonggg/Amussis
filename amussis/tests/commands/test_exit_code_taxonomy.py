@@ -1,6 +1,6 @@
 """Exit-code taxonomy for the CLI surfaces an audit found.
 
-``base/exception_sets.py`` and ``reference/cli.md#exit-codes`` promise four outcomes: ``0``
+``base/exception_sets.py`` and ``docs/reference/cli.md#exit-codes`` promise four outcomes: ``0``
 ok, ``1`` failure (the run could not complete), ``2`` usage (the invocation
 or its input was wrong) and ``3`` blocked (a gate refused a well-formed
 request).  The sites pinned here answered ``0`` or ``1`` where the taxonomy
@@ -275,7 +275,7 @@ def test_cli_reference_exit_code_table_lists_only_cli_codes() -> None:
     are shell conventions for launch failure/timeout, not CLI results. A
     wrapper branching on ``$? == 127`` would never fire.
     """
-    cli_reference = (REPO_ROOT / "reference" / "cli.md").read_text(encoding="utf-8")
+    cli_reference = (REPO_ROOT / "docs" / "reference" / "cli.md").read_text(encoding="utf-8")
     taxonomy = cli_reference.split("### Exit codes", 1)[1].split(
         "Child processes never propagate", 1
     )[0]

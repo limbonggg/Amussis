@@ -16,7 +16,11 @@ from amussis.app.commands.helpers.queue_progress import (
 )
 from amussis.app.commands.helpers.rendering import print_agent_plan
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.app.commands.helpers.state import require_issue_inventory
+from amussis.app.commands.helpers.state import (
+    refuse_empty_output_arg,
+    refuse_existing_output,
+    require_issue_inventory,
+)
 from amussis.app.commands.helpers.guardrails import print_triage_state_line
 from amussis.app.commands.plan.apply import cmd_plan_apply, cmd_plan_schema
 from amussis.app.commands.plan.cluster import cmd_cluster_dispatch
@@ -71,21 +75,6 @@ from amussis.engine import planning as planning_mod
 logger = logging.getLogger(__name__)
 
 
-def _refuse_empty_output(output: str | None) -> None:
-    """An empty ``--output`` is bad input, not "no output".
-
-    ``--output "$OUT"`` with an unset shell variable used to be absorbed as if
-    the flag had never been passed: the report went to stdout and the promised
-    file was never written. The repo already refuses an empty ``--path`` /
-    ``--state`` for the same reason.
-    """
-    if output is not None and not output.strip():
-        raise UsageError(
-            "--output must name a file; an empty value is not a path. "
-            "Pass a real file, or omit --output to print to stdout."
-        )
-
-
 def _write_plan_artifact(output: str, content: str, *, what: str) -> None:
     """Write ``content`` to ``output``, converting an I/O failure once.
 
@@ -107,16 +96,11 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
     require_issue_inventory(state)
 
     output = getattr(args, "output", None)
-    _refuse_empty_output(output)
+    refuse_empty_output_arg(args)
     output_path: Path | None = None
     if output:
+        refuse_existing_output(output)
         output_path = Path(output)
-        if output_path.exists():
-            raise UsageError(
-                f"{output} already exists — refusing to overwrite. "
-                f"Choose a different filename with `--output <file>`, or move "
-                f"the existing file aside first (`mv {output} {output}.bak`)."
-            )
 
     config_warning = check_config_staleness(runtime.config)
     if config_warning:
@@ -331,12 +315,7 @@ def _write_report_to_file(
     convention ``next --output`` already follows. A refusal (existing file,
     failed write) leaves no file behind and no report on stdout.
     """
-    output_path = Path(output)
-    if output_path.exists():
-        raise UsageError(
-            f"{output} already exists — refusing to overwrite. "
-            f"Delete it first (`rm {output}`), or choose a different filename."
-        )
+    refuse_existing_output(output)
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         handler(args)
@@ -383,7 +362,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
 
     output = getattr(args, "output", None)
     try:
-        _refuse_empty_output(output)
+        refuse_empty_output_arg(args)
         if not output:
             handler(args)
             return

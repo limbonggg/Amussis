@@ -1,6 +1,6 @@
 """Queue completion-authority regression pins .
 
-Spec: dev/QUEUE_LIFECYCLE.md — only explicit user actions (plan resolve,
+Spec: docs/development/QUEUE_LIFECYCLE.md — only explicit user actions (plan resolve,
 plan skip --permanent, plan reopen) complete queue-tracked work. Scans,
 imports, autofix, and positioning verbs may add/reopen/corroborate, never
 silently complete or resurrect disposed state.

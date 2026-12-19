@@ -1,0 +1,67 @@
+name: Feature request
+description: Suggest a new capability or a meaningful improvement to Amussis
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first, then the proposed behavior. For large changes or new detectors, an issue before a pull request keeps the design reviewable.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow is blocked or painful today? Include a concrete example when possible.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-behavior
+    attributes:
+      label: Proposed behavior
+      description: What should Amussis do? Include CLI flags, output, or config examples if relevant.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing workarounds, other tools, or simpler designs you considered.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI and output
+        - Detectors and scoring
+        - Review packets and import
+        - State, plan, and work queue
+        - Languages and plugins
+        - GitHub Action and CI
+        - Documentation and installation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and risks
+      description: Note any expected breaking change, state-schema impact, security/trust implication, or performance cost.
+      render: markdown
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I checked docs/reference/cli.md and docs/SKILL.md for an existing capability or workaround.
+          required: true

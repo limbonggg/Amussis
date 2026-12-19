@@ -260,10 +260,12 @@ def plan_path_for_state(state_path: Path) -> Path:
     return state_path
 
 
-def has_living_plan(path: Path | None = None) -> bool:
+def has_living_plan(
+    path: Path | None = None, *, read_only: bool = False
+) -> bool:
     """Return True if a plan exists and has user intent."""
     plan_path = path or _default_plan_file()
-    plan = load_plan(plan_path)
+    plan = load_plan(plan_path, read_only=read_only)
     return bool(
         plan.get("queue_order")
         or plan.get("overrides")

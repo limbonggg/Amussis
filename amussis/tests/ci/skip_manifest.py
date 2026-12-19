@@ -4,7 +4,7 @@ The old gate in CI flagged any skip whose message
 contained ``"not installed"``/``"unavailable"``. On a healthy core checkout that
 is 365 of 384 skips, so the gate rejected correct runs and told you nothing
 about the 19 skips it did not flag. This module checks skips in both
-directions against ``dev/expected_skips.toml``:
+directions against ``tools/ci/expected_skips.toml``:
 
 * a skip that no currently-holding entry covers is **unexpected**;
 * an entry whose condition holds but that matches no skip is **stale**.
@@ -101,7 +101,7 @@ class SkipReport:
 
 
 def load_manifest(path: Path) -> list[SkipEntry]:
-    """Load and validate ``dev/expected_skips.toml``.
+    """Load and validate ``tools/ci/expected_skips.toml``.
 
     Every field an entry carries is either a key, a condition, or the reason:
     anything else is a misspelt condition that ``tomllib`` would hand over and
@@ -405,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", metavar="JUNIT_XML", required=True)
     parser.add_argument(
         "--manifest",
-        default=str(Path(__file__).resolve().parents[3] / "dev" / "expected_skips.toml"),
+        default=str(Path(__file__).resolve().parents[3] / "tools" / "ci" / "expected_skips.toml"),
     )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
     args = parser.parse_args(argv)

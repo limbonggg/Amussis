@@ -16,8 +16,7 @@ from amussis.app.cli_support.lang_manifest import LANG_NAMES
 from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.cli_support.parser import cli_version_string
 from amussis.app.cli_support.parser import create_parser as _create_parser
-from amussis.app.commands.helpers.command_runtime import (
-    CommandRuntime, strip_embedded_state_config)
+from amussis.app.commands.helpers.command_runtime import CommandRuntime, read_only_mode, strip_embedded_state_config
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     refuse_empty_output_arg, refuse_empty_target_args, state_path,
@@ -47,8 +46,8 @@ from amussis.base.tooling import tool_hash_memo_scope
 from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.plan_state import plan_path_for_state
 from amussis import state_scoring as _state_scoring  # noqa: F401  (bootstrap: subscribes policy registration sync)
-from amussis.state_io import get_state_dir, resolve_state_path, state_dir_anchor
-from amussis.state_io import load_state
+from amussis.engine.state_api import load_state_read_only
+from amussis.state_io import get_state_dir, load_state, resolve_state_path, state_dir_anchor
 
 logger = logging.getLogger(__name__)
 
@@ -203,14 +202,14 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
         try:
             state_file = state_path(args)
             if state_file:
-                saved = load_state(state_file)
-                saved_path = scan_path_of(saved)
+                load = load_state_read_only if read_only_mode(args) else load_state
+                saved_path = scan_path_of(load(state_file))
                 if saved_path:
                     args.path = str((runtime_root / saved_path).resolve())
                     return
-        except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, CommandError) as exc:
             log_best_effort_failure(logger, "resolve default review path from saved state", exc)
-    lang = resolve_lang(args)
+    lang = resolve_lang(args, read_only=read_only_mode(args))
     default_path = get_default_scan_path(
         project_root=runtime_root,
         default_src=lang.default_src if lang else None,
@@ -220,13 +219,14 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
 
 def _load_shared_runtime(args: argparse.Namespace) -> None:
     """Load config/state and attach shared objects to parsed args."""
-    config = load_config(strip_config_fn=strip_embedded_state_config)
-
+    if (read_only := read_only_mode(args)) and args.command != "status":
+        return  # read-only review modes build their own runtime
+    strip = None if read_only else strip_embedded_state_config
+    config = load_config(read_only=read_only, strip_config_fn=strip)
     state_file = state_path(args)
-    state = load_state(state_file)
+    state = (load_state_read_only if read_only else load_state)(state_file)
     _apply_persisted_exclusions(args, config)
     _apply_gitignore_preference(config)
-
     args.runtime = CommandRuntime(config=config, state=state, state_path=state_file)
 
 

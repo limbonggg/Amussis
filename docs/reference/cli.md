@@ -1,7 +1,7 @@
 # CLI reference
 
 The `amussis` command surface: subcommands, streams, exit codes, and
-machine-readable output. For scoring rules see [scoring](../docs/scoring.md);
+machine-readable output. For scoring rules see [scoring](../scoring.md);
 for what the tool reads from a scanned repository see [trust](trust.md).
 
 ## Commands
@@ -311,5 +311,5 @@ in favour of their dedicated commands (`plugins trust`, `suppress`, `zone`).
 
 - [Trust model](trust.md) — operator-scoped settings, zones, plugins.
 - [CI usage](ci.md) — profiles, badge control, thresholds.
-- [Changelog](../CHANGELOG.md) — user-visible behavior changes.
-- [Agent workflow](../docs/SKILL.md) — the operating skill; copy it into your harness's skills directory.
+- [Changelog](../../CHANGELOG.md) — user-visible behavior changes.
+- [Agent workflow](../SKILL.md) — the operating skill; copy it into your harness's skills directory.

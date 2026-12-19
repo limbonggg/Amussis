@@ -509,11 +509,11 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
     """The upward-edge ceilings are policy values, pinned once here.
 
     They are not measurements: the ratchets above read them as allowances, so
-    editing one silently widens what passes. dev/ARCHITECTURE.md §3 tabulates
+    editing one silently widens what passes. docs/development/ARCHITECTURE.md §3 tabulates
     the same numbers; a change here must move the doc table in the same commit.
     """
     assert MAX_RUNTIME_UPWARD_EDGES == 5, (
-        "upward-edge ceiling changed — update dev/ARCHITECTURE.md §3 "
+        "upward-edge ceiling changed — update docs/development/ARCHITECTURE.md §3 "
         "(the ≤5 cap and the direction-rule prose) in the same change"
     )
     assert RUNTIME_UPWARD_BY_TARGET == {
@@ -522,7 +522,7 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
         "amussis.intelligence.review.dimensions.data": 2,
         "amussis.languages.framework": 1,
     }, (
-        "per-target upward ceilings changed — update dev/ARCHITECTURE.md §3 "
+        "per-target upward ceilings changed — update docs/development/ARCHITECTURE.md §3 "
         "(the Target/Ceiling table) in the same change"
     )
 
@@ -530,17 +530,17 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
 def test_cycle_budgets_match_the_architecture_record() -> None:
     """The cycle ceilings are policy values, not the measured graph state."""
     assert MAX_RUNTIME_MODULES_IN_CYCLES == 3, (
-        "runtime cycle module budget changed — update dev/ARCHITECTURE.md §3 "
+        "runtime cycle module budget changed — update docs/development/ARCHITECTURE.md §3 "
         "('1 runtime SCC holding 3 modules (largest 3)' sentence) in the "
         "same change"
     )
     assert MAX_RUNTIME_LARGEST_SCC == 3, (
-        "largest runtime SCC budget changed — update dev/ARCHITECTURE.md §3 "
+        "largest runtime SCC budget changed — update docs/development/ARCHITECTURE.md §3 "
         "('1 runtime SCC holding 3 modules (largest 3)' sentence) in the "
         "same change"
     )
     assert MAX_STATIC_CROSS_LAYER_MODULES == 0, (
-        "cross-layer cycle budget changed — update dev/ARCHITECTURE.md §3 "
+        "cross-layer cycle budget changed — update docs/development/ARCHITECTURE.md §3 "
         "('The cross-layer cycle budget is 0') in the same change"
     )
 
@@ -556,13 +556,13 @@ def test_root_edge_budgets_match_the_architecture_record() -> None:
             "L5 intelligence": 16,
         },
     }, (
-        "root-edge ceilings changed — update dev/ARCHITECTURE.md §3 "
+        "root-edge ceilings changed — update docs/development/ARCHITECTURE.md §3 "
         "(the per-layer ceiling row) in the same change"
     )
     # L6 app and root are the entry-point layers; adding any other layer here
     # would silently exempt its root edges from the budget above.
     assert UNBUDGETED_ROOT_SOURCES == {"L6 app", "root"}, (
-        "root-edge exemption set changed — update dev/ARCHITECTURE.md §3 "
+        "root-edge exemption set changed — update docs/development/ARCHITECTURE.md §3 "
         "('L6 and root-to-root edges are measured and printed but deliberately "
         "unbudgeted' paragraph and its `UNBUDGETED_ROOT_SOURCES` sentence) in "
         "the same change"
@@ -579,7 +579,7 @@ def test_facade_budgets_match_the_architecture_record() -> None:
         "scoring": 25,
         "framework": 0,
     }, (
-        "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "
+        "facade bypass budgets changed — update docs/development/ARCHITECTURE.md §4 "
         "(the Budget column) in the same change"
     )
 

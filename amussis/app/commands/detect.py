@@ -21,6 +21,7 @@ from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, display_entries
 from amussis.base.registry import DETECTORS
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.languages.framework import LangRunOverrides, make_lang_run
 
 _DETECT_FLAG_SUPPORT: dict[str, dict[str, frozenset[str]]] = {
@@ -256,8 +257,8 @@ def _unknown_detector_message(
             f"Unknown direct detector for {lang_name}: {detector_input}\n"
             f"  `{normalized}` is a scan/show detector, but this language does not "
             "expose it as a direct `detect` command.\n"
-            f"  Run: amussis scan --path {scan_path}\n"
-            f"  Then inspect: amussis show {normalized}\n"
+            f"  Run: amussis scan --path {quote_shell_arg(str(scan_path))}\n"
+            f"  Then inspect: amussis show {quote_shell_arg(normalized)}\n"
             f"  Available direct detectors: {available}"
         )
     return (
@@ -433,6 +434,9 @@ def cmd_detect(args: argparse.Namespace) -> None:
     if not getattr(args, "json", False):
         scan_path = getattr(args, "path", ".") or "."
         print(
-            colorize(f"\n  Next command: `amussis scan --path {scan_path}`", "dim"),
+            colorize(
+                f"\n  Next command: `amussis scan --path {quote_shell_arg(str(scan_path))}`",
+                "dim",
+            ),
             file=sys.stderr,
         )

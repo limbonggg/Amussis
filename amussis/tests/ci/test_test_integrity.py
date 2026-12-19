@@ -47,7 +47,7 @@ every test module in the project:
    observes it only on a host where the guard actually fires — on healthy CI
    the same guard is silent, so a new one can be merged unreviewed.  Every
    site must be registered as a ``module`` entry in
-   ``dev/expected_skips.toml``; registration is what makes the guard a
+   ``tools/ci/expected_skips.toml``; registration is what makes the guard a
    reviewed decision rather than a latent one.
 
 Scanning covers every module pytest is configured to run (``testpaths`` in
@@ -329,7 +329,7 @@ def _module_entry_skip_reasons(tree: ast.Module) -> list[str]:
     A module-scope skip suppresses every test in the module.  The JUnit gate
     only sees it when the guard fires on the host that produced the report, so
     a latent guard passes healthy CI unregistered.  Every site must therefore
-    be registered in ``dev/expected_skips.toml`` by
+    be registered in ``tools/ci/expected_skips.toml`` by
     ``test_every_module_entry_skip_is_registered``.  Function and class bodies
     are skipped: a skip there affects one test, which the manifest already
     covers through ordinary node ids.
@@ -1160,13 +1160,13 @@ def test_every_module_entry_is_actually_a_module_skip() -> None:
 
     registered = {
         entry.key
-        for entry in sm.load_manifest(REPO_ROOT / "dev" / "expected_skips.toml")
+        for entry in sm.load_manifest(REPO_ROOT / "tools" / "ci" / "expected_skips.toml")
         if entry.is_module
     }
     found = set(scan().module_entry_skips)
     stale = sorted(registered - found)
     assert not stale, (
-        "these module entries in dev/expected_skips.toml have no module-scope "
+        "these module entries in tools/ci/expected_skips.toml have no module-scope "
         "skip construct in the tree, so they pre-approve every future skip "
         "in the module:\n  " + "\n  ".join(stale)
     )
@@ -1185,14 +1185,14 @@ def test_every_module_entry_skip_is_registered() -> None:
 
     registered = {
         entry.key
-        for entry in sm.load_manifest(REPO_ROOT / "dev" / "expected_skips.toml")
+        for entry in sm.load_manifest(REPO_ROOT / "tools" / "ci" / "expected_skips.toml")
         if entry.is_module
     }
     found = scan().module_entry_skips
     unregistered = sorted(set(found) - registered)
     assert not unregistered, (
         "these modules skip at module scope but are not registered in "
-        "dev/expected_skips.toml, so on a host whose dependencies are missing "
+        "tools/ci/expected_skips.toml, so on a host whose dependencies are missing "
         "the whole module deselects itself in silence (the JUnit gate cannot "
         "see a collection abort). Add a module = entry with the matching "
         "condition:\n  "

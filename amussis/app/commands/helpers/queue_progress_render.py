@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.rounding import display_score_int
+from amussis.base.shell_quoting import quote_shell_arg
 
 
 def format_plan_delta(live: float, frozen: float) -> str:
@@ -105,11 +106,12 @@ def format_queue_block(
         )
 
     if breakdown.focus_cluster:
+        quoted_focus = quote_shell_arg(breakdown.focus_cluster)
         if getattr(breakdown, "focus_ephemeral", False):
             lines.append(
                 (
                     f"  Drill-in is ephemeral (--cluster) — exit by dropping the flag."
-                    f" · Cluster details: `amussis next --cluster {breakdown.focus_cluster} --count 10`",
+                    f" · Cluster details: `amussis next --cluster {quoted_focus} --count 10`",
                     "dim",
                 )
             )
@@ -117,7 +119,7 @@ def format_queue_block(
             lines.append(
                 (
                     f"  Unfocus: `amussis plan focus --clear`"
-                    f" · Cluster details: `amussis next --cluster {breakdown.focus_cluster} --count 10`",
+                    f" · Cluster details: `amussis next --cluster {quoted_focus} --count 10`",
                     "dim",
                 )
             )

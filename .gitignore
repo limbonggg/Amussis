@@ -54,7 +54,7 @@ pytest*.xml
 tasks/
 /scripts/
 cotton-amussis/
-dev/website/
+docs/website/
 
 # Hermes agent runtime (local plugin tree, not part of this project)
 .hermes/

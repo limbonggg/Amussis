@@ -470,5 +470,5 @@ cryptographically instead of taking the operator's word for it.
 
 - [CLI reference](cli.md) — streams, exit codes, JSON output.
 - [CI usage](ci.md) — profiles and badge control.
-- [Scoring](../docs/scoring.md) — how the strict score treats wontfix and
+- [Scoring](../scoring.md) — how the strict score treats wontfix and
   resolved findings.

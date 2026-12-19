@@ -55,7 +55,7 @@ endif
 sync-docs:
 	mkdir -p amussis/data/global
 	find amussis/data/global -maxdepth 1 -type f -name '*.md' -delete
-	cp docs/*.md amussis/data/global/
+	cp docs/SKILL.md docs/scoring.md amussis/data/global/
 
 # Hooks live in the *common* gitdir. In a linked worktree `.git` is a file, so
 # a hardcoded `.git/hooks` is "Not a directory"; `git rev-parse --git-path
@@ -137,7 +137,7 @@ package-smoke: check-build-tools
 	. .pkg-smoke/$(VENV_BIN)/activate && \
 		WHEEL=$$(python -c "import glob,os; print(max(glob.glob('dist/amussis-*.whl'), key=os.path.getmtime))") && \
 		python -m pip install "$$WHEEL[full]" -c requirements/ci.txt && \
-		python -c "from importlib.resources import files; from pathlib import Path; docs=Path('docs'); bundled=files('amussis.data.global'); names=sorted(p.name for p in docs.glob('*.md')); assert names; missing=[name for name in names if not bundled.joinpath(name).is_file()]; assert not missing, f'missing bundled docs: {missing}'; mismatched=[name for name in names if bundled.joinpath(name).read_text(encoding='utf-8') != (docs / name).read_text(encoding='utf-8')]; assert not mismatched, f'mismatched bundled docs: {mismatched}'" && \
+		python -c "from importlib.resources import files; from pathlib import Path; docs=Path('docs'); names=['SKILL.md','scoring.md']; bundled=files('amussis.data.global'); missing=[name for name in names if not bundled.joinpath(name).is_file()]; assert not missing, f'missing bundled docs: {missing}'; mismatched=[name for name in names if bundled.joinpath(name).read_text(encoding='utf-8') != (docs / name).read_text(encoding='utf-8')]; assert not mismatched, f'mismatched bundled docs: {mismatched}'; extra=sorted(p.name for p in bundled.iterdir() if p.name.endswith('.md') and p.name not in names); assert not extra, f'extra bundled docs: {extra}'" && \
 		python -c "import importlib.metadata as m,sys; extras=set(m.metadata('amussis').get_all('Provides-Extra') or []); required={'full','treesitter','python-security','scorecard'}; missing=required-extras; print('missing extras metadata:', sorted(missing)) if missing else None; sys.exit(1 if missing else 0)" && \
 		amussis --help > /dev/null
 	$(RM_RF) .pkg-smoke

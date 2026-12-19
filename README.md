@@ -47,6 +47,72 @@ Amussis is a whole-repository health scanner with a memory. It scores what is wr
 
 You install it; your agent runs it. Amussis is for agent-assisted development on a codebase you intend to keep. It is not a linter replacement: it runs the tools you already have, adds review, and tracks whether the codebase actually improves.
 
+## Quickstart
+
+Requires Python 3.11+ and a project you want to scan. The base install has zero runtime dependencies; `[full]` adds the optional detector and reporter dependencies.
+
+Install with the one-line installer (Linux/macOS; bootstraps `uv` into `~/.local/bin` when missing, never uses `sudo`, and installs `[full]` by default):
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/limbonggg/Amussis/main/install.sh | sh
+amussis --version   # prints the version and exits 0 — install proof
+amussis scan --path .
+```
+
+The installer pulls from Git. For a reproducible install, pass a tag or commit with `sh -s -- --ref <tag-or-commit>`, or use the direct commands in the details below.
+
+`scan` prints the score, the dimension table, and the instructions your agent should follow. The full instructions print by default after every scan; suppress them with `AMUSSIS_AGENT=0` (or any of `false`, `no`, `off`). Then:
+
+```bash
+amussis status       # dashboard: scores, dimensions, queue
+amussis next         # the one item to do now
+amussis gate --min-strict 85  # policy-as-code quality gate (also --max-t1, --policy FILE)
+amussis trend        # historical score velocity and regression analytics
+amussis state stats  # inspect the active state storage backend
+amussis state migrate --to sqlite  # migrate JSON state to SQLite WAL (or --to json)
+```
+
+For incremental result updates after a full scan, run `amussis scan --changed-since main`: it analyzes the full project corpus (preserving full-project denominators and avoiding false test-gap or orphan findings), then upserts findings for changed files and resolves findings for deleted or renamed-away files. External linters still run project-wide. You can also ingest LCOV/Cobertura coverage via `--coverage-report FILE`. Independent detector phases run in parallel by default; set `AMUSSIS_SCAN_WORKERS=1` to force sequential execution.
+
+Everything a script or agent needs to verify is grep-able:
+
+```bash
+amussis --version   # prints the version and exits 0 — install proof
+amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
+                                                  # with findings — or when only
+                                                  # the run-scan step remains;
+                                                  # 3 while other items remain
+```
+
+A scan that runs exits 0 regardless of what it finds — exit codes carry
+workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
+One more scan exit `3` is not the queue gate: no supported code under the
+scan path. The full taxonomy: [docs/reference/cli.md](docs/reference/cli.md).
+
+<details>
+<summary>Work from a checkout</summary>
+
+```bash
+git clone https://github.com/limbonggg/Amussis.git
+cd Amussis
+python -m venv .venv
+. .venv/bin/activate
+pip install -e ".[full]"
+```
+
+</details>
+
+<details>
+<summary>Direct install with uv, uvx, or pip</summary>
+
+```bash
+uv tool install --no-config --python 3.11 "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
+uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussis --help
+pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
+```
+
+</details>
+
 ## Demo
 
 Real output from a two-file Python fixture (5 lines of code), not this
@@ -97,72 +163,6 @@ $ amussis next
   <sub>Scan → execute → rescan. Reviews and planning/triage are opt-in; the rescan is what verifies a fix.</sub>
 </p>
 
-## Quickstart
-
-Requires Python 3.11+ and a project you want to scan. The base install has zero runtime dependencies; `[full]` adds the optional detector and reporter dependencies.
-
-Install from Git (there is no package-index release yet):
-
-```bash
-pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
-```
-
-From the project you want to scan:
-
-```bash
-amussis scan --path .
-```
-
-`scan` prints the score, the dimension table, and the instructions your agent should follow. The full instructions print by default after every scan; suppress them with `AMUSSIS_AGENT=0` (or any of `false`, `no`, `off`). Then:
-
-```bash
-amussis status       # dashboard: scores, dimensions, queue
-amussis next         # the one item to do now
-amussis gate --min-strict 85  # policy-as-code quality gate (also --max-t1, --policy FILE)
-amussis trend        # historical score velocity and regression analytics
-amussis state stats  # inspect the active state storage backend
-amussis state migrate --to sqlite  # migrate JSON state to SQLite WAL (or --to json)
-```
-
-For incremental result updates after a full scan, run `amussis scan --changed-since main`: it analyzes the full project corpus (preserving full-project denominators and avoiding false test-gap or orphan findings), then upserts findings for changed files and resolves findings for deleted or renamed-away files. External linters still run project-wide. You can also ingest LCOV/Cobertura coverage via `--coverage-report FILE`. Independent detector phases run in parallel by default; set `AMUSSIS_SCAN_WORKERS=1` to force sequential execution.
-
-Everything a script or agent needs to verify is grep-able:
-
-```bash
-amussis --version   # prints the version and exits 0 — install proof
-amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
-                                                  # with findings — or when only
-                                                  # the run-scan step remains;
-                                                  # 3 while other items remain
-```
-
-A scan that runs exits 0 regardless of what it finds — exit codes carry
-workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
-One more scan exit `3` is not the queue gate: no supported code under the
-scan path. The full taxonomy: [reference/cli.md](reference/cli.md).
-
-<details>
-<summary>Work from a checkout</summary>
-
-```bash
-git clone https://github.com/limbonggg/Amussis.git
-cd Amussis
-python -m venv .venv
-. .venv/bin/activate
-pip install -e ".[full]"
-```
-
-</details>
-
-<details>
-<summary>Try it with uv</summary>
-
-```bash
-uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussis --help
-```
-
-</details>
-
 ## Hand it to your agent
 
 Before pasting, the operator (not the agent) initializes an operator-scoped review anchor key with `amussis review --init-key` (stored outside the repo with mode `0600`) or exports a 32+ character secret via `export AMUSSIS_REVIEW_ANCHOR_KEY="<the secret>"`. It is the HMAC key that makes review imports trusted; it must never appear in the repository, in chat, or in any paste. Then paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
@@ -176,7 +176,7 @@ Trusted review imports rely on an operator-configured review anchor key
 trusted review import is needed, STOP and ask the operator to configure one
 themselves — never invent, generate, or write down a key yourself.
 
-pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/limbonggg/Amussis/main/install.sh | sh
 amussis skill install
 
 First — before anything else — read the skill file that just landed
@@ -202,7 +202,7 @@ clear, not a blocker. Stop when `amussis next` reports no matching items and
 blockers instead of working around them.
 ```
 
-The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill version starts at v1 for the 0.1.2 baseline (reset from the pre-release v53 counter): if an existing install carries a pre-0.1.2 stamp above v1, `amussis skill install` refuses it as newer, so rerun once with `amussis skill install --force` to adopt the 0.1.2 baseline.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill version is v3 on the 0.1.2 line (reset below the pre-release v53 counter; this update advances v2 to v3): if an existing install carries a pre-0.1.2 stamp above v3, `amussis skill install` refuses it as newer, so rerun once with `amussis skill install --force` to adopt the 0.1.2 line.
 
 ## How the loop works
 
@@ -275,7 +275,7 @@ jobs:
       - run: amussis status --json
 ```
 
-`--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](reference/ci.md) for profiles, badge control, and thresholds.
+`--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](docs/reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](docs/reference/ci.md) for profiles, badge control, and thresholds.
 
 ## Scanning untrusted code
 
@@ -285,12 +285,11 @@ Amussis analyzes code it did not write. Scanning a Rust workspace runs
 running `cargo check` yourself. Scan prints a preflight warning listing any
 `build.rs`, proc-macro crates, and `.cargo/config.toml` it found; do not
 scan a Rust tree you would not build. See the
-[trust model](reference/trust.md#repository-build-code-executed-by-scans).
+[trust model](docs/reference/trust.md#repository-build-code-executed-by-scans).
 
 ## When not to use it
 
 - **You want a diff-only linter.** Amussis scores the whole project and compares runs; `--changed-since <git-ref>` updates findings for changed and deleted files after a full baseline scan using full-project evidence, not diff-only linting. Full scans remain the source of truth.
-- **You need a package-index release.** There is none yet; install from source.
 - **You cannot run an LLM.** Subjective review needs a reviewing agent with LLM access and tokens; Amussis prepares the packet and imports the result, but never calls the model itself. Without that agent, only the mechanical pool scores.
 - **You have a monorepo of unrelated projects.** Scan each coherent project path separately; scanning the parent mixes state and path context.
 
@@ -298,12 +297,13 @@ scan a Rust tree you would not build. See the
 
 | Doc | What it covers |
 | --- | --- |
-| [CLI reference](reference/cli.md) | Commands, streams, exit codes, JSON output |
+| [Documentation index](docs/README.md) | Full documentation tree: user reference, contributing, and development |
+| [CLI reference](docs/reference/cli.md) | Commands, streams, exit codes, JSON output |
 | [Scoring](docs/scoring.md) | Pools, dimensions, resolution kinds |
-| [Trust model](reference/trust.md) | Operator configuration, zones, plugins |
-| [CI usage](reference/ci.md) | Profiles, badge control, thresholds |
+| [Trust model](docs/reference/trust.md) | Operator configuration, zones, plugins |
+| [CI usage](docs/reference/ci.md) | Profiles, badge control, thresholds |
 | [Agent skill](docs/SKILL.md) | The full operating workflow |
-| [Stability contract](reference/stability.md) | SemVer guarantees, CLI exit codes, JSON envelopes, SDK & state schema |
+| [Stability contract](docs/reference/stability.md) | SemVer guarantees, CLI exit codes, JSON envelopes, SDK & state schema |
 | [Changelog](CHANGELOG.md) | Release notes |
 
 <hr>

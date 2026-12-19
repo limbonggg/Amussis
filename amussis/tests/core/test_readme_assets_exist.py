@@ -23,7 +23,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 README = REPO_ROOT / "README.md"
-RELEASE_TEMPLATE = REPO_ROOT / "dev" / "release" / "RELEASE_NOTES_TEMPLATE.md"
+RELEASE_TEMPLATE = REPO_ROOT / "docs" / "development" / "release" / "RELEASE_NOTES_TEMPLATE.md"
 
 # Brand assets the release template addresses on the canonical host.  These
 # are the contract the README hero and the template both depend on.

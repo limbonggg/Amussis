@@ -245,7 +245,7 @@ jobs:
         #
         # Two checks, because neither alone is right:
         #   1. import the package directly — the only ground truth.
-        #   2. check the report against dev/expected_skips.toml. Matching
+        #   2. check the report against tools/ci/expected_skips.toml. Matching
         #      ABSENCE phrasings in skip messages was wrong in both directions:
         #      it flagged ~365 of 384 skips on a healthy run (the negative tests
         #      in test_treesitter_degradation.py skip on a healthy host with
@@ -346,7 +346,7 @@ jobs:
         #
         # Two checks, because neither alone is right:
         #   1. import the package directly — the only ground truth.
-        #   2. check the report against dev/expected_skips.toml. Matching
+        #   2. check the report against tools/ci/expected_skips.toml. Matching
         #      ABSENCE phrasings in skip messages was wrong in both directions:
         #      it flagged ~365 of 384 skips on a healthy run (the negative tests
         #      in test_treesitter_degradation.py skip on a healthy host with

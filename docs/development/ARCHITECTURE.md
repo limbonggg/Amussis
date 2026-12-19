@@ -1,12 +1,12 @@
 # Architecture Record
 
-Hand-maintained, and deliberately outside `docs/`: the Markdown files in
-`docs/` are the **hand-authored sources** for the user-facing skill
-documents. `make sync-docs` copies them verbatim into `amussis/data/global/`,
+Hand-maintained internal record under `docs/development/`. The runtime skill
+documents `docs/SKILL.md` and `docs/scoring.md` are the **hand-authored
+sources** copied verbatim by `make sync-docs` into `amussis/data/global/`,
 which is where the package ships them; agents read or copy `SKILL.md` into
 their harness's skills directory themselves — Amussis generates nothing and
-fetches nothing over the network. An internal architecture record is not a
-user-facing skill document, so it lives here instead.
+fetches nothing over the network. This architecture record is contributor
+documentation, not a runtime skill document.
 
 Everything below was read out of the code, not decided in advance; §7 names the
 checks that fail when it goes stale.
@@ -69,7 +69,7 @@ Four notes that are easy to get wrong:
 * **`amussis/data/` and `amussis/tests/` are outside the model**, not
   unplaced-and-forgotten: both are in `arch_graph.EXCLUDE_DIRS`, so neither
   appears in the import graph at all. `data/global/*.md` is the bundled copy
-  of the hand-authored `docs/*.md` (`make sync-docs`);
+  of the hand-authored runtime docs (`docs/SKILL.md`, `docs/scoring.md`) (`make sync-docs`);
   `tests/` is the test tree and is the one target the import-linter forbids —
   no runtime layer may import `amussis.tests`.
 * `languages/framework.py` is a **module**, not the `_framework` package, so the
@@ -476,7 +476,7 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
 | three import-linter contracts (runtime ↛ tests, engine ↛ app, intelligence ↛ app) | `make arch` |
 | `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
 | 31 language plugins (8 full + 23 generic) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
-| `docs/*.md` are hand-authored sources bundled into `data/global/` | `amussis/tests/commands/test_bundled_sync.py` |
+| `docs/SKILL.md` and `docs/scoring.md` are hand-authored runtime docs bundled into `data/global/` | `amussis/tests/commands/test_bundled_sync.py` |
 
 Nothing pins the prose. When a ratchet budget changes, update this file in the
 same change — a stale map is worse than no map, because it is believed.

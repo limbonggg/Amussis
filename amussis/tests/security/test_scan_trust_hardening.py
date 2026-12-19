@@ -74,7 +74,7 @@ def test_preflight_silent_without_rust_build_surface(tmp_path: Path, capsys) -> 
 
 def test_trust_and_readme_document_cargo_build_execution() -> None:
     root = Path(__file__).resolve().parents[3]
-    trust = (root / "reference" / "trust.md").read_text(encoding="utf-8")
+    trust = (root / "docs" / "reference" / "trust.md").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
     for doc in (trust, readme):
         lowered = doc.lower()
@@ -144,9 +144,10 @@ def test_run_tool_result_refuses_bare_unresolvable_without_executing(
 
 
 def test_shell_arm_rewrites_leading_bare_tool_outside_tree(tmp_path: Path) -> None:
-    # Generic tools ship ``dialyzer ... 2>&1``: the shell arm must rewrite
-    # argv0 to the resolved outside-tree path, never leave it bare for the
-    # shell's cwd-first lookup (Windows CreateProcess).
+    # A third-party shell-meta command (unquoted ``2>&1``) still reaches
+    # the shell arm, which must rewrite argv0 to the resolved outside-tree
+    # path, never leave it bare for the shell's cwd-first lookup (Windows
+    # CreateProcess).
     repo = tmp_path / "repo"
     repo.mkdir()
     _executable(repo / "dialyzer", "echo hijacked\n")

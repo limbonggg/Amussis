@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import ntpath
 import os
-import re
 import shlex
 import subprocess  # nosec B404
 import sys
@@ -36,7 +35,6 @@ from amussis.languages._framework.generic_parts.parsers import ToolParserError
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
 ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 
-_SHELL_META_CHARS = re.compile(r"[|&;<>()$`\n]")
 logger = logging.getLogger(__name__)
 
 
@@ -206,7 +204,7 @@ def resolve_command_argv(
     interpreter_argv = _direct_interpreter_argv(cmd)
     if interpreter_argv is not None:
         return interpreter_argv
-    if _SHELL_META_CHARS.search(cmd):
+    if _has_unquoted_shell_meta(cmd):
         return _resolve_shell_command(cmd, scan_root)
     try:
         argv = _split_command_string(cmd)
@@ -227,16 +225,17 @@ def _resolve_shell_command(
 ) -> list[str]:
     """Resolve a shell-meta command's leading bare tool outside the tree.
 
-    Generic tools ship commands like ``dialyzer --src -r . 2>&1`` or
-    ``find . -name '*.sh' | xargs shellcheck -f gcc 2>/dev/null``; the
-    shell metachars route them through ``/bin/sh -c`` (``cmd.exe /c``) with cwd at
-    the scan root, where a planted ``dialyzer.exe``/``zig.exe`` would
-    still win. Rewrite the leading bare token to its resolved absolute
-    path before handing the string to the shell; a bare leading token
-    that does not resolve outside *scan_root* fails closed to the
-    unresolvable marker (``run_tool_result`` reports tool_not_found
-    without executing). Commands whose leading token is a path, or
-    with no scan root, keep the historical shell argv.
+    Third-party tool specs may ship shell-meta commands like
+    ``find . -name '*.sh' | xargs shellcheck -f gcc 2>/dev/null``; built-in
+    adapters avoid shell metacharacters. The shell metachars route such
+    specs through ``/bin/sh -c`` (``cmd.exe /c``) with cwd at the scan
+    root, where a planted ``find.exe``/``xargs.exe`` would still win.
+    Rewrite the leading bare token to its resolved absolute path before
+    handing the string to the shell; a bare leading token that does not
+    resolve outside *scan_root* fails closed to the unresolvable marker
+    (``run_tool_result`` reports tool_not_found without executing). Commands
+    whose leading token is a path, or with no scan root, keep the historical
+    shell argv.
 
     A quoted running-interpreter path is not an ordinary bare token
     for this rewrite: whitespace-splitting it would sever a spaced

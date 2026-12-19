@@ -24,6 +24,7 @@ import pytest
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 from amussis.languages._framework.generic_parts.tool_runner import (
+    _direct_interpreter_argv,
     resolve_command_argv,
     run_tool_result,
 )
@@ -235,26 +236,41 @@ def test_interpreter_with_unquoted_shell_operator_stays_shell_routed():
         assert argv == ["/bin/sh", "-c", cmd]
 
 
+def test_quoted_shell_meta_r_expression_runs_direct_argv(tmp_path):
+    # R lintr's -e expression contains quoted parentheses. They are data,
+    # not shell syntax, so the command must reach the runner as direct argv.
+    cmd = "Rscript -e \"lintr::lint_dir('.')\""
+    with patch(
+        "amussis.languages._framework.generic_parts.tool_runner.resolve_tool_path",
+        return_value="/usr/bin/Rscript",
+    ):
+        argv = resolve_command_argv(cmd, scan_root=tmp_path)
+
+    assert argv == ["/usr/bin/Rscript", "-e", "lintr::lint_dir('.')"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX path identity only")
 def test_backslash_spelled_interpreter_is_not_direct_on_posix():
     # ntpath forms must not leak into POSIX verification: a
     # backslash-spelled copy of the POSIX interpreter path is not
-    # the running interpreter here, so quoted-meta payload handling
-    # stays on the shell arm instead of going direct.
+    # the running interpreter here, so it must not take the
+    # running-interpreter shortcut. Quoted payload metacharacters
+    # are data for direct tokenization, so the command falls to the
+    # generic direct-argv path rather than the shell arm.
     code = "import json; print('[]')"
     backslash_exe = sys.executable.replace("/", "\\")
     cmd = f"{shlex.quote(backslash_exe)} -P -c {shlex.quote(code)}"
 
-    argv = resolve_command_argv(cmd)
-
-    assert argv == ["/bin/sh", "-c", cmd]
+    assert _direct_interpreter_argv(cmd) is None
+    assert resolve_command_argv(cmd) == [backslash_exe, "-P", "-c", code]
 
 
 def test_bare_python_name_with_meta_payload_is_not_direct_interpreter(tmp_path):
-    # The direct-argv path is only for the verified running
+    # The direct-interpreter path is only for the verified running
     # interpreter path. A bare `python` can be a repo-planted binary
-    # under the scan cwd on Windows, so it keeps the existing
-    # shell/unresolvable handling instead of executing directly.
+    # under the scan cwd on Windows, so it must go through the
+    # outside-tree lookup (or refuse) instead of being accepted as
+    # the running interpreter verbatim.
     code = "import json; print('[]')"
     cmd = f"python -c {shlex.quote(code)}"
 

@@ -9,12 +9,12 @@ Two meta-rules before everything else:
 
 1. **Verify against code, not docs.** Where docs and code disagree, the code
    wins — `tools/arch/arch_graph.py::layer_of()` is the definition of the
-   layer model, and `dev/ARCHITECTURE.md` §7 names which test fails when a
+   layer model, and `docs/development/ARCHITECTURE.md` §7 names which test fails when a
    claim goes stale.
 2. **Keep this file alive.** When you change a command, convention, gate, or
    structure documented here, update this file in the same commit. Stale
    instructions are worse than none — agents follow them silently. Depth
-   lives in `dev/`; this file is the map, not the territory.
+   lives in `docs/development/`; this file is the map, not the territory.
 
 ## Project Overview
 
@@ -25,7 +25,7 @@ security) with LLM-driven subjective review (naming, abstractions, contracts,
 error handling) into one strict score, and drives an agent through a
 persistent, prioritized work queue — one fix at a time, verified by rescanning.
 
-Load-bearing design stances (`dev/DEVELOPMENT_PHILOSOPHY.md` — read it before
+Load-bearing design stances (`docs/development/DEVELOPMENT_PHILOSOPHY.md` — read it before
 proposing any new abstraction):
 
 - **Agent-first.** The primary user is an AI agent, not a human; when the two
@@ -100,7 +100,7 @@ sanctioned entry point. `_plan.lifecycle` is exempt by design. Same pattern
 for languages: import `amussis.languages.framework`, not broad
 `languages._framework.*` paths.
 
-**Data flow** (authoritative map: `dev/ARCHITECTURE.md` §6):
+**Data flow** (authoritative map: `docs/development/ARCHITECTURE.md` §6):
 
 ```
 scan:   LangRun phases (extractors → detectors → normalize) → generate_issues
@@ -139,7 +139,7 @@ Invariants you must not break:
 - **Completion authority:** only explicit user actions (`plan resolve`,
   `plan skip --permanent`, `plan reopen`) complete queue items. Scans and
   review imports may add or reopen work but never silently complete it
-  (`dev/QUEUE_LIFECYCLE.md`). Queue lifecycle: `scan → review → workflow →
+  (`docs/development/QUEUE_LIFECYCLE.md`). Queue lifecycle: `scan → review → workflow →
   triage → execute → scan`; non-objective items carry ID prefixes
   `workflow::*`/`triage::*`/`subjective::*`/`strategy::*` (`SYNTHETIC_PREFIXES`
   in `engine/_state/issue_semantics.py`, re-exported by `_plan/constants.py`) plus `review::*`/`concerns::*` for
@@ -163,14 +163,15 @@ Invariants you must not break:
 | `amussis/intelligence/review/` | review packets, dimension payloads, import — **no LLM call happens here**; the reviewing agent is external to the package, which only prepares and consumes artifacts |
 | `amussis/languages/` | `_framework/` plugin machinery + 31 `<lang>/` plugins with `review_data/*.json`; colocated language tests are packaged and collected by contract |
 | `amussis/tests/` | test tree mirroring the package layout |
-| `docs/` | **hand-authored** skill/scoring sources — edit these, never the copies |
-| `amussis/data/global/` | bundled byte-copies of `docs/*.md` (`make sync-docs`); never edit directly |
-| `reference/` | user-facing reference (`cli.md` incl. exit-code taxonomy, `trust.md`, `ci.md`) |
-| `dev/` | contributor internals docs + `expected_skips.toml` — the depth this file routes to |
+| `docs/` | documentation tree: runtime skill/scoring sources (`SKILL.md`, `scoring.md`), user reference (`reference/`), and contributor docs (`development/`) |
+| `amussis/data/global/` | bundled byte-copies of `docs/SKILL.md` and `docs/scoring.md` (`make sync-docs`); never edit directly |
+| `docs/reference/` | user-facing reference (`cli.md` incl. exit-code taxonomy, `trust.md`, `ci.md`, `stability.md`) |
+| `docs/development/` | contributor internals docs — the depth this file routes to |
+| `tools/ci/` | CI skip manifest and collection floor baseline (`expected_skips.toml`, `collection_baseline.toml`) |
 | `tools/arch/` | architecture instruments — deliberately *not* under `amussis/tests/` |
 | `.github/scripts/` | `scan_blobs.py` (binary gate), `roslyn_stub.py` (C# CI shim) |
 
-**Where do I put this?** (`dev/PACKAGE_INTERNALS.md` is authoritative)
+**Where do I put this?** (`docs/development/PACKAGE_INTERNALS.md` is authoritative)
 
 - New detector → `engine/detectors/` — pure algorithm, no language imports
 - New command → `app/commands/` — command routing, argparse orchestration and UX (confirmations, display, prompts); domain logic and state belong below
@@ -218,8 +219,8 @@ before calling work done; `make ci` before pushing:
 | `make tests-full` | **identical invocation** — the only difference is install-side: CI installs `.[full]` first; locally you must too, or extras-dependent tests skip |
 | `make ci-fast` / `make ci` | lint + typecheck + arch + ci-contracts + tests / + tests-full + package-smoke |
 | `make scan-blobs` | binary/encoded-payload gate over all tracked files |
-| `make package-smoke` | build wheel → twine check → install into throwaway venv → assert bundled docs byte-match `docs/` (POSIX-only) |
-| `make sync-docs` | delete + re-copy `docs/*.md` → `amussis/data/global/` |
+| `make package-smoke` | build wheel → twine check → install into throwaway venv → assert `docs/SKILL.md` and `docs/scoring.md` byte-match the bundled copies (POSIX-only) |
+| `make sync-docs` | delete + re-copy `docs/SKILL.md` and `docs/scoring.md` → `amussis/data/global/` |
 | `make arch-timing` / `make integration-roslyn` | scheduled CI only, never merge gates |
 
 Practical notes:
@@ -249,7 +250,7 @@ Practical notes:
 - **Error handling.** `CommandError` and subclasses live in
   `amussis/base/exception_sets.py`, each carrying a `default_exit_code` and a
   machine `code` token. Exit codes: **0 success / 1 failure / 2 usage /
-  3 blocked-gate / 130 interrupt** (`reference/cli.md`). Helpers raise — they
+  3 blocked-gate / 130 interrupt** (`docs/reference/cli.md`). Helpers raise — they
   never call `sys.exit()`; `cli.main` is the single funnel (and emits machine
   error documents for `--json` commands). Example: `ScanRequiredError` →
   exit 3, "No scans yet. Run: amussis scan".
@@ -311,7 +312,7 @@ Practical notes:
   are compatibility facades. **Command modules never introduce ad-hoc persisted
   fields.** Everything the tool remembers lives
   under `.amussis/`; durability guarantees are enumerated in
-  `dev/ARCHITECTURE.md` §5. Operator-scoped config lives outside the project
+  `docs/development/ARCHITECTURE.md` §5. Operator-scoped config lives outside the project
   (`~/.config/amussis/config.json`); `OPERATOR_SCOPE_KEYS` decide what the
   tool *does* — a scanned repo cannot set them, and `config set` is
   deny-by-default in operator scope. The twelve keys are `trust_plugins`,
@@ -326,7 +327,7 @@ Practical notes:
   bypasses, cycle budgets, lint rules) is pinned by a test, and
   `test_ratchet_assertions_still_exist` fails if you delete or rename a guard
   without removing it from the pinned set in the same commit. When a budget
-  changes, update `dev/ARCHITECTURE.md` in the same change — "a stale map is
+  changes, update `docs/development/ARCHITECTURE.md` in the same change — "a stale map is
   worse than no map."
 
 ## Important Files
@@ -335,17 +336,17 @@ Depth routing — read these before non-trivial work in their area:
 
 | File | Why it matters |
 | --- | --- |
-| `dev/ARCHITECTURE.md` | authoritative decision record: layers, budgets, state durability guarantees, pipeline map |
-| `dev/PACKAGE_INTERNALS.md` | layout, domain glossary (Finding/Tier/Zone/Dimension/Phase/Concern/Plan), contracts, non-obvious behavior |
-| `dev/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
-| `dev/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
+| `docs/development/ARCHITECTURE.md` | authoritative decision record: layers, budgets, state durability guarantees, pipeline map |
+| `docs/development/PACKAGE_INTERNALS.md` | layout, domain glossary (Finding/Tier/Zone/Dimension/Phase/Concern/Plan), contracts, non-obvious behavior |
+| `docs/development/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
+| `docs/development/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
 | `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
 | `amussis/app/commands/registry.py` | the 21-command handler map; new commands register here |
 | `amussis/app/skill_docs.py` | the `SKILL_VERSION` stamp constant — see docs discipline below |
 | `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
 | `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |
 | `amussis/conftest.py` + `amussis/tests/_hermetic_state.py` | the test hermeticity layer — read before writing any test |
-| `dev/expected_skips.toml` | skip manifest enforced in both directions + collection floors |
+| `tools/ci/expected_skips.toml` | skip manifest enforced in both directions + collection floors |
 | `requirements/ci.txt` | pinned CI toolchain; a CI-only failure is usually a version/extras difference, not a wrong test |
 | `CHANGELOG.md` | user-visible changes need an `[Unreleased]` bullet (Keep a Changelog) |
 
@@ -359,10 +360,13 @@ Depth routing — read these before non-trivial work in their area:
   `scorecard`, `plan-yaml`); `full` is contract-tested to include every
   optional dependency group (containment, not exact-set equality).
 - **pip + venv + make** is the development interface on POSIX and Windows
-  (Git-bash make; `package-smoke` is POSIX-only). No Node/Bun/uv needed.
+  (Git-bash make; `package-smoke` is POSIX-only). No Node/Bun/uv needed for
+  development. `.devcontainer/devcontainer.json` creates a Python 3.11
+  environment with `.venv`, `make setup`, and `[full]` extras; `.editorconfig`
+  and `.python-version` (3.11) keep editors aligned with CI.
 - **CI topology** (`.github/workflows/ci.yml`): the 8 required contexts on
   `main` are lint, typecheck, arch-contracts, ci-contracts, blob-scan,
-  tests-core, tests-full, package-smoke (`dev/ci_plan.md` is the contract
+  tests-core, tests-full, package-smoke (`docs/development/ci_plan.md` is the contract
   of record); `tests-windows` and `tests-py313` (Python 3.13 early-warning) run the full suite but are not required.
   `integration.yml` (Roslyn, arch-timing) is scheduled/non-blocking and
   opens a deduplicated issue on scheduled failure; `codeql.yml` runs on
@@ -415,21 +419,24 @@ Depth routing — read these before non-trivial work in their area:
   `test_test_integrity.py` meta-gates the suite: no callable-only tests, no
   always-true asserts, no uncollectable functions, no orphaned `*_cases.py`
   modules — and it proves each rule bites with self-probes.
-- **Skips are governed two ways** by `dev/expected_skips.toml`: an uncovered
+- **Skips are governed two ways** by `tools/ci/expected_skips.toml`: an uncovered
   skip fails CI, and a stale entry fails too. Collection floors
   (`min_collected_core`/`min_collected_full`) prevent deselecting-to-green.
   Never broadly skip to get a run green. Extras-dependent tests use
   module-level `pytestmark = pytest.mark.skipif(...)` capability probes; CI
   asserts `tree_sitter_language_pack` imports in the full job.
 - **Contract tests**: `amussis/tests/commands/test_bundled_sync.py`
-  byte-compares `docs/*.md` against bundled copies and pins `SKILL_VERSION` to
+  byte-compares `docs/SKILL.md` and `docs/scoring.md` against bundled copies and pins `SKILL_VERSION` to
   the stamp in `docs/SKILL.md`; `make ci-contracts` pins workflow↔Makefile↔pyproject
   coherence (job↔target binding, pip pins, timeouts, extras groups);
   `tools/arch/` pins layering, cycles, facades, and the lifecycle-signals
   equivalence.
-- **Docs discipline**: edit `docs/*.md` only; run `make sync-docs` after
-  changing them (the pre-commit hook does it automatically when `docs/` is
-  staged). Changes to `docs/SKILL.md` must bump `SKILL_VERSION` in
+- **Docs discipline**: edit the runtime documents `docs/SKILL.md` and
+  `docs/scoring.md` only; run `make sync-docs` after changing them (the
+  pre-commit hook does it automatically when either runtime document is
+  staged). Other documentation (`docs/reference/`, `docs/development/`,
+  `docs/README.md`) is repository-only and is not bundled. Changes to
+  `docs/SKILL.md` must bump `SKILL_VERSION` in
   `amussis/app/skill_docs.py` **and** the
   `<!-- amussis-skill-version: N -->` stamp in `docs/SKILL.md` together — the
   stamp is how a reader tells which version of the skill they hold.

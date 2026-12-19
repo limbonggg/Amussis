@@ -35,7 +35,7 @@ def issue(number=1):
 
 @pytest.fixture
 def do_trusted_import(monkeypatch, tmp_path):
-    monkeypatch.setattr(cmd, "has_living_plan", lambda *args: False)
+    monkeypatch.setattr(cmd, "has_living_plan", lambda *args, **kwargs: False)
     monkeypatch.setattr(cmd, "sync_plan_after_import", lambda *args, **kwargs: None)
     monkeypatch.setattr(cmd, "_refresh_scorecard_after_import", lambda **kwargs: False)
     monkeypatch.setattr(cmd, "report_review_import_outcome", lambda **kwargs: None)

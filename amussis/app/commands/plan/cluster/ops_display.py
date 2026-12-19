@@ -9,6 +9,7 @@ from amussis.engine.plan_state import cluster_issue_ids
 from amussis.base.coercions import coerce_line_numbers, coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
 
@@ -116,11 +117,12 @@ def _print_cluster_members(args: argparse.Namespace, issue_ids: list[str], *, ha
 
 
 def _print_cluster_commands(cluster_name: str) -> None:
+    quoted_name = quote_shell_arg(cluster_name)
     print()
     print(colorize("  Commands:", "dim"))
-    print(colorize(f'    Resolve all:  amussis plan resolve "{cluster_name}" --note "<what you did>" --attest "..."', "dim"))
-    print(colorize(f"    Drill in:     amussis next --cluster {cluster_name} --count 10", "dim"))
-    print(colorize(f"    Skip:         amussis plan skip {cluster_name}", "dim"))
+    print(colorize(f'    Resolve all:  amussis plan resolve {quoted_name} --note "<what you did>" --attest "..."', "dim"))
+    print(colorize(f"    Drill in:     amussis next --cluster {quoted_name} --count 10", "dim"))
+    print(colorize(f"    Skip:         amussis plan skip {quoted_name}", "dim"))
 
 
 def _cmd_cluster_show(args: argparse.Namespace) -> None:

@@ -16,14 +16,23 @@ from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from amussis.base.discovery.file_paths import rel, resolve_path, safe_write_text
+from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.base.exec_resolution import resolve_tool_path
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, print_table
 from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
+from amussis.languages.typescript.detectors.unused_config import (
+    declares_root_files,
+    ensure_external_temp_base,
+    ensure_path_outside_roots,
+    extract_references,
+    has_no_references,
+    parse_show_config,
+    run_wrapper_check,
+)
 from amussis.languages.typescript.detectors.unused_fallback import (
     _contains_deno_markers,
     _extract_import_names,
@@ -31,6 +40,10 @@ from amussis.languages.typescript.detectors.unused_fallback import (
     _identifier_occurrences,
     detect_unused_fallback,
     should_use_deno_fallback,
+)
+from amussis.languages.typescript.detectors.unused_source import (
+    categorize_unused as _categorize_unused,
+    find_tsconfigs as _find_tsconfigs,
 )
 
 TS6133_RE = re.compile(
@@ -69,19 +82,42 @@ def _local_tsc_candidate(project_root: Path) -> Path | None:
     return None
 
 
-def _tsc_prefix(project_root: Path) -> list[str]:
+def _compiler_inside(
+    candidate: Path, project_root: Path, allowed_root: Path | None
+) -> bool:
+    """True when *candidate*'s real path stays inside the allowed root.
+
+    The allowed root defaults to *project_root*. An unresolvable root or
+    candidate reads as outside: containment is never assumed.
+    """
+    root = allowed_root if allowed_root is not None else project_root
+    try:
+        resolved_root = Path(root).resolve(strict=True)
+        resolved_candidate = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    return is_within(resolved_candidate, resolved_root)
+
+
+def _tsc_prefix(
+    project_root: Path, *, allowed_root: Path | None = None
+) -> list[str]:
     """Resolve the compiler invocation.
 
     Order: local ``.bin/tsc``, ``npx --no-install tsc``, or bare ``tsc``.
 
-    The project-local ``node_modules/.bin/tsc`` wins first: asking
-    ``npx`` first could fetch and run an unpinned compiler from the
-    registry. The ``npx`` fallback therefore carries ``--no-install``
-    — npx considers only what is already installed locally and never
-    downloads. Bare ``npx``/``tsc`` resolve outside *project_root*.
-    The local arm is repo-local code the project itself installed —
-    intentional trusted-code execution, like Cargo build scripts
-    (see ``reference/trust.md``); the bare-PATH arms never are.
+    The project-local ``node_modules/.bin/tsc`` wins first only when its
+    real path stays inside *allowed_root* (default: *project_root*): a
+    compiler installed by an ancestor or an external referenced project
+    is outside the tree this scan is allowed to execute and falls back to
+    the PATH-resolved arms. Asking ``npx`` first could fetch and run an
+    unpinned compiler from the registry, so the ``npx`` fallback carries
+    ``--no-install``: npx considers only what is already installed
+    locally and never downloads. Bare ``npx``/``tsc`` resolve outside
+    *project_root*. The local arm is repo-local code the project itself
+    installed — intentional trusted-code execution, like Cargo build
+    scripts (see ``docs/reference/trust.md``); the bare-PATH arms never
+    are.
     On Windows the local arm prefers the ``.bin/tsc.CMD`` sibling npm
     lays beside the extensionless POSIX launcher (the same hazard
     ``exec_resolution`` documents for PATH): ``CreateProcess`` cannot
@@ -90,7 +126,9 @@ def _tsc_prefix(project_root: Path) -> list[str]:
     extensionless script stays first.
     """
     local_tsc = _local_tsc_candidate(project_root)
-    if local_tsc is not None:
+    if local_tsc is not None and _compiler_inside(
+        local_tsc, project_root, allowed_root
+    ):
         return [str(local_tsc)]
     npx_path = resolve_tool_path("npx", project_root)
     if npx_path:
@@ -101,21 +139,52 @@ def _tsc_prefix(project_root: Path) -> list[str]:
     raise OSError("TypeScript compiler not found (npx/tsc)")
 
 
+def _tsc_prefix_for(
+    project_root: Path, allowed_root: Path | None
+) -> list[str]:
+    """Resolve the compiler, pinning *allowed_root* only when it narrows.
+
+    ``_tsc_prefix`` already treats *project_root* as its allowed root, so
+    an equal root is omitted; that keeps the plain single-argument call
+    shape the compiler seam is stubbed with.
+    """
+    if allowed_root is None:
+        return _tsc_prefix(project_root)
+    try:
+        narrows = (
+            Path(allowed_root).resolve(strict=True)
+            != Path(project_root).resolve(strict=True)
+        )
+    except (OSError, RuntimeError):
+        narrows = True
+    if not narrows:
+        return _tsc_prefix(project_root)
+    return _tsc_prefix(project_root, allowed_root=allowed_root)
+
+
 def _run_tsc_unused_check(
     project_root: Path,
     tsconfig_path: Path,
+    *,
+    allowed_root: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run the unused-symbol check for one project root.
 
     Prefers the nearest ancestor's `node_modules/.bin/tsc`, then
-    `npx --no-install tsc`, then bare `tsc`.
+    `npx --no-install tsc`, then bare `tsc`. The local compiler is only
+    used when it lives inside *allowed_root* (default: *project_root*).
     """
     refusal = tool_execution_refusal(TSC_CAPABILITIES)
     if refusal is not None:
         raise CommandError(refusal)
-    cmd = _tsc_prefix(project_root)
+    guard_roots = (project_root, get_project_root())
+    temp_base = ensure_external_temp_base(guard_roots)
+    cmd = _tsc_prefix_for(project_root, allowed_root)
 
-    with TemporaryDirectory(prefix="amussis-tsc-") as scratch:
+    with TemporaryDirectory(prefix="amussis-tsc-", dir=str(temp_base)) as scratch:
+        ensure_path_outside_roots(
+            Path(scratch), guard_roots, what="temporary build-info directory"
+        )
         options = [
             "--noEmit",
             "--noUnusedLocals",
@@ -145,14 +214,23 @@ def _run_tsc_unused_check(
         )
 
 
-def _show_config(project_root: Path, tsconfig_path: Path) -> str | None:
-    """Ask tsc to resolve JSONC/extends for one config, best effort."""
+def _show_config(
+    project_root: Path,
+    tsconfig_path: Path,
+    *,
+    allowed_root: Path | None = None,
+) -> str | None:
+    """Ask tsc to resolve JSONC/extends for one config, best effort.
+
+    *allowed_root* bounds which local compiler may be executed; see
+    :func:`_tsc_prefix`.
+    """
     if tool_execution_refusal(TSC_CAPABILITIES) is not None:
         return None
     try:
         shown = run_bounded(
             [
-                *_tsc_prefix(project_root),
+                *_tsc_prefix_for(project_root, allowed_root),
                 "--project",
                 str(tsconfig_path),
                 "--showConfig",
@@ -171,72 +249,60 @@ def _show_config(project_root: Path, tsconfig_path: Path) -> str | None:
     return getattr(shown, "stdout", "") or ""
 
 
-def _find_tsconfigs(ts_files: list[str]) -> list[Path]:
-    """Use each source file's nearest project, including nested workspace packages."""
-    root = get_project_root().resolve()
-    configs: set[Path] = set()
-    unconfigured = 0
-    for filepath in ts_files:
-        directory = Path(resolve_path(filepath)).parent
-        while True:
-            config = next(
-                (
-                    directory / name
-                    for name in ("tsconfig.json", "tsconfig.app.json", "jsconfig.json")
-                    if (directory / name).is_file()
-                ),
-                None,
-            )
-            if config is not None:
-                configs.add(config)
-                break
-            if directory == root or directory.parent == directory:
-                unconfigured += 1
-                break
-            directory = directory.parent
-    if configs and unconfigured:
-        logger.warning(
-            "Unused compiler check skips %s file(s) without a TypeScript project configuration",
-            unconfigured,
-        )
-    return sorted(configs)
-
-
-def _project_diagnostics(config: Path) -> tuple[list[str], list[Path]]:
-    """Run the unused-symbol check against a config that extends *config*."""
-    shown = _show_config(config.parent, config)
-    references: list[Path] = []
-    if shown:
+def _project_diagnostics(
+    config: Path, scan_root: Path | None = None
+) -> tuple[list[str], list[Path]]:
+    """Run the unused-symbol check for *config* without writing inside its tree."""
+    refusal = tool_execution_refusal(TSC_CAPABILITIES)
+    if refusal is not None:
+        raise CommandError(refusal)
+    allowed_root = (scan_root or get_project_root()).resolve()
+    guard_roots = [config.parent, get_project_root()]
+    if scan_root is not None:
+        guard_roots.append(scan_root)
+    temp_base = ensure_external_temp_base(guard_roots)
+    shown = _show_config(config.parent, config, allowed_root=allowed_root)
+    effective = parse_show_config(shown)
+    # An out-of-root reference raises here, before any compiler runs for
+    # this config: the wrapper extends the original config, so skipping the
+    # reference silently would still let tsc follow it.
+    references = extract_references(config, effective, allowed_root=allowed_root)
+    # tsc's own program is the authority unless showConfig named a root file
+    # set for a reference-bearing config: an unreadable effective config, a
+    # config without references and a solution-style root (``files: []`` plus
+    # references) all run the original project directly, so no file set is
+    # ever guessed here. A wrapper exists only to compile a reference-bearing
+    # root program whose referenced projects were never built.
+    if (
+        effective is None
+        or has_no_references(effective)
+        or not declares_root_files(effective)
+    ):
         try:
-            effective = json.loads(shown)
-        except json.JSONDecodeError:
-            effective = {}
-        for reference in effective.get("references", []) or []:
-            path = reference.get("path") if isinstance(reference, dict) else None
-            if not isinstance(path, str):
-                continue
-            target = (config.parent / path).resolve()
-            references.append(
-                target / "tsconfig.json" if target.is_dir() else target
+            result = _run_tsc_unused_check(
+                config.parent, config, allowed_root=allowed_root
             )
-    tmp_path = config.parent / "tsconfig.amussis.json"
-    payload = {
-        "extends": f"./{config.name}",
-        "compilerOptions": {
-            "noUnusedLocals": True,
-            "noUnusedParameters": True,
-        },
-    }
-    try:
-        safe_write_text(tmp_path, json.dumps(payload, indent=2))
-        try:
-            result = _run_tsc_unused_check(config.parent, tmp_path)
         except (subprocess.SubprocessError, OSError) as exc:
             raise CommandError(
                 f"Cannot check unused declarations in TypeScript project {config}: {exc}"
             ) from exc
-    finally:
-        tmp_path.unlink(missing_ok=True)
+    else:
+        try:
+            result = run_wrapper_check(
+                config,
+                effective,
+                guard_roots=guard_roots,
+                temp_base=temp_base,
+                run_check=lambda project_dir, wrapper: _run_tsc_unused_check(
+                    project_dir, wrapper, allowed_root=allowed_root
+                ),
+            )
+        except CommandError:
+            raise
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise CommandError(
+                f"Cannot check unused declarations in TypeScript project {config}: {exc}"
+            ) from exc
     # Truncated compiler output is an incomplete diagnostic set: the
     # located lines in the kept prefix would read as a measured subset
     # (or a clean zero), so fail through the same CommandError channel
@@ -317,7 +383,7 @@ def detect_unused(path: Path, category: str = "all") -> tuple[list[dict], int]:
         if config in checked:
             continue
         checked.add(config)
-        lines, references = _project_diagnostics(config)
+        lines, references = _project_diagnostics(config, path)
         configs.extend(references)
         for line in lines:
             m = TS6133_RE.match(line)
@@ -352,54 +418,6 @@ def detect_unused(path: Path, category: str = "all") -> tuple[list[dict], int]:
                 "category": cat,
             }
     return list(entries.values()), total_files
-
-
-def _categorize_unused(filepath: str, lineno: int) -> str:
-    try:
-        p = (
-            Path(filepath)
-            if Path(filepath).is_absolute()
-            else get_project_root() / filepath
-        )
-        lines = p.read_text().splitlines()
-        if lineno <= len(lines):
-            src_line = lines[lineno - 1].strip()
-            if (
-                src_line.startswith("import ")
-                or "from '" in src_line
-                or 'from "' in src_line
-            ):
-                return "imports"
-            if src_line.startswith(
-                (
-                    "const ",
-                    "let ",
-                    "var ",
-                    "export ",
-                    "function ",
-                    "class ",
-                    "type ",
-                    "interface ",
-                )
-            ):
-                return "vars"
-            for back in range(1, 10):
-                idx = lineno - 1 - back
-                if idx < 0:
-                    break
-                prev = lines[idx].strip()
-                if prev.startswith("import "):
-                    return "imports"
-                if not prev or (
-                    not prev.startswith("{")
-                    and not prev.startswith(",")
-                    and "," not in prev
-                ):
-                    break
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.debug("Unable to read %s for unused categorization: %s", filepath, exc)
-        return "imports"
-    return "imports"
 
 
 def cmd_unused(args: argparse.Namespace) -> None:

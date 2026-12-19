@@ -777,7 +777,7 @@ def test_action_scan_script_publishes_outputs_and_fails_gate(
 
 
 def test_documented_action_examples_pin_immutable_refs() -> None:
-    for path in (README, REPO_ROOT / "reference" / "ci.md"):
+    for path in (README, REPO_ROOT / "docs" / "reference" / "ci.md"):
         for line in path.read_text(encoding="utf-8").splitlines():
             match = re.search(r"uses:\s*([^\s#]+)", line)
             if match is None:

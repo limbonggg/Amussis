@@ -68,8 +68,7 @@ from amussis.languages.rust.tools_messages import (
 # pedantic/cargo/restriction groups override `[lints]` intent. The forced
 # groups live in the zero-weight backlog run below.
 CLIPPY_WARNING_CMD = (
-    "cargo clippy --workspace --all-targets --all-features --message-format=json --no-deps "
-    "2>&1"
+    "cargo clippy --workspace --all-targets --all-features --message-format=json --no-deps"
 )
 
 # Backlog run: force ONLY the pedantic/cargo/restriction groups by
@@ -86,8 +85,7 @@ CLIPPY_WARNING_CMD = (
 CLIPPY_BACKLOG_CMD = (
     "cargo clippy --workspace --all-targets --all-features --message-format=json --no-deps "
     "-- -A clippy::all -W clippy::pedantic -W clippy::cargo -W clippy::unwrap_used "
-    "-W clippy::expect_used -W clippy::panic -W clippy::todo -W clippy::unimplemented "
-    "2>&1"
+    "-W clippy::expect_used -W clippy::panic -W clippy::todo -W clippy::unimplemented"
 )
 
 # `cargo check` intentionally lacks `--no-deps` (unlike clippy): it must
@@ -95,21 +93,21 @@ CLIPPY_BACKLOG_CMD = (
 # phase honestly instead of reading clean. Dependency errors then filter
 # out by scan-root scope and surface as reduced coverage (§6 adjacent).
 CARGO_ERROR_CMD = (
-    "cargo check --workspace --all-targets --all-features --message-format=json 2>&1"
+    "cargo check --workspace --all-targets --all-features --message-format=json"
 )
 
 # Default-features classification run (§6): re-checks without feature union
 # so entries that vanish are flagged feature-union-only, not scored as
 # top-tier compile errors for a configuration nobody ships.
 CARGO_ERROR_DEFAULT_FEATURES_CMD = (
-    "cargo check --workspace --all-targets --message-format=json 2>&1"
+    "cargo check --workspace --all-targets --message-format=json"
 )
 
 RUSTDOC_WARNING_CMD = (
     "cargo rustdoc --package {package} --all-features --lib --message-format=json "
     "-- -W rustdoc::broken_intra_doc_links "
     "-W rustdoc::private_intra_doc_links "
-    "-W rustdoc::missing_crate_level_docs 2>&1"
+    "-W rustdoc::missing_crate_level_docs"
 )
 
 # Consolidated whole-workspace form. `cargo rustdoc` on stable Cargo has no
@@ -119,7 +117,7 @@ RUSTDOC_WARNING_CMD = (
 # The literal `--workspace` token must survive for scope_cargo_command.
 RUSTDOC_CONSOLIDATED_CMD = (
     "cargo doc --workspace --no-deps --lib --all-features --message-format=json "
-    "--keep-going 2>&1"
+    "--keep-going"
 )
 
 _RUSTDOC_LINT_FLAGS = (
@@ -245,7 +243,7 @@ def run_cargo_result(
             )
             raise
 
-    command = scope_cargo_command(command, scan_path).removesuffix(" 2>&1")
+    command = scope_cargo_command(command, scan_path)
     result = run_tool_result(
         command,
         find_workspace_root(scan_path),

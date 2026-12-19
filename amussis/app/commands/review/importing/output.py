@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 import sys
 from typing import Any
 
@@ -10,6 +9,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list, safe_display
+from amussis.base.shell_quoting import quote_shell_arg
 from amussis.state_io import StateModel, work_items_of
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
@@ -32,7 +32,7 @@ def _print_import_error_hints(
 ) -> None:
     """Print actionable retry commands for common import policy failures."""
     joined = " ".join(err.lower() for err in errors)
-    quoted_import = shlex.quote(import_file)
+    quoted_import = quote_shell_arg(import_file)
     import_cmd = (
         "amussis review --import "
         f"{quoted_import} --attested-external --attest "
@@ -306,6 +306,7 @@ def _print_issues_only_policy_notice(
         )
     )
     _print_reason_line(reason, colorize_fn=colorize_fn)
+    quoted_import = quote_shell_arg(import_file)
     print(
         colorize_fn(
             "  Assessment scores in state were left unchanged.",
@@ -315,14 +316,14 @@ def _print_issues_only_policy_notice(
     print(
         colorize_fn(
             "  If you intentionally want manual assessment import, rerun with "
-            f"`amussis review --import {import_file} --manual-override --attest \"Manual override after reviewing the blind-packet findings.\"`.",
+            f"`amussis review --import {quoted_import} --manual-override --attest \"Manual override after reviewing the blind-packet findings.\"`.",
             "dim",
         )
     )
     print(
         colorize_fn(
             "  Claude cloud path for durable scores: "
-            f"`amussis review --import {import_file} --attested-external "
+            f"`amussis review --import {quoted_import} --attested-external "
             f"--attest \"{ATTESTED_EXTERNAL_ATTEST_EXAMPLE}\"`",
             "dim",
         )

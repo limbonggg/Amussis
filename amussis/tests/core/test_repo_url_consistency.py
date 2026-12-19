@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 PACKAGE_ROOT = REPO_ROOT / "amussis"
 NARRATIVE_CONSTANTS = PACKAGE_ROOT / "intelligence" / "narrative" / "_constants.py"
-RELEASE_NOTES_TEMPLATE = REPO_ROOT / "dev" / "release" / "RELEASE_NOTES_TEMPLATE.md"
+RELEASE_NOTES_TEMPLATE = REPO_ROOT / "docs" / "development" / "release" / "RELEASE_NOTES_TEMPLATE.md"
 
 _SELF_REFERENCE = re.compile(
     r"https://(?:github\.com|raw\.githubusercontent\.com)/"
@@ -102,12 +102,12 @@ def _module_string_constant(path: Path, name: str) -> str:
 def _shipped_files() -> list[Path]:
     """Every source and document file the package ships, test trees excluded.
 
-    Also walks ``dev/`` markdown: release-notes drafts/examples are published
+    Also walks ``docs/`` markdown: release-notes drafts/examples are published
     docs, and four ``citizenadam`` image links there regressed unnoticed
-    precisely because nothing covered ``dev/``.
+    precisely because nothing covered ``docs/``.
     """
     files: list[Path] = []
-    for root in (PACKAGE_ROOT, REPO_ROOT / "dev"):
+    for root in (PACKAGE_ROOT, REPO_ROOT / "docs"):
         for path in root.rglob("*"):
             if not path.is_file() or path.suffix not in {".py", ".md"}:
                 continue
