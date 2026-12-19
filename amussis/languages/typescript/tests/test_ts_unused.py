@@ -1252,6 +1252,37 @@ class TestReadOnlyScanSafety:
 
         assert [argv for argv in calls if "--showConfig" not in argv] == []
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX symlink")
+    def test_extract_references_refuses_symlinked_config_outside_root(
+        self, tmp_path
+    ):
+        """A config symlink under an in-root directory cannot escape the root."""
+        from amussis.languages.typescript.detectors.unused_config import (
+            extract_references,
+        )
+
+        project = tmp_path.resolve() / "project"
+        outside = tmp_path.resolve() / "outside"
+        (project / "lib").mkdir(parents=True)
+        outside.mkdir()
+        (outside / "tsconfig.json").write_text("{}\n", encoding="utf-8")
+        try:
+            (project / "lib" / "tsconfig.json").symlink_to(
+                outside / "tsconfig.json"
+            )
+        except OSError:
+            pytest.skip("symlinks unavailable")
+
+        with pytest.raises(
+            CommandError,
+            match="Refusing to follow TypeScript project reference outside",
+        ):
+            extract_references(
+                project / "tsconfig.json",
+                {"references": [{"path": "./lib"}]},
+                allowed_root=project,
+            )
+
     @pytest.mark.parametrize("source", ["env", "tempdir"])
     def test_detect_unused_refuses_temp_base_inside_scan_tree(
         self, tmp_path, monkeypatch, source

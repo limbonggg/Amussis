@@ -127,7 +127,22 @@ def extract_references(
                 f"the scanned tree: {target} (referenced from {config}) "
                 f"is outside {root}"
             )
-        resolved_config = target / "tsconfig.json" if target.is_dir() else target
+        candidate = target / "tsconfig.json" if target.is_dir() else target
+        try:
+            resolved_config = candidate.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            if root is None:
+                raise
+            raise CommandError(
+                "Cannot resolve TypeScript project reference "
+                f"{unresolved} to prove it stays inside {root}: {exc}"
+            ) from exc
+        if root is not None and not is_within(resolved_config, root):
+            raise CommandError(
+                "Refusing to follow TypeScript project reference outside "
+                f"the scanned tree: {resolved_config} (referenced from "
+                f"{config}) is outside {root}"
+            )
         if not resolved_config.is_file():
             if root is None:
                 references.append(resolved_config)
