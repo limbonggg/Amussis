@@ -1510,7 +1510,7 @@ class TestReadOnlyScanSafety:
         for wrapper_path, payload in wrappers:
             assert wrapper_path.name == "tsconfig.amussis.json"
             assert not wrapper_path.resolve().is_relative_to(tmp_path.resolve())
-            assert payload["extends"].endswith("/tsconfig.json")
+            assert Path(payload["extends"]).name == "tsconfig.json"
             assert not wrapper_path.exists()
             assert not wrapper_path.parent.exists()
 
@@ -1959,5 +1959,5 @@ class TestUntrustedTscConsent:
         assert calls == []
         assert temp_calls == []
         assert "tool execution refused" in excinfo.value.message
-        assert sentinel.read_bytes() == b'{"sentinel": true}\n'
+        assert sentinel.read_text(encoding="utf-8") == '{"sentinel": true}\n'
         assert _tree_snapshot(tmp_path) == before
