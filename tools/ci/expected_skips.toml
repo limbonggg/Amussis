@@ -1019,9 +1019,149 @@ reason = "the no-op hardening probe asserts /proc-based markers of the parent's 
 # --- POSIX-only shell execution and filesystem primitives ---
 
 [[skip]]
-module = "amussis.tests.commands.test_next_resolve_command_quoting"
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_cluster_commands_without_substitution[backslash]"
 platform = "win32"
-reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization half still runs there."
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_cluster_commands_without_substitution[backtick]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_cluster_commands_without_substitution[command-substitution]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_cluster_commands_without_substitution[double-quote]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_cluster_commands_without_substitution[semicolon]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_cluster_commands_without_substitution[trailing-backslash]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_dimension_commands_without_substitution[backtick]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_dimension_commands_without_substitution[command-substitution]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_dimension_commands_without_substitution[semicolon]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_dimension_commands_without_substitution[single-quote]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_dimension_commands_without_substitution[space]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[backslash]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[backtick]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[command-substitution]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[dollar]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[double-quote]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[semicolon]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[space]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_emitted_commands_without_substitution[trailing-backslash]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_import_commands_without_substitution[backtick]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_import_commands_without_substitution[command-substitution]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_import_commands_without_substitution[semicolon]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_import_commands_without_substitution[single-quote]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_import_commands_without_substitution[space]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_scan_commands_without_substitution[backtick]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_scan_commands_without_substitution[command-substitution]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_scan_commands_without_substitution[semicolon]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_scan_commands_without_substitution[single-quote]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_next_resolve_command_quoting.test_posix_shell_executes_scan_commands_without_substitution[space]"
+platform = "win32"
+reason = "the execution half runs emitted commands through /bin/sh; Windows has no POSIX shell, while the tokenization case still runs there."
 
 [[skip]]
 nodeid = "amussis.languages.typescript.tests.test_ts_unused.TestReadOnlyScanSafety.test_detect_unused_refuses_unresolvable_reference"
