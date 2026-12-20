@@ -97,7 +97,7 @@ def test_phase_drain_reconciles_a_lowered_budget(tmp_path):
     assert len(cache._trees) == 2
 
     cache.max_bytes = 4
-    cache.take_read_failures()
+    cache.trim()
 
     assert len(cache._trees) == 1
     assert cache._total_bytes == 4

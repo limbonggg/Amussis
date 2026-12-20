@@ -193,7 +193,7 @@ def test_unreadable_file_becomes_a_coverage_gap_in_persisted_state(
     issues, _potentials = _run_ast_smells(root, lang)
 
     assert issues == []
-    record = lang.detector_coverage["treesitter_parse"]
+    record = lang.detector_coverage["smells"]
     assert record["status"] == "reduced"
     assert record["reason"] == "unreadable_file"
     assert "1 file could not be read" in record["summary"]
@@ -205,10 +205,10 @@ def test_unreadable_file_becomes_a_coverage_gap_in_persisted_state(
     coverage = state["scan_coverage"]["javascript"]
     assert coverage["status"] == "reduced"
     assert coverage["confidence"] == 0.5
-    assert coverage["detectors"]["treesitter_parse"]["reason"] == "unreadable_file"
+    assert coverage["detectors"]["smells"]["reason"] == "unreadable_file"
     assert coverage["warnings"][0]["reason"] == "unreadable_file"
     reported = _coverage_reduction_warnings(state, lang)
-    assert any("treesitter_parse" in line and "missing.js" in line for line in reported)
+    assert any("smells" in line and "missing.js" in line for line in reported)
 
 def test_real_lang_run_carries_the_gap_into_persisted_state(tmp_path, monkeypatch):
     """The production runtime object, not a stub, must carry the record."""
@@ -221,14 +221,14 @@ def test_real_lang_run_carries_the_gap_into_persisted_state(tmp_path, monkeypatc
         issues, _potentials = make_ast_smells_phase(_JS_SPEC).run(root, lang)
 
     assert issues == []
-    assert lang.detector_coverage["treesitter_parse"]["reason"] == "unreadable_file"
-    assert lang.coverage_warnings[0]["detector"] == "treesitter_parse"
+    assert lang.detector_coverage["smells"]["reason"] == "unreadable_file"
+    assert lang.coverage_warnings[0]["detector"] == "smells"
 
     state: dict = {}
     persist_scan_coverage(state, lang)
 
     coverage = state["scan_coverage"]["javascript"]
-    assert coverage["detectors"]["treesitter_parse"]["status"] == "reduced"
+    assert coverage["detectors"]["smells"]["status"] == "reduced"
     assert coverage["warnings"][0]["reason"] == "unreadable_file"
 
 def test_gap_reaches_the_score_integrity_surface(tmp_path, monkeypatch):
@@ -247,7 +247,7 @@ def test_gap_reaches_the_score_integrity_surface(tmp_path, monkeypatch):
     assert confidence["status"] == "reduced"
     assert confidence["confidence"] == 0.5
     assert [entry["detector"] for entry in confidence["detectors"]] == [
-        "treesitter_parse"
+        "smells"
     ]
 
 def test_readable_scan_records_no_coverage_gap(tmp_path, monkeypatch):
@@ -267,11 +267,13 @@ def test_repeated_phase_run_does_not_double_count_the_same_file(
     _run_ast_smells(root, lang)
     _run_ast_smells(root, lang)
 
-    summary = lang.detector_coverage["treesitter_parse"]["summary"]
+    summary = lang.detector_coverage["smells"]["summary"]
     assert summary.count("could not be read") == 1
     assert summary.count("missing.js") == 1
 
-def test_a_later_drain_keeps_its_own_batch(tmp_path, monkeypatch):
+def test_every_phase_sees_the_full_failure_set(
+    tmp_path, monkeypatch
+):
     root = _split_tree(tmp_path, monkeypatch)
 
     files = ["missing_one.js"]
@@ -280,11 +282,11 @@ def test_a_later_drain_keeps_its_own_batch(tmp_path, monkeypatch):
     files[:] = ["missing_two.js"]
     _run_ast_smells(root, lang)
 
-    merged = lang.detector_coverage["treesitter_parse"]
+    merged = lang.detector_coverage["smells"]
     assert "missing_one.js" in merged["summary"]
     assert "missing_two.js" in merged["summary"]
 
-def test_cache_records_the_error_kind_and_take_clears_it(tmp_path):
+def test_cache_records_the_error_kind(tmp_path):
     runtime = make_runtime_context()
     runtime.project_root = tmp_path
     cache = ParseTreeCache(runtime)
@@ -294,9 +296,6 @@ def test_cache_records_the_error_kind_and_take_clears_it(tmp_path):
 
     assert cache.get_or_parse(missing, parser, "javascript") is None
     assert cache.read_failures() == {missing: "FileNotFoundError"}
-
-    assert cache.take_read_failures() == {missing: "FileNotFoundError"}
-    assert cache.read_failures() == {}
 
 
 def _ruby_tree_with_an_outside_module(tmp_path):
@@ -400,9 +399,9 @@ def test_phase_publishes_the_refusal_as_a_coverage_gap(tmp_path):
 
     assert issues == []
     assert potentials == {}
-    record = lang.detector_coverage["treesitter_parse"]
+    record = lang.detector_coverage["smells"]
     assert record["status"] == "reduced"
     assert record["reason"] == "unreadable_file"
     assert CONTAINMENT_REFUSAL_KIND in record["summary"]
     assert str(outside.resolve()) in record["summary"]
-    assert lang.coverage_warnings[0]["detector"] == "treesitter_parse"
+    assert lang.coverage_warnings[0]["detector"] == "smells"

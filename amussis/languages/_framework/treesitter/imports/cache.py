@@ -79,8 +79,8 @@ class ParseTreeCache:
         self._scan_root: Path | None = None
         # Phases run in parallel waves and share this cache through the
         # runtime context, so every mutation below holds one lock (the
-        # sibling FileTextCache/SourceFileCache do the same). RLock because
-        # ``take_read_failures`` trims while already holding it.
+        # sibling FileTextCache/SourceFileCache do the same). RLock so a
+        # caller already holding it can still call ``trim``.
         self._lock = threading.RLock()
 
     def enable(self, *, root: Path | str | None = None) -> None:
@@ -121,10 +121,10 @@ class ParseTreeCache:
         """Evict least-recently-parsed entries until the byte budget holds.
 
         Insertion already enforces the budget, so this only bites when the
-        budget was lowered mid-scan or an entry bypassed the store path. It
-        runs at every phase drain (``take_read_failures``) — the
-        between-phases point of a scan — so retention is reconciled to the
-        budget there even if it drifted inside a phase.
+        budget was lowered mid-scan or an entry bypassed the store path. The
+        tree-sitter phases call it after reading the failure set at every
+        phase boundary, so retention is reconciled to the budget there even
+        if it drifted inside a phase.
         """
         with self._lock:
             self._evict_to_budget()
@@ -243,13 +243,6 @@ class ParseTreeCache:
         with self._lock:
             return dict(self._read_failures)
 
-    def take_read_failures(self) -> dict[str, str]:
-        """Return and clear the recorded read failures."""
-        with self._lock:
-            failures = self._read_failures
-            self._read_failures = {}
-            self.trim()
-            return failures
 
 def current_parse_tree_cache(
     *, runtime: RuntimeContext | None = None
