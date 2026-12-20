@@ -35,7 +35,7 @@ _TOP_LEVEL_CONTAINERS: tuple[tuple[str, type[list] | type[dict], type], ...] = (
 
 _OBJECT_ENTRY_LOGS = ("execution_log", "commit_log")
 
-_OBJECT_VALUE_MAPS = ("clusters", "superseded", "skipped")
+_OBJECT_VALUE_MAPS = ("clusters", "superseded", "skipped", "overrides")
 
 _ID_LISTS = ("queue_order", "deferred", "promoted_ids", "uncommitted_issues")
 
@@ -212,7 +212,7 @@ def _drop_non_object_entries(plan: dict[str, Any], report: RepairReport | None) 
     Cheap repair: a single corrupt log entry or mapping value must not
     discard the whole plan. Log lists drop non-object entries; the
     ``_OBJECT_VALUE_MAPS`` mappings (``clusters``, ``superseded``,
-    ``skipped``) drop non-object values by name.
+    ``skipped``, ``overrides``) drop non-object values by name.
     """
     for key in _OBJECT_ENTRY_LOGS:
         entries = plan.get(key)
@@ -244,30 +244,6 @@ def _drop_non_object_entries(plan: dict[str, Any], report: RepairReport | None) 
             key,
             f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
         )
-
-
-def _drop_non_object_overrides(plan: dict[str, Any], report: RepairReport | None) -> None:
-    """Drop non-object ``overrides`` values.
-
-    Readers dereference every value (``override.get("cluster")`` in
-    ``auto_cluster._clear_missing_cluster_override``), so one
-    ``overrides: {"i1": "x"}`` crashes the reconcile hot path on every
-    plan-touching command. The container shape is already repaired by
-    ``_ensure_container``; this repairs the entries.
-    """
-    overrides = plan.get("overrides")
-    if not isinstance(overrides, dict):
-        return
-    kept = {key: value for key, value in overrides.items() if isinstance(value, dict)}
-    dropped = len(overrides) - len(kept)
-    if not dropped:
-        return
-    plan["overrides"] = kept
-    _record_dropped(
-        report,
-        "overrides",
-        f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
-    )
 
 
 def _filter_string_entries(
@@ -363,7 +339,7 @@ def _ensure_meta_container_shapes(
             if report is not None:
                 report.replaced[f"{container}[{key}]"] = discarded_shape(value)
 
-def _drop_non_string_meta_ids(
+def _filter_meta_entries(
     plan: dict[str, Any], report: RepairReport | None
 ) -> None:
     """Filter the triage bookkeeping id lists nested under the meta containers.
@@ -396,42 +372,19 @@ def _drop_non_string_meta_ids(
                 report=report,
                 report_key=f"{container}[{key}]",
             )
-
-
-def _drop_non_object_meta_values(
-    plan: dict[str, Any], report: RepairReport | None
-) -> None:
-    """Drop non-object values from the meta mappings readers dereference.
-
-    Same failure class as ``_drop_non_object_entries``, one level down:
-    ``validate_organize_against_dispositions``, ``stage_queue`` and the
-    triage confirmations call ``disp.get(...)`` on every
-    ``issue_dispositions`` value, so one string value crashes triage
-    *after* a clean load. A corrupt entry is unusable by every reader, so
-    it is dropped and recorded rather than allowed to discard the plan.
-    """
-    for container in _META_CONTAINERS:
-        meta = plan.get(container)
-        if not isinstance(meta, dict):
-            continue
         for key in _META_OBJECT_VALUE_MAPS:
             entries = meta.get(key)
             if not isinstance(entries, dict):
                 continue
-            kept = {
-                name: value
-                for name, value in entries.items()
-                if isinstance(value, dict)
-            }
+            kept = {name: v for name, v in entries.items() if isinstance(v, dict)}
             dropped = len(entries) - len(kept)
-            if not dropped:
-                continue
-            meta[key] = kept
-            _record_dropped(
-                report,
-                f"{container}[{key}]",
-                f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
-            )
+            if dropped:
+                meta[key] = kept
+                _record_dropped(
+                    report,
+                    f"{container}[{key}]",
+                    f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
+                )
 
 
 def ensure_container_types(
@@ -471,10 +424,8 @@ def ensure_container_types(
         plan["commit_tracking_branch"] = None
     _drop_non_string_ids(plan, repairs)
     _ensure_meta_container_shapes(plan, repairs)
-    _drop_non_string_meta_ids(plan, repairs)
+    _filter_meta_entries(plan, repairs)
     _drop_non_object_entries(plan, repairs)
-    _drop_non_object_meta_values(plan, repairs)
-    _drop_non_object_overrides(plan, repairs)
     _drop_retired_subjective_ids(plan, repairs)
     return repairs
 

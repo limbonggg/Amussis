@@ -222,10 +222,7 @@ def v3_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
         if not isinstance(old_id, str):
             continue
         new_id = rekey_v3_id(old_id, item if isinstance(item, dict) else {})
-        # Disambiguate every id, fixed points included: a re-keyed id can
-        # land on a spelling another record still owns unchanged, and
-        # skipping the check for fixed points made the map non-injective
-        # (the migration then dropped the second record).
+        # Fixed points included: a re-keyed id can land on an owned spelling.
         new_id = disambiguate_id(new_id, taken)
         taken.add(new_id)
         rename[old_id] = new_id
