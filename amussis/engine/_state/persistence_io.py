@@ -18,7 +18,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
+from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import (
+    JSON_PARSE_EXCEPTIONS,
     StateStorageCorruptError,
     StateStorageForwardIncompatibleError,
     StateStorageOwnershipError,
@@ -101,6 +103,56 @@ def _state_exists(state_path: Path) -> bool:
     return db_path is not None and _path_present(db_path)
 
 
+def _warn_if_json_mirror_diverges(
+    state_path: Path, state: Mapping[str, Any]
+) -> None:
+    """Warn when the JSON mirror disagrees with the authoritative SQLite store.
+
+    ``state.db`` is the active store whenever present; ``state.json`` is only
+    a best-effort mirror. A failed mirror write, or a stale copy restored by
+    hand, otherwise leaves the recovery copy silently wrong: every load takes
+    the db, and deleting the db later regresses to the stale JSON with no
+    warning. Read bounded and never fail the load.
+    """
+    if not _path_present(state_path):
+        return
+    try:
+        mirror = json.loads(read_document_text(state_path))
+        if not isinstance(mirror, Mapping):
+            raise ValueError("mirror root is not an object")
+        agrees = support.state_content_sha256(mirror) == support.state_content_sha256(state)
+    except JSON_PARSE_EXCEPTIONS + (TypeError,):
+        # A crafted mirror must never fail the load: deep nesting raises
+        # RecursionError, and a malformed payload can raise TypeError from
+        # the canonical hash. Both mean "cannot verify", not "state is bad".
+        agrees = False
+    if agrees:
+        return
+    # No interpolated path here: the mirror is always the state JSON document,
+    # and logging a filesystem path trips the clear-text-logging query.
+    message = (
+        "  Warning: the state.json mirror disagrees with the SQLite state; "
+        "the SQLite store is authoritative. Reconcile with `amussis state verify` "
+        "or remove the stale copy."
+    )
+    logger.warning(message)
+    print(message, file=sys.stderr)
+
+
+def load_state_json(path: Path) -> dict[str, object]:
+    """Read one state JSON document under the shared byte cap.
+
+    The backup path always read under the cap; the primary did not, so a
+    multi-GB or hostile document was materialized before parsing. Oversize
+    raises ``ValueError``, which the load's corruption recovery already
+    treats as unreadable.
+    """
+    data = json.loads(read_document_text(path))
+    if not isinstance(data, dict):
+        raise ValueError("state file root must be a JSON object")
+    return data
+
+
 def _load_state_raw(
     state_path: Path,
     load_json: Callable[[Path], dict[str, object]],
@@ -108,7 +160,9 @@ def _load_state_raw(
     """Load raw state from ``state.db`` when active, else JSON; never fall back."""
     db_path = _active_sqlite_db_path(state_path)
     if db_path is not None and _path_present(db_path):
-        return sqlite_store.load_state_sqlite(db_path)
+        state = sqlite_store.load_state_sqlite(db_path)
+        _warn_if_json_mirror_diverges(state_path, state)
+        return state
     return load_json(state_path)
 
 
@@ -191,8 +245,8 @@ def _content_is_on_disk(state_path: Path, content: str) -> bool:
         if stored_hash != target_digest:
             return False
         try:
-            mirror = json.loads(state_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            mirror = json.loads(read_document_text(state_path))
+        except (OSError, UnicodeDecodeError, ValueError):
             return False
         if not isinstance(mirror, Mapping):
             return False
@@ -201,6 +255,6 @@ def _content_is_on_disk(state_path: Path, content: str) -> bool:
         except (TypeError, ValueError):
             return False
     try:
-        return state_path.read_text(encoding="utf-8") == content
-    except (OSError, UnicodeDecodeError):
+        return read_document_text(state_path) == content
+    except (OSError, UnicodeDecodeError, ValueError):
         return False

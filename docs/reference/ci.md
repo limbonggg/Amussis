@@ -11,10 +11,11 @@ amussis scan --path . --profile ci --no-badge
 amussis status --json
 ```
 
-`--profile ci` skips slow and subjective phases and bypasses the mid-cycle scan
-queue gate, so a CI job can collect a fresh mechanical snapshot without waiting
-for review work. The three profiles are `objective` (mechanical only), `full`
-(mechanical plus subjective review), and `ci`. When `--profile` is omitted,
+`--profile ci` skips slow and subjective phases, so a CI job can collect a
+fresh mechanical snapshot without waiting for review work. A plain scan is
+never gated on queue contents, under any profile. The three profiles are
+`objective` (mechanical only), `full` (mechanical plus subjective review), and
+`ci`. When `--profile` is omitted,
 `scan` defaults to `objective`: mechanical findings are executable without
 initial-review/workflow/triage placeholders (pass `--profile full` to include
 subjective-review placeholders).

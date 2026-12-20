@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -76,6 +77,11 @@ class ParseTreeCache:
         self._resolved: dict[str, str] = {}
         self._read_failures: dict[str, str] = {}
         self._scan_root: Path | None = None
+        # Phases run in parallel waves and share this cache through the
+        # runtime context, so every mutation below holds one lock (the
+        # sibling FileTextCache/SourceFileCache do the same). RLock because
+        # ``take_read_failures`` trims while already holding it.
+        self._lock = threading.RLock()
 
     def enable(self, *, root: Path | str | None = None) -> None:
         """Enable the scan-scoped cache, binding the tree the scan reads.
@@ -86,27 +92,30 @@ class ParseTreeCache:
         scans of a tree other than the operator's checkout. A ``None`` root
         keeps the direct-API fallback to the project root.
         """
-        self._enabled = True
-        self._trees = OrderedDict()
-        self._sizes = {}
-        self._total_bytes = 0
-        self._resolved = {}
-        self._read_failures = {}
-        self._scan_root = None if root is None else _resolved_boundary(root)
+        with self._lock:
+            self._enabled = True
+            self._trees = OrderedDict()
+            self._sizes = {}
+            self._total_bytes = 0
+            self._resolved = {}
+            self._read_failures = {}
+            self._scan_root = None if root is None else _resolved_boundary(root)
 
     def disable(self) -> None:
-        self._enabled = False
-        self._trees = OrderedDict()
-        self._sizes = {}
-        self._total_bytes = 0
-        self._resolved = {}
-        self._read_failures = {}
-        self._scan_root = None
+        with self._lock:
+            self._enabled = False
+            self._trees = OrderedDict()
+            self._sizes = {}
+            self._total_bytes = 0
+            self._resolved = {}
+            self._read_failures = {}
+            self._scan_root = None
 
     def _evict_to_budget(self) -> None:
-        while self._total_bytes > self.max_bytes and self._trees:
-            evicted_key, _entry = self._trees.popitem(last=False)
-            self._total_bytes -= self._sizes.pop(evicted_key, 0)
+        with self._lock:
+            while self._total_bytes > self.max_bytes and self._trees:
+                evicted_key, _entry = self._trees.popitem(last=False)
+                self._total_bytes -= self._sizes.pop(evicted_key, 0)
 
     def trim(self) -> None:
         """Evict least-recently-parsed entries until the byte budget holds.
@@ -117,16 +126,23 @@ class ParseTreeCache:
         between-phases point of a scan — so retention is reconciled to the
         budget there even if it drifted inside a phase.
         """
-        self._evict_to_budget()
+        with self._lock:
+            self._evict_to_budget()
 
     def _store(self, key: tuple[str, str], source: bytes, tree: Tree) -> None:
         size = max(1, len(source))
         if size > self.max_bytes:
             return
-        self._trees[key] = (source, tree)
-        self._sizes[key] = size
-        self._total_bytes += size
-        self._evict_to_budget()
+        with self._lock:
+            # Two workers can miss the same key, parse it outside the lock
+            # and both store it. Subtract the replaced entry first or the
+            # byte budget is permanently over-counted (the sibling
+            # FileTextCache guards the same way).
+            self._total_bytes -= self._sizes.get(key, 0)
+            self._trees[key] = (source, tree)
+            self._sizes[key] = size
+            self._total_bytes += size
+            self._evict_to_budget()
 
     def resolve(self, filepath: str) -> str:
         """Return the absolute path for a discovery key.
@@ -140,12 +156,14 @@ class ParseTreeCache:
         Resolution uses the owning runtime's root, so a cache handed to an
         explicit runtime does not silently fall back to the ambient one.
         """
-        resolved = self._resolved.get(filepath)
+        with self._lock:
+            resolved = self._resolved.get(filepath)
         if resolved is None:
             project_root = None if self._runtime is None else self._runtime.project_root
             resolved = resolve_path(filepath, project_root=project_root)
             if self._enabled:
-                self._resolved[filepath] = resolved
+                with self._lock:
+                    self._resolved.setdefault(filepath, resolved)
         return resolved
 
     def _containment_root(self) -> Path:
@@ -164,11 +182,15 @@ class ParseTreeCache:
 
     def _record_read_failure(self, resolved: str, kind: str, detail: str) -> None:
         """Record and log one unreadable path, once per drain window."""
-        if resolved not in self._read_failures:
+        with self._lock:
+            is_new = resolved not in self._read_failures
+            self._read_failures[resolved] = kind
+        # Logging stays outside the lock: a slow stderr must not stall every
+        # other phase, and the record is already durable in the cache.
+        if is_new:
             logger.warning(
                 "Could not read %s for tree-sitter parsing: %s", resolved, detail
             )
-        self._read_failures[resolved] = kind
 
     def get_or_parse(
         self, filepath: str, parser, grammar: str
@@ -185,9 +207,10 @@ class ParseTreeCache:
         """
         resolved = self.resolve(filepath)
         key = (resolved, grammar)
-        if self._enabled and key in self._trees:
-            self._trees.move_to_end(key)
-            return self._trees[key]
+        with self._lock:
+            if self._enabled and key in self._trees:
+                self._trees.move_to_end(key)
+                return self._trees[key]
 
         boundary = self._containment_root()
         # Resolution stays caller-side and fails closed: a boundary that
@@ -217,14 +240,16 @@ class ParseTreeCache:
 
     def read_failures(self) -> dict[str, str]:
         """Return unreadable files as ``{absolute path: error kind}``."""
-        return dict(self._read_failures)
+        with self._lock:
+            return dict(self._read_failures)
 
     def take_read_failures(self) -> dict[str, str]:
         """Return and clear the recorded read failures."""
-        failures = self._read_failures
-        self._read_failures = {}
-        self.trim()
-        return failures
+        with self._lock:
+            failures = self._read_failures
+            self._read_failures = {}
+            self.trim()
+            return failures
 
 def current_parse_tree_cache(
     *, runtime: RuntimeContext | None = None

@@ -1,15 +1,15 @@
 # Languages
 
-Amussis supports 31 languages through a plugin system with three presentation tiers: **deep plugins** (3) with hand-written detectors, fixers, and review guidance; **standard plugins** (5) that ship the full plugin contract with shared framework phases; and **adapter plugins** (23) that wrap external linters and/or tree-sitter for AST analysis.
+Amussis supports 31 languages through a plugin system with three presentation tiers: **deep plugins** (3) with hand-written detectors, review guidance, and fixers where implemented; **standard plugins** (5) that ship the full plugin contract with shared framework phases; and **adapter plugins** (23) that wrap external linters and/or tree-sitter for AST analysis.
 
 ## Deep Plugins
 
-These have custom detectors, language-specific smell analysis, subjective review dimensions, auto-fixers, and deep scoring. They're multi-module packages with the full plugin contract.
+These have custom detectors, language-specific smell analysis, subjective review dimensions, deep scoring, and auto-fixers where the language implements them. They're multi-module packages with the full plugin contract.
 
 | Language | Path | Key capabilities |
 |----------|------|-----------------|
-| **Python** | `python/` | AST smell detection, ruff/bandit adapters, import-linter, unused detection, security, auto-fix |
-| **TypeScript** | `typescript/` | React-aware detectors, knip adapter, 7 auto-fixers, props/exports/concerns analysis |
+| **Python** | `python/` | AST smell detection, ruff/bandit adapters, import-linter, unused detection, security |
+| **TypeScript** | `typescript/` | React-aware detectors, knip adapter, 6 auto-fixers, props/exports/concerns analysis |
 | **Rust** | `rust/` | Clippy/rustdoc best-practice phases, module-aware dep graph, inline + integration test coverage |
 
 Example: `python/` — see `python/__init__.py` for the full plugin registration flow (`register_full_plugin(...)`) with 15+ detector phases, custom extractors, security hooks, and review guidance.
@@ -83,14 +83,14 @@ All of the above, plus:
 
 ### Standard and deep plugins additionally get
 - Custom per-line smell detectors (language-specific patterns)
-- Language-aware auto-fixers
+- Language-aware auto-fixers when the plugin registers them (TypeScript and Rust today; Python and the standard plugins register none)
 - Custom subjective review dimensions
 - Hand-tuned coupling and dependency rules
 - Framework-specific detectors (e.g., React hooks, Flutter widgets)
 
 ## The Difference
 
-A deep Rust plugin combines official toolchain guidance from Clippy and rustdoc with Rust-specific graphing, review guidance, and coverage hooks. A deep Python plugin has 15+ hand-written detector phases that understand Python-specific patterns like mutable class variables, `lru_cache` on methods with mutable args, subprocess calls without timeouts, naive regex backtracking, and dozens more. It has auto-fixers that can rewrite imports. It has subjective review dimensions tuned for Python conventions.
+A deep Rust plugin combines official toolchain guidance from Clippy and rustdoc with Rust-specific graphing, review guidance, and coverage hooks. A deep Python plugin has 15+ hand-written detector phases that understand Python-specific patterns like mutable class variables, `lru_cache` on methods with mutable args, subprocess calls without timeouts, naive regex backtracking, and dozens more. It registers no auto-fixers (`fixers={}`), so its findings are fixed by hand. It has subjective review dimensions tuned for Python conventions.
 
 The adapter system is the right starting point for any language. Only invest in a full plugin (standard or deep) when you need detectors that understand language idioms beyond what AST pattern matching and external linters can catch.
 

@@ -41,7 +41,6 @@ class QueueItemCommon(QueueItemBase, total=False):
 
     detector: str
     work_item_kind: str
-    issue_kind: str
     origin: str
     file: str
     confidence: str

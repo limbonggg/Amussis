@@ -79,6 +79,9 @@ def ensure_plan_defaults(plan: PlanModel) -> None:
     defaults = empty_plan()
     for key, value in defaults.items():
         view.setdefault(key, value)
+    # Retired payloads: no reader remains, so drop the legacy keys instead
+    # of carrying dead data forward.
+    view.pop("completed_clusters", None)
     subjective_defer_meta = view.get("subjective_defer_meta")
     if isinstance(subjective_defer_meta, dict):
         subjective_defer_meta.pop("force_visible_ids", None)

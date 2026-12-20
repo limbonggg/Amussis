@@ -19,6 +19,34 @@ def is_score_confidence_reduced(state: dict) -> bool:
     )
 
 
+def score_evidence_qualifiers(state: dict) -> list[str]:
+    """Return the qualifiers that bound what the headline score can mean.
+
+    The strict score is a normalized detector pass rate: it can stay high
+    while debt accumulates, and it can never exceed what was actually
+    measured. Detector coverage and review freshness are the two ways it can
+    be optimistic, so they belong beside the number, not in a separate
+    section. Absent evidence yields no qualifier - never a fabricated 100%.
+    """
+    qualifiers: list[str] = []
+    evidence = coerce_mapping(state.get("score_evidence"))
+    coverage = evidence.get("coverage")
+    if isinstance(coverage, (int, float)) and not isinstance(coverage, bool):
+        qualifiers.append(f"detector coverage {round(float(coverage) * 100)}%")
+    try:
+        # Lazy: most score displays never touch the review package.
+        from amussis.intelligence.review.importing.assessments import (
+            stale_weighted_share,
+        )
+
+        stale = stale_weighted_share(state.get("subjective_assessments"), {})
+    except (ImportError, TypeError, ValueError):
+        stale = None
+    if stale is not None and stale > 0:
+        qualifiers.append(f"subjective {round(stale * 100)}% stale")
+    return qualifiers
+
+
 def print_score_update(
     state: dict,
     prev: ScoreSnapshot,

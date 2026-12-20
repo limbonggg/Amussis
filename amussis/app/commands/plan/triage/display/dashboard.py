@@ -198,37 +198,16 @@ def print_reflect_dashboard(
     *,
     services: TriageServices | None = None,
 ) -> None:
-    """Show completed clusters, resolved issues, and recurring patterns."""
+    """Show resolved issues and recurring patterns."""
     resolved_services = services or default_triage_services()
-    completed = getattr(si, "completed_clusters", [])
     resolved = getattr(si, "resolved_issues", {})
     review_issues = si.review_issues
 
-    _print_completed_clusters(completed)
     _print_resolved_issue_deltas(resolved)
     _print_recurring_or_first_triage(
         recurring=resolved_services.detect_recurring_patterns(review_issues, resolved),
-        completed=completed,
         resolved=resolved,
     )
-
-
-def _print_completed_clusters(completed: list[dict]) -> None:
-    """Render previously completed cluster snapshots."""
-    if not completed:
-        return
-    print(colorize("\n  Previously completed clusters:", "cyan"))
-    for cluster in completed[:10]:
-        name = cluster.get("name", "?")
-        count = len(cluster_issue_ids(cluster))
-        thesis = cluster.get("thesis", "")
-        print(f"    {safe_display(name, limit=0)}: {count} issues")
-        if thesis:
-            print(colorize(f"      {safe_display(thesis, limit=0)}", "dim"))
-        for step in cluster.get("action_steps", [])[:3]:
-            print(colorize(f"      - {safe_display(step, limit=0)}", "dim"))
-    if len(completed) > 10:
-        print(colorize(f"    ... and {len(completed) - 10} more", "dim"))
 
 
 def _print_resolved_issue_deltas(resolved: dict[str, dict]) -> None:
@@ -250,7 +229,6 @@ def _print_resolved_issue_deltas(resolved: dict[str, dict]) -> None:
 def _print_recurring_or_first_triage(
     *,
     recurring: dict,
-    completed: list[dict],
     resolved: dict,
 ) -> None:
     """Render recurring-pattern warnings or first-triage guidance."""
@@ -262,7 +240,7 @@ def _print_recurring_or_first_triage(
             label = "potential loop" if open_count >= resolved_count else "root cause unaddressed"
             print(colorize(f"    {dim}: {resolved_count} resolved, {open_count} still open — {label}", "yellow"))
         return
-    if completed or resolved:
+    if resolved:
         return
     print(colorize("\n  First triage — no prior work to compare against.", "dim"))
     print(colorize("  Focus your reflect report on your strategy:", "yellow"))

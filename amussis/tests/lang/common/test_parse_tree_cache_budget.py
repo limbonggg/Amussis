@@ -117,6 +117,20 @@ def test_zero_length_file_counts_one_byte(tmp_path):
     assert cache._total_bytes == 1
 
 
+def test_restoring_the_same_entry_does_not_double_count_bytes(tmp_path):
+    """A concurrent miss can parse and store one key twice."""
+    _write(tmp_path / "a.js", 4)
+    cache, parser = _cache(tmp_path, max_bytes=100)
+    cache.get_or_parse("a.js", parser, _GRAMMAR)
+    key = next(iter(cache._trees))
+    source, tree = cache._trees[key]
+    before = cache._total_bytes
+
+    cache._store(key, source, tree)
+
+    assert cache._total_bytes == before
+
+
 def test_disable_releases_all_retained_bytes(tmp_path):
     _write(tmp_path / "a.js", 4)
     cache, parser = _cache(tmp_path, max_bytes=8)

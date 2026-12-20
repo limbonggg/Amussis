@@ -40,7 +40,12 @@ its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--m
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
 path exclusion for this run (persisted operator exclusions also apply),
 `--trust-plugins` loads `./.amussis/plugins/*.py` for this run only,
-`--log-level` controls diagnostics, and `--version`/`-V` prints the version.
+`--untrusted-project` treats the scanned project as untrusted for this run
+(tool execution then needs an explicit capability grant),
+`--allow-tool-execution CAPABILITY` grants one capability (repeatable:
+`reads_project_config`, `executes_project_tool`, `executes_project_build`,
+`network`, `cli`), `--log-level` controls diagnostics, and `--version`/`-V`
+prints the version.
 
 Project root: by default the current directory; set `AMUSSIS_ROOT=<project>`
 to resolve the project root (and its `.amussis/` state) elsewhere — e.g.
@@ -65,8 +70,7 @@ findings are executable without initial-review/workflow/triage placeholders.
 phases (`--skip-slow`); it does
 not skip detectors merely because subjective review was not requested.
 `full` additionally synthesizes subjective-review placeholders on queue
-pages. `ci` applies objective presentation with slow phases disabled and
-bypasses the scan queue gate.
+pages. `ci` applies objective presentation with slow phases disabled.
 
 A subjective review can be requested directly with `review --prepare` on any
 profile; it remains genuine imported review work, not a prerequisite for the
@@ -195,7 +199,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `langs --json` | Registered language plugins with integration tier (`deep`, `standard`, `adapter`) and tools |
 | `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |
 | `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
-| `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
+| `.amussis/query.json` | The latest payload, rewritten by whichever payload-emitting command ran last: `scan`, `show`, `next`/`backlog` (every output mode), `status` (default terminal dashboard only; `status --json` and `status --by-language` do not), `review` prepare/import/merge, `autofix`, `suppress`, and `resolve apply`. `review --coverage` never writes it. Never treat it as stable across commands |
 
 Commands with both spellings accept `--json` as an alias for `--format json`;
 `plan resolve` and `skill` expose only `--json`.
@@ -237,8 +241,8 @@ the contract.
 **Bare invocation:** `amussis` with no command prints help to **stderr** and
 exits `2` (a missing required command is a usage error, like `amussis dev`
 with no action). `amussis --help` still exits `0` on stdout. A few groups
-have a documented default action instead — bare `config`, `plugins`, and
-`directives` print their default view and exit `0`. Bare `plan` and bare
+have a documented default action instead — bare `config` and `plugins`
+print their default view and exit `0`. Bare `plan` and bare
 `zone` dispatch to their default views too, but those views require a
 completed scan, so on an unscanned project they refuse with exit `3`
 (no scan yet) rather than exiting `0` — the default action exists, the

@@ -23,7 +23,6 @@ def _triage_input() -> SimpleNamespace:
         resolved_since_last=set(),
         resolved_issues={},
         existing_clusters={},
-        completed_clusters=[],
         dimension_scores={},
         objective_backlog_issues={},
         auto_clusters={},

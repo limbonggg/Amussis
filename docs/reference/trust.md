@@ -267,7 +267,9 @@ on the result separately from the exit status and must
 not be parsed as complete output. A timeout raises a tool failure; it is not a
 successful zero issue result. `AMUSSIS_SCAN_TIMEOUT_SECONDS` establishes the
 shared scan deadline; child language scans inherit that same budget, while a
-fresh top-level scan starts a new one.
+fresh top-level scan starts a new one. The deadline bounds child processes
+only: a pure-Python detector phase runs in an unpreemptible worker thread, so
+an in-process hang is not interrupted by it.
 
 Static-analysis review and fixers still require their declared capability gate;
 stdin does not create an exception to bounded execution. File-based fixer

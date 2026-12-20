@@ -89,33 +89,6 @@ def completed_cluster_summary_from_progression(
     return summaries[-10:]
 
 
-def completed_cluster_summary_from_plan(
-    plan: PlanModel,
-    meta: dict[str, Any],
-) -> list[CompletedClusterSummary]:
-    last_completed_at = str(meta.get("last_completed_at", ""))
-    completed: object = plan.get("completed_clusters", [])
-    summaries: list[CompletedClusterSummary] = []
-    if not isinstance(completed, list):
-        return summaries
-    for cluster in completed:
-        if not isinstance(cluster, dict):
-            continue
-        completed_at = str(cluster.get("completed_at", ""))
-        if last_completed_at and completed_at and completed_at <= last_completed_at:
-            continue
-        issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        summaries.append(
-            CompletedClusterSummary(
-                name=str(cluster.get("name", "")).strip() or "?",
-                thesis=str(cluster.get("thesis") or cluster.get("description") or "").strip(),
-                issue_count=len(issue_ids) if isinstance(issue_ids, list) else 0,
-                completed_at=completed_at,
-            )
-        )
-    return summaries[-10:]
-
-
 def execution_pattern_analysis(
     execution_log: Iterable[object],
     window_days: int = 30,
@@ -254,7 +227,6 @@ __all__ = [
     "CompletedClusterSummary",
     "ExecutionPatterns",
     "commit_history_analysis",
-    "completed_cluster_summary_from_plan",
     "completed_cluster_summary_from_progression",
     "execution_pattern_analysis",
     "lifecycle_inventory",

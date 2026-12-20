@@ -247,47 +247,6 @@ def test_result_block_canonical_output_unchanged(capsys) -> None:
     ]
 
 
-def test_completed_clusters_sanitize_name_thesis_and_steps(capsys) -> None:
-    completed = [
-        {
-            "name": _HOSTILE,
-            "issue_ids": [_ISSUE_ID],
-            "thesis": _HOSTILE,
-            "action_steps": [_HOSTILE],
-        }
-    ]
-    stored = deepcopy(completed)
-
-    dashboard_mod._print_completed_clusters(completed)
-
-    out = capsys.readouterr().out
-    assert f"    {_CLEAN}: 1 issues" in out.splitlines()
-    assert f"      {_CLEAN}" in out.splitlines()
-    assert f"      - {_CLEAN}" in out.splitlines()
-    _assert_inline_safe(out)
-    assert completed == stored
-
-
-def test_completed_cluster_caps_unchanged(capsys) -> None:
-    completed = [
-        {
-            "name": f"cluster-{index}",
-            "issue_ids": [_ISSUE_ID],
-            "action_steps": ["step-0", "step-1", "step-2", "step-3"],
-        }
-        for index in range(11)
-    ]
-
-    dashboard_mod._print_completed_clusters(completed)
-
-    out = capsys.readouterr().out
-    assert "    cluster-9: 1 issues" in out
-    assert "    cluster-10: 1 issues" not in out
-    assert out.count("      - step-") == 30
-    assert "      - step-3" not in out
-    assert "    ... and 1 more" in out
-
-
 def test_strategist_briefing_sanitizes_trends_and_focus_before_caps(capsys) -> None:
     meta = {
         "strategist_briefing": {

@@ -59,7 +59,6 @@ class TriageInput:
     previously_dismissed: list[str]
     triage_version: int
     resolved_issues: dict[str, dict]
-    completed_clusters: list[dict]
     value_check_targets: list[str] | None
 
     def __init__(
@@ -75,7 +74,6 @@ class TriageInput:
         previously_dismissed: list[str],
         triage_version: int,
         resolved_issues: dict[str, dict],
-        completed_clusters: list[dict],
         value_check_targets: list[str] | None = None,
     ) -> None:
         self.review_issues = review_issues if review_issues is not None else {}
@@ -90,7 +88,6 @@ class TriageInput:
         self.previously_dismissed = previously_dismissed
         self.triage_version = triage_version
         self.resolved_issues = resolved_issues
-        self.completed_clusters = completed_clusters
         self.value_check_targets = value_check_targets
 
 
@@ -151,21 +148,6 @@ def _split_open_issue_buckets(
             else:
                 open_mechanical[issue_id] = issue
     return open_review, open_mechanical
-
-
-def _recent_completed_clusters(meta: dict, plan: PlanModel) -> list[dict]:
-    last_completed = meta.get("last_completed_at", "")
-    all_completed = [
-        cluster
-        for cluster in coerce_sequence(plan.get("completed_clusters"))
-        if isinstance(cluster, dict)
-    ]
-    if not last_completed:
-        return list(all_completed)
-    return [
-        cluster for cluster in all_completed
-        if cluster.get("completed_at", "") > last_completed
-    ]
 
 
 def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
@@ -247,7 +229,6 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         previously_dismissed=previously_dismissed,
         triage_version=version,
         resolved_issues=resolved_issue_objs,
-        completed_clusters=_recent_completed_clusters(meta, plan),
     )
 
 def _append_existing_clusters_section(parts: list[str], clusters: dict[str, Cluster]) -> None:
@@ -308,34 +289,6 @@ def _append_resolved_issue_context(parts: list[str], resolved_issues: dict[str, 
     if len(resolved_ids) > 30:
         entries.append(f"- ... and {len(resolved_ids) - 30} more resolved issues")
     parts.append(fence_lines(entries, origin="resolved_issues"))
-    parts.append("")
-
-
-def _append_completed_clusters_section(parts: list[str], completed_clusters: list[dict]) -> None:
-    if not completed_clusters:
-        return
-    parts.append(
-        "## Completed clusters since last triage "
-        f"({len(completed_clusters)})"
-    )
-    completed = sorted(
-        completed_clusters,
-        key=lambda cluster: str(cluster.get("completed_at", "")),
-        reverse=True,
-    )
-    entries: list[str] = []
-    for cluster in completed[:10]:
-        name = str(cluster.get("name", "(unnamed cluster)"))
-        thesis = str(cluster.get("thesis") or cluster.get("description") or "")
-        completed_at = str(cluster.get("completed_at", ""))
-        issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        issue_count = len(issue_ids) if isinstance(issue_ids, list) else 0
-        entries.append(
-            f"- {name}: {thesis} (issues: {issue_count}, completed_at: {completed_at})"
-        )
-    if len(completed) > 10:
-        entries.append(f"- ... and {len(completed) - 10} more completed clusters")
-    parts.append(fence_lines(entries, origin="completed_clusters"))
     parts.append("")
 
 
@@ -637,7 +590,6 @@ def build_triage_prompt(
         issue_ids=si.resolved_since_last,
     )
     _append_resolved_issue_context(parts, si.resolved_issues)
-    _append_completed_clusters_section(parts, si.completed_clusters)
     _append_recurring_dimensions_section(parts, si.review_issues, si.resolved_issues)
     _append_open_review_issues_section(parts, si.review_issues)
     _append_dimension_scores_section(parts, si.dimension_scores)

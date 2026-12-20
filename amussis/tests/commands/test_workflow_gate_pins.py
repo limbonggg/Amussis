@@ -275,7 +275,6 @@ def test_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
             previously_dismissed=[],
             triage_version=1,
             resolved_issues={},
-            completed_clusters=[],
         ),
     )
     args = argparse.Namespace(

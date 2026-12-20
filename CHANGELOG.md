@@ -24,6 +24,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `amussis scan` and `amussis status` print detector coverage and stale-review
+  share beside the headline score; the strict score is a pass rate over what
+  was measured, and the qualifier now says so.
+- A retrospective review prepare (`--retrospective`, the default) warns that an
+  `--attested-external` import refuses a packet carrying prior verdicts; the
+  refusal is now reachable from the blind packet instead of being structurally
+  dead, and an empty retrospective payload is not treated as contamination.
 - Non-mutating `amussis review` modes (`--validate-import`, `--coverage`, and
   the `--dry-run` previews of `--import`/`--merge`) and `amussis status` load
   state, plan, and configuration without repairing, creating, or rewriting
@@ -40,12 +47,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- Retired persisted plan payloads (`completed_clusters`,
+  `triage_force_visible`, `force_visible_ids`), the duplicate `issue_kind`
+  field and the legacy `resolved` status member; documents carrying them
+  still load.
 - The unused PyPI publishing workflow and the installer's `--version` PyPI
   install path. Amussis releases are annotated Git tags with GitHub Release
   notes; there is no package-index release.
 
 ### Fixed
 
+- Primary state and plan reads honor the shared 64 MiB document cap, a diverging
+  SQLite/JSON state pair is reported, and an embedded-plan salvage is recorded
+  as a repair so the pre-repair document is preserved.
+- The shared tree-sitter parse cache is locked, re-storing one entry no longer
+  double-counts its bytes, and coverage explanations merge in a canonical order
+  across parallel phases.
+- The test suite restores the package logger between tests, removing an
+  order-dependent failure.
 - Emitted command hints across resolve, plan, review, detect, and state-root
   refusals quote interpolated paths, dimension keys, and import filenames
   safely for POSIX shells.

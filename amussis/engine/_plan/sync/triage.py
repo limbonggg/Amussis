@@ -42,7 +42,6 @@ from .triage_start_policy import decide_triage_start
 
 _TRIAGE_DEFER_META_KEY: Literal["triage_defer_state"] = "triage_defer_state"
 _TRIAGE_DEFER_IDS_FIELD = "deferred_review_ids"
-_TRIAGE_FORCE_VISIBLE_KEY: Literal["triage_force_visible"] = "triage_force_visible"
 _WORKFLOW_PLAN_JUST_RESOLVED_KEY: Literal["workflow_plan_just_resolved"] = (
     "workflow_plan_just_resolved"
 )
@@ -100,7 +99,6 @@ def _inject_pending_triage_stages(
 def _clear_triage_defer_tracking(meta: EpicTriageMeta) -> None:
     """Clear defer metadata once triage is no longer deferred."""
     meta.pop(_TRIAGE_DEFER_META_KEY, None)
-    meta.pop(_TRIAGE_FORCE_VISIBLE_KEY, None)
 
 
 def _store_triage_meta(plan: PlanModel, meta: EpicTriageMeta) -> None:
@@ -130,13 +128,11 @@ def _mark_triage_deferred(
 ) -> QueueSyncResult:
     meta[_TRIAGE_DEFER_META_KEY] = defer_state
     meta["triage_recommended"] = True
-    meta.pop(_TRIAGE_FORCE_VISIBLE_KEY, None)
     _store_triage_meta(plan, meta)
     return QueueSyncResult(deferred=True)
 
 
 def _mark_triage_escalated(plan: PlanModel, meta: EpicTriageMeta) -> None:
-    meta[_TRIAGE_FORCE_VISIBLE_KEY] = True
     meta.pop("triage_recommended", None)
     _store_triage_meta(plan, meta)
 

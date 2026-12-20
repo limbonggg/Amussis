@@ -5,7 +5,6 @@ from __future__ import annotations
 from amussis.engine._plan.triage.strategist_data import (
     collect_strategist_input,
     commit_history_analysis,
-    completed_cluster_summary_from_plan,
     completed_cluster_summary_from_progression,
     dimension_trajectories,
     execution_pattern_analysis,
@@ -34,7 +33,6 @@ def _review_issue(
         "summary": issue_id,
         "detail": {"dimension": dimension},
         "work_item_kind": "review_defect",
-        "issue_kind": "review_defect",
         "origin": "review",
         "resolved_at": resolved_at,
         "reopen_count": reopen_count,
@@ -174,7 +172,7 @@ def test_backlog_groups_registered_detectors_and_preserves_custom_dimensions() -
     }
 
 
-def test_completed_cluster_summary_extracts_from_progression_and_plan_fallback() -> None:
+def test_completed_cluster_summary_extracts_from_progression() -> None:
     summaries = completed_cluster_summary_from_progression(
         [
             {
@@ -190,22 +188,6 @@ def test_completed_cluster_summary_extracts_from_progression_and_plan_fallback()
     )
     assert summaries[0].name == "rename-pass"
     assert summaries[0].issue_count == 3
-
-    fallback = completed_cluster_summary_from_plan(
-        {
-            "completed_clusters": [
-                {
-                    "name": "cleanup",
-                    "description": "remove dead code",
-                    "issue_ids": ["a", "b"],
-                    "completed_at": "2026-03-21T10:00:00+00:00",
-                }
-            ]
-        },
-        {"last_completed_at": "2026-03-20T00:00:00+00:00"},
-    )
-    assert fallback[0].name == "cleanup"
-    assert fallback[0].issue_count == 2
 
 
 def test_execution_inventory_commit_history_and_collect_strategist_input() -> None:

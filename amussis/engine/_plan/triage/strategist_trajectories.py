@@ -12,7 +12,7 @@ from amussis.base.enums import Status
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
 
-_ACTIVELY_RESOLVED_STATUSES = frozenset({Status.FIXED, Status.RESOLVED, "done", Status.AUTO_RESOLVED})
+_ACTIVELY_RESOLVED_STATUSES = frozenset({Status.FIXED, "resolved", "done", Status.AUTO_RESOLVED})
 
 
 @dataclass(frozen=True)

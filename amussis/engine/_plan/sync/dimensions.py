@@ -23,7 +23,6 @@ from amussis.engine.contracts.state_types import StateModel
 
 _DEFER_META_KEY = "subjective_defer_meta"
 _DEFER_IDS_FIELD = "deferred_review_ids"
-_FORCE_IDS_KEY = "force_visible_ids"
 
 
 def current_unscored_ids(state: StateModel) -> set[str]:

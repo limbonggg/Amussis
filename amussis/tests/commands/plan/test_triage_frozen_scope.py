@@ -67,16 +67,12 @@ def test_collector_only_requires_the_frozen_cycle() -> None:
 
 def test_frozen_scope_preserves_live_history_and_new_arrival_context() -> None:
     plan, state = _frozen_cycle()
-    plan["completed_clusters"] = [
-        {"name": "previous-work", "issue_ids": ["review::eeee5555"]},
-    ]
 
     triage_input = collect_triage_input(plan, state)
 
     assert triage_input.resolved_since_last == {"review::eeee5555"}
     assert set(triage_input.resolved_issues) == {"review::eeee5555"}
     assert triage_input.new_since_last == {"review::dddd4444"}
-    assert triage_input.completed_clusters == plan["completed_clusters"]
     assert state["work_items"]["concerns::cccc3333"]["status"] == "open"
 
 

@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from amussis.base.discovery.file_paths import quarantine_copy
 from amussis.base.output.fallbacks import log_best_effort, stderr_best_effort
+from amussis.base.repair import RepairReport
 from amussis.engine.plan_state import (
     PLAN_VERSION,
     PlanModel,
@@ -132,10 +133,18 @@ def _normalize_plan_subdocument(
     source_file: Path | None,
     *,
     strict: bool = False,
+    report: RepairReport | None = None,
 ) -> None:
-    """Validate the embedded plan; salvage its protection record on failure."""
+    """Validate the embedded plan; salvage its protection record on failure.
+
+    A salvage is a repair: when *report* is supplied it is recorded there, so
+    the load path preserves a pre-repair copy and cannot hand back a nearly
+    empty plan as if it were the loaded document.
+    """
     plan = data.get("plan")
     if not isinstance(plan, dict):
+        if plan is not None and report is not None:
+            report.replaced["plan"] = f"{type(plan).__name__} -> empty_plan"
         plan = cast(dict[str, Any], empty_plan())
         data["plan"] = plan
     declared = declared_plan_version(plan)
@@ -152,6 +161,8 @@ def _normalize_plan_subdocument(
             raise
         salvaged, ids = _plan_with_salvaged_protection(plan)
         data["plan"] = salvaged
+        if report is not None:
+            report.replaced["plan"] = f"{type(exc).__name__} -> salvaged"
         log_best_effort(
             logger, logging.WARNING,
             f"Embedded plan in {source_file or 'state payload'} failed validation"

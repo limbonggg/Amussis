@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import tempfile
@@ -194,6 +195,29 @@ def isolated_state_directory(tmp_path: Path, request):
             os.environ[marker] = previous_marker
         _hermetic_state.set_guard_active(True, test_id="<between tests>")
         _hermetic_state.deactivate_state_sandbox()
+
+@pytest.fixture(autouse=True)
+def isolated_logging_state():
+    """Undo the process-global logging a CLI invocation configures.
+
+    ``cli.main`` calls ``configure_logging``, which attaches a stderr handler
+    to the ``amussis`` logger and changes its level/propagation. A test that
+    drives the CLI leaves that handler bound to its own capture stream; once
+    the test ends and the stream closes, later tests write into it and fail
+    depending on file order. Restoring the handlers makes order irrelevant.
+    """
+    logger = logging.getLogger("amussis")
+    handlers = list(logger.handlers)
+    level = logger.level
+    propagate = logger.propagate
+    yield
+    for handler in list(logger.handlers):
+        if handler not in handlers:
+            logger.removeHandler(handler)
+            handler.close()
+    logger.setLevel(level)
+    logger.propagate = propagate
+
 
 @pytest.fixture()
 def set_project_root(tmp_path: Path):

@@ -37,18 +37,29 @@ DocumentPredicate = Callable[[bytes], bool]
 DOCUMENT_MAX_BYTES = 64 * 1024 * 1024
 
 
+class DocumentTooLargeError(ValueError):
+    """A bounded document read refused a document over the byte cap.
+
+    A ``ValueError`` so parse/corruption recovery handles it as one more
+    unusable document, but a named one so the recovery message says why.
+    """
+
+
 def read_document_bytes(path: Path, *, max_bytes: int | None = None) -> bytes:
     """Read one document under the shared byte cap.
 
     Reads at most ``limit + 1`` bytes so an oversized file is refused without
-    loading it whole. ``ValueError`` names the path and limit so callers'
-    parse/corruption recovery treats it like any other unusable document.
+    loading it whole. ``DocumentTooLargeError`` names the path and limit so
+    callers' parse/corruption recovery treats it like any other unusable
+    document while the message says why.
     """
     limit = DOCUMENT_MAX_BYTES if max_bytes is None else max_bytes
     with path.open("rb") as handle:
         data = handle.read(limit + 1)
     if len(data) > limit:
-        raise ValueError(f"Document {path} exceeds the {limit}-byte read cap")
+        raise DocumentTooLargeError(
+            f"Document {path} exceeds the {limit}-byte read cap"
+        )
     return data
 
 
@@ -212,6 +223,7 @@ def take_backup_once(
 
 __all__ = [
     "DOCUMENT_MAX_BYTES",
+    "DocumentTooLargeError",
     "DocumentPredicate",
     "QuarantineMessages",
     "atomic_backup",

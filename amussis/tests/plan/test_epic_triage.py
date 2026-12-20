@@ -402,7 +402,6 @@ class TestSyncTriageNeeded:
         third = sync_triage_needed(plan, state)
         assert third.deferred is False
         assert "triage::observe" in third.injected
-        assert bool(plan["epic_triage_meta"].get("triage_force_visible")) is True
         assert plan["queue_order"][0] == "triage::strategize"
         assert "unused::obj" in plan["queue_order"]
 
