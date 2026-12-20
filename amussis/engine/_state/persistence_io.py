@@ -145,14 +145,7 @@ def load_state_json(path: Path) -> dict[str, object]:
     raises ``ValueError``, which the load's corruption recovery already
     treats as unreadable.
     """
-    try:
-        text = read_document_text(path)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        # The size-cap refusal names the path and limit in its message, but
-        # the load path reports only the exception type. Say why here.
-        logger.warning("Could not read state document %s: %s", path, exc)
-        raise
-    data = json.loads(text)
+    data = json.loads(read_document_text(path))
     if not isinstance(data, dict):
         raise ValueError("state file root must be a JSON object")
     return data

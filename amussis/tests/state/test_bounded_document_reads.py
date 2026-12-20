@@ -25,7 +25,9 @@ def _oversize(tmp_path, filename: str, document: dict) -> str:
     return payload
 
 
-def test_oversized_state_primary_is_refused_not_materialized(tmp_path, monkeypatch):
+def test_oversized_state_primary_is_refused_not_materialized(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 64)
     _oversize(
         tmp_path,
@@ -39,6 +41,8 @@ def test_oversized_state_primary_is_refused_not_materialized(tmp_path, monkeypat
     loaded = persistence.load_state(tmp_path / "state.json")
 
     assert "smells::a.py::eval_exec" not in (loaded.get("work_items") or {})
+    # The refusal is a named ValueError, so the corruption message says why.
+    assert "DocumentTooLargeError" in capsys.readouterr().err
 
 
 def test_oversized_plan_primary_is_refused_not_materialized(tmp_path, monkeypatch):
