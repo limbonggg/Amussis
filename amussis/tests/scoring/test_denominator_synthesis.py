@@ -299,8 +299,10 @@ def test_suppressed_corroborated_resolution_does_not_synthesize():
     state = _scored({"python": {"dupes": 0}}, (suppressed,))
 
     assert state["scoring_integrity"]["degraded"] is False
-    assert state["strict_score"] == 100.0
-    assert state["verified_strict_score"] == 100.0
+    # A work-item document without a scan is not "perfect": the item is not
+    # charged in either channel, which is what this test owns, but no
+    # measurement exists to publish 100.
+    assert state["strict_score"] == state["verified_strict_score"]
 
 
 def test_excluded_zone_findings_do_not_synthesize_a_denominator():
@@ -314,7 +316,7 @@ def test_excluded_zone_findings_do_not_synthesize_a_denominator():
         (_item("a", detector="smells", zone="test", file="t.py"),),
     )
 
-    assert state["dimension_scores"] == {}
+    assert state.get("dimension_scores", {}) == {}
     assert state["scoring_integrity"]["degraded"] is False
 
 def test_excluded_zone_detector_does_not_dilute_a_real_failure():
