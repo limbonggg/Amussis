@@ -228,7 +228,7 @@ State persists in `.amussis/`, so work carries across sessions. Rescanning is wh
 
 **20 subjective dimensions**, scored by review: high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
 
-**31 languages.** Three deep plugins (Python, TypeScript, Rust) ship hand-written detectors, fixers, and review guidance; five standard plugins (C#, C++, Dart, GDScript, Go) ship the full plugin contract with shared framework phases; the other 23 are adapters that wrap a real linter and/or tree-sitter. Six adapters are structural-only (Julia, Scala, Zig, Nim, OCaml, F#) and SCSS is linter-only. `amussis langs` lists each plugin's integration depth and tools.
+**31 languages.** Three deep plugins (Python, TypeScript, Rust) ship hand-written detectors and review guidance, with language-specific fixers in TypeScript and Rust; five standard plugins (C#, C++, Dart, GDScript, Go) ship the full plugin contract with shared framework phases; the other 23 are adapters that wrap a real linter and/or tree-sitter. Six adapters are structural-only (Julia, Scala, Zig, Nim, OCaml, F#) and SCSS is linter-only. `amussis langs` lists each plugin's integration depth and tools.
 
 ## Why the score resists gaming
 
@@ -275,7 +275,7 @@ jobs:
       - run: amussis status --json
 ```
 
-`--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](docs/reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](docs/reference/ci.md) for profiles, badge control, and thresholds.
+`--profile ci` skips slow and subjective phases; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](docs/reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](docs/reference/ci.md) for profiles, badge control, and thresholds.
 
 ## Scanning untrusted code
 
