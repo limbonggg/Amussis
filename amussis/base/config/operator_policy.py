@@ -13,6 +13,7 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         "trust_plugins",
         "trusted_plugins",
         "trusted_dimension_overlays",
+        "commit_pr",
         "exclude",
         "target_strict_score",
         "badge_path",
@@ -30,6 +31,7 @@ MIGRATION_REFUSED_KEYS: frozenset[str] = OPERATOR_SCOPE_KEYS
 
 ATTESTED_OPERATOR_LEVER_KEYS: frozenset[str] = frozenset(
     {
+        "commit_pr",
         "exclude",
         "target_strict_score",
         "badge_path",
@@ -44,6 +46,10 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
     "trust_plugins": "`amussis plugins trust <path>`",
     "trusted_plugins": "`amussis plugins trust <path>`",
     "trusted_dimension_overlays": "`amussis review --trust-dimensions <path>`",
+    "commit_pr": (
+        '`amussis config set commit_pr <number> --attest '
+        '"<why this PR is the health branch>"`'
+    ),
     "exclude": (
         '`amussis exclude <pattern> --attest '
         '"<anti-gaming attestation>"`'

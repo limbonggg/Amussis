@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
 import amussis.app.commands.plan.commit_log.dispatch as commit_log_mod
 
@@ -507,3 +508,41 @@ def test_pr_body_state_load_failure(monkeypatch, capsys) -> None:
     out = capsys.readouterr().out
     assert "## Code Health Improvements" in out
     assert "x::1" in out
+
+
+def test_pr_update_runs_for_a_trusted_project(monkeypatch, capsys) -> None:
+    calls: list[tuple[int, str]] = []
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_pr": 42})
+    monkeypatch.setattr(commit_log_mod, "load_state", lambda: {})
+    monkeypatch.setattr(
+        commit_log_mod, "generate_pr_body", lambda plan, state: "body"
+    )
+    monkeypatch.setattr(
+        commit_log_mod,
+        "update_pr_body",
+        lambda pr, body: calls.append((pr, body)) or True,
+    )
+
+    commit_log_mod._maybe_update_pr_body(_base_plan())
+
+    assert calls == [(42, "body")]
+
+
+def test_pr_update_refused_for_an_untrusted_project(monkeypatch, capsys) -> None:
+    """Kills: an untrusted scanned repository steering a gh network write."""
+    calls: list[tuple[int, str]] = []
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_pr": 42})
+    monkeypatch.setattr(
+        commit_log_mod,
+        "update_pr_body",
+        lambda pr, body: calls.append((pr, body)) or True,
+    )
+    runtime = RuntimeContext(
+        untrusted_project=True, allowed_tool_capabilities=frozenset()
+    )
+
+    with runtime_scope(runtime):
+        commit_log_mod._maybe_update_pr_body(_base_plan())
+
+    assert calls == []
+    assert "PR update skipped" in capsys.readouterr().err

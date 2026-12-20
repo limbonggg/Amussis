@@ -31,6 +31,18 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
             takes_pattern=True,
         ),
         _LeverGate(
+            key="commit_pr",
+            label="Commit-tracking PR",
+            headline="Set commit_pr = {stored} (operator scope)",
+            effect=(
+                "`amussis plan commit-log record` rewrites pull request "
+                "#{stored}'s description with generated markdown using this "
+                "machine's `gh` credentials; a scanned repository can never "
+                "set the target for you."
+            ),
+            takes_pattern=False,
+        ),
+        _LeverGate(
             key="target_strict_score",
             label="Target strict score",
             headline="Set target_strict_score = {stored} (operator scope)",

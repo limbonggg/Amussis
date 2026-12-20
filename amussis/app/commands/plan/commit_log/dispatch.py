@@ -20,6 +20,7 @@ from amussis.engine.plan_ops import append_log_entry
 from amussis.base.config import load_config
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.base.git_context import detect_git_context, update_pr_body
+from amussis.base.tool_execution_policy import NETWORK, tool_execution_refusal
 from amussis.base.output.terminal import colorize
 from amussis.state_io import load_state
 from amussis.base.coercions import coerce_sequence
@@ -154,6 +155,10 @@ def _maybe_update_pr_body(plan: PlanModel) -> None:
     config = load_config()
     pr_number = config.get("commit_pr", 0)
     if not pr_number:
+        return
+    refusal = tool_execution_refusal((NETWORK,))
+    if refusal is not None:
+        print(colorize(f"  PR update skipped: {refusal}", "yellow"), file=sys.stderr)
         return
     try:
         state = load_state()
