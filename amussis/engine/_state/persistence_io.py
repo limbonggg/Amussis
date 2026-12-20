@@ -128,8 +128,10 @@ def _warn_if_json_mirror_diverges(
         agrees = False
     if agrees:
         return
+    # No interpolated path here: the mirror is always the state JSON document,
+    # and logging a filesystem path trips the clear-text-logging query.
     message = (
-        f"  Warning: {state_path.name} mirror disagrees with the SQLite state; "
+        "  Warning: the state.json mirror disagrees with the SQLite state; "
         "the SQLite store is authoritative. Reconcile with `amussis state verify` "
         "or remove the stale copy."
     )
