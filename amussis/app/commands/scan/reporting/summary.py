@@ -14,6 +14,7 @@ from amussis.app.commands.helpers.queue_progress import (
 from amussis.app.commands.helpers.score_update import (
     is_score_confidence_reduced,
     print_strict_target_nudge,
+    score_evidence_qualifiers,
 )
 from amussis.base.output.terminal import format_score_delta
 from amussis.base.rounding import display_score, display_score_int
@@ -345,6 +346,9 @@ def show_score_delta(
         new, prev_overall, prev_objective, prev_strict, prev_verified,
         non_comparable_reason,
     )
+    qualifiers = score_evidence_qualifiers(state)
+    if qualifiers:
+        print(colorize("  Evidence: " + " · ".join(qualifiers), "dim"))
     # Display only: the incomplete-only control-flow branch above keeps
     # its narrower reading; here the mixed-state helper also names
     # fully-abstained dimensions.

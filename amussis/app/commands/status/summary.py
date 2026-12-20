@@ -33,6 +33,7 @@ def score_summary_lines(
     verified_strict_score: float | None,
     target_strict: float | None = None,
     score_confidence_reduced: bool = False,
+    evidence_qualifiers: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Return formatted top-line score summary rows."""
     if (
@@ -57,6 +58,10 @@ def score_summary_lines(
                 "dim",
             ),
         ]
+        if evidence_qualifiers:
+            lines.append(
+                ("  Evidence: " + " · ".join(evidence_qualifiers), "dim")
+            )
         if target_strict is not None:
             gap = round(target_strict - strict_shown, 1)
             if gap > 0:
