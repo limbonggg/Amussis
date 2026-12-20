@@ -66,11 +66,17 @@ def _step_ref_sets(
             refs.add(detail["summary_hash"])
         if issue_id in resolved_refs:
             resolved_refs.update(refs)
-        # Deferred/triaged-out members block step completion exactly
-        # like open ones — only resolved statuses count as done. The
+        # Deferred/triaged-out/quarantined members block step completion
+        # exactly like open ones — only resolved statuses count as done. The
         # ``open_refs`` set is therefore really "blocking refs".
         if (
-            issue.get("status") in (Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT)
+            issue.get("status")
+            in (
+                Status.OPEN,
+                Status.DEFERRED,
+                Status.TRIAGED_OUT,
+                Status.QUARANTINED,
+            )
             and issue_id not in resolved_ids
         ):
             open_refs.update(refs)
