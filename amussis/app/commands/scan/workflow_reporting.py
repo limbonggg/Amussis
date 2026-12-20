@@ -42,7 +42,7 @@ from amussis.state_io import (
 
 logger = logging.getLogger(__name__)
 from amussis.base.output.terminal import colorize
-from amussis.state_scoring import ScoreSnapshot, score_snapshot
+from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 
 def scope_narrowing_disclosure(
@@ -472,7 +472,7 @@ def merge_scan_results(
         path_changed = prev_scan_path is not None and prev_scan_path != scan_path_rel
 
         if not path_changed:
-            prev = score_snapshot(runtime.state)
+            prev = measured_score_snapshot(runtime.state)
         else:
             prev = ScoreSnapshot(None, None, None, None)
         prev_dim_scores = (
