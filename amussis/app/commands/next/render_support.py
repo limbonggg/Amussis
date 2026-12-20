@@ -278,8 +278,6 @@ def render_queue_explanation(
 def render_phase_context_line(
     snapshot: QueueSnapshot,
     plan: dict | None,
-    *,
-    include_why: bool = True,
 ) -> None:
     """Print the one-line Mode/Why context plain ``next`` used to hide behind --explain.
 
@@ -300,16 +298,14 @@ def render_phase_context_line(
     if not lines:
         return
     mode = lines[0].removeprefix("Mode:").strip() or lines[0]
-    why = ""
-    if include_why:
-        why = next(
-            (
-                line.removeprefix("Why:").strip()
-                for line in lines[1:]
-                if line.startswith("Why:")
-            ),
-            "",
-        )
+    why = next(
+        (
+            line.removeprefix("Why:").strip()
+            for line in lines[1:]
+            if line.startswith("Why:")
+        ),
+        "",
+    )
     suffix = f" \u2014 {why}" if why else ""
     print(colorize(f"  Phase: {mode}{suffix}", "cyan"))
 
