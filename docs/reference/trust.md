@@ -324,7 +324,8 @@ Supported read-only probes are `rev-parse`, `log --name-only`,
 `check-ignore`, `ls-files`, and narrowly scoped `config --get` display; they
 also override `core.attributesFile` to the same null device to prevent
 repository configuration from selecting a global attribute source. The `gh`
-calls (`gh repo view`, and `gh pr edit` when the operator set `commit_pr`) are
+calls (`gh repo view`, and `gh pr edit` when the operator set `commit_pr` and
+passed `--update-pr`) are
 bounded the same way and receive the same neutral configuration through the
 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` environment
 overlay, covering git subprocesses `gh` spawns itself; the overlay mirrors

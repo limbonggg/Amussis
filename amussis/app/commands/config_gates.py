@@ -35,7 +35,7 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
             label="Commit-tracking PR",
             headline="Set commit_pr = {stored} (operator scope)",
             effect=(
-                "`amussis plan commit-log record` rewrites pull request "
+                "`amussis plan commit-log record --update-pr` rewrites pull request "
                 "#{stored}'s description with generated markdown using this "
                 "machine's `gh` credentials; a scanned repository can never "
                 "set the target for you."
