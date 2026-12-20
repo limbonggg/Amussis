@@ -296,13 +296,24 @@ def test_suppressed_corroborated_resolution_does_not_synthesize():
     suppressed = _item("b", detector="dupes", status="fixed")
     suppressed["suppressed"] = True
     suppressed["resolution_attestation"] = {"scan_verified": True}
-    state = _scored({"python": {"dupes": 0}}, (suppressed,))
+    state = empty_state()
+    state["potentials"] = {"python": {"dupes": 0}}
+    state["work_items"] = {suppressed["id"]: suppressed}
+    for key in ("overall_score", "objective_score", "strict_score", "verified_strict_score"):
+        state[key] = 42.0
+
+    recompute_stats(state)
 
     assert state["scoring_integrity"]["degraded"] is False
     # A work-item document without a scan is not "perfect": the item is not
     # charged in either channel, which is what this test owns, but no
-    # measurement exists to publish 100.
-    assert state["strict_score"] == state["verified_strict_score"]
+    # measurement exists to publish 100 - the prior aggregate is preserved.
+    assert _scores(state) == {
+        "overall": 42.0,
+        "strict": 42.0,
+        "objective": 42.0,
+        "verified_strict": 42.0,
+    }
 
 
 def test_excluded_zone_findings_do_not_synthesize_a_denominator():
@@ -316,7 +327,7 @@ def test_excluded_zone_findings_do_not_synthesize_a_denominator():
         (_item("a", detector="smells", zone="test", file="t.py"),),
     )
 
-    assert state.get("dimension_scores", {}) == {}
+    assert "dimension_scores" not in state
     assert state["scoring_integrity"]["degraded"] is False
 
 def test_excluded_zone_detector_does_not_dilute_a_real_failure():
