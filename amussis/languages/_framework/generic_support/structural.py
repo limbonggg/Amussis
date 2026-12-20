@@ -97,16 +97,7 @@ def _make_structural_phase(
                 )
             )
 
-    god_rules = None
-    has_class_query = treesitter_spec is not None and treesitter_spec.class_query
-    if has_class_query:
-        from amussis.engine.detectors.base import GodRule
-
-        god_rules = [
-            GodRule("methods", "methods", lambda c: len(c.methods), 15),
-            GodRule("loc", "LOC", lambda c: c.loc, 500),
-            GodRule("attributes", "attributes", lambda c: len(c.attributes), 10),
-        ]
+    god_rules = god_rules_for(treesitter_spec)
 
     def run(
         path: Path,
@@ -117,8 +108,8 @@ def _make_structural_phase(
         )
 
         god_extractor_fn = None
-        if god_rules and has_class_query:
-            god_extractor_fn = _make_god_extractor(treesitter_spec, lang.file_finder, lang)
+        if god_rules:
+            god_extractor_fn = make_god_extractor(treesitter_spec, lang.file_finder, lang)
 
         return run_structural_phase(
             path,
@@ -135,7 +126,20 @@ def _make_structural_phase(
     )
 
 
-def _make_god_extractor(treesitter_spec, file_finder, lang):
+def god_rules_for(treesitter_spec: TreeSitterLangSpec | None):
+    """God-class thresholds for *treesitter_spec*, or None without a class query."""
+    if treesitter_spec is None or not treesitter_spec.class_query:
+        return None
+    from amussis.engine.detectors.base import GodRule
+
+    return [
+        GodRule("methods", "methods", lambda c: len(c.methods), 15),
+        GodRule("loc", "LOC", lambda c: c.loc, 500),
+        GodRule("attributes", "attributes", lambda c: len(c.attributes), 10),
+    ]
+
+
+def make_god_extractor(treesitter_spec, file_finder, lang):
     """Create a god-class extractor function bound to the given spec."""
 
     def extractor(path: Path):

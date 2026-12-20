@@ -27,7 +27,7 @@ from amussis.languages.go.extractors import (
     extract_functions,
     find_go_files,
 )
-from amussis.languages.go.phases import phase_structural
+from amussis.languages.go.phases import phase_coupling, phase_structural
 from amussis.languages.go.review import (
     HOLISTIC_REVIEW_DIMENSIONS,
     MIGRATION_MIXED_EXTENSIONS,
@@ -57,6 +57,11 @@ class GoConfig(LangConfig):
                     "Structural analysis",
                     phase_structural,
                     detector_ids=("structural", "flat_dirs", "satd"),
+                ),
+                DetectorPhase(
+                    "Coupling + cycles + orphaned",
+                    phase_coupling,
+                    detector_ids=("single_use", "cycles", "orphaned"),
                 ),
                 make_tool_phase(
                     "golangci-lint",

@@ -43,6 +43,35 @@ def test_has_core_phases():
     assert "go vet" in labels
 
 
+def test_coupling_phase_covers_the_go_dependency_graph():
+    """Kills: a Go scan that never runs cycles/orphaned/single_use."""
+    cfg = get_lang("go")
+    phase = next(p for p in cfg.phases if p.label == "Coupling + cycles + orphaned")
+
+    assert set(phase.detector_ids) == {"single_use", "cycles", "orphaned"}
+
+
+def test_structural_phase_passes_god_struct_detection(monkeypatch, tmp_path: Path):
+    """Kills: a Go structural phase that silently skips god-struct detection."""
+    from types import SimpleNamespace
+
+    import amussis.languages.go.phases as go_phases
+
+    captured = {}
+
+    def fake_run_structural(path, lang, **kwargs):
+        captured.update(kwargs)
+        return [], {}
+
+    monkeypatch.setattr(go_phases, "run_structural_phase", fake_run_structural)
+    phase = next(p for p in get_lang("go").phases if p.label == "Structural analysis")
+
+    phase.run(tmp_path, SimpleNamespace(file_finder=lambda _p: []))
+
+    assert captured["god_rules"]
+    assert captured["god_extractor_fn"] is not None
+
+
 def test_golangci_lint_uses_v2_json_output(monkeypatch, tmp_path: Path):
     captured = {}
 
