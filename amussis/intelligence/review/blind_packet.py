@@ -234,19 +234,37 @@ def _strip_score_anchors(node: Any) -> Any:
     return node
 
 
+def _history_carried_verdicts(history: object) -> bool:
+    """Whether a history payload actually holds prior review verdicts.
+
+    ``--retrospective`` is the default, and prepare always attaches a history
+    payload - even an empty one (``total_review_issues: 0``, no recent
+    issues). Key presence therefore cannot mean contamination; content can.
+    """
+    if not isinstance(history, dict):
+        return history is not None
+    recent = history.get("recent_issues")
+    if isinstance(recent, list) and recent:
+        return True
+    summary = history.get("summary")
+    if isinstance(summary, dict):
+        total = summary.get("total_review_issues")
+        if isinstance(total, int) and not isinstance(total, bool):
+            return total > 0
+    return False
+
+
 def _packet_carried_retrospective(packet: dict[str, Any]) -> bool:
     """Whether the packet was prepared with prior-verdict history.
 
-    The full packet's ``prepared_packet_contract`` is the authoritative flag,
-    but the blind transform strips that section: a blind packet built from a
-    retrospective prepare could not be told apart from a clean one, which made
-    the attested-external refusal in the import path structurally unreachable.
-    The boolean is carried forward without the history itself.
+    The full packet's ``prepared_packet_contract`` is stripped by the blind
+    transform, so a blind packet built from a retrospective prepare could not
+    be told apart from a clean one - which made the attested-external refusal
+    in the import path structurally unreachable. The boolean is carried
+    forward without the history itself, and only when the history held real
+    verdicts: an empty retrospective payload is not contamination.
     """
-    contract = packet.get("prepared_packet_contract")
-    if isinstance(contract, dict) and contract.get("retrospective") is True:
-        return True
-    return packet.get("historical_review_issues") is not None
+    return _history_carried_verdicts(packet.get("historical_review_issues"))
 
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:

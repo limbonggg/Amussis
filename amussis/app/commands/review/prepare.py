@@ -269,6 +269,13 @@ def _print_prepare_summary(
                 "dim",
             )
         )
+        print(
+            colorize(
+                "  Note: --attested-external import refuses a packet that carried"
+                " prior verdicts; use --no-retrospective for a blind review.",
+                "dim",
+            )
+        )
     invalid_notices = _invalid_dimension_notices(data)
     if invalid_notices:
         print(
