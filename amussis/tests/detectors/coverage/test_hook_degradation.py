@@ -160,7 +160,17 @@ def test_both_failure_modes_merge_into_one_detector_entry() -> None:
 
     assert list(lang.detector_coverage) == ["test_coverage"]
     record = lang.detector_coverage["test_coverage"]
-    assert record["reason"] == "hook_load_failed | hook_execution_failed"
+    assert record["reason"] == "hook_execution_failed | hook_load_failed"
+
+    reversed_lang = _lang()
+    reversed_tracker = HookDegradationTracker()
+    reversed_tracker.note_execution_failure("has_inline_tests", "src/a.py")
+    reversed_tracker.note_load_failure("python", "ImportError: boom")
+    review_mod._record_test_coverage_degradation(reversed_lang, reversed_tracker)
+    assert (
+        reversed_lang.detector_coverage["test_coverage"]["reason"]
+        == record["reason"]
+    ), "arrival order must not change the merged record"
     assert record["confidence"] == 0.5
 
 

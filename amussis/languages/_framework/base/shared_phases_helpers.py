@@ -338,6 +338,15 @@ def _coverage_is_reduced(payload: Mapping[str, Any]) -> bool:
     return str(payload.get("status") or "").strip().lower() == "reduced"
 
 
+def _canonical_explanation(*values: str) -> str:
+    """Stable merge: dedupe fragments, drop contained ones, sort."""
+    parts = list(dict.fromkeys(
+        p.strip() for v in values for p in v.split(" | ") if p.strip()
+    ))
+    kept = [p for p in parts if not any(p != q and p in q for q in parts)]
+    return " | ".join(sorted(kept))
+
+
 def _merge_detector_coverage(
     existing: Mapping[str, Any],
     incoming: Mapping[str, Any],
@@ -348,7 +357,8 @@ def _merge_detector_coverage(
     if either contributor was reduced, the lowest confidence seen, and every
     non-empty explanation retained. Explanatory text is combined without
     repeating one value inside another, so recording the same loss twice stays
-    idempotent.
+    idempotent - and in a canonical order, so two phase threads merging the
+    same losses in either order produce the same record.
     """
     merged = dict(existing)
     confidence = min(
@@ -358,23 +368,12 @@ def _merge_detector_coverage(
     reduced = _coverage_is_reduced(existing) or _coverage_is_reduced(incoming) or confidence < 1.0
     merged["status"] = "reduced" if reduced else "full"
     merged["confidence"] = round(confidence, 2)
-    same_missing_tool = (
-        bool(str(existing.get("tool", "") or "").strip())
-        and str(existing.get("tool", "") or "").strip() == str(incoming.get("tool", "") or "").strip()
-        and str(existing.get("reason", "") or "").strip() == "missing_dependency"
-        and str(incoming.get("reason", "") or "").strip() == "missing_dependency"
-    )
     for key in ("summary", "impact", "remediation", "tool", "reason"):
         current = str(merged.get(key, "") or "").strip()
         update = str(incoming.get(key, "") or "").strip()
         if not update:
             continue
-        if not current or same_missing_tool or current in update:
-            merged[key] = update
-        elif update in current:
-            merged[key] = current
-        else:
-            merged[key] = f"{current} | {update}"
+        merged[key] = _canonical_explanation(current, update)
     return merged
 
 

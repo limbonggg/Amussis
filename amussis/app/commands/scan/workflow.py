@@ -90,6 +90,11 @@ def _apply_scan_timeout_deadline(args: argparse.Namespace) -> None:
     so successive scans in one process never inherit an expired
     budget. Absent env leaves the scan unbounded by deadline
     (per-tool timeouts still apply); an invalid value refuses the scan.
+
+    The deadline bounds **child processes** (external tools and child
+    language scans) only. A pure-Python detector phase is not
+    preemptible: it runs in a worker thread that cannot be killed, so a
+    hung in-process loop is not interrupted by this budget.
     """
     ambient = current_runtime_context()
     if ambient.child_process_deadline is not None and getattr(

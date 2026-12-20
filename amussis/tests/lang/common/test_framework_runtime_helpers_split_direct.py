@@ -118,3 +118,24 @@ def test_shared_phase_helpers_cover_filtering_and_coverage_recording(monkeypatch
     shared_helpers_mod._record_detector_coverage(lang_runtime, full)
     shared_helpers_mod._record_detector_coverage(lang_runtime, reduced)
     assert lang_runtime.detector_coverage["unused"]["status"] == "reduced"
+
+
+def test_coverage_merge_is_order_independent_and_idempotent():
+    first = {
+        "detector": "structural",
+        "status": "reduced",
+        "confidence": 0.5,
+        "summary": "god-class extraction did not run",
+        "remediation": "install the javascript grammar",
+    }
+    second = {
+        "detector": "structural",
+        "status": "reduced",
+        "confidence": 0.7,
+        "summary": "complexity signals did not run",
+        "remediation": "install the javascript grammar",
+    }
+    forward = shared_helpers_mod._merge_detector_coverage(first, second)
+    backward = shared_helpers_mod._merge_detector_coverage(second, first)
+    assert forward == backward, "merge order must not change the published record"
+    assert shared_helpers_mod._merge_detector_coverage(first, first) == first
