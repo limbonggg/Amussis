@@ -342,7 +342,7 @@ Depth routing — read these before non-trivial work in their area:
 | `docs/development/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
 | `docs/development/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
 | `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
-| `amussis/app/commands/registry.py` | the 21-command handler map; new commands register here |
+| `amussis/app/commands/registry.py` | the 24-command handler map; new commands register here |
 | `amussis/app/skill_docs.py` | the `SKILL_VERSION` stamp constant — see docs discipline below |
 | `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
 | `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |
