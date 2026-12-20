@@ -54,6 +54,9 @@ _META_ID_LISTS = (
 
 _META_CONTAINERS = ("epic_triage_meta", "epic_synthesis_meta")
 
+# Meta mappings whose readers dereference every value as an object.
+_META_OBJECT_VALUE_MAPS = ("issue_dispositions",)
+
 _META_CONTAINER_SHAPES: dict[str, type] = {
     **{key: list for key in _META_ID_LISTS},
     "triage_stages": dict,
@@ -395,6 +398,42 @@ def _drop_non_string_meta_ids(
             )
 
 
+def _drop_non_object_meta_values(
+    plan: dict[str, Any], report: RepairReport | None
+) -> None:
+    """Drop non-object values from the meta mappings readers dereference.
+
+    Same failure class as ``_drop_non_object_entries``, one level down:
+    ``validate_organize_against_dispositions``, ``stage_queue`` and the
+    triage confirmations call ``disp.get(...)`` on every
+    ``issue_dispositions`` value, so one string value crashes triage
+    *after* a clean load. A corrupt entry is unusable by every reader, so
+    it is dropped and recorded rather than allowed to discard the plan.
+    """
+    for container in _META_CONTAINERS:
+        meta = plan.get(container)
+        if not isinstance(meta, dict):
+            continue
+        for key in _META_OBJECT_VALUE_MAPS:
+            entries = meta.get(key)
+            if not isinstance(entries, dict):
+                continue
+            kept = {
+                name: value
+                for name, value in entries.items()
+                if isinstance(value, dict)
+            }
+            dropped = len(entries) - len(kept)
+            if not dropped:
+                continue
+            meta[key] = kept
+            _record_dropped(
+                report,
+                f"{container}[{key}]",
+                f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
+            )
+
+
 def ensure_container_types(
     plan: dict[str, Any], *, report: RepairReport | None = None
 ) -> RepairReport:
@@ -434,6 +473,7 @@ def ensure_container_types(
     _ensure_meta_container_shapes(plan, repairs)
     _drop_non_string_meta_ids(plan, repairs)
     _drop_non_object_entries(plan, repairs)
+    _drop_non_object_meta_values(plan, repairs)
     _drop_non_object_overrides(plan, repairs)
     _drop_retired_subjective_ids(plan, repairs)
     return repairs

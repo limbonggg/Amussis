@@ -334,3 +334,30 @@ def test_ensure_container_types_drops_non_object_override_entries() -> None:
 
     assert plan["overrides"] == {"i2": {"cluster": None}}
     assert report.dropped["overrides"] == ["1 non-object entry"]
+
+
+def test_ensure_container_types_drops_non_object_disposition_values() -> None:
+    """One non-object disposition value must not crash triage after a clean load.
+
+    ``validate_organize_against_dispositions`` calls ``.get`` on every
+    ``issue_dispositions`` value, so ``{"review::x": "clustered"}`` raised
+    AttributeError when triage validated, cascaded, or applied auto-skips.
+    The entry is dropped and reported.
+    """
+    plan = {
+        "epic_triage_meta": {
+            "issue_dispositions": {
+                "review::x": "clustered",
+                "review::y": {"decision": "cluster", "target": "auth"},
+            }
+        }
+    }
+
+    report = ensure_container_types(plan)
+
+    assert plan["epic_triage_meta"]["issue_dispositions"] == {
+        "review::y": {"decision": "cluster", "target": "auth"}
+    }
+    assert report.dropped["epic_triage_meta[issue_dispositions]"] == [
+        "1 non-object entry"
+    ]
