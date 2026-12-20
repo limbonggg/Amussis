@@ -234,7 +234,7 @@ def _strip_score_anchors(node: Any) -> Any:
     return node
 
 
-def _history_carried_verdicts(history: object) -> bool:
+def history_carried_verdicts(history: object) -> bool:
     """Whether a history payload actually holds prior review verdicts.
 
     ``--retrospective`` is the default, and prepare always attaches a history
@@ -264,7 +264,7 @@ def _packet_carried_retrospective(packet: dict[str, Any]) -> bool:
     forward without the history itself, and only when the history held real
     verdicts: an empty retrospective payload is not contamination.
     """
-    return _history_carried_verdicts(packet.get("historical_review_issues"))
+    return history_carried_verdicts(packet.get("historical_review_issues"))
 
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:

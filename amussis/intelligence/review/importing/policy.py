@@ -22,6 +22,7 @@ from amussis.intelligence.review.importing.contracts_types import (
     ReviewImportPayload,
 )
 
+from amussis.intelligence.review.blind_packet import history_carried_verdicts
 from amussis.intelligence.review.runtime.paths import (
     legacy_blind_packet_path,
     review_packet_dir,
@@ -300,16 +301,14 @@ def _retrospective_contamination_errors(
     """Refuse attested-external when the reviewed packet carried history.
 
     The flag comes from the retained packet, never from a payload-declared
-    boolean a contaminated submission could omit: the full packet's
-    ``prepared_packet_contract.retrospective`` when present, the blind
-    packet's ``retrospective_context`` boolean, or ``historical_review_issues``.
+    boolean a contaminated submission could omit. ``--retrospective`` is the
+    default and prepare always attaches a history payload, so key presence or
+    the mode flag alone proves nothing: only a payload that actually holds
+    prior verdicts is contamination, plus the blind packet's carried boolean.
     """
     contaminated = False
     if isinstance(drift_packet, dict):
-        contract = drift_packet.get("prepared_packet_contract")
-        if isinstance(contract, dict) and contract.get("retrospective") is True:
-            contaminated = True
-        if drift_packet.get("historical_review_issues") is not None:
+        if history_carried_verdicts(drift_packet.get("historical_review_issues")):
             contaminated = True
         if drift_packet.get("retrospective_context") is True:
             contaminated = True
