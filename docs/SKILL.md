@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 3 -->
+<!-- amussis-skill-version: 4 -->
 
 # Amussis
 
@@ -208,6 +208,18 @@ gate runs.
 
 ## 3. Reference
 
+### Exit codes and machine output
+
+Every command shares one taxonomy: `0` success, `1` failure, `2` usage, `3`
+blocked by a workflow gate or a safety refusal (read the printed reason and
+recovery hint), `130` interrupt. A scan that runs exits `0` regardless of what
+it finds and is never gated on queue contents; queue state comes from
+`next`/`status`.
+
+- `amussis status --json` -> `strict_target {target, current, gap, state, warning}`; stop when `state` is `at` or `above`.
+- `amussis next --format json` / `amussis backlog --format json` -> the queue items.
+- `amussis plan resolve --json` -> the resolve outcome.
+
 ### Key concepts
 
 - **Tiers**: T1 auto-fix → T2 quick manual → T3 judgment call → T4 major refactor. A dimension's tier in `status`/`plan` is the **maximum** detector tier among its findings, not a per-issue tier — a T3 dimension can still hold T1 findings.
@@ -216,6 +228,9 @@ gate runs.
 - **Wontfix cost**: widens the lenient↔strict gap. Challenge past decisions when the gap grows.
 
 ### Scoring
+
+The full scoring model ships beside this skill as `scoring.md`; this section is
+the summary you need to act.
 
 Scores blend two pools whose weights adapt to what has actually been reviewed. `amussis status` prints the live split under **Score recipe**:
 
@@ -305,7 +320,7 @@ Return machine-readable JSON for review imports:
 
 **Entry kind:** to record a praise note instead of a defect, set `"kind": "positive"` (or `"observation"`) on the entry — it is skipped at build time. A defect whose summary merely starts with a praise word ("Clean code violation …") imports as a defect; there is no summary-prefix heuristic anymore.
 
-**Packet extras the packet prompt asks for:** the packet's system prompt additionally asks for `dimension_judgment` (per assessed dimension: `dimension_character` + `score_rationale`, both required by the prompt for every assessed dimension, plus optional `strengths`), `context_updates` (per dimension, the Phase-1 characteristics: `{header, description, positive?, settled?}`), and — for any assessment score above 85 — a non-empty `issues_preventing_higher_score` note in `dimension_notes`. In the trusted/attested import modes (`--attested-external`, `--operator-attested`, trusted-internal), `dimension_judgment` (non-empty `strengths`, `dimension_character`, or `score_rationale`) and the above-85 note are now **required at import** — a bare score with no judgment refuses. `--manual-override` keeps its attest waiver (provisional scores). Inclusivity: exactly 85.0 does not trigger the note; 85.1+ does. `context_updates` stays optional everywhere. Emit them whenever the packet prompt asks for them; do not invent diagnoses to fill them.
+**Packet extras the packet prompt asks for:** the packet's system prompt additionally asks for `dimension_judgment` (per assessed dimension: `dimension_character` + `score_rationale`, both required by the prompt for every assessed dimension, plus optional `strengths`) and `context_updates` (per dimension, the Phase-1 characteristics: `{header, description, positive?, settled?}`). In the trusted/attested import modes (`--attested-external`, `--operator-attested`, trusted-internal), a `dimension_judgment` (non-empty `strengths`, `dimension_character`, or `score_rationale`) is **required at import for every assessed dimension** — a bare score with no judgment refuses. There is no score-contingent forced note: a dimension scoring high needs no `issues_preventing_higher_score`, and a clean dimension needs no forced finding. `--manual-override` keeps its attest waiver (provisional scores). `context_updates` stays optional everywhere. Emit them whenever the packet prompt asks for them; do not invent diagnoses to fill them.
 
 **Unreported findings quarantine:** when a re-import of a covered dimension no longer reports a finding, the finding is **quarantined** (held, not fixed, no score credit) instead of silently stamped fixed. Confirm disappearance deliberately with `--resolve-missing`, or via a full-sweep import whose per-dimension coverage meets the gate. Re-reporting a quarantined finding reopens it. The import outcome lists quarantined ids per dimension.
 

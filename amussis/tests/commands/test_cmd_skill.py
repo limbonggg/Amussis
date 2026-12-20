@@ -59,6 +59,22 @@ class TestSkillInstall:
         assert str(target.resolve()) in out
         assert f"v{SKILL_VERSION}" in out
 
+    def test_install_also_writes_the_scoring_reference(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        from amussis.app.commands.skill import bundled_scoring_path, cmd_skill
+
+        cmd_skill(_install_args(tmp_path))
+
+        scoring = tmp_path / ".agents" / "skills" / "amussis" / "scoring.md"
+        assert scoring.is_file()
+        assert scoring.read_bytes() == bundled_scoring_path().read_bytes()
+        first_mtime = scoring.stat().st_mtime_ns
+
+        cmd_skill(_install_args(tmp_path))
+        assert scoring.stat().st_mtime_ns == first_mtime
+
     def test_second_install_is_idempotent_noop(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

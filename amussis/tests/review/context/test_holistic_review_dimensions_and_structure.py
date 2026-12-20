@@ -33,7 +33,8 @@ class TestPrepareHolisticReviewEnriched:
         assert "workflow" in data
         assert isinstance(data["workflow"], list)
         assert len(data["workflow"]) == len(_HOLISTIC_WORKFLOW)
-        assert "query.json" in data["workflow"][0]
+        assert "blind packet" in data["workflow"][0]
+        assert "do NOT read the full packet" in data["workflow"][0]
 
     def test_investigation_batches_field_present(self, tmp_path):
         f1 = _make_file(str(tmp_path), "module.py", lines=50)

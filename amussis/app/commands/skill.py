@@ -22,7 +22,7 @@ from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.emit import emit_document, emit_line
 
-__all__ = ["bundled_skill_path", "cmd_skill"]
+__all__ = ["bundled_scoring_path", "bundled_skill_path", "cmd_skill"]
 
 _SKILL_MARKER = "amussis-skill-version"
 _DETECTION_ORDER = (
@@ -34,6 +34,10 @@ _DETECTION_ORDER = (
 _DEFAULT_SKILLS_DIR = _DETECTION_ORDER[0]
 
 
+def _bundled_doc(name: str) -> Path:
+    return Path(__file__).resolve().parent.parent.parent / "data" / "global" / name
+
+
 def bundled_skill_path() -> Path:
     """Return the bundled skill document's path inside the installed package.
 
@@ -41,9 +45,12 @@ def bundled_skill_path() -> Path:
     so ``skill path`` and ``skill install`` read the shipped copy wherever
     the CLI is invoked from.
     """
-    return (
-        Path(__file__).resolve().parent.parent.parent / "data" / "global" / "SKILL.md"
-    )
+    return _bundled_doc("SKILL.md")
+
+
+def bundled_scoring_path() -> Path:
+    """Return the scoring reference bundled beside the skill document."""
+    return _bundled_doc("scoring.md")
 
 
 def _resolve_skills_dir(explicit: str | None) -> Path:
@@ -71,6 +78,31 @@ def _target_version(text: str) -> int | None:
 
 def _refuse(message: str) -> UsageError:
     return UsageError(message)
+
+def _install_scoring_reference(target: Path) -> None:
+    """Keep the scoring reference beside the installed skill document.
+
+    SKILL.md points at ``scoring.md`` for the full model, so an install
+    that copied only the skill would leave a dangling pointer. Content is
+    compared before writing so an idempotent install stays a no-op.
+    """
+    bundled = bundled_scoring_path()
+    try:
+        content = bundled.read_bytes()
+    except OSError as exc:
+        raise _refuse(
+            f"Bundled scoring reference is unreadable at {bundled}: {exc}. "
+            "Reinstall amussis."
+        ) from exc
+    try:
+        if target.is_file() and target.read_bytes() == content:
+            return
+        safe_write_text(target, content.decode("utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _refuse(
+            f"Could not install scoring reference at {target}: {exc}. "
+            "Choose a writable --path."
+        ) from exc
 
 
 def _skill_install(args: argparse.Namespace) -> None:
@@ -144,6 +176,7 @@ def _skill_install(args: argparse.Namespace) -> None:
                 f"Could not write skill document to {target}: {exc}. "
                 "Choose a writable --path."
             ) from exc
+    _install_scoring_reference(target.with_name("scoring.md"))
 
     resolved = str(target.resolve())
     if getattr(args, "json", False):

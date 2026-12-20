@@ -78,16 +78,17 @@ Everything a script or agent needs to verify is grep-able:
 
 ```bash
 amussis --version   # prints the version and exits 0 — install proof
-amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
-                                                  # with findings — or when only
-                                                  # the run-scan step remains;
-                                                  # 3 while other items remain
+amussis scan --path . >/dev/null 2>&1; echo $?   # 0 when the scan runs, even
+                                                  # with findings; 1 failure,
+                                                  # 2 usage, 3 refusal (no
+                                                  # supported code under path)
 ```
 
-A scan that runs exits 0 regardless of what it finds — exit codes carry
-workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
-One more scan exit `3` is not the queue gate: no supported code under the
-scan path. The full taxonomy: [docs/reference/cli.md](docs/reference/cli.md).
+A scan that runs exits 0 regardless of what it finds. Exit codes carry
+outcomes, not issue counts: 1 failure, 2 usage, 3 refusal (for scan: no
+supported code under the scan path, or an untrusted state layout), 130
+interrupt. Queue state comes from `next`/`status`, never from scan's exit
+code. The full taxonomy: [docs/reference/cli.md](docs/reference/cli.md).
 
 <details>
 <summary>Work from a checkout</summary>
