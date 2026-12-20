@@ -341,10 +341,15 @@ def test_supersede_swept_plan_restores_sibling_member_from_raw_plan(
     assert dead in reloaded["superseded"]
 
 
+@pytest.mark.parametrize("error", [RuntimeError, ValueError], ids=["uncaught", "boundary-swallowed"])
 def test_absent_language_sweep_is_atomic_when_plan_supersede_fails(
-    tmp_path, set_project_root, monkeypatch
+    tmp_path, set_project_root, monkeypatch, error
 ):
-    """Kills: a swept state persisted beside an unswept plan after a failure."""
+    """Kills: a swept state persisted beside an unsuperseded plan.
+
+    Both an uncaught failure and one the command boundary swallows must
+    leave the state byte-unchanged, so the sweep retries as a whole.
+    """
     root = set_project_root
     state_path = _write_state(
         root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
@@ -356,12 +361,15 @@ def test_absent_language_sweep_is_atomic_when_plan_supersede_fails(
     before = state_path.read_bytes()
 
     def explode(*_args, **_kwargs):
-        raise RuntimeError("plan reconcile failed")
+        raise error("plan reconcile failed")
 
     monkeypatch.setattr(mod, "apply_plan_reconciliation", explode)
 
-    with pytest.raises(RuntimeError, match="plan reconcile failed"):
-        mod.reconcile_absent_language_states(root, ".")
+    if error is RuntimeError:
+        with pytest.raises(RuntimeError, match="plan reconcile failed"):
+            mod.reconcile_absent_language_states(root, ".")
+    else:
+        assert mod.reconcile_absent_language_states(root, ".") == []
 
     assert state_path.read_bytes() == before
 

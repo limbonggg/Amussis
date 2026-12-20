@@ -60,7 +60,7 @@ from amussis.engine.plan_ops import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.engine.contracts.state_reads import lang_scan_metadata
-from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
 from amussis.engine.contracts.issues import utc_now
@@ -417,27 +417,24 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     Only ids this sweep made non-open are superseded; ids still known to
     the doc keep their queue places. Runs inside the state door's mutator
     and writes nothing itself: it folds the reconciled plan into ``state``
-    and the door persists state and plan once, so a plan failure cannot
-    leave a swept state beside an unswept plan.
+    and the door persists state and plan once. A failure here aborts the
+    whole sweep - the scan boundary already swallows it and the sweep
+    retries on the next run - so a swept state can never outlive an
+    unsuperseded plan.
     """
     plan_path = plan_path_for_state(state_path)
-    try:
-        with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
-            status = resolve_plan_load_status(plan_path)
-            plan = status.plan if status.plan is not None else empty_plan()
-            raw_members = status.raw_members
-            known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
-            changed, _resurfaced = apply_plan_reconciliation(
-                plan,
-                state,
-                known_ids=known_ids,
-                has_unreadable_sibling=has_unreadable,
-                raw_members=raw_members,
-            )
-            if not changed:
-                return
-            state["plan"] = plan
-    except TimeoutError as exc:
-        logger.warning("Absent-language reconcile: plan lock busy (%s)", exc)
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        logger.warning("Absent-language reconcile: plan left untouched (%s)", exc)
+    with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
+        status = resolve_plan_load_status(plan_path)
+        plan = status.plan if status.plan is not None else empty_plan()
+        raw_members = status.raw_members
+        known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
+        changed, _resurfaced = apply_plan_reconciliation(
+            plan,
+            state,
+            known_ids=known_ids,
+            has_unreadable_sibling=has_unreadable,
+            raw_members=raw_members,
+        )
+        if not changed:
+            return
+        state["plan"] = plan
