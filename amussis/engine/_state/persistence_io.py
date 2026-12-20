@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import (
+    JSON_PARSE_EXCEPTIONS,
     StateStorageCorruptError,
     StateStorageForwardIncompatibleError,
     StateStorageOwnershipError,
@@ -120,7 +121,10 @@ def _warn_if_json_mirror_diverges(
         if not isinstance(mirror, Mapping):
             raise ValueError("mirror root is not an object")
         agrees = support.state_content_sha256(mirror) == support.state_content_sha256(state)
-    except (OSError, UnicodeDecodeError, ValueError):
+    except JSON_PARSE_EXCEPTIONS + (TypeError,):
+        # A crafted mirror must never fail the load: deep nesting raises
+        # RecursionError, and a malformed payload can raise TypeError from
+        # the canonical hash. Both mean "cannot verify", not "state is bad".
         agrees = False
     if agrees:
         return
@@ -141,7 +145,14 @@ def load_state_json(path: Path) -> dict[str, object]:
     raises ``ValueError``, which the load's corruption recovery already
     treats as unreadable.
     """
-    data = json.loads(read_document_text(path))
+    try:
+        text = read_document_text(path)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        # The size-cap refusal names the path and limit in its message, but
+        # the load path reports only the exception type. Say why here.
+        logger.warning("Could not read state document %s: %s", path, exc)
+        raise
+    data = json.loads(text)
     if not isinstance(data, dict):
         raise ValueError("state file root must be a JSON object")
     return data

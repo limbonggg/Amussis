@@ -60,6 +60,31 @@ def test_oversized_plan_primary_is_refused_not_materialized(tmp_path, monkeypatc
     assert status.degraded is True
 
 
+def test_deeply_nested_mirror_cannot_fail_the_load(tmp_path, capsys):
+    """A crafted mirror must degrade to a warning, never to an empty load.
+
+    ``json.loads`` raises RecursionError on deep nesting; if that escapes the
+    mirror check it looks like primary corruption and the valid SQLite store
+    is discarded.
+    """
+    state_path = tmp_path / "state.json"
+    # 100k nesting is where json's scanner raises RecursionError.
+    state_path.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    db_state = {
+        "version": CURRENT_VERSION,
+        "work_items": {"smells::a.py::eval_exec": {"status": "open"}},
+    }
+    db_path = sqlite_store.state_db_path(state_path)
+    sqlite_store.save_state_sqlite(
+        db_path, db_state, content_sha256=sqlite_support.state_content_sha256(db_state)
+    )
+
+    loaded = persistence.load_state(state_path)
+
+    assert "smells::a.py::eval_exec" in (loaded.get("work_items") or {})
+    assert "mirror disagrees" in capsys.readouterr().err
+
+
 def test_diverging_json_mirror_is_reported(tmp_path, capsys):
     state_path = tmp_path / "state.json"
     mirror_state = {"version": CURRENT_VERSION, "work_items": {}}
