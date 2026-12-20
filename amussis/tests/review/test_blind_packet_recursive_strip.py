@@ -149,6 +149,23 @@ def test_reviewer_needed_fields_survive() -> None:
     assert blind["workflow"] == ["Read this blind packet for context"]
 
 
+def test_retrospective_prepare_is_flagged_without_history() -> None:
+    """The blind packet says history was injected, but carries none of it."""
+    packet = _packet()
+    packet["prepared_packet_contract"] = {"retrospective": True}
+    packet["historical_review_issues"] = [{"id": "prior-verdict"}]
+
+    blind = build_blind_packet(packet)
+
+    assert blind["retrospective_context"] is True
+    assert "historical_review_issues" not in blind
+    assert "prior-verdict" not in json.dumps(blind)
+
+
+def test_clean_packet_has_no_retrospective_flag() -> None:
+    assert "retrospective_context" not in build_blind_packet(_packet())
+
+
 def test_existing_issues_dropped_under_allowlist() -> None:
     """Prior-verdict sections are excluded by construction.
 

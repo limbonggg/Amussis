@@ -234,6 +234,21 @@ def _strip_score_anchors(node: Any) -> Any:
     return node
 
 
+def _packet_carried_retrospective(packet: dict[str, Any]) -> bool:
+    """Whether the packet was prepared with prior-verdict history.
+
+    The full packet's ``prepared_packet_contract`` is the authoritative flag,
+    but the blind transform strips that section: a blind packet built from a
+    retrospective prepare could not be told apart from a clean one, which made
+    the attested-external refusal in the import path structurally unreachable.
+    The boolean is carried forward without the history itself.
+    """
+    contract = packet.get("prepared_packet_contract")
+    if isinstance(contract, dict) and contract.get("retrospective") is True:
+        return True
+    return packet.get("historical_review_issues") is not None
+
+
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     """Return a blind-review packet built from the allowlist.
 
@@ -246,6 +261,10 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     """
     # Retrospective history never enters a blind packet; the
     # separate-artifact split is exposed for callers that persist it.
+    # Whether it was injected at all is kept as one boolean - it names no
+    # prior verdict, and the import door needs it to refuse a blind
+    # attestation for a review that was not blind.
+    retrospective_carried = _packet_carried_retrospective(packet)
     blind_safe, _retrospective = split_retrospective_payload(packet)
     blind = _strip_score_anchors(deepcopy(blind_safe))
     if not isinstance(blind, dict):  # pragma: no cover - packet is a dict
@@ -253,6 +272,8 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     blind = {
         key: value for key, value in blind.items() if key in _BLIND_ALLOWED_ROOT_KEYS
     }
+    if retrospective_carried:
+        blind["retrospective_context"] = True
 
     holistic = blind.get("holistic_context")
     if isinstance(holistic, dict):

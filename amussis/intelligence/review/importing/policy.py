@@ -299,14 +299,10 @@ def _retrospective_contamination_errors(
 ) -> list[str]:
     """Refuse attested-external when the reviewed packet carried history.
 
-    Retrospective history is prior verdicts. A blind attestation
-    cannot hold for a packet that carried it. The flag is derived
-    from the retained packet's
-    ``prepared_packet_contract.retrospective`` (stamped by prepare into
-    the full packet the import door resolves server-side) — never from
-    a payload-self-declared boolean, which a contaminated submission
-    would simply omit. Falls back to presence of
-    ``historical_review_issues`` in the resolved packet.
+    The flag comes from the retained packet, never from a payload-declared
+    boolean a contaminated submission could omit: the full packet's
+    ``prepared_packet_contract.retrospective`` when present, the blind
+    packet's ``retrospective_context`` boolean, or ``historical_review_issues``.
     """
     contaminated = False
     if isinstance(drift_packet, dict):
@@ -314,6 +310,8 @@ def _retrospective_contamination_errors(
         if isinstance(contract, dict) and contract.get("retrospective") is True:
             contaminated = True
         if drift_packet.get("historical_review_issues") is not None:
+            contaminated = True
+        if drift_packet.get("retrospective_context") is True:
             contaminated = True
     if contaminated:
         return [
