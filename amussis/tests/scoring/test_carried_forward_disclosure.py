@@ -85,6 +85,17 @@ def test_carried_forward_dimension_is_marked_and_stays_at_full_weight():
     assert file_health["overall_contribution"] == pytest.approx(40.0 * 2 / 3)
     assert state["overall_score"] < dims["Code quality"]["score"]
 
+def test_headline_qualifier_discloses_carried_dimensions():
+    """Kills: a carried dimension at full weight with no headline label."""
+    from amussis.app.commands.helpers.score_update import score_evidence_qualifiers
+
+    state = _state_with_prior_file_health()
+
+    _update_objective_health(state, _open_unused_issue())
+
+    assert "1 dimension carried from a prior scan" in score_evidence_qualifiers(state)
+
+
 def test_fully_measured_cycle_carries_no_forward_markers():
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
