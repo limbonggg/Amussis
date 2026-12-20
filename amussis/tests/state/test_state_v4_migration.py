@@ -519,6 +519,27 @@ class TestPlanRewrite:
         assert before_state != "" and before_plan != ""
 
 
+def test_rekeyed_id_cannot_swallow_a_fixed_point_sibling():
+    """Kills: a non-injective rename map silently dropping a work item."""
+    from amussis.engine._state.id_migration import migrate_v3_to_v4, v3_id_rename_map
+
+    items = {
+        "d::f::unused_import::12": {"id": "d::f::unused_import::12", "status": "open"},
+        "d::f::unused_import": {"id": "d::f::unused_import", "status": "fixed"},
+    }
+    rename = v3_id_rename_map(items)
+    assert len(set(rename.values())) == 2
+
+    state = {"work_items": dict(items)}
+    migrate_v3_to_v4(state)
+
+    assert len(state["work_items"]) == 2
+    assert {item["status"] for item in state["work_items"].values()} == {
+        "open",
+        "fixed",
+    }
+
+
 def test_rename_map_reads_documents_through_the_bounded_reader(
     monkeypatch, tmp_path: Path
 ):
