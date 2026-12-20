@@ -417,6 +417,24 @@ def _reconcile_plan_post_scan_locked(
     meta_changed, postflight_changed = sync_cycle_meta(plan, state, boundary_crossed)
     dirty = meta_changed or postflight_changed or dirty
 
+    statuses_final = {
+        fid: issue.get("status")
+        for fid, issue in (
+            work_items_of(state) or coerce_mapping(state.get("issues"))
+        ).items()
+    }
+    if statuses_final != statuses_after:
+        # The boundary pipeline can reopen protected triage artifacts after
+        # the status sync above; saving with stats_fresh would then persist
+        # scores that still describe the closed state.
+        recompute_stats(
+            state,
+            scan_path=scan_path_of(state),
+            subjective_integrity_target=target_strict_score_from_config(config),
+        )
+        refresh_scan_history_scores(state)
+        dirty = True
+
     save_succeeded = False
     rolled_back = False
     if dirty:

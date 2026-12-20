@@ -733,6 +733,65 @@ class TestReconcilePlanPostScanProgression:
             "skip": 1,
         }
 
+    def test_boundary_reopen_after_reconcile_republishes_scores(
+        self,
+        monkeypatch,
+        tmp_path: Path,
+    ) -> None:
+        """Kills: stats_fresh=True persisted after the boundary pipeline reopened an item."""
+        plan = empty_plan()
+        state = _make_state(
+            issues={"review::naming": _make_issue(detector="review", status="triaged_out")},
+            overall_score=42.0,
+            objective_score=42.0,
+            strict_score=42.0,
+            verified_strict_score=42.0,
+        )
+        state["potentials"] = {"python": {"smells": 1}}
+        runtime = _runtime(state=state)
+        saved: dict = {}
+
+        monkeypatch.setattr(
+            post_scan_mod,
+            "resolve_plan_load_status",
+            lambda _path=None: PlanLoadStatus(plan=plan, degraded=False),
+        )
+        monkeypatch.setattr(
+            "amussis.engine._state.progression_io.progression_path",
+            lambda: tmp_path / "progression.jsonl",
+        )
+        monkeypatch.setattr(
+            post_scan_mod, "apply_plan_reconciliation", lambda **_kwargs: (False, 0)
+        )
+        monkeypatch.setattr(
+            reconcile_mod,
+            "_sync_postflight_scan_completion_and_log",
+            lambda *args, **kwargs: False,
+        )
+        monkeypatch.setattr(reconcile_mod, "append_log_entry", lambda *_a, **_k: None)
+        monkeypatch.setattr(
+            reconcile_mod, "_display_reconcile_results", lambda *_a, **_k: None
+        )
+        monkeypatch.setattr(
+            reconcile_mod, "maybe_append_entered_planning", lambda *_a, **_k: None
+        )
+
+        def fake_reconcile(_plan, state_, **_kwargs):
+            state_["issues"]["review::naming"]["status"] = "open"
+            return reconcile_mod.ReconcileResult()
+
+        monkeypatch.setattr(post_scan_mod, "reconcile_plan", fake_reconcile)
+        monkeypatch.setattr(
+            post_scan_mod,
+            "save_state",
+            lambda state_, _path=None, **_kwargs: saved.update(state_),
+        )
+
+        reconcile_mod.reconcile_plan_post_scan(runtime)
+
+        assert saved.get("strict_score") not in (None, 42.0)
+
+
     def test_emits_full_checkpoint_delta_when_no_prior_checkpoint_exists(
         self,
         monkeypatch,
