@@ -13,6 +13,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_number
 from amussis.engine._state.potential_migration import migrate_v5_to_v6
+from amussis.engine._state.versioning import declared_or_legacy_version
 from amussis.engine.contracts.state_types import SCAN_METADATA_RESERVED_KEYS
 from amussis.engine.state_lang import resolve_state_lang
 
@@ -230,8 +231,7 @@ def v3_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
 
 def declared_version(data: dict[str, Any]) -> int:
     """Read the on-disk version as an int; unversioned payloads are v1."""
-    raw = data.get("version")
-    return raw if isinstance(raw, int) and not isinstance(raw, bool) else 1
+    return declared_or_legacy_version(data)
 
 
 def pre_v4_id_rename_map(document: dict[str, Any]) -> dict[str, str] | None:

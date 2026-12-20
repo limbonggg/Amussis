@@ -211,3 +211,68 @@ def test_future_embedded_plan_loads_read_only_and_refuses_saves(
         state_mod.save_state(loaded, state_path)
     with pytest.raises(ForwardIncompatibleWriteRefused):
         save_plan(loaded["plan"], state_path)
+
+
+@pytest.mark.parametrize("version", [7, "7", 7.0, " 7 "])
+def test_numeric_version_spellings_never_fold_the_archive(
+    tmp_path: Path, version: object
+) -> None:
+    """Kills: a v7 document read as v1 by the migration ladder, replaying every
+    migration and letting the pre-v7 archive replace the live plan."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    archive_path = state_dir / "plan.json.pre-v7"
+    state = state_mod.empty_state()
+    state["version"] = version  # type: ignore[typeddict-item]
+    state["plan"]["queue_order"] = ["review::live::1"]
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    archive_path.write_text(
+        json.dumps(_legacy_plan(["review::archive::1"])), encoding="utf-8"
+    )
+
+    loaded = state_mod.load_state(state_path)
+
+    assert loaded["plan"]["queue_order"] == ["review::live::1"]
+
+
+def test_unreadable_version_never_folds_over_an_embedded_plan(
+    tmp_path: Path,
+) -> None:
+    """Kills: a hand-edited version string silently discarding the live plan."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    archive_path = state_dir / "plan.json.pre-v7"
+    state = state_mod.empty_state()
+    state["version"] = "garbage"  # type: ignore[typeddict-item]
+    state["plan"]["queue_order"] = ["review::live::1"]
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    archive_path.write_text(
+        json.dumps(_legacy_plan(["review::archive::1"])), encoding="utf-8"
+    )
+
+    loaded = state_mod.load_state(state_path)
+
+    assert loaded["plan"]["queue_order"] == ["review::live::1"]
+
+
+def test_unreadable_version_without_a_plan_still_folds_the_archive(
+    tmp_path: Path,
+) -> None:
+    """Control: the archive stays the recovery path when no plan is embedded."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    archive_path = state_dir / "plan.json.pre-v7"
+    state = state_mod.empty_state()
+    state["version"] = "garbage"  # type: ignore[typeddict-item]
+    state.pop("plan", None)
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    archive_path.write_text(
+        json.dumps(_legacy_plan(["review::archive::1"])), encoding="utf-8"
+    )
+
+    loaded = state_mod.load_state(state_path)
+
+    assert loaded["plan"]["queue_order"] == ["review::archive::1"]

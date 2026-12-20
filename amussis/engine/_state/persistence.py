@@ -94,6 +94,7 @@ from amussis.engine._state.persistence_paths import detector_cache_path, is_addr
 from amussis.engine._state.persistence_paths import is_in_state_dir, is_state_artifact_name
 from amussis.engine._state.persistence_paths import resolve_state_path, state_dir_anchor
 from amussis.engine._state.persistence_validation import declared_version as _declared_version
+from amussis.engine._state.versioning import coerce_declared_version
 from amussis.engine._state.persistence_validation import parses_as_state_document
 logger = logging.getLogger(__name__)
 
@@ -254,11 +255,15 @@ def _normalize_loaded_state(
         raise ValueError("state file root must be a JSON object")
 
     had_plan_key = "plan" in data
+    declared_unreadable = "version" in data and coerce_declared_version(
+        data.get("version")
+    ) is None
     migration = migrate_state_version(data)
     if source_file is not None:
         _fold_legacy_plan(
             data, source_file, migration.start,
             had_plan_key=had_plan_key, read_only=read_only,
+            declared_version_unreadable=declared_unreadable,
         )
         if migration.start < 4:
             plan = data.get("plan")

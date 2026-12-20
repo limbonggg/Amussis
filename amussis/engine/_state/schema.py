@@ -31,6 +31,7 @@ from amussis.engine.contracts.issues import (
     WORK_ITEM_KINDS,
     WORK_ITEM_ORIGINS,
 )
+from amussis.engine._state.versioning import declared_or_legacy_version
 from amussis.engine._state.id_migration import (
     migrate_v3_to_v4,
     migrate_v4_to_v5, migrate_v5_to_v6,
@@ -188,11 +189,8 @@ class MigrationReport:
 
 
 def _coerce_version(state: StateModel | dict[str, Any]) -> int:
-    """Read the state version as an int; unversioned payloads are v1."""
-    raw = state.get("version")
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return raw
-    return 1
+    """Read the state version as the persistence gate does; unversioned is v1."""
+    return declared_or_legacy_version(state)
 
 
 @dataclass(frozen=True)
