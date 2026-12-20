@@ -35,6 +35,7 @@ from amussis.base.discovery.backup_rotation import (
     atomic_backup,
     backup_path,
     quarantine_copy_best_effort,
+    read_document_text,
     take_backup_once,
 )
 from amussis.base.discovery.file_paths import (
@@ -78,6 +79,7 @@ from amussis.engine._state.schema import (
 )
 from amussis.engine.plan_state import rewrite_plan_refs
 from amussis.engine._state import persistence_io, state_consolidation
+from amussis.engine._state.persistence_io import load_state_json
 from amussis.engine._state.detector_cache import load_detector_cache, save_detector_cache
 from amussis.engine._state.plan_fold import _archive_legacy_plan, _fold_legacy_plan
 from amussis.engine._state.plan_fold import (
@@ -157,13 +159,6 @@ def _file_lock(lock_path: Path, *, timeout: float) -> Generator[None, None, None
     ):
         with state_consolidation.track_state_lock(lock_path):
             yield
-
-
-def _load_json(path: Path) -> dict[str, object]:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("state file root must be a JSON object")
-    return data
 
 
 def _stderr_best_effort(message: str) -> None:
@@ -270,7 +265,7 @@ def _normalize_loaded_state(
             if isinstance(plan, dict):
                 rewrite_plan_refs(plan, v4_rename_for(source_file))
     report = normalize_and_repair(data)
-    _normalize_plan_subdocument(data, source_file, strict=strict_plan)
+    _normalize_plan_subdocument(data, source_file, strict=strict_plan, report=report)
     normalized = cast(StateModel, data)
     if source_file is not None:
         cast(dict[str, Any], normalized)["_plan_key_present"] = had_plan_key
@@ -383,7 +378,7 @@ def _try_load_backup(state_path: Path) -> StateModel | None:
     if not backup.exists():
         return None
     try:
-        backup_data = _load_json(backup)
+        backup_data = load_state_json(backup)
         if _declared_version(backup_data) > CURRENT_VERSION:
             return _load_forward_incompatible(backup_data, backup)
         return _normalize_loaded_state(backup_data, source_file=backup, strict_plan=True)
@@ -447,7 +442,7 @@ def load_state(path: Path | None = None) -> StateModel:
         return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
 
     try:
-        data = persistence_io._load_state_raw(state_path, _load_json)
+        data = persistence_io._load_state_raw(state_path, load_state_json)
     except JSON_PARSE_EXCEPTIONS as ex:
         backup = backup_path(state_path)
         if backup.exists():
@@ -541,7 +536,8 @@ def load_state(path: Path | None = None) -> StateModel:
             )
         try:
             salvaged = _normalize_loaded_state(
-                persistence_io._load_state_raw(state_path, _load_json), source_file=state_path
+                persistence_io._load_state_raw(state_path, load_state_json),
+                source_file=state_path,
             )
             return _reconstruct_from_saved_plan_if_available(state_path, salvaged)
         except JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError):

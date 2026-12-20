@@ -54,7 +54,9 @@ def load_state_read_only(path: Path | None = None) -> StateModel:
             state_path, persistence.empty_state(), read_only=True
         )
     try:
-        data = persistence_io._load_state_raw(state_path, persistence._load_json)
+        data = persistence_io._load_state_raw(
+            state_path, persistence_io.load_state_json
+        )
     except JSON_PARSE_EXCEPTIONS as exc:
         raise StateUnreadableError(
             f"State file {state_path} cannot be parsed ({type(exc).__name__}); "
