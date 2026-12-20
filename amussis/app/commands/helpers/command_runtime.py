@@ -155,7 +155,7 @@ def read_only_mode(args: argparse.Namespace) -> bool:
     a state change.
     """
     command = getattr(args, "command", None)
-    if command == "status":
+    if command in {"status", "trend", "gate"}:
         return True
     if command != "review":
         return False

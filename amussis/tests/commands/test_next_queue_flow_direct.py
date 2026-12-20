@@ -547,6 +547,49 @@ def test_scoped_view_filters_postflight_scan_but_global_queue_keeps_it(capsys) -
     assert "Queue cleared!" not in out
 
 
+def _render_idle_queue(state_strict: float, capsys) -> str:
+    plan = empty_plan()
+    plan["plan_start_scores"] = {"strict": 75.0}
+    plan["refresh_state"]["postflight_scan_completed_at_scan_count"] = 5
+
+    queue_flow_mod.build_and_render_execution_queue(
+        _args(),
+        state={
+            "issues": {},
+            "dimension_scores": {},
+            "scan_path": ".",
+            "potentials": {},
+            "scan_count": 5,
+            "scan_metadata": {"source": "scan"},
+            "last_scan": "2026-12-01T00:00:00+00:00",
+            "strict_score": state_strict,
+        },
+        config=ConfigView.from_mapping({}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            load_plan_fn=lambda: plan,
+            write_query_fn=lambda payload: None,
+        ),
+    )
+    return capsys.readouterr().out
+
+
+def test_cleared_queue_with_no_score_delta_does_not_ask_for_another_scan(capsys) -> None:
+    """Kills: an idle queue alternating between 'Queue cleared!' and 'Nothing to do!'."""
+    out = _render_idle_queue(75.0, capsys)
+
+    assert "Queue cleared!" not in out
+    assert "Run `amussis scan` now" not in out
+    assert "Nothing to do!" in out
+
+
+def test_cleared_queue_with_a_score_delta_asks_for_a_final_scan(capsys) -> None:
+    out = _render_idle_queue(82.0, capsys)
+
+    assert "Queue cleared!" in out
+    assert "Run `amussis scan` now" in out
+    assert "Nothing to do!" not in out
+
+
 @pytest.mark.parametrize(
     ("case", "args_overrides", "issue_statuses", "cluster"),
     [

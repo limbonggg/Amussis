@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from amussis.app.commands.helpers.state import state_path
+from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize
@@ -17,7 +17,6 @@ from amussis.engine.gate import (
     _format_score_pair,
     evaluate_gate,
 )
-from amussis.state_io import load_state
 
 
 def _load_base_policy(args: argparse.Namespace) -> GatePolicy:
@@ -107,9 +106,8 @@ def _render_table(result: GateEvaluationResult) -> str:
 
 def cmd_gate(args: argparse.Namespace) -> None:
     """Evaluate the project state against policy-as-code quality gate rules."""
-    state_file = state_path(args)
     policy = _resolve_policy(args)
-    state = load_state(state_file)
+    state = command_runtime(args, read_only=True).state
     result = evaluate_gate(StateSnapshotView.from_state(state), policy)
 
     if _is_json_output(args):
