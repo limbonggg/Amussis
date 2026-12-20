@@ -255,15 +255,14 @@ def _normalize_loaded_state(
         raise ValueError("state file root must be a JSON object")
 
     had_plan_key = "plan" in data
-    declared_unreadable = "version" in data and coerce_declared_version(
-        data.get("version")
-    ) is None
+    raw_version = data.get("version")
+    version_bad = "version" in data and coerce_declared_version(raw_version) is None
     migration = migrate_state_version(data)
     if source_file is not None:
         _fold_legacy_plan(
             data, source_file, migration.start,
             had_plan_key=had_plan_key, read_only=read_only,
-            declared_version_unreadable=declared_unreadable,
+            declared_version_unreadable=version_bad,
         )
         if migration.start < 4:
             plan = data.get("plan")

@@ -28,6 +28,10 @@ from .operator import (
 )
 from .paths import _default_config_file
 from .schema import CONFIG_SCHEMA
+from amussis.base.discovery.backup_rotation import (
+    DOCUMENT_MAX_BYTES,
+    read_document_text,
+)
 from .settings import save_config
 from .zone_scope import zone_overrides_empty
 from amussis.base.discovery.file_paths import quarantine_copy
@@ -40,6 +44,14 @@ logger = logging.getLogger(__name__)
 _CORRUPT_CONFIG_WARNED: set[tuple[str, str, str | None]] = set()
 
 
+def _bounded_sha256(path: Path) -> str:
+    """Hash one document without materializing an oversize one."""
+    size = path.stat().st_size
+    if size > DOCUMENT_MAX_BYTES:
+        return f"oversize:{size}"
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _corrupt_config_cache_key(path: Path) -> tuple[str, str, str | None]:
     """Fingerprint the corruption evidence behind a failed load of *path*.
 
@@ -50,20 +62,20 @@ def _corrupt_config_cache_key(path: Path) -> tuple[str, str, str | None]:
     """
     resolved = str(path.resolve())
     try:
-        primary = hashlib.sha256(path.read_bytes()).hexdigest()
+        primary = _bounded_sha256(path)
     except OSError:
         primary = ""
     backup = path.with_suffix(".json.bak")
     if not backup.exists():
         return (resolved, primary, None)
     try:
-        return (resolved, primary, hashlib.sha256(backup.read_bytes()).hexdigest())
+        return (resolved, primary, _bounded_sha256(backup))
     except OSError:
         return (resolved, primary, "")
 
 
 def _load_config_json(path: Path) -> dict[str, Any]:
-    payload = json.loads(path.read_text())
+    payload = json.loads(read_document_text(path))
     if not isinstance(payload, dict):
         raise ValueError("config file root must be a JSON object")
     return payload

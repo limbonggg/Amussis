@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.engine._state.persistence_paths import detector_cache_path
 from amussis.engine._state.schema_scores import json_default
 
@@ -53,7 +54,7 @@ def _wanted_lang(state_path: Path, lang: str | None) -> str | None:
 def _read_detector_envelope(path: Path) -> dict[str, Any]:
     """Parse the v2 envelope; a missing/unreadable/stale one reads as empty."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(read_document_text(path))
     except (OSError, ValueError, TypeError):
         return {}
     if not isinstance(document, dict) or document.get("version") != _DETECTOR_CACHE_FORMAT_VERSION:

@@ -38,6 +38,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from amussis.base.discovery.backup_rotation import read_document_bytes
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.evidence_fanout import (
     _is_non_negative_int,
@@ -312,8 +313,7 @@ def _read_sha256_matched_bytes(packet_dir: Path, supplied_sha: str) -> bytes | N
     payload- or artifact-supplied path is ever consulted. Files that vanish
     or cannot be read mid-scan simply do not match. Multiple matches are
     byte-identical by construction (a hash is a content address), so the
-    first one is every match.  Newest stamps scan first because an import
-    almost always names a recent packet; ordering never affects the result.
+    first is every match; newest-first order never affects the result.
     """
     try:
         candidates = sorted(packet_dir.glob(_BLIND_PACKET_GLOB), reverse=True)
@@ -323,8 +323,8 @@ def _read_sha256_matched_bytes(packet_dir: Path, supplied_sha: str) -> bytes | N
         try:
             if not candidate.is_file():
                 continue
-            data = candidate.read_bytes()
-        except OSError:
+            data = read_document_bytes(candidate)
+        except (OSError, ValueError):
             continue
         if hashlib.sha256(data).hexdigest() == supplied_sha:
             return data
