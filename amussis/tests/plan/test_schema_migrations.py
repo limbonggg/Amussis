@@ -59,6 +59,8 @@ def test_legacy_force_visible_fields_load_without_error(tmp_path) -> None:
     plan = load_plan(plan_file, read_only=True)
 
     assert plan["epic_triage_meta"]["triage_recommended"] is True
+    assert "triage_force_visible" not in plan["epic_triage_meta"]
+    assert "force_visible_ids" not in plan["subjective_defer_meta"]
     assert plan["version"] == 8
 
 
