@@ -14,7 +14,7 @@ def _issue(issue_id: str, *, summary: str, dimension: str) -> tuple[str, dict]:
     }
 
 
-def test_build_triage_prompt_includes_completed_clusters_and_resolved_issue_context() -> None:
+def test_build_triage_prompt_includes_resolved_issue_context() -> None:
     open_id, open_issue = _issue(
         "review::open::aaaabbbb",
         summary="Open abstraction mismatch",
@@ -35,22 +35,12 @@ def test_build_triage_prompt_includes_completed_clusters_and_resolved_issue_cont
         previously_dismissed=[],
         triage_version=3,
         resolved_issues={resolved_id: resolved_issue},
-        completed_clusters=[
-            {
-                "name": "cluster/runtime-seams",
-                "thesis": "Normalize runtime seam ownership",
-                "issue_ids": [resolved_id],
-                "completed_at": "2026-03-10T10:00:00Z",
-            }
-        ],
     )
 
     prompt = build_triage_prompt(triage_input)
 
     assert "## Resolved review issues available for recurrence context (1)" in prompt
     assert resolved_id in prompt
-    assert "## Completed clusters since last triage (1)" in prompt
-    assert "cluster/runtime-seams: Normalize runtime seam ownership" in prompt
 
 
 def test_build_triage_prompt_renders_recurring_dimension_summary() -> None:
@@ -82,7 +72,6 @@ def test_build_triage_prompt_renders_recurring_dimension_summary() -> None:
             resolved_same_id: resolved_same_issue,
             resolved_other_id: resolved_other_issue,
         },
-        completed_clusters=[],
     )
 
     prompt = build_triage_prompt(triage_input)
@@ -129,7 +118,6 @@ def test_build_triage_prompt_includes_mechanical_backlog_context() -> None:
         previously_dismissed=[],
         triage_version=1,
         resolved_issues={},
-        completed_clusters=[],
     )
 
     prompt = build_triage_prompt(triage_input)
@@ -174,7 +162,6 @@ def test_build_triage_prompt_can_omit_legacy_auto_cluster_decision_guidance() ->
         previously_dismissed=[],
         triage_version=1,
         resolved_issues={},
-        completed_clusters=[],
     )
 
     prompt = build_triage_prompt(

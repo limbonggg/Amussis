@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+from amussis.engine.plan_state import load_plan
 from amussis.engine._plan.schema.normalize import (
     ensure_container_types,
     normalize_cluster_defaults,
@@ -11,6 +15,51 @@ from amussis.engine._plan.schema.version_upgrades import (
     migrate_synthesis_to_triage,
     upgrade_plan_to_v7,
 )
+
+
+def _write_plan_file(tmp_path: Path, payload: dict) -> Path:
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(json.dumps(payload))
+    return plan_file
+
+
+def test_legacy_completed_clusters_is_dropped_on_load(tmp_path) -> None:
+    plan_file = _write_plan_file(
+        tmp_path,
+        {
+            "version": 8,
+            "completed_clusters": [
+                {"name": "old", "issue_ids": ["review::a"], "thesis": "done"}
+            ],
+            "queue_order": ["review::a"],
+        },
+    )
+
+    plan = load_plan(plan_file, read_only=True)
+
+    assert "completed_clusters" not in plan
+    assert plan["queue_order"] == ["review::a"]
+
+
+def test_legacy_force_visible_fields_load_without_error(tmp_path) -> None:
+    plan_file = _write_plan_file(
+        tmp_path,
+        {
+            "version": 8,
+            "epic_triage_meta": {
+                "triage_force_visible": True,
+                "triage_recommended": True,
+            },
+            "subjective_defer_meta": {
+                "force_visible_ids": ["subjective::naming_quality"],
+            },
+        },
+    )
+
+    plan = load_plan(plan_file, read_only=True)
+
+    assert plan["epic_triage_meta"]["triage_recommended"] is True
+    assert plan["version"] == 8
 
 
 def test_ensure_container_types_sets_defaults_and_renames_keys() -> None:

@@ -225,7 +225,6 @@ class EpicTriageMeta(TypedDict, total=False):
     last_triage: LastTriageSnapshot
     triage_defer_state: dict[str, Any]
     issue_dispositions: dict[str, IssueDisposition]
-    triage_force_visible: bool
     triage_recommended: bool
     workflow_plan_just_resolved: bool
     strategist_briefing: StrategistBriefing
@@ -269,7 +268,6 @@ class PlanPayload(TypedDict, total=False):
     commit_log: list[CommitRecord]
     uncommitted_issues: list[str]
     commit_tracking_branch: str | None
-    completed_clusters: list[dict[str, Any]]
     _forward_incompatible: int
     scan_count_at_plan_start: int
     scan_gate_skipped: bool
@@ -308,7 +306,6 @@ class PlanModel(TypedDict, total=False):
     commit_tracking_branch: Required[str | None]
     previous_plan_start_scores: PlanStartScores
     subjective_defer_meta: dict[str, Any]
-    completed_clusters: list[dict[str, Any]]
     _forward_incompatible: int
     scan_count_at_plan_start: int
     scan_gate_skipped: bool

@@ -7,6 +7,7 @@ from amussis.base.enums import Confidence
 from amussis.engine._state import filtering as state_query_mod
 from amussis.engine.contracts.issues import (
     MECHANICAL_DEFECT,
+    REVIEW_DEFECT,
     SCAN_ORIGIN,
 )
 from amussis.engine._state.schema import CURRENT_VERSION
@@ -224,7 +225,7 @@ class TestMakeIssue:
         assert f["tier"] == 2
         assert f["confidence"] == "medium"
         assert f["summary"] == "sum"
-        assert f["issue_kind"] == MECHANICAL_DEFECT
+        assert f["work_item_kind"] == MECHANICAL_DEFECT
         assert f["origin"] == SCAN_ORIGIN
 
     def test_confidence_string_becomes_enum_member(self, monkeypatch):
@@ -282,8 +283,39 @@ class TestLoadState:
         assert "scan_count" not in s and "last_scan" not in s
         assert s["stats"] == {}
         assert s["issues"]["x"]["status"] == "open"
-        assert s["issues"]["x"]["issue_kind"] == MECHANICAL_DEFECT
+        assert s["issues"]["x"]["work_item_kind"] == MECHANICAL_DEFECT
         assert s["issues"]["x"]["origin"] == SCAN_ORIGIN
+        validate_state_invariants(s)
+
+    def test_legacy_issue_kind_alias_loads_as_work_item_kind(self, tmp_path):
+        p = tmp_path / "state.json"
+        p.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "issues": {
+                        "x": {"id": "x", "tier": 3, "issue_kind": "review_defect"}
+                    },
+                }
+            )
+        )
+        s = load_state(p)
+        assert s["issues"]["x"]["work_item_kind"] == REVIEW_DEFECT
+        assert "issue_kind" not in s["issues"]["x"]
+        validate_state_invariants(s)
+
+    def test_legacy_resolved_status_loads_as_fixed(self, tmp_path):
+        p = tmp_path / "state.json"
+        p.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "issues": {"x": {"id": "x", "tier": 3, "status": "resolved"}},
+                }
+            )
+        )
+        s = load_state(p)
+        assert s["issues"]["x"]["status"] == "fixed"
         validate_state_invariants(s)
 
     def test_work_items_payload_gets_normalized(self, tmp_path):

@@ -136,7 +136,6 @@ def _triage_input(issue_id: str = HOSTILE_ID) -> TriageInput:
         previously_dismissed=[],
         triage_version=1,
         resolved_issues={},
-        completed_clusters=[],
     )
 
 

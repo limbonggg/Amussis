@@ -91,15 +91,11 @@ def test_issue_semantics_normalize_legacy_detector_rows():
     issues_contract.ensure_work_item_semantics(mechanical_issue)
 
     assert review_issue["work_item_kind"] == issues_contract.REVIEW_DEFECT
-    assert review_issue["issue_kind"] == issues_contract.REVIEW_DEFECT
     assert review_issue["origin"] == issues_contract.REVIEW_IMPORT_ORIGIN
     assert concern_issue["work_item_kind"] == issues_contract.REVIEW_CONCERN
-    assert concern_issue["issue_kind"] == issues_contract.REVIEW_CONCERN
     assert request_issue["work_item_kind"] == issues_contract.ASSESSMENT_REQUEST
-    assert request_issue["issue_kind"] == issues_contract.ASSESSMENT_REQUEST
     assert request_issue["origin"] == issues_contract.SYNTHETIC_TASK_ORIGIN
     assert mechanical_issue["work_item_kind"] == issues_contract.MECHANICAL_DEFECT
-    assert mechanical_issue["issue_kind"] == issues_contract.MECHANICAL_DEFECT
     assert mechanical_issue["origin"] == issues_contract.SCAN_ORIGIN
 
 

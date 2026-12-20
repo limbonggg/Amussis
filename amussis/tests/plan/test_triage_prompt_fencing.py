@@ -57,7 +57,6 @@ def _triage_input(**overrides) -> TriageInput:
         "previously_dismissed": [HOSTILE_ID],
         "triage_version": 1,
         "resolved_issues": {},
-        "completed_clusters": [],
     }
     kwargs.update(overrides)
     return TriageInput(**kwargs)

@@ -20,7 +20,6 @@ from amussis.engine._plan.triage.strategist_lifecycle import (
     CompletedClusterSummary,
     ExecutionPatterns,
     commit_history_analysis,
-    completed_cluster_summary_from_plan,
     completed_cluster_summary_from_progression,
     execution_pattern_analysis,
     lifecycle_inventory,
@@ -115,14 +114,11 @@ def collect_strategist_input(
     progression_events: list[dict[str, Any]] | None = None,
 ) -> StrategistInput:
     scan_history = state.get("scan_history", []) if isinstance(state.get("scan_history"), list) else []
-    meta = coerce_mapping(plan.get("epic_triage_meta")) if isinstance(plan.get("epic_triage_meta"), dict) else {}
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
     open_review, resolved_review = _open_review_and_resolved_review_issues(state)
     recurring = detect_recurring_patterns(open_review, resolved_review)
     progression = progression_events or []
     completed_clusters = completed_cluster_summary_from_progression(progression)
-    if not completed_clusters:
-        completed_clusters = completed_cluster_summary_from_plan(plan, meta)
 
     inventory = lifecycle_inventory(state, plan)
 
@@ -185,7 +181,6 @@ __all__ = [
     "StrategistInput",
     "collect_strategist_input",
     "commit_history_analysis",
-    "completed_cluster_summary_from_plan",
     "completed_cluster_summary_from_progression",
     "dimension_trajectories",
     "execution_pattern_analysis",

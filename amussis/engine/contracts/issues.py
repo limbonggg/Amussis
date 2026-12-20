@@ -37,7 +37,6 @@ class WorkItem(TypedDict):
     id: str
     detector: str
     work_item_kind: str
-    issue_kind: str
     origin: str
     file: str
     tier: int
@@ -104,9 +103,9 @@ def make_issue(
     rfile = rel_to_project(file)
     issue_id = f"{detector}::{rfile}::{name}" if name else f"{detector}::{rfile}"
     now = utc_now()
-    # Built as a plain dict (not an ``Issue`` literal): the three semantic
-    # keys are written by ``ensure_work_item_semantics`` below, which is
-    # also the reason the dict must stay ``dict[str, Any]`` at this point.
+    # Built as a plain dict (not an ``Issue`` literal): the semantic keys
+    # are written by ``ensure_work_item_semantics`` below, which is also
+    # the reason the dict must stay ``dict[str, Any]`` at this point.
     issue: dict[str, Any] = {
         "id": issue_id,
         "detector": detector,
@@ -244,14 +243,14 @@ def normalized_work_item_origin(issue: Mapping[str, Any]) -> WorkItemOrigin:
 def ensure_work_item_semantics(issue: dict[str, Any]) -> None:
     """Populate canonical semantic fields in-place.
 
-    Both ``work_item_kind`` and legacy ``issue_kind`` are written so current
-    persisted data and old state files remain readable while canonical runtime
-    semantics use the work-item terminology.
+    ``normalized_work_item_kind`` still reads the legacy ``issue_kind`` key
+    from old state files; the alias is then dropped so it is never written
+    back as a second persisted field.
     """
     kind = normalized_work_item_kind(issue)
     origin = normalized_work_item_origin(issue)
     issue["work_item_kind"] = kind
-    issue["issue_kind"] = kind
+    issue.pop("issue_kind", None)
     issue["origin"] = origin
 
 

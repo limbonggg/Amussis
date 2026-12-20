@@ -28,7 +28,6 @@ class Status(enum.StrEnum):
     AUTO_RESOLVED = "auto_resolved"
     DEFERRED = "deferred"
     TRIAGED_OUT = "triaged_out"
-    RESOLVED = "resolved"
     # Quarantined: a holistic finding a re-import did not
     # re-report, held out of the queue without being declared fixed. It is
     # lifecycle-documented (docs/development/QUEUE_LIFECYCLE.md): not open (no execution
@@ -58,8 +57,10 @@ _RESOLVED_STATUSES = frozenset(
         Status.AUTO_RESOLVED.value,
     }
 )
+# Read-time compatibility only: old persisted documents may still carry the
+# pre-``fixed`` token. New writes always use ``Status.FIXED``.
 _LEGACY_STATUS_ALIASES = {
-    Status.RESOLVED.value: Status.FIXED.value,
+    "resolved": Status.FIXED.value,
 }
 
 

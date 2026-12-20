@@ -79,12 +79,9 @@ def ensure_plan_defaults(plan: PlanModel) -> None:
     defaults = empty_plan()
     for key, value in defaults.items():
         view.setdefault(key, value)
-    subjective_defer_meta = view.get("subjective_defer_meta")
-    if isinstance(subjective_defer_meta, dict):
-        subjective_defer_meta.pop("force_visible_ids", None)
-    epic_triage_meta = view.get("epic_triage_meta")
-    if isinstance(epic_triage_meta, dict):
-        epic_triage_meta.pop("triage_force_visible", None)
+    # Retired archive of completed clusters: no reader remains, so drop the
+    # legacy key instead of carrying dead payload forward.
+    view.pop("completed_clusters", None)
 
 
 def triage_clusters(plan: PlanModel) -> dict[str, Cluster]:

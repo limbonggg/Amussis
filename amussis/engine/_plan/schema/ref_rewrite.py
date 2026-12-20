@@ -121,21 +121,6 @@ def rewrite_meta_refs(meta: dict[str, Any],
                 defer_state[key] = rewritten
 
 
-def rewrite_completed_cluster_refs(entry: dict[str, Any],
-                                   rename: Callable[[str], str]) -> None:
-    """Rewrite ids inside one archived completed-cluster record."""
-    rewritten = _rekey_list(entry.get("issue_ids"), rename)
-    if rewritten is not None:
-        entry["issue_ids"] = rewritten
-    steps = entry.get("action_steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if isinstance(step, dict):
-                refs = _rekey_list(step.get("issue_refs"), rename)
-                if refs is not None:
-                    step["issue_refs"] = refs
-
-
 def rewrite_plan_refs(plan: dict[str, Any],
                       rename: Callable[[str], str]) -> None:
     """Apply ``rename`` to every live issue-id reference in ``plan``.
@@ -147,11 +132,10 @@ def rewrite_plan_refs(plan: dict[str, Any],
     Because the map is keyed on real v3 ids, synthetic ids
     (``triage::``/``workflow::``/``subjective::``/``strategy::``), cluster
     names and short refs pass through unchanged. Deliberate decisions:
-    ``cited_ids`` and ``completed_clusters`` are rewritten as LIVE (they
-    feed triage-stage consumers and prompts by id); ``execution_log`` and
-    ``commit_log`` stay historical and untouched. Called inside a
-    state+plan transaction next to the state re-key, so a failed write
-    rolls BOTH documents back.
+    ``cited_ids`` is rewritten as LIVE (it feeds triage-stage consumers by
+    id); ``execution_log`` and ``commit_log`` stay historical and untouched.
+    Called inside a state+plan transaction next to the state re-key, so a
+    failed write rolls BOTH documents back.
     """
     view = plan
     for key in _ID_LISTS:
@@ -176,10 +160,6 @@ def rewrite_plan_refs(plan: dict[str, Any],
                     refs = _rekey_list(step.get("issue_refs"), rename)
                     if refs is not None:
                         step["issue_refs"] = refs
-    completed = coerce_sequence(view.get("completed_clusters"))
-    for entry in completed:
-        if isinstance(entry, dict):
-            rewrite_completed_cluster_refs(entry, rename)
     for key in _META_CONTAINERS:
         meta = coerce_mapping(view.get(key))
         if meta:
@@ -187,7 +167,6 @@ def rewrite_plan_refs(plan: dict[str, Any],
 
 
 __all__ = [
-    "rewrite_completed_cluster_refs",
     "rewrite_meta_refs",
     "rewrite_plan_refs",
     "rewrite_triage_stage_refs",
