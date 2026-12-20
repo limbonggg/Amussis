@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 4 -->
+<!-- amussis-skill-version: 5 -->
 
 # Amussis
 
@@ -156,7 +156,7 @@ Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
 git checkout -b amussis/code-health    # or amussis/<focus-area>
-amussis config set commit_pr 42        # link a PR for auto-updated descriptions
+amussis config set commit_pr 42        # PR whose description `record --update-pr` rewrites
 ```
 
 **The loop:**

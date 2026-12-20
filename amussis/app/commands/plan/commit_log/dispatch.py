@@ -151,7 +151,7 @@ def _select_commit_issue_ids(
 
 
 def _maybe_update_pr_body(plan: PlanModel) -> None:
-    """Update configured PR description with commit-tracking markdown."""
+    """Update the configured PR description, only on an explicit request."""
     config = load_config()
     pr_number = config.get("commit_pr", 0)
     if not pr_number:
@@ -289,7 +289,15 @@ def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
         with plan_lock():
             plan = load_plan()
             _cmd_commit_log_record(args, plan)
-        _maybe_update_pr_body(plan)
+        if getattr(args, "update_pr", False):
+            _maybe_update_pr_body(plan)
+        elif config.get("commit_pr", 0):
+            print(
+                colorize(
+                    "  PR description not updated; pass --update-pr to rewrite it.",
+                    "dim",
+                )
+            )
         return
 
     plan = load_plan()

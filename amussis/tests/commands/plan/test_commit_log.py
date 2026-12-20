@@ -117,11 +117,11 @@ def test_dispatch_routes_record_action(monkeypatch, capsys) -> None:
 
 
 def test_dispatch_record_updates_pr_body_after_success(monkeypatch, capsys) -> None:
-    """A successful record dispatch refreshes the PR body exactly once.
+    """An explicit --update-pr refreshes the PR body exactly once.
 
-    Pins the unconditional post-record call: the record handler raises on
-    every failure path, so dispatch must not gate the refresh on a
-    returned flag.
+    Pins the opt-in post-record call: the record handler raises on every
+    failure path, so dispatch must not gate the refresh on a returned flag,
+    and must not run it without the operator's flag.
     """
     plan = _base_plan(uncommitted=["smells::a.py::fn"])
     pr_updates: list[object] = []
@@ -135,10 +135,34 @@ def test_dispatch_record_updates_pr_body_after_success(monkeypatch, capsys) -> N
 
     args = argparse.Namespace(
         commit_log_action="record", sha=None, branch=None, note=None, only=None,
+        update_pr=True,
     )
     commit_log_mod.cmd_commit_log_dispatch(args)
 
     assert pr_updates == [plan]
+
+
+def test_dispatch_record_leaves_pr_alone_without_update_flag(monkeypatch, capsys) -> None:
+    """A record run never touches the network unless the operator asked for it."""
+    plan = _base_plan(uncommitted=["smells::a.py::fn"])
+
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_pr": 42})
+    monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
+    monkeypatch.setattr(commit_log_mod, "save_plan", lambda p: None)
+    monkeypatch.setattr(
+        commit_log_mod,
+        "_maybe_update_pr_body",
+        lambda p: pytest.fail("PR body updated without --update-pr"),
+    )
+    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+
+    args = argparse.Namespace(
+        commit_log_action="record", sha=None, branch=None, note=None, only=None,
+    )
+    commit_log_mod.cmd_commit_log_dispatch(args)
+
+    assert "--update-pr" in capsys.readouterr().out
 
 
 def test_dispatch_record_failure_skips_pr_body_update(monkeypatch, capsys) -> None:
