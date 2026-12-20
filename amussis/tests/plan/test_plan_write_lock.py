@@ -196,10 +196,11 @@ def test_stage_entry_point_holds_the_plan_lock_once(stage, run) -> None:
 def test_commit_log_record_locks_its_read_modify_write(monkeypatch, refuses, expected) -> None:
     """``record`` loads, mutates and saves the plan, so it must hold the lock.
 
-    The PR body push shells out to ``gh`` and must run after the lock is
-    released, and only after a record was actually written: the record
-    handler raises on every refusal, so the dispatcher keys the push
-    off control flow reaching past the lock, never off a return value.
+    The PR body push shells out to ``gh``, so it runs only when the
+    operator asked for it (``--update-pr``), after the lock is released,
+    and only after a record was actually written: the record handler
+    raises on every refusal, so the dispatcher keys the push off control
+    flow reaching past the lock, never off a return value.
     """
     from amussis.app.commands.plan.commit_log import dispatch as commit_log_mod
 
@@ -238,7 +239,7 @@ def test_commit_log_record_locks_its_read_modify_write(monkeypatch, refuses, exp
             )
     else:
         commit_log_mod.cmd_commit_log_dispatch(
-            argparse.Namespace(commit_log_action="record")
+            argparse.Namespace(commit_log_action="record", update_pr=True)
         )
 
     assert seen == expected
