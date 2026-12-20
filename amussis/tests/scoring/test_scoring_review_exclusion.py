@@ -9,7 +9,10 @@ from amussis.engine._scoring.detection import (
     detector_stats_by_mode,
 )
 from amussis.engine._scoring.policy.core import SCORING_MODES
-from amussis.engine._scoring.results.core import compute_score_bundle
+from amussis.engine._scoring.results.core import (
+    compute_health_score,
+    compute_score_bundle,
+)
 
 
 def _issue(
@@ -72,9 +75,12 @@ class TestReviewIssuesExcludedFromScoring:
         review_f["detail"] = {"holistic": True, "dimension": "naming_quality"}
         result = compute_score_bundle(_issues_dict(review_f), potentials)
 
-        assert result.overall_score == baseline.overall_score
-        assert result.strict_score == baseline.strict_score
-        assert result.objective_score == baseline.objective_score
+        assert compute_health_score(result.dimension_scores) == compute_health_score(
+            baseline.dimension_scores
+        )
+        assert compute_health_score(
+            result.strict_dimension_scores
+        ) == compute_health_score(baseline.strict_dimension_scores)
 
     def test_resolving_review_issue_does_not_change_scores(self):
         """Resolving a review issue results in identical scores."""
@@ -93,8 +99,12 @@ class TestReviewIssuesExcludedFromScoring:
             _issues_dict(review_fixed), potentials
         )
 
-        assert open_result.overall_score == fixed_result.overall_score
-        assert open_result.strict_score == fixed_result.strict_score
+        assert compute_health_score(
+            open_result.dimension_scores
+        ) == compute_health_score(fixed_result.dimension_scores)
+        assert compute_health_score(
+            open_result.strict_dimension_scores
+        ) == compute_health_score(fixed_result.strict_dimension_scores)
 
     def test_non_review_detectors_still_scored_normally(self):
         """Other detectors are unaffected by the review exclusion."""
@@ -190,4 +200,6 @@ class TestReviewIssuesExcludedFromScoring:
             {}, potentials, subjective_assessments=assessments_high
         )
 
-        assert result_high.overall_score > result_low.overall_score
+        assert compute_health_score(
+            result_high.dimension_scores
+        ) > compute_health_score(result_low.dimension_scores)

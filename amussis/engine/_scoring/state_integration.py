@@ -107,6 +107,14 @@ def _has_stored_aggregate(state: StateModel) -> bool:
     return any(coerce_number(state.get(key)) for key in _AGGREGATE_SCORE_KEYS)
 
 
+def _holds_measured_assessment(state: StateModel) -> bool:
+    """Whether a stored review assessment is a measurement, not a placeholder."""
+    assessments = coerce_mapping(state.get("subjective_assessments"))
+    return any(
+        not placeholder_assessment(payload) for payload in assessments.values()
+    )
+
+
 def _perfect_score_is_honest(state: StateModel) -> bool:
     """Whether 100 is a measurement rather than a default.
 
@@ -287,16 +295,27 @@ def _update_objective_health(
     }
     evidence = build_score_evidence(pots, declared_by_lang)
     cast(dict[str, Any], state)["score_evidence"] = evidence
+    # A measured review with no denominators, no prior rows and no tracked
+    # work is still a measurement: score it through the bundle instead of
+    # letting the nothing-measured branch claim a perfect 100. Anything with
+    # history keeps the documented republish/carry path in charge.
+    first_measurement = (
+        not coerce_mapping(state.get("dimension_scores"))
+        and not work_items_of(state)
+        and _holds_measured_assessment(state)
+    )
     if not pots:
         _reset_scoring_integrity(state)
-        _publish_nothing_measured(state)
-        return
+        if not first_measurement:
+            _publish_nothing_measured(state)
+            return
 
     merged = merge_potentials(pots)
     if not merged:
         _reset_scoring_integrity(state)
-        _publish_nothing_measured(state)
-        return
+        if not first_measurement:
+            _publish_nothing_measured(state)
+            return
 
     merged = {
         detector: count

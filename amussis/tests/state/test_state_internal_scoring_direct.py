@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 
 import amussis.engine._scoring.state_integration as scoring_mod
-from amussis.engine._scoring.results.core import compute_score_bundle
+from amussis.engine._scoring.results.core import (
+    compute_health_score,
+    compute_score_bundle,
+)
 from amussis.engine._state.scoring import suppression_metrics
 
 
@@ -88,10 +91,19 @@ def test_persisted_verified_score_matches_bundle_with_subjective_assessments(
 
     scoring_mod._update_objective_health(state, issues)
 
-    assert state["overall_score"] == bundle.overall_score
-    assert state["objective_score"] == bundle.objective_score
-    assert state["strict_score"] == bundle.strict_score
-    assert state["verified_strict_score"] == bundle.verified_strict_score
+    assert state["overall_score"] == compute_health_score(bundle.dimension_scores)
+    mechanical = {
+        name: data
+        for name, data in bundle.dimension_scores.items()
+        if "subjective_assessment" not in data.get("detectors", {})
+    }
+    assert state["objective_score"] == compute_health_score(mechanical)
+    assert state["strict_score"] == compute_health_score(
+        bundle.strict_dimension_scores
+    )
+    assert state["verified_strict_score"] == compute_health_score(
+        bundle.verified_strict_dimension_scores
+    )
     assert _scored_dimensions(state) == set(bundle.dimension_scores)
 
 
@@ -110,7 +122,9 @@ def test_subjective_only_verified_score_is_not_a_perfect_mechanical_default():
 
     scoring_mod._update_objective_health(state, {})
 
-    assert state["verified_strict_score"] == bundle.verified_strict_score
+    assert state["verified_strict_score"] == compute_health_score(
+        bundle.verified_strict_dimension_scores
+    )
     assert state["verified_strict_score"] < 100.0
     assert state["objective_score"] == 100.0
     assert _scored_dimensions(state) == set(bundle.dimension_scores)

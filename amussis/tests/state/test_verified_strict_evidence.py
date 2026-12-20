@@ -28,7 +28,10 @@ from amussis.engine._scoring.policy.core import (
     VERIFIED_RESOLUTION_KINDS,
     is_failure,
 )
-from amussis.engine._scoring.results.core import compute_score_bundle
+from amussis.engine._scoring.results.core import (
+    compute_health_score,
+    compute_score_bundle,
+)
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge_issues import verify_disappeared
 from amussis.engine._state.resolution import resolve_issues
@@ -214,7 +217,9 @@ class TestVerifiedStrictScore:
                 resolution_attestation=_attestation(scan_verified=True),
             ),
         )
-        assert bundle.verified_strict_score == bundle.strict_score
+        assert compute_health_score(
+            bundle.verified_strict_dimension_scores
+        ) == compute_health_score(bundle.strict_dimension_scores)
         for dimension, row in bundle.strict_dimension_scores.items():
             assert (
                 bundle.verified_strict_dimension_scores[dimension]["score"]
@@ -232,8 +237,12 @@ class TestVerifiedStrictScore:
             _scored_issue("a.py"),
             _scored_issue("b.py", status="auto_resolved"),
         )
-        assert after.verified_strict_score < before.verified_strict_score
-        assert after.verified_strict_score == after.strict_score
+        assert compute_health_score(
+            after.verified_strict_dimension_scores
+        ) < compute_health_score(before.verified_strict_dimension_scores)
+        assert compute_health_score(
+            after.verified_strict_dimension_scores
+        ) == compute_health_score(after.strict_dimension_scores)
 
     def test_adding_a_corroborated_resolution_raises_both_strict_scores(self) -> None:
         unverified = _bundle(
@@ -244,10 +253,20 @@ class TestVerifiedStrictScore:
             _scored_issue("a.py"),
             _scored_issue("b.py", status="fixed", resolution_attestation=_attestation(scan_verified=True)),
         )
-        assert unverified.strict_score == unverified.verified_strict_score < 100.0
-        assert corroborated.verified_strict_score > unverified.verified_strict_score
-        assert corroborated.strict_score > unverified.strict_score
-        assert corroborated.strict_score == corroborated.verified_strict_score
+        assert (
+            compute_health_score(unverified.strict_dimension_scores)
+            == compute_health_score(unverified.verified_strict_dimension_scores)
+            < 100.0
+        )
+        assert compute_health_score(
+            corroborated.verified_strict_dimension_scores
+        ) > compute_health_score(unverified.verified_strict_dimension_scores)
+        assert compute_health_score(
+            corroborated.strict_dimension_scores
+        ) > compute_health_score(unverified.strict_dimension_scores)
+        assert compute_health_score(
+            corroborated.strict_dimension_scores
+        ) == compute_health_score(corroborated.verified_strict_dimension_scores)
 
     @pytest.mark.parametrize(
         "status,scan_verified,expected_strict_failing",
@@ -269,14 +288,16 @@ class TestVerifiedStrictScore:
                 scan_verified=scan_verified
             )
         bundle = _bundle(_scored_issue("a.py"), suppressed)
-        assert bundle.strict_score == bundle.verified_strict_score
+        assert compute_health_score(
+            bundle.strict_dimension_scores
+        ) == compute_health_score(bundle.verified_strict_dimension_scores)
         stats = detector_stats_by_mode(
             "unused", {"a": _scored_issue("a.py"), "b": suppressed}, 10
         )
         assert stats["strict"][1] == expected_strict_failing
         assert stats["verified_strict"][1] == expected_strict_failing
         assert stats["lenient"][1] == 1
-        assert bundle.overall_score == 90.0
+        assert compute_health_score(bundle.dimension_scores) == 90.0
 
     def test_strict_attribution_tracks_the_strict_score(self) -> None:
         def item(status="open", *, suppressed=False, scan_verified=False):

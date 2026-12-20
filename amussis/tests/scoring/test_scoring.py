@@ -664,9 +664,9 @@ class TestVerifiedStrictInvariant:
         )
         bundle = compute_score_bundle(issues, {"unused": 10})
         assert (
-            bundle.verified_strict_score
-            <= bundle.strict_score
-            <= bundle.overall_score
+            compute_health_score(bundle.verified_strict_dimension_scores)
+            <= compute_health_score(bundle.strict_dimension_scores)
+            <= compute_health_score(bundle.dimension_scores)
         )
 
 
@@ -715,21 +715,7 @@ class TestComputeScoreBundle:
         assert bundle.strict_dimension_scores["Code quality"]["score"] == 70.0
         assert bundle.verified_strict_dimension_scores["Code quality"]["score"] == 70.0
 
-        assert bundle.objective_score == 90.0
-
-    def test_bundle_scores_match_health_function(self):
-        issues = _issues_dict(
-            _issue("unused", status="open", confidence="high"),
-        )
-        bundle = compute_score_bundle(issues, {"unused": 10})
-
-        assert bundle.overall_score == compute_health_score(bundle.dimension_scores)
-        assert bundle.strict_score == compute_health_score(
-            bundle.strict_dimension_scores
-        )
-        assert bundle.verified_strict_score == compute_health_score(
-            bundle.verified_strict_dimension_scores
-        )
+        assert compute_health_score(bundle.dimension_scores) == 90.0
 
 
 class TestComputeHealthScoreAdditional:

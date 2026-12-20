@@ -31,13 +31,16 @@ from amussis.engine._scoring.subjective.core import (
 
 @dataclass(frozen=True)
 class ScoreBundle:
+    """Per-channel dimension maps from one engine pass.
+
+    It deliberately carries no aggregate fields: the persisted aggregate
+    (:func:`amussis.engine._scoring.state_integration_dimensions._aggregate_scores`)
+    is the single source of truth and is the only one that sees carried
+    forward dimensions, so a second copy here could only disagree.
+    """
     dimension_scores: dict[str, dict]
     strict_dimension_scores: dict[str, dict]
     verified_strict_dimension_scores: dict[str, dict]
-    overall_score: float
-    objective_score: float
-    strict_score: float
-    verified_strict_score: float
 
 
 class _ModeTotals(TypedDict):
@@ -153,24 +156,10 @@ def compute_score_bundle(
         allowed_subjective_dimensions=allowed_subjective_dimensions,
     )
 
-    lenient_scores = by_mode["lenient"]
-    strict_scores = by_mode["strict"]
-    verified_strict_scores = by_mode["verified_strict"]
-
-    mechanical_lenient_scores = {
-        name: data
-        for name, data in lenient_scores.items()
-        if "subjective_assessment" not in coerce_mapping(data.get("detectors"))
-    }
-
     return ScoreBundle(
-        dimension_scores=lenient_scores,
-        strict_dimension_scores=strict_scores,
-        verified_strict_dimension_scores=verified_strict_scores,
-        overall_score=compute_health_score(lenient_scores),
-        objective_score=compute_health_score(mechanical_lenient_scores),
-        strict_score=compute_health_score(strict_scores),
-        verified_strict_score=compute_health_score(verified_strict_scores),
+        dimension_scores=by_mode["lenient"],
+        strict_dimension_scores=by_mode["strict"],
+        verified_strict_dimension_scores=by_mode["verified_strict"],
     )
 
 

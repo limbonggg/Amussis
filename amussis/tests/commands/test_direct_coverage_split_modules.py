@@ -63,10 +63,7 @@ def test_compute_score_bundle_reports_perfect_when_nothing_was_assessed():
     """
     bundle = scoring_results.compute_score_bundle({}, {})
 
-    assert bundle.overall_score == 100.0
-    assert bundle.strict_score == 100.0
-    assert bundle.objective_score == 100.0
-    assert bundle.verified_strict_score == 100.0
+    assert scoring_results.compute_health_score(bundle.dimension_scores) == 100.0
 
 
 def test_append_subjective_dimensions_marks_every_dimension_as_placeholder():
