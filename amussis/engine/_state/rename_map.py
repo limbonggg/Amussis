@@ -24,14 +24,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.engine._state.id_migration import pre_v4_id_rename_map, rekey_v3_id
 from amussis.engine._state.persistence_paths import sibling_state_files
 from amussis.engine.plan_state import rewrite_plan_refs
 
 
 def _read_document(path: Path) -> dict[str, Any]:
+    # Shared document cap: a repository can ship an arbitrarily large
+    # sibling state file, and this runs on the ordinary plan-load path.
     try:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
+        parsed = json.loads(read_document_text(path))
     except (OSError, ValueError):
         return {}
     return parsed if isinstance(parsed, dict) else {}

@@ -230,7 +230,7 @@ def persist_scan_coverage(
     coverage: object = state.setdefault("scan_coverage", {})
     if not isinstance(coverage, dict):
         coverage = {}
-        state["scan_coverage"] = {}
+        state["scan_coverage"] = coverage
     next_sequence = 1
     for record in coverage.values():
         if not isinstance(record, dict):

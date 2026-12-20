@@ -517,3 +517,37 @@ class TestPlanRewrite:
         assert _load_plan(plan_path)["queue_order"][0] == \
             "unused::src/calculator.py::os"
         assert before_state != "" and before_plan != ""
+
+
+def test_rename_map_reads_documents_through_the_bounded_reader(
+    monkeypatch, tmp_path: Path
+):
+    from amussis.engine._state import rename_map
+
+    read_paths = []
+
+    def fake_read(path):
+        read_paths.append(path)
+        return "{}"
+
+    monkeypatch.setattr(rename_map, "read_document_text", fake_read)
+
+    rename_map.v4_rename_for(tmp_path / "state.json")
+
+    assert read_paths == [tmp_path / "state.json"]
+
+
+def test_rename_map_degrades_when_a_document_exceeds_the_cap(
+    monkeypatch, tmp_path: Path
+):
+    from amussis.base.discovery.backup_rotation import DocumentTooLargeError
+    from amussis.engine._state import rename_map
+
+    def oversize(_path):
+        raise DocumentTooLargeError("too large")
+
+    monkeypatch.setattr(rename_map, "read_document_text", oversize)
+
+    rename = rename_map.v4_rename_for(tmp_path / "state.json")
+
+    assert rename("any-id") == "any-id"
