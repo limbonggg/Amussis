@@ -134,6 +134,11 @@ class ParseTreeCache:
         if size > self.max_bytes:
             return
         with self._lock:
+            # Two workers can miss the same key, parse it outside the lock
+            # and both store it. Subtract the replaced entry first or the
+            # byte budget is permanently over-counted (the sibling
+            # FileTextCache guards the same way).
+            self._total_bytes -= self._sizes.get(key, 0)
             self._trees[key] = (source, tree)
             self._sizes[key] = size
             self._total_bytes += size
