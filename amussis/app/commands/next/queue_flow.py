@@ -277,7 +277,13 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
 
     _render_queue_header(queue, opts.explain, snapshot=explain_snapshot, plan=plan_for_queue)
     if show_plan_context and not opts.explain and inv.phase_snapshot is not None:
-        _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
+        _render_phase_context_line(
+            inv.phase_snapshot,
+            plan_for_queue,
+            # An idle queue whose score did not move has no next cycle to
+            # start: the imperative would only send an agent scanning again.
+            include_why=bool(queue.get("items")) or plan_start_strict != strict_score,
+        )
     _show_empty_queue(
         queue,
         strict_score,
@@ -325,6 +331,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
             focus=cluster_filter,
         )
     queue_total = breakdown.queue_total if breakdown else 0
+    strict_score = measured_score_snapshot(state).strict
 
     _render_queue_header(
         queue,
@@ -333,8 +340,11 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         plan=plan_for_queue,
     )
     if show_plan_context and not opts.explain and inv.phase_snapshot is not None:
-        _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
-    strict_score = measured_score_snapshot(state).strict
+        _render_phase_context_line(
+            inv.phase_snapshot,
+            plan_for_queue,
+            include_why=bool(queue.get("items")) or plan_start_strict != strict_score,
+        )
     if _show_empty_queue(
         queue,
         strict_score,

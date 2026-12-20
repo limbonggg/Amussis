@@ -573,6 +573,24 @@ def _render_idle_queue(state_strict: float, capsys) -> str:
     return capsys.readouterr().out
 
 
+def test_idle_phase_line_drops_the_scan_imperative(capsys) -> None:
+    """Kills: a phase line still telling an idle agent to run a scan."""
+    from amussis.app.commands.next.render_support import render_phase_context_line
+    from amussis.engine._work_queue.snapshot import build_queue_snapshot
+    from amussis.state_io import empty_state
+
+    plan = empty_plan()
+    snapshot = build_queue_snapshot(empty_state(), plan=plan)
+
+    render_phase_context_line(snapshot, plan)
+    assert "Run `amussis scan`" in capsys.readouterr().out
+
+    render_phase_context_line(snapshot, plan, include_why=False)
+    out = capsys.readouterr().out
+    assert "Phase:" in out
+    assert "Run `amussis scan`" not in out
+
+
 def test_cleared_queue_with_no_score_delta_does_not_ask_for_another_scan(capsys) -> None:
     """Kills: an idle queue alternating between 'Queue cleared!' and 'Nothing to do!'."""
     out = _render_idle_queue(75.0, capsys)
