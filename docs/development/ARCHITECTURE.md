@@ -137,9 +137,10 @@ detector language-loader still crosses).
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured budgeted sources are at or below the ceilings
-(currently L4 measures 7 against its ceiling of 7; the engine-local
-`engine.state_api` door imports only `engine._state`/`engine._scoring`
-internals, so engine consumers of score getters pay no root edge); L6-to-root
+(L0, L2 and L3 currently measure 0; L4 measures 7 against its ceiling of 7;
+the engine-local `engine.state_api` door imports only
+`engine._state`/`engine._scoring` internals, so engine consumers of score
+getters pay no root edge); L6-to-root
 and root-to-root edges are deliberately unbudgeted. The L5 ceiling moved
 13 → 16 in cycle 8 as a deliberate direction change: intelligence/review
 narrative callers now import the sanctioned root state facades (`state_ops`,
@@ -156,7 +157,7 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 15 | 171 | 7 |
+| measured now | 0 | 0 | 0 | 7 | 15 | 171 | 7 |
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
@@ -553,3 +554,65 @@ deprecation window completes:
    multi-stage triage engine (`engine/_plan/triage/`) and its command adapters
    (`app/commands/plan/triage/`) from the core `direct` workflow into an
    opt-in extension package once the CI deprecation window completes.
+
+### Open compatibility decisions
+
+Deferred compatibility work is recorded here with an owner and a status so a
+review decision is not silently dropped. Counts below are live tool output at
+the time of writing; re-run the command for today's measurement.
+
+**D-04 -- root `amussis/state.py` umbrella shim (open, retained).**
+Owner: Amussis architecture, enforced by
+`tools/arch/test_state_umbrella_ratchet.py`. Current status: the module is
+frozen at 25 exports and `state_umbrella_baseline.json` pins 25 runtime
+importer-to-name pairs (`python tools/arch/state_umbrella_lint.py --check`
+prints `state umbrella ratchet ok: 25 umbrella exports, 25 umbrella pairs`).
+The test tree still imports the umbrella 108 times across 82 files
+(`grep -rnE '(from amussis\.state import\b|from amussis import state\b|import amussis\.state\b)' amussis/tests --include=*.py | wc -l`;
+`-l` instead of `-n` counts the 82 files). A looser pattern without the word
+boundary also matches the canonical `state_*` doors and over-counts.
+It remains because it is the long-standing `from amussis import state` path
+and the ratchet already forbids growth; deleting it now breaks test and
+downstream imports for no functional gain. Retirement plan (roadmap item 2):
+migrate the test-tree imports to the canonical doors (`state_io`,
+`state_ops`, `state_scoring`, `state_score_snapshot`; `engine.state_api`
+inside the engine), re-pin the importer set to empty, then delete the module
+and the baseline. Prerequisite: `state_umbrella_lint` must cover the test
+tree first -- its `EXCLUDE_DIRS` currently contains `tests` -- otherwise the
+migration cannot be verified and can regrow unnoticed. Removal is a product
+decision (a breaking-change window), not an internal cleanup; no removal date
+is set.
+
+**D-09 -- combined pre-v4 rename maps can collapse plan refs (open,
+deferred).** Owner: state migration. Where:
+`amussis/engine/_state/rename_map.py` (`v4_rename_for` combines the target's
+map with each sibling's through `combined.setdefault(old_id, new_id)`)
+feeding `amussis/engine/_plan/schema/ref_rewrite.py` (`_rewrite_id_map`
+re-keys a container with `renamed[new_key] = entry`). Root cause: pre-v4 ids
+are document-local positional spellings, and each document's map is computed
+independently (`pre_v4_id_rename_map` -> `v3_id_rename_map`), so the same old
+id can name different records in the target and in a per-language sibling.
+`setdefault` keeps the target's entry and silently drops the sibling's, and
+every plan ref spelled with that old id is then attributed to the target's
+record. When two old ids from different documents re-key onto one new id,
+`_rewrite_id_map` keeps only the last entry. Reproduced with a v3 target and
+a v3 `state-python.json` sibling sharing one id: the target mapped it to
+`...#2`, the sibling to `...`, and the combined callable returned `...#2`; a
+plan `issue_dispositions` map holding both old ids kept one entry after the
+rewrite. Scope: mixed legacy layouts only -- the gate is a pre-v4 target or
+sibling, so an all-v4+ set never reaches the combination. Fix sketch:
+compute the per-document maps against one shared `taken` set in absorption
+order (target first, then `sibling_state_files` order) so colliding sibling
+entries are disambiguated instead of overwriting the target's, and the
+combined map is injective; if a plan ref cannot be attributed to a document,
+keep a colliding old id as an explicit skip (leave the ref unchanged) instead
+of guessing. A fix needs a test proving both entries survive; until then this
+is a documented deferral.
+
+The scoring-channel decisions from the same review are recorded in
+`docs/scoring.md`: D-05 (verified coincides with strict today; both fields
+retained) under "Lenient, strict, verified, and objective scoring", and D-06
+(sample dampening cancels under pool renormalization) under "Sample
+dampening". Status: documented, no code change; owner: scoring. Collapsing
+the verified channel or adding a prior to dampening would change persisted
+scores, so either is a product decision, not a drive-by fix.
