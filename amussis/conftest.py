@@ -172,10 +172,19 @@ def isolated_user_environment(
     command wrote must not see the sandbox as an extra entry.  ``Path.home()``
     follows ``HOME`` on POSIX, so the probe in ``tests/test_hermetic_state.py``
     sees the sandbox too.
+
+    One deliberate exception: ``RUSTUP_HOME`` is preserved (or derived from
+    the real home when unset) so a test that legitimately probes an installed
+    Rust toolchain still finds it.  It is read-only toolchain discovery -- the
+    sandbox ``HOME`` still governs every config, cache and write path.
     """
+    real_home = Path.home()
     home = tmp_path.parent / f"{tmp_path.name}-home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    rustup_home = Path(os.environ.get("RUSTUP_HOME") or real_home / ".rustup")
+    if rustup_home.is_dir():
+        monkeypatch.setenv("RUSTUP_HOME", str(rustup_home))
     for name, leaf in (
         ("XDG_CONFIG_HOME", "config"),
         ("XDG_CACHE_HOME", "cache"),
