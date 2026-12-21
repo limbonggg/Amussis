@@ -22,7 +22,10 @@ DART_FILE_EXCLUSIONS = ["build", ".dart_tool", ".fvm", ".git", "node_modules"]
 
 _FUNC_DECL_RE = re.compile(
     r"(?m)^[ \t]*"
-    r"(?:(?:@[\w\.\(\),<>\s]++)\s*+)*"
+    # An annotation is ``@name`` or ``@name(args)`` and must never consume
+    # past its own argument list: a ``\s``-and-``\w`` class here swallowed
+    # a same-line ``void f()`` into the annotation and lost the function.
+    r"(?:@[\w.]++(?:\([^()]*\))?[ \t]*+)*"
     r"(?:(?:external|static|final|const|factory|late|required|covariant)\s++)*"
     r"(?:[A-Za-z_]\w*(?:<[^>{}]+>)?\??\s++)?"
     r"([A-Za-z_]\w*)\s*+\(([^)]*)\)\s*+(?:async\s*+)?(=>|\{)"

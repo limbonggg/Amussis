@@ -23,6 +23,21 @@ bool validate(Input input) {
     assert "input.isValid()" in functions[0].body
 
 
+def test_extract_dart_function_with_same_line_annotation(tmp_path):
+    source = tmp_path / "lib" / "app.dart"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "@override void f() {}\n"
+        '@JsonKey(name: "x") int h() => 1;\n'
+        "@override\n"
+        "void g() {}\n"
+    )
+
+    functions = extract_dart_functions(str(source))
+
+    assert [fn.name for fn in functions] == ["f", "h", "g"]
+
+
 def test_extract_dart_function_after_blank_lines_starts_at_declaration(tmp_path):
     source = tmp_path / "lib" / "app.dart"
     source.parent.mkdir(parents=True, exist_ok=True)
