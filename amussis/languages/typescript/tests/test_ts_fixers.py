@@ -484,6 +484,52 @@ class TestFixUnusedVars:
         assert "unused" not in content
         assert "used" in content
 
+    def test_rewrites_standalone_var_with_call(self, tmp_path):
+        """An unused var whose initializer is a call keeps the call.
+
+        Deleting the declaration would delete the ``track()`` call's side
+        effect with it.
+        """
+        ts_file = tmp_path / "call.ts"
+        ts_file.write_text("const unused = track();\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "track();" in content
+        assert "const unused" not in content
+
+    def test_keeps_standalone_var_with_await(self, tmp_path):
+        """Awaiting is a side effect: the declaration must survive."""
+        ts_file = tmp_path / "await.ts"
+        ts_file.write_text("const unused = await pending;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "await pending" in ts_file.read_text()
+
+    def test_keeps_standalone_var_with_update(self, tmp_path):
+        """A ``++`` update mutates state: the declaration must survive."""
+        ts_file = tmp_path / "update.ts"
+        ts_file.write_text("const unused = counter++;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "counter++" in ts_file.read_text()
+
+    def test_keeps_standalone_var_with_getter(self, tmp_path):
+        """A member read may run a getter: the declaration must survive."""
+        ts_file = tmp_path / "getter.ts"
+        ts_file.write_text("const unused = store.value;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "store.value" in ts_file.read_text()
+
+    def test_keeps_standalone_var_with_tagged_template(self, tmp_path):
+        """A tagged template is a call: the declaration must survive."""
+        ts_file = tmp_path / "tagged.ts"
+        ts_file.write_text("const unused = tag`hello`;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "tag`hello`" in ts_file.read_text()
+
     def test_dry_run(self, tmp_path):
         """dry_run=True does not modify files."""
         ts_file = tmp_path / "comp.ts"
@@ -622,6 +668,88 @@ class TestFixDebugLogs:
         content = ts_file.read_text()
         assert "console.log" not in content
         assert "return 1;" in content
+
+    def test_rewrites_dead_log_var_with_call(self, tmp_path):
+        """Removing the log keeps the call in a dead declaration's initializer."""
+        ts_file = tmp_path / "dead_call.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = track();
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "track();" in content
+        assert "const msg" not in content
+
+    def test_keeps_dead_log_var_with_await(self, tmp_path):
+        """An awaited initializer is a side effect and must survive."""
+        ts_file = tmp_path / "dead_await.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = await pending;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert "await pending" in ts_file.read_text()
+
+    def test_keeps_dead_log_var_with_update(self, tmp_path):
+        """A ``++`` initializer mutates state and must survive."""
+        ts_file = tmp_path / "dead_update.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = seq++;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert "seq++" in ts_file.read_text()
+
+    def test_keeps_dead_log_var_with_getter(self, tmp_path):
+        """A member read may run a getter and must survive."""
+        ts_file = tmp_path / "dead_getter.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = store.value;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert "store.value" in ts_file.read_text()
 
     def test_removes_orphaned_debug_comment(self, tmp_path):
         """A preceding // DEBUG comment is removed along with the log."""
