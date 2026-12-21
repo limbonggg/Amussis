@@ -161,10 +161,20 @@ class TestBuildTree:
             self._file("src/dir/b.ts"),
         ]
         tree = _build_tree(files, {}, {})
-        assert isinstance(tree["children"], list)
-        for child in tree["children"]:
-            if "children" in child:
-                assert isinstance(child["children"], list)
+        assert tree["name"] == "src"
+        assert [child["name"] for child in tree["children"]] == ["a.ts", "dir"]
+        assert tree["children"][1]["children"] == [
+            {
+                "name": "b.ts",
+                "path": "src/dir/b.ts",
+                "loc": 100,
+                "fan_in": 0,
+                "fan_out": 0,
+                "issues_total": 0,
+                "issues_open": 0,
+                "issue_summaries": [],
+            }
+        ]
 
     def test_empty_directories_pruned(self):
         """Directories with no files (no loc) and no children should be pruned."""

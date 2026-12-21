@@ -20,7 +20,18 @@ from amussis.engine.trend import TrendPoint, TrendReport, compute_trend
 class TestTrendAnalytics(unittest.TestCase):
     def test_empty_history_returns_empty_report(self) -> None:
         report = compute_trend({})
-        self.assertIsInstance(report, TrendReport)
+        self.assertEqual(
+            report,
+            TrendReport(
+                points=(),
+                window=10,
+                strict_delta=0.0,
+                objective_delta=0.0,
+                open_delta=0,
+                velocity_per_scan=0.0,
+                regressed=False,
+            ),
+        )
         self.assertEqual(report.points, ())
         self.assertEqual(report.window, 10)
         self.assertEqual(report.strict_delta, 0.0)

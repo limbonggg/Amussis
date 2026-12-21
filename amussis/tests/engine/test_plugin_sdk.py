@@ -175,7 +175,7 @@ class TestPluginSDK(unittest.TestCase):
         )
         # Mutating returned detail dict must not affect the finding's detail.
         returned_detail = work_item["detail"]
-        assert isinstance(returned_detail, dict)
+        self.assertEqual(returned_detail, {"rule": "R001", "count": 2})
         returned_detail["rule"] = "MUTATED"
         self.assertEqual(finding.detail["rule"], "R001")
 
@@ -234,6 +234,9 @@ class TestPluginSDK(unittest.TestCase):
         self.assertIsInstance(adapter, LanguageAdapterPlugin)
         self.assertNotIsInstance(adapter, DetectorPlugin)
         self.assertNotIsInstance(detector, LanguageAdapterPlugin)
+        # The protocol check must discriminate: a bare object implements no member.
+        self.assertNotIsInstance(object(), DetectorPlugin)
+        self.assertNotIsInstance(_NotAPlugin(), DetectorPlugin)
 
     def test_discover_entrypoint_plugins_rejects_bare_str_and_bytes(self) -> None:
         for bad_trusted in ("my_plugin", b"my_plugin", bytearray(b"my_plugin")):
@@ -344,7 +347,9 @@ class TestPluginSDK(unittest.TestCase):
         for name in ("wrong_proto", "lang_in_detector_group", "bad_manifest", "non_manifest"):
             self.assertTrue(by_name[name]["trusted"])
             self.assertIsNone(by_name[name]["loaded"])
-            self.assertIsInstance(by_name[name]["error"], str)
+            self.assertTrue(
+                by_name[name]["error"].startswith(("TypeError: ", "ValueError: "))
+            )
 
         self.assertIn("DetectorPlugin", str(by_name["wrong_proto"]["error"]))
         self.assertIn("DetectorPlugin", str(by_name["lang_in_detector_group"]["error"]))

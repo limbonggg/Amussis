@@ -178,7 +178,21 @@ def test_to_security_entry_reports_when_line_has_no_noqa(tmp_path):
     entry = adapter_mod._to_security_entry(
         _result_for_file(src), _StubZoneMap(Zone.PRODUCTION)
     )
-    assert isinstance(entry, dict)
+    assert entry is not None
+    assert entry["file"] == rel(str(src))
+    assert entry["name"].startswith("security::B608::")
+    assert entry["tier"] == 3
+    assert entry["confidence"] == "medium"
+    assert entry["summary"] == "[B608] hardcoded temp path"
+    assert entry["detail"] == {
+        "kind": "B608",
+        "severity": "medium",
+        "line": 1,
+        "content": "x = '/tmp/demo'",
+        "remediation": "https://example.test",
+        "test_name": "hardcoded_tmp_directory",
+        "source": "bandit",
+    }
 
 
 def test_noqa_index_reads_each_source_once_per_run(tmp_path, monkeypatch):

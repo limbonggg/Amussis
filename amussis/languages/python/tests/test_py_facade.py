@@ -36,13 +36,13 @@ class TestIsPyFacade:
         f = tmp_path / "facade.py"
         f.write_text('"""This module re-exports."""\nfrom .core import A, B\n')
         result = detect_py_facade(str(f))
-        assert result is not None
+        assert result == {"imports_from": ["core"], "loc": 2}
 
     def test_file_with_dunder_all_allowed(self, tmp_path):
         f = tmp_path / "facade.py"
         f.write_text('from .core import A, B\n__all__ = ["A", "B"]\n')
         result = detect_py_facade(str(f))
-        assert result is not None
+        assert result == {"imports_from": ["core"], "loc": 2}
 
     def test_file_with_non_all_assignment_not_facade(self, tmp_path):
         f = tmp_path / "real.py"

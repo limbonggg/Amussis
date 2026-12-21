@@ -317,7 +317,7 @@ class TestCreateParser:
                 "I have actually fixed this and I am not gaming",
             ]
         )
-        assert args.attest is not None
+        assert args.attest == "I have actually fixed this and I am not gaming"
 
     def test_resolve_not_top_level(self, parser):
         """resolve is no longer a top-level command."""
@@ -340,7 +340,7 @@ class TestCreateParser:
                 "I have actually reviewed this and I am not gaming",
             ]
         )
-        assert args.attest is not None
+        assert args.attest == "I have actually reviewed this and I am not gaming"
 
     def test_autofix_command(self, parser):
         args = parser.parse_args(["autofix", "unused_imports", "--dry-run"])

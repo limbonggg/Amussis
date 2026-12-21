@@ -181,8 +181,9 @@ class TestQualityGateEngine(unittest.TestCase):
         self.assertEqual(payload["open_count"], 3)
         self.assertEqual(payload["t1_open_count"], 1)
         checks = payload["checks"]
-        self.assertIsInstance(checks, list)
-        self.assertEqual(len(checks), 2)
+        self.assertEqual(
+            [check["rule"] for check in checks], ["min_strict_score", "max_t1_open"]
+        )
         self.assertEqual(checks[0]["rule"], "min_strict_score")
         self.assertTrue(checks[0]["passed"])
         self.assertEqual(checks[1]["rule"], "max_t1_open")

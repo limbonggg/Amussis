@@ -159,6 +159,37 @@ def isolated_operator_config(tmp_path: Path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_user_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Keep every test off the developer's real ``HOME`` and ``XDG_*`` dirs.
+
+    Font lookup walks ``~/.local/share/fonts`` and tool caches/configs resolve
+    through the XDG base directories; without this a test that reads them
+    observes the developer's machine and one that writes them edits it.  Each
+    test gets a throwaway tree instead.  It sits beside ``tmp_path``, not
+    inside it: tests that enumerate ``tmp_path`` to prove which files a
+    command wrote must not see the sandbox as an extra entry.  ``Path.home()``
+    follows ``HOME`` on POSIX, so the probe in ``tests/test_hermetic_state.py``
+    sees the sandbox too.
+    """
+    home = tmp_path.parent / f"{tmp_path.name}-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for name, leaf in (
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_RUNTIME_DIR", "runtime"),
+    ):
+        path = home / leaf
+        path.mkdir(mode=0o700)
+        monkeypatch.setenv(name, str(path))
+    return home
+
+
+@pytest.fixture(autouse=True)
 def isolated_state_directory(tmp_path: Path, request):
     """Keep every test's state artifacts inside ``tmp_path``.
 

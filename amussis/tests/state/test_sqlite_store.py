@@ -153,8 +153,8 @@ class TestSQLiteStore(unittest.TestCase):
         self.assertIs(loaded["active_flags"]["strict"], True)
         self.assertIs(loaded["active_flags"]["dry_run"], False)
         self.assertIsNone(loaded["active_flags"]["override"])
-        self.assertIsInstance(loaded["scan_count"], int)
-        self.assertIsInstance(loaded["overall_score"], float)
+        self.assertIs(type(loaded["scan_count"]), int)
+        self.assertIs(type(loaded["overall_score"]), float)
 
         # Verify WAL mode, schema version, and indexes.
         with contextlib.closing(sqlite3.connect(str(db_path))) as conn:

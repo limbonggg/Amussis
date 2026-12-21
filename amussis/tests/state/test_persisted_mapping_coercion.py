@@ -78,7 +78,7 @@ def test_non_dict_optional_key_is_recorded_in_the_repair_report() -> None:
 def test_assessment_import_audit_non_list_becomes_a_list(bad) -> None:
     state = _state(assessment_import_audit=bad)
     ensure_state_defaults(state)
-    assert isinstance(state["assessment_import_audit"], list)
+    assert state["assessment_import_audit"] == []
 
 
 def test_assessment_import_audit_null_means_absent() -> None:
