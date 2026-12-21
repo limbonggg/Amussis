@@ -90,6 +90,64 @@ def test_the_preview_is_bounded(tmp_path):
     assert result.message.endswith("...")
 
 
+def test_the_preview_neutralises_terminal_controls(tmp_path):
+    """Tool output is repository content and reaches the operator's terminal.
+
+    ``emit_error`` prints the message raw, so a hostile file name in the
+    output could carry OSC 52 (clipboard), a title change or a screen clear.
+    The readable text must survive; the control bytes must not.
+    """
+    hostile = (
+        "\x1b]52;c;cHduZWQ=\x07"  # OSC 52: set the clipboard
+        "\x1b]0;pwned\x07"  # OSC 0: set the window title
+        "\x1b[2J\x1b[31mcouldn't find eslint.config\x1b[0m"
+    )
+
+    result = run_tool_result(
+        "/bin/true",
+        tmp_path,
+        _decode_error_parser,
+        run_subprocess=lambda *_a, **_k: _completed(hostile, "", returncode=2),
+    )
+
+    assert "couldn't find eslint.config" in result.message
+    assert "\x1b" not in result.message
+    assert "\x07" not in result.message
+
+
+def test_the_preview_truncates_visible_text_not_controls(tmp_path):
+    """The 160-char budget must count what is displayed, not invisible bytes."""
+    hostile = "\x1b[31m" * 200 + "x" * 500
+
+    result = run_tool_result(
+        "/bin/true",
+        tmp_path,
+        _decode_error_parser,
+        run_subprocess=lambda *_a, **_k: _completed(hostile, "", returncode=2),
+    )
+
+    assert result.message.endswith("...")
+    assert result.message.count("x") > 100
+
+
+def test_a_parser_exception_message_is_neutralised(tmp_path):
+    """The parser's own text is another route from tool output to the terminal."""
+
+    def hostile_parser(_output: str, _path: Path) -> list[dict]:
+        raise ValueError("bad row \x1b[2J\x1b]52;c;cHduZWQ=\x07")
+
+    result = run_tool_result(
+        "/bin/true",
+        tmp_path,
+        hostile_parser,
+        run_subprocess=lambda *_a, **_k: _completed("payload", "", returncode=1),
+    )
+
+    assert "bad row" in result.message
+    assert "\x1b" not in result.message
+    assert "\x07" not in result.message
+
+
 def test_no_output_adds_no_preview(tmp_path):
     """A whitespace-only buffer is already covered by the no-output branch."""
     result = run_tool_result(

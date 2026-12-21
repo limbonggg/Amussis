@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import json
+import stat
 import threading
 from pathlib import Path
 
@@ -1165,6 +1166,45 @@ class TestCorruptOperatorFileSave:
         assert load_operator_config(operator_file) == {}
 
         assert operator_file.exists()
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+class TestOperatorConfigPermissions:
+    """The operator config carries trust pins and home paths: keep it private.
+
+    It used to go through ``safe_write_text``, whose new-file mode is
+    ``0666 & ~umask`` (typically 0644) -- every local user could read
+    ``trusted_plugins`` and the operator's home paths -- while the anchor key
+    beside it was 0600. The write now sets the mode on the temp fd before the
+    rename, and creates the directory 0700.
+    """
+
+    def test_new_config_and_directory_are_owner_only(self, operator_file):
+        # umask 0 makes the pre-fix default mode (0666/0777) visible on any host.
+        previous = os.umask(0)
+        try:
+            save_operator_config({"trust_plugins": True})
+        finally:
+            os.umask(previous)
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
+
+    def test_mutate_keeps_the_private_mode(self, operator_file):
+        save_operator_config({"trust_plugins": True})
+
+        mutate_operator_config(lambda current: current.update({"exclude": ["x/**"]}))
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+
+    def test_existing_destination_mode_is_preserved(self, operator_file):
+        operator_file.parent.mkdir(parents=True, exist_ok=True)
+        operator_file.write_text("{}", encoding="utf-8")
+        os.chmod(operator_file, 0o640)
+
+        save_operator_config({"trust_plugins": True})
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o640
+
 
 class TestConcurrentOperatorSaves:
     """Concurrent saves of the operator config must not silently lose keys.

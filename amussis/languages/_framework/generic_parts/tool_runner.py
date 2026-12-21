@@ -9,9 +9,7 @@ import shlex
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from amussis.base.discovery.file_paths import (
     matches_exclusion,
@@ -31,23 +29,15 @@ from amussis.base.tool_execution_policy import (
     tool_execution_refusal,
 )
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
+from amussis.languages._framework.generic_parts.tool_result import (
+    ToolRunResult,
+    output_preview,
+)
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
 ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ToolRunResult:
-    """Structured execution result for generic-tool detector commands."""
-
-    entries: list[dict]
-    status: Literal["ok", "empty", "error"]
-    meta: dict | None = None
-    error_kind: str | None = None
-    message: str | None = None
-    returncode: int | None = None
 
 
 def _shell_argv(cmd: str) -> list[str]:
@@ -301,14 +291,6 @@ def python_module_launcher(module: str) -> list[str]:
     return [sys.executable, "-P", "-m", module]
 
 
-def _output_preview(output: str, *, limit: int = 160) -> str:
-    """Return a compact one-line preview of tool output for diagnostics."""
-    text = " ".join(output.split())
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit].rstrip()}..."
-
-
 def run_tool_result(
     cmd: str,
     path: Path,
@@ -400,7 +382,7 @@ def run_tool_result(
         parsed: object = parser(parse_input, path)
     except ToolParserError as exc:
         logger.debug("Parser decode error for tool output: %s", exc)
-        preview = _output_preview(combined)
+        preview = output_preview(combined)
         return ToolRunResult(
             entries=[],
             status="error",
@@ -410,7 +392,7 @@ def run_tool_result(
         )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.debug("Skipping tool output due to parser exception: %s", exc)
-        preview = _output_preview(combined)
+        preview = output_preview(combined)
         return ToolRunResult(
             entries=[],
             status="error",
@@ -446,7 +428,7 @@ def run_tool_result(
         )
     if not parsed_entries:
         if result.returncode not in (0, None):
-            preview = _output_preview(combined)
+            preview = output_preview(combined)
             return ToolRunResult(
                 entries=[],
                 status="error",

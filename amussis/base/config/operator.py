@@ -55,7 +55,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.exec_resolution import (
     build_child_env,
@@ -67,6 +66,7 @@ from amussis.base.git_context import read_only_git_argv
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.process_runner import run_bounded
 
+from . import operator_file
 from .zone_scope import ZoneOverrideView, read_zone_overrides
 
 from .operator_policy import (  # noqa: F401  (re-exported: one identity)
@@ -328,13 +328,6 @@ def load_operator_config(path: Path | None = None) -> dict[str, Any]:
     """
     return _read_operator_document(path or operator_config_path())
 
-_OPERATOR_LOCK_TIMEOUT: float = 30.0
-
-
-def _operator_lock_path(p: Path) -> Path:
-    """The sidecar lock guarding *p*, beside the file like the state/plan locks."""
-    return p.with_suffix(".json.lock")
-
 
 def _in_tree_refusal(p: Path) -> OperatorConfigInTreeError:
     """The deliberate in-tree refusal for writing the operator config to *p*."""
@@ -370,7 +363,7 @@ def _save_operator_config_unlocked(p: Path, config: dict[str, Any]) -> None:
     rename write live together so :func:`save_operator_config` and
     :func:`mutate_operator_config` share one persistence path -- the public
     save must not nest inside the locked mutate (the sidecar lock is not
-    reentrant). Callers hold :func:`_operator_lock_path` around this.
+    reentrant). Callers hold the sidecar lock around this.
 
     Only ``OPERATOR_SCOPE_KEYS`` are persisted -- this file is not a second
     place for project settings to accumulate.
@@ -386,7 +379,7 @@ def _save_operator_config_unlocked(p: Path, config: dict[str, Any]) -> None:
             return
     except (OSError, UnicodeDecodeError):
         pass
-    safe_write_text(p, content, durable=True)
+    operator_file.write_operator_config(p, content)
 
 
 def save_operator_config(config: dict[str, Any], path: Path | None = None) -> None:
@@ -400,9 +393,10 @@ def save_operator_config(config: dict[str, Any], path: Path | None = None) -> No
     :func:`mutate_operator_config`.
 
     Only ``OPERATOR_SCOPE_KEYS`` are persisted -- this file is not a second
-    place for project settings to accumulate. The commit is ``safe_write_text``
-    (unique temp in the same directory + fsync + rename), never a fixed
-    ``.json.tmp`` path.
+    place for project settings to accumulate. The commit is
+    :func:`operator_file.write_operator_config` (unique temp in the same
+    directory, mode on the fd, fsync + rename), never a fixed ``.json.tmp``
+    path.
 
     Refuses to write when the target resolves inside the scanned tree.
     ``AMUSSIS_OPERATOR_CONFIG`` is honoured for *reading* even when it points
@@ -418,14 +412,17 @@ def save_operator_config(config: dict[str, Any], path: Path | None = None) -> No
 
     Contention on the lock fails loudly and retryably -- ``LockTimeoutError``
     (the shared primitive's ``CommandError`` that is also a ``TimeoutError``)
-    past ``_OPERATOR_LOCK_TIMEOUT``, exactly as an unusable lock path does --
+    past the operator lock timeout, exactly as an unusable lock path does --
     never as a traceback and never as a silent lost update.
     """
     p = path or operator_config_path()
     if operator_config_in_project(p):
         raise _in_tree_refusal(p)
+    operator_file.ensure_operator_directory(p)
     with exclusive_file_lock(
-        _operator_lock_path(p), timeout=_OPERATOR_LOCK_TIMEOUT, label="operator config"
+        operator_file.operator_lock_path(p),
+        timeout=operator_file.OPERATOR_LOCK_TIMEOUT,
+        label="operator config",
     ):
         current = _read_operator_document(p)
         merged = {**current, **{k: v for k, v in config.items() if k in OPERATOR_SCOPE_KEYS}}
@@ -459,8 +456,11 @@ def mutate_operator_config(
     p = path or operator_config_path()
     if operator_config_in_project(p):
         raise _in_tree_refusal(p)
+    operator_file.ensure_operator_directory(p)
     with exclusive_file_lock(
-        _operator_lock_path(p), timeout=_OPERATOR_LOCK_TIMEOUT, label="operator config"
+        operator_file.operator_lock_path(p),
+        timeout=operator_file.OPERATOR_LOCK_TIMEOUT,
+        label="operator config",
     ):
         config = _read_operator_document(p)
         result = mutator(config)
