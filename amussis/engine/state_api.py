@@ -191,6 +191,18 @@ def load_state_read_only(path: Path | None = None) -> StateModel:
     return fn(path)
 
 
+def state_document_exists(state_path: Path) -> bool:
+    """True when *state_path* or its active SQLite companion exists.
+
+    The JSON document is only a mirror under the SQLite backend, so a caller
+    deciding whether there is state to load must ask this, never
+    ``state_path.exists()``.
+    """
+    from amussis.engine._state.persistence_io import _state_exists as fn
+
+    return fn(state_path)
+
+
 def save_state(state: dict[str, Any], path: Path | None = None, **kwargs: Any) -> None:
     """Save state through the state package."""
     from amussis.engine._state.persistence import save_state as fn
@@ -287,6 +299,7 @@ __all__ = [
     "mutate_state",
     "pending_rotation_mark",
     "save_state",
+    "state_document_exists",
     "state_file_lock",
     "state_lock_held",
     "v4_rename_for",

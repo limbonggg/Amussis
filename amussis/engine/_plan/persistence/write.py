@@ -113,6 +113,7 @@ def save_plan(
         load_state,
         pending_rotation_mark,
         save_state,
+        state_document_exists,
         v4_rename_for,
     )
 
@@ -129,7 +130,15 @@ def save_plan(
 
             has_siblings = has_sibling_state_files(plan_path)
             state = empty_state()
-            if plan_path.exists() and not _is_legacy_plan_file(plan_path):
+            # Never gate this on plan_path.exists(): with the SQLite backend
+            # the JSON document is only a mirror. The state door's existence
+            # check knows about the active db; loading only when there is
+            # something to load also avoids consolidating a per-language
+            # sibling away as a side effect of a plan-only save. A standalone
+            # legacy plan file is not a state document.
+            if not _is_legacy_plan_file(plan_path) and state_document_exists(
+                plan_path
+            ):
                 state = load_state(plan_path)
             if rename is not None:
                 rewrite_plan_refs(plan, rename)
