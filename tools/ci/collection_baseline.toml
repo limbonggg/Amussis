@@ -10,5 +10,5 @@
 # tools/ci/expected_skips.toml, next to the floors it produces.
 
 [baseline]
-core = 15513
-full = 15522
+core = 15532
+full = 15541

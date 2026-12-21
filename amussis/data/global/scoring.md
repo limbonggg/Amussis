@@ -341,14 +341,13 @@ path count. The count is not the length of the capped lowest-score list, so an
 unassessed subjective placeholder cannot inflate it. With no open issues the
 headline omits the dimension clause; one dimension reads in the singular.
 
-## Lenient, strict, and verified scoring
+## Lenient, strict, verified, and objective scoring
 
 Amussis tracks four score channels:
 
 - **Lenient (default):** `open`, `deferred`, `triaged_out`, and `quarantined` issues count as failures. Issues you mark as `wontfix`, `fixed`, `false_positive`, or `auto_resolved` do not penalize the score.
 - **Strict:** `wontfix` issues also count as failures, in addition to everything in lenient -- so do `auto_resolved`, `fixed`, and `false_positive` unless the scan established that resolution directly. This reveals the "true debt" you have accepted: a self-reported fix is not independent evidence.
 - **Verified:** charges the same unsupported resolutions as strict and credits the same scan-established resolutions. Both channels are retained, and both may reflect cached values until the next full recomputation; after that recomputation they apply the same confirmation rules. Their values therefore legitimately coincide under the current predicates; a repeated detection of a disputed finding does not certify that it was a false positive.
-
 - **Objective:** the mechanical detectors only, with no subjective review component.
 
 A durable plan-level false-positive disposition controls whether the canonical

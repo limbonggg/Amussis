@@ -63,24 +63,12 @@ GO_COMPLEXITY_SIGNALS = [
 
 
 def phase_structural(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Run structural detectors (large/complexity/flat directories/god structs)."""
-    from amussis.languages._framework.generic_support.structural import (
-        god_rules_for,
-        make_god_extractor,
-    )
-    from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
-
-    god_rules = god_rules_for(GO_SPEC)
-    god_extractor_fn = None
-    if god_rules:
-        god_extractor_fn = make_god_extractor(GO_SPEC, lang.file_finder, lang)
+    """Run structural detectors (large/complexity/flat directories)."""
     return run_structural_phase(
         path,
         lang,
         complexity_signals=GO_COMPLEXITY_SIGNALS,
         log_fn=log,
-        god_rules=god_rules,
-        god_extractor_fn=god_extractor_fn,
     )
 
 

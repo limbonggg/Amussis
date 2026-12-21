@@ -274,17 +274,27 @@ def test_repeated_phase_run_does_not_double_count_the_same_file(
 def test_every_phase_sees_the_full_failure_set(
     tmp_path, monkeypatch
 ):
+    """One scan, two phases: the second still sees the first's failure.
+
+    The cache keeps the whole scan's failure set until the scan resets it.
+    A phase draining it would leave only its own batch here, so the first
+    phase's unreadable file would silently vanish from later coverage.
+    """
+    from amussis.languages._framework.treesitter.phases import make_cohesion_phase
+
     root = _split_tree(tmp_path, monkeypatch)
 
     files = ["missing_one.js"]
     lang = _lang(files)
-    _run_ast_smells(root, lang)
-    files[:] = ["missing_two.js"]
-    _run_ast_smells(root, lang)
+    with _scan(root):
+        make_ast_smells_phase(_JS_SPEC).run(root, lang)
+        files[:] = ["missing_two.js"]
+        make_cohesion_phase(_JS_SPEC).run(root, lang)
 
-    merged = lang.detector_coverage["smells"]
-    assert "missing_one.js" in merged["summary"]
-    assert "missing_two.js" in merged["summary"]
+    assert "missing_one.js" in lang.detector_coverage["smells"]["summary"]
+    cohesion = lang.detector_coverage["responsibility_cohesion"]["summary"]
+    assert "2 files could not be read" in cohesion
+    assert "missing_one.js" in cohesion
 
 def test_cache_records_the_error_kind(tmp_path):
     runtime = make_runtime_context()

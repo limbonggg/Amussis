@@ -62,7 +62,7 @@ def strip_embedded_state_config(path: Path) -> None:
 _MISSING = object()
 
 
-def _apply_tool_consent(args: argparse.Namespace) -> None:
+def apply_tool_consent(args: argparse.Namespace) -> None:
     """Establish the operator tool-execution consent on the ambient runtime.
 
     Consent comes only from the operator's CLI flags and environment
@@ -122,7 +122,7 @@ def command_runtime(
     *with_state=False* skips the state load entirely and hands back an empty
     state, for a mode that never reads it.
     """
-    _apply_tool_consent(args)
+    apply_tool_consent(args)
     runtime = getattr(args, "runtime", None)
     if isinstance(runtime, CommandRuntime):
         return runtime
@@ -145,9 +145,10 @@ def command_runtime(
 def read_only_mode(args: argparse.Namespace) -> bool:
     """True when the invocation promises to leave state, plan and configuration untouched.
 
-    ``status`` and the reporting review modes -- ``review --validate-import``,
-    ``review --coverage`` and the ``--dry-run`` previews of ``--import`` and
-    ``--merge`` -- read without changing state, plan or configuration.
+    ``status``, ``trend`` and ``gate``, plus the reporting review modes --
+    ``review --validate-import``, ``review --coverage`` and the ``--dry-run``
+    previews of ``--import`` and ``--merge`` -- read without changing state,
+    plan or configuration.
     Loading their runtime write-capably would migrate configuration and
     consolidate or quarantine state before they run, so they load read-only.
     ``status`` may still write its own explicit ``query.json`` reporting

@@ -203,7 +203,7 @@ clear, not a blocker. Stop when `amussis next` reports no matching items and
 blockers instead of working around them.
 ```
 
-The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill version is v3 on the 0.1.2 line (reset below the pre-release v53 counter; this update advances v2 to v3): if an existing install carries a pre-0.1.2 stamp above v3, `amussis skill install` refuses it as newer, so rerun once with `amussis skill install --force` to adopt the 0.1.2 line.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill carries a version stamp (the `amussis-skill-version` marker in [docs/SKILL.md](docs/SKILL.md)); `amussis skill install` refuses to overwrite an install stamped newer than the bundled one, so rerun once with `amussis skill install --force` to adopt the current line.
 
 ## How the loop works
 

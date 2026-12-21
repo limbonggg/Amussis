@@ -25,6 +25,10 @@ def register_v1_parsers(sub: Any) -> None:
     p_gate = sub.add_parser(
         "gate",
         help="Evaluate a policy-as-code quality gate against current project state",
+        description=(
+            "Reads state read-only and never repairs it: an unreadable state "
+            "document refuses with exit 3 instead of being judged."
+        ),
         epilog="""\
 examples:
   amussis gate --min-strict 85 --max-t1 0

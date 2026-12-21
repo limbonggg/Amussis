@@ -59,6 +59,7 @@ _META_OBJECT_VALUE_MAPS = ("issue_dispositions",)
 
 _META_CONTAINER_SHAPES: dict[str, type] = {
     **{key: list for key in _META_ID_LISTS},
+    "issue_dispositions": dict,
     "triage_stages": dict,
     "synthesis_stages": dict,
 }

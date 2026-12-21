@@ -79,12 +79,13 @@ def _target_version(text: str) -> int | None:
 def _refuse(message: str) -> UsageError:
     return UsageError(message)
 
-def _install_scoring_reference(target: Path) -> None:
+def _install_scoring_reference(target: Path) -> bool:
     """Keep the scoring reference beside the installed skill document.
 
     SKILL.md points at ``scoring.md`` for the full model, so an install
     that copied only the skill would leave a dangling pointer. Content is
-    compared before writing so an idempotent install stays a no-op.
+    compared before writing so an idempotent install stays a no-op; the
+    returned flag says whether the reference was (re)written.
     """
     bundled = bundled_scoring_path()
     try:
@@ -96,8 +97,9 @@ def _install_scoring_reference(target: Path) -> None:
         ) from exc
     try:
         if target.is_file() and target.read_bytes() == content:
-            return
+            return False
         safe_write_text(target, content.decode("utf-8"))
+        return True
     except (OSError, UnicodeDecodeError) as exc:
         raise _refuse(
             f"Could not install scoring reference at {target}: {exc}. "
@@ -176,7 +178,7 @@ def _skill_install(args: argparse.Namespace) -> None:
                 f"Could not write skill document to {target}: {exc}. "
                 "Choose a writable --path."
             ) from exc
-    _install_scoring_reference(target.with_name("scoring.md"))
+    scoring_changed = _install_scoring_reference(target.with_name("scoring.md"))
 
     resolved = str(target.resolve())
     if getattr(args, "json", False):
@@ -186,12 +188,16 @@ def _skill_install(args: argparse.Namespace) -> None:
                 "path": resolved,
                 "version": bundled_version,
                 "changed": changed,
+                "scoring_changed": scoring_changed,
             }
         )
         return
 
     if not changed:
-        emit_line(f"amussis skill already installed (v{bundled_version}) at {resolved}")
+        suffix = " (scoring reference refreshed)" if scoring_changed else ""
+        emit_line(
+            f"amussis skill already installed (v{bundled_version}) at {resolved}{suffix}"
+        )
     elif upgraded_from is not None:
         emit_line(
             f"amussis skill upgraded (v{upgraded_from} -> v{bundled_version}) at {resolved}"

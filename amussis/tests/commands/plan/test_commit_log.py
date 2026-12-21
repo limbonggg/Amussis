@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
-from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.base.runtime_state import runtime_scope
 
 import amussis.app.commands.plan.commit_log.dispatch as commit_log_mod
 
@@ -180,6 +180,7 @@ def test_dispatch_record_failure_skips_pr_body_update(monkeypatch, capsys) -> No
 
     args = argparse.Namespace(
         commit_log_action="record", sha=None, branch=None, note=None, only=None,
+        update_pr=True,
     )
     with pytest.raises(Exception):
         commit_log_mod.cmd_commit_log_dispatch(args)
@@ -534,9 +535,19 @@ def test_pr_body_state_load_failure(monkeypatch, capsys) -> None:
     assert "x::1" in out
 
 
-def test_pr_update_runs_for_a_trusted_project(monkeypatch, capsys) -> None:
+def _dispatch_record_with_pr(monkeypatch, *, untrusted: bool, allowed) -> list:
+    """Run a real record dispatch and return the gh writes it performed.
+
+    The operator flags go through the dispatch entry point, the production
+    path -- not a hand-injected runtime context.
+    """
+    plan = _base_plan(uncommitted=["smells::a.py::fn"])
     calls: list[tuple[int, str]] = []
+
     monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_pr": 42})
+    monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
+    monkeypatch.setattr(commit_log_mod, "save_plan", lambda p: None)
     monkeypatch.setattr(commit_log_mod, "load_state", lambda: {})
     monkeypatch.setattr(
         commit_log_mod, "generate_pr_body", lambda plan, state: "body"
@@ -546,27 +557,38 @@ def test_pr_update_runs_for_a_trusted_project(monkeypatch, capsys) -> None:
         "update_pr_body",
         lambda pr, body: calls.append((pr, body)) or True,
     )
+    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
 
-    commit_log_mod._maybe_update_pr_body(_base_plan())
+    args = argparse.Namespace(
+        commit_log_action="record", sha=None, branch=None, note=None, only=None,
+        update_pr=True, untrusted_project=untrusted, allow_tool_execution=allowed,
+    )
+    with runtime_scope():
+        commit_log_mod.cmd_commit_log_dispatch(args)
+    return calls
 
-    assert calls == [(42, "body")]
+
+def test_pr_update_runs_for_a_trusted_project(monkeypatch) -> None:
+    assert _dispatch_record_with_pr(
+        monkeypatch, untrusted=False, allowed=None
+    ) == [(42, "body")]
 
 
 def test_pr_update_refused_for_an_untrusted_project(monkeypatch, capsys) -> None:
-    """Kills: an untrusted scanned repository steering a gh network write."""
-    calls: list[tuple[int, str]] = []
-    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_pr": 42})
-    monkeypatch.setattr(
-        commit_log_mod,
-        "update_pr_body",
-        lambda pr, body: calls.append((pr, body)) or True,
-    )
-    runtime = RuntimeContext(
-        untrusted_project=True, allowed_tool_capabilities=frozenset()
-    )
+    """Kills: an untrusted scanned repository steering a gh network write.
 
-    with runtime_scope(runtime):
-        commit_log_mod._maybe_update_pr_body(_base_plan())
+    The refusal must key off the operator's ``--untrusted-project`` flag on
+    the real dispatch path, not off a runtime context a test injected.
+    """
+    calls = _dispatch_record_with_pr(monkeypatch, untrusted=True, allowed=None)
 
     assert calls == []
     assert "PR update skipped" in capsys.readouterr().err
+
+
+def test_pr_update_allowed_with_the_network_capability(monkeypatch) -> None:
+    calls = _dispatch_record_with_pr(
+        monkeypatch, untrusted=True, allowed=["network"]
+    )
+
+    assert calls == [(42, "body")]

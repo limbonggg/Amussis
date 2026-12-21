@@ -30,6 +30,8 @@ from .paths import _default_config_file
 from .schema import CONFIG_SCHEMA
 from amussis.base.discovery.backup_rotation import (
     DOCUMENT_MAX_BYTES,
+    DocumentTooLargeError,
+    read_document_bytes,
     read_document_text,
 )
 from .settings import save_config
@@ -45,11 +47,17 @@ _CORRUPT_CONFIG_WARNED: set[tuple[str, str, str | None]] = set()
 
 
 def _bounded_sha256(path: Path) -> str:
-    """Hash one document without materializing an oversize one."""
-    size = path.stat().st_size
-    if size > DOCUMENT_MAX_BYTES:
-        return f"oversize:{size}"
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """Hash one document without materializing an oversize one.
+
+    The hash and the size check read the same bytes through the bounded
+    reader, so a file that grows between a stat and a read cannot slip past
+    the cap.
+    """
+    try:
+        data = read_document_bytes(path)
+    except DocumentTooLargeError:
+        return f"oversize:{path.stat().st_size}"
+    return hashlib.sha256(data).hexdigest()
 
 
 def _corrupt_config_cache_key(path: Path) -> tuple[str, str, str | None]:
@@ -140,7 +148,16 @@ def _load_config_payload(
                     ex,
                 )
                 print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
-            if not read_only:
+            if not read_only and isinstance(ex, DocumentTooLargeError):
+                # The cap refused the bytes; copying them aside would read
+                # the same oversize file whole. Leave it in place instead.
+                logger.warning(
+                    "Config file %s exceeds the %s-byte read cap;"
+                    " not preserving a quarantine copy",
+                    path,
+                    DOCUMENT_MAX_BYTES,
+                )
+            elif not read_only:
                 try:
                     preserved = quarantine_copy(path)
                     logger.debug("Preserved corrupted config bytes at %s", preserved)

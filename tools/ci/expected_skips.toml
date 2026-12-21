@@ -928,8 +928,8 @@ format = "{collected} collected / {executed} executed / {skipped} skipped @ {ins
 # floors to match, and commit them together with the test changes that moved
 # the count. A removal that lowers the count is exactly what the baseline
 # exists to expose: do not regenerate over an unexplained drop.
-min_collected_core = 15513
-min_collected_full = 15522
+min_collected_core = 15532
+min_collected_full = 15541
 [[skip]]
 module = "amussis.tests.base.test_discovery_gitignore"
 # 13 test(s) in this module skip as a unit; every case exercises git-aware

@@ -325,15 +325,15 @@ def _normalize_scan_metadata(state: StateModel | dict[str, Any]) -> None:
 def _seed_state_defaults_and_version(state: StateModel | dict[str, Any]) -> None:
     """Install every absent ``empty_state`` key, then coerce unversioned payloads to v1.
 
-    Unversioned payloads are treated as v1 and handed to the migration ladder; the version
-    field must NOT be stamped ``CURRENT_VERSION`` over an older number — that made it meaningless.
+    Unversioned payloads are treated as v1 and handed to the migration ladder; a readable
+    spelling ("7", 7.0) keeps its int, and the version field is never stamped over an older number.
     """
     mutable_state = cast(dict[str, Any], state)
     for key, value in empty_state().items():
         mutable_state.setdefault(key, value)
     version = mutable_state.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
-        mutable_state["version"] = 1
+        mutable_state["version"] = declared_or_legacy_version(mutable_state)
 
 
 def _repair_declared_containers(

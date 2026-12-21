@@ -105,7 +105,7 @@ forwards the child's code (see the note below the table).
 | `0` | The command did what was asked | Continue |
 | `1` | It ran and failed, for a reason you cannot fix by changing the invocation | Report the failure; do not retry blindly |
 | `2` | The invocation or its input was wrong (bad flag, missing file, malformed payload) | Fix the input and retry |
-| `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, no supported code under the scan path, untrusted state layout) | Clear the named gate or repair the layout, then retry |
+| `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, no supported code under the scan path, untrusted state layout, unreadable state document) | Clear the named gate or repair the layout, then retry |
 | `130` | Interrupted (SIGINT, `128 + 2`) | Treat as cancelled |
 | `143` | Terminated by SIGTERM during a bounded child run (`128 + 15`, shell convention) | Treat as cancelled |
 

@@ -24,6 +24,7 @@ from amussis.base.tool_execution_policy import NETWORK, tool_execution_refusal
 from amussis.base.output.terminal import colorize
 from amussis.state_io import load_state
 from amussis.base.coercions import coerce_sequence
+from amussis.app.commands.helpers.command_runtime import apply_tool_consent
 
 
 def _cmd_commit_log_status(plan: PlanModel) -> None:
@@ -274,6 +275,9 @@ _COMMIT_LOG_HANDLERS = {
 
 def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
     """Route commit-log subcommands."""
+    # This family never builds a CommandRuntime, so nothing else would
+    # establish the operator's tool consent before the gh write below.
+    apply_tool_consent(args)
     config = load_config()
     if not config.get("commit_tracking_enabled", True):
         print(

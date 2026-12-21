@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TypedDict
 
-from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.detection import detector_stats_by_mode, potential_value
 from amussis.engine._scoring.policy.core import (
     DIMENSIONS,

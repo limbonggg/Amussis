@@ -304,6 +304,32 @@ class TestLoadSaveConfig:
         assert p.read_text(encoding="utf-8") == "not valid json{{{"
         assert not p.with_suffix(".json.bak").exists()
 
+    def test_oversize_config_is_refused_without_reading_it_whole_again(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """The cap bounds every read, including the corruption recovery copy.
+
+        The quarantine copy used a plain ``read_bytes``: a repo shipping a
+        file the cap just refused was then materialized whole for the copy.
+        """
+        from amussis.base.config import load as config_load
+        from amussis.base.discovery import backup_rotation
+
+        p = tmp_path / "config.json"
+        p.write_text("x" * 200, encoding="utf-8")
+        monkeypatch.setattr(backup_rotation, "DOCUMENT_MAX_BYTES", 50)
+
+        def refuse_bounded_read(*_args, **_kwargs):
+            raise AssertionError("the oversize config was read whole again")
+
+        monkeypatch.setattr(config_load, "quarantine_copy", refuse_bounded_read)
+
+        cfg = load_config(p)
+
+        assert cfg == default_config()
+        assert "read cap" in capsys.readouterr().err
+        assert not (tmp_path / "config.json.corrupted").exists()
+
     def test_deeply_nested_config_degrades_to_defaults(self, tmp_path, capsys):
         """A deeply nested config is corrupt, not a ``RecursionError`` crash.
 

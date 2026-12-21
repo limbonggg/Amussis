@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 5 -->
+<!-- amussis-skill-version: 6 -->
 
 # Amussis
 
@@ -170,7 +170,8 @@ amussis next
 
 # 4. When you have a logical batch, commit and record
 git add <files> && git commit -m "amussis: fix 3 deferred_import findings"
-amussis plan commit-log record      # moves findings uncommitted → committed, updates PR
+amussis plan commit-log record      # moves findings uncommitted → committed
+amussis plan commit-log record --update-pr  # ... and rewrites the linked PR description
 
 # 5. Push periodically
 git push -u origin amussis/code-health
@@ -212,9 +213,9 @@ gate runs.
 
 Every command shares one taxonomy: `0` success, `1` failure, `2` usage, `3`
 blocked by a workflow gate or a safety refusal (read the printed reason and
-recovery hint), `130` interrupt. A scan that runs exits `0` regardless of what
-it finds and is never gated on queue contents; queue state comes from
-`next`/`status`.
+recovery hint), `130` interrupt, `143` terminated by SIGTERM during a bounded
+child run. A scan that runs exits `0` regardless of what it finds and is never
+gated on queue contents; queue state comes from `next`/`status`.
 
 - `amussis status --json` -> `strict_target {target, current, gap, state, warning}`; stop when `state` is `at` or `above`.
 - `amussis next --format json` / `amussis backlog --format json` -> the queue items.
@@ -373,7 +374,8 @@ amussis backlog                          # broader non-execution backlog
 
 ```bash
 amussis plan commit-log                      # see uncommitted + committed status
-amussis plan commit-log record               # record HEAD commit, update PR description
+amussis plan commit-log record               # record HEAD commit
+amussis plan commit-log record --update-pr   # also rewrite the linked PR description
 amussis plan commit-log record --note "why"  # with rationale
 amussis plan commit-log record --only "smells::*"  # record specific findings only
 amussis plan commit-log history              # show commit records
@@ -381,7 +383,7 @@ amussis plan commit-log pr                   # preview PR body markdown
 amussis config set commit_tracking_enabled false  # disable guidance
 ```
 
-After resolving findings as `fixed`, the tool shows uncommitted work, committed history, and a suggested commit message. After committing externally, run `record` to move findings from uncommitted to committed and auto-update the linked PR description.
+After resolving findings as `fixed`, the tool shows uncommitted work, committed history, and a suggested commit message. After committing externally, run `record` to move findings from uncommitted to committed; pass `--update-pr` to also rewrite the linked PR description.
 
 ### Quick reference
 
