@@ -13,7 +13,11 @@ from typing import Any
 
 from amussis.base.coercions import coerce_number
 from amussis.engine._state.potential_migration import migrate_v5_to_v6
-from amussis.engine._state.id_migration_security import rekey_security_id
+from amussis.engine._state.id_migration_base import rekey_state_refs
+from amussis.engine._state.id_migration_security import (
+    reconcile_security_ids,
+    rekey_security_id,
+)
 from amussis.engine._state.versioning import declared_or_legacy_version
 from amussis.engine.contracts.state_types import SCAN_METADATA_RESERVED_KEYS
 from amussis.engine.state_lang import resolve_state_lang
@@ -119,37 +123,6 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     return "::".join(parts[:2] + [_strip_trailing_line(name)])
 
 
-def _rekey_state_refs(state: dict[str, Any], rename: dict[str, str]) -> None:
-    """Rewrite state-side id references through a computed rename map."""
-    dismissals = state.get("concern_dismissals")
-    if isinstance(dismissals, dict):
-        for entry in dismissals.values():
-            if isinstance(entry, dict):
-                sources = entry.get("source_issue_ids")
-                if isinstance(sources, list):
-                    entry["source_issue_ids"] = [
-                        rename.get(s, s) if isinstance(s, str) else s
-                        for s in sources]
-    items = state.get("work_items")
-    if not isinstance(items, dict):
-        return
-    for item in items.values():
-        if not isinstance(item, dict):
-            continue
-        detail = item.get("detail")
-        if isinstance(detail, dict):
-            merged = detail.get("merged_from")
-            if isinstance(merged, list):
-                detail["merged_from"] = [
-                    rename.get(m, m) if isinstance(m, str) else m
-                    for m in merged]
-        attestation = item.get("resolution_attestation")
-        if isinstance(attestation, dict):
-            into = attestation.get("merged_into")
-            if isinstance(into, str) and into in rename:
-                attestation["merged_into"] = rename[into]
-
-
 def disambiguate_id(new_id: str, taken: set[str]) -> str:
     """Return ``new_id``, or a ``#2``/``#3``… variant free in ``taken``.
 
@@ -241,7 +214,7 @@ def migrate_v3_to_v4(state: dict[str, Any]) -> None:
     state["work_items"] = rekeyed
     if isinstance(state.get("issues"), dict):
         state["issues"] = state["work_items"]
-    _rekey_state_refs(state, rename)
+    rekey_state_refs(state, rename)
 
 
 _SCAN_ENTRY_FIELDS = (
@@ -452,6 +425,7 @@ __all__ = [
     "normalize_lang_scan_entry",
     "normalize_v5_scan_metadata",
     "pre_v4_id_rename_map",
+    "reconcile_security_ids",
     "rekey_v3_id",
     "v3_id_rename_map",
 ]

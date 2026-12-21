@@ -105,6 +105,29 @@ def test_to_security_entry_insertion_above_keeps_id():
     assert a["name"] == b["name"]
 
 
+def test_to_security_entry_selects_line_before_truncating():
+    """A finding line past the stored 200-char budget keeps its identity."""
+    import hashlib
+    from amussis.languages.python.detectors.bandit_identity import identity_content
+
+    line_text = "token = 'sk-live-1234567890'"
+    base = {**_sample_result(), "line_number": 2}
+    first = {**base, "code": "1 " + "a" * 220 + "\n2 " + line_text + "\n"}
+    second = {**base, "code": "1 " + "b" * 220 + "\n2 " + line_text + "\n"}
+
+    a = adapter_mod._to_security_entry(first, _StubZoneMap(Zone.PRODUCTION))
+    b = adapter_mod._to_security_entry(second, _StubZoneMap(Zone.PRODUCTION))
+
+    assert a is not None and b is not None
+    assert a["name"] == b["name"]
+    digest = hashlib.sha256(line_text.encode()).hexdigest()[:16]
+    assert a["name"] == f"security::B108::{digest}"
+    # Stored content is the normalized line, so the migration's
+    # _identity_content reproduces it unchanged.
+    assert a["detail"]["content"] == line_text
+    assert identity_content(a["detail"]["content"], 2) == a["detail"]["content"]
+
+
 def test_to_security_entry_plain_code_matches_numbered_single_line():
     plain = {**_sample_result(), "line_number": 10, "code": "x = '/tmp/demo'"}
     numbered = {**_sample_result(), "line_number": 10, "code": "10 x = '/tmp/demo'"}
@@ -188,6 +211,7 @@ def test_to_security_entry_reports_when_line_has_no_noqa(tmp_path):
         "kind": "B608",
         "severity": "medium",
         "line": 1,
+        "col": 0,
         "content": "x = '/tmp/demo'",
         "remediation": "https://example.test",
         "test_name": "hardcoded_tmp_directory",
@@ -436,6 +460,43 @@ def test_detect_with_bandit_discovered_files_dedupes_entries_by_name(monkeypatch
 
     assert result.status.state == "ok"
     assert len(result.entries) == 1
+
+
+def test_detect_with_bandit_keeps_same_line_findings_at_different_columns(monkeypatch, tmp_path):
+    """One line can hold two findings of the same test (``exec(a); exec(b)``)."""
+    file = tmp_path / "module.py"
+    file.write_text("exec(a); exec(b)\n")
+
+    def _finding(column: int) -> dict:
+        return {
+            "filename": str(file.resolve()),
+            "test_id": "B102",
+            "issue_severity": "HIGH",
+            "issue_confidence": "HIGH",
+            "issue_text": "exec used",
+            "line_number": 1,
+            "col_offset": column,
+            "test_name": "exec_used",
+            "code": "1 exec(a); exec(b)",
+            "more_info": "https://example.test/B102",
+        }
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [_finding(8), _finding(17)],
+                "metrics": {str(file.resolve()): {}},
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
+
+    assert result.status.state == "ok"
+    assert len(result.entries) == 2
+    assert {entry["detail"]["col"] for entry in result.entries} == {8, 17}
+    assert len({entry["name"] for entry in result.entries}) == 2
 
 
 def test_detect_with_bandit_keeps_same_code_at_two_lines(monkeypatch, tmp_path):

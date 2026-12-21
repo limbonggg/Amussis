@@ -187,8 +187,14 @@ def _to_security_entry(
 
     tier, confidence = _SEVERITY_TO_TIER.get(raw_severity, 3), _SEVERITY_TO_CONFIDENCE.get(raw_severity, "medium")
     summary, test_name = result.get("issue_text", ""), result.get("test_name", test_id)
-    content = str(result.get("code", ""))[:200]
-    digest = hashlib.sha256(identity_content(content, line).encode()).hexdigest()[:16]
+    # Select the finding's line from the untruncated block first: truncating
+    # the numbered block up front can cut the line out of the window, and the
+    # fallback digest then depends on the surrounding position again.
+    content = identity_content(str(result.get("code", "")), line)[:200]
+    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    column = result.get("col_offset", 0)
+    if not isinstance(column, int) or isinstance(column, bool):
+        column = 0
     return {
         "file": rel_path,
         "name": f"security::{test_id}::{digest}",
@@ -199,6 +205,7 @@ def _to_security_entry(
             "kind": test_id,
             "severity": raw_severity.lower(),
             "line": line,
+            "col": column,
             "content": content,
             "remediation": result.get("more_info", ""),
             "test_name": test_name,
@@ -384,7 +391,7 @@ def _run_bandit(
     )
 
     entries: list[dict] = []
-    seen_positions: set[tuple[str, str, int]] = set()
+    seen_positions: set[tuple[str, str, int, int]] = set()
     if noqa_index is None:
         noqa_index = NoqaIndex()
 
@@ -396,10 +403,14 @@ def _run_bandit(
             continue
         raw_detail = entry.get("detail")
         detail = raw_detail if isinstance(raw_detail, dict) else {}
+        # Column is part of the position: one line can hold two findings of
+        # the same test (``exec(a); exec(b)`` -> two B102) and they must both
+        # reach state. Same test, line and column is a duplicate.
         position = (
             str(entry.get("file", "")),
             str(entry.get("name", "")),
             int(detail.get("line") or 0),
+            int(detail.get("col") or 0),
         )
         if position in seen_positions:
             continue
