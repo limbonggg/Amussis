@@ -19,6 +19,7 @@ from amussis.base.discovery.file_paths import (
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exec_resolution import (
     build_child_env,
+    cmd_exe_path,
     prepare_spawn_command,
     resolve_tool_path,
     split_windows_command,
@@ -41,9 +42,14 @@ logger = logging.getLogger(__name__)
 
 
 def _shell_argv(cmd: str) -> list[str]:
-    """Return a platform-appropriate shell argv for shell-meta commands."""
+    """Return a platform-appropriate shell argv for shell-meta commands.
+
+    The Windows shell is resolved to the system ``cmd.exe``: a bare name is
+    looked up in the scanned repository (the child cwd) first, which would
+    run a repository-shipped binary. No ``shell=True`` is involved.
+    """
     if os.name == "nt":
-        return ["cmd.exe", "/d", "/s", "/c", cmd]
+        return [cmd_exe_path(), "/d", "/s", "/c", cmd]
     return ["/bin/sh", "-c", cmd]
 
 

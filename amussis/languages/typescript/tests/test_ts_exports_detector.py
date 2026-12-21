@@ -12,6 +12,7 @@ import pytest
 
 import amussis.languages.typescript.detectors.exports as exports_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.exec_resolution import cmd_exe_path
 from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.languages.typescript.detectors.knip_adapter import KnipRunStatus
 
@@ -361,7 +362,7 @@ def test_knip_cmd_shim_becomes_cmd_exe_string_at_spawn(tmp_path, monkeypatch):
     assert data == {"issues": []}
     spawn = captured["spawn"]
     assert isinstance(spawn, str)
-    assert spawn.startswith('cmd.exe /d /s /c "')
+    assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
     assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn
 
 

@@ -695,6 +695,25 @@ class TestCmdGateEndToEnd(unittest.TestCase):
         self.assertTrue(payload["passed"])
         self.assertEqual(code, 0)
 
+    def test_cmd_gate_warning_neutralizes_terminal_controls_in_tool_version(
+        self,
+    ) -> None:
+        """A hostile persisted version cannot spoof the provenance warning."""
+        hostile = "1.0.0\x1b[31m red\x1b]0;spoofed\x07\nFORGED"
+        with patch("amussis.engine.gate.current_tool_version", return_value="9.9.9"):
+            payload, stderr, code = self._run_gate_captured(
+                self._provenance_state(tool_version=hostile)
+            )
+        self.assertTrue(payload["passed"])
+        self.assertEqual(code, 0)
+        for control in ("\x1b", "\x07", "\r"):
+            self.assertNotIn(control, stderr)
+        # The newline inside the version is collapsed: one warning, one line.
+        self.assertEqual(stderr.count("\n"), 1)
+        self.assertIn("FORGED", stderr)
+        self.assertIn("amussis scan", stderr)
+        self.assertIn("9.9.9", stderr)
+
     def test_cmd_gate_missing_state_fails_scan_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state_file = Path(tmp) / ".amussis" / "state.json"

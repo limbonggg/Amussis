@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import pytest
 
+from amussis.base.exec_resolution import cmd_exe_path
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 from amussis.languages._framework.generic_parts.tool_runner import (
@@ -289,7 +290,7 @@ def test_interpreter_with_unquoted_shell_operator_stays_shell_routed():
     argv = resolve_command_argv(cmd)
 
     if os.name == "nt":
-        assert argv == ["cmd.exe", "/d", "/s", "/c", cmd]
+        assert argv == [cmd_exe_path(), "/d", "/s", "/c", cmd]
     else:
         assert argv == ["/bin/sh", "-c", cmd]
 

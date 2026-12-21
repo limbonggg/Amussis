@@ -27,6 +27,7 @@ import pytest
 from amussis.base.discovery.source import set_exclusions
 from amussis.base.exec_resolution import (
     UnsafeToolInvocationError,
+    cmd_exe_path,
     prepare_spawn_command,
     resolve_tool_path,
     shim_argv,
@@ -36,6 +37,11 @@ from amussis.base.process_runner import run_bounded, terminate_process_tree
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.python.detectors import unused as unused_mod
+
+
+def _shim_prefix() -> str:
+    """The expected shell prefix: system ``cmd.exe`` on Windows, bare elsewhere."""
+    return subprocess.list2cmdline([cmd_exe_path(), "/d", "/s", "/c"]) + " "
 
 
 def _executable(path: Path, body: str = "exit 0\n") -> Path:
@@ -385,7 +391,7 @@ class TestPrepareSpawnCommand:
 
     def test_shim_argv_wraps_spaced_cmd_double_quoted(self) -> None:
         wrapped = shim_argv([r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"])
-        assert wrapped[:4] == ["cmd.exe", "/d", "/s", "/c"]
+        assert wrapped[:4] == [cmd_exe_path(), "/d", "/s", "/c"]
         assert wrapped[4].startswith('"C:\\Program Files\\nodejs\\npx.CMD"')
         assert "'" not in wrapped[4].split('"')[0]
 
@@ -397,7 +403,7 @@ class TestPrepareSpawnCommand:
         line = shim_command_line(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
-        assert line.startswith('cmd.exe /d /s /c "')
+        assert line.startswith(_shim_prefix() + '"')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in line
         assert '\\"' not in line
 
@@ -407,7 +413,7 @@ class TestPrepareSpawnCommand:
         with patch("amussis.base.exec_resolution.os.name", "nt"):
             out = prepare_spawn_command([r"C:\Program Files\nodejs\npx.CMD", "tsc"])
         assert isinstance(out, str)
-        assert out.startswith('cmd.exe /d /s /c "')
+        assert out.startswith(_shim_prefix() + '"')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in out
 
     def test_prepare_passes_pe_and_empty_on_windows(self) -> None:
@@ -444,7 +450,7 @@ class TestPrepareSpawnCommand:
         with patch("amussis.base.exec_resolution.os.name", "nt"):
             spawn = prepare_spawn_command(raw)
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(_shim_prefix() + '"')
 
     def test_prepare_is_identity_off_windows(self) -> None:
         with patch("amussis.base.exec_resolution.os.name", "posix"):
@@ -452,7 +458,7 @@ class TestPrepareSpawnCommand:
             assert prepare_spawn_command(cmd) is cmd
 
     @pytest.mark.parametrize(
-        "metachar", ["&", "|", "<", ">", "^", "%", '"', "\r", "\n"]
+        "metachar", ["&", "|", "<", ">", "^", "%", "!", '"', "\r", "\n"]
     )
     def test_prepare_refuses_batch_shim_with_cmd_metacharacters(
         self, metachar: str
@@ -487,7 +493,7 @@ class TestPrepareSpawnCommand:
         with patch("amussis.base.exec_resolution.os.name", "nt"):
             out = prepare_spawn_command(argv)
         assert isinstance(out, str)
-        assert out.startswith('cmd.exe /d /s /c "')
+        assert out.startswith(_shim_prefix() + '"')
 
     def test_prepare_posix_argv_with_metacharacters_unchanged(self) -> None:
         argv = [r"C:\Program Files\nodejs\npx.CMD", "--project", r"C:\repo\a&b"]
@@ -501,6 +507,51 @@ class TestPrepareSpawnCommand:
     def test_shim_command_line_refuses_cmd_metacharacters(self) -> None:
         with pytest.raises(UnsafeToolInvocationError, match="cmd.exe metacharacter"):
             shim_command_line([r"C:\Program Files\nodejs\npx.CMD", "a&calc"])
+
+
+class TestCmdExeResolution:
+    """The batch shim's shell is the system cmd.exe on Windows, never cwd."""
+
+    def test_windows_prefers_absolute_comspec(self, monkeypatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setenv("COMSPEC", r"C:\Windows\System32\cmd.exe")
+        assert cmd_exe_path() == r"C:\Windows\System32\cmd.exe"
+
+    def test_windows_relative_comspec_falls_back_to_system_root(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setenv("COMSPEC", "cmd.exe")
+        monkeypatch.setenv("SystemRoot", r"C:\WinNT")
+        assert cmd_exe_path() == r"C:\WinNT\System32\cmd.exe"
+
+    def test_windows_missing_environment_uses_default_system_root(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.delenv("COMSPEC", raising=False)
+        monkeypatch.delenv("SystemRoot", raising=False)
+        assert cmd_exe_path() == r"C:\Windows\System32\cmd.exe"
+
+    def test_posix_keeps_the_bare_name(self, monkeypatch) -> None:
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setenv("COMSPEC", r"C:\Windows\System32\cmd.exe")
+        assert cmd_exe_path() == "cmd.exe"
+
+    def test_windows_shim_line_names_the_system_shell_not_cwd(
+        self, monkeypatch
+    ) -> None:
+        """Regression: the shell token is the system path, not ``cmd.exe``."""
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setenv("COMSPEC", r"C:\Windows\System32\cmd.exe")
+        line = shim_command_line([r"C:\tools\npx.CMD", "--yes"])
+        assert line.startswith(r"C:\Windows\System32\cmd.exe /d /s /c ")
+        assert shim_argv([r"C:\tools\npx.CMD", "--yes"])[:4] == [
+            r"C:\Windows\System32\cmd.exe",
+            "/d",
+            "/s",
+            "/c",
+        ]
 
 
 class TestRunBounded:

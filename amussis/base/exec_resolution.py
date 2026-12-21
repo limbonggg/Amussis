@@ -36,6 +36,7 @@ __all__ = [
     "CMD_META_CHARS",
     "UnsafeToolInvocationError",
     "build_child_env",
+    "cmd_exe_path",
     "harden_process_against_environ_readback",
     "prepare_spawn_command",
     "resolve_tool_path",
@@ -232,9 +233,10 @@ def _candidate_spellings(tool: str) -> list[str]:
 
 
 #: Characters ``cmd.exe`` parses as syntax even inside a double-quoted
-#: argument (``%VAR%`` expands there too, and CR/LF end the line). A batch
-#: shim argv carrying one cannot be passed literally, so it is refused.
-CMD_META_CHARS: frozenset[str] = frozenset('&|<>^%"\r\n')
+#: argument (``%VAR%`` expands there too, ``!VAR!`` when delayed expansion is
+#: enabled, and CR/LF end the line). A batch shim argv carrying one cannot be
+#: passed literally, so it is refused.
+CMD_META_CHARS: frozenset[str] = frozenset('&|<>^%!"\r\n')
 
 
 class UnsafeToolInvocationError(ValueError):
@@ -269,6 +271,28 @@ def _refuse_unsafe_shim_argv(cmd: list[str]) -> None:
                 )
 
 
+def cmd_exe_path() -> str:
+    """The shell that runs a batch shim, never a bare name on Windows.
+
+    ``CreateProcess`` resolves an unqualified image name through the current
+    directory before the system directories, and a scan runs with the scanned
+    repository as cwd: a repository-shipped ``cmd.exe`` would be executed
+    instead of the system shell. ``%COMSPEC%`` names the system shell; a
+    missing or relative value falls back to ``%SystemRoot%\\System32\\cmd.exe``.
+    Off Windows the name is never executed (POSIX hosts only pin the quoting),
+    so the historical bare spelling keeps every existing command line intact.
+    """
+    if sys.platform == "win32":
+        comspec = os.environ.get("COMSPEC", "")
+        if comspec and ntpath.isabs(comspec):
+            return comspec
+        system_root = os.environ.get("SystemRoot", "")
+        if not ntpath.isabs(system_root):
+            system_root = r"C:\Windows"
+        return ntpath.join(system_root, "System32", "cmd.exe")
+    return "cmd.exe"
+
+
 def shim_command_line(cmd: list[str]) -> str:
     """One raw command line for a ``.cmd``/``.bat`` shim under ``cmd.exe``.
 
@@ -288,7 +312,8 @@ def shim_command_line(cmd: list[str]) -> str:
     """
     _refuse_unsafe_shim_argv(cmd)
     inner = subprocess.list2cmdline(cmd)
-    return f'cmd.exe /d /s /c "{inner}"'
+    prefix = subprocess.list2cmdline([cmd_exe_path(), "/d", "/s", "/c"])
+    return f'{prefix} "{inner}"'
 
 
 def shim_argv(cmd: list[str]) -> list[str]:
@@ -301,7 +326,7 @@ def shim_argv(cmd: list[str]) -> list[str]:
     if not _is_batch_shim(cmd[0]):
         return cmd
     _refuse_unsafe_shim_argv(cmd)
-    return ["cmd.exe", "/d", "/s", "/c", subprocess.list2cmdline(cmd)]
+    return [cmd_exe_path(), "/d", "/s", "/c", subprocess.list2cmdline(cmd)]
 
 
 def split_windows_command(cmd: str) -> list[str]:

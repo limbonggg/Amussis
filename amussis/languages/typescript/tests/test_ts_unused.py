@@ -17,6 +17,7 @@ import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
 from amussis.base.exception_sets import CommandError
+from amussis.base.exec_resolution import cmd_exe_path
 from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
@@ -391,7 +392,7 @@ class TestDenoFallback:
         assert result.returncode == 0
         spawn = captured["spawn"]
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn
 
     def test_run_tsc_unused_check_raises_without_npx(self, tmp_path, monkeypatch):

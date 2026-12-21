@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from amussis.base.exec_resolution import shim_command_line
+from amussis.base.exec_resolution import cmd_exe_path, shim_command_line
 from amussis.languages.rust.tests._runner_argv import argv_text
 from amussis.languages.rust.tools import (
     CLIPPY_WARNING_CMD,
@@ -1603,5 +1603,5 @@ def test_cargo_metadata_spawn_wraps_cmd_shim(tmp_path, monkeypatch):
     assert result is not None and result.status == "error"
     spawn = captured["argv"]
     assert isinstance(spawn, str)
-    assert spawn.startswith('cmd.exe /d /s /c "')
+    assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
     assert '"C:\\Program Files\\cargo\\cargo.CMD"' in spawn

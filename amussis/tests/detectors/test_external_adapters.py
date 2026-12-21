@@ -617,7 +617,11 @@ class TestBanditExcludeIntegration:
         assert captured_kwargs["files"] == files
 
 
-from amussis.base.exec_resolution import shim_argv, shim_command_line  # noqa: E402
+from amussis.base.exec_resolution import (
+    cmd_exe_path,
+    shim_argv,
+    shim_command_line,
+)
 from amussis.engine.detectors import jscpd_adapter, jscpd_version  # noqa: E402
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _parse_jscpd_report,
@@ -787,7 +791,7 @@ class TestJscpdAdapter:
         wrapped = shim_argv(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
-        assert wrapped[:4] == ["cmd.exe", "/d", "/s", "/c"]
+        assert wrapped[:4] == [cmd_exe_path(), "/d", "/s", "/c"]
         assert wrapped[4].startswith('"C:\\Program Files\\nodejs\\npx.CMD"')
         assert "'" not in wrapped[4].split('"')[0]
 
@@ -806,7 +810,7 @@ class TestJscpdAdapter:
         line = shim_command_line(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
-        assert line.startswith('cmd.exe /d /s /c "')
+        assert line.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in line
         assert "\\\"" not in line
 
@@ -846,7 +850,7 @@ class TestJscpdAdapter:
             )
         spawn = captured["cmd"]
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
 
     def test_reason_text_never_embeds_the_command_line(self):

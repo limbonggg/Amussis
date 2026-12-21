@@ -31,6 +31,11 @@ from amussis.base.exception_sets import (
     UntrustedStateDirectoryError,
 )
 from amussis.engine._state.persistence_paths import is_in_state_dir
+from amussis.engine._state.sqlite_connection import (
+    SIDECAR_SUFFIXES,
+    has_sqlite_sidecars,
+    open_sqlite_connection,
+)
 from amussis.engine._state.sqlite_index import (
     decode_index_text,
     encode_index_text,
@@ -44,7 +49,6 @@ PRESENT_TABLES_META_KEY = "__amussis_present_tables__"
 CONTENT_SHA256_META_KEY = "__amussis_content_sha256__"
 RESERVED_META_KEYS = frozenset({PRESENT_TABLES_META_KEY, CONTENT_SHA256_META_KEY})
 ALL_NORMALIZED_TABLES = frozenset({"work_items", "scan_history", "dimension_scores"})
-_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _REQUIRED_SCHEMA: dict[str, frozenset[str]] = {
     "state_meta": frozenset({"key", "value_json"}),
@@ -135,7 +139,7 @@ def assert_safe_sqlite_target(db_path: Path, *, state_path: Path | None = None) 
         raise UntrustedStateDirectoryError(
             f"Refusing symlinked SQLite state database: {path}"
         )
-    for suffix in _SIDECAR_SUFFIXES:
+    for suffix in SIDECAR_SUFFIXES:
         sidecar = Path(f"{path}{suffix}")
         if sidecar.is_symlink():
             raise UntrustedStateDirectoryError(
@@ -246,63 +250,15 @@ def validate_connection_header(
 
 def probe_sqlite_header(db_path: Path) -> SqliteHeader:
     """Read ownership/version through a read-only connection without judging it."""
-    with contextlib.closing(
-        open_sqlite_connection(db_path, read_only=True)
-    ) as conn:
-        try:
+    try:
+        with contextlib.closing(
+            open_sqlite_connection(db_path, read_only=True)
+        ) as conn:
             app_id = conn.execute("PRAGMA application_id").fetchone()[0]
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-        except sqlite3.Error as exc:
-            raise translate_read_error(exc, db_path) from exc
-        return SqliteHeader(int(app_id), int(version))
-
-
-def has_sqlite_sidecars(db_path: Path) -> bool:
-    path = Path(db_path)
-    return any(Path(f"{path}{suffix}").exists() for suffix in _SIDECAR_SUFFIXES)
-
-
-def open_sqlite_connection(db_path: Path, *, read_only: bool) -> sqlite3.Connection:
-    """Open a validated connection, closing it if any PRAGMA setup fails."""
-    path = Path(db_path)
-    if read_only:
-        uri = path.resolve().as_uri() + "?mode=ro"
-        if not has_sqlite_sidecars(path):
-            uri += "&immutable=1"
-        try:
-            conn = sqlite3.connect(
-                uri, uri=True, timeout=30.0, isolation_level=None
-            )
-        except (sqlite3.Error, OSError) as exc:
-            raise StateStorageReadOnlyError(
-                f"Could not open SQLite state {path} read-only: {exc}"
-            ) from exc
-        try:
-            conn.execute("PRAGMA query_only = ON")
-            conn.execute("PRAGMA foreign_keys = ON")
-        except BaseException:
-            conn.close()
-            raise
-        return conn
-
-    try:
-        conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
-    except (sqlite3.Error, OSError) as exc:
-        raise StateStorageReadOnlyError(
-            f"Could not open SQLite state {path} for writing: {exc}"
-        ) from exc
-    try:
-        mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()
-        if not mode or str(mode[0]).lower() != "wal":
-            raise StateStorageReadOnlyError(
-                f"SQLite WAL journal mode is unavailable for {path}"
-            )
-        conn.execute("PRAGMA synchronous = FULL")
-        conn.execute("PRAGMA foreign_keys = ON")
-    except BaseException:
-        conn.close()
-        raise
-    return conn
+    except sqlite3.Error as exc:
+        raise translate_read_error(exc, db_path) from exc
+    return SqliteHeader(int(app_id), int(version))
 
 
 def validate_schema(conn: sqlite3.Connection, db_path: Path) -> None:
@@ -389,7 +345,7 @@ def quarantine_presence(db_path: Path) -> bool:
     path = Path(db_path)
     return path.exists() or path.is_symlink() or any(
         Path(f"{path}{suffix}").exists() or Path(f"{path}{suffix}").is_symlink()
-        for suffix in _SIDECAR_SUFFIXES
+        for suffix in SIDECAR_SUFFIXES
     )
 
 
@@ -400,7 +356,7 @@ def quarantine_owned_sqlite(db_path: Path) -> Path | None:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     destination = path.with_name(f"{path.name}.corrupt.{stamp}")
     moved_primary = False
-    for suffix in ("",) + _SIDECAR_SUFFIXES:
+    for suffix in ("",) + SIDECAR_SUFFIXES:
         source = Path(f"{path}{suffix}")
         if source.is_symlink():
             raise UntrustedStateDirectoryError(
