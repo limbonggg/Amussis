@@ -47,7 +47,7 @@ logger = logging.getLogger(
 logger.addHandler(_Capture())
 logger.setLevel(logging.WARNING)
 
-import amussis.languages.csharp.detectors.deps_support_projects  # noqa: E402,F401
+import amussis.languages.csharp.detectors.deps_support_projects
 
 print("RECORDS:", json.dumps(records))
 '''
