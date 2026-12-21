@@ -26,6 +26,7 @@ import pytest
 
 from amussis.base.discovery.source import set_exclusions
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     prepare_spawn_command,
     resolve_tool_path,
     shim_argv,
@@ -450,6 +451,57 @@ class TestPrepareSpawnCommand:
             cmd = [r"C:\Program Files\nodejs\npx.CMD", "tsc"]
             assert prepare_spawn_command(cmd) is cmd
 
+    @pytest.mark.parametrize(
+        "metachar", ["&", "|", "<", ">", "^", "%", '"', "\r", "\n"]
+    )
+    def test_prepare_refuses_batch_shim_with_cmd_metacharacters(
+        self, metachar: str
+    ) -> None:
+        argv = [
+            r"C:\Program Files\nodejs\npx.CMD",
+            "--project",
+            f"C:\\repo\\a{metachar}b\\tsconfig.json",
+        ]
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            with pytest.raises(
+                UnsafeToolInvocationError, match=r"argv\[2\].*cmd\.exe"
+            ):
+                prepare_spawn_command(argv)
+
+    def test_prepare_refuses_metacharacter_in_shim_path(self) -> None:
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            with pytest.raises(UnsafeToolInvocationError, match=r"argv\[0\]"):
+                prepare_spawn_command([r"C:\tools\a&b\npx.CMD", "tsc"])
+
+    def test_prepare_windows_pe_argv_with_metacharacters_passes_through(
+        self,
+    ) -> None:
+        # CreateProcess does not parse arguments for a PE image: only the
+        # cmd.exe-mediated batch shim is refused.
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            exe = [r"C:\tools\cargo.exe", "--config", "a&b"]
+            assert prepare_spawn_command(exe) is exe
+
+    def test_prepare_benign_batch_shim_still_wraps(self) -> None:
+        argv = [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@5.4.3"]
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            out = prepare_spawn_command(argv)
+        assert isinstance(out, str)
+        assert out.startswith('cmd.exe /d /s /c "')
+
+    def test_prepare_posix_argv_with_metacharacters_unchanged(self) -> None:
+        argv = [r"C:\Program Files\nodejs\npx.CMD", "--project", r"C:\repo\a&b"]
+        with patch("amussis.base.exec_resolution.os.name", "posix"):
+            assert prepare_spawn_command(argv) is argv
+
+    def test_shim_argv_refuses_cmd_metacharacters(self) -> None:
+        with pytest.raises(UnsafeToolInvocationError, match="cmd.exe metacharacter"):
+            shim_argv([r"C:\Program Files\nodejs\npx.CMD", "a&calc"])
+
+    def test_shim_command_line_refuses_cmd_metacharacters(self) -> None:
+        with pytest.raises(UnsafeToolInvocationError, match="cmd.exe metacharacter"):
+            shim_command_line([r"C:\Program Files\nodejs\npx.CMD", "a&calc"])
+
 
 class TestRunBounded:
     """The shared bounded runner: caps, timeout tree-kill, scrubbed env."""
@@ -668,6 +720,22 @@ class TestRunBounded:
     def test_shell_true_is_refused(self) -> None:
         with pytest.raises(ValueError, match="shell"):
             run_bounded("echo hi", shell=True)
+
+    def test_unsafe_batch_shim_argv_is_refused_before_spawn(self) -> None:
+        argv = [
+            r"C:\tools\nodejs\npx.CMD",
+            "--project",
+            r"C:\repo\a&b\tsconfig.json",
+        ]
+        with (
+            patch("amussis.base.exec_resolution.os.name", "nt"),
+            patch("amussis.base.process_runner.subprocess.Popen") as popen,
+            pytest.raises(
+                UnsafeToolInvocationError, match=r"argv\[2\].*cmd\.exe"
+            ),
+        ):
+            run_bounded(argv, timeout=5)
+        popen.assert_not_called()
 
     def test_binary_capture_preserves_raw_bytes(self) -> None:
         code = (
