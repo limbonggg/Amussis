@@ -12,6 +12,12 @@ from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
 from amussis.languages.python._source_cache import read_python_source
+from amussis.languages.python._test_coverage_paths import (
+    _match_production_candidate,
+    _memoized_identity_alias_targets,
+    _normalized_path,
+    _ProductionPathIndex,
+)
 
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+", re.MULTILINE)
 
@@ -54,13 +60,6 @@ TEST_FUNCTION_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)\s*\(", re.MULT
 
 BARREL_BASENAMES: set[str] = {"__init__.py"}
 
-PY_IMPORT_MODULE_RE = re.compile(
-    r"(?P<name>\w+)\s*=\s*import_module\(\s*['\"](?P<spec>[\w.]+)['\"]\s*\)"
-)
-PY_SYS_MODULES_ALIAS_RE = re.compile(
-    r"sys\.modules\[\s*__name__\s*\]\s*=\s*"
-    r"(?:import_module\(\s*['\"](?P<spec>[\w.]+)['\"]\s*\)|(?P<name>\w+))"
-)
 PY_LOCAL_IMPORT_RE = re.compile(
     r"^\s*from\s+\.\s+import\s+(?P<names>[\w \t,]+)|"
     r"^\s*from\s+\.(?P<module>[\w.]+)\s+import\s+(?:\*|\(?\s*[\w \t,]+)",
@@ -70,29 +69,9 @@ PY_LOCAL_IMPORT_RE = re.compile(
 _SRC_PREFIXES = ("src/",)
 
 
-def _normalized_path(path: str) -> str:
-    return path.replace("\\", "/")
-
-
-def _match_production_candidate(candidate: str, production_files: set[str]) -> str | None:
-    normalized_candidate = _normalized_path(candidate).lstrip("/")
-    exact_matches = [
-        prod
-        for prod in production_files
-        if _normalized_path(prod).lstrip("/") == normalized_candidate
-    ]
-    if len(exact_matches) == 1:
-        return exact_matches[0]
-
-    suffix = f"/{normalized_candidate}"
-    suffix_matches = [
-        prod
-        for prod in production_files
-        if _normalized_path(prod).endswith(suffix)
-    ]
-    if len(suffix_matches) == 1:
-        return suffix_matches[0]
-    return None
+def build_resolution_index(production_files: set[str]) -> _ProductionPathIndex:
+    """Build the normalized production-path index shared by one scan."""
+    return _ProductionPathIndex(production_files)
 
 
 def _module_path_candidates(module_path: str) -> tuple[str, str]:
@@ -109,7 +88,11 @@ def has_testable_logic(filepath: str, content: str) -> bool:
 
 
 def resolve_import_spec(
-    spec: str, test_path: str, production_files: set[str]
+    spec: str,
+    test_path: str,
+    production_files: set[str],
+    *,
+    path_index: _ProductionPathIndex | None = None,
 ) -> str | None:
     """Best-effort module-spec to source-file resolution for direct imports.
 
@@ -118,37 +101,24 @@ def resolve_import_spec(
     without a directory component: a directory-bearing spec that matches
     nothing returns None rather than crediting a same-named file under an
     unrelated directory.
+
+    ``path_index`` is the scan-scoped index from :func:`build_resolution_index`;
+    without it one is built for this call.
     """
+    if path_index is None:
+        path_index = _ProductionPathIndex(production_files)
     normalized_spec = spec.strip().replace("\\", "/")
     if normalized_spec.endswith(".py"):
         relative_spec = normalized_spec.lstrip("./")
-        exact_matches = {
-            source
-            for source in production_files
-            if source.replace("\\", "/") == relative_spec
-        }
-        if len(exact_matches) == 1:
-            return next(iter(exact_matches))
+        exact = path_index.exact(relative_spec)
+        if exact is not None:
+            return exact
 
         if "/" in relative_spec:
-            suffix_matches = {
-                source
-                for source in production_files
-                if source.replace("\\", "/").endswith(f"/{relative_spec}")
-            }
-            if len(suffix_matches) == 1:
-                return next(iter(suffix_matches))
-            return None
+            return path_index.suffix(relative_spec)
 
         script_name = relative_spec
-        script_matches = {
-            source
-            for source in production_files
-            if source.replace("\\", "/").rsplit("/", 1)[-1] == script_name
-        }
-        if len(script_matches) == 1:
-            return next(iter(script_matches))
-        return None
+        return path_index.basename(script_name)
 
     module_path = spec.strip().replace(".", "/")
     if not module_path or module_path.startswith("/"):
@@ -156,12 +126,12 @@ def resolve_import_spec(
 
     candidates = _module_path_candidates(module_path)
     for candidate in candidates:
-        matched = _match_production_candidate(candidate, production_files)
+        matched = _match_production_candidate(candidate, path_index=path_index)
         if matched:
             return matched
         for prefix in _SRC_PREFIXES:
             prefixed = f"{prefix}{candidate}"
-            matched = _match_production_candidate(prefixed, production_files)
+            matched = _match_production_candidate(prefixed, path_index=path_index)
             if matched:
                 return matched
         if test_path:
@@ -169,33 +139,12 @@ def resolve_import_spec(
             if sibling in production_files:
                 return sibling
 
-    normalized_candidates = tuple(f"/{candidate}" for candidate in candidates)
-    suffix_matches = {
-        source
-        for source in production_files
-        if source.replace("\\", "/").endswith(normalized_candidates)
-    }
+    suffix_matches: set[str] = set()
+    for candidate in candidates:
+        suffix_matches |= path_index.suffix_matches(candidate)
     if len(suffix_matches) == 1:
         return next(iter(suffix_matches))
     return None
-
-
-def _identity_alias_targets(content: str) -> list[str]:
-    import_module_aliases = {
-        match.group("name"): match.group("spec")
-        for match in PY_IMPORT_MODULE_RE.finditer(content)
-    }
-
-    targets: list[str] = []
-    for match in PY_SYS_MODULES_ALIAS_RE.finditer(content):
-        spec = match.group("spec")
-        if spec:
-            targets.append(spec)
-            continue
-        alias_name = match.group("name")
-        if alias_name and alias_name in import_module_aliases:
-            targets.append(import_module_aliases[alias_name])
-    return targets
 
 
 def _local_module_path(filepath: str, imported_module: str) -> str:
@@ -234,9 +183,15 @@ def _looks_reexported(content: str, name: str) -> bool:
     )
 
 
-def _resolve_local_target(target: str, production_files: set[str]) -> str | None:
+def _resolve_local_target(
+    target: str,
+    production_files: set[str],
+    path_index: _ProductionPathIndex | None = None,
+) -> str | None:
     for candidate in _module_path_candidates(target):
-        matched = _match_production_candidate(candidate, production_files)
+        matched = _match_production_candidate(
+            candidate, production_files, path_index=path_index
+        )
         if matched:
             return matched
     return None
@@ -247,8 +202,22 @@ def resolve_barrel_reexports(
     production_files: set[str],
     *,
     read_text_fn: Callable[[str], str | None] | None = None,
+    path_index: _ProductionPathIndex | None = None,
+    memo: dict[object, object] | None = None,
 ) -> set[str]:
-    """Resolve explicit Python identity aliases and package re-export modules."""
+    """Resolve explicit Python identity aliases and package re-export modules.
+
+    ``memo`` is the scan-scoped cache owned by the import-mapping pass: barrel
+    expansions are keyed by file path and identity aliases by file content, so
+    a file imported by many tests is expanded once. Entries are read-only and
+    must only be shared between calls resolving against the same production
+    set.
+    """
+    barrel_key = ("barrel_reexports", filepath)
+    if memo is not None:
+        cached = memo.get(barrel_key)
+        if isinstance(cached, set):
+            return cached
     if read_text_fn is not None:
         content = read_text_fn(filepath)
         if content is None:
@@ -258,16 +227,22 @@ def resolve_barrel_reexports(
         if content is None:
             return set()
 
+    if path_index is None:
+        path_index = _ProductionPathIndex(production_files)
     results: set[str] = set()
-    for spec in _identity_alias_targets(content):
-        resolved = resolve_import_spec(spec, filepath, production_files)
+    for spec in _memoized_identity_alias_targets(content, memo):
+        resolved = resolve_import_spec(
+            spec, filepath, production_files, path_index=path_index
+        )
         if resolved:
             results.add(resolved)
 
     for target in _local_import_targets(content, filepath):
-        resolved = _resolve_local_target(target, production_files)
+        resolved = _resolve_local_target(target, production_files, path_index)
         if resolved:
             results.add(resolved)
+    if memo is not None:
+        memo[barrel_key] = results
     return results
 
 
@@ -765,6 +740,8 @@ def promote_owner_covered_files(
                 return None
         return read_python_source(source)
 
+    production = production_files or set()
+    path_index = _ProductionPathIndex(production)
     promoted: set[str] = set()
     for owner in directly_tested:
         owner_path = Path(owner.replace(os.sep, "/"))
@@ -772,7 +749,9 @@ def promote_owner_covered_files(
         if not content:
             continue
         for spec in parse_test_import_specs(content, owner):
-            resolved = resolve_import_spec(spec, owner, production_files or set())
+            resolved = resolve_import_spec(
+                spec, owner, production, path_index=path_index
+            )
             if resolved is None or resolved not in transitively_tested:
                 continue
             if resolved in promoted:
