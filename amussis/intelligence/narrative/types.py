@@ -137,12 +137,19 @@ class ScoreTemporality(TypedDict):
 
 
 class StrictTarget(TypedDict):
-    """Strict-score target context."""
+    """Strict-score target context.
+
+    ``state`` says whether the score target is met; ``blocking_open`` counts
+    open tier-4/security work items, so the stop gate is ``state`` at/above
+    AND ``blocking_open == 0``. A met target with blockers keeps its state
+    and carries a ``warning``.
+    """
 
     target: float
     current: float | None
     gap: float | None
     state: Literal["below", "above", "at", "unavailable"]
+    blocking_open: int
     warning: str | None
 
 

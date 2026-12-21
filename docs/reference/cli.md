@@ -190,7 +190,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `plan resolve --json` | The resolved issue ids, gate state, and next command |
 | `plan schema` | The version-1 `plan apply` payload contract (`schema_version`, `actions`, `payload`, `action_fields`, `limits`, `known_ids`, `dry_run`, `refusals`, `exit_codes`); `--output FILE` writes it to a file instead of stdout |
 | `plan apply` | The applied-action summary (count applied, per-action counts); `--dry-run` adds `dry_run: true` and writes no state or plan |
-| `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
+| `status --json` target | `strict_target: {target, current, gap, state, blocking_open, warning}` — the pass mark an agent polls; stop only when `state` is `at`/`above` AND `blocking_open` is `0` (a met target with blockers warns instead) |
 | `status --json` score evidence | `score_evidence` reports complete measured checks `M` and verified detector coverage `K` as a 0–1 ratio. Missing declarations leave it `null`; partial/unconfirmed results never claim complete coverage |
 | `show --json` / `show --output FILE` | JSON issue detail on stdout or written to a file |
 | `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |

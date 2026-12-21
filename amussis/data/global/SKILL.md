@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 6 -->
+<!-- amussis-skill-version: 7 -->
 
 # Amussis
 
@@ -217,7 +217,7 @@ recovery hint), `130` interrupt, `143` terminated by SIGTERM during a bounded
 child run. A scan that runs exits `0` regardless of what it finds and is never
 gated on queue contents; queue state comes from `next`/`status`.
 
-- `amussis status --json` -> `strict_target {target, current, gap, state, warning}`; stop when `state` is `at` or `above`.
+- `amussis status --json` -> `strict_target {target, current, gap, state, blocking_open, warning}`; stop only when `state` is `at` or `above` AND `blocking_open` is `0` (or every blocker is explicitly skipped/wontfix). A met target with `blocking_open > 0` is a warning, not a stop: the strict score is a saturated per-detector pass rate that can stay high while tier-4 or security findings remain open.
 - `amussis next --format json` / `amussis backlog --format json` -> the queue items.
 - `amussis plan resolve --json` -> the resolve outcome.
 

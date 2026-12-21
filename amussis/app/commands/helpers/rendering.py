@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.discovery.file_paths import rel
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize
 from amussis.base.rounding import display_score
 
@@ -139,8 +140,24 @@ def format_strict_target_progress(
         return lines, None, None
 
     warning = strict_target.get("warning")
-    if isinstance(warning, str) and warning.strip():
-        lines.append((f"  * {warning.strip()}", "yellow"))
+    warning_text = warning.strip() if isinstance(warning, str) else ""
+    if warning_text:
+        lines.append((f"  * {warning_text}", "yellow"))
+
+    blocking = strict_target.get("blocking_open")
+    if (
+        isinstance(blocking, int)
+        and not isinstance(blocking, bool)
+        and blocking > 0
+        and not warning_text
+    ):
+        lines.append(
+            (
+                f"  * {pluralize(blocking, 'blocker')} still open "
+                "(tier 4 or security); resolve or skip before stopping",
+                "yellow",
+            )
+        )
 
     target = strict_target.get("target")
     current = strict_target.get("current")

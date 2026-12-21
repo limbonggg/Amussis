@@ -94,6 +94,12 @@ quality signal, not cross-project defect-density comparability; use open counts
 and detector detail alongside it. Deriving a defect-density or severity model
 requires separate evidence rather than silently restoring pooled denominators.
 
+Because of that saturation, reaching the strict target is not by itself a stop
+signal. The stop gate pairs it with `blocking_open`: open, unsuppressed work
+items that are tier 4 or come from the `security` detector. A met target with
+`blocking_open > 0` reports a warning, and the remaining blockers must be
+resolved (or explicitly skipped/wontfix) before stopping.
+
 Detectors are grouped into dimensions based on what they measure:
 
 | Dimension | Pool weight | Detectors |

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.config import (
@@ -60,6 +60,8 @@ _RISK_SEVERITY_ORDER = {
 
 _HIGH_IGNORE_SUPPRESSION_THRESHOLD = 30.0
 _WONTFIX_GAP_THRESHOLD = 1.0
+_BLOCKING_TIER = 4
+_SECURITY_DETECTOR = "security"
 
 
 def resolve_target_strict_score(
@@ -91,16 +93,28 @@ def resolve_target_strict_score(
 
 
 def compute_strict_target(
-    strict_score: float | None, config: ConfigView | None
+    strict_score: float | None,
+    config: ConfigView | None,
+    *,
+    blocking_open: int = 0,
 ) -> StrictTarget:
-    """Build strict-target context for command rendering and agents."""
+    """Build strict-target context for command rendering and agents.
+
+    ``blocking_open`` counts open, unsuppressed tier-4/security work items
+    (:func:`count_blocking_open`). The score target alone is a saturated,
+    participation-sensitive signal, so a met target with remaining blockers
+    keeps its backwards-compatible ``state`` but carries a warning: the stop
+    gate is target met AND no blockers.
+    """
     target, warning = resolve_target_strict_score(config)
+    blocking = max(0, blocking_open)
     if not isinstance(strict_score, int | float):
         return {
             "target": float(target),
             "current": None,
             "gap": None,
             "state": "unavailable",
+            "blocking_open": blocking,
             "warning": warning,
         }
 
@@ -113,12 +127,20 @@ def compute_strict_target(
         state = "above"
     else:
         state = "at"
+    warnings = [warning] if warning else []
+    if state in ("at", "above") and blocking > 0:
+        verb = "remains" if blocking == 1 else "remain"
+        warnings.append(
+            f"Target met, but {pluralize(blocking, 'open blocker')} {verb}; "
+            "resolve before stopping"
+        )
     return {
         "target": float(target),
         "current": current,
         "gap": gap,
         "state": state,
-        "warning": warning,
+        "blocking_open": blocking,
+        "warning": " ".join(warnings) or None,
     }
 
 
@@ -146,6 +168,30 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
             and not coerce_mapping(issue.get("detail")).get("investigation")
         )
     return by_detector
+
+
+def count_blocking_open(issues: Mapping[str, Issue]) -> int:
+    """Count open, unsuppressed work items that must block a stop.
+
+    A blocker is a real finding at tier 4 (major refactor) or from the
+    security detector -- the two classes a saturated pass rate can hide.
+    Assessment requests and synthetic task items are workflow scaffolding,
+    not defects, so they never block.
+    """
+    blocking = 0
+    for issue in issues.values():
+        if issue.get("status") != "open" or issue.get("suppressed"):
+            continue
+        if is_assessment_request(issue) or (
+            normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
+        ):
+            continue
+        if (
+            issue.get("tier") == _BLOCKING_TIER
+            or issue.get("detector") == _SECURITY_DETECTOR
+        ):
+            blocking += 1
+    return blocking
 
 
 def count_open_dimensions(issues: dict) -> int:
@@ -416,9 +462,19 @@ def history_for_lang(raw_history: list[dict], lang: str | None) -> list[dict]:
 
 
 def scoped_issues(state: StateModel) -> dict[str, Issue]:
-    return path_scoped_issues(
-        (work_items_of(state) or coerce_mapping(state.get("issues"))), scan_path_of(state)
-    )
+    """The inventory in scan scope, skipping non-record entries.
+
+    A corrupt inventory can hold values that are not work-item mappings;
+    they carry no path to scope and must read as absent, not crash the
+    caller that only wanted the scoped records.
+    """
+    inventory = work_items_of(state) or coerce_mapping(state.get("issues"))
+    records: dict[str, Issue] = {
+        str(issue_id): cast(Issue, issue)
+        for issue_id, issue in inventory.items()
+        if isinstance(issue, Mapping)
+    }
+    return path_scoped_issues(records, scan_path_of(state))
 
 
 __all__ = [
@@ -429,6 +485,7 @@ __all__ = [
     "compute_strict_target",
     "compute_verification_step",
     "compute_why_now",
+    "count_blocking_open",
     "count_open_by_detector",
     "count_open_dimensions",
     "history_for_lang",
