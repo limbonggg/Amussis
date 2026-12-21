@@ -123,23 +123,31 @@ def _scan_prefix_parts(path: Path) -> list[str]:
 
 
 def _focus_candidates(focus_parts: list[str], scan_prefix: list[str]) -> list[list[str]]:
-    """Candidate node paths: scan-target-relative first, project-relative after."""
-    candidates: list[list[str]] = []
-    for prefix in (scan_prefix, []):
-        candidate = _tree_node_parts([*prefix, *focus_parts])
-        if candidate not in candidates:
-            candidates.append(candidate)
+    """Candidate node paths: scan-target-relative first, project-relative after.
+
+    The tree is rendered relative to the scan target (its root is the scan
+    target), so the scan-relative spelling resolves directly. A focus that
+    starts with the scan target's project-relative prefix (``lib/pkg`` while
+    scanning ``lib/``) is also tried with that prefix cut, so the caller who
+    already knows the project-relative spelling is not refused.
+    """
+    normalized = _tree_node_parts(focus_parts)
+    candidates: list[list[str]] = [normalized]
+    if scan_prefix and normalized[: len(scan_prefix)] == scan_prefix:
+        stripped = normalized[len(scan_prefix):]
+        if stripped not in candidates:
+            candidates.append(stripped)
     return candidates
 
 
 def _resolve_focus(tree: dict, focus: str, path: Path) -> dict:
     """Resolve ``--focus`` to a tree node.
 
-    The focus is documented relative to the scan target, but the tree keeps its
-    discovery keys project-root-relative, so scanning ``lib/`` renders
-    ``lib/pkg`` while the caller names ``pkg``. The scan target's
-    project-relative prefix is cut before matching; the project-relative
-    spelling (``lib/pkg``) still resolves for the caller that already knows it.
+    The focus is documented relative to the scan target, and the tree is
+    rendered that way: its root is the scan target. A caller that names the
+    project-relative spelling (``lib/pkg`` while scanning ``lib/``) still
+    resolves, because the scan target's prefix is cut from the focus before
+    matching.
     """
     focus_parts = [part for part in focus.strip("/").split("/") if part]
     if not focus_parts:

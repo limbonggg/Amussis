@@ -54,14 +54,17 @@ The warning is advisory only: it does not change the pass/fail verdict or the
 exit code. A green gate over a checkout you did not scan is still a green
 gate, so judge where the state came from, not just what it says.
 
-The detector cache fingerprint is computed over the cache's own payload. That
-detects corruption — a truncated, partially written, or hand-edited file whose
-fingerprint no longer matches — but not tampering: anyone who can write the
-file can rewrite the payload and the fingerprint together. Loading a cache
-from a tree that also carries a persisted state document logs the same caveat
-once. The shared review-phase cache inside the state document follows the same
-rule: it reuses results on version plus fingerprint, which is an optimization,
-never proof that the cached results came from this checkout.
+The detector cache carries a fingerprint computed over its own payload, but
+nothing checks it at load: loading validates only that the file is JSON with the
+expected format version. The fingerprint is compared when the cache is saved, to
+decide whether the write can be skipped. A mismatch is not an error: the stale
+subtree is simply rewritten from the fresh scan. It therefore catches
+accidental corruption, not tampering: anyone who can write the file can rewrite
+the payload and the fingerprint together. Loading a cache from a tree that also
+carries a persisted state document logs that caveat once. The shared
+review-phase cache inside the state document follows the same rule: it reuses
+results on version plus fingerprint, which is an optimization, never proof that
+the cached results came from this checkout.
 
 If you did not produce the `.amussis/` directory in this checkout yourself,
 delete it and rescan, or run `amussis scan` so the state is regenerated from

@@ -95,6 +95,49 @@ def test_tree_cli_renders_project_layout_from_outside_cwd(
     assert "../" not in out
 
 
+def test_tree_cli_relative_path_from_outside_cwd_is_not_duplicated(
+    tmp_path, monkeypatch, capsys
+):
+    """A relative ``--path`` is project-root anchored, so its prefix must strip.
+
+    Discovery resolves ``pkg`` against ``AMUSSIS_ROOT``, not the CWD; a prefix
+    computed from the CWD never matches and the scan directory renders twice.
+    """
+    project, cwd = _make_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "pkg", "--depth", "2"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("pkg/")
+    assert sum(1 for line in lines if line.strip().startswith("pkg/")) == 1
+    assert "a.py" in out
+
+
+def test_tree_cli_dot_path_from_outside_cwd_roots_at_the_project(
+    tmp_path, monkeypatch, capsys
+):
+    """``--path .`` means the project root, so the root is named for the project."""
+    project, cwd = _make_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", ".", "--depth", "2"],
+    )
+
+    assert code == 0, err
+    assert out.splitlines()[0].startswith(f"{project.name}/")
+
+
 def test_viz_cli_embeds_project_relative_paths(tmp_path, monkeypatch, capsys):
     project, cwd = _make_project(tmp_path)
     output = tmp_path / "treemap.html"

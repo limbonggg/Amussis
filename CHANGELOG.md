@@ -20,7 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   environments.
 - SKILL metadata now declares `license`, `compatibility`, and trigger-oriented
   usage; the install prerequisite moved to the top of the skill document and
-  the bundled skill version advances to `6`.
+  the bundled skill version advances to `8`.
 
 ### Changed
 

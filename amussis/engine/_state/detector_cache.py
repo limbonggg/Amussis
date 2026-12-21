@@ -68,8 +68,10 @@ def _warn_cache_beside_state(state_path: Path) -> None:
     _CACHE_CAVEAT_LOGGED.add(key)
     logger.warning(
         "Loading detector cache %s beside persisted state %s: .amussis/ artifacts "
-        "are input, not authority. The fingerprint detects corruption, not "
-        "tampering, and results are only as trustworthy as the checkout that "
+        "are input, not authority. The cache is validated only as JSON with the "
+        "expected format version; its fingerprint is compared at save time to "
+        "skip an unchanged rewrite, so it catches accidental corruption, not "
+        "tampering. Results are only as trustworthy as the checkout that "
         "produced them.",
         detector_cache_path(state_path),
         state_document,

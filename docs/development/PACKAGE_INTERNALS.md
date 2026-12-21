@@ -158,7 +158,7 @@ detect:  LangConfig.detect_commands[name](args) → display
 
 - **State scoping**: `merge_scan` only auto-resolves findings matching the scan's `lang` and `scan_path`. A Python scan never touches TS state.
 - **Suspect guard**: Disappearances are held unless the detector has evidence of having run this cycle — normally a per-detector inventory of what ran; the fallback heuristic is "previously had ≥3 open findings, reports none now". Bypass: `--force-resolve`.
-- **Scoring**: Weighted by finding confidence (high 1.0, medium 0.7, low 0.3), or by file LOC weight for file-oriented detectors. Strict score penalizes both open and wontfix.
+- **Scoring**: Weighted by finding confidence (high 1.0, medium 0.7, low 0.3); `test_coverage` is weighted by file LOC instead. Strict score penalizes both open and wontfix.
 - **Cascade effects**: Fixing one category (e.g. unused imports) can surface work for the next (unused vars). Score can temporarily drop.
 - **Tree-sitter optional**: All tree-sitter features degrade gracefully. Without `tree-sitter-language-pack`, generic plugins fall back to tool-only mode.
 - **Bandit optional for Python depth**: Without `bandit`, Python-specific security checks are skipped; scan surfaces preflight/post-scan coverage warnings and marks score confidence reduced for security.
