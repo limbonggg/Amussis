@@ -219,7 +219,7 @@ def test_show_score_delta_reveal_suppresses_reached_under_reduced_confidence(
     assert "Target:     85.0 — reached!" not in out
     assert "reached!" not in out
     # The strict score stays visible in the reveal and the nudge line.
-    assert "Updated:    strict 90/100" in out
+    assert "Updated:    strict 90.0/100" in out
     assert "Strict 90.0 (target: 85.0)" in out
 
 

@@ -242,7 +242,7 @@ def _print_wontfix_integrity(
         style = "red"
         msg = (
             f"  ❌ {wontfix} wontfix ({wontfix_pct}%) — over half of issues swept under rug. "
-            f"Strict gap: {strict_gap} pts"
+            f"Strict vs lenient: {strict_gap} pts"
         )
     elif wontfix_pct > 25:
         style = "yellow"
@@ -258,7 +258,7 @@ def _print_wontfix_integrity(
         )
     else:
         style = "dim"
-        msg = f"  {wontfix} wontfix — strict gap: {strict_gap} pts"
+        msg = f"  {wontfix} wontfix — strict vs lenient: {strict_gap} pts"
     print(colorize(msg, style))
     _print_dimension_gap_summary(state)
 
@@ -308,9 +308,12 @@ def _print_confidence_integrity(score_confidence: dict[str, Any]) -> None:
         if len(impacted_dimensions) > 3:
             preview += f", +{len(impacted_dimensions) - 3} more"
         dim_text = f" (dimensions: {preview})"
+    confidence_text = f"{confidence * 100:.0f}"
+    if confidence > 0 and float(confidence_text) == 0:
+        confidence_text = "<1"
     print(
         colorize(
-            f"  ⚠ Score confidence reduced to {confidence * 100:.0f}%{dim_text}",
+            f"  ⚠ Score confidence reduced to {confidence_text}%{dim_text}",
             "yellow",
         )
     )
@@ -321,12 +324,31 @@ def _print_confidence_integrity(score_confidence: dict[str, Any]) -> None:
             continue
         summary = str(detector.get("summary", "")).strip()
         remediation = str(detector.get("remediation", "")).strip()
-        if summary:
-            print(colorize(f"    - {safe_display(summary, limit=0)}", "dim"))
-        if remediation:
-            print(
-                colorize(f"      Fix: {safe_display(remediation, limit=0)}", "dim")
+        share_value = (
+            coerce_confidence(detector.get("weight_share"), default=0.0)
+            if "weight_share" in detector
+            else None
+        )
+        detail = ""
+        if share_value is not None:
+            name = str(detector.get("detector", "") or "detector").strip() or "detector"
+            detector_confidence = coerce_confidence(
+                detector.get("confidence"), default=1.0
             )
+            share_text = f"{share_value * 100:.1f}"
+            if share_value > 0 and float(share_text) == 0:
+                share_text = "<0.1"
+            detail = (
+                f"    - {safe_display(name, limit=0)}: "
+                f"{detector_confidence * 100:.0f}% detector confidence"
+                f" — {share_text}% of measured weight"
+            )
+            print(colorize(detail, "dim"))
+        if summary:
+            prefix = "      " if detail else "    - "
+            print(colorize(f"{prefix}{safe_display(summary, limit=0)}", "dim"))
+        if remediation:
+            print(colorize(f"      Fix: {safe_display(remediation, limit=0)}", "dim"))
 
 
 def _print_scoring_integrity(scoring_integrity: object) -> None:

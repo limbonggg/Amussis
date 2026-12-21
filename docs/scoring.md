@@ -310,13 +310,46 @@ The machine-readable counterpart of that reduction is persisted at
 |-----|---------|
 | `detectors` | Canonical coverage map keyed by registered detector id: one merged record per detector, `full` or `reduced`. |
 | `warnings` | Exactly one copy of every `reduced` record in `detectors`; no `full` record and no stale, duplicate, or orphan entry. |
-| `status`, `confidence` | Scan-level roll-up: `reduced` when any detector is reduced, carrying the lowest reduced confidence; `full` with `1.0` otherwise. |
+| `status`, `confidence` | Scan-level ledger roll-up: `reduced` when any detector is reduced, carrying the lowest reduced confidence; `full` with `1.0` otherwise. |
 
 `scan_coverage.detectors` is canonical, and `scan_coverage.warnings` is a
 projection of it, not an independently maintained list. Each warning is the
 same record as its `scan_coverage.detectors` counterpart, field for field, not
 a summary of it. A warning whose detector has no matching reduced entry is a
 projection defect, not additional evidence.
+
+The ledger roll-up is deliberately conservative: it remains the lowest reduced
+detector confidence and is separate from the document's weighted
+`score_confidence` aggregate.
+
+`score_confidence` uses configured weights. Scoring gives every participating
+detector an equal vote inside a dimension, so a detector's configured weight
+is its dimension's configured weight split evenly across that dimension's
+registered detectors (`File health` carries 2.0 across its one detector; the
+other mechanical dimensions carry 1.0 across theirs). The denominator is the
+measured-or-declared weight: fresh dimension rows, declared detector ids,
+potentials, and active ledger records. A detector counts as reduced when its
+record is reduced or its confidence is below 1.0; its whole configured weight
+then counts against the measured side. The aggregate is
+`1 - reduced_weight / total_weight`, while each per-detector confidence remains
+unchanged for detail. A dimension with one reduced detector retains that
+detector's confidence in its dimension annotation.
+
+If all measured weight is reduced, the aggregate is `0.0`. A reduced record
+with no full measured weight also reads `0.0`; a sparse legacy/non-canonical
+dimension payload without a configured weight context retains the previous
+detector-minimum as the documented unknown fallback. An empty ledger with no
+reduction remains `full`/`1.0`.
+
+For example, with File health 2.0, Security 1.0, Duplication 1.0, and Code
+quality 1.0 in the measured set, one of two Security detectors being reduced
+contributes `0.5` reduced weight out of `5.0`, so confidence is `0.9`, not the
+reduced detector's lower individual confidence. Weighted `score_confidence`
+detector entries carry `weight` and `weight_share`, the latter being the
+detector's configured share of the total measured-or-declared weight; when
+present, the scan text names the reduced detectors with that share (the
+integrity block lists the first three; the per-detector warnings list the
+rest). Canonical `scan_coverage` records are not rewritten.
 
 When one detector loses coverage more than once in a scan, the losses merge into
 that detector's single record: `status` stays `reduced`, `confidence` is the
@@ -351,8 +384,11 @@ stays quiet.
 The record fields are `detector`, `status`, `confidence`, `summary`, `impact`,
 `remediation`, `tool`, and `reason`.
 
-This channel reports measurement coverage only. It changes no scoring weight,
-formula, or confidence level; it corrects the inputs the existing policy reads.
+This channel reports measurement coverage only. It changes no scoring weight
+or pass-rate formula; the aggregate confidence is a disclosure about
+coverage, not a score input, and it corrects the inputs the existing policy
+reads.
+
 A detector whose coverage is honestly reduced can no longer auto-resolve an open
 finding by absence, so that finding keeps counting. That is a coverage-truth
 repair, not a scoring-policy change. Reduced coverage still cannot corroborate

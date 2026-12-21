@@ -272,5 +272,6 @@ def test_nothing_measured_scan_still_publishes_reduced_score_confidence():
 
     confidence = state["score_confidence"]
     assert confidence["status"] == "reduced"
-    assert confidence["confidence"] == 0.5
+    # The single detector is the whole measured weight, so all-reduced is 0.
+    assert confidence["confidence"] == 0.0
     assert [entry["detector"] for entry in confidence["detectors"]] == ["security"]
