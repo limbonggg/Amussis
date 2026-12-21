@@ -1340,3 +1340,51 @@ def test_fresh_cli_scan_with_full_profile_keeps_review_synthesis(
     items = build_subjective_items(raw_state, raw_state.get("work_items") or {})
     assert items
     assert all(item["detector"] == "subjective_review" for item in items)
+
+def test_prepare_scan_runtime_resets_the_import_resolver_caches(tmp_path) -> None:
+    """A scan boundary re-reads go.mod and JVM roots: both caches are process-wide.
+
+    ``read_go_module_path`` and ``discover_jvm_source_roots`` are lru_caches,
+    so a long-lived process that scans a changed tree would keep answering
+    with the previous scan's module path and source roots unless the boundary
+    clears them.
+    """
+    from amussis.languages._framework.treesitter.imports import resolver_cache
+
+    go_mod = tmp_path / "module" / "go.mod"
+    go_mod.parent.mkdir()
+    go_mod.write_text("module example.com/one\n", encoding="utf-8")
+    java_root = tmp_path / "module" / "src" / "main" / "java"
+    java_root.mkdir(parents=True)
+
+    assert resolver_cache.read_go_module_path(str(go_mod)) == "example.com/one"
+    assert set(resolver_cache.discover_jvm_source_roots(str(tmp_path))) == {
+        str(java_root)
+    }
+
+    go_mod.write_text("module example.com/two\n", encoding="utf-8")
+    kotlin_root = tmp_path / "feature" / "src" / "main" / "kotlin"
+    kotlin_root.mkdir(parents=True)
+    assert resolver_cache.read_go_module_path(str(go_mod)) == "example.com/one"
+    assert set(resolver_cache.discover_jvm_source_roots(str(tmp_path))) == {
+        str(java_root)
+    }
+
+    (tmp_path / "foo.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    runtime = CommandRuntime(config={}, state={}, state_path=tmp_path / "state.json")
+    args = SimpleNamespace(
+        path=str(tmp_path),
+        runtime=runtime,
+        lang=None,
+        reset_subjective=False,
+        skip_slow=False,
+        profile=None,
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        prepare_scan_runtime(args)
+
+    assert resolver_cache.read_go_module_path(str(go_mod)) == "example.com/two"
+    assert set(resolver_cache.discover_jvm_source_roots(str(tmp_path))) == {
+        str(java_root),
+        str(kotlin_root),
+    }

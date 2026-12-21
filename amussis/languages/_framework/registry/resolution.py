@@ -75,8 +75,10 @@ def auto_detect_lang(
     ``config.json`` while the user-plugin trust gate runs.
 
     When multiple config files are present (e.g. package.json + pyproject.toml),
-    counts actual source files to pick the dominant language instead of relying
-    on first-match ordering.
+    a language matching a marker no other candidate matches (tsconfig.json for
+    TypeScript) is preferred, but only while it finds at least one source file;
+    otherwise actual source-file counts pick the dominant language instead of
+    first-match ordering.
 
     Cold path: while the registry is still empty, a project whose root matches
     exactly one language's markers is answered from the static
@@ -95,13 +97,18 @@ def auto_detect_lang(
     load_all(read_only=read_only)
     candidates: list[str] = []
     configs: dict[str, LangConfig] = {}
+    found_markers: dict[str, set[str]] = {}
 
     for lang_name, obj in state.all_items():
         cfg = obj if isinstance(obj, LangConfig) else make_lang_config(lang_name, obj)
         configs[lang_name] = cfg
         markers = getattr(cfg, "detect_markers", []) or []
-        if markers and any(_detect_marker_exists(project_root, marker) for marker in markers):
+        found = {
+            marker for marker in markers if _detect_marker_exists(project_root, marker)
+        }
+        if found:
             candidates.append(lang_name)
+            found_markers[lang_name] = found
 
     if not candidates:
         best, best_count = None, 0
@@ -114,9 +121,26 @@ def auto_detect_lang(
     if len(candidates) == 1:
         return candidates[0]
 
+    file_counts = {
+        lang_name: _file_count(configs[lang_name], project_root)
+        for lang_name in candidates
+    }
+    marker_claims: dict[str, int] = {}
+    for markers in found_markers.values():
+        for marker in markers:
+            marker_claims[marker] = marker_claims.get(marker, 0) + 1
+    specific = [
+        lang_name
+        for lang_name in candidates
+        if file_counts[lang_name] > 0
+        and any(marker_claims[marker] == 1 for marker in found_markers[lang_name])
+    ]
+    pool = specific or [
+        lang_name for lang_name in candidates if file_counts[lang_name] > 0
+    ]
     best, best_count = None, 0
-    for lang_name in sorted(candidates):
-        count = _file_count(configs[lang_name], project_root)
+    for lang_name in sorted(pool):
+        count = file_counts[lang_name]
         if count > best_count:
             best, best_count = lang_name, count
     return best if best_count > 0 else None

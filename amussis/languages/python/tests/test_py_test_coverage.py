@@ -98,6 +98,35 @@ spec = importlib.util.spec_from_file_location("helper_test", HELPER_PATH)
     )
 
 
+def test_parse_test_import_specs_credits_every_imported_name() -> None:
+    """Every name in a from-import list is credited, not just the first.
+
+    ``from pkg import (alpha, beta)`` used to credit only ``alpha``: the
+    single-name pattern stopped at the first entry, so ``pkg/beta.py`` stayed
+    untested even though the test imported it.
+    """
+    content = (
+        "from pkg import (alpha, beta)\n"
+        "from pkg.mod import Sep, Other\n"
+        "from pkg.deep import (\n"
+        "    first,\n"
+        "    second as renamed,\n"
+        ")\n"
+    )
+
+    assert parse_test_import_specs(content, "") == [
+        "pkg",
+        "pkg.alpha",
+        "pkg.beta",
+        "pkg.mod",
+        "pkg.mod.Sep",
+        "pkg.mod.Other",
+        "pkg.deep",
+        "pkg.deep.first",
+        "pkg.deep.second",
+    ]
+
+
 def test_resolve_import_spec_finds_unique_dynamic_python_script() -> None:
     production_files = {
         "backend/cli/sync_worker.py",

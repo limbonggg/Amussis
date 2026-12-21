@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from .resolver_cache import reset_import_cache
 from .script_caches import (
     _LUAU_ALIAS_CACHE,
     _LUAU_MODULE_INDEX_CACHE,
@@ -36,7 +37,15 @@ def resolve_ruby_import(import_text: str, source_file: str, scan_path: str) -> s
 
 
 def reset_script_import_caches(scan_path: str | None = None) -> None:
-    """Reset cached script import resolution state globally or for one scan path."""
+    """Reset every process-wide import resolver cache for a scan boundary.
+
+    The PHP and Luau caches are keyed by scan path, so one target can be
+    evicted without touching the others. The Go module-path and JVM
+    source-root caches are global memoizations with no key index, so they are
+    always cleared wholesale: a long-lived process must never answer for a
+    tree it scanned before.
+    """
+    reset_import_cache()
     if scan_path is None:
         _PHP_FILE_CACHE.clear()
         _PHP_COMPOSER_CACHE.clear()

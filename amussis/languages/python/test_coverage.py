@@ -12,6 +12,7 @@ from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
 from amussis.languages.python._source_cache import read_python_source
+from amussis.languages.python._test_coverage_imports import parse_import_specs
 from amussis.languages.python._test_coverage_paths import (
     _match_production_candidate,
     _memoized_identity_alias_targets,
@@ -21,10 +22,6 @@ from amussis.languages.python._test_coverage_paths import (
 
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+", re.MULTILINE)
 
-PY_IMPORT_RE = re.compile(
-    r"^\s*(?:from\s+([\w.]+)\s+import\s+\(?\s*(\w+)|import\s+([\w.]+))",
-    re.MULTILINE,
-)
 PY_SCRIPT_LITERAL_RE = re.compile(
     r"""(?P<quote>["'])(?P<path>[^"' \t\r\n]+\.py)(?P=quote)"""
 )
@@ -253,6 +250,8 @@ def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     ``package.name`` so that submodule imports (e.g.
     ``from amussis.engine._state import filtering``) resolve to
     the submodule file rather than just the package ``__init__.py``.
+    Every name in a multi-name import list is emitted, and unparseable
+    content falls back to a best-effort line pattern.
 
     Relative imports (``from . import helper``, ``from .sub import mod``)
     resolve against the importing test file's location: one dot is the
@@ -261,46 +260,12 @@ def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     ``test_path`` — or when the dots walk past the path top — a relative
     import emits nothing instead of guessing a package.
     """
-    specs: list[str] = []
-    for m in PY_IMPORT_RE.finditer(content):
-        if m.group(3):
-            specs.append(m.group(3))
-        elif m.group(1):
-            package = m.group(1)
-            imported_name = m.group(2)
-            level = len(package) - len(package.lstrip("."))
-            if level:
-                base = _relative_import_base(test_path, level)
-                if base is None:
-                    continue
-                module = package[level:]
-                package = f"{base}.{module}" if module else base
-            specs.append(package)
-            if imported_name:
-                specs.append(f"{package}.{imported_name}")
+    specs = parse_import_specs(content, test_path)
     if any(loader in content for loader in PY_DYNAMIC_TEST_LOADERS):
         specs.extend(_parse_dynamic_script_specs(content))
     return specs
 
 
-def _relative_import_base(test_path: str, level: int) -> str | None:
-    """Dotted package prefix for a relative import, or None when unresolvable.
-
-    ``test_path``'s directory is the level-1 package and each further level
-    walks one directory up. An empty ``test_path`` or a walk past the path
-    top leaves nothing to resolve against.
-    """
-    if not test_path:
-        return None
-    normalized = _normalized_path(test_path).rstrip("/")
-    base = normalized.rsplit("/", 1)[0] if "/" in normalized else ""
-    for _ in range(level - 1):
-        if "/" not in base:
-            return None
-        base = base.rsplit("/", 1)[0]
-    if not base:
-        return None
-    return base.lstrip("/").replace("/", ".")
 
 def _parse_dynamic_script_specs(content: str) -> list[str]:
     try:
