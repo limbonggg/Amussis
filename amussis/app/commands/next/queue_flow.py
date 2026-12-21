@@ -385,7 +385,13 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         )
     print()
 
-    if items and plan_data and show_execution_prompt:
+    # Workflow items provide their own action commands. A generic resolve
+    # hint would promise a completion path that the served item does not have.
+    has_workflow_item = any(
+        item.get("kind") in {"workflow_stage", "workflow_action"}
+        for item in items
+    )
+    if items and plan_data and show_execution_prompt and not has_workflow_item:
         print_agent_guidance(
             "Start working on the task above. When done:"
             " `amussis plan resolve`. Full queue:"

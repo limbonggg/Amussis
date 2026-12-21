@@ -33,6 +33,7 @@ from amussis.engine.plan_state import empty_plan, load_plan, save_plan
 _ATTEST = "I have actually reviewed this and I am not gaming the score."
 _NOTE = "Verified the requested item against its recorded evidence."
 _SYNTHETIC = "workflow::run-scan"
+_RESOLVABLE_SYNTHETIC = "workflow::communicate-score"
 
 
 def _seed_project(
@@ -42,6 +43,7 @@ def _seed_project(
     empty_cluster: bool = False,
     fixed_real: bool = False,
     suppressed_cluster: bool = False,
+    synthetic_id: str = _SYNTHETIC,
 ) -> tuple[Path, Path, str]:
     state_file = root / ".amussis" / "state.json"
     plan_file = state_file
@@ -62,7 +64,7 @@ def _seed_project(
     state["work_items"][real_id] = issue
 
     plan = empty_plan()
-    plan["queue_order"] = [_SYNTHETIC, real_id]
+    plan["queue_order"] = [synthetic_id, real_id]
     if protected:
         plan["epic_triage_meta"] = {"protected_review_issue_ids": [real_id]}
     if empty_cluster:
@@ -244,21 +246,48 @@ def test_valid_mixed_batch_still_resolves_both_halves(
 ) -> None:
     root = set_project_root
     monkeypatch.chdir(root)
-    state_file, plan_file, real_id = _seed_project(root)
+    state_file, plan_file, real_id = _seed_project(
+        root, synthetic_id=_RESOLVABLE_SYNTHETIC
+    )
     state = state_mod.load_state(state_file)
 
-    cmd_plan_resolve(_args(state_file, root, [_SYNTHETIC, real_id], state))
+    cmd_plan_resolve(_args(state_file, root, [_RESOLVABLE_SYNTHETIC, real_id], state))
 
     out = capsys.readouterr().out
-    assert "Resolved: workflow::run-scan" in out
+    assert f"Resolved: {_RESOLVABLE_SYNTHETIC}" in out
     assert "Resolved 1 issue(s) as fixed:" in out
     assert state_mod.load_state(state_file)["work_items"][real_id]["status"] == "fixed"
     plan = load_plan(plan_file)
     assert plan["queue_order"] == []
     assert any(
-        entry.get("action") == "done" and _SYNTHETIC in entry.get("issue_ids", [])
+        entry.get("action") == "done"
+        and _RESOLVABLE_SYNTHETIC in entry.get("issue_ids", [])
         for entry in plan["execution_log"]
     )
+
+
+@pytest.mark.parametrize("include_real", [False, True])
+def test_plan_backed_run_scan_refuses_without_scan(
+    set_project_root, monkeypatch, capsys, include_real
+) -> None:
+    """An active run-scan row is an action, never a false completion."""
+    root = set_project_root
+    monkeypatch.chdir(root)
+    state_file, plan_file, real_id = _seed_project(root)
+    state = state_mod.load_state(state_file)
+    before = plan_file.read_bytes()
+    patterns = [_SYNTHETIC]
+    if include_real:
+        patterns.append(real_id)
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        cmd_plan_resolve(_args(state_file, root, patterns, state))
+
+    assert excinfo.value.exit_code == 3
+    assert "amussis scan" in excinfo.value.message
+    _assert_plan_untouched(plan_file, before)
+    assert state_mod.load_state(state_file)["work_items"][real_id]["status"] == "open"
+    assert "Resolved:" not in capsys.readouterr().out
 
 
 def test_synthetic_only_batch_is_unchanged_and_loads_no_runtime(
@@ -266,7 +295,9 @@ def test_synthetic_only_batch_is_unchanged_and_loads_no_runtime(
 ) -> None:
     root = set_project_root
     monkeypatch.chdir(root)
-    state_file, plan_file, real_id = _seed_project(root)
+    state_file, plan_file, real_id = _seed_project(
+        root, synthetic_id=_RESOLVABLE_SYNTHETIC
+    )
 
     def _boom(_args: argparse.Namespace) -> None:
         raise AssertionError(
@@ -275,7 +306,7 @@ def test_synthetic_only_batch_is_unchanged_and_loads_no_runtime(
 
     monkeypatch.setattr(resolve_cmd_mod, "command_runtime", _boom)
     args = argparse.Namespace(
-        patterns=[_SYNTHETIC],
+        patterns=[_RESOLVABLE_SYNTHETIC],
         attest=None,
         note=None,
         confirm=False,
@@ -287,7 +318,7 @@ def test_synthetic_only_batch_is_unchanged_and_loads_no_runtime(
     )
     cmd_plan_resolve(args)
 
-    assert "Resolved: workflow::run-scan" in capsys.readouterr().out
+    assert f"Resolved: {_RESOLVABLE_SYNTHETIC}" in capsys.readouterr().out
     assert state_mod.load_state(state_file)["work_items"][real_id]["status"] == "open"
     assert load_plan(plan_file)["queue_order"] == [real_id]
 
@@ -305,11 +336,13 @@ def test_valid_mixed_batch_keeps_the_pre_invocation_backup(
     """
     root = set_project_root
     monkeypatch.chdir(root)
-    state_file, plan_file, real_id = _seed_project(root)
+    state_file, plan_file, real_id = _seed_project(
+        root, synthetic_id=_RESOLVABLE_SYNTHETIC
+    )
     state = state_mod.load_state(state_file)
     before = plan_file.read_bytes()
 
-    cmd_plan_resolve(_args(state_file, root, [_SYNTHETIC, real_id], state))
+    cmd_plan_resolve(_args(state_file, root, [_RESOLVABLE_SYNTHETIC, real_id], state))
     capsys.readouterr()
 
     assert plan_file.with_suffix(".json.bak").read_bytes() == before
