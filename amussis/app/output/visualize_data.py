@@ -133,9 +133,23 @@ def _collect_file_data(path: Path, lang=None) -> list[dict]:
     return files
 
 
-def _build_tree(files: list[dict], dep_graph: dict, issues_by_file: dict) -> dict:
-    """Build nested tree structure for D3 treemap."""
-    root: dict = {"name": "src", "children": {}}
+def _build_tree(
+    files: list[dict],
+    dep_graph: dict,
+    issues_by_file: dict,
+    scan_path: Path | None = None,
+) -> dict:
+    """Build nested tree structure for D3 treemap.
+
+    The root is named for the scan target (``.`` resolves to the project
+    directory), never a hardcoded ``src``: a library-rooted project renders
+    under its own root. Discovery paths stay project-root relative, so only
+    a genuine leading ``src`` segment is dropped as the virtual source root.
+    """
+    root_name = ""
+    if scan_path is not None:
+        root_name = Path(scan_path).resolve().name
+    root: dict = {"name": root_name or "src", "children": {}}
 
     for f in files:
         parts = f["path"].split("/")

@@ -235,7 +235,12 @@ def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> 
         issue_id for issue_id in targeted if issue_id not in _known_plan_ids(plan)
     ]
     if unknown:
-        raise UsageError("Unknown plan id(s) in apply payload: " + ", ".join(unknown))
+        raise UsageError(
+            "Unknown plan id(s) in apply payload: "
+            + ", ".join(unknown)
+            + ". Ids shown by `plan queue` but not yet in the plan are promoted "
+            "first: `plan promote <id> top` (one id per command)."
+        )
 
     synthetic = [issue_id for issue_id in targeted if is_synthetic_id(issue_id)]
     if synthetic:

@@ -47,7 +47,7 @@ def generate_visualization(
         files = _collect_file_data(path, lang)
         dep_graph = _build_dep_graph_for_path(path, lang)
         issues_by_file = _issues_by_file(state)
-        tree = _build_tree(files, dep_graph, issues_by_file)
+        tree = _build_tree(files, dep_graph, issues_by_file, path)
         tree_json = json.dumps(tree).replace("</", r"<\/")
 
         total_files = len(files)
@@ -175,7 +175,7 @@ def generate_tree_text(
     resolved_options = options or TreeTextOptions()
     files = _collect_file_data(path, lang)
     dep_graph = _build_dep_graph_for_path(path, lang)
-    tree = _build_tree(files, dep_graph, _issues_by_file(state))
+    tree = _build_tree(files, dep_graph, _issues_by_file(state), path)
 
     root = tree
     if resolved_options.focus:

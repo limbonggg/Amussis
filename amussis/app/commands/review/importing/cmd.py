@@ -164,7 +164,15 @@ def _resolve_import_payload(
     import_config: ReviewImportConfig,
     drift_state: dict | None = None,
 ) -> tuple[NormalizedReviewImportPayload, bool, str | None]:
-    """Validate import flags and load payload with policy checks."""
+    """Validate import flags and load payload with policy checks.
+
+    The trust-mode policy runs here for every caller, preflight included:
+    ``--validate-import`` must refuse exactly what ``--import`` refuses
+    instead of blessing a payload the real door later rejects. The drift
+    packet is content-addressed from the payload's own SHA, so it resolves
+    without state; the session-baseline comparison additionally needs the
+    loaded state and is skipped when the caller has none (preflight).
+    """
     override_enabled, override_attest = resolve_override_context(
         manual_override=import_config.manual_override,
         manual_attest=import_config.manual_attest,
@@ -179,10 +187,10 @@ def _resolve_import_payload(
                 override_attest=override_attest,
                 drift_state=drift_state,
                 drift_packet=_drift_packet_for_import(import_file)
-                if drift_state is not None and import_config.attested_external
+                if import_config.attested_external
                 else None,
                 drift_project_root=get_project_root()
-                if drift_state is not None and import_config.attested_external
+                if import_config.attested_external
                 else None,
             ),
         )
@@ -685,27 +693,11 @@ def do_validate_import(
 ) -> None:
     """Validate import payload/policy and print mode without mutating state."""
     resolved_import_config = import_config or ReviewImportConfig()
-    override_enabled, override_attest = resolve_override_context(
-        manual_override=resolved_import_config.manual_override,
-        manual_attest=resolved_import_config.manual_attest,
+    issues_data, _override_enabled, _override_attest = _resolve_import_payload(
+        import_file,
+        lang_name=lang.name,
+        import_config=resolved_import_config,
     )
-    try:
-        issues_data = load_import_issues_data(
-            import_file,
-            options=build_import_load_config(
-                lang_name=lang.name,
-                import_config=resolved_import_config,
-                override_enabled=override_enabled,
-                override_attest=override_attest,
-            ),
-        )
-    except ImportPayloadLoadError as exc:
-        print_import_load_errors(
-            exc.errors,
-            import_file=str(import_file),
-            colorize_fn=colorize,
-        )
-        raise PacketValidationError("import payload validation failed") from exc
 
     print_coverage_warnings(
         issues_data["_coverage_warnings"],

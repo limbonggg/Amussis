@@ -146,3 +146,68 @@ def test_tree_focus_is_relative_to_the_scanned_directory(
     assert code == 0, err
     assert "pkg/" in out
     assert "a.py" in out
+
+
+def _make_lib_layout_project(tmp_path: Path) -> tuple[Path, Path]:
+    project = tmp_path / "project"
+    (project / "lib" / "pkg").mkdir(parents=True)
+    (project / "lib" / "pkg" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (project / "tests").mkdir()
+    (project / "tests" / "test_a.py").write_text("y = 2\n", encoding="utf-8")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    return project, cwd
+
+
+def test_tree_root_is_the_scan_path_basename_not_src(tmp_path, monkeypatch, capsys):
+    """A lib/+tests/ project renders under its own root, not under src/."""
+    project, cwd = _make_lib_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("project/")
+    assert "  lib/" in out
+    assert "  tests/" in out
+    assert "src/" not in out
+
+
+def _make_src_layout_project(tmp_path: Path) -> tuple[Path, Path]:
+    project = tmp_path / "project"
+    (project / "src" / "pkg").mkdir(parents=True)
+    (project / "src" / "pkg" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (project / "srcpkg").mkdir()
+    (project / "srcpkg" / "b.py").write_text("y = 2\n", encoding="utf-8")
+    (project / "tests").mkdir()
+    (project / "tests" / "test_a.py").write_text("z = 3\n", encoding="utf-8")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    return project, cwd
+
+
+def test_tree_strips_only_a_real_leading_src_segment(tmp_path, monkeypatch, capsys):
+    """src/ is the virtual source root; srcpkg/ is an ordinary directory."""
+    project, cwd = _make_src_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("project/")
+    assert "  pkg/" in out
+    assert "  tests/" in out
+    assert "  srcpkg/" in out
+    assert "  src/" not in out

@@ -53,8 +53,8 @@ investigate:
 
 improve:
   autofix    Auto-fix mechanical issues
-  suppress   Suppress issues matching a pattern
-  exclude    Exclude path pattern from scanning
+  suppress   Suppress issues matching a pattern (operator-global)
+  exclude    Exclude path pattern from scanning (operator-global)
   move       Move file/dir and update import references
   review     Holistic subjective review (LLM-based)
 
