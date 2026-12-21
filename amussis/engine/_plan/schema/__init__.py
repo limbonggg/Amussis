@@ -9,7 +9,7 @@ the public `plan_state` facade), never this module directly.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set as AbstractSet
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -137,6 +137,8 @@ def is_judgment_detector(detector_name: str) -> bool:
 def executable_objective_ids(
     all_objective_ids: set[str],
     plan: PlanModel | None,
+    *,
+    suppressed_ids: AbstractSet[str] = frozenset(),
 ) -> set[str]:
     """Return objective IDs eligible for execution.
 
@@ -156,6 +158,16 @@ def executable_objective_ids(
     objectives — plus judgment findings — remain eligible for
     ``next``; with no substantive queue work, every non-skipped
     objective is eligible.
+
+    *suppressed_ids* names queue entries the caller knows are suppressed.
+    Suppressed findings stay ``open`` (and therefore in ``queue_order``
+    through reconcile), but nothing serves them, so they are not
+    substantive ownership: counting them gated every objective out of
+    execution and left ``next`` advising a scan that could not repair
+    the queue. Stale or sibling-owned entries stay substantive (the
+    caller cannot prove they are unservable), draining into postflight
+    instead of broadening execution. Callers without state keep the
+    empty default.
     """
     if not isinstance(plan, dict):
         return set(all_objective_ids)
@@ -174,7 +186,8 @@ def executable_objective_ids(
     substantive_ids = {
         issue_id
         for issue_id in queued_entries
-        if not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
+        if issue_id not in suppressed_ids
+        and not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
     }
     judgment = {
         issue_id

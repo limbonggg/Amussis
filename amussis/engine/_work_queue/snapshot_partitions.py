@@ -5,7 +5,7 @@ Split from ``amussis.engine._work_queue.snapshot``, which stays the facade.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from amussis.engine.plan_state import SUBJECTIVE_PREFIX, PlanModel
@@ -31,6 +31,7 @@ from amussis.engine._work_queue.review_scope import (
 from amussis.engine.contracts.state_reads import (
     scan_path_of,
     subjective_synthesis_suppressed,
+    work_items_of,
 )
 from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.synthetic import (
@@ -64,6 +65,20 @@ def _is_fresh_boundary(plan: PlanModel | None) -> bool:
     if not scores:
         return True
     return isinstance(scores, dict) and bool(scores.get("reset"))
+
+
+def _suppressed_issue_ids(issues: Mapping[str, Any]) -> set[str]:
+    """Return suppressed record IDs: open in state but unservable.
+
+    The gate needs them because a suppressed entry can stay in
+    ``queue_order`` while ``build_issue_items`` skips it; counting it
+    as substantive ownership would hide every other objective.
+    """
+    return {
+        issue_id
+        for issue_id, issue in issues.items()
+        if isinstance(issue, dict) and issue.get("suppressed")
+    }
 
 
 def _is_objective_item(item: WorkQueueItem, *, skipped_ids: set[str]) -> bool:
@@ -143,12 +158,20 @@ def has_executable_objective_work(
         chronic=False,
         forced_ids=_live_planned_queue_ids(plan),
     )
+    suppressed_ids = _suppressed_issue_ids(
+        path_scoped_issues(
+            work_items_of(state) or coerce_mapping(state.get("issues")),
+            scan_path_of(state),
+        )
+    )
     objective_ids = {
         str(item.get("id", ""))
         for item in items
         if _is_objective_item(item, skipped_ids=skipped_ids)
     }
-    executable_ids = _executable_objective_ids(objective_ids, plan)
+    executable_ids = _executable_objective_ids(
+        objective_ids, plan, suppressed_ids=suppressed_ids
+    )
     executable_review_ids = {
         str(item.get("id", ""))
         for item in _executable_review_issue_items(
@@ -304,6 +327,7 @@ def _build_item_partitions(
         (coerce_mapping(state.get("work_items")) or coerce_mapping(state.get("issues"))),
         scan_path,
     )
+    suppressed_ids = _suppressed_issue_ids(scoped_issues)
 
     all_issue_items = build_issue_items(
         state,
@@ -319,7 +343,10 @@ def _build_item_partitions(
         if _is_objective_item(item, skipped_ids=skipped_ids)
     ]
     executable_objective_ids = _executable_objective_ids(
-        {item.get("id", "") for item in objective_items}, effective_plan)
+        {item.get("id", "") for item in objective_items},
+        effective_plan,
+        suppressed_ids=suppressed_ids,
+    )
     all_clustered_ids = _all_cluster_issue_ids(effective_plan)
     if (
         isinstance(effective_plan, dict)

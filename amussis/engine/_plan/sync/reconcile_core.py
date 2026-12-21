@@ -392,9 +392,14 @@ def _supersede_nonactionable_action_references(
         issue = issues.get(fid)
         if issue is None:
             continue
-        if issue.get("status") in _ALIVE_STATUSES:
+        # Suppressed findings stay open (alive) but can never be worked:
+        # detach their action references without tombstoning, because
+        # suppression is reversible (a later scan corroboration clears
+        # it) and the issue must remain re-queueable.
+        suppressed = bool(issue.get("suppressed"))
+        if issue.get("status") in _ALIVE_STATUSES and not suppressed:
             continue
-        if _has_durable_skip(plan, fid):
+        if suppressed or _has_durable_skip(plan, fid):
             _remove_action_references(plan, fid, now)
             result.changes += 1
             continue

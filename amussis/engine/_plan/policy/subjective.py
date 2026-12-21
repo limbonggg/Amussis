@@ -127,7 +127,16 @@ def compute_subjective_visibility(
         and issue_id not in skipped_ids
     ]
 
-    objective_count = len(_executable_objective_ids(set(objective_issue_ids), plan))
+    suppressed_ids = {
+        issue_id
+        for issue_id, issue in issues.items()
+        if isinstance(issue, dict) and issue.get("suppressed")
+    }
+    objective_count = len(
+        _executable_objective_ids(
+            set(objective_issue_ids), plan, suppressed_ids=suppressed_ids
+        )
+    )
 
     unscored = current_unscored_ids(state)
     stale = current_stale_ids(state)

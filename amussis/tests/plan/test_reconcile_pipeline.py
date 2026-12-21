@@ -39,6 +39,7 @@ from amussis.engine._plan.schema import (
     live_planned_queue_ids,
 )
 from amussis.engine._plan.sync import live_planned_queue_empty, reconcile_plan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     _current_scores,
@@ -204,6 +205,117 @@ def test_executable_objective_ids_queued_synthetic_prefixed_objective_counts() -
     assert executable_objective_ids(objective_ids, plan) == {
         "strategy::.::structure_cycle"
     }
+
+
+def test_executable_objective_ids_unservable_queued_id_is_not_ownership() -> None:
+    """A queued id the caller knows is suppressed must not gate objectives.
+
+    Suppressed findings stay ``open`` and stay in ``queue_order``
+    (reconcile treats open as alive), but ``build_issue_items`` skips
+    them. Counting that entry as substantive ownership flipped the gate
+    to queue-only mode with an empty executable set: phase scan,
+    ``workflow::run-scan`` as the only execution item, and the open
+    exports finding hidden in backlog; ``next`` then advised a scan
+    that could not repair the queue. Entries the caller cannot prove
+    unservable keep gating (see the stale-plan contract).
+    """
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a.py::old"]
+    objective_ids = {"exports::b.py::new_public_api"}
+
+    assert executable_objective_ids(
+        objective_ids, plan, suppressed_ids={"unused::a.py::old"}
+    ) == objective_ids
+
+
+def test_suppressed_queued_id_does_not_hide_open_objective_from_next() -> None:
+    """End-to-end probe: a suppressed queue entry cannot own the phase.
+
+    The suppressed record stays open in state, so the raw queue is
+    non-empty, but nothing can serve it. The snapshot must fall back to
+    the open exports objective instead of deriving a scan phase whose
+    only item is ``workflow::run-scan``.
+    """
+    suppressed_id = "unused::a.py::old"
+    exports_id = "exports::b.py::new_public_api"
+    state = {
+        "work_items": {
+            suppressed_id: {
+                "id": suppressed_id,
+                "detector": "unused",
+                "status": "open",
+                "file": "a.py",
+                "tier": 3,
+                "confidence": "high",
+                "summary": suppressed_id,
+                "detail": {},
+                "suppressed": True,
+            },
+            exports_id: {
+                "id": exports_id,
+                "detector": "exports",
+                "status": "open",
+                "file": "b.py",
+                "tier": 3,
+                "confidence": "high",
+                "summary": exports_id,
+                "detail": {},
+            },
+        },
+        "scan_count": 1,
+    }
+    plan = empty_plan()
+    plan["queue_order"] = [suppressed_id]
+    plan["refresh_state"] = {"lifecycle_phase": "execute"}
+
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    assert [item["id"] for item in snapshot.execution_items] == [exports_id]
+
+
+def test_reconcile_detaches_suppressed_ids_from_action_references() -> None:
+    """A suppressed finding cannot own queue, promotion or cluster slots.
+
+    Suppression is reversible, so reconcile only strips the action
+    references: no superseded tombstone and no skipped entry is written,
+    and the issue stays re-queueable after a later unsuppression.
+    """
+    suppressed_id = "unused::a.py::old"
+    state = {
+        "work_items": {
+            suppressed_id: {
+                "id": suppressed_id,
+                "detector": "unused",
+                "status": "open",
+                "file": "a.py",
+                "tier": 3,
+                "confidence": "high",
+                "summary": suppressed_id,
+                "detail": {},
+                "suppressed": True,
+            }
+        },
+        "scan_count": 1,
+    }
+    plan = empty_plan()
+    plan["queue_order"] = [suppressed_id]
+    plan["promoted_ids"] = [suppressed_id]
+    plan["clusters"] = {
+        "manual/stale": {"name": "manual/stale", "issue_ids": [suppressed_id]}
+    }
+    plan["overrides"] = {
+        suppressed_id: {"issue_id": suppressed_id, "cluster": "manual/stale"}
+    }
+
+    result = reconcile_plan_after_scan(plan, state)
+
+    assert suppressed_id not in plan["queue_order"]
+    assert suppressed_id not in plan["promoted_ids"]
+    assert plan["clusters"]["manual/stale"]["issue_ids"] == []
+    assert suppressed_id not in plan["superseded"]
+    assert suppressed_id not in plan["skipped"]
+    assert result.changes >= 1
 
 
 def test_live_planned_queue_empty_ignores_skipped_items() -> None:
