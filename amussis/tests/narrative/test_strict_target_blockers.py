@@ -190,3 +190,29 @@ def test_next_narrative_threads_blockers_into_strict_target() -> None:
     narrative = compute_narrative(state, NarrativeContext(command="status"))
 
     assert narrative["strict_target"]["blocking_open"] == 2
+
+
+def test_blocking_open_ids_are_shared_with_count() -> None:
+    issues = {
+        "security::a.py::sqli": _item(detector="security", tier=2),
+        "smells::b.py::eval": _item(tier=4),
+        "security::c.py::suppressed": _item(
+            detector="security", tier=2, suppressed=True
+        ),
+        "smells::d.py::closed": _item(tier=4, status="fixed"),
+        "subjective_review::e.py::assess": _item(
+            detector="subjective_review",
+            tier=4,
+            kind="assessment_request",
+            origin="synthetic_task",
+        ),
+        "triage::f.py::task": _item(tier=4, origin="synthetic_task"),
+        "clippy_pedantic::g.py::style": _item(
+            detector="clippy_pedantic", tier=4
+        ),
+        "smells::h.py::style": _item(tier=3),
+    }
+    expected = {"security::a.py::sqli", "smells::b.py::eval"}
+
+    assert signals.blocking_open_ids(issues) == expected
+    assert signals.count_blocking_open(issues) == len(expected)

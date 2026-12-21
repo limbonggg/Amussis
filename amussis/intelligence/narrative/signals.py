@@ -23,7 +23,6 @@ from amussis.engine.contracts.issues import (
     is_assessment_request,
     is_review_defect_work_item,
     is_review_work_item,
-    is_scoring_excluded_detector,
     normalized_work_item_origin,
 )
 from amussis.engine.contracts.state_reads import (
@@ -32,7 +31,7 @@ from amussis.engine.contracts.state_reads import (
     scan_path_of,
     work_items_of,
 )
-from amussis.engine.state_api import detector_policy
+from amussis.engine.state_api import blocking_open_ids, detector_policy
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
 from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
 from amussis.intelligence.narrative.action_models import ActionItem
@@ -61,8 +60,6 @@ _RISK_SEVERITY_ORDER = {
 
 _HIGH_IGNORE_SUPPRESSION_THRESHOLD = 30.0
 _WONTFIX_GAP_THRESHOLD = 1.0
-_BLOCKING_TIER = 4
-_SECURITY_DETECTOR = "security"
 
 
 def resolve_target_strict_score(
@@ -172,30 +169,8 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
 
 
 def count_blocking_open(issues: Mapping[str, Issue]) -> int:
-    """Count open, unsuppressed work items that must block a stop.
-
-    A blocker is a real finding at tier 4 (major refactor) or from the
-    security detector -- the two classes a saturated pass rate can hide.
-    Assessment requests and synthetic task items are workflow scaffolding,
-    not defects, so they never block. Scoring-excluded detectors carry zero
-    weight, so they cannot lower the target score and never block either:
-    counting them would make the stop rule unsatisfiable (e.g. every Rust
-    project carries tier-4 ``clippy_pedantic`` items).
-    """
-    blocking = 0
-    for issue in issues.values():
-        if issue.get("status") != "open" or issue.get("suppressed"):
-            continue
-        if is_assessment_request(issue) or (
-            normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
-        ):
-            continue
-        detector = issue.get("detector")
-        if is_scoring_excluded_detector(detector):
-            continue
-        if issue.get("tier") == _BLOCKING_TIER or detector == _SECURITY_DETECTOR:
-            blocking += 1
-    return blocking
+    """Count the shared open blocker inventory returned by blocker IDs."""
+    return len(blocking_open_ids(issues))
 
 
 def count_open_dimensions(issues: dict) -> int:
@@ -489,6 +464,7 @@ __all__ = [
     "compute_strict_target",
     "compute_verification_step",
     "compute_why_now",
+    "blocking_open_ids",
     "count_blocking_open",
     "count_open_by_detector",
     "count_open_dimensions",

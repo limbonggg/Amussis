@@ -47,9 +47,12 @@ from amussis.engine._state.filtering import (
     path_scoped_issues,
 )
 from amussis.engine.contracts.issues import (
+    SYNTHETIC_TASK_ORIGIN,
     Issue,
     is_assessment_request,
     is_review_work_item,
+    is_scoring_excluded_detector,
+    normalized_work_item_origin,
     utc_now,
 )
 from amussis.engine.contracts.state_reads import (
@@ -91,6 +94,34 @@ from amussis.engine._scoring.results.core import (
 from amussis.engine._scoring.results.health import compute_health_score
 from amussis.engine._scoring.detection import merge_potentials, potential_value
 from amussis.engine._scoring.potential_records import build_score_evidence
+
+
+_BLOCKING_TIER = 4
+_SECURITY_DETECTOR = "security"
+
+
+def blocking_open_ids(issues: Mapping[str, Issue]) -> set[str]:
+    """Return IDs of open, unsuppressed findings that must block a stop.
+
+    Tier-4 and security findings block unless they are assessment requests,
+    synthetic task items, or detectors whose zero scoring weight makes them
+    unable to lower the target score. The queue and stop gate share this
+    predicate so their blocker inventories cannot drift.
+    """
+    blocking: set[str] = set()
+    for issue_id, issue in issues.items():
+        if issue.get("status") != "open" or issue.get("suppressed"):
+            continue
+        if is_assessment_request(issue) or (
+            normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
+        ):
+            continue
+        detector = issue.get("detector")
+        if is_scoring_excluded_detector(detector):
+            continue
+        if issue.get("tier") == _BLOCKING_TIER or detector == _SECURITY_DETECTOR:
+            blocking.add(issue_id)
+    return blocking
 
 
 def _is_incomplete_record(value: object) -> bool:
@@ -296,6 +327,7 @@ __all__ = [
     "ScanDiff",
     "ScoreSnapshot",
     "StateModel",
+    "blocking_open_ids",
     "build_score_evidence",
     "coerce_assessment_score",
     "compute_health_score",

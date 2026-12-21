@@ -29,6 +29,7 @@ from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
     review_blockers, scored_dimensions,
 )
+from amussis.engine.state_api import blocking_open_ids
 from amussis.engine.contracts.state_reads import (
     scan_path_of,
     subjective_synthesis_suppressed,
@@ -145,19 +146,22 @@ def has_executable_objective_work(
         chronic=False,
         forced_ids=_live_planned_queue_ids(plan),
     )
-    suppressed_ids = suppressed_issue_ids(
-        path_scoped_issues(
-            work_items_of(state) or coerce_mapping(state.get("issues")),
-            scan_path_of(state),
-        )
+    scoped_issues = path_scoped_issues(
+        work_items_of(state) or coerce_mapping(state.get("issues")),
+        scan_path_of(state),
     )
+    suppressed_ids = suppressed_issue_ids(scoped_issues)
+    blocker_ids = blocking_open_ids(scoped_issues)
     objective_ids = {
         str(item.get("id", ""))
         for item in items
         if _is_objective_item(item, skipped_ids=skipped_ids)
     }
     executable_ids = _executable_objective_ids(
-        objective_ids, plan, suppressed_ids=suppressed_ids
+        objective_ids,
+        plan,
+        suppressed_ids=suppressed_ids,
+        always_executable_ids=blocker_ids,
     )
     executable_review_ids = {
         str(item.get("id", ""))
@@ -315,6 +319,7 @@ def _build_item_partitions(
         scan_path,
     )
     suppressed_ids = suppressed_issue_ids(scoped_issues)
+    blocker_ids = blocking_open_ids(scoped_issues)
 
     all_issue_items = build_issue_items(
         state,
@@ -333,6 +338,7 @@ def _build_item_partitions(
         {item.get("id", "") for item in objective_items},
         effective_plan,
         suppressed_ids=suppressed_ids,
+        always_executable_ids=blocker_ids,
     )
     all_clustered_ids = _all_cluster_issue_ids(effective_plan)
     if (

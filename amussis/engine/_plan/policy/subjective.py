@@ -34,6 +34,7 @@ from amussis.engine.scan_path_option import (
     _ScanPathFromState,
 )
 from amussis.engine.confidence_order import CONFIDENCE_ORDER
+from amussis.engine.state_api import blocking_open_ids
 
 NON_OBJECTIVE_DETECTORS: frozenset[str] = frozenset({
     "review", "concerns", "subjective_review", "subjective_assessment",
@@ -131,9 +132,13 @@ def compute_subjective_visibility(
     ]
 
     suppressed_ids = suppressed_issue_ids(issues)
+    blocker_ids = blocking_open_ids(issues)
     objective_count = len(
         _executable_objective_ids(
-            set(objective_issue_ids), plan, suppressed_ids=suppressed_ids
+            set(objective_issue_ids),
+            plan,
+            suppressed_ids=suppressed_ids,
+            always_executable_ids=blocker_ids,
         )
     )
 

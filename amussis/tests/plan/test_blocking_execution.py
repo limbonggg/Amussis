@@ -1,0 +1,181 @@
+"""Blocker findings must remain executable behind queued mechanical work."""
+
+from __future__ import annotations
+
+from amussis.engine._plan.policy.subjective import compute_subjective_visibility
+from amussis.engine._plan.schema import (
+    empty_plan,
+    executable_objective_ids,
+    is_judgment_detector,
+)
+from amussis.engine._work_queue.core import QueueBuildOptions
+from amussis.engine._work_queue.plan_policy import build_execution_queue
+from amussis.engine._work_queue.snapshot import build_queue_snapshot
+from amussis.engine.work_queue import has_executable_objective_work
+from amussis.intelligence.narrative import signals
+
+_SECURITY_ID = "security::src/app.py::sqli"
+_T4_AUTO_QUEUE_ID = "satd::src/app.py::todo"
+_MECHANICAL_ID = "unused::src/app.py::import"
+
+
+def _issue(issue_id: str, detector: str, tier: int) -> dict:
+    return {
+        "id": issue_id,
+        "detector": detector,
+        "status": "open",
+        "file": "src/app.py",
+        "tier": tier,
+        "confidence": "high",
+        "summary": issue_id,
+        "detail": {},
+        "work_item_kind": "mechanical_defect",
+        "origin": "scan",
+    }
+
+
+def _state() -> dict:
+    issues = {
+        _SECURITY_ID: _issue(_SECURITY_ID, "security", 2),
+        _T4_AUTO_QUEUE_ID: _issue(_T4_AUTO_QUEUE_ID, "satd", 4),
+        _MECHANICAL_ID: _issue(_MECHANICAL_ID, "unused", 3),
+    }
+    return {
+        "issues": issues,
+        "work_items": issues,
+        "scan_count": 1,
+        "scan_path": "src",
+    }
+
+
+def _queued_mechanical_plan() -> dict:
+    plan = empty_plan()
+    plan["queue_order"] = [_MECHANICAL_ID]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["refresh_state"] = {"lifecycle_phase": "execute"}
+    return plan
+
+
+def test_snapshot_and_next_serve_security_and_tier_four_blockers() -> None:
+    state = _state()
+    plan = _queued_mechanical_plan()
+    expected_blockers = {_SECURITY_ID, _T4_AUTO_QUEUE_ID}
+
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert expected_blockers <= {
+        item["id"] for item in snapshot.execution_items
+    }
+    assert has_executable_objective_work(state, plan) is True
+
+    queue = build_execution_queue(
+        state, options=QueueBuildOptions(count=None, plan=plan)
+    )
+    assert expected_blockers <= {item["id"] for item in queue["items"]}
+
+
+def test_stop_gate_and_executable_set_share_blocker_ids() -> None:
+    issues = _state()["work_items"]
+    blocker_ids = signals.blocking_open_ids(issues)
+
+    assert blocker_ids == {_SECURITY_ID, _T4_AUTO_QUEUE_ID}
+    assert signals.count_blocking_open(issues) == len(blocker_ids)
+    assert blocker_ids <= executable_objective_ids(
+        set(issues),
+        _queued_mechanical_plan(),
+        always_executable_ids=blocker_ids,
+    )
+
+
+def test_executable_work_detects_blocker_behind_stale_queue() -> None:
+    issue = _issue(_T4_AUTO_QUEUE_ID, "satd", 4)
+    state = {
+        "issues": {issue["id"]: issue},
+        "work_items": {issue["id"]: issue},
+        "scan_count": 1,
+        "scan_path": "src",
+    }
+    plan = empty_plan()
+    plan["queue_order"] = ["stale::mechanical"]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["refresh_state"] = {"lifecycle_phase": "execute"}
+
+    assert has_executable_objective_work(state, plan) is True
+
+
+def test_queued_review_does_not_hide_blocker_from_executable_work() -> None:
+    review_id = "review::src/app.py::ownership"
+    review = _issue(review_id, "review", 3)
+    review.update(
+        work_item_kind="review_defect",
+        origin="review_import",
+        detail={"dimension": "design_coherence"},
+    )
+    blocker = _issue(_T4_AUTO_QUEUE_ID, "satd", 4)
+    state = {
+        "issues": {review_id: review, _T4_AUTO_QUEUE_ID: blocker},
+        "work_items": {review_id: review, _T4_AUTO_QUEUE_ID: blocker},
+        "scan_count": 1,
+        "scan_path": "src",
+    }
+    plan = empty_plan()
+    plan["queue_order"] = [review_id]
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["refresh_state"] = {"lifecycle_phase": "execute"}
+
+    assert has_executable_objective_work(state, plan) is True
+    snapshot = build_queue_snapshot(state, plan=plan)
+    execution_ids = {item["id"] for item in snapshot.execution_items}
+    backlog_ids = {item["id"] for item in snapshot.backlog_items}
+    assert review_id in execution_ids
+    assert _T4_AUTO_QUEUE_ID in execution_ids
+    assert _T4_AUTO_QUEUE_ID not in backlog_ids
+
+
+def test_always_executable_ids_include_blocker_but_not_skipped_or_non_objectives() -> None:
+    plan = _queued_mechanical_plan()
+    objective_ids = {_T4_AUTO_QUEUE_ID, _MECHANICAL_ID}
+
+    assert executable_objective_ids(
+        objective_ids,
+        plan,
+        always_executable_ids={_T4_AUTO_QUEUE_ID},
+    ) == {_T4_AUTO_QUEUE_ID, _MECHANICAL_ID}
+    assert executable_objective_ids(
+        {_MECHANICAL_ID},
+        plan,
+        always_executable_ids={_T4_AUTO_QUEUE_ID},
+    ) == {_MECHANICAL_ID}
+
+    plan["skipped"] = {_T4_AUTO_QUEUE_ID: {"kind": "temporary"}}
+    assert executable_objective_ids(
+        objective_ids,
+        plan,
+        always_executable_ids={_T4_AUTO_QUEUE_ID},
+    ) == {_MECHANICAL_ID}
+
+
+def test_tier_four_auto_queue_detector_remains_queue_driven_by_default() -> None:
+    """satd is tier 4 and auto_queue, so it is not a judgment detector."""
+    assert is_judgment_detector("satd") is False
+    plan = _queued_mechanical_plan()
+
+    assert executable_objective_ids(
+        {_T4_AUTO_QUEUE_ID, _MECHANICAL_ID}, plan
+    ) == {_MECHANICAL_ID}
+
+
+def test_always_executable_ids_leave_tier_three_auto_queue_work_gated() -> None:
+    unqueued_auto_queue_id = "unused::src/app.py::other"
+    plan = _queued_mechanical_plan()
+
+    assert executable_objective_ids(
+        {_T4_AUTO_QUEUE_ID, _MECHANICAL_ID, unqueued_auto_queue_id},
+        plan,
+        always_executable_ids={_T4_AUTO_QUEUE_ID},
+    ) == {_T4_AUTO_QUEUE_ID, _MECHANICAL_ID}
+
+
+def test_subjective_visibility_includes_always_executable_blocker() -> None:
+    policy = compute_subjective_visibility(_state(), plan=_queued_mechanical_plan())
+
+    assert policy.objective_count == 3
