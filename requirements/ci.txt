@@ -28,10 +28,10 @@
 
 pip==26.3.1
 pytest==9.2.0
-PyYAML==6.0.4
-mypy==2.4.1
-ruff==0.17.7
-import-linter==2.17
+PyYAML==6.0.5
+mypy==2.5.0
+ruff==0.17.8
+import-linter==2.18
 build==1.6.1
 twine==7.0.0
 setuptools==84.2.1
@@ -43,7 +43,7 @@ cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
 cryptography==51.0.1
-docutils==0.23.1
+docutils==0.23.2
 grimp==3.21
 id==1.6.1
 idna==3.22
@@ -58,7 +58,7 @@ colorama==0.4.6; sys_platform == "win32"
 keyring==25.7.0
 lazy-importer==0.1.0
 librt==0.17.0
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
 mdurl==0.1.2
 more-itertools==11.2.1
 mypy_extensions==1.2.0
@@ -76,5 +76,5 @@ rfc3986==2.0.0
 rich==15.0.0
 SecretStorage==3.5.0; sys_platform == "linux"
 typing_extensions==4.16.0
-urllib3==2.8.0
+urllib3==2.8.1
 zipp==4.1.2
