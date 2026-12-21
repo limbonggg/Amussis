@@ -347,9 +347,9 @@ contributes `0.5` reduced weight out of `5.0`, so confidence is `0.9`, not the
 reduced detector's lower individual confidence. Weighted `score_confidence`
 detector entries carry `weight` and `weight_share`, the latter being the
 detector's configured share of the total measured-or-declared weight; when
-present, the scan text names the reduced detectors with that share (the
-integrity block lists the first three; the per-detector warnings list the
-rest). Canonical `scan_coverage` records are not rewritten.
+present, the integrity block names up to three reduced detectors with that
+share, and every reduced detector keeps its own warning line (without the
+share). Canonical `scan_coverage` records are not rewritten.
 
 When one detector loses coverage more than once in a scan, the losses merge into
 that detector's single record: `status` stays `reduced`, `confidence` is the
