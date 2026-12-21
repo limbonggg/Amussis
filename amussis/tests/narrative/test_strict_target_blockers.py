@@ -146,3 +146,25 @@ def test_rendering_does_not_repeat_the_blocker_warning() -> None:
     texts = [text for text, _style in lines]
     assert texts.count(f"  * {warning}") == 1
     assert sum("blocker" in text for text in texts) == 1
+
+
+def test_next_narrative_threads_blockers_into_strict_target() -> None:
+    from amussis.intelligence.narrative.core import (
+        NarrativeContext,
+        compute_narrative,
+    )
+    from amussis.state import empty_state
+
+    state = empty_state()
+    state["work_items"] = {
+        item["id"]: item
+        for item in (
+            _item(detector="security", tier=3),
+            _item(tier=4),
+            _item(tier=3),
+        )
+    }
+
+    narrative = compute_narrative(state, NarrativeContext(command="status"))
+
+    assert narrative["strict_target"]["blocking_open"] == 2
