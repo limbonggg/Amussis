@@ -59,3 +59,42 @@ def test_resolve_import_spec_handles_relative_import(tmp_path):
         )
 
     assert resolved == str(source.resolve())
+
+
+def test_resolve_import_spec_resolves_bare_import_against_test_dir(tmp_path):
+    test_file = tmp_path / "test" / "service_test.dart"
+    helper = tmp_path / "test" / "helpers.dart"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("int helper() => 1;")
+    test_file.write_text("import 'helpers.dart';")
+
+    production = {str(helper.resolve())}
+    with patch(
+        "amussis.languages.dart.test_coverage.get_project_root",
+        return_value=tmp_path,
+    ):
+        resolved = dart_cov.resolve_import_spec(
+            "helpers.dart", str(test_file), production
+        )
+
+    assert resolved == str(helper.resolve())
+
+
+def test_resolve_import_spec_falls_back_to_lib_for_bare_import(tmp_path):
+    test_file = tmp_path / "test" / "service_test.dart"
+    source = tmp_path / "lib" / "service.dart"
+    source.parent.mkdir(parents=True)
+    source.write_text("class Service {}")
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("import 'service.dart';")
+
+    production = {str(source.resolve())}
+    with patch(
+        "amussis.languages.dart.test_coverage.get_project_root",
+        return_value=tmp_path,
+    ):
+        resolved = dart_cov.resolve_import_spec(
+            "service.dart", str(test_file), production
+        )
+
+    assert resolved == str(source.resolve())

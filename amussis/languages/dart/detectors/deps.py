@@ -51,6 +51,9 @@ def _resolve_import(
     elif cleaned.startswith("/"):
         candidates.append((project_root / cleaned.lstrip("/")).resolve())
     else:
+        # A bare spec is relative to the importing library's URI, so the
+        # source directory wins; lib/ stays as the historical fallback.
+        candidates.append((source_file.parent / cleaned).resolve())
         candidates.append((project_root / "lib" / cleaned).resolve())
 
     for candidate in candidates:

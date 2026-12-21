@@ -21,7 +21,7 @@ from amussis.languages._framework.base.parse_helpers import (
 DART_FILE_EXCLUSIONS = ["build", ".dart_tool", ".fvm", ".git", "node_modules"]
 
 _FUNC_DECL_RE = re.compile(
-    r"(?m)^\s*"
+    r"(?m)^[ \t]*"
     r"(?:(?:@[\w\.\(\),<>\s]++)\s*+)*"
     r"(?:(?:external|static|final|const|factory|late|required|covariant)\s++)*"
     r"(?:[A-Za-z_]\w*(?:<[^>{}]+>)?\??\s++)?"

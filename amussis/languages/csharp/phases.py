@@ -24,7 +24,11 @@ from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     LangRuntimeContract,
 )
-from amussis.languages.csharp.detectors.deps import ROSLYN_CAPABILITIES, build_dep_graph
+from amussis.languages.csharp.detectors.deps import (
+    ROSLYN_ANALYSIS_FAILED_REASON,
+    ROSLYN_CAPABILITIES,
+    build_dep_graph_with_status,
+)
 from amussis.languages.csharp.extractors import extract_csharp_classes
 from amussis.state_io import Issue
 
@@ -196,6 +200,7 @@ def phase_coupling(
         # deps._build_dep_graph_roslyn also resolves this operator env;
         # mirror it so an env-only Roslyn refusal records coverage too.
         roslyn_cmd = os.environ.get("AMUSSIS_CSHARP_ROSLYN_CMD", "").strip()
+    refusal: str | None = None
     if roslyn_cmd:
         refusal = tool_execution_refusal(ROSLYN_CAPABILITIES)
         if refusal is not None:
@@ -224,13 +229,51 @@ def phase_coupling(
                     ),
                 )
 
-    def _build(p):
-        return build_dep_graph(p, roslyn_cmd=(roslyn_cmd or None))
+    roslyn_failures: list[str] = []
 
-    return run_coupling_phase(
+    def _build(p):
+        graph, roslyn_failure = build_dep_graph_with_status(
+            p, roslyn_cmd=(roslyn_cmd or None)
+        )
+        if roslyn_failure is not None:
+            roslyn_failures.append(roslyn_failure)
+        return graph
+
+    issues, potentials = run_coupling_phase(
         path,
         lang,
         build_dep_graph_fn=_build,
         log_fn=log,
         post_process_fn=_apply_csharp_actionability_gates,
     )
+
+    if roslyn_failures and refusal is None:
+        # A configured Roslyn analysis that failed leaves the heuristic
+        # graph in place; without this record the fallback would read as the
+        # configured analysis's clean result.
+        failure = roslyn_failures[0]
+        for detector in ("single_use", "cycles", "orphaned"):
+            _record_detector_coverage(
+                lang,
+                DetectorCoverageStatus(
+                    detector=detector,
+                    status="reduced",
+                    confidence=0.5,
+                    summary=(
+                        "Roslyn dependency analysis failed "
+                        f"({failure}); the static graph was used instead."
+                    ),
+                    impact=(
+                        "Coupling results may be less precise than the "
+                        "configured Roslyn analysis for this scan."
+                    ),
+                    remediation=(
+                        "Check that the configured roslyn_cmd runs on this "
+                        "project and emits its JSON graph, or unset it to use "
+                        "the static graph intentionally."
+                    ),
+                    tool="roslyn_cmd",
+                    reason=ROSLYN_ANALYSIS_FAILED_REASON,
+                ),
+            )
+    return issues, potentials

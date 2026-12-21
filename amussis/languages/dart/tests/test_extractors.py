@@ -21,3 +21,25 @@ bool validate(Input input) {
 
     assert [fn.name for fn in functions] == ["validate"]
     assert "input.isValid()" in functions[0].body
+
+
+def test_extract_dart_function_after_blank_lines_starts_at_declaration(tmp_path):
+    source = tmp_path / "lib" / "app.dart"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "int first() {\n"
+        "  return 1;\n"
+        "}\n"
+        "\n"
+        "\n"
+        "int second() {\n"
+        "  return 2;\n"
+        "}\n"
+    )
+
+    functions = extract_dart_functions(str(source))
+
+    by_name = {function.name: function for function in functions}
+    assert by_name["second"].line == 6
+    assert by_name["second"].body.startswith("int second")
+    assert "return 2;" in by_name["second"].body

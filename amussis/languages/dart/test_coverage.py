@@ -84,6 +84,9 @@ def resolve_import_spec(
     elif cleaned.startswith("/"):
         candidates.append((project_root / cleaned.lstrip("/")).resolve())
     else:
+        # Bare specs resolve against the importing library first (Dart URI
+        # semantics), with lib/ kept as the historical fallback.
+        candidates.append((Path(test_path).parent / cleaned).resolve())
         candidates.append((project_root / "lib" / cleaned).resolve())
 
     for candidate in candidates:

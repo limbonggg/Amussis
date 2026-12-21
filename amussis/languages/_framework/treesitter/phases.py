@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
 GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable"
+UNUSED_IMPORTS_UNSUPPORTED_REASON = "lang_not_supported"
 
 
 def _phase_file_list(path: Path, lang: LangRuntimeContract) -> list[str]:
@@ -140,6 +141,40 @@ def _record_parse_read_failures(
             "Fix the file permissions or remove the broken path, then rerun scan."
         ),
         reason="unreadable_file",
+    )
+    _record_detector_coverage(lang, record)
+
+
+def _record_unused_imports_unsupported(
+    lang: LangRuntimeContract, spec: TreeSitterLangSpec
+) -> None:
+    """Report a language whose imports the unused detector cannot decide.
+
+    Returning ``([], 0)`` for a grammar that binds a whole library (Dart)
+    reads downstream as a clean result from a detector that never looked.
+    The phase still runs so this record can say so; the detector id is the
+    registered ``unused`` one so the reduction is attributed to that detector.
+    """
+    if not isinstance(getattr(lang, "detector_coverage", None), dict):
+        return
+    grammar = str(getattr(spec, "grammar", "") or "this language")
+    record = DetectorCoverageStatus(
+        detector="unused",
+        status="reduced",
+        confidence=0.0,
+        summary=(
+            f"Unused imports did not run for the '{grammar}' grammar: import "
+            "usage cannot be decided from syntax alone."
+        ),
+        impact=(
+            f"Unused import findings for {grammar} files are missing from this "
+            "scan; their clean result is not evidence of clean code."
+        ),
+        remediation=(
+            "Use the language's native analyzer for unused imports; no "
+            "Amussis action can recover this signal."
+        ),
+        reason=UNUSED_IMPORTS_UNSUPPORTED_REASON,
     )
     _record_detector_coverage(lang, record)
 
@@ -323,7 +358,12 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
     def run(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
         from amussis.languages._framework.treesitter.analysis.unused_imports import (
             detect_unused_imports,
+            unused_imports_supported,
         )
+
+        if not unused_imports_supported(spec):
+            _record_unused_imports_unsupported(lang, spec)
+            return [], {}
 
         file_list = _phase_file_list(path, lang)
         issues: list[Issue] = []

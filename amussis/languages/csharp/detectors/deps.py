@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 # operator's ``roslyn_cmd`` template (env / --lang-opt), not a fixed
 # built-in descriptor, so ``cli`` is the consent an untrusted scan needs.
 ROSLYN_CAPABILITIES = ("cli",)
+ROSLYN_ANALYSIS_FAILED_REASON = "roslyn_analysis_failed"
 _DEFAULT_ROSLYN_TIMEOUT_SECONDS = 20
 _MIB_BYTES = 1 << 20
 _DEFAULT_ROSLYN_MAX_OUTPUT_BYTES = 5 * _MIB_BYTES
@@ -155,20 +156,26 @@ def _build_roslyn_command(roslyn_cmd: str, path: Path) -> list[str] | None:
 
 def _build_dep_graph_roslyn(
     path: Path, roslyn_cmd: str | None = None
-) -> dict[str, dict] | None:
-    """Try optional Roslyn-backed graph command, return None on fallback."""
+) -> tuple[dict[str, dict] | None, str | None]:
+    """Try the optional Roslyn-backed graph, returning (graph, failure reason).
+
+    ``(None, None)`` means Roslyn was not configured, or its execution was
+    refused -- the coupling phase records that refusal itself. ``(None,
+    reason)`` means the configured analysis ran and failed, so the caller can
+    record that the heuristic graph is a fallback, not the configured analysis.
+    """
     resolved_roslyn_cmd = (roslyn_cmd or "").strip()
     if not resolved_roslyn_cmd:
         resolved_roslyn_cmd = os.environ.get("AMUSSIS_CSHARP_ROSLYN_CMD", "").strip()
     roslyn_cmd = resolved_roslyn_cmd
     if not roslyn_cmd:
-        return None
+        return None, None
 
     cmd = _build_roslyn_command(roslyn_cmd, path)
     if not cmd:
-        return None
+        return None, "the configured Roslyn command could not be parsed into argv"
     if tool_execution_refusal(ROSLYN_CAPABILITIES) is not None:
-        return None
+        return None, None
     timeout_seconds = _resolve_env_int(
         "AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS",
         _DEFAULT_ROSLYN_TIMEOUT_SECONDS,
@@ -192,10 +199,12 @@ def _build_dep_graph_roslyn(
             max_output_bytes=max_output_bytes,
             scan_root=path,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except subprocess.TimeoutExpired:
+        return None, f"the Roslyn command timed out after {timeout_seconds}s"
+    except OSError as exc:
+        return None, f"the Roslyn command could not run: {exc}"
     if proc.returncode != 0:
-        return None
+        return None, f"the Roslyn command exited with status {proc.returncode}"
     stdout_bytes = proc.stdout or b""
     # Truncation means the kept bytes are a prefix, not the report:
     # never parse it (a complete JSON document inside the budget
@@ -203,17 +212,20 @@ def _build_dep_graph_roslyn(
     # to the heuristic path exactly like an oversize report. The
     # length check remains for runners that return uncapped bytes.
     if getattr(proc, "output_truncated", False) or len(stdout_bytes) > max_output_bytes:
-        return None
+        return None, "the Roslyn report exceeded the output budget"
     payload_text = stdout_bytes.decode("utf-8", errors="replace").strip()
     if not payload_text:
-        return None
+        return None, "the Roslyn command produced no output"
     try:
         payload = json.loads(payload_text)
     except json.JSONDecodeError:
-        return None
+        return None, "the Roslyn report was not valid JSON"
     if not isinstance(payload, dict):
-        return None
-    return _parse_roslyn_graph_payload(payload)
+        return None, "the Roslyn report was not a JSON object"
+    graph = _parse_roslyn_graph_payload(payload)
+    if graph is None:
+        return None, "the Roslyn report contained no usable dependency graph"
+    return graph, None
 
 
 def _link_razor_views(
@@ -297,12 +309,8 @@ def _link_razor_views(
             entrypoint_files.add(source)
 
 
-def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict]:
-    """Build a C# dependency graph compatible with shared graph detectors."""
-    roslyn_graph = _build_dep_graph_roslyn(path, roslyn_cmd=roslyn_cmd)
-    if roslyn_graph is not None:
-        return roslyn_graph
-
+def _build_static_dep_graph(path: Path) -> dict[str, dict]:
+    """Build the heuristic graph from C# sources, Razor views and projects."""
     graph: dict[str, dict] = defaultdict(lambda: {"imports": set(), "importers": set()})
 
     cs_files = find_csharp_files(path)
@@ -443,6 +451,26 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
         graph[source]["importers"].add("__entrypoint__")
 
     return finalize_graph(dict(graph))
+
+
+def build_dep_graph_with_status(
+    path: Path, roslyn_cmd: str | None = None
+) -> tuple[dict[str, dict], str | None]:
+    """Build the C# graph, reporting why a configured Roslyn run fell back."""
+    roslyn_graph, roslyn_failure = _build_dep_graph_roslyn(
+        path, roslyn_cmd=roslyn_cmd
+    )
+    if roslyn_graph is not None:
+        return roslyn_graph, None
+    return _build_static_dep_graph(path), roslyn_failure
+
+
+def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict]:
+    """Build a C# dependency graph compatible with shared graph detectors."""
+    graph, _roslyn_failure = build_dep_graph_with_status(
+        path, roslyn_cmd=roslyn_cmd
+    )
+    return graph
 
 
 def resolve_roslyn_cmd_from_args(args) -> str | None:

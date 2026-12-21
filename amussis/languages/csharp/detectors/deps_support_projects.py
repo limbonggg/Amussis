@@ -7,8 +7,12 @@ import logging
 
 try:
     import defusedxml.ElementTree as _element_tree
+
+    _DEFUSED_XML = True
 except ModuleNotFoundError:  # pragma: no cover
     import xml.etree.ElementTree as _element_tree  # nosec B405
+
+    _DEFUSED_XML = False
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
@@ -16,6 +20,13 @@ from amussis.languages.csharp.extractors import CSHARP_FILE_EXCLUSIONS
 
 logger = logging.getLogger(__name__)
 ET = _element_tree
+
+if not _DEFUSED_XML:  # pragma: no cover
+    logger.warning(
+        "defusedxml is not installed; .csproj parsing falls back to the "
+        "standard-library XML parser, which does not defuse entity expansion. "
+        "Install the csharp-xml extra to harden it."
+    )
 
 _PROJECT_EXCLUSIONS = set(CSHARP_FILE_EXCLUSIONS) | {".git"}
 
