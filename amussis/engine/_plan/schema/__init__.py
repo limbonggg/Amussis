@@ -194,7 +194,7 @@ def executable_objective_ids(
         for issue_id in all_objective_ids
         if is_judgment_detector(issue_id.partition("::")[0])
     } - skipped_ids
-    queued_objective_ids = all_objective_ids & queued_entries
+    queued_objective_ids = (all_objective_ids & queued_entries) - suppressed_ids
     if queued_objective_ids:
         return queued_objective_ids | judgment
     if not substantive_ids:

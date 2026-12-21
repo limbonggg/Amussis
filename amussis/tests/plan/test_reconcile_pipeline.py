@@ -228,6 +228,30 @@ def test_executable_objective_ids_unservable_queued_id_is_not_ownership() -> Non
     ) == objective_ids
 
 
+def test_executable_objective_ids_suppressed_queued_objective_is_not_served() -> None:
+    """A suppressed queued objective is not queue ownership.
+
+    ``queued_objective_ids`` intersected the queue with every objective ID
+    and only then ignored suppression, so a suppressed entry that was
+    itself an objective came back as executable while ``build_issue_items``
+    refused to serve it. Subtracting the caller's suppressed set keeps the
+    intersection honest without touching stale or sibling-owned entries.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = ["unused::a.py::old", "satd::c.py::todo"]
+    objective_ids = {
+        "unused::a.py::old",
+        "satd::c.py::todo",
+        "exports::b.py::new_public_api",
+    }
+
+    result = executable_objective_ids(
+        objective_ids, plan, suppressed_ids={"unused::a.py::old"}
+    )
+
+    assert result == {"satd::c.py::todo"}
+
+
 def test_suppressed_queued_id_does_not_hide_open_objective_from_next() -> None:
     """End-to-end probe: a suppressed queue entry cannot own the phase.
 

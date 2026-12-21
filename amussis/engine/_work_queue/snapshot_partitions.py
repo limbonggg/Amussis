@@ -5,7 +5,7 @@ Split from ``amussis.engine._work_queue.snapshot``, which stays the facade.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from amussis.engine.plan_state import SUBJECTIVE_PREFIX, PlanModel
@@ -19,6 +19,7 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine.contracts.issues import (
     counts_toward_objective_backlog, is_assessment_request, is_review_work_item,
+    suppressed_issue_ids,
 )
 from amussis.engine._work_queue.execution_merge import (
     _executable_review_issue_items, _merge_execution_candidates,
@@ -65,20 +66,6 @@ def _is_fresh_boundary(plan: PlanModel | None) -> bool:
     if not scores:
         return True
     return isinstance(scores, dict) and bool(scores.get("reset"))
-
-
-def _suppressed_issue_ids(issues: Mapping[str, Any]) -> set[str]:
-    """Return suppressed record IDs: open in state but unservable.
-
-    The gate needs them because a suppressed entry can stay in
-    ``queue_order`` while ``build_issue_items`` skips it; counting it
-    as substantive ownership would hide every other objective.
-    """
-    return {
-        issue_id
-        for issue_id, issue in issues.items()
-        if isinstance(issue, dict) and issue.get("suppressed")
-    }
 
 
 def _is_objective_item(item: WorkQueueItem, *, skipped_ids: set[str]) -> bool:
@@ -158,7 +145,7 @@ def has_executable_objective_work(
         chronic=False,
         forced_ids=_live_planned_queue_ids(plan),
     )
-    suppressed_ids = _suppressed_issue_ids(
+    suppressed_ids = suppressed_issue_ids(
         path_scoped_issues(
             work_items_of(state) or coerce_mapping(state.get("issues")),
             scan_path_of(state),
@@ -327,7 +314,7 @@ def _build_item_partitions(
         (coerce_mapping(state.get("work_items")) or coerce_mapping(state.get("issues"))),
         scan_path,
     )
-    suppressed_ids = _suppressed_issue_ids(scoped_issues)
+    suppressed_ids = suppressed_issue_ids(scoped_issues)
 
     all_issue_items = build_issue_items(
         state,

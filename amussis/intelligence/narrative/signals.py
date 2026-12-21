@@ -23,6 +23,7 @@ from amussis.engine.contracts.issues import (
     is_assessment_request,
     is_review_defect_work_item,
     is_review_work_item,
+    is_scoring_excluded_detector,
     normalized_work_item_origin,
 )
 from amussis.engine.contracts.state_reads import (
@@ -176,7 +177,10 @@ def count_blocking_open(issues: Mapping[str, Issue]) -> int:
     A blocker is a real finding at tier 4 (major refactor) or from the
     security detector -- the two classes a saturated pass rate can hide.
     Assessment requests and synthetic task items are workflow scaffolding,
-    not defects, so they never block.
+    not defects, so they never block. Scoring-excluded detectors carry zero
+    weight, so they cannot lower the target score and never block either:
+    counting them would make the stop rule unsatisfiable (e.g. every Rust
+    project carries tier-4 ``clippy_pedantic`` items).
     """
     blocking = 0
     for issue in issues.values():
@@ -186,10 +190,10 @@ def count_blocking_open(issues: Mapping[str, Issue]) -> int:
             normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
         ):
             continue
-        if (
-            issue.get("tier") == _BLOCKING_TIER
-            or issue.get("detector") == _SECURITY_DETECTOR
-        ):
+        detector = issue.get("detector")
+        if is_scoring_excluded_detector(detector):
+            continue
+        if issue.get("tier") == _BLOCKING_TIER or detector == _SECURITY_DETECTOR:
             blocking += 1
     return blocking
 

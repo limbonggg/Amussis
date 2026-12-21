@@ -29,6 +29,10 @@ from amussis.app.commands.scan.reporting.unscored_callout import (  # noqa: F401
 )
 from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
 from amussis.app.commands.helpers.rendering import format_strict_target_progress
+from amussis.intelligence.narrative.signals import (
+    count_blocking_open,
+    scoped_issues,
+)
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
@@ -366,12 +370,22 @@ def show_score_delta(
     _print_score_legend(state, gap)
 
     if target_strict is not None and new.strict is not None:
-        print_strict_target_nudge(
-            new.strict,
-            target_strict,
-            show_next=False,
-            score_confidence_reduced=is_score_confidence_reduced(state),
-        )
+        blocking_open = count_blocking_open(scoped_issues(state))
+        if blocking_open:
+            show_strict_target_progress(
+                {
+                    "target": target_strict,
+                    "current": new.strict,
+                    "blocking_open": blocking_open,
+                }
+            )
+        else:
+            print_strict_target_nudge(
+                new.strict,
+                target_strict,
+                show_next=False,
+                score_confidence_reduced=is_score_confidence_reduced(state),
+            )
 
     _print_integrity_warnings(state)
 

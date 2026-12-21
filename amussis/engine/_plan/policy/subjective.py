@@ -22,7 +22,10 @@ from amussis.engine._plan.schema import (
 )
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
-from amussis.engine.contracts.issues import counts_toward_objective_backlog
+from amussis.engine.contracts.issues import (
+    counts_toward_objective_backlog,
+    suppressed_issue_ids,
+)
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import (
@@ -127,11 +130,7 @@ def compute_subjective_visibility(
         and issue_id not in skipped_ids
     ]
 
-    suppressed_ids = {
-        issue_id
-        for issue_id, issue in issues.items()
-        if isinstance(issue, dict) and issue.get("suppressed")
-    }
+    suppressed_ids = suppressed_issue_ids(issues)
     objective_count = len(
         _executable_objective_ids(
             set(objective_issue_ids), plan, suppressed_ids=suppressed_ids

@@ -15,6 +15,7 @@ from amussis.app.commands.helpers.by_language import (
     whole_document_aggregate,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.rendering import format_strict_target_progress
 from amussis.app.commands.helpers.lang import (
     LangResolutionError,
     load_lang_config_read_only,
@@ -212,6 +213,15 @@ def _cmd_status(args: argparse.Namespace) -> None:
         subjective_measures=subjective_measures,
         suppression=suppression,
     )
+    strict_target = compute_strict_target(
+        measured_score_snapshot(state).strict,
+        settings,
+        blocking_open=count_blocking_open(scoped_issues(state)),
+    )
+    if strict_target.get("blocking_open"):
+        lines, _target, _gap = format_strict_target_progress(strict_target)
+        for message, style in lines:
+            print(colorize(message, style))
 
 
 def _status_error_payload(exc: CommandError) -> dict[str, object]:
@@ -299,6 +309,15 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
                 else " | partial scope"
             )
         print(aggregate_line)
+    strict_target = compute_strict_target(
+        (aggregate or {}).get("strict_score"),
+        command_runtime(args, read_only=True).settings,
+        blocking_open=count_blocking_open(scoped_issues(state)),
+    )
+    if strict_target.get("blocking_open"):
+        lines, _target, _gap = format_strict_target_progress(strict_target)
+        for message, style in lines:
+            print(colorize(message, style))
     coverage: dict[str, object] = {}
     for row in rows:
         coverage.update(coerce_mapping(row.get("scan_coverage")))

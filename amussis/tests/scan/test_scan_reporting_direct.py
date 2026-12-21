@@ -154,6 +154,82 @@ def test_show_score_delta_prints_scores_and_wontfix_gap(monkeypatch, capsys):
     assert "gap between overall and strict" in out
 
 
+def test_show_score_delta_renders_blocker_warning_beside_target(monkeypatch, capsys):
+    monkeypatch.setattr(
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
+        lambda _state: state_mod.ScoreSnapshot(
+            overall=90.0,
+            objective=88.0,
+            strict=90.0,
+            verified=89.0,
+        ),
+    )
+    state = {
+        "stats": {"open": 1, "total": 5, "wontfix": 0},
+        "scan_count": 5,
+        "work_items": {
+            "security::a.py::sqli": {
+                "status": "open",
+                "detector": "security",
+                "tier": 2,
+                "file": "a.py",
+            },
+        },
+    }
+
+    scan_reporting_summary_mod.show_score_delta(
+        state,
+        prev_overall=89.0,
+        prev_objective=87.0,
+        prev_strict=89.0,
+        prev_verified=88.0,
+        target_strict=85.0,
+    )
+
+    out = capsys.readouterr().out
+    assert "1 blocker still open" in out
+    assert "Strict target: 85.0/100" in out
+
+
+def test_show_score_delta_without_blockers_keeps_the_nudge(monkeypatch, capsys):
+    monkeypatch.setattr(
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
+        lambda _state: state_mod.ScoreSnapshot(
+            overall=90.0,
+            objective=88.0,
+            strict=90.0,
+            verified=89.0,
+        ),
+    )
+    state = {
+        "stats": {"open": 1, "total": 5, "wontfix": 0},
+        "scan_count": 5,
+        "work_items": {
+            "smells::a.py::style": {
+                "status": "open",
+                "detector": "smells",
+                "tier": 3,
+                "file": "a.py",
+            },
+        },
+    }
+
+    scan_reporting_summary_mod.show_score_delta(
+        state,
+        prev_overall=89.0,
+        prev_objective=87.0,
+        prev_strict=89.0,
+        prev_verified=88.0,
+        target_strict=85.0,
+    )
+
+    out = capsys.readouterr().out
+    assert "Strict 90.0 — target 85.0 reached!" in out
+    assert "blocker" not in out
+
+
 def test_show_score_delta_prints_legend_on_first_scan(monkeypatch, capsys):
     monkeypatch.setattr(
         scan_reporting_summary_mod,

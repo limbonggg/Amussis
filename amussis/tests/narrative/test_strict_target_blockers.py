@@ -111,6 +111,28 @@ def test_count_blocking_open_skips_suppressed_resolved_and_synthetic() -> None:
     assert signals.count_blocking_open(issues) == 1
 
 
+def test_count_blocking_open_skips_scoring_excluded_detectors() -> None:
+    """A zero-weight detector never blocks: it cannot lower the target score.
+
+    ``clippy_pedantic`` is tier 4 but scoring-excluded, so counting it made
+    the documented stop rule unsatisfiable on every Rust project.
+    """
+    issues = {
+        "clippy_pedantic::a.py::style": _item(detector="clippy_pedantic", tier=4),
+    }
+
+    assert signals.count_blocking_open(issues) == 0
+
+
+def test_count_blocking_open_counts_real_security_beside_excluded_detector() -> None:
+    issues = {
+        "clippy_pedantic::a.py::style": _item(detector="clippy_pedantic", tier=4),
+        "security::b.py::sqli": _item(detector="security", tier=2),
+    }
+
+    assert signals.count_blocking_open(issues) == 1
+
+
 def test_rendering_shows_blockers_beside_a_met_target() -> None:
     lines, target, gap = format_strict_target_progress(
         {

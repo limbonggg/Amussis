@@ -116,6 +116,58 @@ def test_status_json_carries_blocking_open(monkeypatch, capsys) -> None:
     assert "2 open blockers" in strict_target["warning"]
 
 
+def test_status_terminal_renders_blocker_warning(monkeypatch, capsys) -> None:
+    """The stop rule must be visible on the terminal surface, not only JSON.
+
+    ``show_strict_target_progress`` had no production caller, so an agent
+    reading ``amussis status`` text never saw the blocker warning that
+    ``status --json`` carries.
+    """
+    import amussis.app.commands.status.flow as flow_mod
+
+    state = _state()
+    _stub_status_support(monkeypatch, state, {"target_strict_score": 85})
+    monkeypatch.setattr(flow_mod, "load_plan", lambda **_kwargs: {})
+    monkeypatch.setattr(flow_mod, "write_status_query", lambda _request: None)
+
+    status_cmd_mod.cmd_status(SimpleNamespace(json=False, lang="python", path="."))
+
+    out = capsys.readouterr().out
+    assert "2 open blockers remain" in out
+
+
+def test_status_terminal_without_blockers_keeps_output_unchanged(
+    monkeypatch, capsys
+) -> None:
+    import amussis.app.commands.status.flow as flow_mod
+
+    state = _state()
+    for issue in state["work_items"].values():
+        if issue["tier"] == 4 or issue["detector"] == "security":
+            issue["status"] = "resolved"
+    _stub_status_support(monkeypatch, state, {"target_strict_score": 85})
+    monkeypatch.setattr(flow_mod, "load_plan", lambda **_kwargs: {})
+    monkeypatch.setattr(flow_mod, "write_status_query", lambda _request: None)
+
+    status_cmd_mod.cmd_status(SimpleNamespace(json=False, lang="python", path="."))
+
+    out = capsys.readouterr().out
+    assert "blocker" not in out
+    assert "Strict target:" not in out
+
+
+def test_by_language_terminal_renders_blocker_warning(monkeypatch, capsys) -> None:
+    state = _state()
+    _stub_status_support(monkeypatch, state, {"target_strict_score": 85})
+    monkeypatch.setattr(status_cmd_mod, "state_path", lambda _args: Path("state.json"))
+    monkeypatch.setattr(status_cmd_mod, "load_state_read_only", lambda _path: state)
+
+    status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
+
+    out = capsys.readouterr().out
+    assert "2 open blockers remain" in out
+
+
 def test_by_language_json_carries_blocking_open(monkeypatch, capsys) -> None:
     state = _state()
     _stub_status_support(monkeypatch, state, {"target_strict_score": 85})
