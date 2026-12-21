@@ -16,6 +16,7 @@ from amussis.engine.gate import (
     GatePolicy,
     _format_score_pair,
     evaluate_gate,
+    state_provenance_warnings,
 )
 
 
@@ -108,6 +109,11 @@ def cmd_gate(args: argparse.Namespace) -> None:
     """Evaluate the project state against policy-as-code quality gate rules."""
     policy = _resolve_policy(args)
     state = command_runtime(args, read_only=True).state
+    for warning in state_provenance_warnings(state):
+        print(
+            colorize(f"  {warning}", "yellow", stream=sys.stderr),
+            file=sys.stderr,
+        )
     result = evaluate_gate(StateSnapshotView.from_state(state), policy)
 
     if _is_json_output(args):

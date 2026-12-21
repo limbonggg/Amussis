@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from amussis.app.commands.gate import cmd_gate
 from amussis.base.exception_sets import StateUnreadableError, UsageError
@@ -20,6 +21,7 @@ from amussis.engine.gate import (
     MAX_POLICY_BYTES,
     GatePolicy,
     evaluate_gate,
+    state_provenance_warnings,
 )
 
 
@@ -290,6 +292,57 @@ class TestQualityGateEngine(unittest.TestCase):
             GatePolicy.from_mapping({"min_strict_score": 10**400})
         with self.assertRaises(ValueError):
             GatePolicy.from_mapping({"min_objective_score": 10**400})
+
+
+class TestStateProvenanceWarnings(unittest.TestCase):
+    def _warnings(self, state: dict[str, object], current: str = "9.9.9") -> tuple[str, ...]:
+        with patch("amussis.engine.gate.current_tool_version", return_value=current):
+            return state_provenance_warnings(state)
+
+    def test_matching_version_and_scan_history_is_silent(self) -> None:
+        state = {
+            "tool_version": "9.9.9",
+            "scan_history": [{"at": "2026-01-01T00:00:00Z"}],
+        }
+        self.assertEqual(self._warnings(state), ())
+
+    def test_mismatched_tool_version_warns(self) -> None:
+        warnings = self._warnings(
+            {"tool_version": "1.2.3", "scan_history": [{"at": "2026-01-01"}]}
+        )
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("1.2.3", warnings[0])
+        self.assertIn("9.9.9", warnings[0])
+        self.assertIn("amussis scan", warnings[0])
+
+    def test_missing_tool_version_warns(self) -> None:
+        warnings = self._warnings({"scan_history": [{"at": "2026-01-01"}]})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("no amussis version", warnings[0])
+
+    def test_missing_scan_evidence_warns(self) -> None:
+        warnings = self._warnings({"tool_version": "9.9.9"})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("no scan history", warnings[0])
+
+    def test_per_language_last_scan_is_scan_evidence(self) -> None:
+        state = {
+            "tool_version": "9.9.9",
+            "scan_metadata": {
+                "python": {"last_scan": "2026-12-01T00:00:00Z"},
+            },
+        }
+        self.assertEqual(self._warnings(state), ())
+
+    def test_scan_count_is_scan_evidence(self) -> None:
+        state = {"tool_version": "9.9.9", "version": 1, "scan_count": 2}
+        self.assertEqual(self._warnings(state), ())
+
+    def test_unreadable_current_version_skips_only_the_version_warning(self) -> None:
+        warnings = self._warnings(
+            {"scan_history": [{"at": "2026-01-01"}]}, current=""
+        )
+        self.assertEqual(warnings, ())
 
 
 class TestGatePolicyLoadFile(unittest.TestCase):
@@ -573,6 +626,73 @@ class TestCmdGateEndToEnd(unittest.TestCase):
             max_coverage_warnings=max_coverage_warnings,
             json=True,
         )
+
+    def _provenance_state(
+        self,
+        *,
+        tool_version: str,
+        history: bool = True,
+        open_t2: int = 0,
+    ) -> dict[str, object]:
+        state = _sample_state(
+            strict_score=95.0,
+            objective_score=96.0,
+            t1_open=0,
+            t2_open=open_t2,
+            suppressed_t1=0,
+            resolved_t1=0,
+            coverage_warnings=0,
+        )
+        state["tool_version"] = tool_version
+        if history:
+            state["scan_history"] = [{"at": "2026-01-01T00:00:00Z"}]
+        else:
+            state.pop("scan_count", None)
+            state.pop("scan_history", None)
+        return state
+
+    def _run_gate_captured(
+        self, state: dict[str, object], *, max_open: int | None = 5
+    ) -> tuple[dict[str, object], str, int]:
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = self._write_state(Path(tmp), state)
+            args = self._clean_gate_args(state_file, max_open=max_open)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            code = 0
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                try:
+                    cmd_gate(args)
+                except SystemExit as exc:
+                    code = int(exc.code or 0)
+            return json.loads(stdout.getvalue()), stderr.getvalue(), code
+
+    def test_cmd_gate_matching_provenance_emits_no_warning(self) -> None:
+        with patch("amussis.engine.gate.current_tool_version", return_value="9.9.9"):
+            payload, stderr, code = self._run_gate_captured(
+                self._provenance_state(tool_version="9.9.9")
+            )
+        self.assertEqual(stderr, "")
+        self.assertTrue(payload["passed"])
+        self.assertEqual(code, 0)
+
+    def test_cmd_gate_mismatched_tool_version_warns_without_changing_verdict(self) -> None:
+        with patch("amussis.engine.gate.current_tool_version", return_value="9.9.9"):
+            payload, stderr, code = self._run_gate_captured(
+                self._provenance_state(tool_version="1.0.0")
+            )
+        self.assertIn("1.0.0", stderr)
+        self.assertIn("9.9.9", stderr)
+        self.assertTrue(payload["passed"])
+        self.assertEqual(code, 0)
+
+    def test_cmd_gate_missing_scan_evidence_warns_without_changing_verdict(self) -> None:
+        with patch("amussis.engine.gate.current_tool_version", return_value="9.9.9"):
+            payload, stderr, code = self._run_gate_captured(
+                self._provenance_state(tool_version="9.9.9", history=False, open_t2=1)
+            )
+        self.assertIn("no scan history", stderr)
+        self.assertTrue(payload["passed"])
+        self.assertEqual(code, 0)
 
     def test_cmd_gate_missing_state_fails_scan_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

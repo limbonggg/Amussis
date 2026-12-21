@@ -36,6 +36,37 @@ overrides the location. The file must stay outside the scanned tree: a file the
 repository can write carries the repository's decisions, so Amussis refuses to
 treat one as authority for code execution, exclusions, or the pass mark.
 
+## State and detector caches
+
+`.amussis/state.json` and the detector cache beside it (`cache.json`) are
+derived artifacts, not authority. Nothing stops a repository from committing
+`.amussis/`, so a state or cache document can arrive with the clone itself and
+must be treated as input from the repository, exactly like its config.
+
+The gate reads strict and objective scores from the persisted state snapshot.
+A crafted or copied `state.json` can therefore present a passing strict score,
+mark issues resolved, or replay fabricated clean detector payloads. The
+`amussis gate` command warns on stderr when the state records a different
+amussis version than the running one, or when it carries no scan history or
+scan metadata evidence.
+The warning is advisory only: it does not change the pass/fail verdict or the
+exit code. A green gate over a checkout you did not scan is still a green
+gate, so judge where the state came from, not just what it says.
+
+The detector cache fingerprint is computed over the cache's own payload. That
+detects corruption — a truncated, partially written, or hand-edited file whose
+fingerprint no longer matches — but not tampering: anyone who can write the
+file can rewrite the payload and the fingerprint together. Loading a cache
+from a tree that also carries a persisted state document logs the same caveat
+once. The shared review-phase cache inside the state document follows the same
+rule: it reuses results on version plus fingerprint, which is an optimization,
+never proof that the cached results came from this checkout.
+
+If you did not produce the `.amussis/` directory in this checkout yourself,
+delete it and rescan, or run `amussis scan` so the state is regenerated from
+the code in front of you. Never commit `.amussis/` as evidence of a passing
+gate, and do not share it between machines or branches as authority.
+
 ## Viewing a repository's attempts
 
 `amussis config migrate --operator-scope` reports the keys a project file tries

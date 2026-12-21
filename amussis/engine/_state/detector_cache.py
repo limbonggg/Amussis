@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,44 @@ from amussis.engine._state.schema_scores import json_default
 __all__ = ["load_detector_cache", "save_detector_cache"]
 
 _DETECTOR_CACHE_FORMAT_VERSION = 2
+
+logger = logging.getLogger(__name__)
+
+# One caveat per state document: every scan loads this cache, and repeating
+# the warning per language would train operators to ignore it.
+_CACHE_CAVEAT_LOGGED: set[Path] = set()
+
+
+def _warn_cache_beside_state(state_path: Path) -> None:
+    """Surface once that a loaded cache is no more trusted than the checkout.
+
+    The cache fingerprint is computed over the cache's own payload, so it
+    detects corruption but not tampering. A tree that ships both a state
+    document and a cache can fabricate both consistently, so the caveat is
+    attached whenever a non-empty cache loads beside persisted state.
+    """
+    state_document = next(
+        (
+            candidate
+            for candidate in (state_path, state_path.with_name("state.json"))
+            if candidate.is_file()
+        ),
+        None,
+    )
+    if state_document is None:
+        return
+    key = state_document.resolve()
+    if key in _CACHE_CAVEAT_LOGGED:
+        return
+    _CACHE_CAVEAT_LOGGED.add(key)
+    logger.warning(
+        "Loading detector cache %s beside persisted state %s: .amussis/ artifacts "
+        "are input, not authority. The fingerprint detects corruption, not "
+        "tampering, and results are only as trustworthy as the checkout that "
+        "produced them.",
+        detector_cache_path(state_path),
+        state_document,
+    )
 
 
 def _lang_key(lang: str | None) -> str:
@@ -135,12 +174,15 @@ def load_detector_cache(
     if wanted is not None:
         subtree = detectors.get(wanted)
         fingerprint = fingerprints.get(wanted, "")
+        if isinstance(subtree, dict) and subtree:
+            _warn_cache_beside_state(state_path)
         return (
             _detector_first({wanted: subtree}) if isinstance(subtree, dict) else {},
             fingerprint if isinstance(fingerprint, str) else "",
         )
     if not detectors:
         return {}, ""
+    _warn_cache_beside_state(state_path)
     return _detector_first(detectors), _envelope_fingerprint(envelope)
 
 
