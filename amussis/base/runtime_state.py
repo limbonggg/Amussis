@@ -99,16 +99,25 @@ class FileTextCache:
         self._total_bytes = 0
 
     def enable(self) -> None:
+        # The file-text cache's enable/disable pair is the scan pass boundary
+        # (``enable_file_cache`` / ``disable_file_cache``), so the path memo
+        # follows it: a pass starts with no resolved paths and ends with none.
         with self._lock:
             self._enabled = True
             self._reset_entries()
             self._local = threading.local()
+            runtime = self._runtime
+        if runtime is not None:
+            runtime.path_memo.enable()
 
     def disable(self) -> None:
         with self._lock:
             self._enabled = False
             self._reset_entries()
             self._local = threading.local()
+            runtime = self._runtime
+        if runtime is not None:
+            runtime.path_memo.disable()
 
     def _evict_to_budget(self) -> None:
         while self._total_bytes > self.max_bytes and self._values:
@@ -180,6 +189,82 @@ class FileTextCache:
             return None
 
 
+_PATH_MEMO_VALUE = str | Path
+
+
+class PathMemo:
+    """Scan-scoped memo for path resolution results.
+
+    Path helpers (``rel``, ``rel_to_project``, ``resolve_path``,
+    ``resolve_scan_file``) are called per file by every detector, and each
+    call runs ``Path.resolve()`` -- a stat per path component. Memoizing their
+    answers removes that repeat work within a pass.
+
+    Invalidation contract
+    ---------------------
+    Entries are only valid for the pass that produced them, exactly like
+    ``FileTextCache``: ``enable_file_cache`` enables the memo and
+    ``disable_file_cache`` drops every entry, so nothing survives into the
+    next scan or the next ``--by-language`` child. Keys carry the helper name
+    and every input that can change the answer (path spelling and the
+    effective project/scan root), so two roots can never share an entry even
+    inside one pass. ``resolve_scan_file`` also probes existence; a file
+    appearing mid-pass is seen on the next pass, not mid-pass, which matches
+    the discovery cache it feeds.
+
+    The memo holds small strings/Paths only, bounded by ``max_entries`` with
+    least-recently-used eviction, so a pathologically large tree cannot grow
+    it without bound.
+    """
+
+    def __init__(self, *, max_entries: int = 32_768) -> None:
+        self._lock = threading.RLock()
+        self._enabled = False
+        self.max_entries = max_entries
+        self._values: OrderedDict[tuple[str, ...], _PATH_MEMO_VALUE] = OrderedDict()
+
+    @property
+    def enabled(self) -> bool:
+        with self._lock:
+            return self._enabled
+
+    def enable(self) -> None:
+        with self._lock:
+            self._enabled = True
+            self._values.clear()
+
+    def disable(self) -> None:
+        with self._lock:
+            self._enabled = False
+            self._values.clear()
+
+    def clear(self) -> None:
+        with self._lock:
+            self._values.clear()
+
+    def get(self, key: tuple[str, ...]) -> _PATH_MEMO_VALUE | None:
+        with self._lock:
+            if not self._enabled:
+                return None
+            value = self._values.get(key)
+            if value is not None:
+                self._values.move_to_end(key)
+            return value
+
+    def put(self, key: tuple[str, ...], value: _PATH_MEMO_VALUE) -> None:
+        with self._lock:
+            if not self._enabled:
+                return
+            if key not in self._values and len(self._values) >= self.max_entries:
+                self._values.popitem(last=False)
+            self._values[key] = value
+            self._values.move_to_end(key)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._values)
+
+
 class SourceFileCache:
     """Small FIFO cache for source-file discovery results.
 
@@ -220,6 +305,7 @@ class RuntimeContext:
     plan_file: Path | None = None
     query_file: Path | None = None
     file_text_cache: FileTextCache = field(default_factory=FileTextCache)
+    path_memo: PathMemo = field(default_factory=PathMemo)
     cache_enabled: bool = False
     treesitter_parse_cache: object | None = None
     source_file_cache: SourceFileCache = field(
@@ -376,6 +462,7 @@ __all__ = [
     "ChildProcessDeadlineExceeded",
     "FileTextReadResult",
     "FileTextCache",
+    "PathMemo",
     "RuntimeContext",
     "SourceFileCache",
     "cap_child_process_timeout",

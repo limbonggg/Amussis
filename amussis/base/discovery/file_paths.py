@@ -10,6 +10,14 @@ import tempfile
 import time
 from pathlib import Path
 
+from amussis.base.discovery.path_resolution import (
+    normalize_path_separators,
+    rel,
+    rel_to_project,
+    resolve_path,
+    resolve_scan_file,
+    safe_relpath,
+)
 from amussis.base.discovery.paths import get_project_root
 
 
@@ -91,104 +99,6 @@ def matches_exclusion(rel_path: str, exclusion: str) -> bool:
             or normalized_path.startswith(pattern + "/")
         )
     return False
-
-
-def normalize_path_separators(path: str) -> str:
-    return path.replace("\\", "/")
-
-
-def safe_relpath(path: str | Path, start: str | Path) -> str:
-    try:
-        return os.path.relpath(str(path), str(start))
-    except ValueError:
-        return str(Path(path).resolve())
-
-
-def rel(path: str | Path, *, project_root: str | Path | None = None) -> str:
-    """Return a normalized project-relative path for a CWD-anchored input.
-
-    A *relative* ``path`` is interpreted against the process CWD (``Path.resolve``
-    semantics), then made relative to the project root. Use this for paths the
-    user supplied on the command line or in a shell, where a relative spelling
-    means "relative to where I am standing".
-
-    Do **not** pass a discovery key (a path already stated relative to the
-    project root, e.g. ``"a.js"`` from file discovery or a detector entry); use
-    :func:`rel_to_project` for those. Re-anchoring such a key at the CWD makes
-    it escape the project (``"../a.js"``) whenever the CWD is not the root.
-    """
-    root = get_project_root(project_root=project_root)
-    resolved = Path(path).resolve()
-    try:
-        return normalize_path_separators(str(resolved.relative_to(root)))
-    except ValueError:
-        return normalize_path_separators(safe_relpath(resolved, root))
-
-
-def rel_to_project(path: str | Path, *, project_root: str | Path | None = None) -> str:
-    """Return a normalized project-relative path for a project-root-anchored input.
-
-    Accepts exactly two input classes:
-
-    * a **discovery key** — a path already relative to the project root
-      (``"a.js"``, ``"pkg/mod.py"``, ``"."``), as produced by file discovery,
-      detectors, issue entries, or review reports;
-    * an **absolute path** inside the project.
-
-    Relative input is anchored at the project root and never at the process CWD,
-    so the result does not depend on where the process was started. An absolute
-    path under the root and its relative spelling yield the same value, which
-    makes the helper idempotent. Input that lies outside the project root falls
-    back to a ``..``-prefixed path via :func:`safe_relpath` instead of raising.
-
-    Use :func:`rel` instead for user-supplied paths whose relative spelling is
-    meant to be resolved against the CWD.
-    """
-    root = get_project_root(project_root=project_root)
-    p = Path(path)
-    resolved = p.resolve() if p.is_absolute() else (root / p).resolve()
-    try:
-        return normalize_path_separators(str(resolved.relative_to(root)))
-    except ValueError:
-        return normalize_path_separators(safe_relpath(resolved, root))
-
-
-def resolve_path(filepath: str, *, project_root: str | Path | None = None) -> str:
-    """Resolve a filepath to absolute, handling both relative and absolute."""
-    p = Path(filepath)
-    if p.is_absolute():
-        return str(p.resolve())
-    return str((get_project_root(project_root=project_root) / filepath).resolve())
-
-
-def resolve_scan_file(
-    filepath: str | Path,
-    *,
-    scan_root: str | Path | None = None,
-    project_root: str | Path | None = None,
-) -> Path:
-    """Resolve a scan file path with explicit scan-root-first semantics.
-
-    Relative file paths are resolved against ``scan_root`` first (when provided)
-    and then against the process project root as a fallback.
-    """
-    p = Path(filepath)
-    if p.is_absolute():
-        return p.resolve()
-
-    root = get_project_root(project_root=project_root)
-    if scan_root is not None:
-        scan_root_path = Path(scan_root)
-        scan_root_abs = (
-            scan_root_path.resolve()
-            if scan_root_path.is_absolute()
-            else (root / scan_root_path).resolve()
-        )
-        scan_candidate = (scan_root_abs / p).resolve()
-        if scan_candidate.exists():
-            return scan_candidate
-
-    return (root / p).resolve()
 
 
 def fsync_dir(directory: Path) -> None:
