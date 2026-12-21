@@ -24,7 +24,7 @@ from amussis.base.exec_resolution import (
     resolve_tool_path,
     split_windows_command,
 )
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import DEFAULT_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
@@ -39,6 +39,20 @@ SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
 ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 
 logger = logging.getLogger(__name__)
+
+TOOL_OUTPUT_CAP_REMEDY = (
+    "reduce the tool's output or rerun with a larger max_output_bytes cap"
+)
+
+
+def output_truncated_message(
+    *, tool: str = "tool", max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES
+) -> str:
+    """Describe truncated output without hiding the bound or its remedy."""
+    return (
+        f"{tool} output exceeded the {max_output_bytes}-byte cap and was "
+        f"truncated; {TOOL_OUTPUT_CAP_REMEDY}"
+    )
 
 
 def _shell_argv(cmd: str) -> list[str]:
@@ -363,7 +377,7 @@ def run_tool_result(
             entries=[],
             status="error",
             error_kind="output_truncated",
-            message="tool output exceeded the size cap and was truncated",
+            message=output_truncated_message(),
             returncode=result.returncode,
         )
     stdout = result.stdout or ""
@@ -477,6 +491,7 @@ def run_tool_result(
 __all__ = [
     "SubprocessRun",
     "ToolRunResult",
+    "output_truncated_message",
     "python_module_launcher",
     "resolve_command_argv",
     "run_tool_result",

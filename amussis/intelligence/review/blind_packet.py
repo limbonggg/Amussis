@@ -21,6 +21,11 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from amussis.intelligence.review.packet.policy import (
+    PACKET_MODE_RETROSPECTIVE,
+    label_packet_import_modes,
+)
+
 # Keys stripped at the packet root (provenance hashes, the narrative block
 # itself, and top-level score anchors). The recursive walk below applies the
 # same set at every depth, so a nested copy under a batch or context section
@@ -86,6 +91,9 @@ _BLIND_ALLOWED_ROOT_KEYS = frozenset(
         "invalid_dimensions",
         "investigation_batches",
         "config",
+        # Safe metadata only: these fields contain no review verdicts.
+        "review_packet_mode",
+        "supported_import_modes",
     }
 )
 
@@ -261,10 +269,16 @@ def _packet_carried_retrospective(packet: dict[str, Any]) -> bool:
     transform, so a blind packet built from a retrospective prepare could not
     be told apart from a clean one - which made the attested-external refusal
     in the import path structurally unreachable. The boolean is carried
-    forward without the history itself, and only when the history held real
-    verdicts: an empty retrospective payload is not contamination.
+    forward without the history itself when the history held real verdicts.
+    An empty retrospective payload is not contamination; an explicit
+    retrospective packet label is also honored so relabelled packets fail
+    closed rather than bypassing the import gate.
     """
-    return history_carried_verdicts(packet.get("historical_review_issues"))
+    return (
+        history_carried_verdicts(packet.get("historical_review_issues"))
+        or packet.get("retrospective_context") is True
+        or packet.get("review_packet_mode") == PACKET_MODE_RETROSPECTIVE
+    )
 
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
@@ -292,6 +306,7 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     }
     if retrospective_carried:
         blind["retrospective_context"] = True
+    label_packet_import_modes(blind, prior_verdicts=retrospective_carried)
 
     holistic = blind.get("holistic_context")
     if isinstance(holistic, dict):

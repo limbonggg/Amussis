@@ -26,7 +26,15 @@ from amussis.intelligence.review.packet.build import (
     build_review_packet_payload,
     build_import_next_command,
 )
-from amussis.intelligence.review.blind_packet import blind_workflow
+from amussis.intelligence.review.blind_packet import (
+    blind_workflow,
+    history_carried_verdicts,
+)
+from amussis.intelligence.review.packet.policy import (
+    PACKET_MODE_BLIND,
+    PACKET_MODE_RETROSPECTIVE,
+    packet_import_mode_message,
+)
 from amussis.intelligence.review.dimensions.parse import parse_dimension_list
 from amussis.intelligence.review.importing.policy import (
     BLIND_PROVENANCE_KIND,
@@ -126,11 +134,10 @@ def do_prepare(
             colorize(
                 f"\n  WARNING: {REVIEW_ANCHOR_ENV} is unset or shorter than 32 "
                 "characters; the blind packet has no HMAC anchor. Findings can "
-                "still be imported, but assessment scores from this batch will "
-                "never verify, so they can never be imported as trusted scores "
-                "— the score-import queue item becomes unresolvable (a "
-                "--manual-override import would only apply provisional scores "
-                "that expire at the second scan after import). Run "
+                "still be imported. For assessment scores, use "
+                "--manual-override for provisional scores or --operator-attested "
+                "for durable operator-vouched scores. --attested-external "
+                "requires a valid anchor key and blind packet provenance. Run "
                 "`amussis review --init-key` or set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
                 "the review, then prepare again.",
@@ -262,20 +269,51 @@ def _print_prepare_summary(
     total = data.get("total_files", 0)
     batches = data.get("investigation_batches", [])
     print(colorize(f"\n  Holistic review prepared: {total} files in codebase", "bold"))
+    history_carried = history_carried_verdicts(
+        data.get("historical_review_issues")
+    )
+    prior_verdicts = (
+        history_carried
+        or data.get("retrospective_context") is True
+        or data.get("review_packet_mode") == PACKET_MODE_RETROSPECTIVE
+    )
     if retrospective:
+        if history_carried:
+            retrospective_message = (
+                "Retrospective context enabled: historical review issues "
+                "injected into packet."
+            )
+        elif prior_verdicts:
+            retrospective_message = (
+                "Retrospective context enabled: packet metadata marks prior "
+                "verdicts; attested-external import is refused."
+            )
+        else:
+            retrospective_message = (
+                "Retrospective context enabled: no prior review verdicts were "
+                "found; the packet remains blind for import trust."
+            )
+        print(colorize(f"  {retrospective_message}", "dim"))
+    else:
         print(
             colorize(
-                "  Retrospective context enabled: historical review issues injected into packet.",
+                "  Retrospective context disabled: no historical review issues "
+                "injected into packet.",
                 "dim",
             )
         )
-        print(
-            colorize(
-                "  Note: --attested-external import refuses a packet that carried"
-                " prior verdicts; use --no-retrospective for a blind review.",
-                "dim",
-            )
+    packet_mode = data.get("review_packet_mode")
+    if packet_mode not in (PACKET_MODE_BLIND, PACKET_MODE_RETROSPECTIVE):
+        packet_mode = (
+            PACKET_MODE_RETROSPECTIVE if prior_verdicts else PACKET_MODE_BLIND
         )
+    print(colorize(f"  Packet context: {packet_mode}", "dim"))
+    print(
+        colorize(
+            f"  {packet_import_mode_message(prior_verdicts=prior_verdicts)}",
+            "dim",
+        )
+    )
     invalid_notices = _invalid_dimension_notices(data)
     if invalid_notices:
         print(

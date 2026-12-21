@@ -1,0 +1,181 @@
+"""Prepare packets must say which review import modes they support."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+import amussis.app.commands.review.prepare as prepare_mod
+from amussis.app.cli_support.parser import create_parser
+from amussis.intelligence.review.importing.policy import (
+    _retrospective_contamination_errors,
+)
+
+_PRIOR_HISTORY = {
+    "summary": {"total_review_issues": 1},
+    "recent_issues": [{"id": "prior-verdict", "summary": "prior review"}],
+}
+_EMPTY_HISTORY = {
+    "summary": {"total_review_issues": 0},
+    "recent_issues": [],
+}
+
+
+def _prepare_packet(tmp_path: Path, retrospective: bool | None):
+    """Prepare with omitted, explicit true, or explicit false retrospective input."""
+    argv = ["review", "--prepare", "--path", "."]
+    if retrospective is not None:
+        argv.append("--retrospective" if retrospective else "--no-retrospective")
+    args = create_parser(langs=["python"], detector_names=[]).parse_args(argv)
+    captured: dict = {}
+
+    def fake_build_payload(**kwargs):
+        context = kwargs["context"]
+        return {
+            "command": "review",
+            "mode": "holistic",
+            "total_files": 1,
+            "dimensions": [],
+            "investigation_batches": [],
+            "workflow": [],
+            "narrative": {},
+            "config": {},
+            "historical_review_issues": (
+                _PRIOR_HISTORY if context.retrospective else _EMPTY_HISTORY
+            ),
+        }
+
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    with (
+        patch(
+            "amussis.app.commands.review.prepare.setup_lang_concrete",
+            return_value=(SimpleNamespace(name="python"), []),
+        ),
+        patch(
+            "amussis.app.commands.review.prepare.build_review_packet_payload",
+            side_effect=fake_build_payload,
+        ),
+        patch(
+            "amussis.app.commands.review.prepare.write_query",
+            side_effect=lambda payload: captured.update(payload),
+        ),
+        patch(
+            "amussis.intelligence.review.runtime.paths.PROJECT_ROOT", tmp_path
+        ),
+        patch(
+            "amussis.intelligence.review.runtime.paths.REVIEW_PACKET_DIR",
+            packet_dir,
+        ),
+    ):
+        prepare_mod.do_prepare(
+            args,
+            state={},
+            lang=SimpleNamespace(name="python"),
+            _state_path=None,
+            config={},
+        )
+
+    blind_path = Path(captured["blind_packet_path"])
+    return json.loads(blind_path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("override", "expected_mode", "expected_modes"),
+    [
+        (None, "retrospective", {"issues_only", "manual_override", "operator_attested"}),
+        (True, "retrospective", {"issues_only", "manual_override", "operator_attested"}),
+        (
+            False,
+            "blind",
+            {
+                "issues_only",
+                "manual_override",
+                "operator_attested",
+                "attested_external",
+            },
+        ),
+    ],
+    ids=["default", "explicit-retrospective", "explicit-blind"],
+)
+def test_prepare_labels_packet_import_modes_for_default_and_overrides(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    override: bool | None,
+    expected_mode: str,
+    expected_modes: set[str],
+) -> None:
+    blind = _prepare_packet(tmp_path, override)
+
+    assert blind["review_packet_mode"] == expected_mode
+    assert set(blind["supported_import_modes"]) == expected_modes
+    assert ("retrospective_context" in blind) is (
+        expected_mode == "retrospective"
+    )
+
+    output = capsys.readouterr().out
+    assert "Packet import compatibility:" in output
+    assert "--attested-external" in output
+    if expected_mode == "retrospective":
+        assert "--no-retrospective" in output
+    else:
+        assert "valid blind provenance" in output
+
+
+def test_retrospective_empty_history_does_not_claim_verdicts_were_injected(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    prepare_mod._print_prepare_summary(
+        {
+            "total_files": 1,
+            "investigation_batches": [],
+            "workflow": [],
+            "historical_review_issues": _EMPTY_HISTORY,
+            "review_packet_mode": "blind",
+        },
+        next_command="amussis review --import issues.json",
+        retrospective=True,
+        blind_path=Path(".amussis/blind.json"),
+    )
+
+    output = capsys.readouterr().out
+    assert "no prior review verdicts were found" in output
+    assert "remains blind for import trust" in output
+    assert "historical review issues injected into packet" not in output
+    assert "--attested-external" in output
+
+
+def test_prepare_without_anchor_key_names_the_recovery_modes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _prepare_packet(tmp_path, False)
+
+    warning = capsys.readouterr().err
+    assert "--manual-override" in warning
+    assert "--operator-attested" in warning
+    assert "--attested-external" in warning
+    assert "--init-key" in warning
+
+
+@pytest.mark.parametrize(
+    "drift_packet",
+    [
+        {"retrospective_context": True},
+        {"review_packet_mode": "retrospective"},
+    ],
+    ids=["legacy-marker", "packet-label"],
+)
+def test_retrospective_refusal_lists_the_supported_import_modes(
+    drift_packet: dict,
+) -> None:
+    errors = _retrospective_contamination_errors({}, drift_packet=drift_packet)
+
+    assert errors
+    message = errors[0]
+    assert "issues-only" in message
+    assert "--manual-override" in message
+    assert "--operator-attested" in message
+    assert "--no-retrospective" in message

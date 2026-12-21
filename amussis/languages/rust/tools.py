@@ -26,6 +26,7 @@ from amussis.base.tool_execution_policy import (
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
+    output_truncated_message,
     is_unresolvable_argv,
     resolve_command_argv,
     run_tool_result,
@@ -371,7 +372,7 @@ def _run_cargo_metadata(
                 entries=[],
                 status="error",
                 error_kind="output_truncated",
-                message="cargo metadata output exceeded the size cap and was truncated",
+                message=output_truncated_message(tool="cargo metadata"),
                 returncode=result.returncode,
             ),
             [],
