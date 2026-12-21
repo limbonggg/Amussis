@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
+import copy
 import importlib
 from unittest.mock import MagicMock
+
+import pytest
 
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import (
@@ -633,3 +637,92 @@ def test_focus_does_not_exempt_unfocused_items(tmp_path, monkeypatch, capsys):
 
     # `b` is outside the focused cluster and behind `a` — still blocked.
     assert _check_queue_order_guard(state, ["b"], "fixed") is True
+
+
+def test_cluster_cannot_resolve_behind_visible_planned_workflow(
+    set_project_root, monkeypatch, capsys
+):
+    """A served planned workflow row gates a front auto-cluster resolve."""
+    from amussis import state as state_mod
+    from amussis.app.commands.helpers.command_runtime import CommandRuntime
+    from amussis.app.commands.plan.override.resolve_cmd import cmd_plan_resolve
+    from amussis.base.exception_sets import PlanGateBlockedError
+    from amussis.engine.work_queue import (
+        QueueBuildOptions,
+        build_execution_queue,
+        queue_context,
+    )
+
+    root = set_project_root
+    monkeypatch.chdir(root)
+    state_file = root / ".amussis" / "state.json"
+    state = state_mod.empty_state()
+    state["scan_count"] = 3
+    state["last_scan"] = "2026-03-01T00:00:00+00:00"
+    cluster_ids = []
+    for name in ("os", "sys", "json"):
+        issue = state_mod.make_issue(
+            "unused", "a.py", name, tier=1, confidence="high", summary=name
+        )
+        cluster_ids.append(issue["id"])
+        state["work_items"][issue["id"]] = issue
+    later = state_mod.make_issue(
+        "smells", "b.py", "later", tier=2, confidence="high", summary="later"
+    )
+    state["work_items"][later["id"]] = later
+
+    plan = empty_plan()
+    plan["queue_order"] = ["workflow::communicate-score", *cluster_ids, later["id"]]
+    plan["clusters"] = {
+        "auto/unused": {
+            "name": "auto/unused",
+            "auto": True,
+            "cluster_key": "auto::unused",
+            "issue_ids": cluster_ids,
+            "description": "Fix unused imports",
+            "action": "amussis autofix unused --dry-run",
+            "user_modified": False,
+            "execution_status": "active",
+        }
+    }
+    plan["plan_start_scores"] = {"strict": 80.0}
+    plan["refresh_state"] = {
+        "lifecycle_phase": "plan",
+        "postflight_scan_completed_at_scan_count": 3,
+    }
+    state_mod.save_state(state, state_file)
+    save_plan(plan, state_file)
+
+    context = queue_context(state, plan=plan)
+    visible = build_execution_queue(
+        state,
+        options=QueueBuildOptions(
+            count=None,
+            context=context,
+            subjective_threshold=context.target_strict,
+        ),
+    )["items"]
+    assert [item["id"] for item in visible] == ["workflow::communicate-score"]
+
+    runtime = CommandRuntime(
+        config={}, state=copy.deepcopy(state), state_path=state_file
+    )
+    args = argparse.Namespace(
+        patterns=["auto/unused"],
+        attest="I have actually reviewed this and I am not gaming the score.",
+        note="Verified the complete unused-import cluster against its evidence.",
+        confirm=False,
+        force_resolve=False,
+        state=str(state_file),
+        lang="python",
+        path=str(root),
+        exclude=None,
+        runtime=runtime,
+    )
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        cmd_plan_resolve(args)
+
+    assert excinfo.value.exit_code == 3
+    assert "Queue order violation" in capsys.readouterr().out
+    persisted = state_mod.load_state(state_file)
+    assert all(persisted["work_items"][issue_id]["status"] == "open" for issue_id in cluster_ids)
