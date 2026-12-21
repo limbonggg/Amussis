@@ -8,7 +8,12 @@ generic_tool_lang(
     tools=[
         {
             "label": "perlcritic",
-            "cmd": "perlcritic --quiet --severity=1 .",
+            # The default format (`%m at line %l, column %c.`) has no file
+            # prefix, so the gnu parser cannot attribute a violation.
+            "cmd": (
+                "perlcritic --quiet --severity=1"
+                " --verbose '%f:%l:%c: %m\\n' ."
+            ),
             "fmt": "gnu",
             "id": "perlcritic_violation",
             "tier": 2,
