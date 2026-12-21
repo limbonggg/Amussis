@@ -333,11 +333,45 @@ def test_supersede_swept_plan_restores_sibling_member_from_raw_plan(
     plan_path.write_text(json.dumps(plan), encoding="utf-8")
 
     mod._supersede_swept_plan(state_path, state)
+    save_plan(state["plan"], plan_path)
 
     reloaded = load_plan(plan_path)
     assert sibling in reloaded["clusters"]["c"]["issue_ids"]
     assert sibling not in reloaded["superseded"]
     assert dead in reloaded["superseded"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError], ids=["uncaught", "boundary-swallowed"])
+def test_absent_language_sweep_is_atomic_when_plan_supersede_fails(
+    tmp_path, set_project_root, monkeypatch, error
+):
+    """Kills: a swept state persisted beside an unsuperseded plan.
+
+    Both an uncaught failure and one the command boundary swallows must
+    leave the state byte-unchanged, so the sweep retries as a whole.
+    """
+    root = set_project_root
+    state_path = _write_state(
+        root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
+    )
+    plan_path = root / ".amussis" / "plan.json"
+    plan = empty_plan()
+    plan["queue_order"] = ["smells::gone.py::dead"]
+    save_plan(plan, plan_path)
+    before = state_path.read_bytes()
+
+    def explode(*_args, **_kwargs):
+        raise error("plan reconcile failed")
+
+    monkeypatch.setattr(mod, "apply_plan_reconciliation", explode)
+
+    if error is RuntimeError:
+        with pytest.raises(RuntimeError, match="plan reconcile failed"):
+            mod.reconcile_absent_language_states(root, ".")
+    else:
+        assert mod.reconcile_absent_language_states(root, ".") == []
+
+    assert state_path.read_bytes() == before
 
 
 def test_manual_disposition_in_absent_language_stays_put(tmp_path, set_project_root):
@@ -560,16 +594,17 @@ def test_reconcile_helper_swallows_sweep_failures(monkeypatch, tmp_path):
     )
     assert _reconcile_absent_languages(_sweep_args(), tmp_path, ".") is None  # must not raise
 
-def test_state_is_persisted_before_plan_references_are_superseded(
-    monkeypatch, tmp_path, set_project_root
+def test_sweep_persists_state_and_plan_in_one_write(
+    tmp_path, set_project_root
 ):
-    """The scan's own order: state first, then the plan that describes it.
+    """One write carries both: the superseded plan is folded into the state.
 
-    If the plan committed first and the state write failed, queue_order would
-    be pruned while the findings were still open on disk.
+    The old design wrote the swept state and then rewrote the plan from
+    inside the same mutator; a plan failure left a swept state beside an
+    unswept plan.
     """
     root = set_project_root
-    _write_state(
+    state_path = _write_state(
         root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
     )
     plan_path = root / ".amussis" / "plan.json"
@@ -580,25 +615,12 @@ def test_state_is_persisted_before_plan_references_are_superseded(
     }
     save_plan(plan, plan_path)
 
-    order: list[str] = []
-    real_save_state = mod.save_state
-    real_save_plan = mod.save_plan
-
-    def _save_state(*args, **kwargs):
-        order.append("state")
-        return real_save_state(*args, **kwargs)
-
-    def _save_plan(*args, **kwargs):
-        order.append("plan")
-        return real_save_plan(*args, **kwargs)
-
-    monkeypatch.setattr(mod, "save_state", _save_state)
-    monkeypatch.setattr(mod, "save_plan", _save_plan)
-
     summaries = mod.reconcile_absent_language_states(root, ".")
 
     assert len(summaries) == 1
-    assert order == ["state", "plan"]
+    written = json.loads(state_path.read_text(encoding="utf-8"))
+    assert written["work_items"]["smells::gone.py::dead"]["status"] != "open"
+    assert "smells::gone.py::dead" in written["plan"]["superseded"]
 
 def test_by_language_all_absent_sweeps_before_refusing(
     monkeypatch, tmp_path, set_project_root

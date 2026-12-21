@@ -347,10 +347,16 @@ def test_explain_queue_triage_postflight() -> None:
 
 
 def test_explain_queue_scan_phase() -> None:
+    """The scan phase names the completed cycle without coaching a scan.
+
+    An idle queue that did not move has no next cycle to start; the
+    empty-queue block asks for the finalizing scan when the score moved.
+    """
     snapshot = _make_snapshot(phase=LIFECYCLE_PHASE_SCAN)
     text = explain_queue(snapshot, None)
     assert "Mode: plan" in text
-    assert "amussis scan" in text
+    assert "Why: Cycle complete." in text
+    assert "amussis scan" not in text
 
 def test_plain_next_phase_line_carries_mode_and_why(capsys) -> None:
     """Plain ``next`` surfaces the Mode/Why line --explain used to hide."""

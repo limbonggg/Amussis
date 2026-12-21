@@ -149,6 +149,20 @@ def test_reviewer_needed_fields_survive() -> None:
     assert blind["workflow"] == ["Read this blind packet for context"]
 
 
+def test_blind_workflow_never_tells_the_reviewer_to_skip_its_own_packet() -> None:
+    """Kills: a prohibition mentioning query.json rewritten into one on the blind packet."""
+    from amussis.intelligence.review._prepare.helpers import HOLISTIC_WORKFLOW
+
+    packet = _packet()
+    packet["workflow"] = list(HOLISTIC_WORKFLOW)
+
+    rendered = build_blind_packet(packet)["workflow"]
+
+    assert rendered[0].startswith("Read the blind packet")
+    assert "do NOT read this blind packet" not in rendered[0]
+    assert "query.json" not in json.dumps(rendered)
+
+
 def test_retrospective_prepare_is_flagged_without_history() -> None:
     """The blind packet says history was injected, but carries none of it."""
     packet = _packet()

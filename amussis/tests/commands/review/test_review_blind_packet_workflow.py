@@ -135,13 +135,14 @@ def test_blind_packet_workflow_never_points_at_query_json(tmp_path: Path) -> Non
     )
 
 
-def test_full_packet_workflow_still_references_query_json(tmp_path: Path) -> None:
-    """The unblinded packet keeps its legitimate full-flow pointer."""
+def test_full_packet_workflow_still_points_at_the_blind_packet(tmp_path: Path) -> None:
+    """The unblinded packet's workflow keeps directing the reviewer to the blind one."""
     _result, query, _blind = _packets(tmp_path)
 
     workflow = query["workflow"]
     assert isinstance(workflow, list)
-    assert "query.json" in workflow[0], (
-        "the full packet's workflow must keep the pointer its unblinded flow "
-        f"reads: {workflow[0]!r}"
+    assert "blind packet" in workflow[0].lower()
+    assert "do NOT read the full packet" in workflow[0], (
+        "the full packet's workflow must name the artifact it forbids: "
+        f"{workflow[0]!r}"
     )

@@ -563,6 +563,22 @@ def test_step_ref_sets_include_review_hashes_without_hiding_open_refs() -> None:
     assert open_refs == {"review::open", "open456"}
 
 
+def test_step_ref_sets_hold_quarantined_members() -> None:
+    """Kills: a quarantined ref completing a step while the work is held, not fixed."""
+    state = {
+        "work_items": {
+            "review::held": {
+                "status": "quarantined",
+                "detail": {"summary_hash": "held789"},
+            },
+        }
+    }
+
+    _resolved, open_refs = living_plan_mod._step_ref_sets(state, [])
+
+    assert open_refs == {"review::held", "held789"}
+
+
 def test_update_living_plan_after_resolve_save_failure_raises_command_error(
     monkeypatch,
 ) -> None:

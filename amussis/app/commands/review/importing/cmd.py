@@ -19,6 +19,7 @@ from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.backup_rotation import read_document_bytes
 from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
@@ -141,10 +142,10 @@ def _drift_packet_for_import(import_file) -> dict | None:
     try:
         for candidate_file in sorted(packet_dir.glob("review_packet_blind_*.json"), reverse=True):
             try:
-                if hashlib.sha256(candidate_file.read_bytes()).hexdigest() == supplied_sha:
+                if hashlib.sha256(read_document_bytes(candidate_file)).hexdigest() == supplied_sha:
                     stamp = candidate_file.stem.removeprefix("review_packet_blind_")
                     break
-            except OSError:
+            except (OSError, ValueError):
                 continue
     except OSError:
         stamp = ""
@@ -152,10 +153,10 @@ def _drift_packet_for_import(import_file) -> dict | None:
         sibling = packet_dir / f"holistic_packet_{stamp}.json"
         try:
             if sibling.is_file():
-                full = _parse_retained_packet(sibling.read_bytes())
+                full = _parse_retained_packet(read_document_bytes(sibling))
                 if full is not None:
                     return full
-        except OSError:
+        except (OSError, ValueError):
             pass
     return blind_packet
 

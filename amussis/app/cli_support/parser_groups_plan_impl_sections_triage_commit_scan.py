@@ -119,6 +119,7 @@ examples:
   amussis plan commit-log record              # record HEAD commit
   amussis plan commit-log record --note "..."  # with rationale
   amussis plan commit-log record --only "smells::*"
+  amussis plan commit-log record --update-pr # also rewrite the configured PR description
   amussis plan commit-log history             # show commit records
   amussis plan commit-log pr                  # print PR body markdown""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -130,6 +131,11 @@ examples:
     p_cl_record.add_argument("--branch", type=str, default=None, help="Branch name (default: auto-detect)")
     p_cl_record.add_argument("--note", type=str, default=None, help="Commit rationale/description")
     p_cl_record.add_argument("--only", nargs="+", metavar="PATTERN", default=None, help="Record only matching issues (glob patterns)")
+    p_cl_record.add_argument(
+        "--update-pr",
+        action="store_true",
+        help="After recording, rewrite the configured PR description (network write via gh)",
+    )
 
     p_cl_history = commit_log_sub.add_parser("history", help="Show commit records")
     p_cl_history.add_argument("--top", type=non_negative_int, default=10, help="Number of records to show (default: 10, 0=all)")

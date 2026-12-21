@@ -28,6 +28,12 @@ from .operator import (
 )
 from .paths import _default_config_file
 from .schema import CONFIG_SCHEMA
+from amussis.base.discovery.backup_rotation import (
+    DOCUMENT_MAX_BYTES,
+    DocumentTooLargeError,
+    read_document_bytes,
+    read_document_text,
+)
 from .settings import save_config
 from .zone_scope import zone_overrides_empty
 from amussis.base.discovery.file_paths import quarantine_copy
@@ -40,6 +46,20 @@ logger = logging.getLogger(__name__)
 _CORRUPT_CONFIG_WARNED: set[tuple[str, str, str | None]] = set()
 
 
+def _bounded_sha256(path: Path) -> str:
+    """Hash one document without materializing an oversize one.
+
+    The hash and the size check read the same bytes through the bounded
+    reader, so a file that grows between a stat and a read cannot slip past
+    the cap.
+    """
+    try:
+        data = read_document_bytes(path)
+    except DocumentTooLargeError:
+        return f"oversize:{path.stat().st_size}"
+    return hashlib.sha256(data).hexdigest()
+
+
 def _corrupt_config_cache_key(path: Path) -> tuple[str, str, str | None]:
     """Fingerprint the corruption evidence behind a failed load of *path*.
 
@@ -50,20 +70,20 @@ def _corrupt_config_cache_key(path: Path) -> tuple[str, str, str | None]:
     """
     resolved = str(path.resolve())
     try:
-        primary = hashlib.sha256(path.read_bytes()).hexdigest()
+        primary = _bounded_sha256(path)
     except OSError:
         primary = ""
     backup = path.with_suffix(".json.bak")
     if not backup.exists():
         return (resolved, primary, None)
     try:
-        return (resolved, primary, hashlib.sha256(backup.read_bytes()).hexdigest())
+        return (resolved, primary, _bounded_sha256(backup))
     except OSError:
         return (resolved, primary, "")
 
 
 def _load_config_json(path: Path) -> dict[str, Any]:
-    payload = json.loads(path.read_text())
+    payload = json.loads(read_document_text(path))
     if not isinstance(payload, dict):
         raise ValueError("config file root must be a JSON object")
     return payload
@@ -128,7 +148,16 @@ def _load_config_payload(
                     ex,
                 )
                 print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
-            if not read_only:
+            if not read_only and isinstance(ex, DocumentTooLargeError):
+                # The cap refused the bytes; copying them aside would read
+                # the same oversize file whole. Leave it in place instead.
+                logger.warning(
+                    "Config file %s exceeds the %s-byte read cap;"
+                    " not preserving a quarantine copy",
+                    path,
+                    DOCUMENT_MAX_BYTES,
+                )
+            elif not read_only:
                 try:
                     preserved = quarantine_copy(path)
                     logger.debug("Preserved corrupted config bytes at %s", preserved)

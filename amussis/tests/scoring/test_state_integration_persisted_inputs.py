@@ -32,6 +32,7 @@ from amussis.engine._scoring.state_integration import (
     rebuild_strict_dimension_payload,
     recompute_stats,
 )
+from amussis.engine._scoring.state_integration_dimensions import _aggregate_scores
 from amussis.engine._state.persistence import save_state
 from amussis.engine._state.schema import (
     empty_state,
@@ -337,3 +338,54 @@ def test_save_state_tolerates_a_non_string_scan_path(tmp_path):
     save_state(state, path)
 
     assert state["stats"]["total"] == 1
+
+
+def test_placeholder_only_assessments_with_zero_checks_preserve_the_prior_aggregate():
+    """Kills: a placeholder counted as an assessment, so an empty measurement
+    published 100 over a real aggregate."""
+    state = empty_state()
+    state["potentials"] = {"python": {"unused": 0}}
+    state["subjective_assessments"] = {
+        "design_coherence": {"score": 50.0, "placeholder": True}
+    }
+    for key in (
+        "overall_score",
+        "objective_score",
+        "strict_score",
+        "verified_strict_score",
+    ):
+        state[key] = 42.0
+
+    _update_objective_health(state, {})
+
+    assert state["overall_score"] == 42.0
+    assert state["objective_score"] == 42.0
+    assert state["strict_score"] == 42.0
+    assert state["verified_strict_score"] == 42.0
+
+
+def test_work_items_without_scan_metadata_are_not_a_perfect_score():
+    """Kills: 100 published for a document that holds open work but no scan."""
+    state = empty_state()
+    state["work_items"] = {"unused_1": dict(_OPEN_ISSUE["unused_1"])}
+
+    recompute_stats(state)
+
+    assert state["overall_score"] == 0.0
+    assert state["objective_score"] == 0.0
+    assert state["strict_score"] == 0.0
+    assert state["verified_strict_score"] == 0.0
+
+
+def test_scalar_dimension_row_is_ignored_by_the_aggregate():
+    """Kills: AttributeError on a hand-edited scalar row during recompute."""
+    valid = {
+        "score": 100.0,
+        "strict_score": 100.0,
+        "verified_strict_score": 100.0,
+        "detectors": {"subjective_assessment": {"weight": 1.0}},
+    }
+
+    assert _aggregate_scores(
+        {"design_coherence": valid, "security": 5}
+    ) == _aggregate_scores({"design_coherence": valid})

@@ -20,7 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   environments.
 - SKILL metadata now declares `license`, `compatibility`, and trigger-oriented
   usage; the install prerequisite moved to the top of the skill document and
-  the bundled skill version advances to `3`.
+  the bundled skill version advances to `6`.
 
 ### Changed
 
@@ -44,6 +44,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   install guidance and bundled-skill notes, and links to the unified docs tree.
 - CodeQL skips Markdown/assets-only pull requests and cancels superseded PR
   runs; CI comments and fixtures reference `tools/ci/`.
+- `trend` and `gate` read the already-loaded state once, read-only; a state
+  file that needs recovery now refuses `gate` with the recovery hint instead
+  of being repaired behind a verdict.
+- `plan commit-log record` rewrites the configured PR description only with
+  the explicit `--update-pr` flag, and refuses that rewrite under
+  `--untrusted-project` unless the operator grants
+  `--allow-tool-execution network`.
+- The bundled skill (v6) carries the exit-code taxonomy and the machine-output
+  entry points, and `skill install` places `scoring.md` beside it, reporting
+  that write in its JSON document; README's scan exit-code claim and the
+  scoring notes were corrected.
 
 ### Removed
 
@@ -82,6 +93,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   scanned root, and never selects a project-local compiler outside it.
 - A failed post-scan plan reconciliation restores the previous state backup
   instead of leaving the state partially updated.
+- The rest of the repository-controlled documents now honor the same 64 MiB
+  cap: project config with its backup and corruption fingerprint, the
+  detector cache, retained review packets and legacy state; an oversize
+  document is refused loudly instead of parsed as a clean prefix, and is not
+  then copied aside by an unbounded quarantine read.
+- A state document whose `version` is a non-canonical value (a string, a
+  bool) no longer discards the live embedded plan during migration, and a
+  readable spelling (`"7"`, `7.0`) is coerced instead of reset to v1.
+- Scores abstain instead of publishing a pool-collapse headline when only
+  placeholder assessments and zero-check potentials remain.
+- `next` no longer alternates between "Queue cleared!" and "Nothing to do!"
+  on an idle queue whose score did not move from the frozen plan start.
+- The blind review packet no longer rewrites a prohibition into "do NOT read
+  this blind packet".
 
 ## [0.1.2] - 2026-12-18
 

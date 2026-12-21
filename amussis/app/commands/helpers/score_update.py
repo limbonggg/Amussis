@@ -44,6 +44,14 @@ def score_evidence_qualifiers(state: dict) -> list[str]:
         stale = None
     if stale is not None and stale > 0:
         qualifiers.append(f"subjective {round(stale * 100)}% stale")
+    carried = [
+        row
+        for row in coerce_mapping(state.get("dimension_scores")).values()
+        if isinstance(row, dict) and row.get("carried_forward") is True
+    ]
+    if carried:
+        word = "dimension" if len(carried) == 1 else "dimensions"
+        qualifiers.append(f"{len(carried)} {word} carried from a prior scan")
     return qualifiers
 
 

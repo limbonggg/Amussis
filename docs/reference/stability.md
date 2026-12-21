@@ -11,7 +11,7 @@ Modules under private namespaces (for example `amussis.engine._*` and `amussis.l
 
 ## 1. Public CLI Exit Codes
 
-All CLI commands adhere to the five-code taxonomy defined in `amussis/base/exception_sets.py`:
+All CLI commands adhere to the taxonomy defined in `amussis/base/exception_sets.py`, plus the shell-convention signal exits (`130` SIGINT, `143` SIGTERM):
 
 | Exit Code | Constant | Meaning |
 | --- | --- | --- |
@@ -20,8 +20,9 @@ All CLI commands adhere to the five-code taxonomy defined in `amussis/base/excep
 | `2` | `EXIT_USAGE` | Usage error — invalid arguments, malformed input, missing required file/input, or rejected attestation/policy; fix the invocation or input and retry. |
 | `3` | `EXIT_BLOCKED` | Blocked — well-formed invocation refused by a workflow gate, missing scan (`ScanRequiredError`), lock timeout, forward-incompatible write guard, or untrusted state/plugin environment. |
 | `130` | `EXIT_INTERRUPTED` | Interrupted — process terminated by `SIGINT` (`128 + 2`, standard shell convention). |
+| `143` | (shell convention) | Terminated by `SIGTERM` during a bounded child run (`128 + 15`). |
 
-Automation and CI pipelines may branch on these five codes: `2` signals a fixable invocation/input error, whereas `3` signals a workflow or environment gate that must be cleared before retrying.
+Automation and CI pipelines may branch on these codes: `2` signals a fixable invocation/input error, whereas `3` signals a workflow or environment gate that must be cleared before retrying.
 
 ## 2. Stable `--json` Output Envelopes
 

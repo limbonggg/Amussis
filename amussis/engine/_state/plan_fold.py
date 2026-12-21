@@ -99,8 +99,16 @@ def _fold_legacy_plan(
     *,
     had_plan_key: bool = False,
     read_only: bool = False,
+    declared_version_unreadable: bool = False,
 ) -> None:
     """Fold a legacy sibling plan.json into a state document without plan content."""
+    if declared_version_unreadable and had_plan_key:
+        log_best_effort(
+            logger, logging.WARNING,
+            f"Unreadable state version in {source_file};"
+            " not folding a legacy plan over the embedded one",
+        )
+        return
     if start_version >= 7 and had_plan_key:
         return
     legacy = _legacy_plan_source(source_file, include_archive=start_version < 7)

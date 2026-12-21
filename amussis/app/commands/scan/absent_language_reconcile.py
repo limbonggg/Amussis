@@ -60,7 +60,7 @@ from amussis.engine.plan_ops import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.engine.contracts.state_reads import lang_scan_metadata
-from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
 from amussis.engine.contracts.issues import utc_now
@@ -72,10 +72,9 @@ from amussis.engine.plan_state import (
     plan_lock,
     plan_path_for_state,
     resolve_plan_load_status,
-    save_plan,
 )
 from amussis.languages.framework import available_langs, get_lang
-from amussis.state_io import load_state, mutate_state, save_state
+from amussis.state_io import load_state, mutate_state
 
 logger = logging.getLogger(__name__)
 
@@ -155,8 +154,6 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
         for lang_name in errored_langs:
             _record_finder_failure_coverage(state, lang_name, finder_errors[lang_name])
             held_open[lang_name] = _open_record_count(state, lang_name)
-        if swept or held_open:
-            save_state(state, state_path, rotate_backup=False)
         if swept:
             _supersede_swept_plan(state_path, state)
         return swept, held_open
@@ -418,32 +415,26 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     """Move plan references to swept findings into superseded, like a scan does.
 
     Only ids this sweep made non-open are superseded; ids still known to
-    the doc keep their queue places. The swept state document is written
-    before this runs, inside the same state lock -- the scan's own
-    state -> plan order.
+    the doc keep their queue places. Runs inside the state door's mutator
+    and writes nothing itself: it folds the reconciled plan into ``state``
+    and the door persists state and plan once. A failure here aborts the
+    whole sweep - the scan boundary already swallows it and the sweep
+    retries on the next run - so a swept state can never outlive an
+    unsuperseded plan.
     """
     plan_path = plan_path_for_state(state_path)
-    try:
-        with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
-            status = resolve_plan_load_status(plan_path)
-            plan = status.plan if status.plan is not None else empty_plan()
-            raw_members = status.raw_members
-            known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
-            changed, _resurfaced = apply_plan_reconciliation(
-                plan,
-                state,
-                known_ids=known_ids,
-                has_unreadable_sibling=has_unreadable,
-                raw_members=raw_members,
-            )
-            if not changed:
-                return
-            state["plan"] = plan
-            try:
-                save_plan(plan, plan_path, rotate_backup=False)
-            except (*PLAN_LOAD_EXCEPTIONS, TypeError) as exc:
-                logger.warning("Absent-language reconcile: plan save failed: %s", exc)
-    except TimeoutError as exc:
-        logger.warning("Absent-language reconcile: plan lock busy (%s)", exc)
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        logger.warning("Absent-language reconcile: plan left untouched (%s)", exc)
+    with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
+        status = resolve_plan_load_status(plan_path)
+        plan = status.plan if status.plan is not None else empty_plan()
+        raw_members = status.raw_members
+        known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
+        changed, _resurfaced = apply_plan_reconciliation(
+            plan,
+            state,
+            known_ids=known_ids,
+            has_unreadable_sibling=has_unreadable,
+            raw_members=raw_members,
+        )
+        if not changed:
+            return
+        state["plan"] = plan

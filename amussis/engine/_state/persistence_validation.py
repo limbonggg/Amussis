@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
+from amussis.engine._state.versioning import declared_or_legacy_version
 
 
 def parses_as_state_document(
@@ -35,16 +36,4 @@ def parses_as_state_document(
 
 def declared_version(data: dict[str, Any]) -> int:
     """Read the on-disk version as an int; unversioned payloads are v1."""
-    raw = data.get("version")
-    if isinstance(raw, bool):
-        return 1
-    if isinstance(raw, int):
-        return raw
-    if isinstance(raw, float):
-        return int(raw) if raw.is_integer() else 1
-    if isinstance(raw, str):
-        try:
-            return int(raw.strip())
-        except ValueError:
-            return 1
-    return 1
+    return declared_or_legacy_version(data)

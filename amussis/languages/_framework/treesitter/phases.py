@@ -33,9 +33,6 @@ if TYPE_CHECKING:
     from amussis.languages._framework.base.types import LangRuntimeContract
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
-# Coverage record shared by every tree-sitter phase: an unreadable file makes all
-_PARSE_COVERAGE_DETECTOR = "treesitter_parse"
-
 GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable"
 
 
@@ -94,16 +91,21 @@ def _record_grammar_unavailable(
     )
     _record_detector_coverage(lang, record)
 
-def _record_parse_read_failures(lang: LangRuntimeContract) -> None:
+def _record_parse_read_failures(
+    lang: LangRuntimeContract, detector: str, label: str
+) -> None:
     """Report files the tree-sitter cache could not read as one coverage gap.
 
     Without this, an unreadable file produced exactly the same result as a file
-    with no findings. The parse cache is scan-scoped and shared by every
-    tree-sitter phase, so each phase drains the failures recorded since the
-    previous drain: a phase that runs twice reports its second batch and never
-    loses it, while re-reporting the same file yields an identical summary that
-    ``_record_detector_coverage`` merges without duplicating the count. A clean
-    scan drains nothing and records nothing.
+    with no findings. The record is written under the phase's own registered
+    detector id: ``apply_scan_coverage_to_dimension_scores`` only annotates a
+    dimension whose ``detectors`` mapping contains that key, and merge treats an
+    id no phase declares as no loss at all - so a synthetic id left every real
+    detector "confirmed" and its prior findings on unreadable files were
+    auto-resolved as scan-absent. Every tree-sitter phase reports the full
+    failure set (the scan-scoped cache keeps it until the next scan resets it):
+    one phase cannot speak for its siblings, and identical summaries merge
+    without duplicating the count. A clean scan records nothing.
     """
     from amussis.languages._framework.treesitter.imports.cache import (
         current_parse_tree_cache,
@@ -112,7 +114,9 @@ def _record_parse_read_failures(lang: LangRuntimeContract) -> None:
     if not isinstance(getattr(lang, "detector_coverage", None), dict):
         return
 
-    failures = current_parse_tree_cache().take_read_failures()
+    cache = current_parse_tree_cache()
+    failures = cache.read_failures()
+    cache.trim()
     if not failures:
         return
 
@@ -124,13 +128,13 @@ def _record_parse_read_failures(lang: LangRuntimeContract) -> None:
         f"analysis ({kinds}); first: {paths[0]}."
     )
     record = DetectorCoverageStatus(
-        detector=_PARSE_COVERAGE_DETECTOR,
+        detector=detector,
         status="reduced",
         confidence=0.5,
         summary=summary,
         impact=(
-            "AST smells, responsibility cohesion and unused imports exclude "
-            "these files, so findings in them are missing from this scan."
+            f"{label} findings in these files are missing from this scan; "
+            "their absence is not evidence that the code is clean."
         ),
         remediation=(
             "Fix the file permissions or remove the broken path, then rerun scan."
@@ -171,6 +175,7 @@ def _finish_treesitter_phase(
     lang: LangRuntimeContract,
     issues: list[Issue],
     detector: str,
+    label: str,
     scanned: int,
 ) -> tuple[list[Issue], dict[str, int]]:
     """Apply the shared potential/read-failure tail every tree-sitter phase uses."""
@@ -178,7 +183,7 @@ def _finish_treesitter_phase(
     population = adjust_potential(lang.zone_map, scanned)
     if population > 0:
         potentials[detector] = population
-    _record_parse_read_failures(lang)
+    _record_parse_read_failures(lang, detector, label)
     return issues, potentials
 
 
@@ -248,7 +253,7 @@ def make_ast_smells_phase(
         if unreachable:
             log(f"         unreachable code: {len(unreachable)}")
 
-        return _finish_treesitter_phase(lang, issues, "smells", scanned)
+        return _finish_treesitter_phase(lang, issues, "smells", "AST smells", scanned)
 
     return DetectorPhase("AST smells", run, detector_ids=("smells",))
 
@@ -304,7 +309,7 @@ def make_cohesion_phase(
             log(f"         low-cohesion files: {len(entries)}")
 
         return _finish_treesitter_phase(
-            lang, issues, "responsibility_cohesion", scanned
+            lang, issues, "responsibility_cohesion", "Responsibility cohesion", scanned
         )
 
     return DetectorPhase(
@@ -346,7 +351,7 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         if entries:
             log(f"         unused imports: {len(entries)}")
 
-        return _finish_treesitter_phase(lang, issues, "unused", scanned)
+        return _finish_treesitter_phase(lang, issues, "unused", "Unused imports", scanned)
 
     return DetectorPhase("Unused imports", run, detector_ids=("unused",))
 

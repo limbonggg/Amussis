@@ -204,5 +204,5 @@ def test_unreadable_file_charges_no_smells_check(tmp_path, monkeypatch):
     assert potentials == {"smells": 1}, (
         f"two files listed, one parsed: {potentials}"
     )
-    assert lang.detector_coverage["treesitter_parse"]["reason"] == "unreadable_file"
+    assert lang.detector_coverage["smells"]["reason"] == "unreadable_file"
     assert potentials["smells"] <= 1

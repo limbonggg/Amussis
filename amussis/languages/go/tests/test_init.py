@@ -43,6 +43,14 @@ def test_has_core_phases():
     assert "go vet" in labels
 
 
+def test_coupling_phase_covers_the_go_dependency_graph():
+    """Kills: a Go scan that never runs cycles/orphaned/single_use."""
+    cfg = get_lang("go")
+    phase = next(p for p in cfg.phases if p.label == "Coupling + cycles + orphaned")
+
+    assert set(phase.detector_ids) == {"single_use", "cycles", "orphaned"}
+
+
 def test_golangci_lint_uses_v2_json_output(monkeypatch, tmp_path: Path):
     captured = {}
 

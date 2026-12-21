@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from amussis.app.commands.trend import cmd_trend
@@ -531,7 +532,7 @@ class TestTrendAnalytics(unittest.TestCase):
         }
 
         buf = io.StringIO()
-        with patch("amussis.app.commands.trend.load_state", return_value=fake_state), redirect_stdout(buf):
+        with patch("amussis.app.commands.trend.command_runtime", return_value=SimpleNamespace(state=fake_state)), redirect_stdout(buf):
             cmd_trend(argparse.Namespace(window=5, json=True))
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload["window"], 5)
@@ -541,13 +542,13 @@ class TestTrendAnalytics(unittest.TestCase):
         self.assertFalse(payload["regressed"])
 
         fmt_buf = io.StringIO()
-        with patch("amussis.app.commands.trend.load_state", return_value=fake_state), redirect_stdout(fmt_buf):
+        with patch("amussis.app.commands.trend.command_runtime", return_value=SimpleNamespace(state=fake_state)), redirect_stdout(fmt_buf):
             cmd_trend(argparse.Namespace(window=5, json=False, format="json"))
         fmt_payload = json.loads(fmt_buf.getvalue())
         self.assertEqual(fmt_payload, payload)
 
         text_buf = io.StringIO()
-        with patch("amussis.app.commands.trend.load_state", return_value=fake_state), redirect_stdout(text_buf):
+        with patch("amussis.app.commands.trend.command_runtime", return_value=SimpleNamespace(state=fake_state)), redirect_stdout(text_buf):
             cmd_trend(argparse.Namespace(window=5, json=False))
         rendered = text_buf.getvalue()
         self.assertIn("Historical Trend", rendered)
@@ -650,13 +651,13 @@ class TestTrendAnalytics(unittest.TestCase):
             "scan_metadata": {"source": "empty"},
         }
         buf = io.StringIO()
-        with patch("amussis.app.commands.trend.load_state", return_value=placeholder), redirect_stdout(buf):
+        with patch("amussis.app.commands.trend.command_runtime", return_value=SimpleNamespace(state=placeholder)), redirect_stdout(buf):
             cmd_trend(argparse.Namespace(window=5, json=True))
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload["points"], [])
 
         text_buf = io.StringIO()
-        with patch("amussis.app.commands.trend.load_state", return_value=placeholder), redirect_stdout(text_buf):
+        with patch("amussis.app.commands.trend.command_runtime", return_value=SimpleNamespace(state=placeholder)), redirect_stdout(text_buf):
             cmd_trend(argparse.Namespace(window=5, json=False))
         self.assertIn("No scan history available.", text_buf.getvalue())
 
@@ -668,7 +669,7 @@ class TestTrendAnalytics(unittest.TestCase):
             ]
         }
         buf = io.StringIO()
-        with patch("amussis.app.commands.trend.load_state", return_value=fake_state), redirect_stdout(buf):
+        with patch("amussis.app.commands.trend.command_runtime", return_value=SimpleNamespace(state=fake_state)), redirect_stdout(buf):
             cmd_trend(argparse.Namespace(window=0, json=True))
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload["window"], 1)

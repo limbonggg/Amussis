@@ -9,7 +9,10 @@ from pathlib import Path
 
 from amussis.base.output.terminal import log
 from amussis.engine.detectors.base import ComplexitySignal
-from amussis.languages._framework.base.shared_phases import run_structural_phase
+from amussis.languages._framework.base.shared_phases import (
+    run_coupling_phase,
+    run_structural_phase,
+)
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.state_io import Issue
 
@@ -65,5 +68,17 @@ def phase_structural(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue]
         path,
         lang,
         complexity_signals=GO_COMPLEXITY_SIGNALS,
+        log_fn=log,
+    )
+
+
+def phase_coupling(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
+    """Run coupling-oriented detectors against the Go import graph."""
+    from amussis.languages.go.detectors.deps import build_dep_graph
+
+    return run_coupling_phase(
+        path,
+        lang,
+        build_dep_graph_fn=build_dep_graph,
         log_fn=log,
     )

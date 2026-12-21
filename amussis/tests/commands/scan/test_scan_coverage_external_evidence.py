@@ -31,6 +31,16 @@ def test_external_test_count_survives_persistence_without_reducing_confidence():
     assert coverage["warnings"] == []
 
 
+def test_non_mapping_prior_coverage_is_replaced_and_the_record_lands():
+    lang = _lang()
+    state: dict = {"scan_coverage": []}
+
+    persist_scan_coverage(state, lang)
+
+    assert isinstance(state["scan_coverage"], dict)
+    assert "python" in state["scan_coverage"]
+
+
 def test_runtime_without_the_count_persists_zero():
     state: dict = {}
 

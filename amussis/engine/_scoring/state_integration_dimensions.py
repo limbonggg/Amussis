@@ -35,17 +35,18 @@ def _aggregate_scores(dim_scores: dict) -> dict[str, float]:
     payload marks it (``carried_forward``/``status``) and the score stays
     explainable rather than silently mixing stale and fresh measurements.
     """
+    readable = {n: d for n, d in dim_scores.items() if isinstance(d, dict)}
     mechanical = {
         n: d
-        for n, d in dim_scores.items()
+        for n, d in readable.items()
         if "subjective_assessment" not in coerce_mapping(d.get("detectors"))
     }
     return {
-        "overall_score": compute_health_score(dim_scores),
-        "strict_score": compute_health_score(dim_scores, score_key="strict"),
+        "overall_score": compute_health_score(readable),
+        "strict_score": compute_health_score(readable, score_key="strict"),
         "objective_score": compute_health_score(mechanical),
         "verified_strict_score": compute_health_score(
-            dim_scores,
+            readable,
             score_key="verified_strict_score",
         ),
     }

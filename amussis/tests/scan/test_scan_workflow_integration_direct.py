@@ -1314,6 +1314,18 @@ def test_fresh_default_cli_scan_is_objective_and_serves_mechanical_work(
     assert all(item["detector"] != "subjective_review" for item in presented)
 
 
+def test_first_scan_prints_no_delta_against_a_fabricated_zero(
+    tmp_path, monkeypatch, capsys
+):
+    """Kills: the first scan showing (+100.0) against the seeded 0 baseline."""
+    project = _write_python_project(tmp_path)
+    _run_cli_scan(project, monkeypatch)
+
+    out = capsys.readouterr().out
+    score_line = next(line for line in out.splitlines() if "Scores:" in line)
+    assert "(+" not in score_line, score_line
+
+
 def test_fresh_cli_scan_with_full_profile_keeps_review_synthesis(
     tmp_path, monkeypatch
 ):

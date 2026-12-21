@@ -350,9 +350,10 @@ def explain_queue(snapshot: QueueSnapshot, plan: dict | None) -> str:
             f"    Blocked: {blocked_count} work items available after."
         )
     elif phase == LIFECYCLE_PHASE_SCAN:
-        lines.append(
-            "    Why: Cycle complete. Run `amussis scan` to start the next one."
-        )
+        # No imperative: an idle queue that did not move has no next cycle
+        # to start, and the empty-queue block already asks for the
+        # finalizing scan when the score moved.
+        lines.append("    Why: Cycle complete.")
     else:
         lines.append(f"    Visible items: {execution_count}")
 

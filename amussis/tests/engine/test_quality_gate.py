@@ -14,7 +14,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from amussis.app.commands.gate import cmd_gate
-from amussis.base.exception_sets import UsageError
+from amussis.base.exception_sets import StateUnreadableError, UsageError
 from amussis.engine.contracts.state_boundary import StateSnapshotView
 from amussis.engine.gate import (
     MAX_POLICY_BYTES,
@@ -616,19 +616,16 @@ class TestCmdGateEndToEnd(unittest.TestCase):
             self.assertFalse(payload["passed"])
             self.assertEqual(payload["checks"][0]["rule"], "scan_evidence")
 
-    def test_cmd_gate_corrupt_state_fallback_fails_closed(self) -> None:
+    def test_cmd_gate_corrupt_state_refuses_instead_of_judging(self) -> None:
+        """A view must not repair the state it judges, and must not invent a verdict."""
         with tempfile.TemporaryDirectory() as tmp:
             state_file = Path(tmp) / ".amussis" / "state.json"
             state_file.parent.mkdir(parents=True, exist_ok=True)
             state_file.write_text("{not json", encoding="utf-8")
             args = self._clean_gate_args(state_file, max_open=0)
-            buf = io.StringIO()
-            with redirect_stdout(buf), self.assertRaises(SystemExit) as ctx:
+            with self.assertRaises(StateUnreadableError) as ctx:
                 cmd_gate(args)
-            self.assertEqual(ctx.exception.code, 1)
-            payload = json.loads(buf.getvalue())
-            self.assertFalse(payload["passed"])
-            self.assertEqual(payload["checks"][0]["rule"], "scan_evidence")
+            self.assertEqual(ctx.exception.default_exit_code, 3)
 
     def test_cmd_gate_clean_scanned_project_passes_max_only_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

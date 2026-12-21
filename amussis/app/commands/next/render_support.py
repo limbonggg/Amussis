@@ -424,22 +424,22 @@ def show_empty_queue(
         frozen_shown = display_score(float(plan_start_strict))
         live_shown = display_score(float(strict))
         delta = format_plan_delta(live_shown, frozen_shown)
-        delta_str = f" ({delta})" if delta else ""
-        print(colorize("\n  Queue cleared!", "green"))
-        print(colorize(
-            f"  Frozen plan-start: strict {display_score_int(frozen_shown)} → Live estimate: strict {display_score_int(live_shown)}{delta_str}",
-            "cyan",
-        ))
-        if plan_start_qualification:
+        if delta:
+            print(colorize("\n  Queue cleared!", "green"))
             print(colorize(
-                format_partial_baseline_note(plan_start_qualification),
-                "yellow",
+                f"  Frozen plan-start: strict {display_score_int(frozen_shown)} → Live estimate: strict {display_score_int(live_shown)} ({delta})",
+                "cyan",
             ))
-        print(colorize(
-            "  Run `amussis scan` now to finalize and reveal your updated score.",
-            "dim",
-        ))
-        return True
+            if plan_start_qualification:
+                print(colorize(
+                    format_partial_baseline_note(plan_start_qualification),
+                    "yellow",
+                ))
+            print(colorize(
+                "  Run `amussis scan` now to finalize and reveal your updated score.",
+                "dim",
+            ))
+            return True
 
     suffix = (
         f" Strict score: {display_score_int(float(strict))}/100"

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 HOLISTIC_WORKFLOW = [
-    "Read the blind packet announced by prepare for context, investigation batches, and prompts; do NOT read query.json — its score anchors contaminate the review",
+    "Read the blind packet announced by prepare for context, investigation batches, and prompts; do NOT read the full packet it was split from — its score anchors contaminate the review",
     "For each batch: explore its scope and evaluate EVERY dimension in its dimensions list using that dimension's evidence_files entry in evidence_by_dimension (legacy single-dimension batches use evidence_files directly; batches are independent — parallelize)",
     "Copy the blind packet SHA-256 printed by prepare into reviewed_packet.packet_sha256 in issues.json; without it expected coverage remains unknown",
     "Cross-reference issues with the sibling_behavior and convention data",

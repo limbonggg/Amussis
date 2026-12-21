@@ -20,9 +20,11 @@ from amussis.engine.plan_ops import append_log_entry
 from amussis.base.config import load_config
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.base.git_context import detect_git_context, update_pr_body
+from amussis.base.tool_execution_policy import NETWORK, tool_execution_refusal
 from amussis.base.output.terminal import colorize
 from amussis.state_io import load_state
 from amussis.base.coercions import coerce_sequence
+from amussis.app.commands.helpers.command_runtime import apply_tool_consent
 
 
 def _cmd_commit_log_status(plan: PlanModel) -> None:
@@ -150,10 +152,14 @@ def _select_commit_issue_ids(
 
 
 def _maybe_update_pr_body(plan: PlanModel) -> None:
-    """Update configured PR description with commit-tracking markdown."""
+    """Update the configured PR description, only on an explicit request."""
     config = load_config()
     pr_number = config.get("commit_pr", 0)
     if not pr_number:
+        return
+    refusal = tool_execution_refusal((NETWORK,))
+    if refusal is not None:
+        print(colorize(f"  PR update skipped: {refusal}", "yellow"), file=sys.stderr)
         return
     try:
         state = load_state()
@@ -269,6 +275,9 @@ _COMMIT_LOG_HANDLERS = {
 
 def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
     """Route commit-log subcommands."""
+    # This family never builds a CommandRuntime, so nothing else would
+    # establish the operator's tool consent before the gh write below.
+    apply_tool_consent(args)
     config = load_config()
     if not config.get("commit_tracking_enabled", True):
         print(
@@ -284,7 +293,15 @@ def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
         with plan_lock():
             plan = load_plan()
             _cmd_commit_log_record(args, plan)
-        _maybe_update_pr_body(plan)
+        if getattr(args, "update_pr", False):
+            _maybe_update_pr_body(plan)
+        elif config.get("commit_pr", 0):
+            print(
+                colorize(
+                    "  PR description not updated; pass --update-pr to rewrite it.",
+                    "dim",
+                )
+            )
         return
 
     plan = load_plan()

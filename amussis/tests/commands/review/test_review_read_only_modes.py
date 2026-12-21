@@ -56,9 +56,10 @@ def test_read_only_mode_leaves_writing_review_modes_alone(
     assert read_only_mode(_review_args(**flags)) is False
 
 
-def test_read_only_mode_covers_status_and_leaves_scan_writing() -> None:
+def test_read_only_mode_covers_the_pure_views_and_leaves_scan_writing() -> None:
     assert read_only_mode(SimpleNamespace(command="scan")) is False
-    assert read_only_mode(SimpleNamespace(command="status")) is True
+    for command in ("status", "trend", "gate"):
+        assert read_only_mode(SimpleNamespace(command=command)) is True, command
 
 
 def _pending_sibling_project(root: Path) -> Path:

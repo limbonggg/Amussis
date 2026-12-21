@@ -1,7 +1,7 @@
 # Trust model
 
 Amussis scans code it did not write, including `.amussis/config.json` from the
-repository under scan. That file is **input**, not authority. Thirteen settings
+repository under scan. That file is **input**, not authority. Fourteen settings
 decide what the tool *does* rather than what it *reports*, so they are read
 from the operator's own configuration and never from the scanned repository:
 
@@ -10,6 +10,7 @@ from the operator's own configuration and never from the scanned repository:
 | `trust_plugins` | Authorises executing `./.amussis/plugins/*.py` — code from the repo |
 | `trusted_plugins` | The path-to-sha256 pin map that grant is checked against |
 | `trusted_dimension_overlays` | The path-to-sha256 pin map authorizing project-local custom review dimensions (`.amussis/dimensions.json`) |
+| `commit_pr` | Decides which pull request a `gh pr edit` network write rewrites |
 | `exclude` | Decides which files are invisible to every detector |
 | `target_strict_score` | Decides whether a run passes |
 | `badge_path` | Decides where a file gets written |
@@ -323,12 +324,15 @@ Supported read-only probes are `rev-parse`, `log --name-only`,
 `check-ignore`, `ls-files`, and narrowly scoped `config --get` display; they
 also override `core.attributesFile` to the same null device to prevent
 repository configuration from selecting a global attribute source. The `gh`
-metadata probes (`gh repo view`, `gh pr edit`) are bounded the same way and
-receive the same neutral configuration through the
+calls (`gh repo view`, and `gh pr edit` when the operator set `commit_pr` and
+passed `--update-pr`) are
+bounded the same way and receive the same neutral configuration through the
 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` environment
 overlay, covering git subprocesses `gh` spawns itself; the overlay mirrors
 the `-c` probe keys and is not a sandbox for `gh`'s own configuration
-handling.
+handling. `gh pr edit` is a network write, not a metadata probe: its target is
+operator-scoped, and under `--untrusted-project` it is refused unless the
+operator grants `--allow-tool-execution network`.
 
 Amussis deliberately does **not** run `git status`. That command can read
 `.git/info/attributes`, whose clean/smudge filters may run repository-selected

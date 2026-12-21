@@ -309,18 +309,33 @@ def test_bundle_matches_persisted_path_for_unassessed_pool():
         {"a": _item("a", status="open")}, {"unused": 100}
     )
     state = _scored({"python": {"unused": 100}}, (_item("a", status="open"),))
-    assert bundle.overall_score == state["overall_score"] == 99.0
-    assert bundle.objective_score == state["objective_score"] == 99.0
-    assert bundle.strict_score == 99.0
-    assert bundle.verified_strict_score == 99.0
+    assert compute_health_score(bundle.dimension_scores) == state["overall_score"] == 99.0
+    assert state["objective_score"] == 99.0
+    assert compute_health_score(bundle.strict_dimension_scores) == 99.0
+    assert compute_health_score(bundle.verified_strict_dimension_scores) == 99.0
+
+
+def test_first_review_on_an_unscanned_project_scores_its_assessment() -> None:
+    """Kills: the empty-potentials early return discarding a measured review."""
+    state = _scored({}, assessments={"naming_quality": {"score": 80}})
+
+    assert state["overall_score"] == 80.0
+    assert state["strict_score"] == 80.0
+    assert "Naming quality" in state["dimension_scores"]
+
+
+def test_placeholder_only_assessment_keeps_the_unscanned_perfect_default() -> None:
+    state = _scored(
+        {}, assessments={"naming_quality": {"score": 80, "placeholder": True}}
+    )
+
+    assert state["overall_score"] == 100.0
+    assert state["dimension_scores"] == {}
 
 
 def test_empty_inventory_bundle_reads_perfect_not_zero():
     bundle = compute_score_bundle({}, {})
-    assert bundle.overall_score == 100.0
-    assert bundle.objective_score == 100.0
-    assert bundle.strict_score == 100.0
-    assert bundle.verified_strict_score == 100.0
+    assert compute_health_score(bundle.dimension_scores) == 100.0
     assert compute_health_score({}) == 100.0
 
 
@@ -354,7 +369,7 @@ def test_materialize_does_not_mutate_the_bundle():
     before = copy.deepcopy(bundle.dimension_scores)
     _materialize_dimension_scores(state, bundle)
     assert bundle.dimension_scores == before
-    assert bundle.overall_score == 99.0
+    assert compute_health_score(bundle.dimension_scores) == 99.0
 
 
 # ---------------------------------------------------------------- Verified-channel impact

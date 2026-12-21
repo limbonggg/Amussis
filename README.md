@@ -78,16 +78,17 @@ Everything a script or agent needs to verify is grep-able:
 
 ```bash
 amussis --version   # prints the version and exits 0 — install proof
-amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
-                                                  # with findings — or when only
-                                                  # the run-scan step remains;
-                                                  # 3 while other items remain
+amussis scan --path . >/dev/null 2>&1; echo $?   # 0 when the scan runs, even
+                                                  # with findings; 1 failure,
+                                                  # 2 usage, 3 refusal (no
+                                                  # supported code under path)
 ```
 
-A scan that runs exits 0 regardless of what it finds — exit codes carry
-workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
-One more scan exit `3` is not the queue gate: no supported code under the
-scan path. The full taxonomy: [docs/reference/cli.md](docs/reference/cli.md).
+A scan that runs exits 0 regardless of what it finds. Exit codes carry
+outcomes, not issue counts: 1 failure, 2 usage, 3 refusal (for scan: no
+supported code under the scan path, or an untrusted state layout), 130
+interrupt. Queue state comes from `next`/`status`, never from scan's exit
+code. The full taxonomy: [docs/reference/cli.md](docs/reference/cli.md).
 
 <details>
 <summary>Work from a checkout</summary>
@@ -202,7 +203,7 @@ clear, not a blocker. Stop when `amussis next` reports no matching items and
 blockers instead of working around them.
 ```
 
-The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill version is v3 on the 0.1.2 line (reset below the pre-release v53 counter; this update advances v2 to v3): if an existing install carries a pre-0.1.2 stamp above v3, `amussis skill install` refuses it as newer, so rerun once with `amussis skill install --force` to adopt the 0.1.2 line.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. `amussis skill install` copies it into the harness's skills directory (`.agents/skills` by default, or the first existing one among `.agents/skills`, `.claude/skills`, `.omp/skills`, `.codex/skills`; `--path` overrides); `amussis skill path` prints the bundled copy's location for harnesses that load files directly. The bundled skill carries a version stamp (the `amussis-skill-version` marker in [docs/SKILL.md](docs/SKILL.md)); `amussis skill install` refuses to overwrite an install stamped newer than the bundled one, so rerun once with `amussis skill install --force` to adopt the current line.
 
 ## How the loop works
 

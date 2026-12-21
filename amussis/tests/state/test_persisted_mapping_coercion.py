@@ -210,3 +210,14 @@ def test_codebase_metrics_flat_unreadable_count_is_dropped_and_reported() -> Non
 
     assert state["codebase_metrics"] == {"total_loc": 900}
     assert "codebase_metrics.total_files" in report.replaced
+
+
+@pytest.mark.parametrize("declared", ["7", 7.0, " 7 "])
+def test_a_readable_version_spelling_survives_defaults_seeding(declared) -> None:
+    """The ladder reads these as v7; the defaults seeder must not reset them to 1."""
+    state = _state()
+    state["version"] = declared
+
+    ensure_state_defaults(state)
+
+    assert state["version"] == 7

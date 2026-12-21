@@ -12,7 +12,7 @@ synthesis in :mod:`amussis.engine._scoring.state_integration_denominators`."""
 from __future__ import annotations
 
 from typing import Any, cast
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.base.enums import issue_status_tokens
 from amussis.base.rounding import display_score
 from amussis.engine._scoring.detection import (
@@ -44,6 +44,7 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _materialize_dimension_scores,
     _measured_subjective_dimensions,
 )
+from amussis.engine._scoring.subjective.core import placeholder_assessment
 from amussis.engine._scoring.state_integration_subjective import (
     _apply_subjective_integrity_policy,
     _normalize_integrity_target,
@@ -93,15 +94,41 @@ def _set_perfect_scores(state: StateModel) -> None:
     state["strict_score"] = 100.0
     state["verified_strict_score"] = 100.0
 
+_AGGREGATE_SCORE_KEYS = (
+    "overall_score",
+    "objective_score",
+    "strict_score",
+    "verified_strict_score",
+)
+
+
+def _has_stored_aggregate(state: StateModel) -> bool:
+    """Whether a non-zero aggregate score is already stored on the document."""
+    return any(coerce_number(state.get(key)) for key in _AGGREGATE_SCORE_KEYS)
+
+
+def _holds_measured_assessment(state: StateModel) -> bool:
+    """Whether a stored review assessment is a measurement, not a placeholder."""
+    assessments = coerce_mapping(state.get("subjective_assessments"))
+    return any(
+        not placeholder_assessment(payload) for payload in assessments.values()
+    )
+
+
 def _perfect_score_is_honest(state: StateModel) -> bool:
     """Whether 100 is a measurement rather than a default.
 
-    A state that has never been scanned has no evidence to contradict 100.  A
-    state that *has* been scanned and now reports no denominator has no
-    measurement at all, so the honest answer is the previous scan's aggregate,
-    left untouched — not a perfect score that reads as a fresh measurement.
+    A state that has never been scanned and holds no tracked work has no
+    evidence to contradict 100.  A state that *has* been scanned, holds work
+    items, or already carries an aggregate has evidence that 100 would
+    overwrite, so the honest answer is the previous aggregate, left untouched -
+    not a perfect score that reads as a fresh measurement.
     """
-    return scan_source(state) == "empty"
+    return (
+        scan_source(state) == "empty"
+        and not work_items_of(state)
+        and not _has_stored_aggregate(state)
+    )
 
 def _can_contribute_to_score(detector: str) -> bool:
     """Whether a detector's potential can reach a dimension score.
@@ -268,16 +295,27 @@ def _update_objective_health(
     }
     evidence = build_score_evidence(pots, declared_by_lang)
     cast(dict[str, Any], state)["score_evidence"] = evidence
+    # A measured review with no denominators, no prior rows and no tracked
+    # work is still a measurement: score it through the bundle instead of
+    # letting the nothing-measured branch claim a perfect 100. Anything with
+    # history keeps the documented republish/carry path in charge.
+    first_measurement = (
+        not coerce_mapping(state.get("dimension_scores"))
+        and not work_items_of(state)
+        and _holds_measured_assessment(state)
+    )
     if not pots:
         _reset_scoring_integrity(state)
-        _publish_nothing_measured(state)
-        return
+        if not first_measurement:
+            _publish_nothing_measured(state)
+            return
 
     merged = merge_potentials(pots)
     if not merged:
         _reset_scoring_integrity(state)
-        _publish_nothing_measured(state)
-        return
+        if not first_measurement:
+            _publish_nothing_measured(state)
+            return
 
     merged = {
         detector: count
@@ -346,7 +384,12 @@ def _update_objective_health(
         state,
         subjective_assessments,
     )
-    if not has_active_checks and not scored_assessments:
+    measured_assessments = {
+        name: payload
+        for name, payload in scored_assessments.items()
+        if not placeholder_assessment(payload)
+    }
+    if not has_active_checks and not measured_assessments:
         _publish_nothing_measured(state)
         return
 

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import argparse
 
-from amussis.app.commands.helpers.state import state_path
+from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.base.output.emit import emit_document
 from amussis.engine.trend import TrendReport, compute_trend
-from amussis.state_io import load_state
 
 
 def _format_signed_float(value: float) -> str:
@@ -58,8 +57,7 @@ def _render_trend_table(report: TrendReport) -> str:
 
 def cmd_trend(args: argparse.Namespace) -> None:
     """Display historical score trends, velocity, and regression status."""
-    state_file = state_path(args)
-    state = load_state(state_file)
+    state = command_runtime(args, read_only=True).state
     raw_window = getattr(args, "window", None)
     window = max(1, int(10 if raw_window is None else raw_window))
     report = compute_trend(state, window=window)

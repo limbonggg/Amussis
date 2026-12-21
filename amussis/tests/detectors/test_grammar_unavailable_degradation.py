@@ -275,7 +275,7 @@ def test_structural_phase_reports_missing_grammar(
     )
     monkeypatch.setattr(complexity_shared_mod, "_get_parser", _raise_grammar_error)
     monkeypatch.setattr(
-        "amussis.languages._framework.generic_support.structural._make_god_extractor",
+        "amussis.languages._framework.generic_support.structural.make_god_extractor",
         lambda *_args: (lambda _path: []),
     )
     lang = _Lang(_deeply_nested_js(tmp_path))

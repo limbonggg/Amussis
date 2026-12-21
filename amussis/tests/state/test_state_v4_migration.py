@@ -517,3 +517,58 @@ class TestPlanRewrite:
         assert _load_plan(plan_path)["queue_order"][0] == \
             "unused::src/calculator.py::os"
         assert before_state != "" and before_plan != ""
+
+
+def test_rekeyed_id_cannot_swallow_a_fixed_point_sibling():
+    """Kills: a non-injective rename map silently dropping a work item."""
+    from amussis.engine._state.id_migration import migrate_v3_to_v4, v3_id_rename_map
+
+    items = {
+        "d::f::unused_import::12": {"id": "d::f::unused_import::12", "status": "open"},
+        "d::f::unused_import": {"id": "d::f::unused_import", "status": "fixed"},
+    }
+    rename = v3_id_rename_map(items)
+    assert len(set(rename.values())) == 2
+
+    state = {"work_items": dict(items)}
+    migrate_v3_to_v4(state)
+
+    assert len(state["work_items"]) == 2
+    assert {item["status"] for item in state["work_items"].values()} == {
+        "open",
+        "fixed",
+    }
+
+
+def test_rename_map_reads_documents_through_the_bounded_reader(
+    monkeypatch, tmp_path: Path
+):
+    from amussis.engine._state import rename_map
+
+    read_paths = []
+
+    def fake_read(path):
+        read_paths.append(path)
+        return "{}"
+
+    monkeypatch.setattr(rename_map, "read_document_text", fake_read)
+
+    rename_map.v4_rename_for(tmp_path / "state.json")
+
+    assert read_paths == [tmp_path / "state.json"]
+
+
+def test_rename_map_degrades_when_a_document_exceeds_the_cap(
+    monkeypatch, tmp_path: Path
+):
+    from amussis.base.discovery.backup_rotation import DocumentTooLargeError
+    from amussis.engine._state import rename_map
+
+    def oversize(_path):
+        raise DocumentTooLargeError("too large")
+
+    monkeypatch.setattr(rename_map, "read_document_text", oversize)
+
+    rename = rename_map.v4_rename_for(tmp_path / "state.json")
+
+    assert rename("any-id") == "any-id"
