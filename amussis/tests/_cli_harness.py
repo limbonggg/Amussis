@@ -11,37 +11,16 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from amussis.conftest import _HOSTILE_ENV
 from amussis.tests._hermetic_state import child_sandbox_env
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Mirror ``amussis.conftest._HOSTILE_ENV`` so an explicit child environment
-# cannot inherit a developer's AMUSSIS_* override.
-SCRUBBED_ENV_KEYS: tuple[str, ...] = (
-    "AMUSSIS_AGENT",
-    "AMUSSIS_BADGE_PATH",
-    "AMUSSIS_CSHARP_ROSLYN_CMD",
-    "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES",
-    "AMUSSIS_CSHARP_ROSLYN_MAX_OUTPUT_BYTES",
-    "AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS",
-    "AMUSSIS_DUPES_DEBUG",
-    "AMUSSIS_DUPES_DEBUG_EVERY",
-    "AMUSSIS_JSCPD_TIMEOUT_SECONDS",
-    "AMUSSIS_LOG_LEVEL",
-    "AMUSSIS_NO_BADGE",
-    "AMUSSIS_OPERATOR_CONFIG",
-    "AMUSSIS_REVIEW_ANCHOR_KEY",
-    "AMUSSIS_PMD_THREADS",
-    "AMUSSIS_ROOT",
-    "AMUSSIS_RUST_TOOL_TIMEOUT",
-    "AMUSSIS_SCAN_TIMEOUT_SECONDS",
-    "AMUSSIS_ALLOW_TOOL_EXECUTION",
-    "AMUSSIS_UNTRUSTED_PROJECT",
-    "AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS",
-    "RUSTDOCFLAGS",
-    "AMUSSIS_SRC",
-    "AMUSSIS_TRUST_PLUGINS",
-)
+# The suite's neutralization list is the single source: an explicit child
+# environment must scrub exactly what ``pytest_configure`` scrubs from the
+# parent, or a developer's AMUSSIS_* override leaks into the child.  Derived,
+# never restated, so the two lists cannot drift.
+SCRUBBED_ENV_KEYS: tuple[str, ...] = _HOSTILE_ENV
 
 _DEFAULT_CONSUMER_FILES: dict[str, str] = {
     "pyproject.toml": (
