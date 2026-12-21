@@ -69,6 +69,51 @@ def test_to_security_entry_keeps_production_zone():
     assert entry["name"] == f"security::B108::{digest}"
 
 
+def test_to_security_entry_ignores_code_block_line_numbers():
+    """A finding's id is its source text, not the numbered position bandit renders."""
+    first = {
+        **_sample_result(),
+        "line_number": 10,
+        "code": "9 before = 1\n10 x = '/tmp/demo'\n11 after = 2\n",
+    }
+    shifted = {
+        **_sample_result(),
+        "line_number": 40,
+        "code": "39 before = 1\n40 x = '/tmp/demo'\n41 after = 2\n",
+    }
+    a = adapter_mod._to_security_entry(first, _StubZoneMap(Zone.PRODUCTION))
+    b = adapter_mod._to_security_entry(shifted, _StubZoneMap(Zone.PRODUCTION))
+    assert a is not None and b is not None
+    assert a["name"] == b["name"]
+
+
+def test_to_security_entry_insertion_above_keeps_id():
+    """A line inserted above a finding shifts its window, not its identity."""
+    before = {
+        **_sample_result(),
+        "line_number": 10,
+        "code": "9 y = 0\n10 x = '/tmp/demo'\n11 z = 1\n",
+    }
+    after = {
+        **_sample_result(),
+        "line_number": 11,
+        "code": "10 inserted = 0\n11 x = '/tmp/demo'\n12 z = 1\n",
+    }
+    a = adapter_mod._to_security_entry(before, _StubZoneMap(Zone.PRODUCTION))
+    b = adapter_mod._to_security_entry(after, _StubZoneMap(Zone.PRODUCTION))
+    assert a is not None and b is not None
+    assert a["name"] == b["name"]
+
+
+def test_to_security_entry_plain_code_matches_numbered_single_line():
+    plain = {**_sample_result(), "line_number": 10, "code": "x = '/tmp/demo'"}
+    numbered = {**_sample_result(), "line_number": 10, "code": "10 x = '/tmp/demo'"}
+    a = adapter_mod._to_security_entry(plain, _StubZoneMap(Zone.PRODUCTION))
+    b = adapter_mod._to_security_entry(numbered, _StubZoneMap(Zone.PRODUCTION))
+    assert a is not None and b is not None
+    assert a["name"] == b["name"]
+
+
 def test_to_security_entry_normalizes_absolute_paths_before_zone_lookup():
     result = _sample_result()
     result["filename"] = str(get_project_root() / "amussis/tests/test_file.py")
@@ -153,7 +198,7 @@ def test_noqa_index_reads_each_source_once_per_run(tmp_path, monkeypatch):
         return original_open(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", counting_open)
-    index = adapter_mod._NoqaIndex()
+    index = adapter_mod.NoqaIndex()
 
     assert index.suppressed(str(src), 1, "B608") is True
     assert index.suppressed(str(src), 2, "B608") is False
@@ -166,11 +211,11 @@ def test_noqa_index_is_scoped_to_its_run(tmp_path):
     """A fresh run re-reads the file; no state leaks across runs."""
     src = tmp_path / "q.py"
     src.write_text("a = 1  # noqa: S608\n")
-    first = adapter_mod._NoqaIndex()
+    first = adapter_mod.NoqaIndex()
     assert first.suppressed(str(src), 1, "B608") is True
 
     src.write_text("a = 1\n")
-    second = adapter_mod._NoqaIndex()
+    second = adapter_mod.NoqaIndex()
     assert second.suppressed(str(src), 1, "B608") is False
     assert first.suppressed(str(src), 1, "B608") is True
 
@@ -412,6 +457,44 @@ def test_detect_with_bandit_keeps_same_code_at_two_lines(monkeypatch, tmp_path):
     assert result.status.state == "ok"
     assert len(result.entries) == 2
     assert {e["detail"]["line"] for e in result.entries} == {1, 20}
+
+
+def test_detect_with_bandit_identical_findings_get_distinct_occurrence_ids(monkeypatch, tmp_path):
+    """Two identical findings in one file must both survive with distinct ids."""
+    file = tmp_path / "module.py"
+    file.write_text("exec(value)\nexec(value)\n")
+
+    def _finding(line: int) -> dict:
+        return {
+            "filename": str(file.resolve()),
+            "test_id": "B102",
+            "issue_severity": "HIGH",
+            "issue_confidence": "HIGH",
+            "issue_text": "exec used",
+            "line_number": line,
+            "test_name": "exec_used",
+            "code": f"{line - 1} before = 1\n{line} exec(value)\n{line + 1} after = 2\n",
+            "more_info": "https://example.test/B102",
+        }
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [_finding(1), _finding(20)],
+                "metrics": {str(file.resolve()): {}},
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod, "run_bounded", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit_result(Path("."), None, files=[file])
+
+    assert result.status.state == "ok"
+    assert len(result.entries) == 2
+    names = [entry["name"] for entry in result.entries]
+    assert len(set(names)) == 2
+    assert sum(name.endswith("#2") for name in names) == 1
+    assert {entry["detail"]["line"] for entry in result.entries} == {1, 20}
 
 
 def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeout(monkeypatch, tmp_path):

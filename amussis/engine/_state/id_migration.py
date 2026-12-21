@@ -13,6 +13,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_number
 from amussis.engine._state.potential_migration import migrate_v5_to_v6
+from amussis.engine._state.id_migration_security import rekey_security_id
 from amussis.engine._state.versioning import declared_or_legacy_version
 from amussis.engine.contracts.state_types import SCAN_METADATA_RESERVED_KEYS
 from amussis.engine.state_lang import resolve_state_lang
@@ -21,31 +22,6 @@ from amussis.engine.state_lang import resolve_state_lang
 _DIGITS_RE = re.compile(r"^\d+$")
 _OCCURRENCE_RE = re.compile(r"^#\d+$")
 _KTLINT_COORD_RE = re.compile(r"^\d+:\d+$")
-
-
-def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
-    """Re-key one v3 double-path security id from its stored content.
-
-    ``security::<f>::security::<check>::<f>::<line>[::<i>-<slug>]`` becomes
-    ``security::<f>::security::<check>::<sha256(content[:200])[:16]>`` with
-    any occurrence slug preserved verbatim. A record without stored content
-    keeps its old id: it cannot be re-keyed, resolves by absence on the
-    next scan, and the suspect guard still governs that resolution.
-    """
-    rest = parts[2:]
-    if len(rest) < 3 or rest[0] != "security":
-        return ""
-    detail = item.get("detail") if isinstance(item, dict) else None
-    content = detail.get("content") if isinstance(detail, dict) else None
-    if not isinstance(content, str) or not content:
-        return ""
-    digest = hashlib.sha256(
-        content[:200].encode("utf-8")).hexdigest()[:16]
-    tail = rest[3:]
-    if tail and _DIGITS_RE.match(tail[0]):
-        tail = tail[1:]
-    head = [parts[0], parts[1], "security", rest[1], digest]
-    return "::".join(head + tail) if tail else "::".join(head)
 
 
 _LINE_MAX_DIGITS = 6
@@ -72,23 +48,6 @@ def _detail_of(item: dict[str, Any]) -> dict[str, Any]:
     return detail if isinstance(detail, dict) else {}
 
 
-def _cxx_security_rekey(parts: list[str], item: dict[str, Any]) -> str:
-    """Re-key one C++ security-tools id, keeping its dedupe token.
-
-    ``security::<f>::security::<kind>::<rel>::<line>::<token>`` becomes
-    ``security::<f>::security::<kind>::<token>`` — the token is the content
-    key (minted sibling shape), never a digest of ``detail.content``.
-    Discriminator: the C++ detail carries a ``check_id`` key; the generic
-    Python security detail does not (bandit carries ``source`` but no
-    ``check_id`` and follows the digest rule). The 5-segment form is
-    already v4 and passes through unchanged (idempotency).
-    """
-    if len(parts) == 5:
-        return "::".join(parts)
-    if len(parts) >= 6:
-        return "::".join([parts[0], parts[1], "security", parts[3], parts[-1]])
-    return ""
-
 
 def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     """Map one v3 issue id to its v4 (position-free) spelling.
@@ -109,9 +68,7 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     if parts[0] == "security" and len(parts) >= 3 and parts[2] == "security":
         # C++ security-tools records carry detail.check_id and keep their
         # dedupe token; generic/bandit records digest stored content.
-        if "check_id" in _detail_of(record):
-            return _cxx_security_rekey(parts, record) or issue_id
-        rebuilt = _security_rekey(parts, record)
+        rebuilt = rekey_security_id(parts, record)
         return rebuilt or issue_id
     name = "::".join(parts[2:])
     if not name:

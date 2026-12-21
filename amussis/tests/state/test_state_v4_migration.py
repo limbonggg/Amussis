@@ -20,7 +20,7 @@ from amussis.engine._plan.persistence import load_plan as _load_plan
 from amussis.engine._plan.persistence import resolve_plan_load_status
 from amussis.engine._plan.persistence import save_plan as _save_plan
 from amussis.engine._state import persistence as persistence_mod
-from amussis.engine._state.id_migration import rekey_v3_id
+from amussis.engine._state.id_migration import rekey_v3_id, v3_id_rename_map
 from amussis.engine._state.persistence import (
     load_state,
     mutate_state,
@@ -415,6 +415,42 @@ class TestPlanRewrite:
         assert rekey_v3_id(
             "security::src/a.cpp::security::unsafe_c_string::strcpy", cxx) == \
             "security::src/a.cpp::security::unsafe_c_string::strcpy"
+
+    def test_bandit_numbered_code_rekeys_to_position_free_digest(self):
+        # Bandit renders ``code`` as a numbered context block; identity is the
+        # source text, so a shifted block must re-key to the same digest a
+        # fresh scan mints.
+        content = "9 before = 1\n10 token = 'x'\n11 after = 2\n"
+        old = "security::src/app.py::security::B105::src/app.py::10"
+        item = {"detail": {"kind": "B105", "line": 10, "content": content,
+                           "source": "bandit"}}
+        expected = ("security::src/app.py::security::B105::"
+                    + _sec_digest("token = 'x'"))
+        assert rekey_v3_id(old, item) == expected
+
+    def test_generic_security_content_keeps_raw_digest(self):
+        # Generic security entries are minted from the raw source line; a line
+        # that happens to start with digits must not be stripped at re-key.
+        content = "0 if random() else 1"
+        old = "security::src/app.py::security::insecure_random::src/app.py::7"
+        item = {"detail": {"kind": "insecure_random", "line": 7,
+                           "content": content}}
+        assert rekey_v3_id(old, item) == (
+            "security::src/app.py::security::insecure_random::"
+            + _sec_digest(content))
+
+    def test_v4_security_occurrence_id_is_idempotent(self):
+        item = {"detail": {"kind": "B105", "line": 10, "content": "x"}}
+        v4 = "security::src/app.py::security::B105::0123456789abcdef#2"
+        assert rekey_v3_id(v4, item) == v4
+
+    def test_identical_security_records_keep_both_occurrences(self):
+        content = "9 before = 1\n10 token = 'x'\n11 after = 2\n"
+        item = {"detail": {"kind": "B105", "line": 10, "content": content}}
+        old = "security::src/app.py::security::B105::src/app.py::10"
+        base = rekey_v3_id(old, item)
+        rename = v3_id_rename_map({old: item, f"{old}#2": item})
+        assert set(rename.values()) == {base, f"{base}#2"}
 
     def test_mutate_state_first_rewrites_paired_plan(self, tmp_path: Path):
         # §6.2 atomicity: a state-only first touch must migrate BOTH
