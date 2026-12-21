@@ -158,6 +158,28 @@ class TestStrategizeMissingReportGate:
         assert REFUSAL_HEADLINE not in capsys.readouterr().out
 
 
+class TestInvalidBriefingDoesNotStartTriage:
+    """Validation must refuse BEFORE the auto-start mutates the plan.
+
+    ``cmd_stage_strategize`` used to call ``ensure_triage_started`` first, so a
+    malformed briefing exited 2 with seven triage stages already queued and the
+    plan document rewritten.
+    """
+
+    def test_invalid_briefing_refuses_without_mutating_the_plan(self, monkeypatch) -> None:
+        plan, state, saved = empty_plan(), _state(), []
+        _patch_entry(monkeypatch, plan, state, saved)
+
+        with pytest.raises(TriageValidationError) as excinfo:
+            triage_mod.cmd_plan_triage(
+                _fake_args(stage="strategize", report="not json at all")
+            )
+
+        assert excinfo.value.exit_code == 2
+        assert saved == []
+        assert plan["queue_order"] == []
+
+
 class TestBriefingHasNoSilentRejectionPath:
     """Why ``if briefing is None: return`` was dead, not merely untidy.
 

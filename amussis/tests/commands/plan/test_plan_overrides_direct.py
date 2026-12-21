@@ -241,6 +241,48 @@ def test_override_resolve_cmd_confirm_requires_note(capsys) -> None:
     assert "--confirm requires --note" in str(excinfo.value)
 
 
+def test_override_resolve_cmd_attest_is_recorded_as_note(monkeypatch) -> None:
+    """``--attest`` is the documented alternative to ``--note``.
+
+    A substantive attestation already states what was done, so it is recorded
+    as the note when no note was supplied instead of refusing the resolve.
+    """
+    state = {
+        "issues": {
+            "i1": {"status": "open", "summary": "First", "detector": "review"},
+        }
+    }
+    plan = {"clusters": {}}
+    attestation = "Checked the call sites and removed the dead branch."
+    delegated: list[argparse.Namespace] = []
+
+    monkeypatch.setattr(
+        override_resolve_cmd_mod,
+        "command_runtime",
+        lambda _args: SimpleNamespace(state=state),
+    )
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
+
+    override_resolve_cmd_mod.cmd_plan_resolve(
+        argparse.Namespace(
+            patterns=["i1"],
+            attest=attestation,
+            note=None,
+            confirm=False,
+            force_resolve=False,
+            state=None,
+            lang=None,
+            path=".",
+            exclude=None,
+        )
+    )
+
+    assert len(delegated) == 1
+    assert delegated[0].note == attestation
+    assert delegated[0].attest == attestation
+
+
 def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -> None:
     strategy_id = "strategy::owner-boundary-type-safety"
     state = state_mod.empty_state()
