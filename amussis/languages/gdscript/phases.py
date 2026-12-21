@@ -15,7 +15,7 @@ from amussis.languages.gdscript.detectors.deps import (
     build_dep_graph,
     find_gdscript_dynamic_imports,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 GDSCRIPT_COMPLEXITY_SIGNALS = [
     ComplexitySignal("funcs", r"(?m)^\s*func\s+\w+\s*\(", weight=1, threshold=20),

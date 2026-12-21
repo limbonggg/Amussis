@@ -27,7 +27,7 @@ from amussis.languages._framework.base.types import (
     DetectorPhase,
 )
 from amussis.languages._framework.treesitter.types import GrammarUnavailable
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 if TYPE_CHECKING:
     from amussis.languages._framework.base.types import LangRuntimeContract

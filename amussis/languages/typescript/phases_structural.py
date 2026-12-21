@@ -28,7 +28,7 @@ from amussis.languages.typescript.phases_config import (
     TS_COMPLEXITY_SIGNALS,
     TS_GOD_RULES,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def _detect_structural_signals(

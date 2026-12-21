@@ -14,7 +14,7 @@ from amussis.languages._framework.base.shared_phases import (
     run_structural_phase,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 GO_COMPLEXITY_SIGNALS = [
     ComplexitySignal(

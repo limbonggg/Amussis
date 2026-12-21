@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from pathlib import Path
 from typing import Any, overload
 
 
@@ -106,6 +108,26 @@ def coerce_percent(value: object) -> float | None:
     if number is None or not 0.0 <= number <= 100.0:
         return None
     return number
+
+def json_default(obj: Any) -> Any:
+    """JSON serializer fallback for known non-JSON-native values.
+
+    Lives in ``base`` because it is a generic value coercion (set, Path,
+    ``isoformat`` objects, dataclasses), not state knowledge: the state
+    layer re-exports it for its persistence callers.
+    """
+    if isinstance(obj, set):
+        return sorted(obj)
+    if isinstance(obj, Path):
+        return str(obj).replace("\\", "/")
+    if hasattr(obj, "isoformat"):
+        return obj.isoformat()
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return dataclasses.asdict(obj)
+    raise TypeError(
+        f"Object of type {type(obj).__name__} is not JSON serializable: {obj!r}"
+    )
+
 
 def coerce_count(value: object) -> int | None:
     """Read a persisted count as a non-negative ``int``, or ``None`` if unreadable.
@@ -277,5 +299,6 @@ __all__ = [
     "coerce_positive_int",
     "coerce_sequence",
     "coerce_text",
+    "json_default",
     "rename_key",
 ]

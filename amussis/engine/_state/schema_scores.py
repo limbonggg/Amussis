@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, NamedTuple
 
-from amussis.base.coercions import coerce_percent
+from amussis.base.coercions import coerce_percent, json_default
 
 
 class ScoreSnapshot(NamedTuple):
@@ -17,21 +15,6 @@ class ScoreSnapshot(NamedTuple):
     objective: float | None
     strict: float | None
     verified: float | None
-
-
-def json_default(obj: Any) -> Any:
-    """JSON serializer fallback for known non-JSON-native state values."""
-    if isinstance(obj, set):
-        return sorted(obj)
-    if isinstance(obj, Path):
-        return str(obj).replace("\\", "/")
-    if hasattr(obj, "isoformat"):
-        return obj.isoformat()
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        return dataclasses.asdict(obj)
-    raise TypeError(
-        f"Object of type {type(obj).__name__} is not JSON serializable: {obj!r}"
-    )
 
 
 def get_overall_score(state: Mapping[str, Any]) -> float | None:

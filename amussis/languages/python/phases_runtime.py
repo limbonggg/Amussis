@@ -37,7 +37,7 @@ from amussis.languages.python.detectors import deps as deps_detector_mod
 from amussis.languages.python.detectors import facade as facade_detector_mod
 from amussis.languages.python.extractors import detect_passthrough_functions
 from amussis.languages.python.extractors_classes import extract_py_classes
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def run_phase_structural(

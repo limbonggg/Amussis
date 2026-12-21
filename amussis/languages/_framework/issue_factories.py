@@ -12,7 +12,7 @@ from amussis.base.enums import Confidence, Tier
 from amussis.engine.contracts.issues import make_issue
 from amussis.languages._framework.base.smell_contracts import coerce_confidence
 from amussis.engine.detectors.flat_dirs import format_flat_dir_summary
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def make_unused_issues(entries: list[dict], stderr_fn) -> list[Issue]:

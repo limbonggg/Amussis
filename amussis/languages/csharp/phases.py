@@ -30,7 +30,7 @@ from amussis.languages.csharp.detectors.deps import (
     build_dep_graph_with_status,
 )
 from amussis.languages.csharp.extractors import extract_csharp_classes
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def _compute_max_nesting(content: str, _lines: list[str]):

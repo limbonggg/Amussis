@@ -18,7 +18,7 @@ import amussis.languages.typescript.detectors.deprecated as deprecated_detector_
 import amussis.languages.typescript.detectors.exports as exports_detector_mod
 import amussis.languages.typescript.detectors.logs as logs_detector_mod
 import amussis.languages.typescript.detectors.unused as unused_detector_mod
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def phase_logs(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:

@@ -36,7 +36,7 @@ from amussis.languages.python.detectors import smells as smells_detector_mod
 from amussis.languages.python.detectors.ruff_smells import (
     detect_with_ruff_smells_result,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def _smell_fingerprint_files(files: list[str], path: Path) -> list[str]:
