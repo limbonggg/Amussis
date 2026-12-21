@@ -49,6 +49,8 @@ def test_clean_zero_missing_potential_key_auto_resolves():
             # key entirely instead of publishing {detector: 0}.
             potentials={"clippy_warning": 3},
             include_slow=True,
+            # The scan door always declares its phase set; carryover needs it.
+            declared_detectors=frozenset({"cargo_error", "clippy_warning"}),
         ),
     )
 

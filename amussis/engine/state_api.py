@@ -184,6 +184,19 @@ def load_state(path: Path | None = None) -> dict[str, Any]:
     return fn(path)
 
 
+def load_state_raw(path: Path) -> dict[str, Any]:
+    """Read the active store's raw document (SQLite when active, else JSON).
+
+    No normalization or recovery: a caller that must adopt exactly what the
+    ordinary load would read -- for instance a rollback handing the document
+    back to an enclosing write -- gets the authoritative store, never the
+    best-effort JSON mirror.
+    """
+    from amussis.engine._state import persistence_io
+
+    return persistence_io._load_state_raw(path, persistence_io.load_state_json)
+
+
 def load_state_read_only(path: Path | None = None) -> StateModel:
     """Load state for inspection without writing, through the state package."""
     from amussis.engine._state.persistence_read_only import load_state_read_only as fn
@@ -295,6 +308,7 @@ __all__ = [
     "has_sibling_state_files",
     "legacy_plan_source",
     "load_state",
+    "load_state_raw",
     "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",

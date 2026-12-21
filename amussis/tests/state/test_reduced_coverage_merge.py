@@ -266,6 +266,55 @@ def test_default_options_keep_the_guard_off():
     assert state["work_items"]["unused::src/a.py::old"]["status"] == "auto_resolved"
 
 
+def _complete(value: int) -> dict:
+    """A complete v6 headline record (eligible measured evidence)."""
+    return {
+        "value": value,
+        "unit": "check",
+        "scope": "project",
+        "scan": "2026-01-01T00:00:00+00:00",
+        "complete": True,
+        "scoped": None,
+    }
+
+
+def test_crashed_detector_keeps_its_complete_headline():
+    """Kills: replace mode dropping an unexecuted detector's persisted headline.
+
+    The crashed phase published no potential this scan, so the wholesale
+    replace has no fresh record to write; dropping the old one lets
+    ``_synthesize_denominators`` invent a pessimistic denominator from the
+    open finding (10 checks + one high finding must stay 90%, not 0%).
+    """
+    state = empty_state()
+    issue = _make_raw_issue(
+        "cargo_error::src/lib.rs::boom",
+        detector="cargo_error",
+        file="src/lib.rs",
+        lang="rust",
+        confidence="high",
+    )
+    state["work_items"][issue["id"]] = issue
+    state["potentials"] = {"rust": {"cargo_error": _complete(10)}}
+
+    merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={},
+            include_slow=True,
+            declared_detectors=frozenset({"cargo_error"}),
+            unexecuted_detectors=frozenset({"cargo_error"}),
+        ),
+    )
+
+    record = state["potentials"]["rust"]["cargo_error"]
+    assert record["value"] == 10
+    assert record["complete"] is True
+    assert state["dimension_scores"]["Code quality"]["score"] == 90.0
+
+
 def test_review_import_merge_behavior_is_unchanged():
     """Control: the import-only review merge path is untouched by the guard."""
     state = empty_state()

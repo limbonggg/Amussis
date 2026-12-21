@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
+from amussis.engine.state_api import load_state_raw
 
 if TYPE_CHECKING:
     from amussis.state_io import StateModel
@@ -24,7 +23,11 @@ def restore_persisted_state(state: StateModel, target_path: Path | None) -> bool
     if target_path is None or not target_path.exists():
         return False
     try:
-        payload = json.loads(read_document_text(target_path))
+        # Same store the ordinary load uses: when ``state.db`` is active it is
+        # authoritative and ``state.json`` is only a best-effort mirror, so
+        # adopting the mirror would let the enclosing mutation write it back
+        # over the database.
+        payload = load_state_raw(target_path)
     except JSON_PARSE_EXCEPTIONS as exc:
         logger.warning(
             "Could not restore persisted state from %s after failed plan "

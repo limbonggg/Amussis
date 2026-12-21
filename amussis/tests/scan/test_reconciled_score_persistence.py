@@ -344,6 +344,42 @@ def test_restore_persisted_state_rejects_an_oversized_checkpoint(
     assert "exceeds the 32-byte read cap" in caplog.text
 
 
+def test_failed_reconcile_save_restores_the_sqlite_store_not_a_divergent_mirror(
+    scan_fixture, monkeypatch
+):
+    """The JSON mirror is best-effort; a rollback must adopt the real store.
+
+    ``state.db`` is authoritative whenever it is active. Re-reading the
+    mirror on rollback handed the enclosing ``mutate_state`` write a stale
+    document, which it then persisted over the database.
+    """
+    from amussis.engine._state import sqlite_store
+
+    runtime, plan, skipped, active = scan_fixture
+    # A dead queue id makes the boundary pipeline reconcile (and save) plan.
+    plan["queue_order"] = [
+        active["id"],
+        "test_coverage::src/gone_owner.py::untested_module",
+    ]
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+    db_path = runtime.state_path.with_suffix(".db")
+    captured: dict = {}
+
+    def fail_reconcile_save(state, path, **kwargs):
+        captured["db"] = sqlite_store.load_state_sqlite(db_path)
+        # What a failed mirror write (or a hand-restored copy) leaves behind.
+        stale = json.loads(path.read_text())
+        stale["scan_path"] = "stale-mirror"
+        path.write_text(json.dumps(stale))
+        raise OSError("synthetic reconcile I/O failure")
+
+    monkeypatch.setattr(post_scan_mod, "save_state", fail_reconcile_save)
+    run_merge(runtime, plan, skipped, active)
+
+    assert sqlite_store.load_state_sqlite(db_path) == captured["db"]
+    assert runtime.state == captured["db"]
+
+
 def test_completed_cycle_reveal_is_available_once_and_not_saved(scan_fixture, capsys):
     runtime, plan, skipped, active = scan_fixture
     plan["queue_order"] = []
