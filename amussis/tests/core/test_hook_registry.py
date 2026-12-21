@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import importlib
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from amussis.tests._hermetic_state import child_sandbox_env
 
 import amussis.engine.hook_registry as registry_mod
 from amussis.engine.detectors.test_coverage.mapping.imports import _parse_test_imports
@@ -27,6 +33,44 @@ def _clear_lang_hooks() -> None:
     """
     registry_state.clear_hooks()
     registry_mod._reset_bootstrap_state()
+
+
+def test_importing_a_detector_does_not_load_the_language_framework() -> None:
+    """The hook seam must stay lazy: no language module until a hook resolves.
+
+    ``hook_registry`` imported ``languages.framework`` at module scope, so
+    importing one detector (``test_coverage/_lang_loader``) loaded the
+    framework and its language plugins. The seam exists to keep that crossing
+    rare and budgeted, not to make every detector import pay it.
+    """
+    root = Path(__file__).resolve().parents[3]
+    code = (
+        "import json, sys\n"
+        "import amussis.engine.detectors.test_coverage._lang_loader\n"
+        "before = sorted(\n"
+        "    name for name in sys.modules\n"
+        "    if name == 'amussis.languages' or name.startswith('amussis.languages.')\n"
+        ")\n"
+        "from amussis.engine.hook_registry import resolve_lang_hook\n"
+        "resolve_lang_hook('python', 'test_coverage')\n"
+        "print(json.dumps({\n"
+        "    'before': before,\n"
+        "    'framework': 'amussis.languages.framework' in sys.modules,\n"
+        "}))\n"
+    )
+
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env={**os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    probe = json.loads(completed.stdout)
+    assert probe["before"] == []
+    assert probe["framework"] is True
 
 
 def test_get_lang_hook_lazy_loads_language_hooks() -> None:

@@ -485,6 +485,41 @@ class TestTrendAnalytics(unittest.TestCase):
         self.assertEqual(report.open_delta, -3)
         self.assertFalse(report.regressed)
 
+    def test_between_scans_snapshot_does_not_duplicate_the_last_scan(self) -> None:
+        """A live state edited between scans is not a second scan point.
+
+        After scan 1 the history row and the live document describe the same
+        scan: same timestamp, same scan number. Resolving findings between
+        scans changes only the mutable scores/open count, so appending the
+        live view fabricated a duplicate scan 1 with ``open_count`` 0 next to
+        the recorded N -- and ``--json`` reported a bogus ``open_delta``.
+        """
+        state = {
+            "scan_count": 1,
+            "last_scan": "2026-12-01T00:00:00Z",
+            "strict_score": 90.0,
+            "objective_score": 91.0,
+            "overall_score": 90.5,
+            "work_items": {},
+            "scan_history": [
+                {
+                    "timestamp": "2026-12-01T00:00:00Z",
+                    "strict_score": 85.0,
+                    "objective_score": 86.0,
+                    "overall_score": 85.5,
+                    "open": 4,
+                }
+            ],
+        }
+
+        report = compute_trend(state)
+
+        self.assertEqual(len(report.points), 1)
+        self.assertEqual(report.points[0].scan_number, 1)
+        self.assertEqual(report.points[0].open_count, 4)
+        self.assertEqual(report.open_delta, 0)
+        self.assertEqual(report.strict_delta, 0.0)
+
     def test_regression_detection_on_score_drop_and_open_increase(self) -> None:
         score_drop_state = {
             "scan_history": [

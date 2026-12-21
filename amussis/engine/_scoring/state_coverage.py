@@ -108,20 +108,58 @@ def _score_confidence_detector_entry(
     }
 
 
+def _reduced_coverage_detectors(state: StateModel) -> dict[str, dict[str, object]]:
+    """The active scan's detectors whose coverage is not full confidence."""
+    coverage_payload = _active_scan_coverage(state)
+    return _collect_reduced_detectors(coerce_mapping(coverage_payload.get("detectors")))
+
+
+def _score_confidence_payload(
+    reduced_detectors: Mapping[str, Mapping[str, object]],
+    reduced_dimensions: list[str],
+) -> dict[str, object]:
+    """Project reduced detector coverage into the persisted confidence record."""
+    if not reduced_detectors:
+        return _full_score_confidence_payload()
+    score_confidence_detectors = [
+        _score_confidence_detector_entry(det, dict(payload))
+        for det, payload in reduced_detectors.items()
+    ]
+    return {
+        "status": "reduced",
+        "confidence": round(
+            min(
+                coerce_confidence(item.get("confidence"), default=1.0)
+                for item in score_confidence_detectors
+            ),
+            2,
+        ),
+        "detectors": score_confidence_detectors,
+        "dimensions": sorted(set(reduced_dimensions)),
+    }
+
+
+def publish_scan_coverage_confidence(state: StateModel) -> None:
+    """Write ``score_confidence`` from active coverage, dimension-free.
+
+    The confidence record is a whole-document statement about how much of the
+    measurement was actually available; a scan that measured nothing still
+    ran under whatever coverage it had. Callers that materialize dimensions
+    annotate them in the same pass; the nothing-measured branch has no fresh
+    dimensions, so it publishes the detector entries alone.
+    """
+    mutable = cast(dict[str, Any], state)
+    mutable["score_confidence"] = _score_confidence_payload(
+        _reduced_coverage_detectors(state), []
+    )
+
+
 def apply_scan_coverage_to_dimension_scores(
     state: StateModel,
     *,
     dimension_scores: Mapping[str, object],
 ) -> None:
-    coverage_payload = _active_scan_coverage(state)
-    detectors_payload = coerce_mapping(coverage_payload.get("detectors"))
-
-    reduced_detectors = _collect_reduced_detectors(detectors_payload)
-
-    score_confidence_detectors = [
-        _score_confidence_detector_entry(det, payload)
-        for det, payload in reduced_detectors.items()
-    ]
+    reduced_detectors = _reduced_coverage_detectors(state)
 
     reduced_dimensions: list[str] = []
     for dim_name, dim_data in dimension_scores.items():
@@ -172,22 +210,12 @@ def apply_scan_coverage_to_dimension_scores(
         dim_data["coverage_impacts"] = impacts
 
     mutable = cast(dict[str, Any], state)
-    if not score_confidence_detectors:
-        mutable["score_confidence"] = _full_score_confidence_payload()
-        return
-
-    mutable["score_confidence"] = {
-        "status": "reduced",
-        "confidence": round(
-            min(
-                coerce_confidence(item.get("confidence"), default=1.0)
-                for item in score_confidence_detectors
-            ),
-            2,
-        ),
-        "detectors": score_confidence_detectors,
-        "dimensions": sorted(set(reduced_dimensions)),
-    }
+    mutable["score_confidence"] = _score_confidence_payload(
+        reduced_detectors, reduced_dimensions
+    )
 
 
-__all__ = ["apply_scan_coverage_to_dimension_scores"]
+__all__ = [
+    "apply_scan_coverage_to_dimension_scores",
+    "publish_scan_coverage_confidence",
+]

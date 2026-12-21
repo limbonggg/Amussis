@@ -31,7 +31,19 @@ class _NoColorFlag:
 
 
 def no_color_enabled() -> bool:
-    return os.environ.get("NO_COLOR") is not None
+    """Whether the environment asks for plain text.
+
+    ``NO_COLOR`` (any value, per the no-color.org convention) always wins.
+    ``TERM=dumb`` names a terminal with no colour or cursor capability, and
+    ``CLICOLOR=0`` is the explicit opt-out of the older convention; honouring
+    only ``NO_COLOR`` painted escapes into dumb terminals and into output a
+    user had already asked to keep plain.
+    """
+    if os.environ.get("NO_COLOR") is not None:
+        return True
+    if os.environ.get("TERM") == "dumb":
+        return True
+    return os.environ.get("CLICOLOR") == "0"
 
 
 NO_COLOR = _NoColorFlag()

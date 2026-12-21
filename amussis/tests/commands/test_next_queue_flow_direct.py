@@ -456,7 +456,8 @@ def test_build_and_render_backlog_queue_hides_execution_prompt(capsys) -> None:
     out = capsys.readouterr().out
     assert "Backlog item" in out
     assert "Start working on the task above." not in out
-    assert "Queue: 1 item" in out
+    assert "Backlog: 1 item" in out
+    assert "Queue:" not in out
     assert written[0]["command"] == "backlog"
     assert written[0]["queue"]["mode"] == "backlog"
     assert "plan" not in written[0]

@@ -1357,6 +1357,9 @@ def test_completion_replay_keeps_colour_but_never_replays_hostile_fragments(monk
         review_issues={hostile_id: {"summary": "A \x1b[2J naming issue\x07\u202e"}},
     )
     monkeypatch.delenv("NO_COLOR", raising=False)
+    # The colour this test replays is the premise: state it instead of
+    # inheriting whatever terminal the developer or CI runs under.
+    monkeypatch.setenv("TERM", "xterm-256color")
     tty = _TtyStdout()
     monkeypatch.setattr(sys, "stdout", tty)
 

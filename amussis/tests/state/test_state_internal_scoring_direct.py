@@ -240,3 +240,37 @@ def test_update_objective_health_applies_scan_coverage_confidence_metadata():
     assert security_dim["coverage_confidence"] == 0.6
     assert state["score_confidence"]["status"] == "reduced"
     assert "Security" in state["score_confidence"]["dimensions"]
+
+
+def test_nothing_measured_scan_still_publishes_reduced_score_confidence():
+    """An all-crash scan has no potentials, but its reduced coverage is real.
+
+    ``_update_objective_health`` returned through the nothing-measured branch
+    before ``apply_scan_coverage_to_dimension_scores`` -- the only writer of
+    ``score_confidence`` -- so the persisted document kept ``{}`` (read as
+    full confidence) beside ``scan_coverage`` reduced, and
+    ``scoring_integrity.degraded`` stayed False.
+    """
+    state = {
+        "scan_coverage": {
+            "python": {
+                "coverage_seq": 1,
+                "detectors": {
+                    "security": {
+                        "status": "reduced",
+                        "confidence": 0.5,
+                        "summary": "bandit crashed",
+                    }
+                },
+            }
+        },
+        "potentials": {},
+        "work_items": {},
+    }
+
+    scoring_mod.recompute_stats(state)
+
+    confidence = state["score_confidence"]
+    assert confidence["status"] == "reduced"
+    assert confidence["confidence"] == 0.5
+    assert [entry["detector"] for entry in confidence["detectors"]] == ["security"]

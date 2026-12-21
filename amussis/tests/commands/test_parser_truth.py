@@ -374,6 +374,33 @@ def test_scan_lang_given_twice_keeps_one_meaning(tmp_path: Path) -> None:
     assert scan_action.dest == global_action.dest
 
 
+def test_global_options_are_accepted_after_any_subcommand() -> None:
+    """The global flags mean the same before and after the command.
+
+    Only ``scan`` (and the trust levers on a few commands) carried a second
+    copy, so ``status --lang python`` exited 2 with an empty "unrecognized
+    arguments:" while ``scan --lang python`` worked.
+    """
+    parser = create_parser()
+
+    cases = [
+        (["status", "--lang", "python"], "lang", "python"),
+        (["scan", "--lang", "python"], "lang", "python"),
+        (["next", "--exclude", "vendor"], "exclude", ["vendor"]),
+        (["status", "--log-level", "debug"], "log_level", "debug"),
+        (["status", "--trust-plugins"], "trust_plugins", True),
+        (["status", "--untrusted-project"], "untrusted_project", True),
+        (
+            ["status", "--allow-tool-execution", "network"],
+            "allow_tool_execution",
+            ["network"],
+        ),
+    ]
+    for argv, attribute, expected in cases:
+        args = parser.parse_args(argv)
+        assert getattr(args, attribute) == expected, argv
+
+
 def test_scan_lang_reaches_the_same_language_validation(tmp_path: Path) -> None:
     """Both spellings land in the namespace field the scan command reads."""
     parser = create_parser()

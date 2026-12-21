@@ -7,6 +7,7 @@ import platform
 import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as get_version
+from typing import Any
 
 from amussis.app.cli_support.parser_groups import (
     _add_backlog_parser,
@@ -122,6 +123,86 @@ class _NoAbbrevArgumentParser(argparse.ArgumentParser):
     def parse_known_args(self, args=None, namespace=None):
         namespace, remaining = super().parse_known_args(args, namespace)
         return self._merge_consent_subvalues(namespace), remaining
+
+
+#: Global flags on the top-level parser. Subcommands get a copy with
+#: ``default=argparse.SUPPRESS`` so a value given before the command is not
+#: overwritten by the subparser's default; duplicated copies that a subparser
+#: already defines keep their own definition (and semantics).
+_PROPAGATED_GLOBAL_OPTIONS = frozenset(
+    {
+        "--lang",
+        "--exclude",
+        "--log-level",
+        "--trust-plugins",
+        "--untrusted-project",
+        "--allow-tool-execution",
+    }
+)
+
+
+def _clone_global_option(
+    subparser: argparse.ArgumentParser, action: argparse.Action
+) -> None:
+    """Add *action* to *subparser* without shadowing a value parsed earlier."""
+    kwargs: dict[str, Any] = {
+        "dest": action.dest,
+        "default": argparse.SUPPRESS,
+        "help": action.help,
+    }
+    if action.dest == "allow_tool_execution":
+        # Same convention as the hand-written copies: the subcommand value is
+        # merged into the global list after parsing instead of replacing it.
+        kwargs["dest"] = "allow_tool_execution_sub"
+    if isinstance(action, argparse._StoreTrueAction):
+        kwargs["action"] = "store_true"
+    elif isinstance(action, argparse._AppendAction):
+        kwargs["action"] = "append"
+    if action.choices is not None:
+        kwargs["choices"] = action.choices
+    if action.metavar is not None:
+        kwargs["metavar"] = action.metavar
+    if action.type is not None:
+        kwargs["type"] = action.type
+    subparser.add_argument(*action.option_strings, **kwargs)
+
+
+def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
+    """Give every subcommand parser the global flags it does not define.
+
+    Argparse only accepts an option on the parser it was declared on, so
+    ``amussis status --lang python`` exited 2 while ``amussis scan --lang
+    python`` worked only because scan carried a hand-written copy. Copies are
+    installed recursively (nested subcommands included) with ``SUPPRESS``
+    defaults, so the spelling keeps one meaning in both positions.
+    """
+    global_actions = [
+        action
+        for action in parser._actions
+        if _PROPAGATED_GLOBAL_OPTIONS.intersection(action.option_strings)
+    ]
+    seen: set[int] = set()
+
+    def walk(current: argparse.ArgumentParser) -> None:
+        if id(current) in seen:
+            return
+        seen.add(id(current))
+        for action in current._actions:
+            if not isinstance(action, argparse._SubParsersAction):
+                continue
+            for child in action.choices.values():
+                defined = {
+                    option
+                    for child_action in child._actions
+                    for option in child_action.option_strings
+                }
+                for global_action in global_actions:
+                    if defined.intersection(global_action.option_strings):
+                        continue
+                    _clone_global_option(child, global_action)
+                walk(child)
+
+    walk(parser)
 
 
 def cli_version_string() -> str:
@@ -249,6 +330,7 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
     from amussis.app.cli_support.parser_groups_v1 import register_v1_parsers
 
     register_v1_parsers(sub)
+    _propagate_global_options(parser)
     return parser
 
 

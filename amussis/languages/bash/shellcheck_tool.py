@@ -37,6 +37,16 @@ def main() -> int:
         scan_root=root,
         timeout=_TIMEOUT_SECONDS,
     )
+    if result.truncated:
+        # The kept prefix is syntactically valid, so it would parse as a
+        # complete report; the truncation flag is the only evidence it is
+        # not. Forward no partial stdout and exit non-zero: the outer runner
+        # records reduced coverage instead of trusting a cut-off report.
+        print(
+            "shellcheck output was truncated; refusing to report a partial result",
+            file=sys.stderr,
+        )
+        return 2
     sys.stdout.write(result.stdout or "")
     sys.stderr.write(result.stderr or "")
     return result.returncode

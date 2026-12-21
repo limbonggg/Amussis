@@ -49,11 +49,29 @@ import importlib
 import logging
 import sys
 from dataclasses import dataclass
+from types import ModuleType
 from typing import Literal
 
-from amussis.languages import framework as _framework
-
 logger = logging.getLogger(__name__)
+
+_framework: ModuleType | None = None
+
+
+def _framework_module() -> ModuleType:
+    """Import the language framework on first hook resolution.
+
+    Importing it at module scope made one detector import load the framework
+    and every language plugin it discovers. The clear listener is registered
+    with the same lazy load, so bootstrap state still re-arms on ``clear()``
+    once this module has actually participated in hook resolution.
+    """
+    global _framework
+    if _framework is None:
+        from amussis.languages import framework
+
+        framework.register_clear_listener(_reset_bootstrap_state)
+        _framework = framework
+    return _framework
 
 HookResolutionStatus = Literal["ok", "absent", "unavailable", "no_language"]
 
@@ -97,9 +115,6 @@ def _reset_bootstrap_state() -> None:
     _BOOTSTRAP_FAILURES_LOGGED.clear()
     _BOOTSTRAP_FAILURE_MESSAGES.clear()
     _BOOTSTRAPPED_LANGUAGES.clear()
-
-
-_framework.register_clear_listener(_reset_bootstrap_state)
 
 
 def _bootstrap_language_module(module: object) -> None:
@@ -171,7 +186,8 @@ def resolve_lang_hook(
     if not lang_name:
         return HookResolution(None, "no_language", lang_name, hook_name)
 
-    hook = _framework.get_hook(lang_name, hook_name)
+    framework = _framework_module()
+    hook = framework.get_hook(lang_name, hook_name)
     if hook is not None:
         return HookResolution(hook, "ok", lang_name, hook_name)
 
@@ -179,7 +195,7 @@ def resolve_lang_hook(
     if error is not None:
         return HookResolution(None, "unavailable", lang_name, hook_name, error=error)
 
-    hook = _framework.get_hook(lang_name, hook_name)
+    hook = framework.get_hook(lang_name, hook_name)
     if hook is None:
         return HookResolution(None, "absent", lang_name, hook_name)
     return HookResolution(hook, "ok", lang_name, hook_name)
