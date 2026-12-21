@@ -28,14 +28,13 @@ from amussis.engine.state_api import (
     normalize_resolution_status,
     normalize_verdict_reason,
 )
-from amussis.engine.plan_triage import (
-    ProtectedIdsCorrupt,
-    protection_refusal_detail,
-    require_protected_review_issue_ids,
-)
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 
-from .apply import _resolve_all_patterns, _write_resolve_query_entry
+from .apply import (
+    _locked_protected_ids,
+    _resolve_all_patterns,
+    _write_resolve_query_entry,
+)
 from .living_plan import update_living_plan_after_resolve
 from .messages import no_match_message, print_fixed_next_user_message
 from .plan_load import load_resolve_plan_access
@@ -104,6 +103,7 @@ def _run_guards(
     args: argparse.Namespace,
     *,
     plan_access,
+    protected_ids: set[str],
 ) -> None:
     """Refuse the resolve against the *locked* document, before any mutation.
 
@@ -116,7 +116,9 @@ def _run_guards(
     they cannot approve a queue head that a concurrent command already changed.
     """
     if args.status == Status.FIXED:
-        _refuse_protected_targets(state, args, plan_access=plan_access)
+        _refuse_protected_targets(
+            state, args, plan_access=plan_access, protected_ids=protected_ids
+        )
     if not getattr(args, "force_resolve", False):
         if _check_queue_order_guard(
             state,
@@ -161,7 +163,8 @@ def _apply_resolve(
     mutates ``state`` in place. Rendering runs afterwards against this object,
     which is the document that actually reached disk.
     """
-    _run_guards(state, args, plan_access=plan_access)
+    protected_ids = _locked_protected_ids(state, plan_access=plan_access)
+    _run_guards(state, args, plan_access=plan_access, protected_ids=protected_ids)
 
     prev = _previous_score_snapshot(state)
     prev_subjective_scores = {
@@ -174,6 +177,7 @@ def _apply_resolve(
         args,
         attestation=attestation,
         plan_access=plan_access,
+        protected_ids=protected_ids,
     )
     return _ResolveOutcome(
         state=state,
@@ -188,6 +192,7 @@ def _refuse_protected_targets(
     args: argparse.Namespace,
     *,
     plan_access,
+    protected_ids: set[str],
 ) -> None:
     """Refuse a resolve that names a protected review item, before mutation.
 
@@ -195,16 +200,12 @@ def _refuse_protected_targets(
     silently dropping the protected id and reporting the rest as success.
     ``_resolve_all_patterns`` still skips protected ids, so the guard here is
     what makes the batch all-or-nothing and names the held ids.
+
+    *protected_ids* is read from the locked document by the caller (see
+    ``_locked_protected_ids``), never from the pre-lock plan snapshot.
     """
     plan = plan_access.plan if isinstance(plan_access.plan, dict) else None
-    try:
-        protected = require_protected_review_issue_ids(plan)
-    except ProtectedIdsCorrupt as exc:
-        raise PlanGateBlockedError(
-            "Protected review holds are unreadable; nothing was resolved. "
-            f"{protection_refusal_detail(exc.detail)}"
-        ) from exc
-    if not protected:
+    if not protected_ids:
         return
     protected_targets = sorted(
         set(
@@ -212,7 +213,7 @@ def _refuse_protected_targets(
                 state, args.patterns, plan=plan, status_filter="all"
             )
         )
-        & protected
+        & protected_ids
     )
     if protected_targets:
         raise PlanGateBlockedError(

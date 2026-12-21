@@ -35,11 +35,6 @@ from amussis.engine.plan_ops import (
     pending_import_scores_meta,
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine.plan_triage import (
-    ProtectedIdsCorrupt,
-    protection_refusal_detail,
-    require_protected_review_issue_ids,
-)
 from amussis.state_io import mutate_state, utc_now, work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
@@ -84,6 +79,7 @@ from amussis.intelligence.review.importing.parse import (
     resolve_override_context,
 )
 from .plan_sync import PlanImportSyncRequest, sync_plan_after_import
+from .protection import _protected_review_issue_ids_for_import
 from amussis.intelligence.review.importing.policy import (
     assessment_policy_model_from_payload,
     review_anchor_key,
@@ -364,10 +360,11 @@ def _apply_import_mutation(
     taken before the lock. Refusing a partial import raises here, before the
     door serializes anything, so a refused import writes nothing.
 
-    ``preserve_open_issue_ids`` is read from the plan before the door is
-    entered (see ``_protected_review_issue_ids_for_import``), so a corrupt
-    protection record refuses the command instead of letting the import
-    auto-resolve the issues it holds.
+    ``preserve_open_issue_ids`` is read from the plan embedded in the document
+    this mutator was handed (see ``_protected_review_issue_ids_for_import``), so
+    under the write door it reflects a ``plan protect`` that committed after
+    the command started. A corrupt protection record refuses the command
+    instead of letting the import auto-resolve the issues it holds.
     """
     state_model = cast("StateModel", state)
     diff = import_holistic_issues(
@@ -541,37 +538,6 @@ def _has_refreshable_scorecard_context(state: dict) -> bool:
     return False
 
 
-def _protected_review_issue_ids_for_import(state_file) -> set[str]:
-    """Return user-held review IDs that an import must never auto-resolve.
-
-    An import writes: every open holistic issue the payload no longer mentions
-    is moved to ``auto_resolved`` unless it is in this set. Reading the record
-    leniently would turn an unreadable record into an empty set, so the exact
-    issues the user held would be resolved by a re-import. This is therefore an
-    enforcement read: a corrupt record refuses the command instead of widening
-    the write. Callers must run it before entering the locked state door.
-
-    The corruption check runs first, so a plan holding nothing but the record
-    (or its corruption marker) still refuses. There is deliberately no
-    liveness short-circuit: ``has_living_plan`` answers "does this plan have
-    queue, overrides or clusters", which is not the same question as "does
-    this plan hold protected ids". A plan holding only
-    ``protected_review_issue_ids`` is inert by that definition, and reading it
-    as empty resolves exactly the issues the user pinned — measured: the held
-    issue comes back ``fixed`` after an import that omits it.
-    """
-    if state_file is None:
-        return set()
-    plan = load_plan(plan_path_for_state(Path(state_file)), read_only=True)
-    try:
-        return require_protected_review_issue_ids(plan)
-    except ProtectedIdsCorrupt as exc:
-        raise PlanGateBlockedError(
-            "Cannot import review results: "
-            f"{protection_refusal_detail(exc.detail)} Nothing was imported."
-        ) from exc
-
-
 def _refresh_scorecard_after_import(
     *,
     state: dict,
@@ -642,7 +608,6 @@ def do_import(
         import_file=str(import_file),
         colorize_fn=colorize,
     )
-    preserve_open_issue_ids = _protected_review_issue_ids_for_import(state_file)
     _guard_pending_import_scores_match(
         state=state,
         state_file=state_file,
@@ -658,7 +623,7 @@ def do_import(
             current,
             issues_data=issues_data,
             lang_name=lang.name,
-            preserve_open_issue_ids=preserve_open_issue_ids,
+            preserve_open_issue_ids=_protected_review_issue_ids_for_import(current),
             assessment_policy=assessment_policy,
             override_attest=override_attest,
             import_file=import_file,

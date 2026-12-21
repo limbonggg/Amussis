@@ -142,23 +142,52 @@ def refuse_zero_match_resolution(
         )
 
 
+def _locked_protected_ids(
+    state: dict,
+    *,
+    plan_access: ResolvePlanAccess,
+) -> set[str]:
+    """Return the protected review ids of the document being written.
+
+    ``cmd_resolve`` loads plan access before the state lock for degraded-mode
+    warnings and cluster expansion, so that snapshot must not decide which
+    items the write may touch: a ``plan protect`` committing in between is
+    invisible to it and the resolve would auto-resolve a pinned item. The
+    mutator runs with the lock held and the plan embedded in *state*, so that
+    copy is authoritative whenever it is present.
+
+    *plan_access* is only a fallback for direct callers that hand in a state
+    without a plan. A degraded load's salvaged ids are unioned in, so a plan
+    the loader could not validate still cannot lose a hold.
+    """
+    plan = state.get("plan")
+    usable = plan if isinstance(plan, dict) else None
+    if usable is None and isinstance(plan_access.plan, dict):
+        usable = plan_access.plan
+    try:
+        protected_ids = require_protected_review_issue_ids(usable)
+        if plan_access.degraded and isinstance(plan_access.plan, dict):
+            protected_ids |= require_protected_review_issue_ids(plan_access.plan)
+    except ProtectedIdsCorrupt as exc:
+        raise PlanGateBlockedError(
+            "Protected review holds are unreadable; nothing was resolved. "
+            f"{protection_refusal_detail(exc.detail)}"
+        ) from exc
+    return protected_ids
+
+
 def _resolve_all_patterns(
     state: dict,
     args: argparse.Namespace,
     *,
     attestation: str | None,
     plan_access: ResolvePlanAccess | None = None,
+    protected_ids: set[str] | None = None,
 ) -> list[str]:
     all_resolved: list[str] = []
     resolved_plan_access = plan_access or load_resolve_plan_access()
-    plan = resolved_plan_access.plan if isinstance(resolved_plan_access.plan, dict) else None
-    try:
-        protected_ids = require_protected_review_issue_ids(plan)
-    except ProtectedIdsCorrupt as exc:
-        raise PlanGateBlockedError(
-            "Protected review holds are unreadable; nothing was resolved. "
-            f"{protection_refusal_detail(exc.detail)}"
-        ) from exc
+    if protected_ids is None:
+        protected_ids = _locked_protected_ids(state, plan_access=resolved_plan_access)
     status_filter = (
         "all"
         if args.status == Status.OPEN
