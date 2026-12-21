@@ -29,7 +29,7 @@ from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
     review_blockers, scored_dimensions,
 )
-from amussis.engine.state_api import blocking_open_ids
+from amussis.engine.state_api import executable_blocker_ids
 from amussis.engine.contracts.state_reads import (
     scan_path_of,
     subjective_synthesis_suppressed,
@@ -151,7 +151,7 @@ def has_executable_objective_work(
         scan_path_of(state),
     )
     suppressed_ids = suppressed_issue_ids(scoped_issues)
-    blocker_ids = blocking_open_ids(scoped_issues)
+    blocker_ids = executable_blocker_ids(scoped_issues)
     objective_ids = {
         str(item.get("id", ""))
         for item in items
@@ -319,7 +319,7 @@ def _build_item_partitions(
         scan_path,
     )
     suppressed_ids = suppressed_issue_ids(scoped_issues)
-    blocker_ids = blocking_open_ids(scoped_issues)
+    blocker_ids = executable_blocker_ids(scoped_issues)
 
     all_issue_items = build_issue_items(
         state,

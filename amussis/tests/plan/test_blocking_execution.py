@@ -8,6 +8,7 @@ from amussis.engine._plan.schema import (
     executable_objective_ids,
     is_judgment_detector,
 )
+from amussis.engine.state_api import blocking_open_ids, executable_blocker_ids
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.plan_policy import build_execution_queue
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
@@ -16,6 +17,7 @@ from amussis.intelligence.narrative import signals
 
 _SECURITY_ID = "security::src/app.py::sqli"
 _T4_AUTO_QUEUE_ID = "satd::src/app.py::todo"
+_T4_JUDGMENT_ID = "test_coverage::src/app.py::coverage"
 _MECHANICAL_ID = "unused::src/app.py::import"
 
 
@@ -38,6 +40,7 @@ def _state() -> dict:
     issues = {
         _SECURITY_ID: _issue(_SECURITY_ID, "security", 2),
         _T4_AUTO_QUEUE_ID: _issue(_T4_AUTO_QUEUE_ID, "satd", 4),
+        _T4_JUDGMENT_ID: _issue(_T4_JUDGMENT_ID, "test_coverage", 4),
         _MECHANICAL_ID: _issue(_MECHANICAL_ID, "unused", 3),
     }
     return {
@@ -59,35 +62,52 @@ def _queued_mechanical_plan() -> dict:
 def test_snapshot_and_next_serve_security_and_tier_four_blockers() -> None:
     state = _state()
     plan = _queued_mechanical_plan()
-    expected_blockers = {_SECURITY_ID, _T4_AUTO_QUEUE_ID}
+    # Auto-queue detectors (satd) stay queue-driven; the rest of the
+    # stop-gate inventory must be servable even when unqueued.
+    expected_served = {_SECURITY_ID, _T4_JUDGMENT_ID}
 
     snapshot = build_queue_snapshot(state, plan=plan)
-    assert expected_blockers <= {
-        item["id"] for item in snapshot.execution_items
-    }
+    execution_ids = {item["id"] for item in snapshot.execution_items}
+    assert expected_served <= execution_ids
+    assert _T4_AUTO_QUEUE_ID not in execution_ids
     assert has_executable_objective_work(state, plan) is True
 
     queue = build_execution_queue(
         state, options=QueueBuildOptions(count=None, plan=plan)
     )
-    assert expected_blockers <= {item["id"] for item in queue["items"]}
+    assert expected_served <= {item["id"] for item in queue["items"]}
+
+
+def test_queued_auto_queue_item_is_still_served() -> None:
+    state = _state()
+    plan = _queued_mechanical_plan()
+    plan["queue_order"] = [_T4_AUTO_QUEUE_ID]
+
+    snapshot = build_queue_snapshot(state, plan=plan)
+
+    assert _T4_AUTO_QUEUE_ID in {item["id"] for item in snapshot.execution_items}
 
 
 def test_stop_gate_and_executable_set_share_blocker_ids() -> None:
     issues = _state()["work_items"]
     blocker_ids = signals.blocking_open_ids(issues)
 
-    assert blocker_ids == {_SECURITY_ID, _T4_AUTO_QUEUE_ID}
+    # The stop gate warns about every blocker, including auto-queue debt ...
+    assert blocker_ids == {_SECURITY_ID, _T4_AUTO_QUEUE_ID, _T4_JUDGMENT_ID}
     assert signals.count_blocking_open(issues) == len(blocker_ids)
-    assert blocker_ids <= executable_objective_ids(
+    # ... while the execution set only forces detectors that do not own
+    # their own queue membership.
+    assert executable_blocker_ids(issues) == {_SECURITY_ID, _T4_JUDGMENT_ID}
+    assert blocking_open_ids(issues) == blocker_ids
+    assert executable_blocker_ids(issues) <= executable_objective_ids(
         set(issues),
         _queued_mechanical_plan(),
-        always_executable_ids=blocker_ids,
+        always_executable_ids=executable_blocker_ids(issues),
     )
 
 
 def test_executable_work_detects_blocker_behind_stale_queue() -> None:
-    issue = _issue(_T4_AUTO_QUEUE_ID, "satd", 4)
+    issue = _issue(_T4_JUDGMENT_ID, "test_coverage", 4)
     state = {
         "issues": {issue["id"]: issue},
         "work_items": {issue["id"]: issue},
@@ -110,10 +130,15 @@ def test_queued_review_does_not_hide_blocker_from_executable_work() -> None:
         origin="review_import",
         detail={"dimension": "design_coherence"},
     )
-    blocker = _issue(_T4_AUTO_QUEUE_ID, "satd", 4)
+    blocker = _issue(_T4_JUDGMENT_ID, "test_coverage", 4)
+    auto_queue = _issue(_T4_AUTO_QUEUE_ID, "satd", 4)
     state = {
-        "issues": {review_id: review, _T4_AUTO_QUEUE_ID: blocker},
-        "work_items": {review_id: review, _T4_AUTO_QUEUE_ID: blocker},
+        "issues": {review_id: review, _T4_JUDGMENT_ID: blocker, _T4_AUTO_QUEUE_ID: auto_queue},
+        "work_items": {
+            review_id: review,
+            _T4_JUDGMENT_ID: blocker,
+            _T4_AUTO_QUEUE_ID: auto_queue,
+        },
         "scan_count": 1,
         "scan_path": "src",
     }
@@ -127,8 +152,9 @@ def test_queued_review_does_not_hide_blocker_from_executable_work() -> None:
     execution_ids = {item["id"] for item in snapshot.execution_items}
     backlog_ids = {item["id"] for item in snapshot.backlog_items}
     assert review_id in execution_ids
-    assert _T4_AUTO_QUEUE_ID in execution_ids
-    assert _T4_AUTO_QUEUE_ID not in backlog_ids
+    assert _T4_JUDGMENT_ID in execution_ids
+    # Auto-queue debt is not forced into execution while it is unqueued.
+    assert _T4_AUTO_QUEUE_ID not in execution_ids
 
 
 def test_always_executable_ids_include_blocker_but_not_skipped_or_non_objectives() -> None:
@@ -178,4 +204,4 @@ def test_always_executable_ids_leave_tier_three_auto_queue_work_gated() -> None:
 def test_subjective_visibility_includes_always_executable_blocker() -> None:
     policy = compute_subjective_visibility(_state(), plan=_queued_mechanical_plan())
 
-    assert policy.objective_count == 3
+    assert policy.objective_count == 4

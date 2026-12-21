@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.registry import DETECTORS
 from amussis.engine._state.filtering import (
     merge_group_adjacency,
     merge_group_representative,
@@ -100,6 +101,20 @@ _BLOCKING_TIER = 4
 _SECURITY_DETECTOR = "security"
 
 
+def _is_open_blocker(issue: Issue) -> bool:
+    """Whether *issue* is an open finding the stop gate must warn about."""
+    if issue.get("status") != "open" or issue.get("suppressed"):
+        return False
+    if is_assessment_request(issue) or (
+        normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
+    ):
+        return False
+    detector = issue.get("detector")
+    if is_scoring_excluded_detector(detector):
+        return False
+    return issue.get("tier") == _BLOCKING_TIER or detector == _SECURITY_DETECTOR
+
+
 def blocking_open_ids(issues: Mapping[str, Issue]) -> set[str]:
     """Return IDs of open, unsuppressed findings that must block a stop.
 
@@ -108,20 +123,28 @@ def blocking_open_ids(issues: Mapping[str, Issue]) -> set[str]:
     unable to lower the target score. The queue and stop gate share this
     predicate so their blocker inventories cannot drift.
     """
-    blocking: set[str] = set()
-    for issue_id, issue in issues.items():
-        if issue.get("status") != "open" or issue.get("suppressed"):
-            continue
-        if is_assessment_request(issue) or (
-            normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
-        ):
-            continue
-        detector = issue.get("detector")
-        if is_scoring_excluded_detector(detector):
-            continue
-        if issue.get("tier") == _BLOCKING_TIER or detector == _SECURITY_DETECTOR:
-            blocking.add(issue_id)
-    return blocking
+    return {
+        issue_id for issue_id, issue in issues.items() if _is_open_blocker(issue)
+    }
+
+
+def executable_blocker_ids(issues: Mapping[str, Issue]) -> set[str]:
+    """Blocker IDs the execution queue must serve even when they are unqueued.
+
+    Same inventory as :func:`blocking_open_ids` minus auto-queue detectors:
+    a detector with ``auto_queue`` (e.g. ``satd``, tier 4) owns its own
+    queue membership, so the stop gate may warn about it while ``next``
+    stays queue-driven. A queued auto-queue item is still served normally.
+    """
+    return {
+        issue_id
+        for issue_id, issue in issues.items()
+        if _is_open_blocker(issue)
+        and not (
+            (meta := DETECTORS.get(str(issue.get("detector")))) is not None
+            and meta.auto_queue
+        )
+    }
 
 
 def _is_incomplete_record(value: object) -> bool:
@@ -328,6 +351,7 @@ __all__ = [
     "ScoreSnapshot",
     "StateModel",
     "blocking_open_ids",
+    "executable_blocker_ids",
     "build_score_evidence",
     "coerce_assessment_score",
     "compute_health_score",
