@@ -31,10 +31,11 @@ naming the file and the keys.
 ## Where the operator configuration lives
 
 The operator configuration lives outside the project — `%APPDATA%\amussis\config.json`
-on Windows, `~/.config/amussis/config.json` elsewhere. `AMUSSIS_OPERATOR_CONFIG`
-overrides the location. The file must stay outside the scanned tree: a file the
-repository can write carries the repository's decisions, so Amussis refuses to
-treat one as authority for code execution, exclusions, or the pass mark.
+on Windows, `$XDG_CONFIG_HOME/amussis/config.json` (default `~/.config`)
+elsewhere. `AMUSSIS_OPERATOR_CONFIG` overrides the location. The file must
+stay outside the scanned tree: a file the repository can write carries the
+repository's decisions, so Amussis refuses to treat one as authority for code
+execution, exclusions, or the pass mark.
 
 ## State and detector caches
 

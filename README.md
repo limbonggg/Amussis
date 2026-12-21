@@ -72,7 +72,7 @@ amussis state stats  # inspect the active state storage backend
 amussis state migrate --to sqlite  # migrate JSON state to SQLite WAL (or --to json)
 ```
 
-For incremental result updates after a full scan, run `amussis scan --changed-since main`: it analyzes the full project corpus (preserving full-project denominators and avoiding false test-gap or orphan findings), then upserts findings for changed files and resolves findings for deleted or renamed-away files. External linters still run project-wide. You can also ingest LCOV/Cobertura coverage via `--coverage-report FILE`. Independent detector phases run in parallel by default; set `AMUSSIS_SCAN_WORKERS=1` to force sequential execution.
+For incremental result updates after a full scan, run `amussis scan --changed-since main`: it analyzes the full project corpus (preserving full-project denominators and avoiding false test-gap or orphan findings), then upserts findings for changed files and resolves findings for deleted or renamed-away files. External linters still run project-wide. You can also ingest LCOV/Cobertura coverage via `--coverage-report FILE`. Independent detector phases run concurrently across a bounded worker pool: on a GIL-enabled interpreter the default is one worker (free-threaded builds default to up to four), and `AMUSSIS_SCAN_WORKERS=N` overrides it.
 
 Everything a script or agent needs to verify is grep-able:
 

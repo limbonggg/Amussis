@@ -56,6 +56,35 @@ def test_typed_fallback_warns_once_per_key_and_value(caplog) -> None:
     assert "many" in caplog.text
 
 
+def test_unknown_config_key_warns_once(caplog) -> None:
+    config_schema._reset_typed_fallback_warnings_for_tests()
+    caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")
+
+    config_schema.ConfigView.from_mapping({"review_max_age_day": 7})
+    config_schema.ConfigView.from_mapping({"review_max_age_day": 8})
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "review_max_age_day" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "unknown config key" in caplog.text.lower()
+
+
+def test_effective_reports_coerced_and_invalid_values(caplog) -> None:
+    config_schema._reset_typed_fallback_warnings_for_tests()
+    caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")
+    view = config_schema.ConfigView.from_mapping(
+        {"review_max_age_days": "banana", "commit_pr": "42"}
+    )
+
+    assert view.effective("review_max_age_days") == (30, False)
+    assert view.effective("commit_pr") == (42, True)
+    assert "banana" in caplog.text
+
+
 def test_typed_wrong_type_warns_and_uses_schema_default(caplog) -> None:
     config_schema._reset_typed_fallback_warnings_for_tests()
     caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")

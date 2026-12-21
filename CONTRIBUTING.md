@@ -28,8 +28,14 @@ pip install -e ".[full]"      # optional extras, so the full suite can run
 ```
 
 CI installs the same toolchain from `requirements/ci.txt` and constrains the
-extras with `-c requirements/ci.txt`. A failure that reproduces only in CI is
-usually a tool-version or missing-extras difference, not a test that is wrong.
+extras with `-c requirements/ci.txt`. Only the base toolchain is frozen there:
+the `[full]` extras (tree-sitter, bandit, Pillow, defusedxml and their
+transitives) resolve from the ranges in `pyproject.toml`. Pinning them in
+`requirements/ci.txt` would install them in every job, and the core-profile
+lanes would then detect as a full install and stop exercising the
+core-profile skips (`tools/ci/expected_skips.toml` declares a floor for both
+profiles). A failure that reproduces only in CI is usually a tool-version or
+missing-extras difference, not a test that is wrong.
 
 ## Development environment
 

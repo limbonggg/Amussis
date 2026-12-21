@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 7 -->
+<!-- amussis-skill-version: 8 -->
 
 # Amussis
 
@@ -156,7 +156,7 @@ Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
 git checkout -b amussis/code-health    # or amussis/<focus-area>
-amussis config set commit_pr 42        # PR whose description `record --update-pr` rewrites
+amussis config set commit_pr 42 --attest "Track fixes in PR 42"  # PR whose description `record --update-pr` rewrites
 ```
 
 **The loop:**
@@ -201,9 +201,7 @@ fully guarded. Use focus when you intend to work that cluster to completion.
 the plan's priority itself was wrong, since it rewrites the queue for everyone.
 If triage is stale and a gate refuses with exit 3, the one bypass spelling
 everywhere is `amussis plan resolve <pat> --force-resolve --note "Resolved after fixing the parser and rescanning" --confirm`
-— `--confirm` records your own substantive note (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.) There is no
-`--attest`-only bypass: it fails the plan-resolve attestation check before the
-gate runs.
+— `--confirm` records your own substantive note (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); a substantive `--attest` also stands in for `--note` when the note is omitted, and the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.)
 
 **When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
 
@@ -418,7 +416,7 @@ git checkout -b fix/<short-description>
 Make your changes, then run the test suite and verify the fix against the original project:
 
 ```bash
-python -m pytest amussis/tests/ -q   # from the checkout root (/tmp/amussis-fix) — tests ship only in a checkout, not the wheel
+python -m pytest amussis/tests/ -q   # from the checkout root (/tmp/amussis-fix) — test modules ship only in a checkout; the wheel carries just amussis/conftest.py (pytest scaffolding)
 python -m amussis scan --path <project-root>   # the project you were scanning
 ```
 

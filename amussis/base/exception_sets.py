@@ -85,8 +85,8 @@ class CommandError(Exception):
         # ``code="failure"`` told them a fixable usage error was an
         # unfixable failure . Classes with a deliberate
         # non-failure default keep their category even under a bespoke
-        # override (``PlanGateBlockedError`` at exit 9 stays
-        # ``blocked``); only failure-default classes -- ``CommandError``
+        # override (``PlanGateBlockedError`` stays ``blocked``); only
+        # failure-default classes -- ``CommandError``
         # itself and ``LangResolutionError``, which picks 2 vs 1 per
         # instance -- re-derive from the final exit code.
         if exit_code is not None and type(self).default_exit_code == EXIT_FAILURE:

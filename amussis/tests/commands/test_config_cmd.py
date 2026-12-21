@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands import config as config_cmd
-from amussis.base.config import migrate_operator_scope
+from amussis.base.config import ConfigView, migrate_operator_scope
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.persistence import load_state, save_state
@@ -51,6 +51,29 @@ def test_cmd_config_routes_unset(monkeypatch):
     assert "set" not in calls
     assert "show" not in calls
     assert len(calls) == 1
+
+
+def test_config_show_marks_an_ignored_stored_value(monkeypatch, capsys):
+    """A value consumers coerce away is shown as effective, not as active."""
+    monkeypatch.setattr(
+        config_cmd,
+        "command_runtime",
+        lambda _args: SimpleNamespace(
+            config={"review_max_age_days": "banana"},
+            settings=ConfigView.from_mapping({"review_max_age_days": "banana"}),
+        ),
+    )
+
+    config_cmd._config_show(SimpleNamespace())
+
+    line = next(
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if "review_max_age_days" in line
+    )
+    assert "30" in line
+    assert "banana" not in line
+    assert "invalid" in line
 
 
 def test_cmd_config_routes_show_for_default(monkeypatch):

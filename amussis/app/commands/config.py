@@ -143,12 +143,11 @@ def _usage_error(exc: Exception) -> CommandError:
 
 def _config_show(args: argparse.Namespace):
     """Print all config keys with current values and descriptions."""
-    config = command_runtime(args).config
+    runtime = command_runtime(args)
 
     print(colorize("\n  Amussis Configuration\n", "bold"))
     for key, schema in CONFIG_SCHEMA.items():
-        value = config.get(key, schema.default)
-        is_default = value == schema.default
+        value, usable = runtime.settings.effective(key)
 
         if schema.type is int and key.endswith("_days") and value == 0:
             display = "never (0)"
@@ -162,8 +161,9 @@ def _config_show(args: argparse.Namespace):
         scope_tag = (
             colorize(" [operator]", "cyan") if key in OPERATOR_SCOPE_KEYS else ""
         )
-        default_tag = colorize(" (default)", "dim") if is_default else ""
-        print(f"  {key:<25} {display}{default_tag}{scope_tag}")
+        default_tag = colorize(" (default)", "dim") if value == schema.default else ""
+        invalid_tag = "" if usable else colorize(" (invalid, using default)", "yellow")
+        print(f"  {key:<25} {display}{default_tag}{invalid_tag}{scope_tag}")
         print(colorize(f"  {'':25} {schema.description}", "dim"))
     print()
     print(

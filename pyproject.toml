@@ -55,12 +55,18 @@ amussis = "amussis.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["amussis*"]
-exclude = ["amussis.tests", "amussis.tests.*", "amussis.languages.*.tests"]
+exclude = [
+  "amussis.tests",
+  "amussis.tests.*",
+  "amussis.languages.*.tests",
+  "amussis.languages.*.tests.*",
+]
 
 [tool.setuptools]
 include-package-data = false
 
 [tool.setuptools.package-data]
+"amussis" = ["py.typed"]
 "amussis.app.output" = ["_viz_template.html"]
 "amussis.data.global" = ["SKILL.md", "scoring.md"]
 "amussis.languages._framework" = ["review_data/*.json"]

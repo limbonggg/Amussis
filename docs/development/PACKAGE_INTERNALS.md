@@ -97,14 +97,15 @@ upward-edge cap and facade ratchet are enforced by
 `tools/arch/test_arch_boundaries.py`, which runs under `make tests`. Two
 directions are held at **zero** by AST scans: `engine/detectors/` never imports
 `amussis.languages`, and `engine/planning/` never imports `engine._plan`. See
-[`ARCHITECTURE.md`](ARCHITECTURE.md) for the full decision table, the 25
-budgeted exceptions and the facade budgets.
+[`ARCHITECTURE.md`](ARCHITECTURE.md) for the full decision table, the
+per-layer root-edge budgets and the facade budgets
+(`python tools/arch/facade_lint.py --check`).
 
 ## Domain Glossary
 
-- **Finding** (an *issue* in code): A detected problem. `WorkItem` `TypedDict` in `engine/_state/schema_types_issues.py`, re-exported by `state_io.py`. Has detector, tier, category, file, description.
+- **Finding** (an *issue* in code): A detected problem. `WorkItem` `TypedDict` in `engine/contracts/issues.py`, re-exported by `state_io.py`. Has detector, tier, category, file, description.
 - **Detector**: A named analysis algorithm. Registry is the `base/registry/` package — `DETECTORS` / `register_detector(DetectorMeta)` in its `__init__`, seeded from the static catalog and kept in step with the scoring policy via `on_detector_registered` / `on_detector_unregistered`.
-- **Tier**: How the fix lands, not how bad it is — `AUTO_FIX`(1), `QUICK_FIX`(2), `JUDGMENT`(3), `MAJOR_REFACTOR`(4), used as the scoring weight. Enum in `base/enums.py`.
+- **Tier**: How the fix lands, not how bad it is — `AUTO_FIX`(1), `QUICK_FIX`(2), `JUDGMENT`(3), `MAJOR_REFACTOR`(4). Enum in `base/enums.py`.
 - **Zone**: File intent classification — production/test/config/generated/script/vendor. Deterministic path-based.
 - **Dimension**: A subjective quality axis (naming, structure, patterns, etc.) scored by LLM review.
 - **Phase**: A scan stage — structural, style, security, etc. Each phase runs extractors → detectors → normalization.
@@ -157,7 +158,7 @@ detect:  LangConfig.detect_commands[name](args) → display
 
 - **State scoping**: `merge_scan` only auto-resolves findings matching the scan's `lang` and `scan_path`. A Python scan never touches TS state.
 - **Suspect guard**: Disappearances are held unless the detector has evidence of having run this cycle — normally a per-detector inventory of what ran; the fallback heuristic is "previously had ≥3 open findings, reports none now". Bypass: `--force-resolve`.
-- **Scoring**: Weighted by tier — `MAJOR_REFACTOR` 4x down to `AUTO_FIX` 1x. Strict score penalizes both open and wontfix.
+- **Scoring**: Weighted by finding confidence (high 1.0, medium 0.7, low 0.3), or by file LOC weight for file-oriented detectors. Strict score penalizes both open and wontfix.
 - **Cascade effects**: Fixing one category (e.g. unused imports) can surface work for the next (unused vars). Score can temporarily drop.
 - **Tree-sitter optional**: All tree-sitter features degrade gracefully. Without `tree-sitter-language-pack`, generic plugins fall back to tool-only mode.
 - **Bandit optional for Python depth**: Without `bandit`, Python-specific security checks are skipped; scan surfaces preflight/post-scan coverage warnings and marks score confidence reduced for security.

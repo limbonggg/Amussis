@@ -198,7 +198,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `trend --json` | Historical score series, velocity, and regression analytics over the requested window |
 | `state stats --json` | Active state backend (`json` or `sqlite`), file sizes, and record counts |
 | `langs --json` | Registered language plugins with integration tier (`deep`, `standard`, `adapter`) and tools |
-| `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |
+| `skill install --json` | `{action, path, version, changed, scoring_changed}` — the installed target, whether the skill bytes were written, and whether the scoring reference was refreshed |
 | `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
 | `.amussis/query.json` | The latest payload, rewritten by whichever payload-emitting command ran last: `scan`, `show`, `next`/`backlog` (every output mode), `status` (default terminal dashboard only; `status --json` and `status --by-language` do not), `review` prepare/import/merge, `autofix`, `suppress`, and `resolve apply`. `review --coverage` never writes it. Never treat it as stable across commands |
 
@@ -290,9 +290,11 @@ pre-dispatch usage refusal), and exits `0` with an honest empty table
 imported coverage — absence of imports is data, not a gate.
 
 Review import trust flags: a bare `--import` applies issues only.
-`--manual-override --attest "..."` applies provisional scores that reset on
-the next scan. `--attested-external --attest "..."` applies durable scores
-when the payload carries valid HMAC-anchored blind-packet provenance.
+`--manual-override --attest "..."` applies provisional scores that expire on
+the second scan after the import (the importing command's own
+`--scan-after-import` follow-up does not count).
+`--attested-external --attest "..."` applies durable scores when the payload
+carries valid HMAC-anchored blind-packet provenance.
 `--operator-attested --attest "..."` (substantive statement of at least 10
 characters, not an unedited placeholder) applies durable scores on the operator's
 explicit attestation alone, without verified provenance — the recovery

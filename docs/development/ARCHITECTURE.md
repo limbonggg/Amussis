@@ -50,7 +50,7 @@ Assignment is mechanical:
 | **L1 contracts** | `engine.contracts`, `engine.detectors` | `top == "engine"` and third part in `{detectors, contracts}` |
 | **L2 framework** | `languages`, `languages._framework` | `top == "languages"` and (`len < 3` or third part is `_framework`) |
 | **L3 plugin** | `languages.<lang>` — 31 packages | every other `languages.*` |
-| **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `scoring`, `work_queue` | remaining `top == "engine"` |
+| **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `work_queue` | remaining `top == "engine"` |
 | **L5 intelligence** | `intelligence`, `intelligence.narrative`, `intelligence.review`, `intelligence.integrity` | `top == "intelligence"` |
 | **L6 app** | `app`, `app.cli_support`, `app.commands`, `app.output`, plus `cli.py` and `__main__.py` | `top == "app"`, or module in `ENTRY_MODULES` |
 | **ROOT** *(unplaced, not a layer)* | `state`, `state_ops`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
@@ -156,12 +156,12 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 15 | 172 | 7 |
+| measured now | 1 | 10 | 13 | 7 | 15 | 171 | 7 |
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
 (the umbrella at 25 names) and the set of runtime importers of the frozen
-umbrella (29 pairs) exactly: adding an export or a new umbrella importer
+umbrella (25 pairs) exactly: adding an export or a new umbrella importer
 fails, and removing a name or migrating a pair fails until the baseline is
 updated in the same change.
 
@@ -175,7 +175,7 @@ Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 7 intra-layer SCCs totalling 41 modules (largest 22, engine state/plan boundary cluster),
+holds 8 intra-layer SCCs totalling 44 modules (largest 23, engine state/plan boundary cluster),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -185,7 +185,7 @@ cross-layer cycle budget is therefore **0**
 (`MAX_STATIC_CROSS_LAYER_MODULES`): any future cross-layer cycle,
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
 intra-layer cycles are pre-existing, layer-local, and unchanged by this
-refactor; `module+tc` scope shows 4 intra-layer SCCs totalling 9 modules
+refactor; `module+tc` scope shows 5 intra-layer SCCs totalling 11 modules
 (largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
 
 ---
@@ -433,8 +433,9 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
   with `MergeScanOptions.declared_detectors` when the caller supplies this
   scan's phase set (scan-side plumbing of the declared set, and the
   label-fallback crash arm where a phase without `detector_ids` records
-  reduced coverage under its label, remain follow-ups — see
-  `local/reports/w6-statemerge.md`).
+  reduced coverage under its label, remain open;
+  `amussis/tests/commands/scan/test_scan_declared_detectors.py` pins the
+  current fallback behavior).
 * **Score.** `engine/_scoring/state_integration.py::recompute_stats` is called
   by the merge/resolution/persistence paths — *state persistence calls scoring,
   never the reverse*. `engine/_state/__init__.py::_recompute_stats` is a lazy
@@ -490,8 +491,9 @@ without relaxing any ratchet in §1–§4:
 
 * **Parallel deterministic phase execution.** `engine/scan.py` executes
   `parallel_safe` detector phases concurrently across a bounded worker pool
-  controlled by `AMUSSIS_SCAN_WORKERS` (set to `1` to force sequential
-  execution), backed by a thread-safe `FileTextCache`. Results are folded back
+  controlled by `AMUSSIS_SCAN_WORKERS` (defaults to one worker while the
+  interpreter holds the GIL, up to four on a free-threaded build; an explicit
+  value overrides), backed by a thread-safe `FileTextCache`. Results are folded back
   in deterministic phase order so issue IDs, potentials, and scores are
   independent of thread scheduling.
 * **First-class SQLite WAL state backend & compact JSON mode.** Alongside the

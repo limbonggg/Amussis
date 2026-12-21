@@ -51,10 +51,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the explicit `--update-pr` flag, and refuses that rewrite under
   `--untrusted-project` unless the operator grants
   `--allow-tool-execution network`.
-- The bundled skill (v6) carries the exit-code taxonomy and the machine-output
+- The bundled skill carries the exit-code taxonomy and the machine-output
   entry points, and `skill install` places `scoring.md` beside it, reporting
   that write in its JSON document; README's scan exit-code claim and the
   scoring notes were corrected.
+- Scan phases keep running concurrently across a bounded worker pool, but a
+  GIL-enabled interpreter now defaults to one worker (free-threaded builds
+  default to up to four); `AMUSSIS_SCAN_WORKERS` overrides it. Review context
+  collection no longer retains parsed ASTs, and Python path/barrel resolution
+  is indexed and memoized, cutting scan time and peak memory.
+- `amussis config show` displays each key's effective value after the same
+  coercion consumers apply, and marks a stored value that was ignored in
+  favour of the schema default; an unknown config key is reported once
+  instead of being dropped silently.
 
 ### Removed
 
@@ -107,10 +116,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   on an idle queue whose score did not move from the frozen plan start.
 - The blind review packet no longer rewrites a prohibition into "do NOT read
   this blind packet".
+- Scan merging no longer loses work items when a re-keyed finding id collides
+  with an already-fixed record, carried scan state merges per sub-key, and a
+  plan save loads the real on-disk state instead of overwriting it with a
+  stale in-memory copy.
+- A rollback after a failed post-scan reconciliation restores the real state
+  store with the denominators of detectors that could not be measured intact,
+  and the absent-language sweep is persisted in one write.
+- Security findings keep a stable identity when Bandit reports them at a
+  different position, so resolving one no longer reopens a duplicate.
+- TypeScript fixers keep side-effecting initializers instead of deleting
+  them.
+- Batch-shim arguments carrying `cmd.exe` metacharacters are refused instead
+  of being interpreted by the shell.
+- `next` no longer gates execution on queued ids that cannot be served, and a
+  met strict target reports its open blockers instead of coaching another
+  scan.
+- A file-finder failure is disclosed in the by-language summary instead of
+  being silently dropped, and a failed plan supersede during the
+  absent-language sweep aborts that sweep rather than persisting a swept
+  state beside an unsuperseded plan. Tree-sitter read losses are charged to
+  the detector that caused them.
+- `plan resolve` holds quarantined references against step completion,
+  non-object issue dispositions are repaired on load, and carried score
+  dimensions are disclosed beside the headline.
+- Go projects run the coupling phase and god-struct detection again.
+- The operator config directory and file are created owner-only (0700/0600),
+  and tool-output previews are stripped of terminal control sequences before
+  reaching stderr.
 
-## [0.1.2] - 2026-12-18
+## [0.1.2] - Unreleased
 
-Initial public release: a codebase health scanner that scores mechanical and
+The 0.1.2 release line, prepared but not published: no `v0.1.2` tag or GitHub
+Release exists, and publishing is owner-triggered
+(`docs/development/release/PUBLISHING.md`). The entries below describe what the
+tagged release will contain.
+
+First public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
