@@ -57,13 +57,6 @@ from amussis.languages._framework.tiers import (
     format_tier_summary,
     summarize_tiers,
 )
-from amussis.languages._framework.base.signal_patterns import (
-    AUTH_GUARD_TOKEN_RE,
-    AUTH_LOOKUP_TOKEN_RE,
-    DEPRECATION_MARKER_RE,
-    MIGRATION_TODO_RE,
-    SERVICE_ROLE_TOKEN_RE,
-)
 
 load_all = _discovery_mod.load_all
 

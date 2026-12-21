@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 
 from amussis.base.coercions import coerce_number
-from amussis.base.enums import Status, Tier
+from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS, DetectorMeta
 from amussis.base.registry import on_detector_registered, on_detector_unregistered
 from amussis.base.registry.catalog_entries import DETECTORS as _CATALOG_DETECTORS
@@ -163,12 +163,6 @@ def _build_dimensions() -> list[Dimension]:
 DIMENSIONS = _build_dimensions()
 DIMENSIONS_BY_NAME = {d.name: d for d in DIMENSIONS}
 
-TIER_WEIGHTS = {
-    Tier.AUTO_FIX: 1,
-    Tier.QUICK_FIX: 2,
-    Tier.JUDGMENT: 3,
-    Tier.MAJOR_REFACTOR: 4,
-}
 MIN_SAMPLE = 200
 HOLISTIC_POTENTIAL = 10
 
@@ -464,7 +458,6 @@ __all__ = [
     "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "SUBJECTIVE_WEIGHT_FRACTION",
     "subjective_pool_fraction",
-    "TIER_WEIGHTS",
     "DetectorScoringPolicy",
     "Dimension",
     "ScoreMode",
