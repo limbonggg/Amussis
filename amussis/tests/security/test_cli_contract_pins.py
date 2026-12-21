@@ -11,6 +11,7 @@ import argparse
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -37,6 +38,7 @@ needs_dev_full = pytest.mark.skipif(
 
 _NOTE = "Reviewed the synthetic finding against its fixture evidence"
 _ATTEST = "I have actually reviewed this finding and I am not gaming the score."
+_BROKEN_PIPE_EXIT = 128 + int(getattr(signal, "SIGPIPE", 13))
 
 
 def _fixture_project(tmp_path: Path) -> Path:
@@ -129,6 +131,53 @@ def _run_cli(
         capture_output=True,
         timeout=timeout,
         check=False,
+    )
+
+
+def _run_cli_with_stream_error(
+    tmp_path: Path,
+    root: Path,
+    error: str,
+    *args: str,
+    stream: str = "stdout",
+    write_raises: bool = True,
+    flush_raises: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    write_body = (
+        f"        raise {error}\n"
+        if write_raises
+        else "        return len(text)\n"
+    )
+    flush_body = (
+        f"        raise {error}\n" if flush_raises else "        return None\n"
+    )
+    code = (
+        "import runpy, sys\n"
+        "class _Failing:\n"
+        "    encoding = 'utf-8'\n"
+        "    errors = 'strict'\n"
+        "    def write(self, text):\n"
+        f"{write_body}"
+        "    def flush(self):\n"
+        f"{flush_body}"
+        "    def writable(self):\n"
+        "        return True\n"
+        "    def isatty(self):\n"
+        "        return False\n"
+        "    def fileno(self):\n"
+        "        raise OSError('no fd')\n"
+        "sys.argv = ['amussis', *sys.argv[1:]]\n"
+        f"sys.{stream} = _Failing()\n"
+        "try:\n"
+        "    runpy.run_module('amussis', run_name='__main__')\n"
+        "except SystemExit as exc:\n"
+        "    sys.exit(exc.code)\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-B", "-c", code, *args],
+        cwd=root, env=_cli_env(root, tmp_path), text=True,
+        encoding="utf-8", stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=120, check=False,
     )
 
 
@@ -234,61 +283,84 @@ class TestC12DeadStderr:
 
 
 # --------------------------------------------------------------------------
-# Broken pipe / ENOSPC on stdout -> one stderr line, exit 1, no traceback.
+# Broken pipe is quiet SIGPIPE-style termination; other write errors stay loud.
 # --------------------------------------------------------------------------
 
 
 class TestC1BrokenPipe:
-    def test_emit_document_lets_oserror_escape_to_funnel(self, monkeypatch):
+    def test_emit_document_lets_broken_pipe_escape_to_funnel(self, monkeypatch):
         from amussis.base.output import emit
 
         monkeypatch.setattr(sys, "stdout", _DeadStream())
-        with pytest.raises(OSError):
+        with pytest.raises(BrokenPipeError):
             emit.emit_document({"a": 1})
 
-    def test_funnel_broken_pipe_exits_1_no_traceback(
+    def test_funnel_broken_pipe_is_quiet_and_resolve_persists(
         self, tmp_path: Path
     ):
-        """Dead stdout must be rc 1 with one stderr line, never a traceback.
-
-        Portable form: the child replaces ``sys.stdout`` with an object
-        whose writes fail before dispatch, so the funnel's OSError arm is
-        exercised on every platform. The POSIX mirror below keeps the
-        real-device integration evidence where ``/dev/full`` exists.
-        """
-        root = _scanned_project(tmp_path)
-        code = (
-            "import runpy, sys\n"
-            "class _Dead:\n"
-            "    encoding = 'utf-8'\n"
-            "    errors = 'strict'\n"
-            "    def write(self, text):\n"
-            "        raise BrokenPipeError(32, 'Broken pipe')\n"
-            "    def flush(self):\n"
-            "        raise BrokenPipeError(32, 'Broken pipe')\n"
-            "    def writable(self):\n"
-            "        return True\n"
-            "    def isatty(self):\n"
-            "        return False\n"
-            "    def fileno(self):\n"
-            "        raise OSError('no fd')\n"
-            "sys.argv = ['amussis', 'status', '--json']\n"
-            "sys.stdout = _Dead()\n"
-            "try:\n"
-            "    runpy.run_module('amussis', run_name='__main__')\n"
-            "except SystemExit as exc:\n"
-            "    sys.exit(exc.code)\n"
+        root, issue_id = _plan_project(tmp_path)
+        result = _run_cli_with_stream_error(
+            tmp_path,
+            root,
+            "BrokenPipeError(32, 'Broken pipe')",
+            "plan", "resolve", issue_id,
+            "--note", _NOTE,
+            "--attest", _ATTEST,
+            "--json",
         )
-        result = subprocess.run(
-            [sys.executable, "-B", "-c", code],
-            cwd=root, env=_cli_env(root, tmp_path), text=True,
-            encoding="utf-8", stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE, timeout=120, check=False,
-        )
-        assert result.returncode == 1, result.stderr
+        assert result.returncode == _BROKEN_PIPE_EXIT, result.stderr
+        assert "Could not write output" not in result.stderr
+        assert "Broken pipe" not in result.stderr
         assert "Traceback" not in result.stderr
-        lines = [line for line in result.stderr.splitlines() if line.strip()]
-        assert len(lines) == 1
+        assert "Exception ignored" not in result.stderr
+        state = json.loads(
+            (root / ".amussis" / "state.json").read_text(encoding="utf-8")
+        )
+        assert state["work_items"][issue_id]["status"] == "fixed"
+
+    def test_funnel_permission_error_still_reports_write_error(
+        self, tmp_path: Path
+    ):
+        root = _scanned_project(tmp_path)
+        result = _run_cli_with_stream_error(
+            tmp_path,
+            root,
+            "PermissionError(13, 'Permission denied')",
+            "status", "--json",
+        )
+        assert result.returncode == EXIT_FAILURE
+        assert "Could not write output" in result.stderr
+        assert "Permission denied" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_funnel_flush_only_broken_pipe_is_quiet(self, tmp_path: Path):
+        root = _fixture_project(tmp_path)
+        result = _run_cli_with_stream_error(
+            tmp_path,
+            root,
+            "BrokenPipeError(32, 'Broken pipe')",
+            "--version",
+            write_raises=False,
+        )
+        assert result.returncode == _BROKEN_PIPE_EXIT, result.stderr
+        assert "Broken pipe" not in result.stderr
+        assert "Traceback" not in result.stderr
+        assert "Exception ignored" not in result.stderr
+
+    def test_funnel_flush_permission_error_is_loud(self, tmp_path: Path):
+        root = _fixture_project(tmp_path)
+        result = _run_cli_with_stream_error(
+            tmp_path,
+            root,
+            "PermissionError(13, 'Permission denied')",
+            "--version",
+            write_raises=False,
+        )
+        assert result.returncode == EXIT_FAILURE, result.stderr
+        assert "Could not write output" in result.stderr
+        assert "Permission denied" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert "Exception ignored" not in result.stderr
 
 
 class TestC1Enospc:
@@ -742,50 +814,33 @@ class TestResolveJsonDocument:
         assert "gate" in payload
         assert "next" in payload
 
-    def test_resolve_json_dead_stderr_keeps_document(
+    def test_resolve_json_dead_stderr_exits_141_and_keeps_document(
         self, tmp_path: Path
     ):
-        """On the new surface: dead stderr must not fail a success.
-
-        Portable form: the child replaces ``sys.stderr`` with an object
-        whose writes and flush fail, and leaves a partial line buffered,
-        before dispatch — the exact conditions under which a dead channel
-        used to convert exit 0 into interpreter-shutdown rc 120. The
-        POSIX mirror at ``TestC1Enospc`` keeps the real-device evidence.
-        """
+        """Write-time stderr EPIPE is fatal even when flush then succeeds."""
         root, issue_id = _plan_project(tmp_path)
-        code = (
-            "import runpy, sys\n"
-            "class _Dead:\n"
-            "    encoding = 'utf-8'\n"
-            "    errors = 'strict'\n"
-            "    def write(self, text):\n"
-            "        raise BrokenPipeError(32, 'Broken pipe')\n"
-            "    def flush(self):\n"
-            "        raise BrokenPipeError(32, 'Broken pipe')\n"
-            "    def writable(self):\n"
-            "        return True\n"
-            "    def isatty(self):\n"
-            "        return False\n"
-            "    def fileno(self):\n"
-            "        raise OSError('no fd')\n"
-            "sys.argv = ['amussis', 'plan', 'resolve', sys.argv[1], "
-            "'--note', sys.argv[2], '--attest', sys.argv[3], '--json']\n"
-            "sys.stderr = _Dead()\n"
-            "try:\n"
-            "    runpy.run_module('amussis', run_name='__main__')\n"
-            "except SystemExit as exc:\n"
-            "    sys.exit(exc.code)\n"
+        result = _run_cli_with_stream_error(
+            tmp_path,
+            root,
+            "BrokenPipeError(32, 'Broken pipe')",
+            "plan", "resolve", issue_id,
+            "--note", _NOTE,
+            "--attest", _ATTEST,
+            "--json",
+            stream="stderr",
+            flush_raises=False,
         )
-        result = subprocess.run(
-            [sys.executable, "-B", "-c", code, issue_id, _NOTE, _ATTEST],
-            cwd=root, env=_cli_env(root, tmp_path), text=True,
-            encoding="utf-8", stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=120, check=False,
-        )
-        assert result.returncode == 0, result.stdout
+        assert result.returncode == _BROKEN_PIPE_EXIT, result.stderr
+        assert "Could not write output" not in result.stderr
+        assert "Broken pipe" not in result.stderr
+        assert "Traceback" not in result.stderr
+        assert "Exception ignored" not in result.stderr
         payload = json.loads(result.stdout)
         assert payload["resolved"] == [issue_id]
+        state = json.loads(
+            (root / ".amussis" / "state.json").read_text(encoding="utf-8")
+        )
+        assert state["work_items"][issue_id]["status"] == "fixed"
 
     def test_resolve_json_workflow_handled_emits_actual_ids(
         self, monkeypatch, capsys
