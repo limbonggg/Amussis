@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.scan.cmd as cmd_mod
+import amussis.app.commands.scan.language_disclosure as disclosure_mod
 from amussis.app.commands.helpers.by_language import detect_present_languages
 
 
@@ -56,8 +57,8 @@ def polyglot(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
         name: _FakeLang(name, _EXTENSIONS[name], listed)
         for name, listed in files.items()
     }
-    monkeypatch.setattr(cmd_mod, "available_langs", lambda: sorted(langs))
-    monkeypatch.setattr(cmd_mod, "get_lang", lambda name: langs[name])
+    monkeypatch.setattr(disclosure_mod, "available_langs", lambda: sorted(langs))
+    monkeypatch.setattr(disclosure_mod, "get_lang", lambda name: langs[name])
     return files
 
 
@@ -71,7 +72,9 @@ _EXTENSIONS = {
 
 
 def test_every_present_language_but_the_scanned_one_is_counted(polyglot, tmp_path) -> None:
-    rows = cmd_mod._unscanned_language_counts(tmp_path, "go")
+    rows, errors = disclosure_mod.unscanned_language_counts(tmp_path, "go")
+
+    assert errors == {}
 
     assert dict(rows) == {
         "python": 3,
@@ -83,7 +86,7 @@ def test_every_present_language_but_the_scanned_one_is_counted(polyglot, tmp_pat
 
 def test_the_counts_are_ordered_by_size_then_name(polyglot, tmp_path) -> None:
     """A stable order keeps the line diffable between two scans."""
-    rows = cmd_mod._unscanned_language_counts(tmp_path, "go")
+    rows, _errors = disclosure_mod.unscanned_language_counts(tmp_path, "go")
 
     assert [name for name, _count in rows] == [
         "javascript",
@@ -97,7 +100,7 @@ def test_a_language_with_no_files_under_the_path_is_absent(polyglot, tmp_path) -
     """Present means the finder reports something; an empty finder is not a
     language the scan skipped."""
     polyglot["ruby"].clear()
-    rows = cmd_mod._unscanned_language_counts(tmp_path, "go")
+    rows, _errors = disclosure_mod.unscanned_language_counts(tmp_path, "go")
 
     assert "ruby" not in dict(rows)
 
@@ -107,20 +110,24 @@ def test_a_broken_plugin_does_not_take_down_the_disclosure(
 ) -> None:
     """One unloadable plugin is not a reason to lose the whole warning.
 
-    ``detect_present_languages`` already swallows these errors; the two must
-    agree, or a half-installed registry turns a scan into a traceback.
+    Its failure is reported beside the rows rather than raised: a
+    half-installed registry must not turn a scan into a traceback, and it
+    must not read as "that language is absent" either.
     """
     good = _FakeLang("python", ".py", ["a.py"])
-    monkeypatch.setattr(cmd_mod, "available_langs", lambda: ["boom", "good", "python"])
+    monkeypatch.setattr(disclosure_mod, "available_langs", lambda: ["boom", "good", "python"])
     monkeypatch.setattr(
-        cmd_mod,
+        disclosure_mod,
         "get_lang",
         lambda name: (_ for _ in ()).throw(RuntimeError("no grammar"))
         if name == "boom"
         else good if name == "python" else None,
     )
 
-    assert cmd_mod._unscanned_language_counts(tmp_path, "go") == [("python", 1)]
+    rows, errors = disclosure_mod.unscanned_language_counts(tmp_path, "go")
+
+    assert rows == [("python", 1)]
+    assert errors == {"boom": "no grammar"}
 
 
 def test_the_predicate_agrees_with_detect_present_languages(tmp_path, monkeypatch) -> None:
@@ -133,8 +140,10 @@ def test_the_predicate_agrees_with_detect_present_languages(tmp_path, monkeypatc
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     monkeypatch.setenv("NO_COLOR", "1")
 
-    real_rows = cmd_mod._unscanned_language_counts(tmp_path, "python")
+    real_rows, errors = disclosure_mod.unscanned_language_counts(tmp_path, "python")
     present = detect_present_languages(tmp_path)
+
+    assert errors == {}
 
     assert [name for name, _count in real_rows] == [
         name for name in present if name != "python"
@@ -217,9 +226,9 @@ def test_a_single_unscanned_file_agrees_with_itself(
     singular because only the first noun carried the ``'s'`` conditional.
     """
     monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.setattr(cmd_mod, "available_langs", lambda: ["rust"])
+    monkeypatch.setattr(disclosure_mod, "available_langs", lambda: ["rust"])
     monkeypatch.setattr(
-        cmd_mod, "get_lang", lambda name: _FakeLang("rust", ".rs", ["lib.rs"])
+        disclosure_mod, "get_lang", lambda name: _FakeLang("rust", ".rs", ["lib.rs"])
     )
     runtime = SimpleNamespace(lang=SimpleNamespace(name="go"))
 
@@ -272,7 +281,7 @@ def test_the_by_language_sweep_marks_its_children(monkeypatch, tmp_path) -> None
     seen: list[bool] = []
 
     monkeypatch.setattr(
-        cmd_mod, "detect_present_languages", lambda path: ["go", "python"]
+        cmd_mod, "detect_present_languages_detailed", lambda path: (["go", "python"], {})
     )
 
     def fake_cmd_scan(lang_args):
