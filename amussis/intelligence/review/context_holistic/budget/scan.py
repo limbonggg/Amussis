@@ -3,26 +3,21 @@
 from __future__ import annotations
 
 import ast
-import dataclasses
 import re
-from collections import defaultdict
 from pathlib import Path
-from typing import Any
 
 from amussis.base.discovery.file_paths import rel_to_project
 
 from .analysis import _count_signature_params, _extract_type_names
 from .axes import _assemble_context, _compute_sub_axes
-from .patterns_enums import (
-    _census_type_strategies,
-    _collect_enum_defs,
-    _find_enum_bypass,
+from .derivations import (
+    _AbstractionsCollector,
+    _collect_tree_derivations,
+    _dict_any_annotations,
+    _enum_bypass_patterns,
+    _typed_dict_usage_violations,
 )
-from .patterns_types import (
-    _collect_typed_dict_defs,
-    _find_dict_any_annotations,
-    _find_typed_dict_usage_violations,
-)
+from .patterns_types import _collect_typed_dict_defs
 from .patterns_wrappers import (
     _find_delegation_heavy_classes,
     _find_facade_modules,
@@ -61,31 +56,6 @@ def _excerpt_from_content(content: str, *, max_lines: int = 30) -> str:
     if len(lines) <= max_lines:
         return content
     return "".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} more lines)"
-
-
-@dataclasses.dataclass
-class _AbstractionsCollector:
-    """Accumulated state for the abstractions scan pass."""
-
-    util_files: list = dataclasses.field(default_factory=list)
-    wrappers_by_file: list[dict[str, Any]] = dataclasses.field(default_factory=list)
-    interface_declarations: dict[str, set[str]] = dataclasses.field(
-        default_factory=lambda: defaultdict(set)
-    )
-    implementations: dict[str, set[str]] = dataclasses.field(
-        default_factory=lambda: defaultdict(set)
-    )
-    indirection_hotspots: list[dict[str, Any]] = dataclasses.field(
-        default_factory=list
-    )
-    wide_param_bags: list[dict[str, Any]] = dataclasses.field(default_factory=list)
-    delegation_classes: list[dict] = dataclasses.field(default_factory=list)
-    facade_modules: list[dict] = dataclasses.field(default_factory=list)
-    typed_dict_defs: dict[str, set[str]] = dataclasses.field(default_factory=dict)
-    type_shape_clusters: list[dict] = dataclasses.field(default_factory=list)
-    parsed_trees: dict[str, ast.Module] = dataclasses.field(default_factory=dict)
-    total_function_signatures: int = 0
-    total_wrappers: int = 0
 
 
 def _scan_file(
@@ -154,7 +124,6 @@ def _scan_file(
         tree = None
 
     if tree is not None:
-        col.parsed_trees[filepath] = tree
         py_wrappers = _find_python_passthrough_wrappers(tree)
         for entry in _find_delegation_heavy_classes(tree):
             col.delegation_classes.append({"file": rpath, **entry})
@@ -162,6 +131,7 @@ def _scan_file(
         if facade_result is not None:
             col.facade_modules.append({"file": rpath, **facade_result})
         _collect_typed_dict_defs(tree, col.typed_dict_defs)
+        _collect_tree_derivations(col, filepath, rpath, tree)
     else:
         py_wrappers = []
 
@@ -192,20 +162,18 @@ def _derive_post_scan_results(col: _AbstractionsCollector) -> dict:
             }
         )
 
-    typed_dict_violations = _find_typed_dict_usage_violations(
-        col.parsed_trees,
-        col.typed_dict_defs,
-    )[:20]
+    typed_dict_violations = _typed_dict_usage_violations(col)[:20]
     total_typed_dict_violations = sum(v.get("count", 1) for v in typed_dict_violations)
     typed_dict_violation_files = {v["file"] for v in typed_dict_violations}
 
     all_td_names = set(col.typed_dict_defs.keys())
-    dict_any_annotations = _find_dict_any_annotations(col.parsed_trees, all_td_names)[:30]
+    dict_any_annotations = _dict_any_annotations(col, all_td_names)[:30]
 
-    enum_defs = _collect_enum_defs(col.parsed_trees)
-    enum_bypass_patterns = _find_enum_bypass(col.parsed_trees, enum_defs)[:30]
+    enum_bypass_patterns = _enum_bypass_patterns(col)[:30]
 
-    type_strategy_census = _census_type_strategies(col.parsed_trees)
+    type_strategy_census = {
+        name: items for name, items in col.type_strategy_census.items() if items
+    }
 
     return {
         "one_impl_interfaces": one_impl_interfaces,
