@@ -388,8 +388,8 @@ def _run_bandit(
     except subprocess.TimeoutExpired:
         logger.debug("bandit: timed out after %ds", timeout)
         return BanditScanResult([], 0, BanditRunStatus(state="timeout", detail=f"timeout={timeout}s"))
-    except OSError as exc:
-        logger.debug("bandit: OSError: %s", exc)
+    except (OSError, ValueError) as exc:
+        logger.debug("bandit: execution error: %s", exc)
         return BanditScanResult([], 0, BanditRunStatus(state="error", detail=str(exc)))
 
     if (

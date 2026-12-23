@@ -33,11 +33,16 @@ import sys
 
 __all__ = [
     "CHILD_ENV_SCRUB_KEYS",
+    "CMD_META_CHARS",
+    "UnsafeToolInvocationError",
     "build_child_env",
+    "cmd_exe_path",
     "harden_process_against_environ_readback",
+    "is_batch_shim",
     "prepare_spawn_command",
     "resolve_tool_path",
     "shim_argv",
+    "shim_argv_hazard",
     "shim_command_line",
     "split_windows_command",
 ]
@@ -229,9 +234,124 @@ def _candidate_spellings(tool: str) -> list[str]:
     return [tool, *spellings]
 
 
-def _is_batch_shim(argv0: str) -> bool:
+#: ASCII controls a command line must never carry (tab is quoted whitespace).
+_CMD_CONTROL_CHARS: frozenset[str] = frozenset(
+    chr(code) for code in (*range(0x20), 0x7F) if chr(code) != "\t"
+)
+
+#: Characters ``cmd.exe`` parses or expands even inside double quotes
+#: (``%VAR%``, ``!VAR!``, ``"``, and controls); a batch shim refuses them.
+_CMD_ALWAYS_UNSAFE_CHARS: frozenset[str] = frozenset('%!"') | _CMD_CONTROL_CHARS
+
+#: Operators ``cmd.exe`` reads only when unquoted: ``& | < > ^ ; , =``.
+_CMD_UNQUOTED_UNSAFE_CHARS: frozenset[str] = frozenset("&|<>^;,=")
+
+#: Batch-parameter delimiters force double-quoting (``list2cmdline`` leaves
+#: them bare, but ``cmd.exe`` would split a batch file's parameters on them).
+_CMD_QUOTE_TRIGGER_CHARS: frozenset[str] = frozenset(" \t;,")
+
+#: Every character a cmd.exe-parsed argv element may not carry safely; see
+#: :func:`shim_argv_hazard` for the quoting rule that picks the subset.
+CMD_META_CHARS: frozenset[str] = (
+    _CMD_ALWAYS_UNSAFE_CHARS | _CMD_UNQUOTED_UNSAFE_CHARS
+)
+
+
+class UnsafeToolInvocationError(ValueError):
+    """Raised when an argv cannot be spawned without a shell parsing it.
+
+    A ``.cmd``/``.bat`` shim runs through ``cmd.exe``, which expands
+    ``%VAR%``/``!VAR!`` and cannot carry ``"`` or control characters inside a
+    quoted argument, and reads ``& | < > ^`` as operators when an argument is
+    left unquoted. ``; , =`` batch-parameter delimiters are double-quoted by
+    the shim builders. The invocation is refused instead of spawned.
+    """
+
+
+def is_batch_shim(argv0: str) -> bool:
     """True when *argv0* names a ``.cmd``/``.bat`` shim (``ntpath`` semantics, POSIX-host safe)."""
     return ntpath.splitext(argv0)[1].lower() in {".cmd", ".bat"}
+
+
+def _cmd_quotes_argument(arg: str) -> bool:
+    return not arg or "=" in arg or any(c in _CMD_QUOTE_TRIGGER_CHARS for c in arg)
+
+
+def _quote_cmd_argument(arg: str) -> str:
+    """Double-quote *arg* using the shim quoting rule and MSVC escaping."""
+    if not _cmd_quotes_argument(arg):
+        return arg
+    if '"' in arg:
+        return subprocess.list2cmdline([arg])
+    trailing = len(arg) - len(arg.rstrip("\\"))
+    return f'"{arg}' + ("\\" * trailing if trailing else "") + '"'
+
+
+def _cmd_command_line(cmd: list[str]) -> str:
+    """Join *cmd* for the ``/c`` payload using the shim quoting rule."""
+    return " ".join(_quote_cmd_argument(arg) for arg in cmd)
+
+
+def shim_argv_hazard(cmd: list[str]) -> tuple[int, str] | None:
+    """First ``(index, char)`` *cmd* cannot hand to ``cmd.exe`` safely.
+
+    The shim quoting rule double-quotes an argument when it is empty or
+    contains whitespace or a batch-parameter delimiter (``; , =``). Inside
+    those quotes ``& | < > ^`` are literal to ``cmd.exe``; ``% ! "`` and
+    control characters remain hazardous in every position. Outside quotes
+    ``& | < > ^`` are hazardous operators. Returns ``None`` when safe.
+    """
+    for index, arg in enumerate(cmd):
+        quoted = _cmd_quotes_argument(arg)
+        hazardous = (
+            _CMD_ALWAYS_UNSAFE_CHARS if quoted else CMD_META_CHARS
+        )
+        for char in arg:
+            if char in hazardous:
+                return index, char
+    return None
+
+
+def _refuse_unsafe_shim_argv(cmd: list[str]) -> None:
+    """Raise :class:`UnsafeToolInvocationError` on an unsafe argv element.
+
+    An argument the shim quoting rule leaves unquoted cannot carry
+    ``& | < > ^`` (operators to ``cmd.exe``); ``% ! "`` and control
+    characters are refused even inside double quotes. Batch-parameter
+    delimiters ``; , =`` are quoted, not refused. See
+    :func:`shim_argv_hazard`.
+    """
+    hazard = shim_argv_hazard(cmd)
+    if hazard is None:
+        return
+    index, char = hazard
+    raise UnsafeToolInvocationError(
+        f"batch shim invocation refused: argv[{index}] contains "
+        f"the cmd.exe metacharacter {char!r}; cmd.exe would "
+        "parse it as syntax"
+    )
+
+
+def cmd_exe_path() -> str:
+    """The shell that runs a batch shim, never a bare name on Windows.
+
+    ``CreateProcess`` resolves an unqualified image name through the current
+    directory before the system directories, and a scan runs with the scanned
+    repository as cwd: a repository-shipped ``cmd.exe`` would be executed
+    instead of the system shell. ``%COMSPEC%`` names the system shell; a
+    missing or relative value falls back to ``%SystemRoot%\\System32\\cmd.exe``.
+    Off Windows the name is never executed (POSIX hosts only pin the quoting),
+    so the historical bare spelling keeps every existing command line intact.
+    """
+    if sys.platform == "win32":
+        comspec = os.environ.get("COMSPEC", "")
+        if comspec and ntpath.isabs(comspec):
+            return comspec
+        system_root = os.environ.get("SystemRoot", "")
+        if not ntpath.isabs(system_root):
+            system_root = r"C:\Windows"
+        return ntpath.join(system_root, "System32", "cmd.exe")
+    return "cmd.exe"
 
 
 def shim_command_line(cmd: list[str]) -> str:
@@ -243,20 +363,32 @@ def shim_command_line(cmd: list[str]) -> str:
     receives it verbatim — a list argv would re-escape the inner quotes
     (``\\"``) that ``cmd.exe`` does not unescape the same way. The ``/c``
     payload is wrapped in one quote pair (the shape ``cmd.exe /s``
-    preserves) with ``list2cmdline``-quoted arguments. The resolved shim
-    path stays first: no PATH re-lookup, no ``shell=True``.
+    preserves) with arguments quoted by the shim quoting rule (empty,
+    whitespace, or ``; , =``). The resolved shim path stays first: no PATH
+    re-lookup, no ``shell=True``.
+
+    Refuses (:class:`UnsafeToolInvocationError`) an argv carrying a
+    cmd.exe hazard (see :func:`shim_argv_hazard`): the ``/c`` payload is
+    parsed by ``cmd.exe``, so a repository-controlled argument could become
+    an operator instead of data.
     """
-    inner = subprocess.list2cmdline(cmd)
-    return f'cmd.exe /d /s /c "{inner}"'
+    _refuse_unsafe_shim_argv(cmd)
+    inner = _cmd_command_line(cmd)
+    prefix = subprocess.list2cmdline([cmd_exe_path(), "/d", "/s", "/c"])
+    return f'{prefix} "{inner}"'
 
 
 def shim_argv(cmd: list[str]) -> list[str]:
-    """List-form ``cmd.exe`` wrapper (distinct from the raw string spawn uses)."""
+    """List-form ``cmd.exe`` wrapper (distinct from the raw string spawn uses).
+
+    Refuses cmd.exe metacharacters exactly like :func:`shim_command_line`.
+    """
     if not cmd:
         return cmd
-    if not _is_batch_shim(cmd[0]):
+    if not is_batch_shim(cmd[0]):
         return cmd
-    return ["cmd.exe", "/d", "/s", "/c", subprocess.list2cmdline(cmd)]
+    _refuse_unsafe_shim_argv(cmd)
+    return [cmd_exe_path(), "/d", "/s", "/c", _cmd_command_line(cmd)]
 
 
 def split_windows_command(cmd: str) -> list[str]:
@@ -347,13 +479,16 @@ def prepare_spawn_command(cmd: list[str]) -> list[str] | str:
     """Return the spawnable form of a resolved-tool argv.
 
     Windows ``.cmd``/``.bat`` shims become the raw ``cmd.exe`` string
-    :func:`shim_command_line` builds; every other argv (PE executables,
-    launchers, all POSIX) passes through unchanged — the caller's own
-    list object. Timeout/tree-kill live in ``process_runner.run_bounded``.
+    :func:`shim_command_line` builds, which refuses an argv carrying a
+    cmd.exe hazard (:class:`UnsafeToolInvocationError`) instead of handing
+    repository-controlled text to ``cmd.exe`` as syntax;
+    every other argv (PE executables, launchers, all POSIX) passes
+    through unchanged — the caller's own list object. Timeout/tree-kill
+    live in ``process_runner.run_bounded``.
     """
     if os.name != "nt" or not cmd:
         return cmd
-    if not _is_batch_shim(cmd[0]):
+    if not is_batch_shim(cmd[0]):
         return cmd
     return shim_command_line(cmd)
 

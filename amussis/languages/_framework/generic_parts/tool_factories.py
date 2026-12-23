@@ -9,7 +9,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    build_child_env,
+    prepare_spawn_command,
+)
 from amussis.base.process_runner import run_bounded
 from amussis.base.exception_sets import CommandError
 from amussis.base.tool_execution_policy import (
@@ -27,10 +31,12 @@ from amussis.languages._framework.base.types import (
 )
 from amussis.languages._framework.generic_parts.parsers import PARSERS
 from amussis.languages._framework.generic_parts.tool_runner import (
+    TOOL_OUTPUT_CAP_REMEDY,
     SubprocessRun,
     ToolParser,
     ToolRunResult,
     is_unresolvable_argv,
+    output_truncated_message,
     resolve_command_argv,
     run_tool_result,
 )
@@ -89,20 +95,24 @@ def _record_tool_failure_coverage(
     if result.status != "error":
         return
 
-    # A consent refusal's remediation is the refusal itself: it names the
-    # exact --allow-tool-execution flag(s) that would let the tool run.
-    remediation = (
-        result.message
-        if result.error_kind == TOOL_EXECUTION_REFUSED_KIND and result.message
-        else "Install/fix the tool command and rerun scan."
-    )
+    error_kind = result.error_kind or "error"
+    summary = f"{label} tooling unavailable ({error_kind})"
+    if error_kind == "output_truncated":
+        summary = f"{summary}: {output_truncated_message(tool=label)}"
+        remediation = TOOL_OUTPUT_CAP_REMEDY
+    elif error_kind == TOOL_EXECUTION_REFUSED_KIND and result.message:
+        # A consent refusal's remediation is the refusal itself: it names the
+        # exact --allow-tool-execution flag(s) that would let the tool run.
+        remediation = result.message
+    else:
+        remediation = "Install/fix the tool command and rerun scan."
     _record_detector_coverage(
         lang,
         DetectorCoverageStatus(
             detector=detector,
             status="reduced",
             confidence=0.0,
-            summary=f"{label} tooling unavailable ({result.error_kind or 'error'})",
+            summary=summary,
             impact="Detector results may be under-reported for this scan.",
             remediation=remediation,
             tool=label,
@@ -291,7 +301,11 @@ def make_generic_fixer(
                 timeout=120,
                 env=build_child_env(),
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (
+            FileNotFoundError,
+            subprocess.TimeoutExpired,
+            UnsafeToolInvocationError,
+        ):
             return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
         recheck = run_tool_result(
             tool["cmd"], path, parser,

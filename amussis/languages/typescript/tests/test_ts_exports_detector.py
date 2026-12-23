@@ -12,7 +12,8 @@ import pytest
 
 import amussis.languages.typescript.detectors.exports as exports_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
-from amussis.base.process_runner import BoundedCompletedProcess
+from amussis.base.exec_resolution import UnsafeToolInvocationError, cmd_exe_path
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, BoundedCompletedProcess
 from amussis.languages.typescript.detectors.knip_adapter import KnipRunStatus
 
 
@@ -361,7 +362,7 @@ def test_knip_cmd_shim_becomes_cmd_exe_string_at_spawn(tmp_path, monkeypatch):
     assert data == {"issues": []}
     spawn = captured["spawn"]
     assert isinstance(spawn, str)
-    assert spawn.startswith('cmd.exe /d /s /c "')
+    assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
     assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn
 
 
@@ -386,8 +387,14 @@ def test_knip_truncated_output_is_error_not_clean(tmp_path):
 
         data, status, _root = _run_knip(tmp_path)
     assert data is None
-    assert status.state == "error"
+    assert status.state == "output_truncated"
     assert "truncated" in status.detail
+    coverage = status.coverage()
+    assert coverage is not None
+    assert coverage.reason == "output_truncated"
+    assert str(LARGE_MAX_OUTPUT_BYTES) in coverage.summary
+    assert "narrow the scan scope" in coverage.remediation
+    assert "--exclude" in coverage.remediation
 
 
 def test_knip_cap_is_raised_and_truncation_is_error_not_clean(
@@ -432,9 +439,12 @@ def test_knip_cap_is_raised_and_truncation_is_error_not_clean(
     data, status, _root = _run_knip(tmp_path)
     assert captured["cap"] == 4
     assert data is None
-    assert status.state == "error"
+    assert status.state == "output_truncated"
     assert "truncated" in status.detail
-    assert status.coverage() is not None
+    covered = status.coverage()
+    assert covered is not None
+    assert covered.reason == "output_truncated"
+    assert "4-byte cap" in covered.summary
 
 
 def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
@@ -872,6 +882,34 @@ def test_knip_missing_binary_is_install_remedy_not_generic_error(tmp_path):
     assert coverage is not None
     assert coverage.reason == "missing_dependency"
     assert "npm install --save-dev knip" in coverage.remediation
+
+
+def test_knip_unsafe_batch_shim_invocation_is_error_not_crash(tmp_path):
+    """An unsafe cmd.exe shim argv maps to the tool-error channel, not a crash."""
+    from amussis.languages.typescript.detectors.knip_adapter import _run_knip
+
+    _knip_project(tmp_path)
+    refused = UnsafeToolInvocationError(
+        "batch shim invocation refused: argv[1] contains '&'"
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
+            return_value=r"C:\tools\npx.CMD",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.run_bounded",
+            side_effect=refused,
+        ),
+    ):
+        data, status, _root = _run_knip(tmp_path)
+
+    assert data is None
+    assert status.state == "error"
+    assert "batch shim invocation refused" in status.detail
+    coverage = status.coverage()
+    assert coverage is not None
+    assert coverage.reason == "execution_error"
 
 
 def test_knip_other_failure_is_error_not_missing_tool(tmp_path):

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import (
@@ -30,6 +30,10 @@ from amussis.base.tool_execution_policy import (
     tool_execution_refusal,
 )
 from amussis.languages._framework.base.types import DetectorCoverageStatus
+from amussis.languages._framework.generic_parts.tool_runner import (
+    TOOL_OUTPUT_CAP_REMEDY,
+    output_truncated_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,7 @@ KnipRunState = Literal[
     "missing_npx",
     "missing_tool",
     "timeout",
+    "output_truncated",
     "error",
     "empty_output",
     "parse_error",
@@ -93,14 +98,8 @@ class KnipRunStatus:
     def coverage(self) -> DetectorCoverageStatus | None:
         """Coverage gap for a run that did not check this tree's exports.
 
-        Returns ``None`` for ``ok`` — including a run that found nothing, because
-        a genuine clean result is full coverage — and for ``scan_path_missing``,
-        where nothing is wrong with Knip: there was no tree to read, so there is
-        nothing whose absence could be reported (the same carve-out
-        ``ImportLinterRunStatus.coverage()`` gives ``no_config``).
-
-        Every other state means the tree was never read, so the score must say
-        so instead of presenting zero export findings as a clean result.
+        ``None`` for ``ok`` (a clean result) and ``scan_path_missing`` (no tree);
+        every other state means the tree was never read.
         """
         if self.state in ("ok", "scan_path_missing"):
             return None
@@ -200,29 +199,33 @@ class KnipRunStatus:
             )
 
         detail = f" ({self.detail})" if self.detail else ""
+        if self.state == "output_truncated":
+            summary = (
+                "knip output exceeded the size cap and was truncated — this "
+                f"tree's dead exports were not checked{detail}."
+            )
+            remediation, reason = TOOL_OUTPUT_CAP_REMEDY, "output_truncated"
+        else:
+            summary = (
+                f"knip failed to execute — dead exports were not checked{detail}."
+            )
+            remediation, reason = (
+                "Run `npx knip` manually, then rerun the scan.",
+                "execution_error",
+            )
         return DetectorCoverageStatus(
             detector="exports",
             status="reduced",
             confidence=0.75,
-            summary=(
-                f"knip failed to execute — dead exports were not checked{detail}."
-            ),
+            summary=summary,
             impact=_EXPORTS_IMPACT,
-            remediation="Run `npx knip` manually, then rerun the scan.",
+            remediation=remediation,
             tool=self.tool,
-            reason="execution_error",
+            reason=reason,
         )
 
 def _knip_install_root(path: Path) -> Path | None:
-    """Return the nearest directory at or above *path* that owns a local knip.
-
-    ``detect`` hands detectors the language source root — ``<root>/src`` for a
-    conventional layout — while npm installs knip next to ``package.json`` at the
-    project root. Probing only *path* missed every conventional project, so knip
-    never ran. The walk stops at the project root (or at *path* itself when it
-    lies outside the project) so an unrelated ``node_modules`` further up cannot
-    be adopted.
-    """
+    """Nearest dir at/above *path* owning local knip, bounded by project root."""
     project_root = get_project_root()
     candidate = path.resolve()
     try:
@@ -320,8 +323,8 @@ def _run_knip(
     except subprocess.TimeoutExpired:
         logger.debug("knip: timed out after %ds", timeout)
         return None, KnipRunStatus("timeout", f"knip timed out after {timeout}s"), None
-    except OSError as exc:
-        logger.debug("knip: OSError: %s", exc)
+    except (UnsafeToolInvocationError, OSError) as exc:
+        logger.debug("knip: execution failed: %s", exc)
         return None, KnipRunStatus("error", str(exc)), None
 
     # A capped stream is an incomplete report (or incomplete error
@@ -330,13 +333,10 @@ def _run_knip(
     # failure — the tree's exports were not checked.
     if getattr(result, "truncated", False):
         logger.debug("knip: output truncated at the size cap")
-        return (
-            None,
-            KnipRunStatus(
-                "error", "knip output exceeded the size cap and was truncated"
-            ),
-            None,
+        detail = output_truncated_message(
+            tool="knip", max_output_bytes=LARGE_MAX_OUTPUT_BYTES
         )
+        return None, KnipRunStatus("output_truncated", detail), None
 
     stdout = result.stdout.strip()
     combined_output = f"{getattr(result, 'stdout', '') or ''}\n{getattr(result, 'stderr', '') or ''}"

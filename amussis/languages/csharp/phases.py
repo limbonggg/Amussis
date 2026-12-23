@@ -24,9 +24,13 @@ from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     LangRuntimeContract,
 )
-from amussis.languages.csharp.detectors.deps import ROSLYN_CAPABILITIES, build_dep_graph
+from amussis.languages.csharp.detectors.deps import (
+    ROSLYN_ANALYSIS_FAILED_REASON,
+    ROSLYN_CAPABILITIES,
+    build_dep_graph_with_status,
+)
 from amussis.languages.csharp.extractors import extract_csharp_classes
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def _compute_max_nesting(content: str, _lines: list[str]):
@@ -187,6 +191,31 @@ def phase_structural(
     )
 
 
+def _record_roslyn_coupling_coverage(
+    lang: LangRuntimeContract,
+    *,
+    summary: str,
+    impact: str,
+    remediation: str,
+    reason: str,
+) -> None:
+    """Record the same reduced coverage for every coupling detector."""
+    for detector in ("single_use", "cycles", "orphaned"):
+        _record_detector_coverage(
+            lang,
+            DetectorCoverageStatus(
+                detector=detector,
+                status="reduced",
+                confidence=0.5,
+                summary=summary,
+                impact=impact,
+                remediation=remediation,
+                tool="roslyn_cmd",
+                reason=reason,
+            ),
+        )
+
+
 def phase_coupling(
     path: Path, lang: LangRuntimeContract
 ) -> tuple[list[Issue], dict[str, int]]:
@@ -196,41 +225,66 @@ def phase_coupling(
         # deps._build_dep_graph_roslyn also resolves this operator env;
         # mirror it so an env-only Roslyn refusal records coverage too.
         roslyn_cmd = os.environ.get("AMUSSIS_CSHARP_ROSLYN_CMD", "").strip()
+    refusal: str | None = None
     if roslyn_cmd:
         refusal = tool_execution_refusal(ROSLYN_CAPABILITIES)
         if refusal is not None:
             # The static graph below still runs, but the operator-configured
             # Roslyn graph did not: say so instead of presenting the
             # fallback as the configured analysis.
-            for detector in ("single_use", "cycles", "orphaned"):
-                _record_detector_coverage(
-                    lang,
-                    DetectorCoverageStatus(
-                        detector=detector,
-                        status="reduced",
-                        confidence=0.5,
-                        summary=(
-                            "Roslyn dependency graph was refused in "
-                            "--untrusted-project mode; the static graph was "
-                            "used instead."
-                        ),
-                        impact=(
-                            "Coupling results may differ from the configured "
-                            "Roslyn analysis for this scan."
-                        ),
-                        remediation=refusal,
-                        tool="roslyn_cmd",
-                        reason=TOOL_EXECUTION_REFUSED_KIND,
-                    ),
-                )
+            _record_roslyn_coupling_coverage(
+                lang,
+                summary=(
+                    "Roslyn dependency graph was refused in "
+                    "--untrusted-project mode; the static graph was "
+                    "used instead."
+                ),
+                impact=(
+                    "Coupling results may differ from the configured "
+                    "Roslyn analysis for this scan."
+                ),
+                remediation=refusal,
+                reason=TOOL_EXECUTION_REFUSED_KIND,
+            )
+
+    roslyn_failures: list[str] = []
 
     def _build(p):
-        return build_dep_graph(p, roslyn_cmd=(roslyn_cmd or None))
+        graph, roslyn_failure = build_dep_graph_with_status(
+            p, roslyn_cmd=(roslyn_cmd or None)
+        )
+        if roslyn_failure is not None:
+            roslyn_failures.append(roslyn_failure)
+        return graph
 
-    return run_coupling_phase(
+    issues, potentials = run_coupling_phase(
         path,
         lang,
         build_dep_graph_fn=_build,
         log_fn=log,
         post_process_fn=_apply_csharp_actionability_gates,
     )
+
+    if roslyn_failures and refusal is None:
+        # A configured Roslyn analysis that failed leaves the heuristic
+        # graph in place; without this record the fallback would read as the
+        # configured analysis's clean result.
+        failure = roslyn_failures[0]
+        _record_roslyn_coupling_coverage(
+            lang,
+            summary=(
+                "Roslyn dependency analysis failed "
+                f"({failure}); the static graph was used instead."
+            ),
+            impact=(
+                "Coupling results may be less precise than the "
+                "configured Roslyn analysis for this scan."
+            ),
+            remediation=(
+                "Check that the configured roslyn_cmd runs on this "
+                "project and emits its JSON graph, or unset it to use "
+                "the static graph intentionally."
+            ),
+            reason=ROSLYN_ANALYSIS_FAILED_REASON,
+        )
+    return issues, potentials

@@ -8,11 +8,14 @@ generic_tool_lang(
     tools=[
         {
             "label": "PSScriptAnalyzer",
+            # No `$` in the script and the pipeline stays inside the double
+            # quotes, so the command tokenizes to direct argv on every
+            # platform instead of `/bin/sh -c`, which expands `$_`.
             "cmd": (
-                "pwsh -Command \"Invoke-ScriptAnalyzer -Path . -Recurse"
-                " | ForEach-Object { '{0}:{1}: {2}' -f $_.ScriptName,$_.Line,$_.Message }\""
+                "pwsh -NoProfile -Command \"Invoke-ScriptAnalyzer -Path ."
+                " -Recurse | ConvertTo-Json -Depth 4 -AsArray\""
             ),
-            "fmt": "gnu",
+            "fmt": "psscriptanalyzer",
             "id": "psscriptanalyzer_warning",
             "tier": 2,
             "capabilities": ["reads_project_config", "executes_project_tool"],

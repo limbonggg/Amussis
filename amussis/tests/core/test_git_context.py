@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import amussis.base.git_context as git_mod
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import BoundedCompletedProcess
 
 
@@ -65,6 +66,20 @@ def test_detect_git_context_returns_unavailable_when_head_fails(monkeypatch) -> 
     assert ctx.available is False
 
 
+def test_detect_git_context_returns_unavailable_on_unsafe_shim(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(git_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+
+    def _refuse(*_a, **_k):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    monkeypatch.setattr(git_mod, "run_bounded", _refuse)
+    assert git_mod.detect_git_context().available is False
+
+
 def test_update_pr_body_success_and_failure_paths(monkeypatch) -> None:
     monkeypatch.setattr(git_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/gh")
     monkeypatch.setattr(
@@ -88,6 +103,30 @@ def test_update_pr_body_success_and_failure_paths(monkeypatch) -> None:
         lambda *_a, **_k: (_ for _ in ()).throw(OSError("no gh")),
     )
     assert git_mod.update_pr_body(42, "body") is False
+
+    monkeypatch.setattr(
+        git_mod,
+        "run_bounded",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            UnsafeToolInvocationError("batch shim invocation refused")
+        ),
+    )
+    assert git_mod.update_pr_body(42, "body") is False
+
+
+def test_list_changed_files_since_unsafe_shim_raises_git_error(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(git_mod, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/git")
+
+    def _refuse(*_a, **_k):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    monkeypatch.setattr(git_mod, "run_bounded", _refuse)
+    with pytest.raises(git_mod.GitChangedFilesError, match="failed to run git"):
+        git_mod.list_changed_files_since(tmp_path, "HEAD")
 
 
 def test_detect_git_context_truncated_head_is_unavailable(monkeypatch) -> None:

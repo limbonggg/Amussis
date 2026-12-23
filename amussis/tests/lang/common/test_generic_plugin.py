@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from amussis.base.exec_resolution import cmd_exe_path
 from amussis.languages._framework.generic_support.core import (
     generic_lang,
     make_file_finder,
@@ -524,9 +525,30 @@ class TestMakeToolPhase:
     def test_resolve_command_argv_shell_meta_uses_platform_shell(self):
         argv = resolve_command_argv("echo ok | cat")
         if os.name == "nt":
-            assert argv == ["cmd.exe", "/d", "/s", "/c", "echo ok | cat"]
+            assert argv == [cmd_exe_path(), "/d", "/s", "/c", "echo ok | cat"]
         else:
             assert argv == ["/bin/sh", "-c", "echo ok | cat"]
+
+    def test_resolve_command_argv_shell_meta_windows_uses_resolved_shell(self):
+        """The Windows shell token comes from the system-path resolver."""
+        with (
+            patch(
+                "amussis.languages._framework.generic_parts.tool_runner.os.name",
+                "nt",
+            ),
+            patch(
+                "amussis.languages._framework.generic_parts.tool_runner.cmd_exe_path",
+                return_value=r"C:\Windows\System32\cmd.exe",
+            ),
+        ):
+            argv = resolve_command_argv("echo ok | cat")
+        assert argv == [
+            r"C:\Windows\System32\cmd.exe",
+            "/d",
+            "/s",
+            "/c",
+            "echo ok | cat",
+        ]
 
 
     def test_resolve_command_argv_windows_backslash_path_preserved(self):
@@ -586,7 +608,7 @@ class TestMakeToolPhase:
         assert result.status == "ok"
         spawn = captured["argv"]
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
 
     def test_resolve_command_argv_windows_keeps_bare_name_when_unresolvable(self):

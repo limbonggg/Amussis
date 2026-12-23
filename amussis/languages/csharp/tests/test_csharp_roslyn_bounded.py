@@ -10,15 +10,18 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 import amussis.languages.csharp.detectors.deps as deps_mod
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.languages.csharp.detectors.deps import (
     _build_dep_graph_roslyn,
     build_dep_graph,
+    build_dep_graph_with_status,
 )
 
 
@@ -140,6 +143,88 @@ def test_build_dep_graph_falls_back_when_roslyn_command_fails(tmp_path, monkeypa
     _assert_heuristic_edge(graph, program, service)
 
 
+def test_build_dep_graph_with_status_reports_roslyn_failure(tmp_path, monkeypatch):
+    program, service = _write_heuristic_sources(tmp_path)
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+    monkeypatch.setattr(
+        deps_mod,
+        "run_bounded",
+        lambda *a, **k: _proc(b"", returncode=1, stderr=b"failed"),
+    )
+
+    graph, failure = build_dep_graph_with_status(tmp_path)
+
+    _assert_heuristic_edge(graph, program, service)
+    assert failure == "the Roslyn command exited with status 1"
+
+
+def test_roslyn_timeout_reports_effective_timeout_not_configured(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS", "20")
+
+    def _timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], 2.5)
+
+    monkeypatch.setattr(deps_mod, "run_bounded", _timeout)
+
+    graph, reason = _build_dep_graph_roslyn(tmp_path)
+
+    assert graph is None
+    assert reason == "the Roslyn command timed out after 2.5s"
+
+
+def test_roslyn_unsafe_batch_shim_is_reported_as_failure(tmp_path, monkeypatch):
+    program, service = _write_heuristic_sources(tmp_path)
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+
+    def _refuse(*args, **kwargs):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    monkeypatch.setattr(deps_mod, "run_bounded", _refuse)
+
+    graph, failure = build_dep_graph_with_status(tmp_path)
+
+    _assert_heuristic_edge(graph, program, service)
+    assert failure is not None
+    assert "batch shim invocation refused" in failure
+
+
+def test_build_dep_graph_with_status_is_clean_when_roslyn_succeeds(
+    tmp_path, monkeypatch
+):
+    source = (tmp_path / "Program.cs").resolve()
+    target = (tmp_path / "Services" / "Greeter.cs").resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(
+        {
+            "files": [
+                {"file": str(source), "imports": [str(target)]},
+                {"file": str(target), "imports": []},
+            ]
+        }
+    ).encode("utf-8")
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+    monkeypatch.setattr(deps_mod, "run_bounded", lambda *a, **k: _proc(payload))
+
+    graph, failure = build_dep_graph_with_status(tmp_path)
+
+    assert failure is None
+    assert str(target) in graph[str(source)]["imports"]
+
+
+def test_build_dep_graph_with_status_without_roslyn_is_clean(tmp_path, monkeypatch):
+    _write_heuristic_sources(tmp_path)
+    monkeypatch.delenv("AMUSSIS_CSHARP_ROSLYN_CMD", raising=False)
+
+    _graph, failure = build_dep_graph_with_status(tmp_path)
+
+    assert failure is None
+
+
 def test_build_dep_graph_uses_fallback_when_roslyn_payload_truncated(
     tmp_path, monkeypatch
 ):
@@ -193,7 +278,9 @@ def test_roslyn_truncated_valid_json_prefix_is_not_parsed(tmp_path, monkeypatch)
     )
     cmd = _roslyn_script_cmd(tmp_path, payload + b" " * 512)
 
-    assert _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd) is None
+    graph, reason = _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd)
+    assert graph is None
+    assert reason
 
 
 def test_roslyn_truncated_invalid_utf8_excess_is_not_parsed(tmp_path, monkeypatch):
@@ -204,7 +291,9 @@ def test_roslyn_truncated_invalid_utf8_excess_is_not_parsed(tmp_path, monkeypatc
     )
     cmd = _roslyn_script_cmd(tmp_path, payload + b"\xff\xfe" + b"x" * 512)
 
-    assert _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd) is None
+    graph, reason = _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd)
+    assert graph is None
+    assert reason
 
 
 def test_roslyn_payload_exactly_at_budget_is_parsed(tmp_path, monkeypatch):
@@ -215,7 +304,7 @@ def test_roslyn_payload_exactly_at_budget_is_parsed(tmp_path, monkeypatch):
     )
     cmd = _roslyn_script_cmd(tmp_path, payload)
 
-    graph = _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd)
+    graph, _reason = _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd)
 
     assert graph is not None
     assert str(target) in graph[str(source)]["imports"]
@@ -225,7 +314,9 @@ def test_roslyn_invalid_utf8_within_budget_falls_back(tmp_path, monkeypatch):
     """Non-JSON bytes decode with replacement (unchanged) and parse-fail."""
     cmd = _roslyn_script_cmd(tmp_path, b"\xff\xfe not a roslyn report")
 
-    assert _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd) is None
+    graph, reason = _build_dep_graph_roslyn(tmp_path, roslyn_cmd=cmd)
+    assert graph is None
+    assert reason
 
 
 @pytest.mark.parametrize(
@@ -248,7 +339,7 @@ def test_untrusted_roslyn_cli_refused_before_spawn(tmp_path, monkeypatch, allowe
         allowed_tool_capabilities=allowed,
     )
     with runtime_scope(runtime):
-        graph = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+        graph, _reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
 
     assert graph is None
     assert calls == []

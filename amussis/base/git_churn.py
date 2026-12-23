@@ -6,7 +6,11 @@ import logging
 import subprocess  # nosec B404
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.git_context import read_only_git_argv, read_only_git_env
 from amussis.base.process_runner import run_bounded
 
@@ -30,7 +34,12 @@ def _run_git_at(
             env=read_only_git_env(),
             scan_root=root,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+    except (
+        FileNotFoundError,
+        subprocess.TimeoutExpired,
+        OSError,
+        UnsafeToolInvocationError,
+    ) as exc:
         logger.debug("git churn unavailable: %s", exc)
         return None
 

@@ -601,6 +601,11 @@ nodeid = "amussis.languages.rust.tests.test_tools.test_clippy_collects_diagnosti
 command = "cargo clippy --version"
 reason = "the test needs a WORKING clippy, not a binary on PATH: it skips when cargo is absent entirely AND when cargo exists but the clippy component does not. `cargo clippy --version` fails in exactly those two states -- the union of both skip paths in one probe. Neither `tool` (rustup puts cargo-clippy on PATH even without the component) nor `missing` (not a pip dependency) can express it. CI never hits this because ubuntu-latest ships cargo+clippy."
 
+[[skip]]
+nodeid = "amussis.languages.rust.tests.test_tools.test_backlog_keeps_pedantic_doc_markdown_and_scored_respects_allow"
+command = "cargo clippy --version"
+reason = "same WORKING-clippy probe as the clippy backlog test: it skips when cargo or the clippy component is unavailable."
+
 # --- missing-roslyn ---
 
 [[skip]]

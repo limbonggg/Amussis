@@ -30,6 +30,7 @@ from amussis.app.output.scorecard_parts.meta import (
 )
 from amussis.app.output.scorecard_parts.theme import SURFACE_BORDER, scale
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import BoundedCompletedProcess
 
 
@@ -397,6 +398,34 @@ class TestGetProjectName:
                 output_truncated=True,
             ),
         )
+        assert resolve_project_name(get_project_root()) == get_project_root().name
+
+    def test_gh_unsafe_shim_falls_back_to_git_remote(self, monkeypatch):
+        meta = self._patch_resolution(
+            monkeypatch, gh="/usr/bin/gh", git="/usr/bin/git"
+        )
+
+        def mock_run_bounded(cmd, **kw):
+            if cmd[0] == "/usr/bin/gh":
+                raise UnsafeToolInvocationError(
+                    "batch shim invocation refused: argv[1] contains '&'"
+                )
+            return BoundedCompletedProcess(
+                cmd, 0, "git@github.com:myuser/myrepo.git\n", ""
+            )
+
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
+        assert resolve_project_name(get_project_root()) == "myuser/myrepo"
+
+    def test_git_unsafe_shim_uses_folder_name(self, monkeypatch):
+        meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
+
+        def mock_run_bounded(cmd, **kw):
+            raise UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            )
+
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
         assert resolve_project_name(get_project_root()) == get_project_root().name
 
 class TestGetPackageVersion:

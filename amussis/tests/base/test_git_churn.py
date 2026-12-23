@@ -8,6 +8,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.git_churn import collect_file_churn
 
 
@@ -125,6 +126,20 @@ def test_collect_file_churn_times_out_to_empty(tmp_path, monkeypatch):
         raise subprocess.TimeoutExpired(cmd=["git"], timeout=0.001)
 
     monkeypatch.setattr("amussis.base.git_churn.run_bounded", _boom)
+
+    assert collect_file_churn(repo, timeout_s=0.001) == {}
+
+
+def test_collect_file_churn_unsafe_shim_degrades_to_empty(tmp_path, monkeypatch):
+    """An unsafe batch shim is a tool failure, not an escaping exception."""
+    repo = _make_churn_repo(tmp_path)
+
+    def _refuse(*args, **kwargs):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    monkeypatch.setattr("amussis.base.git_churn.run_bounded", _refuse)
 
     assert collect_file_churn(repo, timeout_s=0.001) == {}
 
