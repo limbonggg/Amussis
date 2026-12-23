@@ -2,44 +2,38 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from amussis.base.discovery.backup_rotation import backup_path, read_document_text
+from amussis.base.discovery.backup_rotation import backup_path
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
-from amussis.engine._plan.lifecycle.mode import migrate_legacy_phase
-from amussis.engine._plan.persistence.backup import _quarantine_copy
+from amussis.engine._plan.persistence.document_payload import (
+    _declared_plan_version,
+    _extract_plan_payload,
+    _load_validated_plan,
+    _plan_payload_has_content,
+    _raw_cluster_memberships_from_payload,
+    _read_plan_payload,
+    _reconcile_unified_security_ids,
+)
 from amussis.engine._plan.persistence.document_refs import (
     _is_forward_state_payload,
     _legacy_plan_fallback,
-    _rewrite_pre_v4_plan_refs,
     _rewrite_raw_members,
     _state_path_for_payload,
 )
 from amussis.engine._plan.persistence.locking import (
-    _FORWARD_INCOMPATIBLE_KEY,
     _default_plan_file,
     _log_best_effort,
-    _report_plan_repair,
     _stderr_best_effort,
 )
 from amussis.engine.contracts.plan_types import (
     EpicTriageMeta,
     PlanModel,
 )
-from amussis.engine._plan.schema import (
-    PLAN_VERSION,
-    empty_plan,
-    ensure_plan_defaults,
-    validate_plan,
-)
-from amussis.engine._plan.schema.normalize import (
-    ensure_container_types,
-    normalize_cluster_defaults,
-)
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.triage.protection import (
     EPIC_TRIAGE_META_CORRUPT_KEY,
     PROTECTED_REVIEW_ISSUE_IDS_KEY,
@@ -58,119 +52,34 @@ class PlanLoadStatus:
     raw_members: dict[str, list[str]] | None = None
 
 
-def _read_plan_payload(plan_path: Path) -> dict[str, Any]:
-    """Read one plan payload, rejecting a root that is not a JSON object.
+def _state_document_present(state_path: Path) -> bool:
+    """True when *state_path* or its active SQLite companion exists.
 
-    Split out of :func:`_load_validated_plan` so the caller still holds the
-    parsed document when validation rejects it: the protection record inside
-    it is the only copy of that user intent a degraded load can carry.
+    ``state.json`` is only a best-effort mirror under the SQLite backend, so a
+    plan load deciding whether there is a document to read must ask the state
+    door, never ``state_path.exists()``.
     """
-    data = json.loads(read_document_text(plan_path))
-    if not isinstance(data, dict):
-        raise ValueError("Plan file root must be a JSON object.")
-    return data
+    from amussis.engine.state_api import state_document_exists
+
+    return state_document_exists(state_path)
 
 
-def _extract_plan_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the plan sub-document from a unified state document.
+def _read_unified_payload(state_path: Path) -> dict[str, Any]:
+    """Read a unified state payload from whichever store is active.
 
-    Legacy plan files are their own payload; a unified state document carries
-    the plan under ``plan``. ``None`` means the document is neither (a state
-    document whose embedded plan is missing).
+    A standalone legacy plan file is its own JSON document, and the state
+    door's JSON fallback reads it identically. Every state document goes
+    through the same door, which prefers the authoritative SQLite store and
+    falls back to JSON: routing a JSON-looking file around it let a stale
+    hand-restored mirror outrank the database and the next save overwrite the
+    real plan. Storage errors are deliberately not caught here: a corrupt,
+    unowned or forward-incompatible store must fail closed instead of
+    degrading into an empty plan that the next save would write over the
+    database.
     """
-    embedded = payload.get("plan")
-    if isinstance(embedded, dict):
-        return embedded
-    if "work_items" in payload or "issues" in payload:
-        return None
-    return payload
+    from amussis.engine.state_api import load_state_raw
 
-
-def _plan_payload_has_content(payload: dict[str, Any]) -> bool:
-    """True when a plan payload carries user or lifecycle state."""
-    from amussis.engine.plan_state import plan_has_content
-
-    return plan_has_content(payload)
-
-
-def _declared_plan_version(data: dict[str, Any]) -> int | None:
-    """Return the version the payload declares, or ``None`` when unreadable.
-
-    This field is compared *before* normalisation, unlike every other number in
-    the plan, so ``"version": "8"`` or ``"version": null`` raised ``TypeError``
-    straight out of :func:`_load_validated_plan` — and ``TypeError`` is not in
-    ``PLAN_LOAD_EXCEPTIONS``, so the load neither fell back to the ``.bak`` nor
-    degraded: every command that touches a plan died on a hand-edited version
-    field. A numeric string is read as the number it spells, because that is
-    what a hand-edited file means. Anything else is unreadable and says so in
-    the caller rather than being silently assumed old: assuming 1 would run the
-    migration ladder over a file that may be from the future.
-    """
-    raw = data.get("version", 1)
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
-        return raw
-    if isinstance(raw, float):
-        return int(raw) if raw.is_integer() else None
-    if isinstance(raw, str):
-        try:
-            return int(raw.strip())
-        except ValueError:
-            return None
-    return None
-
-def _load_validated_plan(
-    plan_path: Path,
-    data: dict[str, Any],
-    *,
-    state_path: Path | None = None,
-    read_only: bool = False,
-) -> PlanModel:
-    """Normalize and validate an already-parsed plan payload.
-
-    The caller parses so that a validation failure leaves the document in
-    hand for salvage. Raising stays load-bearing: it is what sends the caller
-    to the ``.bak`` fallback, so this must never return a partial plan.
-
-    *read_only* normalizes exactly the same way but preserves no pre-repair
-    copy: a command that only previews must leave the project untouched.
-    """
-    version = _declared_plan_version(data)
-    forward_incompatible = False
-    if version is None:
-        _stderr_best_effort(
-            f"  Warning: Plan file version {data.get('version')!r} is not a "
-            f"number; treating it as v1 and upgrading to v{PLAN_VERSION}."
-        )
-        _log_best_effort(
-            logging.WARNING,
-            f"Plan file version {data.get('version')!r} is not a number;"
-            f" treating it as v1 and upgrading to v{PLAN_VERSION}.",
-        )
-    elif version > PLAN_VERSION:
-        forward_incompatible = True
-        _stderr_best_effort(
-            f"  Warning: Plan file version {version} is newer than supported "
-            f"({PLAN_VERSION}). Some features may not work correctly."
-        )
-        _log_best_effort(
-            logging.WARNING,
-            f"Plan file version {version} > supported {PLAN_VERSION}.",
-        )
-
-    report = ensure_container_types(data)
-    normalize_cluster_defaults(data, report=report)
-    ensure_plan_defaults(cast(PlanModel, data))
-    migrate_legacy_phase(data)
-    validate_plan(data)
-    if report.changed() and not read_only:
-        quarantine = _quarantine_copy(plan_path)
-        _report_plan_repair(report, plan_path, quarantine)
-    if forward_incompatible:
-        data[_FORWARD_INCOMPATIBLE_KEY] = version
-    _rewrite_pre_v4_plan_refs(cast(PlanModel, data), plan_path, state_path)
-    return cast(PlanModel, data)
+    return load_state_raw(state_path)
 
 
 def _salvaged_protected_ids(payload: object) -> list[str]:
@@ -246,29 +155,6 @@ def _plan_with_salvaged_protection(payload: object) -> tuple[PlanModel, list[str
     return plan, ids
 
 
-def _raw_cluster_memberships_from_payload(
-    payload: dict[str, Any],
-) -> dict[str, list[str]] | None:
-    """Capture cluster memberships before load normalization strips them.
-
-    ``None`` means the payload has no clusters mapping; callers then fall
-    back to the loaded plan snapshot.
-    """
-    clusters = payload.get("clusters")
-    if not isinstance(clusters, dict):
-        return None
-    memberships: dict[str, list[str]] = {}
-    for name, cluster in clusters.items():
-        if not isinstance(name, str) or not isinstance(cluster, dict):
-            continue
-        issue_ids = cluster.get("issue_ids")
-        if isinstance(issue_ids, list):
-            memberships[name] = [
-                fid for fid in issue_ids if isinstance(fid, str)
-            ]
-    return memberships
-
-
 def resolve_plan_load_status(
     path: Path | None = None,
     *,
@@ -283,9 +169,10 @@ def resolve_plan_load_status(
     plan_path = path or _default_plan_file()
     if plan_path.name == "plan.json":
         unified = plan_path.parent / "state.json"
-        if unified.exists() and unified != plan_path:
+        if unified != plan_path and _state_document_present(unified):
             try:
-                unified_payload = _read_plan_payload(unified)
+                unified_payload = _read_unified_payload(unified)
+                _reconcile_unified_security_ids(unified_payload)
                 unified_plan = _extract_plan_payload(unified_payload)
             except PLAN_LOAD_EXCEPTIONS:
                 unified_plan = None
@@ -299,22 +186,26 @@ def resolve_plan_load_status(
     if not plan_path.exists():
         if plan_path.name == "plan.json":
             unified = plan_path.parent / "state.json"
-            if unified.exists():
+            if _state_document_present(unified):
                 return resolve_plan_load_status(
                     unified, state_path=state_path or unified, read_only=read_only
                 )
-        legacy = plan_path.parent / "plan.json"
-        if legacy != plan_path and legacy.exists():
-            return resolve_plan_load_status(
-                legacy, state_path=state_path or plan_path, read_only=read_only
+        if not _state_document_present(plan_path):
+            legacy = plan_path.parent / "plan.json"
+            if legacy != plan_path and legacy.exists():
+                return resolve_plan_load_status(
+                    legacy, state_path=state_path or plan_path, read_only=read_only
+                )
+            return PlanLoadStatus(
+                plan=None, degraded=False, error_kind=None, recovery=None
             )
-        return PlanLoadStatus(plan=None, degraded=False, error_kind=None, recovery=None)
     payload: dict[str, Any] | None = None
     origin_state_path = state_path or (
         plan_path if plan_path.name != "plan.json" else None
     )
     try:
-        payload = _read_plan_payload(plan_path)
+        payload = _read_unified_payload(plan_path)
+        _reconcile_unified_security_ids(payload)
         origin_state_path = state_path or _state_path_for_payload(plan_path, payload)
         plan_payload = _extract_plan_payload(payload)
         if plan_payload is None or not _plan_payload_has_content(plan_payload):
@@ -356,6 +247,7 @@ def resolve_plan_load_status(
         if backup.exists():
             try:
                 backup_payload = _read_plan_payload(backup)
+                _reconcile_unified_security_ids(backup_payload)
                 backup_plan_payload = _extract_plan_payload(backup_payload)
                 if backup_plan_payload is None:
                     fallback = _legacy_plan_fallback(plan_path, origin_state_path)

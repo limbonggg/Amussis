@@ -267,6 +267,36 @@ def test_label_keyed_unconfirmed_does_not_confirm_carryover():
     assert issue["status"] == "open"
 
 
+def test_label_only_unconfirmed_does_not_confirm_carryover_without_declared_set():
+    """Kills: legacy declared-None carryover confirming a crashed detector.
+
+    Without a declared phase set, carryover cannot tell a clean zero from a
+    crashed phase, and a label-only reduced-coverage entry names no real id.
+    The previous inventory entry must therefore not confirm the detector:
+    its findings stay open instead of resolving as ``scan_absent``.
+    """
+    state = empty_state()
+    issue = _add(
+        state, "cargo_error::src/lib.rs::boom", "cargo_error",
+        file="src/lib.rs", lang="rust",
+    )
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            unconfirmed_detectors=frozenset({"Rust build"}),
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
+
+
 # --- --force-resolve help names the confirmed-only semantics ---
 def test_scan_force_resolve_help_is_confirmed_only():
     from amussis.app.cli_support.parser import create_parser

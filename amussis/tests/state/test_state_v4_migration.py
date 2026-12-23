@@ -1047,6 +1047,50 @@ def test_a_plan_only_save_cannot_orphan_reconciled_dispositions(tmp_path: Path):
     assert again["clusters"]["epic/demo"]["issue_ids"] == members_before
 
 
+def test_v7_plan_load_reconciles_numbered_block_security_ids(tmp_path: Path):
+    state_path, _plan_path = _migrate(tmp_path)
+    document = _doc(state_path)
+    block, line, text = _RECONCILE_ROWS[0]
+    old, new = _numbered_security_ids(block, text)
+    item = document["work_items"].pop(_SEC_NEW)
+    item["id"] = old
+    item["detail"] = {"kind": "B602", "line": line, "content": block,
+                      "source": "bandit"}
+    document["work_items"][old] = item
+    plan = document["plan"]
+    plan["queue_order"] = [old]
+    plan["clusters"]["epic/demo"]["issue_ids"] = [old]
+    state_path.write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = _load_plan(state_path)
+
+    assert loaded["queue_order"] == [new]
+    assert loaded["clusters"]["epic/demo"]["issue_ids"] == [new]
+
+
+def test_save_plan_rewrites_stale_security_refs_before_persisting(
+    tmp_path: Path,
+):
+    state_path, _plan_path = _migrate(tmp_path)
+    document = _doc(state_path)
+    block, line, text = _RECONCILE_ROWS[0]
+    old, new = _numbered_security_ids(block, text)
+    item = document["work_items"].pop(_SEC_NEW)
+    item["id"] = old
+    item["detail"] = {"kind": "B602", "line": line, "content": block,
+                      "source": "bandit"}
+    document["work_items"][old] = item
+    stale_plan = json.loads(json.dumps(document["plan"]))
+    stale_plan["queue_order"] = [old]
+    state_path.write_text(json.dumps(document), encoding="utf-8")
+
+    _save_plan(stale_plan, state_path)
+
+    persisted = _doc(state_path)
+    assert persisted["plan"]["queue_order"] == [new]
+    assert persisted["work_items"][new]["id"] == new
+
+
 def test_v7_reconciliation_doses_occurrences_in_position_order():
     from amussis.engine._state.id_migration_security import (
         reconcile_security_ids,

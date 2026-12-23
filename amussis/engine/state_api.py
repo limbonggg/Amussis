@@ -184,11 +184,36 @@ def load_state(path: Path | None = None) -> dict[str, Any]:
     return fn(path)
 
 
+def load_state_raw(path: Path) -> dict[str, Any]:
+    """Read the active store's raw document (SQLite when active, else JSON).
+
+    No normalization or recovery: a caller that must adopt exactly what the
+    ordinary load would read -- for instance a rollback handing the document
+    back to an enclosing write -- gets the authoritative store, never the
+    best-effort JSON mirror.
+    """
+    from amussis.engine._state import persistence_io
+
+    return persistence_io._load_state_raw(path, persistence_io.load_state_json)
+
+
 def load_state_read_only(path: Path | None = None) -> StateModel:
     """Load state for inspection without writing, through the state package."""
     from amussis.engine._state.persistence_read_only import load_state_read_only as fn
 
     return fn(path)
+
+
+def state_document_exists(state_path: Path) -> bool:
+    """True when *state_path* or its active SQLite companion exists.
+
+    The JSON document is only a mirror under the SQLite backend, so a caller
+    deciding whether there is state to load must ask this, never
+    ``state_path.exists()``.
+    """
+    from amussis.engine._state.persistence_io import _state_exists as fn
+
+    return fn(state_path)
 
 
 def save_state(state: dict[str, Any], path: Path | None = None, **kwargs: Any) -> None:
@@ -283,10 +308,12 @@ __all__ = [
     "has_sibling_state_files",
     "legacy_plan_source",
     "load_state",
+    "load_state_raw",
     "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",
     "save_state",
+    "state_document_exists",
     "state_file_lock",
     "state_lock_held",
     "v4_rename_for",

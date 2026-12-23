@@ -8,10 +8,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
 from amussis.engine._plan.persistence.backup import _quarantine_copy
 from amussis.engine._plan.persistence.document import load_plan, resolve_plan_load_status
+from amussis.engine._plan.persistence.document_payload import (
+    _is_legacy_plan_file,
+    _security_plan_rename,
+)
 from amussis.engine._plan.persistence.locking import (
     _FORWARD_INCOMPATIBLE_KEY,
     _default_plan_file,
@@ -65,23 +68,6 @@ def _refuse_forward_incompatible_plan(
     )
 
 
-def _is_legacy_plan_file(path: Path) -> bool:
-    """True when *path* is a standalone legacy plan document."""
-    if not path.exists():
-        return False
-    try:
-        raw = json.loads(read_document_text(path))
-    except (OSError, ValueError):
-        return False
-    return (
-        isinstance(raw, dict)
-        and "queue_order" in raw
-        and "plan" not in raw
-        and "work_items" not in raw
-        and "issues" not in raw
-    )
-
-
 def save_plan(
     plan: PlanModel | dict,
     path: Path | None = None,
@@ -113,6 +99,7 @@ def save_plan(
         load_state,
         pending_rotation_mark,
         save_state,
+        state_document_exists,
         v4_rename_for,
     )
 
@@ -129,10 +116,21 @@ def save_plan(
 
             has_siblings = has_sibling_state_files(plan_path)
             state = empty_state()
-            if plan_path.exists() and not _is_legacy_plan_file(plan_path):
+            # Never gate this on plan_path.exists(): with the SQLite backend
+            # the JSON document is only a mirror. The state door's existence
+            # check knows about the active db; loading only when there is
+            # something to load also avoids consolidating a per-language
+            # sibling away as a side effect of a plan-only save. A standalone
+            # legacy plan file is not a state document.
+            if not _is_legacy_plan_file(plan_path) and state_document_exists(
+                plan_path
+            ):
                 state = load_state(plan_path)
             if rename is not None:
                 rewrite_plan_refs(plan, rename)
+            security_rename = _security_plan_rename(state)
+            if security_rename is not None:
+                rewrite_plan_refs(plan, security_rename)
             state["plan"] = cast(PlanModel, plan)
 
             try:
