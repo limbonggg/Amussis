@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import json
+import stat
 import threading
 from pathlib import Path
 
@@ -1165,6 +1166,114 @@ class TestCorruptOperatorFileSave:
         assert load_operator_config(operator_file) == {}
 
         assert operator_file.exists()
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+class TestOperatorConfigPermissions:
+    """The operator config carries trust pins and home paths: keep it private.
+
+    It used to go through ``safe_write_text``, whose new-file mode is
+    ``0666 & ~umask`` (typically 0644) -- every local user could read
+    ``trusted_plugins`` and the operator's home paths -- while the anchor key
+    beside it was 0600. The write now sets the mode on the temp fd before the
+    rename, and creates the directory 0700.
+    """
+
+    def test_new_config_and_directory_are_owner_only(self, operator_file):
+        # umask 0 makes the pre-fix default mode (0666/0777) visible on any host.
+        previous = os.umask(0)
+        try:
+            save_operator_config({"trust_plugins": True})
+        finally:
+            os.umask(previous)
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
+
+    def test_mutate_keeps_the_private_mode(self, operator_file):
+        save_operator_config({"trust_plugins": True})
+
+        mutate_operator_config(lambda current: current.update({"exclude": ["x/**"]}))
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+
+    def test_existing_destination_mode_is_preserved(self, operator_file):
+        operator_file.parent.mkdir(parents=True, exist_ok=True)
+        operator_file.write_text("{}", encoding="utf-8")
+        os.chmod(operator_file, 0o640)
+
+        save_operator_config({"trust_plugins": True})
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o640
+
+    def test_identical_save_tightens_an_existing_public_mode(self, operator_file):
+        """A no-op save must still repair a pre-fix 0644 file to 0600."""
+        operator_file.parent.mkdir(parents=True, exist_ok=True)
+        content = json.dumps({"trust_plugins": True}, indent=2) + "\n"
+        operator_file.write_text(content, encoding="utf-8")
+        os.chmod(operator_file, 0o644)
+
+        save_operator_config({"trust_plugins": True})
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+        assert operator_file.read_text(encoding="utf-8") == content
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [(0o644, 0o640), (0o666, 0o660), (0o600, 0o600), (0o400, 0o400)],
+    )
+    def test_rewrite_strips_world_accessible_bits(
+        self, operator_file, before, after
+    ):
+        """Pre-fix 0644 configs must not stay world-readable after a rewrite.
+
+        Deliberately narrower owner/group modes (0600, 0400) stay untouched.
+        """
+        operator_file.parent.mkdir(parents=True, exist_ok=True)
+        operator_file.write_text("{}", encoding="utf-8")
+        os.chmod(operator_file, before)
+
+        save_operator_config({"trust_plugins": True})
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == after
+
+
+class TestOperatorConfigWriteFailure:
+    def test_fdopen_failure_closes_the_raw_fd(self, monkeypatch, tmp_path):
+        """A failing fdopen must not leak the temp fd or its temp file."""
+        import tempfile
+
+        from amussis.base.config import operator_file as operator_file_mod
+
+        target = tmp_path / "operator" / "config.json"
+        opened: list[int] = []
+        real_mkstemp = tempfile.mkstemp
+
+        def capturing_mkstemp(*args, **kwargs):
+            fd, tmp = real_mkstemp(*args, **kwargs)
+            opened.append(fd)
+            return fd, tmp
+
+        def failing_fdopen(_fd, *_args, **_kwargs):
+            raise OSError("fdopen failed")
+
+        monkeypatch.setattr(
+            operator_file_mod.tempfile, "mkstemp", capturing_mkstemp
+        )
+        monkeypatch.setattr(operator_file_mod.os, "fdopen", failing_fdopen)
+
+        with pytest.raises(OSError, match="fdopen failed"):
+            operator_file_mod.write_operator_config(target, "{}")
+
+        assert len(opened) == 1
+        try:
+            os.fstat(opened[0])
+        except OSError:
+            pass
+        else:
+            os.close(opened[0])
+            pytest.fail("fdopen failure leaked the raw file descriptor")
+        assert list(target.parent.iterdir()) == []
+
 
 class TestConcurrentOperatorSaves:
     """Concurrent saves of the operator config must not silently lose keys.

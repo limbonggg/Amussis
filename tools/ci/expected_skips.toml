@@ -640,6 +640,48 @@ nodeid = "amussis.tests.security.test_operator_scope.TestTrustDecision.test_fifo
 platform = "win32"
 reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific plugin-file shape."
 
+# The whole class is skipif(os.name == "nt"): every case asserts owner-only
+# POSIX mode bits (0600 file, 0700 directory), which Windows cannot express.
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_new_config_and_directory_are_owner_only"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): owner-only 0600 file / 0700 directory mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_mutate_keeps_the_private_mode"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): owner-only 0600 mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_existing_destination_mode_is_preserved"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving an existing 0640 POSIX mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_tightens_an_existing_public_mode"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): tightening a 0644 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_world_accessible_bits[420-416]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): rewriting a 0644 file to strip world bits is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_world_accessible_bits[438-432]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): rewriting a 0666 file to strip world bits is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_world_accessible_bits[384-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving an owner-only 0600 POSIX mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_world_accessible_bits[256-256]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving a read-only 0400 POSIX mode is POSIX-only."
+
 [[skip]]
 nodeid = "amussis.tests.base.test_anchor_key.TestAnchorKeyHardening.test_read_operator_anchor_key_rejects_fifo_without_blocking"
 platform = "win32"
