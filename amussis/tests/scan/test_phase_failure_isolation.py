@@ -275,8 +275,12 @@ def test_the_gap_reaches_the_scan_report_not_only_stderr(
     show_score_integrity(persisted, {"ignored": 0, "ignore_patterns": 0})
 
     out = capsys.readouterr().out
-    assert "Score confidence reduced to 0%" in out
+    # One crashed phase is one reduced detector out of the three real
+    # detectors (the synthetic subjective assessment carries no weight);
+    # the weighted roll-up must not collapse to the failed phase's 0.0.
+    assert "Score confidence reduced to 67%" in out
     assert FAILING_LABEL in out
+    assert "33.3% of measured weight" in out
 
 
 def test_by_language_sweep_still_scans_every_language(tmp_path, monkeypatch):

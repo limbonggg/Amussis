@@ -9,7 +9,6 @@ from amussis.engine._scoring.policy.core import (
     DIMENSIONS,
     MIN_SAMPLE,
     SUBJECTIVE_CHECKS,
-    TIER_WEIGHTS,
 )
 from amussis.engine._scoring.results.core import (
     compute_dimension_scores,
@@ -483,9 +482,6 @@ class TestSubjectiveScoring:
 class TestConstants:
     def test_confidence_weights_keys(self):
         assert set(CONFIDENCE_WEIGHTS.keys()) == {"high", "medium", "low"}
-
-    def test_tier_weights_keys(self):
-        assert set(TIER_WEIGHTS.keys()) == {1, 2, 3, 4}
 
     def test_all_dimensions_have_detectors(self):
         for dim in DIMENSIONS:

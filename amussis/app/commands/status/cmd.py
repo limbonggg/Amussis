@@ -15,6 +15,7 @@ from amussis.app.commands.helpers.by_language import (
     whole_document_aggregate,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.rendering import format_strict_target_progress
 from amussis.app.commands.helpers.lang import (
     LangResolutionError,
     load_lang_config_read_only,
@@ -33,7 +34,12 @@ from amussis.base.coercions import (
 )
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
-from amussis.intelligence.narrative.signals import compute_score_temporality, compute_strict_target, scoped_issues
+from amussis.intelligence.narrative.signals import (
+    compute_score_temporality,
+    compute_strict_target,
+    count_blocking_open,
+    scoped_issues,
+)
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -175,6 +181,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
     suppression = suppression_metrics(state)
 
     if json_mode:
+        scoped = scoped_issues(state)
         emit_document(
             _status_json_payload(
                 state,
@@ -186,8 +193,10 @@ def _cmd_status(args: argparse.Namespace) -> None:
                 strict_target=compute_strict_target(
                     measured_score_snapshot(state).strict,
                     settings,
+                    blocking_open=count_blocking_open(scoped),
                 ),
                 plan=load_plan(read_only=True),
+                scoped=scoped,
             )
         )
         return
@@ -204,6 +213,15 @@ def _cmd_status(args: argparse.Namespace) -> None:
         subjective_measures=subjective_measures,
         suppression=suppression,
     )
+    strict_target = compute_strict_target(
+        measured_score_snapshot(state).strict,
+        settings,
+        blocking_open=count_blocking_open(scoped_issues(state)),
+    )
+    if strict_target.get("blocking_open"):
+        lines, _target, _gap = format_strict_target_progress(strict_target)
+        for message, style in lines:
+            print(colorize(message, style))
 
 
 def _status_error_payload(exc: CommandError) -> dict[str, object]:
@@ -267,7 +285,9 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
                 rows,
                 aggregate,
                 strict_target=compute_strict_target(
-                    (aggregate or {}).get("strict_score"), settings
+                    (aggregate or {}).get("strict_score"),
+                    settings,
+                    blocking_open=count_blocking_open(scoped_issues(state)),
                 ),
             )
         )
@@ -289,6 +309,15 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
                 else " | partial scope"
             )
         print(aggregate_line)
+    strict_target = compute_strict_target(
+        (aggregate or {}).get("strict_score"),
+        command_runtime(args, read_only=True).settings,
+        blocking_open=count_blocking_open(scoped_issues(state)),
+    )
+    if strict_target.get("blocking_open"):
+        lines, _target, _gap = format_strict_target_progress(strict_target)
+        for message, style in lines:
+            print(colorize(message, style))
     coverage: dict[str, object] = {}
     for row in rows:
         coverage.update(coerce_mapping(row.get("scan_coverage")))
@@ -362,10 +391,13 @@ def _status_json_payload(
     *,
     strict_target: dict | None = None,
     plan: dict | None = None,
+    scoped: dict | None = None,
 ) -> dict:
     scores = measured_score_snapshot(state)
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    score_temporality = compute_score_temporality(state, scoped_issues(state), plan)
+    score_temporality = compute_score_temporality(
+        state, scoped if scoped is not None else scoped_issues(state), plan
+    )
     open_scope = (
         open_scope_breakdown(issues, scan_path_of(state))
         if isinstance(issues, dict)

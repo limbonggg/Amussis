@@ -20,7 +20,18 @@ from amussis.engine.trend import TrendPoint, TrendReport, compute_trend
 class TestTrendAnalytics(unittest.TestCase):
     def test_empty_history_returns_empty_report(self) -> None:
         report = compute_trend({})
-        self.assertIsInstance(report, TrendReport)
+        self.assertEqual(
+            report,
+            TrendReport(
+                points=(),
+                window=10,
+                strict_delta=0.0,
+                objective_delta=0.0,
+                open_delta=0,
+                velocity_per_scan=0.0,
+                regressed=False,
+            ),
+        )
         self.assertEqual(report.points, ())
         self.assertEqual(report.window, 10)
         self.assertEqual(report.strict_delta, 0.0)
@@ -157,6 +168,43 @@ class TestTrendAnalytics(unittest.TestCase):
         )
         self.assertEqual(report.points[-1].timestamp, latest["timestamp"])
         self.assertAlmostEqual(report.points[-1].strict_score, latest["strict_score"])
+
+    def test_capped_history_same_timestamp_between_scans_is_not_appended(
+        self,
+    ) -> None:
+        history = [
+            {
+                "timestamp": f"2026-12-{idx:02d}T00:00:00Z",
+                "strict_score": 70.0 + idx * 0.5,
+                "objective_score": 72.0 + idx * 0.5,
+                "overall_score": 71.0 + idx * 0.5,
+                "open": 25 - idx,
+            }
+            for idx in range(6, 26)  # 20 capped entries for scans 6..25
+        ]
+        latest = history[-1]
+        state = {
+            "scan_count": 25,
+            "last_scan": latest["timestamp"],
+            # Resolving findings between scans mutates scores and open count
+            # while keeping the recorded scan's timestamp and number.
+            "strict_score": latest["strict_score"] + 1.0,
+            "objective_score": latest["objective_score"] + 1.0,
+            "overall_score": latest["overall_score"] + 1.0,
+            "stats": {"open": 3},
+            "scan_history": history,
+        }
+        report = compute_trend(state, window=25)
+        self.assertEqual(len(report.points), 20)
+        self.assertEqual(
+            [point.scan_number for point in report.points],
+            list(range(6, 26)),
+        )
+        self.assertEqual(report.points[-1].timestamp, latest["timestamp"])
+        self.assertAlmostEqual(
+            report.points[-1].strict_score, latest["strict_score"]
+        )
+        self.assertEqual(report.open_delta, latest["open"] - history[0]["open"])
 
     def test_history_offset_keeps_global_position_across_malformed_row(self) -> None:
         state = {
@@ -473,6 +521,41 @@ class TestTrendAnalytics(unittest.TestCase):
         self.assertAlmostEqual(report.strict_delta, 5.0)
         self.assertEqual(report.open_delta, -3)
         self.assertFalse(report.regressed)
+
+    def test_between_scans_snapshot_does_not_duplicate_the_last_scan(self) -> None:
+        """A live state edited between scans is not a second scan point.
+
+        After scan 1 the history row and the live document describe the same
+        scan: same timestamp, same scan number. Resolving findings between
+        scans changes only the mutable scores/open count, so appending the
+        live view fabricated a duplicate scan 1 with ``open_count`` 0 next to
+        the recorded N -- and ``--json`` reported a bogus ``open_delta``.
+        """
+        state = {
+            "scan_count": 1,
+            "last_scan": "2026-12-01T00:00:00Z",
+            "strict_score": 90.0,
+            "objective_score": 91.0,
+            "overall_score": 90.5,
+            "work_items": {},
+            "scan_history": [
+                {
+                    "timestamp": "2026-12-01T00:00:00Z",
+                    "strict_score": 85.0,
+                    "objective_score": 86.0,
+                    "overall_score": 85.5,
+                    "open": 4,
+                }
+            ],
+        }
+
+        report = compute_trend(state)
+
+        self.assertEqual(len(report.points), 1)
+        self.assertEqual(report.points[0].scan_number, 1)
+        self.assertEqual(report.points[0].open_count, 4)
+        self.assertEqual(report.open_delta, 0)
+        self.assertEqual(report.strict_delta, 0.0)
 
     def test_regression_detection_on_score_drop_and_open_increase(self) -> None:
         score_drop_state = {

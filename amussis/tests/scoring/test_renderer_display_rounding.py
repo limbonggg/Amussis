@@ -253,11 +253,11 @@ def test_agent_score_lines_never_print_a_fabricated_100(capsys):
         verified_strict_score=99.95,
     )
     out = capsys.readouterr().out
-    assert "Strict score:    99/100" in out
-    assert "Overall score:   99/100" in out
-    assert "Objective score: 100/100" in out
-    assert "Verified score:  99/100" in out
-    assert "100/100" == out.split("Objective score: ")[1].split("\n")[0]
+    assert "Strict score:    99.9/100" in out
+    assert "Overall score:   99.9/100" in out
+    assert "Objective score: 100.0/100" in out
+    assert "Verified score:  99.9/100" in out
+    assert "100.0/100" == out.split("Objective score: ")[1].split("\n")[0]
 
 
 def test_agent_drag_summary_rounds_score_but_not_estimates(
@@ -293,12 +293,12 @@ def test_agent_strict_gap_derives_from_the_displayed_pair(capsys):
     _print_stats_summary(
         state, None, overall_score=99.96, strict_score=99.80
     )
-    assert "Strict gap: 0.1 pts" in capsys.readouterr().out
+    assert "Strict vs lenient: 0.1 pts" in capsys.readouterr().out
 
     _print_stats_summary(
         state, None, overall_score=0.0, strict_score=0.0
     )
-    assert "Strict gap: 0.0 pts" in capsys.readouterr().out
+    assert "Strict vs lenient: 0.0 pts" in capsys.readouterr().out
 
 
 def test_show_dimension_score_rounds_and_reads_persisted_input(

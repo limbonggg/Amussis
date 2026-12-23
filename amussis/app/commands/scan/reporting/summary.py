@@ -17,7 +17,7 @@ from amussis.app.commands.helpers.score_update import (
     score_evidence_qualifiers,
 )
 from amussis.base.output.terminal import format_score_delta
-from amussis.base.rounding import display_score, display_score_int
+from amussis.base.rounding import display_score
 from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.scan.reporting.agent_context import is_agent_environment
 from amussis.app.commands.scan.reporting.attribution import show_score_attribution
@@ -29,6 +29,10 @@ from amussis.app.commands.scan.reporting.unscored_callout import (  # noqa: F401
 )
 from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
 from amussis.app.commands.helpers.rendering import format_strict_target_progress
+from amussis.intelligence.narrative.signals import (
+    count_blocking_open,
+    scoped_issues,
+)
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
@@ -91,16 +95,18 @@ def _show_score_reveal(
     bar = "=" * 50
     print(colorize(f"  {bar}", "cyan"))
     print(colorize("  SCORE UPDATE — Queue cycle complete!", "bold"))
-    print(colorize(f"  Plan-start: strict {display_score_int(old_strict)}/100", "dim"))
+    print(colorize(f"  Plan-start: strict {old_strict:.1f}/100", "dim"))
     qualification = plan_scores_qualification(plan_start)
     if qualification:
         print(colorize(format_partial_baseline_note(qualification), "yellow"))
-    print(colorize(f"  Updated:    strict {display_score_int(new_strict)}/100{delta_str}", "cyan"))
+    print(colorize(f"  Updated:    strict {new_strict:.1f}/100{delta_str}", "cyan"))
     if target_strict is not None:
         target_gap = round(target_strict - new_strict, 1)
         if target_gap > 0:
             print(colorize(f"  Target:     {target_strict:.1f} (+{target_gap:.1f} to go)", "dim"))
-        elif is_score_confidence_reduced(state):
+        elif is_score_confidence_reduced(state) or count_blocking_open(
+            scoped_issues(state)
+        ):
             print(colorize(f"  Target:     {target_strict:.1f}", "dim"))
         else:
             print(colorize(f"  Target:     {target_strict:.1f} — reached!", "green"))
@@ -236,19 +242,19 @@ def _print_score_quartet(
     print(
         "  Scores: "
         + colorize(
-            f"strict {display_score_int(new.strict)}/100{strict_delta_str}",
+            f"strict {display_score(new.strict):.1f}/100{strict_delta_str}",
             strict_color,
         )
         + colorize(
-            f"  overall {display_score_int(new.overall)}/100{overall_delta_str}",
+            f"  overall {display_score(new.overall):.1f}/100{overall_delta_str}",
             overall_color,
         )
         + colorize(
-            f"  objective {display_score_int(new.objective)}/100{objective_delta_str}",
+            f"  objective {display_score(new.objective):.1f}/100{objective_delta_str}",
             objective_color,
         )
         + colorize(
-            f"  verified {display_score_int(new.verified)}/100{verified_delta_str}",
+            f"  verified {display_score(new.verified):.1f}/100{verified_delta_str}",
             verified_color,
         )
     )
@@ -366,12 +372,31 @@ def show_score_delta(
     _print_score_legend(state, gap)
 
     if target_strict is not None and new.strict is not None:
-        print_strict_target_nudge(
-            new.strict,
-            target_strict,
-            show_next=False,
-            score_confidence_reduced=is_score_confidence_reduced(state),
-        )
+        blocking_open = count_blocking_open(scoped_issues(state))
+        if blocking_open:
+            if is_score_confidence_reduced(state):
+                show_strict_target_progress({"blocking_open": blocking_open})
+                print_strict_target_nudge(
+                    new.strict,
+                    target_strict,
+                    show_next=False,
+                    score_confidence_reduced=True,
+                )
+            else:
+                show_strict_target_progress(
+                    {
+                        "target": target_strict,
+                        "current": new.strict,
+                        "blocking_open": blocking_open,
+                    }
+                )
+        else:
+            print_strict_target_nudge(
+                new.strict,
+                target_strict,
+                show_next=False,
+                score_confidence_reduced=is_score_confidence_reduced(state),
+            )
 
     _print_integrity_warnings(state)
 

@@ -154,14 +154,16 @@ def test_apply_scan_coverage_projects_reduced_detector_into_dimensions() -> None
                         "tool": "bandit",
                         "reason": "missing dependency",
                     },
-                    "unused": {"status": "full", "confidence": 1.0},
+                    "dupes": {"status": "full", "confidence": 1.0},
+                    "structural": {"status": "full", "confidence": 1.0},
                 }
             }
         },
     }
     dimension_scores = {
         "Security": {"detectors": {"security": {}}},
-        "Dead code": {"detectors": {"unused": {"coverage_status": "stale"}}},
+        "Duplication": {"detectors": {"dupes": {}}},
+        "File health": {"detectors": {"structural": {}}},
     }
 
     coverage_mod.apply_scan_coverage_to_dimension_scores(
@@ -177,8 +179,244 @@ def test_apply_scan_coverage_projects_reduced_detector_into_dimensions() -> None
     assert security["coverage_status"] == "reduced"
     assert security["coverage_confidence"] == 0.61
 
-    dead_code_meta = dimension_scores["Dead code"]["detectors"]["unused"]
-    assert "coverage_status" not in dead_code_meta
+    duplication_meta = dimension_scores["Duplication"]["detectors"]["dupes"]
+    assert "coverage_status" not in duplication_meta
     assert state["score_confidence"]["status"] == "reduced"
-    assert state["score_confidence"]["confidence"] == 0.61
+    # Weighted by configured dimension weight, not the minimum detector
+    # confidence: Security 0.5 reduced against Duplication 0.5 full and
+    # File health 2.0 full -> 1 - 0.5 / 3.0 == 0.83.
+    assert state["score_confidence"]["confidence"] == 0.83
     assert state["score_confidence"]["dimensions"] == ["Security"]
+
+
+def test_aggregate_uses_configured_weights_not_minimum() -> None:
+    """One reduced detector must not flatten the whole scan to its confidence."""
+    from amussis.engine._scoring.policy.core import DIMENSIONS
+
+    detectors = {
+        "structural": {"status": "full", "confidence": 1.0},
+        "security": {"status": "full", "confidence": 1.0},
+        "dupes": {"status": "full", "confidence": 1.0},
+        "boilerplate_duplication": {"status": "full", "confidence": 1.0},
+        "cycles": {
+            "status": "reduced",
+            "confidence": 0.4,
+            "summary": "clippy unavailable",
+            "tool": "clippy",
+            "reason": "tool_missing",
+        },
+    }
+    code_quality = next(d for d in DIMENSIONS if d.name == "Code quality")
+    for detector in code_quality.detectors:
+        detectors[detector] = {"status": "full", "confidence": 1.0}
+
+    state = {"scan_coverage": {"python": {"detectors": detectors}}}
+    dimension_scores = {
+        dim.name: {"detectors": {det: {} for det in dim.detectors}}
+        for dim in DIMENSIONS
+        if dim.name in {"File health", "Security", "Duplication", "Code quality"}
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state,
+        dimension_scores=dimension_scores,
+    )
+
+    # File health 2.0 + Security 1.0 + Duplication 1.0 + Code quality 1.0
+    # configured weight, with one Security detector (0.5) reduced:
+    # 1 - 0.5 / 5.0 == 0.9. The minimum-confidence formula would say 0.4.
+    assert state["score_confidence"]["confidence"] == 0.9
+    assert state["score_confidence"]["status"] == "reduced"
+    assert [entry["detector"] for entry in state["score_confidence"]["detectors"]] == [
+        "cycles"
+    ]
+
+
+def test_all_reduced_publishes_zero() -> None:
+    """All measured weight reduced means no full-confidence measurement."""
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "structural": {"status": "reduced", "confidence": 0.0},
+                    "security": {"status": "reduced", "confidence": 0.0},
+                    "dupes": {"status": "reduced", "confidence": 0.0},
+                }
+            }
+        }
+    }
+    dimension_scores = {
+        "File health": {"detectors": {"structural": {}}},
+        "Security": {"detectors": {"security": {}}},
+        "Duplication": {"detectors": {"dupes": {}}},
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state,
+        dimension_scores=dimension_scores,
+    )
+
+    assert state["score_confidence"]["status"] == "reduced"
+    assert state["score_confidence"]["confidence"] == 0.0
+    assert [entry["detector"] for entry in state["score_confidence"]["detectors"]] == [
+        "structural",
+        "security",
+        "dupes",
+    ]
+
+
+def test_aggregate_includes_measured_detectors_without_full_coverage_records() -> None:
+    """Full dimension rows and declarations count even when no full record was written."""
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "boilerplate_duplication": {
+                        "status": "reduced",
+                        "confidence": 0.0,
+                        "summary": "jscpd unavailable",
+                        "tool": "jscpd",
+                        "reason": "jscpd_unavailable",
+                    }
+                }
+            }
+        },
+        "scan_metadata": {
+            "python": {
+                "declared_detectors": [
+                    "boilerplate_duplication",
+                    "dupes",
+                    "structural",
+                    "security",
+                    "cycles",
+                ]
+            }
+        },
+        "potentials": {
+            "python": {
+                "dupes": 10,
+                "structural": 20,
+                "security": 10,
+                "cycles": 10,
+            }
+        },
+    }
+    dimension_scores = {
+        "File health": {"detectors": {"structural": {"potential": 20}}},
+        "Duplication": {
+            "detectors": {
+                "boilerplate_duplication": {},
+                "dupes": {"potential": 10},
+            }
+        },
+        "Security": {
+            "detectors": {
+                "security": {"potential": 10},
+                "cycles": {"potential": 10},
+            }
+        },
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state,
+        dimension_scores=dimension_scores,
+    )
+
+    # Configured weights: File health 2 + Duplication 1 + Security 1.
+    # Only boilerplate_duplication (half of Duplication) is reduced:
+    # 1 - 0.5 / 4.0 = 0.875, persisted with the existing two-decimal rule.
+    assert state["score_confidence"]["confidence"] == 0.88
+    assert state["score_confidence"]["detectors"][0]["weight_share"] == 0.125
+    assert state["scan_coverage"]["python"]["detectors"][
+        "boilerplate_duplication"
+    ] == {
+        "status": "reduced",
+        "confidence": 0.0,
+        "summary": "jscpd unavailable",
+        "tool": "jscpd",
+        "reason": "jscpd_unavailable",
+    }
+
+
+def test_scan_coverage_rollup_compatibility_matches_ledger_status_and_rounding() -> None:
+    assert coverage_mod.scan_coverage_rollup(
+        {"full": {"status": "full", "confidence": 0.25}}
+    ) == ("full", 1.0)
+    assert coverage_mod.scan_coverage_rollup(
+        {
+            "full": {"status": "full", "confidence": 0.25},
+            "reduced": {"status": "reduced", "confidence": 0.555},
+        }
+    ) == ("reduced", 0.56)
+
+
+def test_scan_coverage_rollup_treats_boolean_confidence_like_coerce_confidence() -> None:
+    assert coverage_mod.scan_coverage_rollup(
+        {"reduced": {"status": "reduced", "confidence": False}}
+    ) == ("reduced", 0.0)
+    assert coverage_mod.scan_coverage_rollup(
+        {"reduced": {"status": "reduced", "confidence": True}}
+    ) == ("reduced", 1.0)
+
+
+def test_zero_weight_reduced_detectors_publish_full_confidence() -> None:
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "security": {"status": "full", "confidence": 1.0},
+                    "clippy_pedantic": {"status": "reduced", "confidence": 0.0},
+                    "signature": {"status": "reduced", "confidence": 0.0},
+                }
+            }
+        }
+    }
+    dimension_scores = {"Security": {"detectors": {"security": {}}}}
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=dimension_scores
+    )
+
+    assert state["score_confidence"] == {
+        "status": "full",
+        "confidence": 1.0,
+        "detectors": [],
+        "dimensions": [],
+    }
+
+
+def test_subjective_assessment_does_not_shrink_mechanical_weight_share() -> None:
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "security": {"status": "reduced", "confidence": 0.0},
+                    "structural": {"status": "full", "confidence": 1.0},
+                    "cycles": {"status": "full", "confidence": 1.0},
+                    "dupes": {"status": "full", "confidence": 1.0},
+                    "boilerplate_duplication": {
+                        "status": "full",
+                        "confidence": 1.0,
+                    },
+                }
+            }
+        }
+    }
+    dimension_scores = {
+        "File health": {"detectors": {"structural": {}}},
+        "Security": {"detectors": {"security": {}, "cycles": {}}},
+        "Duplication": {
+            "detectors": {"boilerplate_duplication": {}, "dupes": {}}
+        },
+        "Naming quality": {"detectors": {"subjective_assessment": {}}},
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=dimension_scores
+    )
+
+    score_confidence = state["score_confidence"]
+    assert score_confidence["status"] == "reduced"
+    assert score_confidence["confidence"] == 0.88
+    assert score_confidence["detectors"][0]["detector"] == "security"
+    assert score_confidence["detectors"][0]["weight_share"] == 0.125

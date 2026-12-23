@@ -45,6 +45,9 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _measured_subjective_dimensions,
 )
 from amussis.engine._scoring.subjective.core import placeholder_assessment
+from amussis.engine._scoring.state_coverage import (
+    publish_scan_coverage_confidence as _publish_scan_coverage_confidence,
+)
 from amussis.engine._scoring.state_integration_subjective import (
     _apply_subjective_integrity_policy,
     _normalize_integrity_target,
@@ -260,7 +263,13 @@ def _publish_nothing_measured(state: StateModel) -> None:
     The last case is the only one that leaves a headline without a matching
     breakdown; those dimensions reappear in ``current_unscored_ids``, so the
     score is qualified rather than presented as this scan's measurement.
+
+    ``score_confidence`` is published here because this branch skips
+    ``_materialize_dimension_scores``, the other writer: a first all-crash
+    scan otherwise persisted ``{}`` (read as full confidence) beside a
+    reduced ``scan_coverage``.
     """
+    _publish_scan_coverage_confidence(state)
     _drop_unmeasured_subjective_dimensions(state)
     measured = _measured_subjective_dimensions(state)
     carried = _carry_prior_mechanical_dimensions(state)
