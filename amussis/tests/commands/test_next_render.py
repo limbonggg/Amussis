@@ -152,6 +152,18 @@ def test_item_label_single_item_with_queue_pos() -> None:
     assert "Next item" in label
 
 
+def test_item_label_single_backlog_item_names_the_backlog() -> None:
+    """``amussis backlog`` renders through the queue view but is not the queue."""
+    item: dict = {"summary": "x", "queue_position": 1}
+
+    label = render_mod._item_label(item, 0, 1, "backlog")
+
+    assert "Backlog item" in label
+    assert "Next item" not in label
+    assert "in backlog" in label
+    assert "in queue" not in label
+
+
 def test_item_label_multiple_items_with_queue_pos() -> None:
     item: dict = {"summary": "x", "queue_position": 5}
     label = render_mod._item_label(item, 2, 4)

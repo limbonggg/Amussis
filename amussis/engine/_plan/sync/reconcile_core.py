@@ -66,7 +66,9 @@ def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
     }
 
 
-def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
+def _remove_action_references(
+    plan: PlanModel, issue_id: str, now: str, *, reason: str = "scan supersession"
+) -> None:
     """Detach completed work without discarding its deliberate disposition.
 
     Every cluster membership stripped here gets a matching system
@@ -90,7 +92,7 @@ def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
                 issue_ids=[issue_id],
                 cluster_name=name,
                 actor="system",
-                detail={"reason": "scan supersession"},
+                detail={"reason": reason},
             )
         for step in coerce_sequence(cluster.get("action_steps")):
             if isinstance(step, dict):
@@ -392,10 +394,16 @@ def _supersede_nonactionable_action_references(
         issue = issues.get(fid)
         if issue is None:
             continue
-        if issue.get("status") in _ALIVE_STATUSES:
+        # Suppressed findings stay open (alive) but can never be worked:
+        # detach their action references without tombstoning, because
+        # suppression is reversible (a later scan corroboration clears
+        # it) and the issue must remain re-queueable.
+        suppressed = bool(issue.get("suppressed"))
+        if issue.get("status") in _ALIVE_STATUSES and not suppressed:
             continue
-        if _has_durable_skip(plan, fid):
-            _remove_action_references(plan, fid, now)
+        if suppressed or _has_durable_skip(plan, fid):
+            reason = "suppressed finding" if suppressed else "durable skip"
+            _remove_action_references(plan, fid, now, reason=reason)
             result.changes += 1
             continue
         if _supersede_id(plan, state, fid, now):

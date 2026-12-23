@@ -20,8 +20,7 @@ TRIAGE_STAGE_LABELS: tuple[tuple[str, str], ...] = tuple(
 )
 
 TRIAGE_CMD_STRATEGIZE = (
-    'amussis plan triage --stage strategize --report '
-    '\'"{"score_trend":"stable","debt_trend":"stable"}"\''
+    'amussis plan triage --stage strategize --report "<json briefing>"'
 )
 TRIAGE_CMD_OBSERVE = (
     'amussis plan triage --stage observe --report '

@@ -180,7 +180,8 @@ def _build_rows(display_items: list[dict], new_ids: set[str] | None = None) -> l
         if kind in (None, "issue") and item_temporal(item)["provenance"] == "reopened":
             suffix += f" [reopened ×{item_temporal(item)['reopen_count']}]"
         summary_display = _truncate(prefix + safe_display(summary, limit=0), 48) + suffix
-        rows.append([pos, conf_str, detector, summary_display, cluster_name])
+        item_id = safe_display(item.get("id", ""), limit=0)
+        rows.append([pos, conf_str, detector, summary_display, cluster_name, item_id])
     return rows
 
 
@@ -258,8 +259,9 @@ def _render_queue_rows(display_items: list[dict], new_ids: set[str]) -> bool:
     rows = _build_rows(display_items, new_ids=new_ids)
     if not rows:
         return False
-    headers = ["#", "Confidence", "Detector", "Summary", "Cluster"]
-    widths = [4, 4, 12, 50, 16]
+    headers = ["#", "Confidence", "Detector", "Summary", "Cluster", "ID"]
+    id_width = max(len("ID"), max(len(row[-1]) for row in rows))
+    widths = [4, 4, 12, 50, 16, id_width]
     print_table(headers, rows, widths=widths)
     return True
 

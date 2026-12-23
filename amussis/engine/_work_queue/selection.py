@@ -110,10 +110,14 @@ def _append_skipped_items(
     missing = skipped_ids - present
     if not missing:
         return items
+    # The skipped ids carry the state disposition of their skip kind
+    # (temporary -> deferred, triaged_out -> triaged_out, permanent ->
+    # wontfix, false_positive -> false_positive), so an open-only rebuild
+    # hid exactly the records this flag exists to show.
     extra = build_issue_items(
         state,
         scan_path=scan_path,
-        status_filter="open",
+        status_filter="all",
         scope=opts.scope,
         chronic=False,
         forced_ids=missing,

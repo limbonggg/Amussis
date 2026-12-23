@@ -391,6 +391,11 @@ class TestCmdResolve:
         mixed batch reported the rest as success and an all-protected batch
         claimed "no open issues matching" for an issue that exists and is open.
         ``plan resolve`` already refused this set at the gate (exit 3).
+
+        The hold is only in the locked document: the pre-lock plan snapshot
+        (used for degraded-mode warnings) predates it, exactly like a
+        ``plan protect`` that committed between the snapshot and the lock.
+        Deciding the write from that snapshot resolved the pinned issue.
         """
         from amussis.app.commands.resolve.plan_load import (
             DegradedPlanWarningState,
@@ -413,20 +418,59 @@ class TestCmdResolve:
 
         monkeypatch.setattr(resolve_mod, "state_path", lambda _args: "/tmp/fake.json")
         _patch_locked_state(monkeypatch, state)
+        state["plan"] = {
+            "queue_order": [protected["id"], other["id"]],
+            "epic_triage_meta": {
+                "protected_review_issue_ids": [protected["id"]]
+            },
+        }
         monkeypatch.setattr(
             resolve_mod,
             "load_resolve_plan_access",
             lambda: ResolvePlanAccess(
-                plan={
-                    "queue_order": [protected["id"], other["id"]],
-                    "epic_triage_meta": {
-                        "protected_review_issue_ids": [protected["id"]]
-                    },
-                },
+                plan={"queue_order": [protected["id"], other["id"]]},
                 degraded=False,
                 error_kind=None,
                 warning_state=DegradedPlanWarningState(),
             ),
+        )
+        monkeypatch.setattr(
+            resolve_mod, "require_triage_current_or_exit", lambda **_kwargs: None
+        )
+        monkeypatch.setattr(
+            resolve_mod, "_check_queue_order_guard", lambda *_a, **_kw: False
+        )
+        monkeypatch.setattr(
+            resolve_mod,
+            "update_living_plan_after_resolve",
+            lambda **_kwargs: (
+                None,
+                SimpleNamespace(cluster_name=None, cluster_completed=False),
+            ),
+        )
+        monkeypatch.setattr(
+            resolve_mod, "show_score_with_plan_context", lambda *_a, **_kw: None
+        )
+        monkeypatch.setattr(
+            resolve_mod, "render_commit_guidance", lambda *_a, **_kw: None
+        )
+        monkeypatch.setattr(
+            resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None
+        )
+        monkeypatch.setattr(
+            resolve_mod, "_print_next_command", lambda *_a, **_kw: ""
+        )
+        monkeypatch.setattr(
+            resolve_mod, "_write_resolve_query_entry", lambda _ctx: None
+        )
+        monkeypatch.setattr(
+            resolve_mod, "print_fixed_next_user_message", lambda **_kw: None
+        )
+        monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
+        monkeypatch.setattr(
+            narrative_mod,
+            "compute_narrative",
+            lambda *_a, **_kw: {"milestone": None},
         )
 
         class FakeArgs:
@@ -436,7 +480,7 @@ class TestCmdResolve:
             patterns = [protected["id"], other["id"]]
             lang = None
             path = "."
-            force_resolve = False
+            force_resolve = True
 
         with pytest.raises(PlanGateBlockedError) as exc_info:
             cmd_resolve(FakeArgs())

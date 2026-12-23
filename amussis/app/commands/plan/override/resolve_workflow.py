@@ -12,10 +12,7 @@ from amussis.app.commands.helpers.state import state_path
 from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
-    WORKFLOW_CREATE_PLAN_ID, PlanModel,
-    load_plan,
-    plan_lock,
-    save_plan,
+    WORKFLOW_CREATE_PLAN_ID, PlanModel, load_plan, plan_lock, save_plan,
 )
 from amussis.engine.plan_ops import (
     WORKFLOW_GATE_IDS,
@@ -42,6 +39,7 @@ from amussis.engine.plan_triage import (
 from amussis.engine.work_queue import queue_boundary_ready
 
 from .resolve_helpers import preflight_real_patterns
+from .resolve_workflow_guard import refuse_active_run_scan
 from ..save_transaction import PlanSaveTransaction
 
 _logger = logging.getLogger(__name__)
@@ -461,6 +459,8 @@ def _resolve_workflow_patterns_locked(
     if real_patterns:
         preflight_real_patterns(plan, real_patterns, state=state)
 
+    refuse_active_run_scan(plan, synthetic_ids)
+
     gated_ids = [
         synthetic_id
         for synthetic_id in synthetic_ids
@@ -509,4 +509,4 @@ def _resolve_workflow_patterns_locked(
     )
 
 
-__all__ = ["WorkflowResolveOutcome", "resolve_workflow_patterns"]
+__all__ = ["WorkflowResolveOutcome", "resolve_workflow_patterns", "refuse_active_run_scan"]
