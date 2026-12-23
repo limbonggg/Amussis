@@ -39,18 +39,18 @@ def _operator_file_mode(p: Path) -> int:
     """Mode the operator document should end up with.
 
     A new operator config is private (0600), like the anchor key beside it: it
-    carries trust pins and home paths, not report content. An existing
-    destination keeps its owner/group bits, so an operator who deliberately
-    narrowed (or widened, e.g. for a shared service account) it is not
-    overridden, but world-accessible bits are always stripped: pre-fix configs
-    written 0644 by the old ``safe_write_text`` path must not stay readable by
-    every local user.
+    carries trust pins and home paths, not report content. The directory is
+    0700, so an existing destination is kept owner-only too: group and other
+    bits are always stripped while the owner's own bits are preserved (a
+    deliberately read-only 0400 stays 0400). Pre-fix configs written 0644 by
+    the old ``safe_write_text`` path must not stay readable by any other local
+    user, and an identical-content save uses the same policy.
     """
     try:
         mode = stat.S_IMODE(p.stat().st_mode)
     except OSError:
         return _OPERATOR_FILE_MODE
-    return mode & ~0o007
+    return mode & ~0o077
 
 
 def ensure_operator_directory(p: Path) -> None:

@@ -1196,37 +1196,47 @@ class TestOperatorConfigPermissions:
 
         assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
 
-    def test_existing_destination_mode_is_preserved(self, operator_file):
-        operator_file.parent.mkdir(parents=True, exist_ok=True)
-        operator_file.write_text("{}", encoding="utf-8")
-        os.chmod(operator_file, 0o640)
-
-        save_operator_config({"trust_plugins": True})
-
-        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o640
-
-    def test_identical_save_tightens_an_existing_public_mode(self, operator_file):
-        """A no-op save must still repair a pre-fix 0644 file to 0600."""
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (0o644, 0o600),
+            (0o640, 0o600),
+            (0o660, 0o600),
+            (0o600, 0o600),
+            (0o400, 0o400),
+        ],
+    )
+    def test_identical_save_strips_group_and_other_bits(
+        self, operator_file, before, after
+    ):
+        """A no-op save must still tighten an existing file to owner-only."""
         operator_file.parent.mkdir(parents=True, exist_ok=True)
         content = json.dumps({"trust_plugins": True}, indent=2) + "\n"
         operator_file.write_text(content, encoding="utf-8")
-        os.chmod(operator_file, 0o644)
+        os.chmod(operator_file, before)
 
         save_operator_config({"trust_plugins": True})
 
-        assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+        assert stat.S_IMODE(operator_file.stat().st_mode) == after
         assert operator_file.read_text(encoding="utf-8") == content
 
     @pytest.mark.parametrize(
         ("before", "after"),
-        [(0o644, 0o640), (0o666, 0o660), (0o600, 0o600), (0o400, 0o400)],
+        [
+            (0o644, 0o600),
+            (0o640, 0o600),
+            (0o660, 0o600),
+            (0o600, 0o600),
+            (0o400, 0o400),
+        ],
     )
-    def test_rewrite_strips_world_accessible_bits(
+    def test_rewrite_strips_group_and_other_bits(
         self, operator_file, before, after
     ):
-        """Pre-fix 0644 configs must not stay world-readable after a rewrite.
+        """Pre-fix 0644/0640/0660 configs are tightened to owner-only on rewrite.
 
-        Deliberately narrower owner/group modes (0600, 0400) stay untouched.
+        Deliberately narrower owner-only modes (0600, 0400) keep their owner
+        bits untouched.
         """
         operator_file.parent.mkdir(parents=True, exist_ok=True)
         operator_file.write_text("{}", encoding="utf-8")
