@@ -43,6 +43,11 @@ from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
+from amussis.languages.python.detectors.bandit_identity import (
+    assign_occurrence_suffixes,
+    identity_content,
+)
+from amussis.languages.python.detectors.bandit_noqa import NoqaIndex
 
 logger = logging.getLogger(__name__)
 
@@ -147,79 +152,10 @@ class BanditScanResult:
     status: BanditRunStatus
 
 
-_NOQA_RE = re.compile(
-    r"#\s*noqa(?::\s*(?P<codes>[A-Z]+[0-9]+(?:[,\s]+[A-Z]+[0-9]+)*))?",
-    re.IGNORECASE,
-)
-
-
-class _NoqaIndex:
-    """Per-run cache of ruff ``noqa`` suppressions, parsed once per path.
-
-    Honors ruff's flake8-bandit suppressions the way Bandit honors its own
-    ``nosec``: a bare ``noqa`` suppresses every check on the line, and
-    ``noqa: S608`` (optionally among other codes) suppresses the Bandit test
-    whose number matches — ``B608``. Without this, every ruff-suppressed site is
-    reported twice: silenced by ruff, re-flagged by Bandit. Bandit strips its own
-    ``nosec`` lines before results reach this adapter, so only the ruff form is
-    handled here.
-
-    A scan reports many findings per file, so each path is parsed once per run
-    and lookups become dict reads instead of fresh file reads. Entries map a
-    line number to ``None`` for a bare noqa or to the casefolded codes otherwise.
-    """
-
-    def __init__(self) -> None:
-        self._lines: dict[Path, dict[int, frozenset[str] | None]] = {}
-
-    def suppressed(self, filepath: str, line_number: int, test_id: str) -> bool:
-        """Return True if the source line carries a ruff ``noqa`` for *test_id*."""
-        if line_number <= 0 or not (test_id.startswith("B") and test_id[1:].isdigit()):
-            return False
-        path = Path(filepath)
-        if not path.is_absolute():
-            path = get_project_root() / filepath
-        lines = self._lines.get(path)
-        if lines is None:
-            lines = self._parse(path)
-            self._lines[path] = lines
-        if line_number not in lines:
-            return False
-        codes = lines[line_number]
-        if codes is None:
-            return True
-        ruff_code = f"S{test_id[1:]}"
-        return ruff_code.casefold() in codes
-
-    @staticmethod
-    def _parse(path: Path) -> dict[int, frozenset[str] | None]:
-        """Map noqa-bearing lines of *path*; unreadable files index as empty."""
-        lines: dict[int, frozenset[str] | None] = {}
-        try:
-            with path.open(encoding="utf-8", errors="replace") as handle:
-                for number, text in enumerate(handle, start=1):
-                    match = _NOQA_RE.search(text)
-                    if match is None:
-                        continue
-                    codes = match.group("codes")
-                    lines[number] = (
-                        None
-                        if codes is None
-                        else frozenset(
-                            token.casefold()
-                            for token in re.split(r"[,\s]+", codes.strip())
-                            if token
-                        )
-                    )
-        except OSError:
-            pass
-        return lines
-
-
 def _to_security_entry(
     result: dict,
     zone_map: FileZoneMap | None,
-    noqa_index: _NoqaIndex | None = None,
+    noqa_index: NoqaIndex | None = None,
 ) -> dict | None:
     """Convert a single bandit result dict to a security entry, or None to skip."""
     filepath = str(result.get("filename", "") or "")
@@ -239,7 +175,7 @@ def _to_security_entry(
 
     line = result.get("line_number", 0)
     if noqa_index is None:
-        noqa_index = _NoqaIndex()
+        noqa_index = NoqaIndex()
     if noqa_index.suppressed(filepath, line, test_id):
         return None
 
@@ -251,7 +187,14 @@ def _to_security_entry(
 
     tier, confidence = _SEVERITY_TO_TIER.get(raw_severity, 3), _SEVERITY_TO_CONFIDENCE.get(raw_severity, "medium")
     summary, test_name = result.get("issue_text", ""), result.get("test_name", test_id)
-    digest = hashlib.sha256(str(result.get("code", ""))[:200].encode()).hexdigest()[:16]
+    # Select the finding's line from the untruncated block first: truncating
+    # the numbered block up front can cut the line out of the window, and the
+    # fallback digest then depends on the surrounding position again.
+    content = identity_content(str(result.get("code", "")), line)[:200]
+    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    column = result.get("col_offset", 0)
+    if not isinstance(column, int) or isinstance(column, bool):
+        column = 0
     return {
         "file": rel_path,
         "name": f"security::{test_id}::{digest}",
@@ -262,7 +205,8 @@ def _to_security_entry(
             "kind": test_id,
             "severity": raw_severity.lower(),
             "line": line,
-            "content": result.get("code", "")[:200],
+            "col": column,
+            "content": content,
             "remediation": result.get("more_info", ""),
             "test_name": test_name,
             "source": "bandit",
@@ -332,7 +276,7 @@ def _run_bandit(
     skip_tests: list[str] | None = None,
     require_target_metrics: bool = False,
     recursive: bool = False,
-    noqa_index: _NoqaIndex | None = None,
+    noqa_index: NoqaIndex | None = None,
 ) -> BanditScanResult:
     """Run Bandit for one non-empty set of explicit targets."""
     try:
@@ -447,15 +391,32 @@ def _run_bandit(
     )
 
     entries: list[dict] = []
+    seen_positions: set[tuple[str, str, int, int]] = set()
     if noqa_index is None:
-        noqa_index = _NoqaIndex()
+        noqa_index = NoqaIndex()
 
     for res in raw_results:
         if not isinstance(res, dict):
             continue
         entry = _to_security_entry(res, zone_map, noqa_index)
-        if entry is not None:
-            entries.append(entry)
+        if entry is None:
+            continue
+        raw_detail = entry.get("detail")
+        detail = raw_detail if isinstance(raw_detail, dict) else {}
+        # Column is part of the position: one line can hold two findings of
+        # the same test (``exec(a); exec(b)`` -> two B102) and they must both
+        # reach state. Same test, line and column is a duplicate.
+        position = (
+            str(entry.get("file", "")),
+            str(entry.get("name", "")),
+            int(detail.get("line") or 0),
+            int(detail.get("col") or 0),
+        )
+        if position in seen_positions:
+            continue
+        seen_positions.add(position)
+        entries.append(entry)
+    assign_occurrence_suffixes(entries)
 
     status = BanditRunStatus(state="ok")
     if fatal_returncode:
@@ -523,7 +484,7 @@ def detect_with_bandit_result(
         traversal; Bandit's own exclusions filter files but do not prune
         directory walks.
     """
-    noqa_index = _NoqaIndex()
+    noqa_index = NoqaIndex()
 
     if files is not None:
         return _detect_discovered_targets(
@@ -552,7 +513,7 @@ def _detect_discovered_targets(
     timeout: int,
     exclude_dirs: list[str] | None,
     skip_tests: list[str] | None,
-    noqa_index: _NoqaIndex | None = None,
+    noqa_index: NoqaIndex | None = None,
 ) -> BanditScanResult:
     """Scan explicitly discovered files in byte-bounded batches.
 
@@ -567,7 +528,7 @@ def _detect_discovered_targets(
     """
 
     if noqa_index is None:
-        noqa_index = _NoqaIndex()
+        noqa_index = NoqaIndex()
     project_root = get_project_root()
     targets = sorted({str((project_root / filename).resolve()) for filename in files})
     if not targets:

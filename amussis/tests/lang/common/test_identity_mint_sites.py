@@ -326,10 +326,20 @@ def test_bandit_entry_line_shift_stable():
         "code": "x = '/tmp/demo'",
         "more_info": "https://example.test",
     }
-    a = adapter_mod._to_security_entry({**base, "line_number": 1}, _Prod())
-    b = adapter_mod._to_security_entry({**base, "line_number": 99}, _Prod())
+    a = adapter_mod._to_security_entry(
+        {**base, "line_number": 10,
+         "code": "9 before = 1\n10 x = '/tmp/demo'\n11 after = 2\n"}, _Prod())
+    b = adapter_mod._to_security_entry(
+        {**base, "line_number": 40,
+         "code": "39 before = 1\n40 x = '/tmp/demo'\n41 after = 2\n"}, _Prod())
+    plain = adapter_mod._to_security_entry(
+        {**base, "line_number": 1, "code": "x = '/tmp/demo'"}, _Prod())
+    numbered = adapter_mod._to_security_entry(
+        {**base, "line_number": 1, "code": "1 x = '/tmp/demo'"}, _Prod())
     assert a is not None and b is not None
+    assert plain is not None and numbered is not None
     assert a["name"] == b["name"]
+    assert plain["name"] == numbered["name"]
 
 
 # ── §3 cxx security_tools ──────────────────────────────────────────────
