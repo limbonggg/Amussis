@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 6 -->
+<!-- amussis-skill-version: 9 -->
 
 # Amussis
 
@@ -60,7 +60,7 @@ amussis review --init-key                                        # creates <oper
 export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo
 ```
 
-Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "Manual review completed before anchor key setup."` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
+Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the second scan after import) or durable but operator-gated (`--operator-attested --attest "Manual review completed before anchor key setup."` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
 
 ```bash
 amussis scan --path .       # mechanical-first; no subjective-review placeholders
@@ -156,7 +156,7 @@ Trust the plan and execute. Scanning mid-queue is safe — a plain `amussis scan
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
 git checkout -b amussis/code-health    # or amussis/<focus-area>
-amussis config set commit_pr 42        # PR whose description `record --update-pr` rewrites
+amussis config set commit_pr 42 --attest "Track fixes in PR 42"  # PR whose description `record --update-pr` rewrites
 ```
 
 **The loop:**
@@ -201,9 +201,7 @@ fully guarded. Use focus when you intend to work that cluster to completion.
 the plan's priority itself was wrong, since it rewrites the queue for everyone.
 If triage is stale and a gate refuses with exit 3, the one bypass spelling
 everywhere is `amussis plan resolve <pat> --force-resolve --note "Resolved after fixing the parser and rescanning" --confirm`
-— `--confirm` records your own substantive note (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.) There is no
-`--attest`-only bypass: it fails the plan-resolve attestation check before the
-gate runs.
+— `--confirm` records your own substantive note (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); a substantive `--attest` also stands in for `--note` when the note is omitted, and the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.)
 
 **When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
 
@@ -213,11 +211,13 @@ gate runs.
 
 Every command shares one taxonomy: `0` success, `1` failure, `2` usage, `3`
 blocked by a workflow gate or a safety refusal (read the printed reason and
-recovery hint), `130` interrupt, `143` terminated by SIGTERM during a bounded
-child run. A scan that runs exits `0` regardless of what it finds and is never
-gated on queue contents; queue state comes from `next`/`status`.
+recovery hint), `130` interrupt, `141` broken pipe (stdout closed early, or
+dead stderr pipe on a normal return; an in-flight non-zero exit such as `2` or
+`3` is preserved), `143` terminated by SIGTERM during a bounded child run. A
+scan that runs exits `0` regardless of what it finds and is never gated on
+queue contents; queue state comes from `next`/`status`.
 
-- `amussis status --json` -> `strict_target {target, current, gap, state, warning}`; stop when `state` is `at` or `above`.
+- `amussis status --json` -> `strict_target {target, current, gap, state, blocking_open, warning}`; stop only when `state` is `at` or `above` AND `blocking_open` is `0` (or every blocker is explicitly skipped/wontfix). A met target with `blocking_open > 0` is a warning, not a stop: the strict score is a saturated per-detector pass rate that can stay high while tier-4 or security findings remain open.
 - `amussis next --format json` / `amussis backlog --format json` -> the queue items.
 - `amussis plan resolve --json` -> the resolve outcome.
 
@@ -343,15 +343,11 @@ Return machine-readable JSON for review imports:
 
 #### Reviewer agent prompt
 
-Create a dedicated, context-isolated reviewer agent per batch. Use this system prompt:
-
-```
-You are a code quality reviewer. You will be given a codebase path, a set of
-dimensions to score, and what each dimension means. Read the code, score each
-dimension 0-100 from evidence only, and return JSON in the required format.
-Do not anchor to target thresholds. When evidence is mixed, score lower and
-explain uncertainty.
-```
+Create a dedicated, context-isolated reviewer agent per batch and give it the
+packet's `query.system_prompt` verbatim (sourced from
+`amussis/languages/_framework/review_data/dimensions.json`). Do not substitute
+a shortened prompt — the output contract is defined there, and `findings`
+MUST match it exactly (see Review output format above).
 
 The orchestrating harness — not the isolated reviewer model — should copy the blind-packet SHA-256 printed by prepare into the final `issues.json`. A reviewer that cannot see that value should leave `reviewed_packet` absent rather than inventing one; expected coverage then remains honestly unknown.
 
@@ -418,7 +414,7 @@ git checkout -b fix/<short-description>
 Make your changes, then run the test suite and verify the fix against the original project:
 
 ```bash
-python -m pytest amussis/tests/ -q   # from the checkout root (/tmp/amussis-fix) — tests ship only in a checkout, not the wheel
+python -m pytest amussis/tests/ -q   # from the checkout root (/tmp/amussis-fix) — test modules ship only in a checkout; the wheel carries just amussis/conftest.py (pytest scaffolding)
 python -m amussis scan --path <project-root>   # the project you were scanning
 ```
 

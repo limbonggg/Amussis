@@ -12,10 +12,11 @@ required test gate; an unregistered instrument would never run in CI.
 
 ## Current state
 
-Measured 2026-12-06 after spine migration rounds 1–4, package-shape moves and both
-facade migrations:
+Measured on the current tree by `tools/arch/test_typecheck_ratchet.py`, which
+expands the `[tool.mypy].files` list:
 
-- 30 allowlist entries expand to 608 package `.py` files (floor 608).
+- 46 allowlist entries expand to 712 package `.py` files; the shrink-only
+  `ALLOWLISTED_FILE_FLOOR` is 611.
 - `python -m mypy --no-error-summary --no-pretty` exits 0 with no errors,
   including `check_untyped_defs` under the scoped overrides.
 - All spine migration rounds 1–4 have zero-error budgets and corresponding package

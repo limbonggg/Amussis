@@ -94,6 +94,12 @@ quality signal, not cross-project defect-density comparability; use open counts
 and detector detail alongside it. Deriving a defect-density or severity model
 requires separate evidence rather than silently restoring pooled denominators.
 
+Because of that saturation, reaching the strict target is not by itself a stop
+signal. The stop gate pairs it with `blocking_open`: open, unsuppressed work
+items that are tier 4 or come from the `security` detector. A met target with
+`blocking_open > 0` reports a warning, and the remaining blockers must be
+resolved (or explicitly skipped/wontfix) before stopping.
+
 Detectors are grouped into dimensions based on what they measure:
 
 | Dimension | Pool weight | Detectors |
@@ -125,7 +131,31 @@ qualification inspectable without interpreting the headline score as provenance.
 
 ### Sample dampening
 
-Dimensions with fewer than 200 checks get their weight reduced proportionally. A dimension with 50 checks contributes at 25% of its configured weight. This prevents a dimension with only a handful of checks from having outsized influence.
+Each mechanical dimension's weight is scaled by its evidence volume:
+`effective_weight = configured_weight × min(1, checks / 200)`. A dimension
+with 50 checks carries 25% of its configured weight; one with 200 or more
+carries all of it.
+
+The pool average is then renormalized by the sum of effective weights
+(`sum(score × effective_weight) / sum(effective_weight)`), so a factor shared
+by every dimension cancels. Two consequences matter on small projects:
+
+- When every dimension in a pool is below 200 checks, the `checks / 200`
+  factor is common to all of them and cancels exactly: relative influence is
+  `configured_weight × checks`, not `configured_weight`. A 34-check dimension
+  and a 68-check dimension with configured weights 2.0 and 1.0 contribute
+  equally, because 2.0 × 34 = 1.0 × 68.
+- A pool with a single dimension always gives it a 100% share, so dampening
+  does not reduce that dimension's influence at all. With no subjective
+  assessment the headline is simply its score.
+
+Dampening does change the balance once the floor stops binding for some
+dimensions: a dimension at 200+ checks keeps its full configured weight while
+a thinner one is scaled down. It also gives a zero-check dimension
+(`measured_zero`) and a missing-evidence dimension (`evidence_missing`) no
+effective weight at all. It does not preserve configured weights among
+dimensions that are all below the floor, and it does not bound the influence
+of a single thin dimension.
 
 ## Subjective dimensions
 
@@ -280,13 +310,48 @@ The machine-readable counterpart of that reduction is persisted at
 |-----|---------|
 | `detectors` | Canonical coverage map keyed by registered detector id: one merged record per detector, `full` or `reduced`. |
 | `warnings` | Exactly one copy of every `reduced` record in `detectors`; no `full` record and no stale, duplicate, or orphan entry. |
-| `status`, `confidence` | Scan-level roll-up: `reduced` when any detector is reduced, carrying the lowest reduced confidence; `full` with `1.0` otherwise. |
+| `status`, `confidence` | Scan-level ledger roll-up: `reduced` when any detector is reduced, carrying the lowest reduced confidence; `full` with `1.0` otherwise. |
 
 `scan_coverage.detectors` is canonical, and `scan_coverage.warnings` is a
 projection of it, not an independently maintained list. Each warning is the
 same record as its `scan_coverage.detectors` counterpart, field for field, not
 a summary of it. A warning whose detector has no matching reduced entry is a
 projection defect, not additional evidence.
+
+The ledger roll-up is deliberately conservative: it remains the lowest reduced
+detector confidence and is separate from the document's weighted
+`score_confidence` aggregate.
+
+`score_confidence` uses configured weights. Scoring gives every participating
+detector an equal vote inside a dimension, so a detector's configured weight
+is its dimension's configured weight split evenly across that dimension's
+registered detectors (`File health` carries 2.0 across its one detector; the
+other mechanical dimensions carry 1.0 across theirs). The denominator is the
+measured-or-declared weight: fresh dimension rows, declared detector ids,
+potentials, and active ledger records. The synthetic `subjective_assessment`
+entry is excluded from this mechanical weight-share denominator. A detector
+counts as reduced when its record is reduced or its confidence is below 1.0;
+its whole configured weight then counts against the measured side. The
+aggregate is `1 - reduced_weight / total_weight`, while each per-detector
+confidence remains unchanged for detail. A dimension with one reduced
+detector retains that detector's confidence in its dimension annotation.
+
+If all measured weight is reduced, the aggregate is `0.0`. When
+`reduced_weight <= 0` (for example only zero-weight scoring-excluded detectors
+are reduced), the payload stays `full`/`1.0` instead of reporting `reduced`; a
+sparse legacy/non-canonical dimension payload without a configured weight
+context retains the previous detector-minimum as the documented unknown
+fallback. An empty ledger with no reduction remains `full`/`1.0`.
+
+For example, with File health 2.0, Security 1.0, Duplication 1.0, and Code
+quality 1.0 in the measured set, one of two Security detectors being reduced
+contributes `0.5` reduced weight out of `5.0`, so confidence is `0.9`, not the
+reduced detector's lower individual confidence. Weighted `score_confidence`
+detector entries carry `weight` and `weight_share`, the latter being the
+detector's configured share of the total measured-or-declared weight; when
+present, the integrity block names up to three reduced detectors with that
+share, and every reduced detector keeps its own warning line (without the
+share). Canonical `scan_coverage` records are not rewritten.
 
 When one detector loses coverage more than once in a scan, the losses merge into
 that detector's single record: `status` stays `reduced`, `confidence` is the
@@ -321,8 +386,11 @@ stays quiet.
 The record fields are `detector`, `status`, `confidence`, `summary`, `impact`,
 `remediation`, `tool`, and `reason`.
 
-This channel reports measurement coverage only. It changes no scoring weight,
-formula, or confidence level; it corrects the inputs the existing policy reads.
+This channel reports measurement coverage only. It changes no scoring weight
+or pass-rate formula; the aggregate confidence is a disclosure about
+coverage, not a score input, and it corrects the inputs the existing policy
+reads.
+
 A detector whose coverage is honestly reduced can no longer auto-resolve an open
 finding by absence, so that finding keeps counting. That is a coverage-truth
 repair, not a scoring-policy change. Reduced coverage still cannot corroborate
@@ -347,7 +415,7 @@ Amussis tracks four score channels:
 
 - **Lenient (default):** `open`, `deferred`, `triaged_out`, and `quarantined` issues count as failures. Issues you mark as `wontfix`, `fixed`, `false_positive`, or `auto_resolved` do not penalize the score.
 - **Strict:** `wontfix` issues also count as failures, in addition to everything in lenient -- so do `auto_resolved`, `fixed`, and `false_positive` unless the scan established that resolution directly. This reveals the "true debt" you have accepted: a self-reported fix is not independent evidence.
-- **Verified:** charges the same unsupported resolutions as strict and credits the same scan-established resolutions. Both channels are retained, and both may reflect cached values until the next full recomputation; after that recomputation they apply the same confirmation rules. Their values therefore legitimately coincide under the current predicates; a repeated detection of a disputed finding does not certify that it was a false positive.
+- **Verified:** applies exactly the same predicate as strict today -- the same failure-status set and the same two evidence exemptions (`is_failure` in `amussis/engine/_scoring/policy/core.py` reads the record's status and resolution evidence, not which of the two modes selected it), so a fresh computation of both channels produces the same number. It is a separate persisted channel (`verified_strict_score` in the four-score snapshot, capped by the strict aggregate), so a cached or carried value can read differently until the next full recomputation. Both fields are retained because they are independently persisted and reported by `status`, `scan`, `resolve` and `suppress`; collapsing them is a state-schema and product change, not a scoring fix. A repeated detection of a disputed finding does not certify that it was a false positive.
 - **Objective:** the mechanical detectors only, with no subjective review component.
 
 A durable plan-level false-positive disposition controls whether the canonical
