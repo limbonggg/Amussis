@@ -17,7 +17,7 @@
   "amussis/app/output/scorecard_parts/draw.py": 523,
   "amussis/base/config/operator.py": 574,
   "amussis/base/config/zone_scope.py": 612,
-  "amussis/base/discovery/source.py": 723,
+  "amussis/base/discovery/source.py": 722,
   "amussis/base/registry/catalog_entries.py": 507,
   "amussis/cli.py": 743,
   "amussis/engine/_plan/schema/normalize.py": 738,
@@ -44,7 +44,7 @@
   "amussis/languages/python/test_coverage.py": 805,
   "amussis/languages/rust/detectors/api.py": 554,
   "amussis/languages/rust/review.py": 647,
-  "amussis/languages/rust/tools.py": 684,
+  "amussis/languages/rust/tools.py": 680,
   "amussis/languages/rust/tools_cfg_parser.py": 501,
   "amussis/languages/rust/tools_messages.py": 662
 }

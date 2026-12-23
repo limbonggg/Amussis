@@ -64,7 +64,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/app/output/scorecard_parts/draw.py": 528,
     "amussis/base/config/operator.py": 650,
     "amussis/base/config/zone_scope.py": 612,
-    "amussis/base/discovery/source.py": 751,
+    "amussis/base/discovery/source.py": 722,
     "amussis/base/registry/catalog_entries.py": 507,
     "amussis/cli.py": 744,
     "amussis/engine/_plan/schema/normalize.py": 738,
@@ -91,7 +91,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/languages/python/test_coverage.py": 805,
     "amussis/languages/rust/detectors/api.py": 554,
     "amussis/languages/rust/review.py": 647,
-    "amussis/languages/rust/tools.py": 687,
+    "amussis/languages/rust/tools.py": 680,
     "amussis/languages/rust/tools_cfg_parser.py": 501,
     "amussis/languages/rust/tools_messages.py": 667,
 }
