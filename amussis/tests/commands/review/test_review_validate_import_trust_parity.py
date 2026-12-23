@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from amussis.app.commands.review import cmd as review_cmd_mod
 from amussis.app.commands.review.importing.cmd import do_validate_import
 from amussis.app.commands.review.importing.flags import ReviewImportConfig
 from amussis.base.exception_sets import PacketValidationError
@@ -122,6 +123,49 @@ def _run(
         _ATTEST,
         anchor_key=_ANCHOR_KEY,
     )
+
+
+def test_validate_import_wires_import_settings_and_resolve_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict = {}
+    settings = object()
+
+    def _fake_validate(import_file, lang, *, import_config, state_file):
+        captured["import_file"] = import_file
+        captured["import_config"] = import_config
+        captured["state_file"] = state_file
+
+    monkeypatch.setattr(review_cmd_mod, "do_validate_import", _fake_validate)
+    args = SimpleNamespace()
+    opts = SimpleNamespace(
+        coverage=False,
+        merge=False,
+        validate_import_file="issues.json",
+        allow_partial=True,
+        manual_override=False,
+        attested_external=False,
+        operator_attested=False,
+        attest=None,
+        resolve_missing=True,
+    )
+    runtime = SimpleNamespace(settings=settings)
+    state_file = Path("state.json")
+
+    review_cmd_mod._run_review_mode(
+        args,
+        opts=opts,
+        runtime=runtime,
+        state=SimpleNamespace(),
+        lang=SimpleNamespace(name="python"),
+        state_file=state_file,
+    )
+
+    config = captured["import_config"]
+    assert config.config is settings
+    assert config.resolve_missing is True
+    assert config.allow_partial is True
+    assert captured["state_file"] == state_file
 
 
 def _run_plain(

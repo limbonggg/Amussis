@@ -264,11 +264,13 @@ def _run_review_mode(
             opts.validate_import_file,
             lang,
             import_config=ReviewImportConfig(
+                config=runtime.settings,
                 allow_partial=opts.allow_partial,
                 manual_override=opts.manual_override,
                 attested_external=opts.attested_external,
                 operator_attested=opts.operator_attested,
                 manual_attest=opts.attest,
+                resolve_missing=opts.resolve_missing,
             ),
             state_file=state_file,
         )
