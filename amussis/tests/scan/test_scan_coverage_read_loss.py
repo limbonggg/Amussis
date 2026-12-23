@@ -161,6 +161,8 @@ def test_the_record_survives_persist_scan_coverage() -> None:
 
     coverage = state["scan_coverage"]["python"]
     assert coverage["status"] == "reduced"
+    # The per-language ledger stays at the conservative lowest reduced
+    # confidence; the document-level weighted aggregate is in score_confidence.
     assert coverage["confidence"] == pytest.approx(0.75)
     assert coverage["detectors"]["test_coverage"]["reason"] == "unreadable_files"
     assert any(
