@@ -324,12 +324,14 @@ detector confidence and is separate from the document's weighted
 
 `score_confidence` uses configured weights. Scoring gives every participating
 detector an equal vote inside a dimension, so a detector's configured weight
-is its dimension's configured weight split evenly across that dimension's
-registered detectors (`File health` carries 2.0 across its one detector; the
-other mechanical dimensions carry 1.0 across theirs). The denominator is the
-measured-or-declared weight: fresh dimension rows, declared detector ids,
-potentials, and active ledger records. The synthetic `subjective_assessment`
-entry is excluded from this mechanical weight-share denominator. A detector
+is its dimension's configured weight split evenly across the detectors
+participating in that dimension for the scan (`File health` carries 2.0 across
+its one detector; the other mechanical dimensions carry 1.0 across theirs, so
+a language-subset dimension still assigns its full configured weight to its
+participating detectors). The denominator is the measured-or-declared weight:
+fresh dimension rows, declared detector ids, potentials, and active ledger
+records. The synthetic `subjective_assessment` entry is excluded from this
+mechanical weight-share denominator. A detector
 counts as reduced when its record is reduced or its confidence is below 1.0;
 its whole configured weight then counts against the measured side. The
 aggregate is `1 - reduced_weight / total_weight`, while each per-detector
