@@ -253,9 +253,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the fallback. A security-id occurrence suffix invented by collision dosing
   no longer prevents healing a stale plan reference to the original legacy id.
 - Batch-shim refusal is limited to real `cmd.exe` hazards: arguments
-  containing whitespace or batch-parameter delimiters (`; , =`) are
-  double-quoted, so quoted `& | < > ^` (for example a Windows user path with
-  `&`) are supported; unquoted `& | < > ^` operators, and `% ! "` or control
+  containing whitespace, grouping parentheses (`( )`), or batch-parameter
+  delimiters (`; , =`) are double-quoted, so quoted `& | < > ^` and
+  parentheses (for example a Windows user path with `&` or `pkg(1)`) are
+  supported; unquoted `& | < > ^` operators, and `% ! "` or control
   characters in any position, are refused, and `UnsafeToolInvocationError` is
   reported as a tool failure at every spawn seam (Knip, unused exports,
   generic fixers, CXX tool argv, Roslyn, git probes, review baseline,
