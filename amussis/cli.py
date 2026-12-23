@@ -32,6 +32,7 @@ from amussis.base.config.trust import set_runtime_trust_all
 from amussis.base.discovery.paths import get_default_scan_path, get_project_root
 from amussis.base.discovery.source import set_exclusions, set_respect_gitignore
 from amussis.base.exception_sets import (
+    EXIT_FAILURE,
     EXIT_INTERRUPTED,
     EXIT_USAGE,
     CommandError,
@@ -39,6 +40,13 @@ from amussis.base.exception_sets import (
 from amussis.base.output.emit import emit_document, emit_error, emit_interrupted
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.logging_setup import configure_logging
+from amussis.base.output.pipe_guard import (
+    BROKEN_PIPE_EXIT,
+    run_with_pipe_guard,
+    silence_stderr_after_dead_channel,
+    silence_stdout_after_broken_pipe,
+    write_error_message,
+)
 from amussis.base.output.terminal import colorize
 from amussis.base.registry import detector_names, on_detector_registered
 from amussis.base.runtime_state import runtime_scope
@@ -506,52 +514,6 @@ def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object
     return None
 
 
-_DEVNULL_SINK = None
-
-
-def _silence_stream_after_broken_pipe(stream) -> None:
-    """Redirect *stream*'s fd to devnull so shutdown flush stays quiet.
-
-    After a broken pipe (or a full device) the buffered remainder would
-    otherwise flush at interpreter shutdown and raise a second, noisy
-    ``BrokenPipeError``/``OSError`` (``Exception ignored`` … exit 120).
-    Pointing the fd at devnull makes that final flush a no-op success.
-
-    A stream object with no real fd (replaced/third-party) cannot be
-    redirected that way, and the interpreter still flushes the object
-    itself at shutdown — so such a stream is swapped for a devnull file
-    object instead. ``stream`` is the caller's ``sys`` attribute, so the
-    swap is by identity. The swap only happens on the dead-channel path
-    where the caller already decided the stream is unusable; the
-    replacement is anchored process-wide so it is never collected or
-    closed under the interpreter during shutdown.
-    """
-    global _DEVNULL_SINK
-    try:
-        devnull_fd = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull_fd, stream.fileno())
-        return
-    except (OSError, ValueError, AttributeError):
-        pass
-    try:
-        replacement = open(os.devnull, "w", encoding="utf-8", errors="replace")
-    except OSError:
-        return
-    _DEVNULL_SINK = replacement
-    if stream is sys.stdout:
-        sys.stdout = replacement
-    elif stream is sys.stderr:
-        sys.stderr = replacement
-
-
-def _silence_stdout_after_broken_pipe() -> None:
-    _silence_stream_after_broken_pipe(sys.stdout)
-
-
-def _silence_stderr_after_dead_channel() -> None:
-    _silence_stream_after_broken_pipe(sys.stderr)
-
-
 def _record_parse_usage_attempt() -> None:
     """Record an argparse usage error (exit 2) when identifiable.
 
@@ -586,6 +548,11 @@ def _record_parse_usage_attempt() -> None:
 
 
 def main() -> None:
+    """Run the CLI with pipe and shutdown handling."""
+    run_with_pipe_guard(_main)
+
+
+def _main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
@@ -673,23 +640,20 @@ def main() -> None:
                         handler(args)
                 else:
                     handler(args)
-            except (BrokenPipeError, OSError) as exc:
-                # A dead payload channel (closed pipe, full disk) is the one
-                # failure the handler cannot report on stdout: the write
-                # itself failed there. One guarded stderr line names it and
-                # the process exits 1 -- never a traceback .
-                # ``CommandError`` subclasses that are also ``OSError``
-                # (``LockTimeoutError``) must keep the taxonomy path below,
-                # so they are re-raised untouched.
+            except BrokenPipeError:
+                # The entrypoint wrapper owns closed-pipe termination. Keep
+                # this exception distinct from genuine output write failures.
+                raise
+            except OSError as exc:
+                # A full device or another genuine write error must remain
+                # visible; only a closed pipe is quiet. ``CommandError``
+                # subclasses that are also ``OSError`` (``LockTimeoutError``)
+                # keep the taxonomy path below and are re-raised untouched.
                 if isinstance(exc, CommandError):
                     raise
-                _silence_stdout_after_broken_pipe()
-                emit_error(
-                    f"Could not write output: {exc}. "
-                    "The output destination is unavailable; redirect to a "
-                    "writable file or terminal and retry."
-                )
-                sys.exit(1)
+                silence_stdout_after_broken_pipe()
+                emit_error(write_error_message(exc))
+                sys.exit(EXIT_FAILURE)
             _record_attempt(args, exit_code=0, state_dir=attempt_state_dir)
     except CommandError as exc:
         _record_attempt(
@@ -705,14 +669,24 @@ def main() -> None:
                 document_emitted=exc.document_emitted,
             ):
                 emit_document(_command_error_document(exc))
-        except (BrokenPipeError, OSError) as write_exc:
-            # The refusal document itself could not reach stdout (pipe
-            # closed / disk full): the stderr line below is the last word,
-            # and the taxonomy exit code still wins .
-            _silence_stdout_after_broken_pipe()
+        except BrokenPipeError:
+            # The original command failure owns its exit code. Suppress only
+            # the failed payload write; the command's own error remains loud.
+            silence_stdout_after_broken_pipe()
+        except OSError as write_exc:
+            # A genuine refusal-document write failure (for example ENOSPC)
+            # keeps the existing diagnostic and taxonomy exit code.
+            silence_stdout_after_broken_pipe()
             emit_error(f"Could not write output: {write_exc}")
         emit_error(exc.message)
         sys.exit(exc.exit_code)
+    except BrokenPipeError:
+        _record_attempt(
+            args,
+            exit_code=BROKEN_PIPE_EXIT,
+            state_dir=attempt_state_dir,
+        )
+        raise
     except KeyboardInterrupt:
         _record_attempt(
             args, exit_code=EXIT_INTERRUPTED, state_dir=attempt_state_dir
@@ -736,7 +710,9 @@ def main() -> None:
         try:
             sys.stderr.flush()
         except (OSError, ValueError):
-            _silence_stderr_after_dead_channel()
+            # A dead stderr must not replace an in-flight exit (for example a
+            # CommandError taxonomy exit) raised from a finally block.
+            silence_stderr_after_dead_channel()
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -28,7 +29,9 @@ from amussis.languages.csharp import CSharpConfig
 from amussis.base.config import ConfigView
 from amussis.base.config.trust import trust_plugin_path, trusted_plugin_pins
 from amussis.base.exception_sets import (
+    EXIT_BLOCKED,
     EXIT_USAGE,
+    CommandError,
     TargetOutsideProjectError,
     UsageError,
 )
@@ -317,7 +320,7 @@ class TestCreateParser:
                 "I have actually fixed this and I am not gaming",
             ]
         )
-        assert args.attest is not None
+        assert args.attest == "I have actually fixed this and I am not gaming"
 
     def test_resolve_not_top_level(self, parser):
         """resolve is no longer a top-level command."""
@@ -340,7 +343,7 @@ class TestCreateParser:
                 "I have actually reviewed this and I am not gaming",
             ]
         )
-        assert args.attest is not None
+        assert args.attest == "I have actually reviewed this and I am not gaming"
 
     def test_autofix_command(self, parser):
         args = parser.parse_args(["autofix", "unused_imports", "--dry-run"])
@@ -1342,6 +1345,38 @@ class TestResolveLang:
         args = SimpleNamespace(path=path)
         resolved = lang_helpers_mod.resolve_detection_root(args)
         assert resolved == worktree
+
+
+class TestMainBrokenStderr:
+    @pytest.mark.parametrize("exit_code", [EXIT_USAGE, EXIT_BLOCKED])
+    def test_broken_stderr_flush_preserves_command_error_exit(
+        self, tmp_path: Path, monkeypatch, exit_code: int
+    ) -> None:
+        project = tmp_path / f"project-{exit_code}"
+        (project / ".amussis").mkdir(parents=True)
+
+        class _BrokenStderr:
+            def isatty(self) -> bool:
+                return False
+
+            def write(self, text: str) -> int:
+                return len(text)
+
+            def flush(self) -> None:
+                raise BrokenPipeError(32, "Broken pipe")
+
+        def handler(_args) -> None:
+            raise CommandError("refused", exit_code=exit_code)
+
+        monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _command: handler)
+        monkeypatch.chdir(project)
+        monkeypatch.setattr(sys, "argv", ["amussis", "status"])
+        monkeypatch.setattr(sys, "stderr", _BrokenStderr())
+
+        with pytest.raises(SystemExit) as excinfo:
+            cli_mod._main()
+
+        assert excinfo.value.code == exit_code
 
 
 class TestProjectRootFromStatePath:
