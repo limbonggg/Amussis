@@ -27,6 +27,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.runtime_state import current_runtime_context
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
 from amussis.engine.state_api import load_state_read_only
@@ -35,12 +36,7 @@ from amussis.engine.plan_ops import (
     pending_import_scores_meta,
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine.plan_triage import (
-    ProtectedIdsCorrupt,
-    protection_refusal_detail,
-    require_protected_review_issue_ids,
-)
-from amussis.state_io import mutate_state, utc_now, work_items_of
+from amussis.state_io import get_state_file, mutate_state, utc_now, work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
@@ -56,6 +52,7 @@ from amussis.intelligence.review.importing.coverage import (
     bind_expected_evidence_to_reviewed_packet,
     persist_coverage_and_usage,
 )
+from amussis.intelligence.review.packet.policy import review_anchor_key
 from amussis.intelligence.review.runtime.paths import review_packet_dir
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
@@ -84,9 +81,9 @@ from amussis.intelligence.review.importing.parse import (
     resolve_override_context,
 )
 from .plan_sync import PlanImportSyncRequest, sync_plan_after_import
+from .protection import _protected_review_issue_ids_for_import
 from amussis.intelligence.review.importing.policy import (
     assessment_policy_model_from_payload,
-    review_anchor_key,
 )
 from .results import report_review_import_outcome
 
@@ -109,8 +106,10 @@ def _drift_packet_for_import(import_file) -> dict | None:
     <stamp>.json``). The full packet carries
     ``prepared_packet_contract`` — the retrospective flag the reviewer
     cannot self-declare honestly — and its blind transform hashes
-    identically for drift evaluation. Falls back to the blind packet
-    itself when no sibling exists (contract then reads as absent).
+    identically for drift evaluation. A sibling is accepted only when
+    re-deriving its blind packet matches the retained blind packet
+    content; otherwise the sibling is ignored and the blind packet itself
+    is returned. Falls back to the blind packet when no sibling exists.
     Any miss degrades to None (no drift check).
     """
     try:
@@ -155,7 +154,12 @@ def _drift_packet_for_import(import_file) -> dict | None:
             if sibling.is_file():
                 full = _parse_retained_packet(read_document_bytes(sibling))
                 if full is not None:
-                    return full
+                    from amussis.intelligence.review.blind_packet import (
+                        build_blind_packet,
+                    )
+
+                    if build_blind_packet(dict(full)) == blind_packet:
+                        return full
         except (OSError, ValueError):
             pass
     return blind_packet
@@ -168,7 +172,15 @@ def _resolve_import_payload(
     import_config: ReviewImportConfig,
     drift_state: dict | None = None,
 ) -> tuple[NormalizedReviewImportPayload, bool, str | None]:
-    """Validate import flags and load payload with policy checks."""
+    """Validate import flags and load payload with policy checks.
+
+    The trust-mode policy runs here for every caller, preflight included:
+    ``--validate-import`` must refuse exactly what ``--import`` refuses
+    instead of blessing a payload the real door later rejects. The drift
+    packet is content-addressed from the payload's own SHA, so it resolves
+    without state; the session-baseline comparison additionally needs the
+    loaded state and is skipped only when a direct caller supplies none.
+    """
     override_enabled, override_attest = resolve_override_context(
         manual_override=import_config.manual_override,
         manual_attest=import_config.manual_attest,
@@ -183,10 +195,10 @@ def _resolve_import_payload(
                 override_attest=override_attest,
                 drift_state=drift_state,
                 drift_packet=_drift_packet_for_import(import_file)
-                if drift_state is not None and import_config.attested_external
+                if import_config.attested_external
                 else None,
                 drift_project_root=get_project_root()
-                if drift_state is not None and import_config.attested_external
+                if import_config.attested_external
                 else None,
             ),
         )
@@ -364,10 +376,11 @@ def _apply_import_mutation(
     taken before the lock. Refusing a partial import raises here, before the
     door serializes anything, so a refused import writes nothing.
 
-    ``preserve_open_issue_ids`` is read from the plan before the door is
-    entered (see ``_protected_review_issue_ids_for_import``), so a corrupt
-    protection record refuses the command instead of letting the import
-    auto-resolve the issues it holds.
+    ``preserve_open_issue_ids`` is read from the plan embedded in the document
+    this mutator was handed (see ``_protected_review_issue_ids_for_import``), so
+    under the write door it reflects a ``plan protect`` that committed after
+    the command started. A corrupt protection record refuses the command
+    instead of letting the import auto-resolve the issues it holds.
     """
     state_model = cast("StateModel", state)
     diff = import_holistic_issues(
@@ -541,37 +554,6 @@ def _has_refreshable_scorecard_context(state: dict) -> bool:
     return False
 
 
-def _protected_review_issue_ids_for_import(state_file) -> set[str]:
-    """Return user-held review IDs that an import must never auto-resolve.
-
-    An import writes: every open holistic issue the payload no longer mentions
-    is moved to ``auto_resolved`` unless it is in this set. Reading the record
-    leniently would turn an unreadable record into an empty set, so the exact
-    issues the user held would be resolved by a re-import. This is therefore an
-    enforcement read: a corrupt record refuses the command instead of widening
-    the write. Callers must run it before entering the locked state door.
-
-    The corruption check runs first, so a plan holding nothing but the record
-    (or its corruption marker) still refuses. There is deliberately no
-    liveness short-circuit: ``has_living_plan`` answers "does this plan have
-    queue, overrides or clusters", which is not the same question as "does
-    this plan hold protected ids". A plan holding only
-    ``protected_review_issue_ids`` is inert by that definition, and reading it
-    as empty resolves exactly the issues the user pinned — measured: the held
-    issue comes back ``fixed`` after an import that omits it.
-    """
-    if state_file is None:
-        return set()
-    plan = load_plan(plan_path_for_state(Path(state_file)), read_only=True)
-    try:
-        return require_protected_review_issue_ids(plan)
-    except ProtectedIdsCorrupt as exc:
-        raise PlanGateBlockedError(
-            "Cannot import review results: "
-            f"{protection_refusal_detail(exc.detail)} Nothing was imported."
-        ) from exc
-
-
 def _refresh_scorecard_after_import(
     *,
     state: dict,
@@ -642,7 +624,6 @@ def do_import(
         import_file=str(import_file),
         colorize_fn=colorize,
     )
-    preserve_open_issue_ids = _protected_review_issue_ids_for_import(state_file)
     _guard_pending_import_scores_match(
         state=state,
         state_file=state_file,
@@ -658,7 +639,7 @@ def do_import(
             current,
             issues_data=issues_data,
             lang_name=lang.name,
-            preserve_open_issue_ids=preserve_open_issue_ids,
+            preserve_open_issue_ids=_protected_review_issue_ids_for_import(current),
             assessment_policy=assessment_policy,
             override_attest=override_attest,
             import_file=import_file,
@@ -712,6 +693,14 @@ def do_import(
     return None
 
 
+def _validation_state_file() -> Path:
+    """Return the active state document path without writing or consolidating."""
+    runtime_plan = current_runtime_context().plan_file
+    if isinstance(runtime_plan, Path):
+        return runtime_plan
+    return get_state_file()
+
+
 def do_validate_import(
     import_file,
     lang,
@@ -720,27 +709,14 @@ def do_validate_import(
 ) -> None:
     """Validate import payload/policy and print mode without mutating state."""
     resolved_import_config = import_config or ReviewImportConfig()
-    override_enabled, override_attest = resolve_override_context(
-        manual_override=resolved_import_config.manual_override,
-        manual_attest=resolved_import_config.manual_attest,
+    state_file = _validation_state_file()
+    state = cast(dict, load_state_read_only(state_file))
+    issues_data, _override_enabled, _override_attest = _resolve_import_payload(
+        import_file,
+        lang_name=lang.name,
+        import_config=resolved_import_config,
+        drift_state=state,
     )
-    try:
-        issues_data = load_import_issues_data(
-            import_file,
-            options=build_import_load_config(
-                lang_name=lang.name,
-                import_config=resolved_import_config,
-                override_enabled=override_enabled,
-                override_attest=override_attest,
-            ),
-        )
-    except ImportPayloadLoadError as exc:
-        print_import_load_errors(
-            exc.errors,
-            import_file=str(import_file),
-            colorize_fn=colorize,
-        )
-        raise PacketValidationError("import payload validation failed") from exc
 
     print_coverage_warnings(
         issues_data["_coverage_warnings"],
@@ -765,6 +741,14 @@ def do_validate_import(
         assessment_policy.to_dict(),
         import_file=str(import_file),
         colorize_fn=colorize,
+    )
+    _guard_pending_import_scores_match(
+        state=state,
+        state_file=state_file,
+        import_file=str(import_file),
+        issues_data=issues_data,
+        assessment_policy=assessment_policy,
+        dry_run=True,
     )
 
     issues_count = len(issues_data["issues"])
