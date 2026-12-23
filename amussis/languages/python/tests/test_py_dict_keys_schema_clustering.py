@@ -177,3 +177,32 @@ def test_clustering_scores_far_fewer_pairs_than_the_all_pairs_scan(
     assert clusters == expected
     # The all-pairs scan would score at least one pair per literal pair.
     assert calls < len(literals) * (len(literals) - 1) // 20
+
+
+@pytest.mark.parametrize("threshold", [0.0, -0.5])
+def test_nonpositive_thresholds_match_the_exhaustive_clusters(
+    threshold: float,
+) -> None:
+    literals = [
+        _literal(0, {"a", "b", "c"}),
+        _literal(1, {"d", "e", "f"}),
+        _literal(2, set()),
+        _literal(3, {"g", "h"}, "schema-constructor:ValidationSchema"),
+        _literal(4, {"i", "j"}),
+    ]
+
+    clusters = schema_mod._cluster_by_jaccard(literals, threshold=threshold)
+
+    assert clusters == _exhaustive_clusters(literals, threshold=threshold)
+    assert sorted(len(cluster) for cluster in clusters) == [1, 4]
+
+
+def test_full_prefix_keysets_skip_the_prefix_index(monkeypatch) -> None:
+    literals = [_literal(index, {"common", f"k{index}"}) for index in range(50)]
+
+    def _forbidden_index(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("prefix index should be skipped for full prefixes")
+
+    monkeypatch.setattr(schema_mod, "_PrefixIndex", _forbidden_index)
+
+    assert schema_mod._cluster_by_jaccard(literals) == _exhaustive_clusters(literals)

@@ -88,3 +88,25 @@ def test_absent_checkpoint_returns_false(tmp_path: Path) -> None:
 
     assert restore_persisted_state(state, None) is False
     assert restore_persisted_state(state, tmp_path / "absent.json") is False
+
+
+def test_untrusted_symlinked_state_db_is_no_checkpoint(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    target = tmp_path / "outside.db"
+    target.write_bytes(b"not a sqlite database")
+    state_db_path(state_path).symlink_to(target)
+    state = {"work_items": {"kept": _work_item("kept")}}
+
+    with caplog.at_level(
+        logging.WARNING, logger="amussis.engine._plan.sync.post_scan_restore"
+    ):
+        restored = restore_persisted_state(state, state_path)
+
+    assert restored is False
+    assert state == {"work_items": {"kept": _work_item("kept")}}
+    assert "Could not restore persisted state" in caplog.text

@@ -11,7 +11,7 @@ compatibility: Requires Python 3.11+ and the amussis CLI (the [full] extra is re
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 8 -->
+<!-- amussis-skill-version: 9 -->
 
 # Amussis
 
@@ -60,7 +60,7 @@ amussis review --init-key                                        # creates <oper
 export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo
 ```
 
-Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "Manual review completed before anchor key setup."` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
+Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the second scan after import) or durable but operator-gated (`--operator-attested --attest "Manual review completed before anchor key setup."` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
 
 ```bash
 amussis scan --path .       # mechanical-first; no subjective-review placeholders
@@ -211,8 +211,9 @@ everywhere is `amussis plan resolve <pat> --force-resolve --note "Resolved after
 
 Every command shares one taxonomy: `0` success, `1` failure, `2` usage, `3`
 blocked by a workflow gate or a safety refusal (read the printed reason and
-recovery hint), `130` interrupt, `143` terminated by SIGTERM during a bounded
-child run. A scan that runs exits `0` regardless of what it finds and is never
+recovery hint), `130` interrupt, `141` broken pipe (stdout closed early or
+dead stderr), `143` terminated by SIGTERM during a bounded child run. A scan
+that runs exits `0` regardless of what it finds and is never
 gated on queue contents; queue state comes from `next`/`status`.
 
 - `amussis status --json` -> `strict_target {target, current, gap, state, blocking_open, warning}`; stop only when `state` is `at` or `above` AND `blocking_open` is `0` (or every blocker is explicitly skipped/wontfix). A met target with `blocking_open > 0` is a warning, not a stop: the strict score is a saturated per-detector pass rate that can stay high while tier-4 or security findings remain open.
@@ -341,15 +342,11 @@ Return machine-readable JSON for review imports:
 
 #### Reviewer agent prompt
 
-Create a dedicated, context-isolated reviewer agent per batch. Use this system prompt:
-
-```
-You are a code quality reviewer. You will be given a codebase path, a set of
-dimensions to score, and what each dimension means. Read the code, score each
-dimension 0-100 from evidence only, and return JSON in the required format.
-Do not anchor to target thresholds. When evidence is mixed, score lower and
-explain uncertainty.
-```
+Create a dedicated, context-isolated reviewer agent per batch and give it the
+packet's `query.system_prompt` verbatim (sourced from
+`amussis/languages/_framework/review_data/dimensions.json`). Do not substitute
+a shortened prompt — the output contract is defined there, and `findings`
+MUST match it exactly (see Review output format above).
 
 The orchestrating harness — not the isolated reviewer model — should copy the blind-packet SHA-256 printed by prepare into the final `issues.json`. A reviewer that cannot see that value should leave `reviewed_packet` absent rather than inventing one; expected coverage then remains honestly unknown.
 

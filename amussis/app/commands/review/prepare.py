@@ -33,14 +33,14 @@ from amussis.intelligence.review.blind_packet import (
 from amussis.intelligence.review.packet.policy import (
     PACKET_MODE_BLIND,
     PACKET_MODE_RETROSPECTIVE,
+    REVIEW_ANCHOR_ENV,
     packet_import_mode_message,
+    review_anchor_key,
 )
 from amussis.intelligence.review.dimensions.parse import parse_dimension_list
 from amussis.intelligence.review.importing.policy import (
     BLIND_PROVENANCE_KIND,
-    REVIEW_ANCHOR_ENV,
     packet_hmac_hex,
-    review_anchor_key,
 )
 from amussis.intelligence.review.runtime.paths import runtime_project_root
 from .packet.build import run_identity, write_review_packet_snapshot

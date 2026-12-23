@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base import config as config_mod
 from amussis.base.coercions import coerce_mapping
@@ -97,11 +99,41 @@ def print_score_update(
         config = ConfigView.from_mapping(config_mod.load_config())
 
     target = target_strict_score_from_config(config)
-    print_strict_target_nudge(
-        new.strict,
-        target,
-        score_confidence_reduced=is_score_confidence_reduced(state),
-    )
+    try:
+        # Lazy: most score displays never touch the narrative package.
+        from amussis.app.commands.helpers.rendering import (
+            format_strict_target_progress,
+        )
+        from amussis.engine.contracts.state_types import StateModel
+        from amussis.intelligence.narrative.signals import (
+            count_blocking_open,
+            scoped_issues,
+        )
+
+        blocking_open = count_blocking_open(
+            scoped_issues(cast(StateModel, state))
+        )
+    except (ImportError, TypeError, ValueError):
+        blocking_open = 0
+    if blocking_open:
+        # The documented stop rule is target AND no open blockers: never
+        # print the green "target reached" line while a tier-4 or security
+        # finding is open.
+        lines, _target, _gap = format_strict_target_progress(
+            {
+                "target": target,
+                "current": new.strict,
+                "blocking_open": blocking_open,
+            }
+        )
+        for message, style in lines:
+            print(colorize(message, style))
+    else:
+        print_strict_target_nudge(
+            new.strict,
+            target,
+            score_confidence_reduced=is_score_confidence_reduced(state),
+        )
 
 
 def print_strict_target_nudge(

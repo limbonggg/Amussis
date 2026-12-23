@@ -18,6 +18,7 @@ from amussis.base.discovery.file_paths import (
 )
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     build_child_env,
     cmd_exe_path,
     prepare_spawn_command,
@@ -41,7 +42,8 @@ ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 logger = logging.getLogger(__name__)
 
 TOOL_OUTPUT_CAP_REMEDY = (
-    "reduce the tool's output or rerun with a larger max_output_bytes cap"
+    "narrow the scan scope or exclude generated files (--exclude/`amussis exclude`) "
+    "to reduce the tool's output"
 )
 
 
@@ -358,19 +360,19 @@ def run_tool_result(
             timeout=120,
             env=build_child_env(),
         )
-    except FileNotFoundError as exc:
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="tool_not_found",
-            message=str(exc),
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        error_kind = (
+            "tool_not_found"
+            if isinstance(exc, FileNotFoundError)
+            else "tool_timeout"
         )
-    except subprocess.TimeoutExpired as exc:
         return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="tool_timeout",
-            message=str(exc),
+            entries=[], status="error", error_kind=error_kind, message=str(exc),
+        )
+    except UnsafeToolInvocationError as exc:
+        return ToolRunResult(
+            entries=[], status="error", error_kind="unsafe_tool_invocation",
+            message=f"{exc}; use a native executable instead of a .cmd/.bat shim",
         )
     if getattr(result, "truncated", False):
         return ToolRunResult(

@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import amussis.app.commands.helpers.by_language as by_language_mod
 import amussis.app.commands.scan.cmd as cmd_mod
 import amussis.app.commands.scan.language_disclosure as disclosure_mod
 from amussis.app.commands.helpers.by_language import detect_present_languages
@@ -37,6 +38,13 @@ class _FakeLang:
 
     def file_finder(self, path: Path) -> list[Path]:
         return [path / f for f in self._files if f.endswith(self.extension)]
+
+
+def _patch_registry(monkeypatch, available_langs, get_lang) -> None:
+    """Point the shared probe and the count step at one fake registry."""
+    monkeypatch.setattr(by_language_mod, "available_langs", available_langs)
+    monkeypatch.setattr(by_language_mod, "get_lang", get_lang)
+    monkeypatch.setattr(disclosure_mod, "get_lang", get_lang)
 
 
 @pytest.fixture
@@ -57,8 +65,7 @@ def polyglot(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
         name: _FakeLang(name, _EXTENSIONS[name], listed)
         for name, listed in files.items()
     }
-    monkeypatch.setattr(disclosure_mod, "available_langs", lambda: sorted(langs))
-    monkeypatch.setattr(disclosure_mod, "get_lang", lambda name: langs[name])
+    _patch_registry(monkeypatch, lambda: sorted(langs), lambda name: langs[name])
     return files
 
 
@@ -115,10 +122,9 @@ def test_a_broken_plugin_does_not_take_down_the_disclosure(
     must not read as "that language is absent" either.
     """
     good = _FakeLang("python", ".py", ["a.py"])
-    monkeypatch.setattr(disclosure_mod, "available_langs", lambda: ["boom", "good", "python"])
-    monkeypatch.setattr(
-        disclosure_mod,
-        "get_lang",
+    _patch_registry(
+        monkeypatch,
+        lambda: ["boom", "good", "python"],
         lambda name: (_ for _ in ()).throw(RuntimeError("no grammar"))
         if name == "boom"
         else good if name == "python" else None,
@@ -226,10 +232,8 @@ def test_a_single_unscanned_file_agrees_with_itself(
     singular because only the first noun carried the ``'s'`` conditional.
     """
     monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.setattr(disclosure_mod, "available_langs", lambda: ["rust"])
-    monkeypatch.setattr(
-        disclosure_mod, "get_lang", lambda name: _FakeLang("rust", ".rs", ["lib.rs"])
-    )
+    rust = _FakeLang("rust", ".rs", ["lib.rs"])
+    _patch_registry(monkeypatch, lambda: ["rust"], lambda name: rust)
     runtime = SimpleNamespace(lang=SimpleNamespace(name="go"))
 
     cmd_mod._disclose_unscanned_languages(_args(tmp_path), runtime)

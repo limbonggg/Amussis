@@ -26,6 +26,7 @@ from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 from amussis.languages._framework.generic_parts.tool_runner import (
     _direct_interpreter_argv,
+    output_truncated_message,
     resolve_command_argv,
     run_tool_result,
 )
@@ -199,6 +200,40 @@ def test_explicit_fake_runner_kwargs_are_preserved(tmp_path):
     assert captured["errors"] == "replace"
     assert captured["timeout"] == 120
     assert "env" in captured
+
+
+def test_truncated_message_remedy_is_user_reachable():
+    message = output_truncated_message(tool="perlcritic", max_output_bytes=1024)
+
+    assert "1024-byte cap" in message
+    assert "narrow the scan scope" in message
+    assert "--exclude" in message
+    assert "max_output_bytes" not in message
+    assert "larger" not in message
+
+
+def test_batch_shim_metacharacter_refusal_is_a_tool_error(tmp_path, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("a refused batch shim must not spawn")
+
+    monkeypatch.setattr(
+        "amussis.languages._framework.generic_parts.tool_runner.resolve_tool_path",
+        lambda *_a, **_k: r"C:\tools\perlcritic.bat",
+    )
+    monkeypatch.setattr("amussis.base.exec_resolution.os.name", "nt")
+    result = run_tool_result(
+        "perlcritic --verbose '%g:%L:%c: %m\\n' .",
+        tmp_path,
+        lambda _output, _path: [],
+        run_subprocess=boom,
+    )
+
+    assert result.status == "error"
+    assert result.error_kind == "unsafe_tool_invocation"
+    assert result.entries == []
+    assert result.message is not None
+    assert "cmd.exe metacharacter" in result.message
+    assert "native executable" in result.message
 
 
 def test_real_runner_output_over_cap_is_truncated_error(tmp_path):

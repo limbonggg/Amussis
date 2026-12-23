@@ -243,7 +243,8 @@ class TestPerlcritic:
     def test_command_requests_a_file_prefixed_format(self, monkeypatch, tmp_path):
         cmd = _registered_command(monkeypatch, tmp_path, "perl", "perlcritic_violation")
         assert "--verbose" in cmd
-        assert "%f:%l:%c: %m" in cmd
+        assert "%g:%L:%c: %m" in cmd
+        assert "%f:%l:%c" not in cmd
 
     def test_verbose_format_stays_one_argv_token(self, monkeypatch, tmp_path):
         cmd = _registered_command(monkeypatch, tmp_path, "perl", "perlcritic_violation")
@@ -252,7 +253,7 @@ class TestPerlcritic:
         )
         argv = resolve_command_argv(cmd, scan_root=tmp_path)
         assert argv[0] == "/usr/bin/tool"
-        assert argv[argv.index("--verbose") + 1] == "%f:%l:%c: %m\\n"
+        assert argv[argv.index("--verbose") + 1] == "%g:%L:%c: %m\\n"
         assert "/bin/sh" not in argv and "cmd.exe" not in argv
 
     def test_verbose_output_parses_with_the_gnu_parser(self, tmp_path):
@@ -275,7 +276,7 @@ class TestPerlcritic:
             # The real tool prints the requested --verbose format; without it
             # (the defect) every violation lacks its file prefix.
             verbose = "--verbose" in argv and any(
-                "%f:%l:%c" in arg for arg in argv
+                "%g:%L:%c" in arg for arg in argv
             )
             output = (
                 PERLCRITIC_VERBOSE_OUTPUT if verbose else PERLCRITIC_DEFAULT_OUTPUT
@@ -295,6 +296,82 @@ class TestPerlcritic:
             ("lib/Bar.pm", "Bareword file handle opened (Severity: 4)"),
         ]
         assert signals == {"perlcritic_violation": 2}
+
+    def test_line_directive_cannot_spoof_finding_into_excluded_path(
+        self, monkeypatch, tmp_path
+    ):
+        source = tmp_path / "lib" / "Foo.pm"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            "#!/usr/bin/perl\n"
+            '#line 7 "node_modules/hidden/Foo.pm"\n'
+            "my $x = 1;\n"
+        )
+        lines = source.read_text().splitlines()
+        physical_line = next(
+            index for index, line in enumerate(lines, start=1) if "my $x" in line
+        )
+        directive = next(line for line in lines if line.startswith("#line "))
+        _, logical_line_text, logical_file = directive.split(maxsplit=2)
+        logical_line = int(logical_line_text)
+        logical_path = logical_file.strip('"')
+        summary = "Code before strictures are enabled"
+
+        def fake_perlcritic(argv, **_kwargs):
+            fmt = argv[argv.index("--verbose") + 1]
+            if "%g" in fmt and "%L" in fmt:
+                location = f"lib/Foo.pm:{physical_line}:1"
+            else:
+                location = f"{logical_path}:{logical_line}:1"
+            return subprocess.CompletedProcess(
+                argv, 1, stdout=f"{location}: {summary}\n", stderr=""
+            )
+
+        monkeypatch.setattr(tool_runner, "run_bounded", fake_perlcritic)
+        monkeypatch.setattr(
+            tool_runner, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/tool"
+        )
+        lang = SimpleNamespace(
+            exclusions=(), detector_coverage={}, coverage_warnings=[]
+        )
+        with runtime_scope(RuntimeContext(project_root=tmp_path, exclusions=())):
+            issues, signals = _phase("perl", "perlcritic_violation").run(
+                tmp_path, lang
+            )
+
+        assert [(issue["file"], issue["summary"]) for issue in issues] == [
+            ("lib/Foo.pm", summary)
+        ]
+        assert signals == {"perlcritic_violation": 1}
+
+    def test_batch_shim_refusal_degrades_to_tool_error(
+        self, monkeypatch, tmp_path
+    ):
+        def boom(*_args, **_kwargs):
+            raise AssertionError("a refused batch shim must not spawn")
+
+        monkeypatch.setattr(
+            tool_runner,
+            "resolve_tool_path",
+            lambda *_a, **_k: r"C:\tools\perlcritic.bat",
+        )
+        monkeypatch.setattr(tool_runner, "run_bounded", boom)
+        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "nt")
+        lang = SimpleNamespace(
+            exclusions=(), detector_coverage={}, coverage_warnings=[]
+        )
+        with runtime_scope(RuntimeContext(project_root=tmp_path, exclusions=())):
+            issues, signals = _phase("perl", "perlcritic_violation").run(
+                tmp_path, lang
+            )
+
+        assert issues == []
+        assert signals == {}
+        record = lang.detector_coverage["perlcritic_violation"]
+        assert record["status"] == "reduced"
+        assert record["reason"] == "unsafe_tool_invocation"
+        assert "unsafe_tool_invocation" in record["summary"]
+        assert record["remediation"]
 
 
 class TestPSScriptAnalyzer:

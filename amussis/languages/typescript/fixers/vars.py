@@ -111,7 +111,8 @@ def _apply_rewrites(lines: list[str], rewrites: dict[int, str]) -> None:
         line = lines[line_idx]
         indent = line[: len(line) - len(line.lstrip())]
         ending = line[len(line.rstrip("\r\n")) :]
-        lines[line_idx] = f"{indent}{statement}{ending}"
+        # A leading `;` keeps ASI from joining the previous no-semicolon line.
+        lines[line_idx] = f"{indent};{statement}{ending}"
 
 
 def _apply_inline_removals(

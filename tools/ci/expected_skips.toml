@@ -643,6 +643,11 @@ platform = "win32"
 reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
 
 [[skip]]
+nodeid = "amussis.tests.base.test_path_memo.test_a_new_pass_does_not_read_the_previous_pass"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating directory symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
 nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
 platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
@@ -892,6 +897,16 @@ reason = "dir_fd and /proc/self/fd are POSIX-only; Windows cannot express a dire
 nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1Enospc.test_status_json_to_dev_full"
 platform = "win32"
 reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1Enospc.test_help_to_dev_full_exits_nonzero"
+platform = "win32"
+reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1BrokenPipe.test_silence_stream_repeated_calls_do_not_grow_fds"
+platform = "win32"
+reason = "the fd-table probe (/proc/self/fd or /dev/fd) is unavailable on Windows; the leak is covered by the dup2-failure close test there."
 
 [[skip]]
 nodeid = "amussis.tests.security.test_scan_trust_hardening.test_shell_arm_executes_spaced_path_entry"

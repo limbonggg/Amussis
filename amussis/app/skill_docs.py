@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-SKILL_VERSION = 8
+SKILL_VERSION = 9
 
 SKILL_VERSION_RE = re.compile(r"<!--\s*amussis-skill-version:\s*(\d+)\s*-->")
 

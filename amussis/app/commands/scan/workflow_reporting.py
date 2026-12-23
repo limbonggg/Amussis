@@ -24,7 +24,6 @@ from amussis.app.commands.scan.plan_reconcile import (
     reconcile_plan_post_scan as _reconcile_plan_post_scan_impl,
 )
 from amussis.app.commands.scan.state_carry import (
-    _ISSUE_STATE_KEYS as _ISSUE_STATE_KEYS,
     _carry_scan_accumulated_state as _carry_scan_accumulated_state,
 )
 from amussis.base.coercions import coerce_mapping

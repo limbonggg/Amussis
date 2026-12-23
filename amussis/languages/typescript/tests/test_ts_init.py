@@ -133,6 +133,26 @@ def test_auto_detect_does_not_pick_tsconfig_without_ts_sources(tmp_path):
 
     assert auto_detect_lang(tmp_path) == "javascript"
 
+def test_auto_detect_tsconfig_without_package_json_prefers_js_sources(tmp_path):
+    """tsconfig alone must not select TypeScript over actual JS sources."""
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "app.js").write_text("const x = 1;\n", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) == "javascript"
+
+
+def test_auto_detect_tsconfig_alone_with_no_sources_returns_none(tmp_path):
+    """A compiler config that proves no sources is not a TypeScript project.
+
+    A source-bearing candidate still outranks it
+    (``test_auto_detect_tsconfig_without_package_json_prefers_js_sources``);
+    a source-independent marker alone (pyproject.toml) keeps its language so
+    the scan refusal can name it.
+    """
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) is None
+
 
 def test_auto_detect_plain_package_json_project_is_javascript(tmp_path):
     """No tsconfig: a JavaScript package stays JavaScript."""

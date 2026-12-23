@@ -16,6 +16,10 @@ from amussis.languages.typescript.fixers.if_chain import (
 )
 from amussis.languages.typescript.fixers.imports import fix_unused_imports
 from amussis.languages.typescript.fixers.logs import fix_debug_logs
+from amussis.languages.typescript.fixers.logs_cleanup import (
+    InitializerDisposition,
+    classify_initializer,
+)
 from amussis.languages.typescript.fixers.params import (
     _is_param_context,
     fix_unused_params,
@@ -428,6 +432,40 @@ class TestFixUnusedVars:
         assert "alpha" in content
         assert "gamma" in content
 
+    def test_keeps_declaration_when_block_comment_continues_past_line(self, tmp_path):
+        """A trailing open block comment must not orphan the rest of the comment."""
+        ts_file = tmp_path / "comment.ts"
+        original = textwrap.dedent("""\
+            const unused = 1; /*
+             * comment
+             */
+            next();
+        """)
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+
+    def test_keeps_comment_glued_tagged_template(self, tmp_path):
+        """A comment between a tag and its template still makes it a call."""
+        ts_file = tmp_path / "tagged_comment.ts"
+        original = "const unused = tag/*keep*/`hello`;\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+
+    def test_rewrite_emits_leading_semicolon_for_asi(self, tmp_path):
+        """A bare statement must not continue the previous no-semicolon line."""
+        ts_file = tmp_path / "asi.ts"
+        ts_file.write_text(
+            "const base = load\n"
+            "const x = (makeClient)();\n"
+        )
+        entries = [{"file": str(ts_file), "name": "x", "line": 2}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == "const base = load\n;(makeClient)();\n"
+
     def test_remove_inline_destructuring_member(self, tmp_path):
         """A member in a single-line destructuring is removed."""
         ts_file = tmp_path / "comp.ts"
@@ -538,6 +576,28 @@ class TestFixUnusedVars:
         entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
         fix_unused_vars(entries, dry_run=True)
         assert ts_file.read_text() == original
+
+
+class TestClassifyInitializer:
+    """Tests for classify_initializer()."""
+
+    def test_comment_does_not_join_tokens(self):
+        """A comment separates tokens: await/*x*/pending stays awaited."""
+        assert (
+            classify_initializer(" await/*x*/pending;")
+            is InitializerDisposition.KEEP
+        )
+
+    def test_block_comment_continuing_past_line_is_kept(self):
+        """An unclosed block comment means the declaration line is not whole."""
+        assert classify_initializer("1; /*") is InitializerDisposition.KEEP
+
+    def test_comment_glued_tagged_template_is_kept(self):
+        """A tagged template is a call even with a comment before the backtick."""
+        assert (
+            classify_initializer("tag/*keep*/`hello`;")
+            is InitializerDisposition.KEEP
+        )
 
 
 class TestFixDebugLogs:
@@ -690,6 +750,47 @@ class TestFixDebugLogs:
         content = ts_file.read_text()
         assert "track();" in content
         assert "const msg" not in content
+
+    def test_keeps_dead_log_var_with_comment_glued_await(self, tmp_path):
+        """Comment-separated await keeps the declaration intact."""
+        ts_file = tmp_path / "dead_await_comment.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = await/*keep*/pending;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "const msg = await/*keep*/pending;" in content
+        assert "console.log" not in content
+
+    def test_rewrite_emits_leading_semicolon_for_asi(self, tmp_path):
+        """A rewritten dead-var call must not continue the previous line."""
+        ts_file = tmp_path / "asi_log.ts"
+        ts_file.write_text(
+            "const base = load\n"
+            "const msg = track();\n"
+            "console.log('[DEBUG]', msg);\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == "const base = load\n;track();\n"
 
     def test_keeps_dead_log_var_with_await(self, tmp_path):
         """An awaited initializer is a side effect and must survive."""

@@ -13,6 +13,7 @@ dropped ``queue_order``/``clusters``/``overrides`` while work items survived.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,30 @@ def test_save_plan_preserves_sqlite_state_without_json_mirror(
     assert [item["id"] for item in query_work_items_sqlite(db_path)] == [_ITEM_ID]
     assert _ITEM_ID in load_state_sqlite(db_path)["work_items"]
     assert _ITEM_ID in load_state(state_path)["work_items"]
+
+
+def test_plan_load_ignores_stale_json_mirror_and_preserves_sqlite_plan(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    state = empty_state()
+    plan = empty_plan()
+    plan["queue_order"] = ["A"]
+    state["plan"] = plan
+    db_path = state_db_path(state_path)
+    save_state_sqlite(db_path, state)
+    stale = load_state_sqlite(db_path)
+    stale["plan"]["queue_order"] = ["STALE-B"]
+    state_path.write_text(json.dumps(stale, indent=2) + "\n", encoding="utf-8")
+
+    loaded = load_plan(state_path)
+
+    assert loaded["queue_order"] == ["A"]
+    save_plan(loaded, state_path)
+    persisted = load_state_sqlite(db_path)
+    assert persisted["plan"]["queue_order"] == ["A"]
 
 
 @pytest.mark.parametrize(

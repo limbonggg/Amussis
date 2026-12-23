@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import itertools
 import os
 import stat
 import threading
@@ -16,6 +17,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _MAX_READ_BYTES = 64 * 1024 * 1024
+
+# Global monotonic ids for scan pass boundaries: FileTextCache.enable/disable
+# are the pass boundary, and caches keyed on runtime state compare the id so a
+# boundary clears them even when no lookup observed the transition.
+_PASS_GENERATIONS = itertools.count(1)
 
 # Byte budget for FileTextCache. Text is the whole retention cost here (no
 # tree/object graph rides along), so the budget can match the per-read ceiling:
@@ -62,6 +68,7 @@ class FileTextCache:
         self._lock = threading.RLock()
         self._runtime = runtime
         self._enabled = False
+        self._pass_generation = 0
         self.max_bytes = max_bytes
         self._values: OrderedDict[str, FileTextReadResult] = OrderedDict()
         self._sizes: dict[str, int] = {}
@@ -98,12 +105,19 @@ class FileTextCache:
         self._sizes.clear()
         self._total_bytes = 0
 
+    @property
+    def pass_generation(self) -> int:
+        """Monotonic id of the current enable/disable pass generation."""
+        with self._lock:
+            return self._pass_generation
+
     def enable(self) -> None:
         # The file-text cache's enable/disable pair is the scan pass boundary
         # (``enable_file_cache`` / ``disable_file_cache``), so the path memo
         # follows it: a pass starts with no resolved paths and ends with none.
         with self._lock:
             self._enabled = True
+            self._pass_generation = next(_PASS_GENERATIONS)
             self._reset_entries()
             self._local = threading.local()
             runtime = self._runtime
@@ -113,6 +127,7 @@ class FileTextCache:
     def disable(self) -> None:
         with self._lock:
             self._enabled = False
+            self._pass_generation = next(_PASS_GENERATIONS)
             self._reset_entries()
             self._local = threading.local()
             runtime = self._runtime

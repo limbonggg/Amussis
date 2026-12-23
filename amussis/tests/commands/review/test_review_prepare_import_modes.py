@@ -14,6 +14,9 @@ from amussis.app.cli_support.parser import create_parser
 from amussis.intelligence.review.importing.policy import (
     _retrospective_contamination_errors,
 )
+from amussis.intelligence.review.packet.policy import packet_import_mode_message
+
+_ANCHOR_KEY = "k" * 32
 
 _PRIOR_HISTORY = {
     "summary": {"total_review_issues": 1},
@@ -84,12 +87,29 @@ def _prepare_packet(tmp_path: Path, retrospective: bool | None):
 
 
 @pytest.mark.parametrize(
-    ("override", "expected_mode", "expected_modes"),
+    ("override", "anchor_key", "expected_mode", "expected_modes"),
     [
-        (None, "retrospective", {"issues_only", "manual_override", "operator_attested"}),
-        (True, "retrospective", {"issues_only", "manual_override", "operator_attested"}),
+        (
+            None,
+            None,
+            "retrospective",
+            {"issues_only", "manual_override", "operator_attested"},
+        ),
+        (
+            True,
+            None,
+            "retrospective",
+            {"issues_only", "manual_override", "operator_attested"},
+        ),
         (
             False,
+            None,
+            "blind",
+            {"issues_only", "manual_override", "operator_attested"},
+        ),
+        (
+            False,
+            _ANCHOR_KEY,
             "blind",
             {
                 "issues_only",
@@ -99,15 +119,24 @@ def _prepare_packet(tmp_path: Path, retrospective: bool | None):
             },
         ),
     ],
-    ids=["default", "explicit-retrospective", "explicit-blind"],
+    ids=[
+        "default",
+        "explicit-retrospective",
+        "explicit-blind-no-anchor",
+        "explicit-blind-anchor",
+    ],
 )
 def test_prepare_labels_packet_import_modes_for_default_and_overrides(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
     override: bool | None,
+    anchor_key: str | None,
     expected_mode: str,
     expected_modes: set[str],
 ) -> None:
+    if anchor_key is not None:
+        monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", anchor_key)
     blind = _prepare_packet(tmp_path, override)
 
     assert blind["review_packet_mode"] == expected_mode
@@ -121,8 +150,13 @@ def test_prepare_labels_packet_import_modes_for_default_and_overrides(
     assert "--attested-external" in output
     if expected_mode == "retrospective":
         assert "--no-retrospective" in output
+        assert "--attested-external are supported" not in output
+    elif "attested_external" in expected_modes:
+        assert "valid blind provenance" in output
+        assert "--attested-external are supported" in output
     else:
         assert "valid blind provenance" in output
+        assert "--attested-external are supported" not in output
 
 
 def test_retrospective_empty_history_does_not_claim_verdicts_were_injected(
@@ -160,6 +194,15 @@ def test_prepare_without_anchor_key_names_the_recovery_modes(
     assert "--init-key" in warning
 
 
+def test_packet_import_mode_message_scopes_anchor_requirement() -> None:
+    message = packet_import_mode_message(prior_verdicts=False)
+
+    assert "--attested-external requires its attestation" in message
+    assert "valid blind provenance with an anchor key" in message
+    assert "attested modes require" not in message
+    assert "--operator-attested requires" not in message
+
+
 @pytest.mark.parametrize(
     "drift_packet",
     [
@@ -179,3 +222,4 @@ def test_retrospective_refusal_lists_the_supported_import_modes(
     assert "--manual-override" in message
     assert "--operator-attested" in message
     assert "--no-retrospective" in message
+    assert "attested modes require" not in message

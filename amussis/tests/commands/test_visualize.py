@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from amussis.app.output.tree_text import _aggregate, _print_tree
+from amussis.app.output.tree_text import _aggregate, _print_tree, format_tree_lines
 from amussis.app.output.visualize import (
     TreeTextOptions,
     generate_tree_text,
@@ -18,6 +18,7 @@ from amussis.app.output.visualize_data import (
     _build_tree,
     _collect_file_data,
 )
+from amussis.base.output.terminal import safe_display
 
 
 class TestJsonEscaping:
@@ -642,5 +643,48 @@ class TestPrintTree:
         lines = []
         _print_tree(tree, 0, 2, 100, "loc", False, lines)
         assert lines == []
+
+
+def test_tree_text_sanitizes_repository_controlled_names_and_summaries() -> None:
+    """A hostile filename or summary cannot inject controls or forged lines."""
+    hostile_dir = "pkg\x1b[2J\x07\u202e"
+    hostile_file = "evil\x1b[1;31m\r\n.py"
+    hostile_summary = (
+        "unused\x1b]0;owned\x07\u202e\n"
+        "  pkg/  (99 files, 1 LOC, 0 issues)"
+    )
+    tree = {
+        "name": "root",
+        "children": [
+            {
+                "name": hostile_dir,
+                "children": [
+                    {
+                        "name": hostile_file,
+                        "loc": 10,
+                        "issues_open": 1,
+                        "fan_in": 0,
+                        "fan_out": 0,
+                        "issue_summaries": [hostile_summary],
+                    }
+                ],
+            }
+        ],
+    }
+
+    lines = format_tree_lines(
+        tree, max_depth=3, min_loc=0, sort_by="loc", detail=True
+    )
+
+    rendered = "\n".join(lines)
+    for control in ("\x1b", "\x07", "\u202e", "\r"):
+        assert control not in rendered
+    assert len(lines) == 4
+    assert lines[0] == "root/  (1 file, 10 LOC, 1 issue)"
+    assert lines[1] == (
+        f"  {safe_display(hostile_dir, limit=0)}/  (1 file, 10 LOC, 1 issue)"
+    )
+    assert lines[2] == f"    {safe_display(hostile_file, limit=0)}  (10 LOC, ⚠1)"
+    assert lines[3] == f"      → {safe_display(hostile_summary, limit=0)}"
 
 

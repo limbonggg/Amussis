@@ -176,7 +176,7 @@ Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 8 intra-layer SCCs totalling 44 modules (largest 23, engine state/plan boundary cluster),
+holds 8 intra-layer SCCs totalling 47 modules (largest 26, engine state/plan boundary cluster),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -185,8 +185,10 @@ machinery — is gone: the record is defined once in
 cross-layer cycle budget is therefore **0**
 (`MAX_STATIC_CROSS_LAYER_MODULES`): any future cross-layer cycle,
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
-intra-layer cycles are pre-existing, layer-local, and unchanged by this
-refactor; `module+tc` scope shows 5 intra-layer SCCs totalling 11 modules
+intra-layer cycles are layer-local, but the all-scope cycle set did change
+with this refactor: the pre-refactor base measured 7 SCCs totalling 42 modules
+(largest 23), while HEAD measures 8 SCCs totalling 47 modules (largest 26).
+`module+tc` scope shows 5 intra-layer SCCs totalling 11 modules
 (largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
 
 ---
@@ -477,7 +479,7 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
 | ≤500-line production modules / module-size baseline | `test_filesize_ratchet` (`filesize_lint.py --check`); count pinned by `test_filesize_baseline_size_does_not_grow` |
 | three import-linter contracts (runtime ↛ tests, engine ↛ app, intelligence ↛ app) | `make arch` |
 | `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
-| 31 language plugins (8 full + 23 generic) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
+| 31 language plugins (3 deep + 5 standard + 23 adapters) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
 | `docs/SKILL.md` and `docs/scoring.md` are hand-authored runtime docs bundled into `data/global/` | `amussis/tests/commands/test_bundled_sync.py` |
 
 Nothing pins the prose. When a ratchet budget changes, update this file in the
@@ -567,9 +569,9 @@ Owner: Amussis architecture, enforced by
 frozen at 25 exports and `state_umbrella_baseline.json` pins 25 runtime
 importer-to-name pairs (`python tools/arch/state_umbrella_lint.py --check`
 prints `state umbrella ratchet ok: 25 umbrella exports, 25 umbrella pairs`).
-The test tree still imports the umbrella 108 times across 82 files
+The test tree still imports the umbrella 109 times across 83 files
 (`grep -rnE '(from amussis\.state import\b|from amussis import state\b|import amussis\.state\b)' amussis/tests --include=*.py | wc -l`;
-`-l` instead of `-n` counts the 82 files). A looser pattern without the word
+`-l` instead of `-n` counts the 83 files). A looser pattern without the word
 boundary also matches the canonical `state_*` doors and over-counts.
 It remains because it is the long-standing `from amussis import state` path
 and the ratchet already forbids growth; deleting it now breaks test and

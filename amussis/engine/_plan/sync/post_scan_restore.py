@@ -13,6 +13,7 @@ from amussis.base.exception_sets import (
     StateStorageOwnershipError,
     StateStoragePathError,
     StateStorageReadOnlyError,
+    UntrustedStateDirectoryError,
 )
 from amussis.engine.state_api import load_state_raw, state_document_exists
 
@@ -32,6 +33,7 @@ _STATE_STORAGE_ERRORS = (
     StateStorageOwnershipError,
     StateStoragePathError,
     StateStorageReadOnlyError,
+    UntrustedStateDirectoryError,
 )
 
 #: Everything the restore read may raise without invalidating its contract:

@@ -104,6 +104,7 @@ def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
         "AMUSSIS_TRUST_PLUGINS",
         "AMUSSIS_LOG_LEVEL",
         "AMUSSIS_REVIEW_ANCHOR_KEY",
+        "PYTHONUNBUFFERED",
     ):
         env.pop(key, None)
     env["AMUSSIS_ROOT"] = str(root)
@@ -362,6 +363,72 @@ class TestC1BrokenPipe:
         assert "Traceback" not in result.stderr
         assert "Exception ignored" not in result.stderr
 
+    def test_silence_stream_repeated_calls_do_not_grow_fds(
+        self, tmp_path: Path
+    ):
+        from amussis.base.output.pipe_guard import _silence_stream_after_broken_pipe
+
+        fd_root = next(
+            (
+                path
+                for path in (Path("/proc/self/fd"), Path("/dev/fd"))
+                if path.is_dir()
+            ),
+            None,
+        )
+        if fd_root is None:
+            pytest.skip("no POSIX descriptor directory (/proc/self/fd or /dev/fd)")
+        sink = tmp_path / "sink.txt"
+        with open(sink, "w", encoding="utf-8") as stream:
+            before = len(os.listdir(fd_root))
+            for _ in range(25):
+                _silence_stream_after_broken_pipe(stream)
+            after = len(os.listdir(fd_root))
+        assert after == before
+
+    def test_silence_stream_closes_devnull_fd_when_dup2_raises(
+        self, monkeypatch
+    ):
+        from amussis.base.output import pipe_guard
+
+        real_open = os.open
+        real_close = os.close
+        real_dup2 = os.dup2
+        opened: list[int] = []
+        closed: list[int] = []
+
+        def _open(*args, **kwargs) -> int:
+            fd = real_open(*args, **kwargs)
+            opened.append(fd)
+            return fd
+
+        def _close(*args, **kwargs) -> None:
+            closed.append(args[0])
+            real_close(*args, **kwargs)
+
+        def _dup2(src: int, dst: int) -> None:
+            if dst == -1:
+                raise OSError("dup2 failed")
+            real_dup2(src, dst)
+
+        class _Stream:
+            def fileno(self) -> int:
+                return -1
+
+        monkeypatch.setattr(pipe_guard.os, "open", _open)
+        monkeypatch.setattr(pipe_guard.os, "dup2", _dup2)
+        monkeypatch.setattr(pipe_guard.os, "close", _close)
+        sink_before = pipe_guard._DEVNULL_SINK
+        try:
+            pipe_guard._silence_stream_after_broken_pipe(_Stream())
+        finally:
+            sink_after = pipe_guard._DEVNULL_SINK
+            pipe_guard._DEVNULL_SINK = sink_before
+            if sink_after is not None and sink_after is not sink_before:
+                sink_after.close()
+        assert opened
+        assert closed == opened
+
 
 class TestC1Enospc:
     @needs_dev_full
@@ -375,6 +442,20 @@ class TestC1Enospc:
                 timeout=120, check=False,
             )
         assert result.returncode == 1
+        assert "Traceback" not in result.stderr
+
+    @needs_dev_full
+    def test_help_to_dev_full_exits_nonzero(self, tmp_path: Path):
+        root = _fixture_project(tmp_path)
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", "amussis", "--help"],
+                cwd=root, env=_cli_env(root, tmp_path), text=True,
+                encoding="utf-8", stdout=full, stderr=subprocess.PIPE,
+                timeout=120, check=False,
+            )
+        assert result.returncode == EXIT_FAILURE, result.stderr
+        assert "Could not write output" in result.stderr
         assert "Traceback" not in result.stderr
 
 

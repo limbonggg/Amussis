@@ -36,8 +36,10 @@ def test_truncated_tool_message_names_the_cap_and_remedy(tmp_path) -> None:
     assert result.message is not None
     assert str(DEFAULT_MAX_OUTPUT_BYTES) in result.message
     assert "byte" in result.message
-    assert "max_output_bytes" in result.message
-    assert "reduce" in result.message or "raise" in result.message
+    assert "narrow the scan scope" in result.message
+    assert "--exclude" in result.message
+    assert "max_output_bytes" not in result.message
+    assert "larger" not in result.message
 
 
 def test_truncated_coverage_summary_keeps_reason_and_adds_action(tmp_path) -> None:
@@ -55,5 +57,7 @@ def test_truncated_coverage_summary_keeps_reason_and_adds_action(tmp_path) -> No
     assert record["status"] == "reduced"
     assert record["reason"] == "output_truncated"
     assert str(DEFAULT_MAX_OUTPUT_BYTES) in record["summary"]
-    assert "max_output_bytes" in record["summary"]
-    assert "reduce" in record["summary"] or "raise" in record["summary"]
+    assert "narrow the scan scope" in record["summary"]
+    assert "--exclude" in record["summary"]
+    assert "max_output_bytes" not in record["summary"]
+    assert "larger" not in record["summary"]

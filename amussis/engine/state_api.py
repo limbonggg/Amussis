@@ -64,6 +64,10 @@ from amussis.engine.contracts.state_types import (
     ScanDiff,
     StateModel,
 )
+from amussis.engine._state.id_migration_security import (
+    reconcile_security_ids,
+    security_id_rename_map,
+)
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.resolution import (
     FORBIDDEN_CALLER_EVIDENCE_FIELDS,
@@ -368,7 +372,9 @@ __all__ = [
     "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",
+    "reconcile_security_ids",
     "save_state",
+    "security_id_rename_map",
     "state_document_exists",
     "state_file_lock",
     "state_lock_held",

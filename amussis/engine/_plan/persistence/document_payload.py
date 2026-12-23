@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -45,6 +46,61 @@ def _read_plan_payload(plan_path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("Plan file root must be a JSON object.")
     return data
+
+
+def _is_legacy_plan_file(path: Path) -> bool:
+    """True when *path* is a standalone legacy plan document."""
+    if not path.exists():
+        return False
+    try:
+        raw = json.loads(read_document_text(path))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(raw, dict)
+        and "queue_order" in raw
+        and "plan" not in raw
+        and "work_items" not in raw
+        and "issues" not in raw
+    )
+
+
+def _reconcile_unified_security_ids(payload: dict[str, Any]) -> None:
+    """Re-key bandit security ids on a unified payload before plan extraction.
+
+    Plan load must heal the same legacy digest spellings that state load
+    reconciles; the work items carry the content the old->new map is derived
+    from, so this runs only when both halves are present. A standalone legacy
+    plan document has no work items and is left untouched.
+    """
+    if not isinstance(payload.get("work_items"), dict):
+        return
+    if not isinstance(payload.get("plan"), dict):
+        return
+    from amussis.engine.state_api import reconcile_security_ids
+
+    reconcile_security_ids(payload)
+
+
+def _security_plan_rename(
+    state: dict[str, Any],
+) -> Callable[[str], str] | None:
+    """Return the bandit security-id rename callable for *state*, if any.
+
+    ``save_plan`` loads state through the ordinary door, which reconciles its
+    work items; a plan loaded before that reconciliation still carries the old
+    spellings, so its live refs are rewritten with the same exact map before
+    the document is saved.
+    """
+    items = state.get("work_items")
+    if not isinstance(items, dict):
+        return None
+    from amussis.engine.state_api import security_id_rename_map
+
+    rename = security_id_rename_map(items)
+    if not rename:
+        return None
+    return lambda value: rename.get(value, value)
 
 
 def _extract_plan_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -180,8 +236,11 @@ def _raw_cluster_memberships_from_payload(
 __all__ = [
     "_declared_plan_version",
     "_extract_plan_payload",
+    "_is_legacy_plan_file",
     "_load_validated_plan",
     "_plan_payload_has_content",
     "_raw_cluster_memberships_from_payload",
     "_read_plan_payload",
+    "_reconcile_unified_security_ids",
+    "_security_plan_rename",
 ]

@@ -18,6 +18,7 @@ from typing import Any, cast
 
 from amussis.engine._state.id_migration_base import rekey_state_refs
 from amussis.engine._state.versioning import declared_or_legacy_version
+from amussis.engine.contracts.issues import _occurrence_sort_key
 from amussis.engine.contracts.state_types import StateModel
 
 logger = logging.getLogger(__name__)
@@ -109,6 +110,15 @@ def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
             if isinstance(raw_line, int) and not isinstance(raw_line, bool)
             else None
         )
+        if len(content) >= 200 and (
+            line_number is None
+            or not _line_fully_stored(content, line_number)
+        ):
+            # Old records stored ``raw_code[:200]``: when the cut lands
+            # inside the finding line, the full text is gone and no digest
+            # derived from the remainder matches a fresh scan. Keep the old
+            # id rather than minting a second wrong one.
+            return ""
         digest_source = _identity_content(content, line_number)
     digest = hashlib.sha256(digest_source[:200].encode("utf-8")).hexdigest()[:16]
     tail = rest[3:]
@@ -175,6 +185,7 @@ def _line_fully_stored(content: str, line: int) -> bool:
     """
     lines = content.splitlines()
     capped = len(content) >= 200
+    complete_tail = content.endswith(("\n", "\r"))
     numbered: list[tuple[int, int]] = []
     for index, raw in enumerate(lines):
         if not raw:
@@ -190,7 +201,11 @@ def _line_fully_stored(content: str, line: int) -> bool:
         return False
     for number, index in numbered:
         if number == line:
-            return len(content) < 200 or index < len(lines) - 1
+            return (
+                len(content) < 200
+                or index < len(lines) - 1
+                or complete_tail
+            )
     return False
 
 
@@ -287,25 +302,27 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
     """
     stable: set[str] = set()
     already: list[tuple[str, str]] = []
-    pending: list[tuple[str, str]] = []
-    for current_id, item in items.items():
+    pending: list[tuple[tuple[int, int], int, str, str]] = []
+    for index, (current_id, item) in enumerate(items.items()):
         if not isinstance(current_id, str):
             continue
-        pair = _security_id_pair(
-            current_id, item if isinstance(item, dict) else {}
-        )
+        record = item if isinstance(item, dict) else {}
+        pair = _security_id_pair(current_id, record)
         if pair is None:
             stable.add(current_id)
         elif pair[1] == current_id:
             stable.add(current_id)
             already.append(pair)
         else:
-            pending.append(pair)
+            pending.append((_occurrence_sort_key(record), index, *pair))
     rename: dict[str, str] = {}
     for old_id, new_id in already:
         rename[old_id] = new_id
     taken = set(stable)
-    for old_id, new_id in pending:
+    # The fresh mint suffixes occurrences in (line, col) order; dose in the
+    # same order so migrated ids match the next scan even when the persisted
+    # map was written in a different order.
+    for _position, _index, old_id, new_id in sorted(pending):
         if old_id in rename:
             continue
         candidate = new_id
@@ -353,9 +370,18 @@ def reconcile_security_ids(state: StateModel | dict[str, Any]) -> None:
         if not isinstance(old_id, str) or old_id not in rename:
             final[old_id] = old_id
             taken.add(old_id)
-    for old_id in items:
-        if old_id in final:
-            continue
+    pending_old = [
+        (
+            _occurrence_sort_key(
+                items[old_id] if isinstance(items[old_id], dict) else {}
+            ),
+            index,
+            old_id,
+        )
+        for index, old_id in enumerate(items)
+        if old_id not in final
+    ]
+    for _position, _index, old_id in sorted(pending_old):
         candidate = rename[old_id]
         index = 2
         while candidate in taken:

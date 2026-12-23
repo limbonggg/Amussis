@@ -182,6 +182,12 @@ def isolated_user_environment(
     home = tmp_path.parent / f"{tmp_path.name}-home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    # Windows resolves Path.home() and the per-user config/data directories
+    # from these, never from HOME: a test that reads them must see the sandbox
+    # too, or it observes (and can write) the developer's real profile.
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
     rustup_home = Path(os.environ.get("RUSTUP_HOME") or real_home / ".rustup")
     if rustup_home.is_dir():
         monkeypatch.setenv("RUSTUP_HOME", str(rustup_home))

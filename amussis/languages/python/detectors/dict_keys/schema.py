@@ -266,11 +266,20 @@ def _cluster_by_jaccard(
     all-pairs scan: a pair above the threshold must share a token inside both
     prefixes, so only those pairs are ever scored.  Cluster discovery still
     visits literals in their original order, preserving the exact greedy
-    assignment of the exhaustive scan.
+    assignment of the exhaustive scan. A non-positive threshold or a prefix
+    that covers every key set falls back to the plain all-pairs scan.
     """
     if len(literals) < 2:
         return [[literal] for literal in literals]
-    index = _PrefixIndex(literals, threshold)
+    if threshold > 0:
+        alpha_num, alpha_den = _jaccard_alpha_parts(threshold)
+        compare_all = all(
+            _prefix_length(len(lit["keys"]), alpha_num, alpha_den) >= len(lit["keys"])
+            for lit in literals
+        )
+    else:
+        compare_all = True
+    index = None if compare_all else _PrefixIndex(literals, threshold)
     sizes = [len(literal["keys"]) for literal in literals]
     clusters: list[list[dict]] = []
     assigned = [False] * len(literals)
@@ -280,11 +289,28 @@ def _cluster_by_jaccard(
             continue
         root_scope = literals[root_idx].get("comparison_scope", "generic")
         member_indices = [root_idx]
+        assigned[root_idx] = True
+        if compare_all:
+            for probe_idx in range(root_idx + 1, len(literals)):
+                if assigned[probe_idx]:
+                    continue
+                if respect_comparison_scope and literals[probe_idx].get(
+                    "comparison_scope", "generic"
+                ) != root_scope:
+                    continue
+                if any(
+                    _jaccard(literals[m]["keys"], literals[probe_idx]["keys"])
+                    >= threshold
+                    for m in member_indices
+                ):
+                    member_indices.append(probe_idx)
+                    assigned[probe_idx] = True
+            clusters.append([literals[i] for i in member_indices])
+            continue
         member_tokens: dict[str | None, list[int]] = defaultdict(list)
         pointers: dict[str | None, int] = {}
         queued = {root_idx}
         heap: list[int] = []
-        assigned[root_idx] = True
         _index_member(
             index, root_idx, member_tokens, pointers, queued, heap, assigned
         )

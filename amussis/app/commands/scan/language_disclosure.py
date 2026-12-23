@@ -13,9 +13,10 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
+from amussis.app.commands.helpers.by_language import detect_present_languages_detailed
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import colorize
-from amussis.languages.framework import available_langs, get_lang
+from amussis.languages.framework import get_lang
 
 
 def warn_finder_errors(finder_errors: Mapping[str, str]) -> None:
@@ -43,23 +44,23 @@ def unscanned_language_counts(
     """Return ``(rows, finder_errors)`` for every present language but *scanned*.
 
     ``rows`` holds ``(language, file count)`` for the languages whose finder
-    reported files; the same predicate ``detect_present_languages`` uses, so
-    the two cannot disagree about which languages are present.  A language
-    whose finder raised is returned in ``finder_errors`` instead of being
-    dropped: "found nothing" and "could not look" are different facts.
+    reported files; presence and finder failures come from
+    :func:`detect_present_languages_detailed`, so this disclosure and the
+    presence-only callers cannot disagree about which languages are present.
+    A language whose finder raised is returned in ``finder_errors`` instead
+    of being dropped: "found nothing" and "could not look" are different
+    facts.
     """
+    present, finder_errors = detect_present_languages_detailed(path)
+    if scanned is not None:
+        finder_errors.pop(scanned, None)
     rows: list[tuple[str, int]] = []
-    finder_errors: dict[str, str] = {}
-    for lang_name in available_langs():
+    for lang_name in present:
         if lang_name == scanned:
             continue
-        try:
-            lang = get_lang(lang_name)
-            finder = getattr(lang, "file_finder", None)
-            count = len(finder(path)) if finder else 0
-        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-            finder_errors[lang_name] = str(exc) or type(exc).__name__
-            continue
+        lang = get_lang(lang_name)
+        finder = getattr(lang, "file_finder", None)
+        count = len(finder(path)) if finder else 0
         if count > 0:
             rows.append((lang_name, count))
     return sorted(rows, key=lambda row: (-row[1], row[0])), finder_errors

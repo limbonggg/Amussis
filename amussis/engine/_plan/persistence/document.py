@@ -12,10 +12,12 @@ from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.engine._plan.persistence.document_payload import (
     _declared_plan_version,
     _extract_plan_payload,
+    _is_legacy_plan_file,
     _load_validated_plan,
     _plan_payload_has_content,
     _raw_cluster_memberships_from_payload,
     _read_plan_payload,
+    _reconcile_unified_security_ids,
 )
 from amussis.engine._plan.persistence.document_refs import (
     _is_forward_state_payload,
@@ -66,13 +68,16 @@ def _state_document_present(state_path: Path) -> bool:
 def _read_unified_payload(state_path: Path) -> dict[str, Any]:
     """Read a unified state payload from whichever store is active.
 
-    The JSON document is read directly when present (the historical path);
-    otherwise the state door reads the authoritative SQLite companion. Storage
-    errors are deliberately not caught here: a corrupt, unowned or
-    forward-incompatible store must fail closed instead of degrading into an
-    empty plan that the next save would write over the database.
+    A standalone legacy plan file is its own JSON document; every unified
+    state document goes through the state door, which prefers the
+    authoritative SQLite store and falls back to JSON. Reading the JSON mirror
+    directly would let a stale mirror outrank the database and the next save
+    overwrite the real plan. Storage errors are deliberately not caught here:
+    a corrupt, unowned or forward-incompatible store must fail closed instead
+    of degrading into an empty plan that the next save would write over the
+    database.
     """
-    if state_path.exists():
+    if _is_legacy_plan_file(state_path):
         return _read_plan_payload(state_path)
     from amussis.engine.state_api import load_state_raw
 
@@ -169,6 +174,7 @@ def resolve_plan_load_status(
         if unified != plan_path and _state_document_present(unified):
             try:
                 unified_payload = _read_unified_payload(unified)
+                _reconcile_unified_security_ids(unified_payload)
                 unified_plan = _extract_plan_payload(unified_payload)
             except PLAN_LOAD_EXCEPTIONS:
                 unified_plan = None
@@ -201,6 +207,7 @@ def resolve_plan_load_status(
     )
     try:
         payload = _read_unified_payload(plan_path)
+        _reconcile_unified_security_ids(payload)
         origin_state_path = state_path or _state_path_for_payload(plan_path, payload)
         plan_payload = _extract_plan_payload(payload)
         if plan_payload is None or not _plan_payload_has_content(plan_payload):
@@ -242,6 +249,7 @@ def resolve_plan_load_status(
         if backup.exists():
             try:
                 backup_payload = _read_plan_payload(backup)
+                _reconcile_unified_security_ids(backup_payload)
                 backup_plan_payload = _extract_plan_payload(backup_payload)
                 if backup_plan_payload is None:
                     fallback = _legacy_plan_fallback(plan_path, origin_state_path)

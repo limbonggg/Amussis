@@ -585,18 +585,33 @@ def test_facade_budgets_match_the_architecture_record() -> None:
     )
 
 
-def test_cli_harness_scrubs_exactly_the_hostile_env() -> None:
+def test_cli_harness_scrubs_exactly_the_hostile_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The CLI child environment cannot drift from the suite's scrub list.
 
     ``cli_env`` builds an explicit environment for child processes, so it must
     remove exactly what ``pytest_configure`` removes from the parent: a
     hand-copied list silently re-admits a developer's ``AMUSSIS_*`` export
-    (``AMUSSIS_COMPACT_STATE`` was already missing from the copy).
+    (``AMUSSIS_COMPACT_STATE`` was already missing from the copy). Comparing
+    the two tuples alone is true by construction, so the scrub loop is
+    exercised for real: every hostile key is poisoned first and none may
+    survive, apart from the values ``cli_env`` deliberately sets.
     """
     from amussis import conftest
     from amussis.tests import _cli_harness
 
     assert _cli_harness.SCRUBBED_ENV_KEYS == conftest._HOSTILE_ENV
+    poisoned = "poisoned-by-the-scrub-test"
+    for key in conftest._HOSTILE_ENV:
+        monkeypatch.setenv(key, poisoned)
+    env = _cli_harness.cli_env(tmp_path / "root", tmp_path)
+    survivors = {
+        key: env[key]
+        for key in conftest._HOSTILE_ENV
+        if env.get(key) == poisoned
+    }
+    assert survivors == {}
 
 
 _RATCHET_BOUNDARY_TESTS = frozenset(

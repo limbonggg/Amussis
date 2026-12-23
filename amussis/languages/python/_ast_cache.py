@@ -28,7 +28,9 @@ retained, so one outlier cannot flush the working set. Inside a scan pass the
 cache admits until the budget is full and then holds that subset: a cyclic
 sweep makes LRU pessimal (each sweep evicts exactly what the previous one
 ended with), while a fixed subset keeps hitting on every sweep. Outside a
-pass it behaves as an ordinary LRU.
+pass it behaves as an ordinary LRU. Every ``FileTextCache.enable``/``disable``
+advances the runtime's pass generation, so entries from an earlier pass are
+dropped on the next cache use even when no access observed the boundary.
 
 The ``walk_nodes`` cache is keyed by tree identity, so it used to be able to
 pin a tree the parse cache had already evicted: once evicted, the walk entry
@@ -57,8 +59,8 @@ from amussis.base.runtime_state import current_runtime_context
 _DEFAULT_MAX_SOURCE_BYTES = 8 * 1024 * 1024
 
 # Walk entries hold node tuples (about 1x their source bytes) and are dropped
-# with their tree; the cap only stops a pathological tree from accumulating an
-# unbounded number of subtree walks while it stays cached.
+# with their tree; the cap bounds live trees by evicting the oldest entry, so
+# a long pass keeps caching new walks instead of refusing every later insert.
 _WALK_CACHE_MAX_ENTRIES = 8192
 
 FUNCTION_NODES: tuple[type[ast.AST], ...] = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -102,8 +104,9 @@ class _AstParseCache:
     exactly what the previous one ended with -- while a fixed subset keeps
     yielding hits proportional to budget/corpus on every sweep. Outside a pass
     there is no fixed corpus to exploit, so ordinary LRU keeps the cache
-    following whatever is being parsed now. Switching scope drops the entries
-    admitted under the other policy.
+    following whatever is being parsed now. Switching scope or crossing an
+    enable/disable pass boundary drops the other policy's or earlier pass's
+    entries.
     """
 
     def __init__(self, *, max_source_bytes: int = _DEFAULT_MAX_SOURCE_BYTES) -> None:
@@ -115,12 +118,16 @@ class _AstParseCache:
         self._hits = 0
         self._misses = 0
         self._static = False
+        self._pass_generation = -1
 
     def _sync_policy(self) -> bool:
-        """Adopt the ambient admission policy, dropping the other's entries."""
-        static = current_runtime_context().cache_enabled
-        if static != self._static:
+        """Adopt the ambient policy/pass, dropping entries from another one."""
+        runtime = current_runtime_context()
+        static = runtime.cache_enabled
+        pass_generation = runtime.file_text_cache.pass_generation
+        if static != self._static or pass_generation != self._pass_generation:
             self._static = static
+            self._pass_generation = pass_generation
             self._values.clear()
             self._sizes.clear()
             self._total_source_bytes = 0
@@ -224,6 +231,11 @@ def walk_nodes(tree: ast.AST) -> tuple[ast.AST, ...]:
         return (tree, *cached)
     nodes = tuple(ast.walk(tree))
     with _WALK_CACHE_LOCK:
-        if len(_WALK_CACHE) < _WALK_CACHE_MAX_ENTRIES:
+        if _WALK_CACHE_MAX_ENTRIES > 0:
+            if tree not in _WALK_CACHE:
+                while (
+                    len(_WALK_CACHE) >= _WALK_CACHE_MAX_ENTRIES and _WALK_CACHE
+                ):
+                    _WALK_CACHE.pop(next(iter(_WALK_CACHE)), None)
             _WALK_CACHE[tree] = nodes[1:]
     return nodes

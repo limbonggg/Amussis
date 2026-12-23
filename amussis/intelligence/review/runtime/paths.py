@@ -11,8 +11,10 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from amussis.base.discovery import backup_rotation
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import UsageError
+from amussis.base.search import query as search_query
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +81,13 @@ def _referenced_review_packets(packet_dir: Path) -> set[Path]:
     protected = {packet_dir / _LEGACY_PACKET_NAME}
     query_path = packet_dir.parent / "query.json"
     try:
-        payload = json.loads(query_path.read_text(encoding="utf-8"))
+        limit = min(
+            backup_rotation.DOCUMENT_MAX_BYTES,
+            search_query.QUERY_PAYLOAD_MAX_BYTES,
+        )
+        payload = json.loads(
+            backup_rotation.read_document_text(query_path, max_bytes=limit)
+        )
     except (OSError, ValueError):
         return protected
     if not isinstance(payload, dict):

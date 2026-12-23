@@ -6,7 +6,7 @@ import re
 from enum import Enum
 
 from amussis.languages.typescript.fixers.syntax_scan import (
-    _iter_code_chars,
+    _mask_code,
     extract_body_between_braces,
     find_balanced_end,
 )
@@ -134,27 +134,8 @@ def mark_orphaned_comments(lines: list[str], log_start: int, lines_to_remove: se
 
 
 def _mask_literals(text: str) -> str:
-    """Replace string/template literals with a placeholder and drop comments."""
-    masked: list[str] = []
-    in_literal = False
-    for _, char, in_string in _iter_code_chars(text):
-        if in_string:
-            if not in_literal:
-                masked.append("_lit")
-                in_literal = True
-            continue
-        in_literal = False
-        masked.append(char)
-    return "".join(masked)
-
-
-def _has_tagged_template(text: str) -> bool:
-    """Check whether the first template literal is tagged (i.e. a call)."""
-    idx = text.find("`")
-    if idx <= 0:
-        return False
-    before = text[:idx].rstrip()
-    return bool(before) and (before[-1].isalnum() or before[-1] in "_$)]")
+    """Replace literals with a placeholder and comments with spaces/newlines."""
+    return _mask_code(text).text
 
 
 def _has_top_level_comma(expr: str) -> bool:
@@ -189,9 +170,14 @@ def classify_initializer(text: str) -> InitializerDisposition:
     safe: member access (a getter may run), ``await``, ``++``/``--`` and
     compound expressions.
     """
-    if "`" in text and ("${" in text or _has_tagged_template(text)):
+    scan = _mask_code(text)
+    if scan.open_block_comment:
+        # The comment continues onto later lines: dropping the declaration
+        # line would orphan the rest of the comment.
         return InitializerDisposition.KEEP
-    masked = _mask_literals(text)
+    if scan.tagged_template or scan.template_interpolation:
+        return InitializerDisposition.KEEP
+    masked = scan.text
     if "/" in masked:
         # Division and regex literals can both run user code.
         return InitializerDisposition.KEEP
@@ -221,7 +207,8 @@ def _as_expression_statement(line: str, prefix_end: int) -> str:
     indent = line[: len(line) - len(line.lstrip())]
     ending = line[len(line.rstrip("\r\n")) :]
     statement = line[prefix_end:].rstrip("\r\n").lstrip()
-    return f"{indent}{statement}{ending}"
+    # A leading `;` keeps ASI from joining the previous no-semicolon line.
+    return f"{indent};{statement}{ending}"
 
 
 def find_dead_log_variables(lines: list[str], removed_indices: set[int]) -> set[int]:

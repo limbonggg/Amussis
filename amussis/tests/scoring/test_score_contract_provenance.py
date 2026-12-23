@@ -995,6 +995,28 @@ def test_next_north_star_shows_integer_strict(capsys):
     assert "+0.1 needed" in out
 
 
+def test_next_north_star_warns_about_blockers_when_target_is_met(capsys):
+    import amussis.app.commands.next.render_nudges as nudges
+
+    nudges._render_north_star(
+        strict_score=100.0, target_strict_score=100.0, blocking_open=2
+    )
+    out = capsys.readouterr().out
+    assert "meets target" in out
+    assert "2 open blockers remain" in out
+
+
+def test_next_north_star_stays_green_without_blockers(capsys):
+    import amussis.app.commands.next.render_nudges as nudges
+
+    nudges._render_north_star(
+        strict_score=100.0, target_strict_score=100.0, blocking_open=0
+    )
+    out = capsys.readouterr().out
+    assert "meets target" in out
+    assert "blocker" not in out
+
+
 def test_scorecard_channels_are_strict_first_integer():
     image_mod = pytest.importorskip("PIL.Image")
     image_draw_mod = pytest.importorskip("PIL.ImageDraw")

@@ -31,13 +31,14 @@ def _healthy_finder(path):
     return [path / "a.py"]
 
 
-def _registry(monkeypatch: pytest.MonkeyPatch, module, broken_error: Exception) -> None:
+def _registry(monkeypatch: pytest.MonkeyPatch, broken_error: Exception) -> None:
     langs = {
         "broken": SimpleNamespace(file_finder=_raising_finder(broken_error)),
         "python": SimpleNamespace(file_finder=_healthy_finder),
     }
-    monkeypatch.setattr(module, "available_langs", lambda: sorted(langs))
-    monkeypatch.setattr(module, "get_lang", lambda name: langs[name])
+    monkeypatch.setattr(by_language_mod, "available_langs", lambda: sorted(langs))
+    monkeypatch.setattr(by_language_mod, "get_lang", lambda name: langs[name])
+    monkeypatch.setattr(disclosure_mod, "get_lang", lambda name: langs[name])
 
 
 def test_by_language_warns_and_fails_when_a_finder_raises(
@@ -49,7 +50,7 @@ def test_by_language_warns_and_fails_when_a_finder_raises(
     would trade one silent skip for a whole skipped sweep.
     """
     monkeypatch.setenv("NO_COLOR", "1")
-    _registry(monkeypatch, by_language_mod, RuntimeError("permission denied"))
+    _registry(monkeypatch, RuntimeError("permission denied"))
     scanned: list[str] = []
     monkeypatch.setattr(scan_cmd_mod, "cmd_scan", lambda args: scanned.append(args.lang))
     monkeypatch.setattr(scan_cmd_mod, "_reconcile_absent_languages", lambda *args: None)
@@ -99,7 +100,7 @@ def test_the_disclosure_warns_when_a_finder_raises(
     left out -- saying nothing is the same conflation in a quieter place.
     """
     monkeypatch.setenv("NO_COLOR", "1")
-    _registry(monkeypatch, disclosure_mod, RuntimeError("no grammar"))
+    _registry(monkeypatch, RuntimeError("no grammar"))
 
     scan_cmd_mod._disclose_unscanned_languages(
         SimpleNamespace(path=str(tmp_path), _by_language_child=False),

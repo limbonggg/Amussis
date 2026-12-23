@@ -20,7 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   environments.
 - SKILL metadata now declares `license`, `compatibility`, and trigger-oriented
   usage; the install prerequisite moved to the top of the skill document and
-  the bundled skill version advances to `8`.
+  the bundled skill version advances to `9`.
 
 ### Changed
 
@@ -64,6 +64,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   coercion consumers apply, and marks a stored value that was ignored in
   favour of the schema default; an unknown config key is reported once
   instead of being dropped silently.
+- The optional `scorecard` and `full` extras require `Pillow>=13`, which
+  excludes the known vulnerabilities in the 12.x line.
 
 ### Removed
 
@@ -144,6 +146,53 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The operator config directory and file are created owner-only (0700/0600),
   and tool-output previews are stripped of terminal control sequences before
   reaching stderr.
+- Plan loads read the authoritative SQLite store instead of a stale JSON
+  mirror, so a plan verb can no longer overwrite queue order, clusters or
+  overrides with stale data; plan load also reconciles Bandit security ids
+  exactly like state load, and the reference rewrite covers
+  `superseded.candidates`.
+- Occurrence suffixes for reconciled security ids are assigned in source
+  order, and a v3 re-key keeps the old id when the stored code block was
+  truncated instead of minting an id a fresh scan never produces.
+- A post-scan restore treats an untrusted state directory as "no checkpoint"
+  and returns to the original failure instead of raising a second error.
+- A failed final stdout flush now exits nonzero even after a zero exit status
+  (help/version), broken pipes exit 141, and the `/dev/null` descriptor used
+  to silence a failed stream is closed.
+- Python AST cache entries are dropped at every scan-pass boundary, and the
+  walk cache evicts its oldest entry instead of refusing new ones at the cap.
+- Dict-key clustering matches the exhaustive result for non-positive
+  thresholds and no longer degrades to all-pairs for tiny shared-key literal
+  sets.
+- C# project discovery stays inside the scan root, `project.assets.json` is
+  read bounded and never through a symlink, and `.csproj` parsing refuses
+  DTD/entity declarations and oversized files instead of hanging or raising an
+  uncaught parser error.
+- Perl findings are attributed by physical file and line, and a refused
+  batch-shim invocation is recorded as a tool failure instead of escaping the
+  scan.
+- `--validate-import` applies the same session-drift and pending-score
+  refusals as `--import`; the prepare capability label no longer advertises
+  `--attested-external` without an anchor key; `query.json` and
+  provenance-named packet reads are size-bounded.
+- Tree output sanitizes repository-controlled filenames and issue summaries
+  before printing them.
+- Language auto-detection no longer selects TypeScript from `tsconfig.json`
+  alone when the project has no TypeScript sources: a source-bearing language
+  wins, and a config-only tree falls back to the marker language only when
+  that marker can exist without sources.
+- TypeScript fixers preserve token boundaries around comments, keep a
+  declaration followed by a multi-line comment, detect tagged templates from
+  the AST, and emit a leading semicolon when rewriting a declaration to a
+  statement.
+- Dart coverage import and barrel resolution anchor relative paths at the
+  project root instead of the process working directory.
+- A truncated external-tool output now names an achievable remedy (narrow the
+  scan or exclude generated files) instead of an internal cap no user can set,
+  and a refused batch-shim invocation is recorded as a tool failure rather
+  than escaping the scan.
+- The score nudge after a command no longer prints a green "target reached"
+  while a tier-4 or security blocker is open.
 
 ## [0.1.2] - Unreleased
 

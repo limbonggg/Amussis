@@ -9,6 +9,7 @@ under the old one.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,14 @@ def _project(tmp_path: Path) -> Path:
     (root / "pkg").mkdir(parents=True)
     (root / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
     return root
+
+
+def _symlink_dir(link: Path, target: Path) -> None:
+    """Create a directory symlink, or skip where the host forbids it."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:  # Windows privilege, odd FS
+        pytest.skip(f"directory symlinks unavailable: {exc}")
 
 
 def test_second_lookup_in_the_same_pass_resolves_nothing(
@@ -78,12 +87,16 @@ def test_pass_boundary_drops_every_entry(tmp_path: Path) -> None:
         assert len(runtime.path_memo) == 0
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="creating directory symlinks needs a privilege Windows CI does not grant",
+)
 def test_a_new_pass_does_not_read_the_previous_pass(tmp_path: Path) -> None:
     root = _project(tmp_path)
     (root / "other").mkdir()
     (root / "other" / "mod.py").write_text("y = 2\n", encoding="utf-8")
     link = root / "link"
-    link.symlink_to(root / "pkg")
+    _symlink_dir(link, root / "pkg")
     runtime = RuntimeContext(project_root=root)
 
     with runtime_scope(runtime):
@@ -96,7 +109,7 @@ def test_a_new_pass_does_not_read_the_previous_pass(tmp_path: Path) -> None:
         # Repoint the symlink: a surviving entry would still answer with the
         # old target. The next pass must re-resolve instead.
         link.unlink()
-        link.symlink_to(root / "other")
+        _symlink_dir(link, root / "other")
         runtime.file_text_cache.enable()
         assert resolve_scan_file("link/mod.py", scan_root=root) == (
             root / "other" / "mod.py"

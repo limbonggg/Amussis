@@ -14,7 +14,57 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+import amussis.languages.csharp.detectors.deps_support_projects as support_projects
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
+
+_CSPROJ = (
+    '<Project Sdk="Microsoft.NET.Sdk">\n'
+    "  <PropertyGroup><RootNamespace>App</RootNamespace></PropertyGroup>\n"
+    '  <ItemGroup><ProjectReference Include="Other/Other.csproj" /></ItemGroup>\n'
+    "</Project>\n"
+)
+
+_ENTITY_CSPROJ = (
+    '<?xml version="1.0"?>\n'
+    "<!DOCTYPE Project [\n"
+    '  <!ENTITY injected "Injected">\n'
+    "]>\n"
+    '<Project Sdk="Microsoft.NET.Sdk">\n'
+    "  <PropertyGroup><RootNamespace>&injected;</RootNamespace></PropertyGroup>\n"
+    "</Project>\n"
+)
+
+
+def _write(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _assets_payload() -> str:
+    return json.dumps(
+        {
+            "libraries": {
+                "Other/1.0.0": {
+                    "type": "project",
+                    "path": "../Other/Other.csproj",
+                    "msbuildProject": "../Other/Other.csproj",
+                }
+            }
+        }
+    )
+
+
+def _symlink_or_skip(link: Path, target: Path, *, is_dir: bool = False) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target, target_is_directory=is_dir)
+    except (NotImplementedError, OSError):
+        pytest.skip("filesystem does not support symlinks")
+
 
 _PROBE = r'''
 import builtins
@@ -53,6 +103,45 @@ print("RECORDS:", json.dumps(records))
 '''
 
 
+_FALLBACK_PARSE_PROBE = r'''
+import builtins
+import json
+import sys
+from pathlib import Path
+
+_real_import = builtins.__import__
+
+
+class _GuardedImport:
+    def __call__(self, name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "defusedxml" or name.startswith("defusedxml."):
+            raise ModuleNotFoundError(f"No module named {name!r}", name="defusedxml")
+        return _real_import(name, globals, locals, fromlist, level)
+
+
+builtins.__import__ = _GuardedImport()
+
+from amussis.languages.csharp.detectors.deps_support_projects import (
+    parse_csproj_references,
+)
+
+hostile, benign = (Path(arg) for arg in sys.argv[1:3])
+hostile_refs, hostile_ns = parse_csproj_references(hostile)
+benign_refs, benign_ns = parse_csproj_references(benign)
+print(
+    "RESULT:",
+    json.dumps(
+        {
+            "hostile_refs": sorted(str(ref) for ref in hostile_refs),
+            "hostile_ns": hostile_ns,
+            "benign_refs": sorted(str(ref) for ref in benign_refs),
+            "benign_ns": benign_ns,
+        }
+    ),
+)
+'''
+
+
 def test_stdlib_xml_fallback_logs_warning(tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-c", _PROBE],
@@ -70,3 +159,99 @@ def test_stdlib_xml_fallback_logs_warning(tmp_path: Path) -> None:
     records = json.loads(result.stdout.split("RECORDS:", 1)[1].strip())
     warnings = [message for level, message in records if level == "WARNING"]
     assert any("defusedxml" in message for message in warnings)
+
+
+def test_stdlib_xml_fallback_rejects_entity_declaration(tmp_path: Path) -> None:
+    hostile = _write(tmp_path / "Hostile.csproj", _ENTITY_CSPROJ)
+    benign = _write(tmp_path / "Benign.csproj", _CSPROJ)
+
+    result = subprocess.run(
+        [sys.executable, "-c", _FALLBACK_PARSE_PROBE, str(hostile), str(benign)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+
+    assert "RESULT:" in result.stdout
+    payload = json.loads(result.stdout.split("RESULT:", 1)[1].strip())
+    assert payload["hostile_refs"] == []
+    assert payload["hostile_ns"] is None
+    assert payload["benign_ns"] == "App"
+
+
+def test_find_csproj_files_skips_symlink_outside_scan_root(tmp_path: Path) -> None:
+    outside = _write(tmp_path / "outside" / "Escaped.csproj", _CSPROJ)
+    root = tmp_path / "project"
+    inside = _write(root / "App.csproj", _CSPROJ)
+    _symlink_or_skip(root / "Escaped.csproj", outside)
+
+    found = support_projects.find_csproj_files(root)
+
+    assert found == [inside.resolve()]
+
+
+def test_find_csproj_files_skips_non_regular_entries(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    (root / "Directory.csproj").mkdir(parents=True)
+    inside = _write(root / "App.csproj", _CSPROJ)
+
+    assert support_projects.find_csproj_files(root) == [inside.resolve()]
+
+
+def test_symlinked_project_assets_file_is_ignored(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    csproj = _write(project / "App.csproj", _CSPROJ)
+    outside = _write(
+        tmp_path / "outside" / "project.assets.json", _assets_payload()
+    )
+    assets = project / "obj" / "project.assets.json"
+    _symlink_or_skip(assets, outside)
+
+    assert support_projects.parse_project_assets_references(csproj) == set()
+
+
+def test_assets_file_under_symlinked_obj_outside_project_is_ignored(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    csproj = _write(project / "App.csproj", _CSPROJ)
+    outside_obj = tmp_path / "outside" / "obj"
+    _write(outside_obj / "project.assets.json", _assets_payload())
+    _symlink_or_skip(project / "obj", outside_obj, is_dir=True)
+
+    assert support_projects.parse_project_assets_references(csproj) == set()
+
+
+def test_oversized_project_assets_file_is_ignored(tmp_path: Path) -> None:
+    csproj = _write(tmp_path / "App.csproj", _CSPROJ)
+    assets = tmp_path / "obj" / "project.assets.json"
+    assets.parent.mkdir(parents=True)
+    with assets.open("wb") as handle:
+        handle.write(b" " * (support_projects.MAX_PROJECT_ASSETS_BYTES + 1))
+        handle.write(_assets_payload().encode("utf-8"))
+
+    assert support_projects.parse_project_assets_references(csproj) == set()
+
+
+def test_csproj_with_entity_declaration_is_rejected(tmp_path: Path) -> None:
+    csproj = _write(tmp_path / "App.csproj", _ENTITY_CSPROJ)
+
+    refs, root_ns = support_projects.parse_csproj_references(csproj)
+
+    assert refs == set()
+    assert root_ns is None
+
+
+def test_oversized_csproj_is_ignored(tmp_path: Path) -> None:
+    csproj = tmp_path / "App.csproj"
+    with csproj.open("wb") as handle:
+        handle.write(b" " * (support_projects.MAX_CSPROJ_BYTES + 1))
+        handle.write(_CSPROJ.encode("utf-8"))
+
+    refs, root_ns = support_projects.parse_csproj_references(csproj)
+
+    assert refs == set()
+    assert root_ns is None

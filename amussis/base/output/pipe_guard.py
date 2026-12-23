@@ -33,12 +33,19 @@ def _silence_stream_after_broken_pipe(stream: Any) -> None:
     closed under the interpreter during shutdown.
     """
     global _DEVNULL_SINK
+    devnull_fd: int | None = None
     try:
         devnull_fd = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull_fd, stream.fileno())
         return
     except (OSError, ValueError, AttributeError):
         pass
+    finally:
+        if devnull_fd is not None:
+            try:
+                os.close(devnull_fd)
+            except OSError:
+                pass
     try:
         replacement = open(os.devnull, "w", encoding="utf-8", errors="replace")
     except OSError:
@@ -67,7 +74,15 @@ def write_error_message(exc: OSError) -> str:
 
 
 def _exit_after_output_error(exc: OSError, exit_code: int) -> None:
+    broken_pipe = isinstance(exc, BrokenPipeError)
+    if broken_pipe:
+        exit_code = BROKEN_PIPE_EXIT
+    elif exit_code == 0:
+        exit_code = EXIT_FAILURE
     _silence_stream_after_broken_pipe(sys.stdout)
+    if broken_pipe:
+        _silence_stream_after_broken_pipe(sys.stderr)
+        sys.exit(exit_code)
     try:
         emit_error(write_error_message(exc))
     except BrokenPipeError:
@@ -150,7 +165,7 @@ def run_with_pipe_guard(command: Callable[[], None]) -> None:
             _exit_after_broken_pipe()
         except SystemExit as exc:
             exit_code = exc.code if isinstance(exc.code, int) else EXIT_FAILURE
-            _flush_stdout_for_exit(exit_code=exit_code)
+            _flush_stdout_for_exit(exit_code=exit_code or EXIT_FAILURE)
             raise
         _flush_stdout_for_exit()
     finally:

@@ -27,6 +27,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.runtime_state import current_runtime_context
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
 from amussis.engine.state_api import load_state_read_only
@@ -35,7 +36,7 @@ from amussis.engine.plan_ops import (
     pending_import_scores_meta,
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.state_io import mutate_state, utc_now, work_items_of
+from amussis.state_io import get_state_file, mutate_state, utc_now, work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
@@ -51,6 +52,7 @@ from amussis.intelligence.review.importing.coverage import (
     bind_expected_evidence_to_reviewed_packet,
     persist_coverage_and_usage,
 )
+from amussis.intelligence.review.packet.policy import review_anchor_key
 from amussis.intelligence.review.runtime.paths import review_packet_dir
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
@@ -82,7 +84,6 @@ from .plan_sync import PlanImportSyncRequest, sync_plan_after_import
 from .protection import _protected_review_issue_ids_for_import
 from amussis.intelligence.review.importing.policy import (
     assessment_policy_model_from_payload,
-    review_anchor_key,
 )
 from .results import report_review_import_outcome
 
@@ -105,8 +106,10 @@ def _drift_packet_for_import(import_file) -> dict | None:
     <stamp>.json``). The full packet carries
     ``prepared_packet_contract`` — the retrospective flag the reviewer
     cannot self-declare honestly — and its blind transform hashes
-    identically for drift evaluation. Falls back to the blind packet
-    itself when no sibling exists (contract then reads as absent).
+    identically for drift evaluation. A sibling is accepted only when
+    re-deriving its blind packet matches the retained blind packet
+    content; otherwise the sibling is ignored and the blind packet itself
+    is returned. Falls back to the blind packet when no sibling exists.
     Any miss degrades to None (no drift check).
     """
     try:
@@ -151,7 +154,12 @@ def _drift_packet_for_import(import_file) -> dict | None:
             if sibling.is_file():
                 full = _parse_retained_packet(read_document_bytes(sibling))
                 if full is not None:
-                    return full
+                    from amussis.intelligence.review.blind_packet import (
+                        build_blind_packet,
+                    )
+
+                    if build_blind_packet(dict(full)) == blind_packet:
+                        return full
         except (OSError, ValueError):
             pass
     return blind_packet
@@ -171,7 +179,7 @@ def _resolve_import_payload(
     instead of blessing a payload the real door later rejects. The drift
     packet is content-addressed from the payload's own SHA, so it resolves
     without state; the session-baseline comparison additionally needs the
-    loaded state and is skipped when the caller has none (preflight).
+    loaded state and is skipped only when a direct caller supplies none.
     """
     override_enabled, override_attest = resolve_override_context(
         manual_override=import_config.manual_override,
@@ -685,6 +693,14 @@ def do_import(
     return None
 
 
+def _validation_state_file() -> Path:
+    """Return the active state document path without writing or consolidating."""
+    runtime_plan = current_runtime_context().plan_file
+    if isinstance(runtime_plan, Path):
+        return runtime_plan
+    return get_state_file()
+
+
 def do_validate_import(
     import_file,
     lang,
@@ -693,10 +709,13 @@ def do_validate_import(
 ) -> None:
     """Validate import payload/policy and print mode without mutating state."""
     resolved_import_config = import_config or ReviewImportConfig()
+    state_file = _validation_state_file()
+    state = cast(dict, load_state_read_only(state_file))
     issues_data, _override_enabled, _override_attest = _resolve_import_payload(
         import_file,
         lang_name=lang.name,
         import_config=resolved_import_config,
+        drift_state=state,
     )
 
     print_coverage_warnings(
@@ -722,6 +741,14 @@ def do_validate_import(
         assessment_policy.to_dict(),
         import_file=str(import_file),
         colorize_fn=colorize,
+    )
+    _guard_pending_import_scores_match(
+        state=state,
+        state_file=state_file,
+        import_file=str(import_file),
+        issues_data=issues_data,
+        assessment_policy=assessment_policy,
+        dry_run=True,
     )
 
     issues_count = len(issues_data["issues"])

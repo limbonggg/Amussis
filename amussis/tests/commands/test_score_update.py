@@ -78,6 +78,32 @@ def test_print_score_update_custom_label(capsys: object) -> None:
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "Updated:" in out
 
+
+def test_print_score_update_never_says_target_reached_with_open_blocker(
+    capsys: object,
+) -> None:
+    """A met target with an open tier-4 finding is not a green "reached"."""
+    state = _make_state(strict=95.0)
+    blocker = {
+        "id": "security::src/app.py::sqli",
+        "detector": "security",
+        "status": "open",
+        "tier": 4,
+        "file": "src/app.py",
+        "summary": "SQL injection",
+        "detail": {},
+    }
+    state["issues"] = {blocker["id"]: blocker}
+    state["work_items"] = {blocker["id"]: blocker}
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+
+    print_score_update(state, prev, config=ConfigView.from_mapping({"target_strict_score": 85}))
+
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "reached!" not in out
+    assert "blocker" in out
+    assert "resolve or skip before stopping" in out
+
 def test_score_update_never_shows_an_imperfect_score_as_perfect(capsys: object) -> None:
     """The quartet and the strict nudge agree, and neither invents a 100.0.
 

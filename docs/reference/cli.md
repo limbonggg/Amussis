@@ -107,6 +107,7 @@ forwards the child's code (see the note below the table).
 | `2` | The invocation or its input was wrong (bad flag, missing file, malformed payload) | Fix the input and retry |
 | `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, no supported code under the scan path, untrusted state layout, unreadable state document) | Clear the named gate or repair the layout, then retry |
 | `130` | Interrupted (SIGINT, `128 + 2`) | Treat as cancelled |
+| `141` | Broken pipe — stdout closed early or stderr is a dead channel (`128 + 13`, shell convention) | Treat the output as truncated; rerun with output redirected to a writable file or terminal |
 | `143` | Terminated by SIGTERM during a bounded child run (`128 + 15`, shell convention) | Treat as cancelled |
 
 `2` and `3` carry the useful information: `2` is retryable after correcting
@@ -233,12 +234,16 @@ is no document to refuse; branch on the exit code. For the JSON-output
 commands that accept `--json` or `--format json`, the envelope covers every
 refusal raised *after* argument parsing succeeds.
 
-**Broken pipe / full disk:** when the payload channel itself fails (stdout
-closed early, `ENOSPC`), the command exits `1` with at most one stderr line
-naming the dead destination — never a traceback, and never a half-written
-document presented as success. A dead *stderr* never changes any exit code:
-diagnostics are best-effort, the taxonomy code and any stdout document carry
-the contract.
+**Broken pipe / full disk:** when the payload channel itself fails, the exit
+code follows the failure. A closed stdout (`BrokenPipeError`) or a dead
+*stderr* channel exits `141` (`128 + SIGPIPE`, shell convention) after
+flushing any healthy stdout, silencing the dead stream so interpreter shutdown
+cannot emit a traceback or a second error. A full disk (`ENOSPC`) or another
+non-pipe output write failure exits `1` with at most one stderr line naming
+the dead destination. Neither path presents a half-written document as
+success. A dead *stderr* therefore does change the exit code to `141`;
+diagnostics stay best-effort, and the taxonomy code and any stdout document
+still carry the contract.
 
 **Bare invocation:** `amussis` with no command prints help to **stderr** and
 exits `2` (a missing required command is a usage error, like `amussis dev`

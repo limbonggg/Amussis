@@ -8,10 +8,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from amussis.base.discovery.backup_rotation import read_document_text
 from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
 from amussis.engine._plan.persistence.backup import _quarantine_copy
 from amussis.engine._plan.persistence.document import load_plan, resolve_plan_load_status
+from amussis.engine._plan.persistence.document_payload import (
+    _is_legacy_plan_file,
+    _security_plan_rename,
+)
 from amussis.engine._plan.persistence.locking import (
     _FORWARD_INCOMPATIBLE_KEY,
     _default_plan_file,
@@ -62,23 +65,6 @@ def _refuse_forward_incompatible_plan(
         f"(file declared version {declared}, supported {PLAN_VERSION}). "
         "Upgrade the tool, or delete the plan file to start fresh.",
         details={"plan_file": str(plan_path), "declared_version": declared},
-    )
-
-
-def _is_legacy_plan_file(path: Path) -> bool:
-    """True when *path* is a standalone legacy plan document."""
-    if not path.exists():
-        return False
-    try:
-        raw = json.loads(read_document_text(path))
-    except (OSError, ValueError):
-        return False
-    return (
-        isinstance(raw, dict)
-        and "queue_order" in raw
-        and "plan" not in raw
-        and "work_items" not in raw
-        and "issues" not in raw
     )
 
 
@@ -142,6 +128,9 @@ def save_plan(
                 state = load_state(plan_path)
             if rename is not None:
                 rewrite_plan_refs(plan, rename)
+            security_rename = _security_plan_rename(state)
+            if security_rename is not None:
+                rewrite_plan_refs(plan, security_rename)
             state["plan"] = cast(PlanModel, plan)
 
             try:

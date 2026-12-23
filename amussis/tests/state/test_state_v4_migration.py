@@ -191,7 +191,8 @@ def _v3_plan() -> dict[str, Any]:
                 "original_summary": "s", "status": "superseded",
                 "superseded_at": "2025-01-01T00:00:00+00:00",
                 "remapped_to": "ts::src/a.ts::empty_catch::21",
-                "candidates": [], "note": None, "origin_cluster": "epic/demo"},
+                "candidates": ["unused::src/calculator.py::os:1", _SEC_OLD],
+                "note": None, "origin_cluster": "epic/demo"},
         },
         "promoted_ids": ["unused::src/calculator.py::os:1"],
         "plan_start_scores": {}, "refresh_state": {},
@@ -366,6 +367,7 @@ class TestPlanRewrite:
         entry = plan["superseded"][new]
         assert entry["original_id"] == new
         assert entry["remapped_to"] == empty
+        assert entry["candidates"] == [new, _SEC_NEW]
         meta = plan["epic_triage_meta"]
         assert meta["triaged_ids"] == [new]
         assert meta["dismissed_ids"] == [empty]
@@ -428,6 +430,15 @@ class TestPlanRewrite:
         expected = ("security::src/app.py::security::B602::"
                     + _sec_digest("token = 'x'"))
         assert rekey_v3_id(old, item) == expected
+
+    def test_bandit_rekey_keeps_old_id_when_finding_line_was_truncated(self):
+        long_text = "token = '" + "x" * 260 + "'"
+        block = f"1 before = 0\n2 {long_text}\n3 after = 0\n"
+        stored = block[:200]
+        old = "security::src/app.py::security::B602::src/app.py::2"
+        item = {"detail": {"kind": "B602", "line": 2, "content": stored,
+                           "source": "bandit"}}
+        assert rekey_v3_id(old, item) == old
 
     def test_generic_security_content_keeps_raw_digest(self):
         # Generic security entries are minted from the raw source line; a line
@@ -863,6 +874,89 @@ def test_a_plan_only_save_cannot_orphan_reconciled_dispositions(tmp_path: Path):
     again = load_state(state_path)["plan"]
     assert {key: again[key] for key in refs_before} == refs_before
     assert again["clusters"]["epic/demo"]["issue_ids"] == members_before
+
+
+def test_v7_plan_load_reconciles_numbered_block_security_ids(tmp_path: Path):
+    state_path, _plan_path = _migrate(tmp_path)
+    document = _doc(state_path)
+    block, line, text = _RECONCILE_ROWS[0]
+    old, new = _numbered_security_ids(block, text)
+    item = document["work_items"].pop(_SEC_NEW)
+    item["id"] = old
+    item["detail"] = {"kind": "B602", "line": line, "content": block,
+                      "source": "bandit"}
+    document["work_items"][old] = item
+    plan = document["plan"]
+    plan["queue_order"] = [old]
+    plan["clusters"]["epic/demo"]["issue_ids"] = [old]
+    state_path.write_text(json.dumps(document), encoding="utf-8")
+
+    loaded = _load_plan(state_path)
+
+    assert loaded["queue_order"] == [new]
+    assert loaded["clusters"]["epic/demo"]["issue_ids"] == [new]
+
+
+def test_save_plan_rewrites_stale_security_refs_before_persisting(
+    tmp_path: Path,
+):
+    state_path, _plan_path = _migrate(tmp_path)
+    document = _doc(state_path)
+    block, line, text = _RECONCILE_ROWS[0]
+    old, new = _numbered_security_ids(block, text)
+    item = document["work_items"].pop(_SEC_NEW)
+    item["id"] = old
+    item["detail"] = {"kind": "B602", "line": line, "content": block,
+                      "source": "bandit"}
+    document["work_items"][old] = item
+    stale_plan = json.loads(json.dumps(document["plan"]))
+    stale_plan["queue_order"] = [old]
+    state_path.write_text(json.dumps(document), encoding="utf-8")
+
+    _save_plan(stale_plan, state_path)
+
+    persisted = _doc(state_path)
+    assert persisted["plan"]["queue_order"] == [new]
+    assert persisted["work_items"][new]["id"] == new
+
+
+def test_v7_reconciliation_doses_occurrences_in_position_order():
+    from amussis.engine._state.id_migration_security import (
+        reconcile_security_ids,
+        security_id_rename_map,
+    )
+
+    low_block = "9 before = 1\n10 token = 'x'\n11 after = 2\n"
+    high_block = "19 before = 1\n20 token = 'x'\n21 after = 2\n"
+    old_low, new = _numbered_security_ids(low_block, "token = 'x'")
+    old_high, new_high = _numbered_security_ids(high_block, "token = 'x'")
+    assert old_low != old_high
+    assert new == new_high
+    items = {
+        old_high: {"id": old_high,
+                   "detail": {"kind": "B602", "line": 20,
+                              "content": high_block, "source": "bandit"}},
+        old_low: {"id": old_low,
+                  "detail": {"kind": "B602", "line": 10,
+                             "content": low_block, "source": "bandit"}},
+    }
+
+    assert security_id_rename_map(items) == {
+        old_low: new,
+        old_high: f"{new}#2",
+    }
+    state = {
+        "version": 7,
+        "work_items": items,
+        "plan": {"queue_order": [old_high, old_low]},
+    }
+    reconcile_security_ids(state)
+
+    assert state["work_items"][new]["id"] == new
+    assert state["work_items"][new]["detail"]["line"] == 10
+    assert state["work_items"][f"{new}#2"]["id"] == f"{new}#2"
+    assert state["work_items"][f"{new}#2"]["detail"]["line"] == 20
+    assert state["plan"]["queue_order"] == [f"{new}#2", new]
 
 
 def test_v7_reconciliation_never_overwrites_a_live_record():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 _CHAR_DEPTH_DELTA: dict[str, tuple[str, int]] = {
     "(": ("parens", 1),
     ")": ("parens", -1),
@@ -62,6 +64,107 @@ def _iter_code_chars(
         i += 1
 
     return result
+
+
+class _CodeMask(NamedTuple):
+    """Masked TypeScript text plus lexical facts the fixers need."""
+
+    text: str
+    open_block_comment: bool
+    tagged_template: bool
+    template_interpolation: bool
+
+
+def _mask_code(text: str) -> _CodeMask:
+    """Replace literals with ``_lit`` and comments with spaces/newlines.
+
+    Spacing is preserved for comments so tokens separated only by a comment
+    (``await/*x*/pending``) do not fuse into one identifier.  The flags report
+    a block comment continuing past *text*, a tagged template and a template
+    substitution so callers can keep the enclosing declaration.
+    """
+    out: list[str] = []
+    i = 0
+    length = len(text)
+    last_code_char: str | None = None
+    open_block_comment = False
+    tagged_template = False
+    template_interpolation = False
+
+    def _blank(span: str) -> None:
+        out.extend(
+            "\n" if ch == "\n" else ("\r" if ch == "\r" else " ") for ch in span
+        )
+
+    def _literal(span: str) -> None:
+        out.append("_lit")
+        out.extend(ch for ch in span if ch in "\r\n")
+
+    while i < length:
+        ch = text[i]
+        if ch == "/" and i + 1 < length and text[i + 1] == "/":
+            start = i
+            i += 2
+            while i < length and text[i] not in "\r\n":
+                i += 1
+            _blank(text[start:i])
+            continue
+        if ch == "/" and i + 1 < length and text[i + 1] == "*":
+            start = i
+            end = text.find("*/", i + 2)
+            if end == -1:
+                open_block_comment = True
+                _blank(text[start:])
+                i = length
+                break
+            i = end + 2
+            _blank(text[start:i])
+            continue
+        if ch in {"'", '"'}:
+            start = i
+            i += 1
+            while i < length:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == ch:
+                    i += 1
+                    break
+                i += 1
+            _literal(text[start:min(i, length)])
+            last_code_char = "_"
+            continue
+        if ch == "`":
+            if last_code_char is not None and (
+                last_code_char.isalnum() or last_code_char in "_$)]"
+            ):
+                tagged_template = True
+            start = i
+            i += 1
+            while i < length:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == "$" and i + 1 < length and text[i + 1] == "{":
+                    template_interpolation = True
+                if text[i] == "`":
+                    i += 1
+                    break
+                i += 1
+            _literal(text[start:min(i, length)])
+            last_code_char = "_"
+            continue
+        out.append(ch)
+        if ch not in " \t\r\n":
+            last_code_char = ch
+        i += 1
+
+    return _CodeMask(
+        text="".join(out),
+        open_block_comment=open_block_comment,
+        tagged_template=tagged_template,
+        template_interpolation=template_interpolation,
+    )
 
 
 def _line_indices(lines: list[str], start: int, stop: int) -> list[int]:

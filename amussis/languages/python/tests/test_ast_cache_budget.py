@@ -15,6 +15,7 @@ import weakref
 
 import pytest
 
+from amussis.base.discovery.source import disable_file_cache, enable_file_cache
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages.python import _ast_cache
 from amussis.languages.python._ast_cache import _AstParseCache
@@ -96,14 +97,36 @@ def test_leaving_a_pass_drops_entries_admitted_inside_it(
 
     with runtime_scope(runtime):
         _ast_cache.parse_python_ast(inside)
-    # Leaving the pass drops what was admitted inside it.
-    assert _ast_cache._PARSE_CACHE.stats().entries == 0
-
+    # Leaving the pass drops what was admitted inside it on the next cache
+    # use, not as a side effect of inspecting stats.
     _ast_cache.parse_python_ast(outside)
     stats = _ast_cache._PARSE_CACHE.stats()
     assert stats.entries == 1
     assert _ast_cache._PARSE_CACHE.get(inside) is None
     assert _ast_cache._PARSE_CACHE.get(outside) is not None
+
+
+def test_a_new_pass_drops_previous_entries_without_an_intervening_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enable/disable is the pass boundary even when no lookup observes it."""
+    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 4)
+    runtime = RuntimeContext()
+    first, second = "x=1\n", "y=2\n"
+    assert len(first) == len(second) == 4
+
+    with runtime_scope(runtime):
+        enable_file_cache(runtime=runtime)
+        _ast_cache.parse_python_ast(first)
+        # The pass budget is full, so a new source is refused admission.
+        _ast_cache.parse_python_ast(second)
+        disable_file_cache(runtime=runtime)
+        # No parse-cache access between disable and the next enable.
+        enable_file_cache(runtime=runtime)
+        _ast_cache.parse_python_ast(second)
+        assert _ast_cache._PARSE_CACHE.get(second) is not None
+        assert _ast_cache._PARSE_CACHE.get(first) is None
+        disable_file_cache(runtime=runtime)
 
 
 def test_retained_source_bytes_stay_within_the_budget(
@@ -189,3 +212,17 @@ def test_walk_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     for tree in trees:
         _ast_cache.walk_nodes(tree)
     assert len(_ast_cache._WALK_CACHE) <= 2
+
+
+def test_walk_cache_evicts_the_oldest_entry_at_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_ast_cache, "_WALK_CACHE_MAX_ENTRIES", 2)
+    trees = [ast.parse(f"x = {index}\n") for index in range(3)]
+    for tree in trees:
+        _ast_cache.walk_nodes(tree)
+
+    assert len(_ast_cache._WALK_CACHE) == 2
+    assert trees[0] not in _ast_cache._WALK_CACHE
+    assert trees[1] in _ast_cache._WALK_CACHE
+    assert trees[2] in _ast_cache._WALK_CACHE
