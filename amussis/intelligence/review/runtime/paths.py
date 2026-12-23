@@ -6,12 +6,22 @@ per-command boilerplate.
 
 from __future__ import annotations
 
+import json
+import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from amussis.base.discovery import backup_rotation
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import UsageError
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, UsageError
+from amussis.base.search import query as search_query
+
+logger = logging.getLogger(__name__)
 
 _UNSAFE_TOKEN_PARTS = ("/", "\\", "..")
+
+_PACKET_GLOB = "review_packet_blind_*.json"
+_LEGACY_PACKET_NAME = "review_packet_blind.json"
 
 PROJECT_ROOT: Path | None = None
 REVIEW_PACKET_DIR: Path | None = None
@@ -37,6 +47,113 @@ def review_packet_dir(
     if isinstance(override, Path):
         return override
     return runtime_project_root(project_root_override=project_root_override) / ".amussis" / "review_packets"
+
+
+def _holistic_max_age_days(state_dir: Path) -> int:
+    """The configured holistic-review staleness window (0 = never stale).
+
+    ``state_dir`` is the ``.amussis`` directory (the packet directory's
+    parent, itself resolved through the sandbox-aware ``review_packet_dir``),
+    so this reads the project config without spelling the state directory
+    literally. Going through the normal loader keeps the default and the
+    operator-scope rules identical to every other consumer.
+    """
+    from amussis.base.config import ConfigView, load_config
+
+    try:
+        payload = load_config(state_dir / "config.json", read_only=True)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        logger.debug("Falling back to the default review packet age: %s", exc)
+        payload = {}
+    return ConfigView.from_mapping(payload).holistic_max_age_days
+
+
+def _referenced_review_packets(packet_dir: Path) -> set[Path]:
+    """Packets an import may still name: the legacy path and query.json's.
+
+    Import identity is the packet's SHA-256, so any retained packet can in
+    principle be named by a payload. The staleness window is the reference
+    horizon (a review older than it is already marked stale); inside that
+    horizon nothing is pruned. Beyond it, the packet the current query
+    artifact still points at is kept regardless, because that is the one an
+    in-flight import was handed.
+    """
+    protected = {packet_dir.parent / _LEGACY_PACKET_NAME}
+    query_path = packet_dir.parent / "query.json"
+    try:
+        limit = min(
+            backup_rotation.DOCUMENT_MAX_BYTES,
+            search_query.QUERY_PAYLOAD_MAX_BYTES,
+        )
+        payload = json.loads(
+            backup_rotation.read_document_text(query_path, max_bytes=limit)
+        )
+    except JSON_PARSE_EXCEPTIONS:
+        return protected
+    if not isinstance(payload, dict):
+        return protected
+    raw_path = payload.get("blind_packet_path")
+    if isinstance(raw_path, str) and raw_path.strip():
+        candidate = Path(raw_path.strip())
+        if not candidate.is_absolute():
+            candidate = packet_dir.parent.parent / candidate
+        protected.add(candidate)
+    return protected
+
+
+def prune_review_packets(
+    packet_dir: Path,
+    *,
+    max_age_days: int,
+    protected: set[Path] | frozenset[Path] = frozenset(),
+    now: datetime | None = None,
+) -> list[Path]:
+    """Delete blind packets older than *max_age_days*; return what was pruned.
+
+    ``max_age_days <= 0`` disables pruning (the config's "never stale"
+    spelling). The newest packet and every protected path survive, so a
+    prepared-but-not-yet-imported review is never removed out from under its
+    importer; a packet and its ``.hmac`` sibling go together.
+    """
+    if max_age_days <= 0:
+        return []
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=max_age_days)
+    protected_paths: set[Path] = set()
+    for path in protected:
+        try:
+            protected_paths.add(path.resolve())
+        except (OSError, RuntimeError):
+            continue
+    try:
+        packets = sorted(
+            packet_dir.glob(_PACKET_GLOB),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError as exc:
+        logger.debug("Skipping review packet pruning for %s: %s", packet_dir, exc)
+        return []
+
+    pruned: list[Path] = []
+    for index, packet in enumerate(packets):
+        if index == 0:
+            continue
+        try:
+            if packet.resolve() in protected_paths:
+                continue
+            modified = datetime.fromtimestamp(packet.stat().st_mtime, UTC)
+        except (OSError, RuntimeError):
+            continue
+        if modified >= cutoff:
+            continue
+        try:
+            packet.unlink()
+            packet.with_suffix(".hmac").unlink(missing_ok=True)
+        except OSError as exc:
+            logger.debug("Could not prune stale review packet %s: %s", packet, exc)
+            continue
+        pruned.append(packet)
+    return pruned
 
 
 def validate_path_token(token: object, *, label: str) -> str:
@@ -73,6 +190,15 @@ def blind_packet_path(
     """
     token = validate_path_token(stamp, label="blind packet stamp")
     packet_dir = review_packet_dir(project_root_override=project_root_override)
+    # Prepare is the only writer of blind packets, so this prepare-only
+    # resolver is where retention is enforced: pruning here cannot race an
+    # import that is reading the directory (imports never call it), and the
+    # packet this run is about to write does not exist yet.
+    prune_review_packets(
+        packet_dir,
+        max_age_days=_holistic_max_age_days(packet_dir.parent),
+        protected=_referenced_review_packets(packet_dir),
+    )
     return packet_dir / f"review_packet_blind_{token}.json"
 
 
@@ -95,7 +221,7 @@ def legacy_blind_packet_path(
     """
     return (
         review_packet_dir(project_root_override=project_root_override).parent
-        / "review_packet_blind.json"
+        / _LEGACY_PACKET_NAME
     )
 
 
@@ -127,6 +253,7 @@ __all__ = [
     "blind_packet_path",
     "external_session_root",
     "legacy_blind_packet_path",
+    "prune_review_packets",
     "review_packet_dir",
     "runtime_project_root",
     "subagent_runs_dir",
