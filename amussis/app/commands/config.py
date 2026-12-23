@@ -45,7 +45,7 @@ from amussis.state_io import StateModel, work_items_of
 from amussis.app.commands.config_gates import (  # noqa: F401  (re-exported: one identity)
     _OPERATOR_LEVER_GATES, _PINNED_SET_REFUSALS, _LeverGate,
 )
-from amussis.app.commands.config_helpers import _usage_error
+from amussis.app.commands.config_helpers import _invalid_tag, _usage_error
 
 _SET_REFUSALS: dict[str, str] = {
     "ignore": (
@@ -155,7 +155,7 @@ def _config_show(args: argparse.Namespace):
             if usable and value == schema.default
             else ""
         )
-        invalid_tag = "" if usable else colorize(" (invalid, using default)", "yellow")
+        invalid_tag = _invalid_tag(usable, value, schema.default)
         print(f"  {key:<25} {display}{default_tag}{invalid_tag}{scope_tag}")
         print(colorize(f"  {'':25} {schema.description}", "dim"))
     print()

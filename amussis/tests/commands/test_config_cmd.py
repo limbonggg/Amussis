@@ -105,18 +105,19 @@ def test_config_show_default_tag_is_gated_on_usable(
 
 
 @pytest.mark.parametrize(
-    ("stored", "effective_display", "invalid_shown"),
+    ("stored", "effective_display", "expected_tag"),
     [
-        (92.5, "92.5", False),
-        ("92.5", "92.5", False),
-        (85.5, "85.5", False),
-        ("85.5", "85.5", False),
-        (150, "100.0", True),
-        ("banana", "85.0", True),
+        (92.5, "92.5", None),
+        ("92.5", "92.5", None),
+        (85.5, "85.5", None),
+        ("85.5", "85.5", None),
+        (150, "100.0", "(invalid, clamped)"),
+        (-5, "0.0", "(invalid, clamped)"),
+        ("banana", "85.0", "(invalid, using default)"),
     ],
 )
 def test_config_show_target_score_uses_consumer_coercion(
-    monkeypatch, capsys, stored, effective_display, invalid_shown
+    monkeypatch, capsys, stored, effective_display, expected_tag
 ):
     """`config show` agrees with coerce_target_score: floats/strings, clamp."""
     monkeypatch.setattr(
@@ -136,8 +137,15 @@ def test_config_show_target_score_uses_consumer_coercion(
         if "target_strict_score" in line
     )
     assert effective_display in line
-    assert ("invalid" in line) is invalid_shown
     assert "(default)" not in line
+    if expected_tag is None:
+        assert "invalid" not in line
+    else:
+        assert expected_tag in line
+        if expected_tag == "(invalid, clamped)":
+            assert "using default" not in line
+        else:
+            assert "clamped" not in line
 
 
 @pytest.mark.parametrize(
