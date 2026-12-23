@@ -28,6 +28,7 @@ from amussis.languages.typescript.fixers.syntax_scan import (
     collapse_blank_lines,
     extract_body_between_braces,
     find_balanced_end,
+    is_braceless_control_body,
 )
 from amussis.languages.typescript.fixers.useeffect import fix_dead_useeffect
 from amussis.languages.typescript.fixers.vars import fix_unused_vars
@@ -200,6 +201,125 @@ class TestCommonCollapseBlankLines:
         lines = ["x\n", "\n", "\n", "\n", "y\n"]
         result = collapse_blank_lines(lines)
         assert result == ["x\n", "\n", "y\n"]
+
+
+class TestIsBracelessControlBody:
+    """Tests for is_braceless_control_body()."""
+
+    @pytest.mark.parametrize(
+        ("lines", "index"),
+        [
+            pytest.param(
+                ["for (let i = 0;\n", "  i < 3;\n", "  i++)\n", "  body();\n"],
+                3,
+                id="multiline-for-semicolons",
+            ),
+            pytest.param(
+                ["if /* c */ (ready)\n", "  body();\n"],
+                1,
+                id="comment-between-keyword-and-paren",
+            ),
+            pytest.param(
+                ["if // note\n", "(ready)\n", "  body();\n"],
+                2,
+                id="line-comment-between-keyword-and-paren",
+            ),
+            pytest.param(
+                ["if\n", "(ready)\n", "  body();\n"],
+                2,
+                id="newline-between-keyword-and-paren",
+            ),
+            pytest.param(
+                ["setup(); if (ready)\n", "  body();\n"],
+                1,
+                id="same-line-prefix",
+            ),
+            pytest.param(
+                ["outer: for (let i = 0; i < 3; i++)\n", "  body();\n"],
+                1,
+                id="label-prefix",
+            ),
+            pytest.param(
+                ["if (\n", "  /a*/.test(input)\n", ")\n", "  body();\n"],
+                3,
+                id="regex-line-in-condition",
+            ),
+            pytest.param(
+                ["if (`text ;\n", "`)\n", "  body();\n"],
+                2,
+                id="template-semicolon",
+            ),
+            pytest.param(
+                ["if (`text {\n", "`)\n", "  body();\n"],
+                2,
+                id="template-brace",
+            ),
+            pytest.param(
+                ["if (`text }\n", "`)\n", "  body();\n"],
+                2,
+                id="template-close-brace",
+            ),
+            pytest.param(
+                ["/*\n", "note\n", "*/ if (ready)\n", "  body();\n"],
+                3,
+                id="comment-tail-before-header",
+            ),
+            pytest.param(
+                ["if (`a${`)`}` === value)\n", "  body();\n"],
+                1,
+                id="nested-template-with-parens",
+            ),
+            pytest.param(
+                [
+                    'const quote = "a\\"b";\n',
+                    'if (quote === "a\\"b")\n',
+                    "  body();\n",
+                ],
+                2,
+                id="escaped-quotes-in-string-and-condition",
+            ),
+            pytest.param(
+                ["if (ready)\n", "  // comment\n", "  /* c */\n", "  body();\n"],
+                3,
+                id="comments-between-header-and-body",
+            ),
+        ],
+    )
+    def test_detects_braceless_control_headers(self, lines, index):
+        assert is_braceless_control_body(lines, index) is True
+
+    @pytest.mark.parametrize(
+        ("lines", "index"),
+        [
+            pytest.param(
+                ["doWork(\n", "  value\n", ")\n", "body();\n"],
+                3,
+                id="multiline-call",
+            ),
+            pytest.param(
+                ["if (ready) doWork();\n", "body();\n"],
+                1,
+                id="statement-body-consumed",
+            ),
+            pytest.param(
+                ["if (ready);\n", "body();\n"],
+                1,
+                id="empty-statement-body",
+            ),
+            pytest.param(
+                ["do {\n", "} while (ready)\n", "body();\n"],
+                2,
+                id="do-while-tail",
+            ),
+            pytest.param(
+                ["obj.if(ready)\n", "body();\n"],
+                1,
+                id="member-call-named-if",
+            ),
+        ],
+    )
+    def test_rejects_closed_statements(self, lines, index):
+        assert is_braceless_control_body(lines, index) is False
 
 
 class TestCommonApplyFixer:
@@ -598,6 +718,36 @@ class TestFixUnusedVars:
         assert ts_file.read_text() == original
         assert result.entries == []
 
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("for (let i = 0;\n  i < 3;\n  i++)\n", id="multiline-for"),
+            pytest.param("if /* c */ (ready)\n", id="comment-before-paren"),
+            pytest.param("if\n(ready)\n", id="newline-before-paren"),
+            pytest.param("setup(); if (ready)\n", id="same-line-prefix"),
+            pytest.param("outer: for (let i = 0; i < 3; i++)\n", id="label-prefix"),
+            pytest.param("if (\n  /a*/.test(input)\n)\n", id="regex-condition"),
+            pytest.param("if (`text ;\n`)\n", id="template-semicolon"),
+            pytest.param("if (`text {\n`)\n", id="template-brace"),
+            pytest.param("if (`text }\n`)\n", id="template-close-brace"),
+            pytest.param("/*\nnote\n*/ if (ready)\n", id="comment-tail-header"),
+            pytest.param(
+                'const quote = "a\\"b";\nif (quote === "a\\"b")\n',
+                id="escaped-quotes",
+            ),
+        ],
+    )
+    def test_keeps_standalone_var_braceless_header_forms(self, tmp_path, header):
+        """Multiline, commented, prefixed and literal-bearing headers guard vars."""
+        ts_file = tmp_path / "header_forms.ts"
+        body_line = header.count("\n") + 1
+        original = f"{header}  var unused = track();\nafter();\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": body_line}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
     def test_removes_var_after_multiline_call_closing_paren(self, tmp_path):
         """A call closing in ``)`` is not a braceless control header."""
         ts_file = tmp_path / "call_tail.ts"
@@ -684,6 +834,37 @@ class TestFixUnusedVars:
         fix_unused_vars(entries, dry_run=False)
         assert "tag`hello`" in ts_file.read_text()
 
+    @pytest.mark.parametrize(
+        "initializer",
+        [
+            pytest.param("1.5.toString", id="numeric-member"),
+            pytest.param("1.5.foo", id="numeric-getter-member"),
+            pytest.param("42..foo", id="double-dot-member"),
+            pytest.param("42.`hi`", id="numeric-tagged-template"),
+        ],
+    )
+    def test_keeps_standalone_var_with_numeric_member_or_template(
+        self, tmp_path, initializer
+    ):
+        """Numeric member access and tagged templates are not pure literals."""
+        ts_file = tmp_path / "numeric_side_effect.ts"
+        original = f"const unused = {initializer};\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    @pytest.mark.parametrize("initializer", ["42", "1.5", "1e3", "0xff", "1_000n"])
+    def test_removes_standalone_var_with_numeric_literal(self, tmp_path, initializer):
+        """Pure numeric literals remain safe to remove."""
+        ts_file = tmp_path / "numeric_literal.ts"
+        ts_file.write_text(f"const unused = {initializer};\nkeep();\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == "keep();\n"
+        assert result.entries
+
     def test_dry_run(self, tmp_path):
         """dry_run=True does not modify files."""
         ts_file = tmp_path / "comp.ts"
@@ -736,6 +917,42 @@ class TestClassifyInitializer:
         assert classify_initializer(" 42;") is InitializerDisposition.REMOVABLE
         assert classify_initializer(" 'text';") is InitializerDisposition.REMOVABLE
         assert classify_initializer(" true;") is InitializerDisposition.REMOVABLE
+
+    @pytest.mark.parametrize(
+        "initializer",
+        [
+            " 42;",
+            " 1.5;",
+            " 1e3;",
+            " 0xff;",
+            " 0b1010;",
+            " 0o17;",
+            " 1_000n;",
+            " 42.;",
+            " .5;",
+        ],
+    )
+    def test_numeric_literals_are_removable(self, initializer):
+        """Every anchored numeric literal form is a pure expression."""
+        assert classify_initializer(initializer) is InitializerDisposition.REMOVABLE
+
+    @pytest.mark.parametrize(
+        ("initializer", "expected"),
+        [
+            (" 1.5.toString;", InitializerDisposition.KEEP),
+            (" 1.5.foo;", InitializerDisposition.KEEP),
+            (" 42..foo;", InitializerDisposition.KEEP),
+            (" 42.`hi`;", InitializerDisposition.KEEP),
+            (" 1.5.toString();", InitializerDisposition.REWRITE_AS_STATEMENT),
+            (" 42..foo();", InitializerDisposition.REWRITE_AS_STATEMENT),
+            (" 42.`hi`();", InitializerDisposition.REWRITE_AS_STATEMENT),
+        ],
+    )
+    def test_numeric_member_and_tagged_forms_are_not_removable(
+        self, initializer, expected
+    ):
+        """Member accesses and numeric-tagged templates are not pure literals."""
+        assert classify_initializer(initializer) is expected
 
 
 class TestFixDebugLogs:
@@ -1062,6 +1279,129 @@ class TestFixDebugLogs:
         ]
         fix_debug_logs(entries, dry_run=False)
         assert ts_file.read_text() == "const msg = zz;\n"
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("for (let i = 0;\n  i < 3;\n  i++)\n", id="multiline-for"),
+            pytest.param("if /* c */ (ready)\n", id="comment-before-paren"),
+            pytest.param("if\n(ready)\n", id="newline-before-paren"),
+            pytest.param("setup(); if (ready)\n", id="same-line-prefix"),
+            pytest.param("if (\n  /a*/.test(input)\n)\n", id="regex-condition"),
+            pytest.param("if (`text ;\n`)\n", id="template-semicolon"),
+            pytest.param("if (`text {\n`)\n", id="template-brace"),
+            pytest.param("if (`text }\n`)\n", id="template-close-brace"),
+            pytest.param("/*\nnote\n*/ if (ready)\n", id="comment-tail-header"),
+            pytest.param(
+                'const quote = "a\\"b";\nif (quote === "a\\"b")\n',
+                id="escaped-quotes",
+            ),
+        ],
+    )
+    def test_refuses_log_braceless_header_forms(self, tmp_path, header):
+        """Deleting a log body would re-bind the following statement."""
+        ts_file = tmp_path / "log_header_forms.ts"
+        log_line = header.count("\n") + 1
+        original = f"{header}  console.log('[DEBUG]', input);\nafter();\n"
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": log_line,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', input);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("for (let i = 0;\n  i < 3;\n  i++)\n", id="multiline-for"),
+            pytest.param("if /* c */ (ready)\n", id="comment-before-paren"),
+            pytest.param("if\n(ready)\n", id="newline-before-paren"),
+            pytest.param("setup(); if (ready)\n", id="same-line-prefix"),
+            pytest.param("if (\n  /a*/.test(input)\n)\n", id="regex-condition"),
+            pytest.param("if (`text ;\n`)\n", id="template-semicolon"),
+            pytest.param("if (`text {\n`)\n", id="template-brace"),
+            pytest.param("if (`text }\n`)\n", id="template-close-brace"),
+            pytest.param("/*\nnote\n*/ if (ready)\n", id="comment-tail-header"),
+            pytest.param(
+                'const quote = "a\\"b";\nif (quote === "a\\"b")\n',
+                id="escaped-quotes",
+            ),
+        ],
+    )
+    def test_keeps_dead_log_var_braceless_header_forms(self, tmp_path, header):
+        """The guarded dead-var declaration must not be rewritten or deleted."""
+        ts_file = tmp_path / "dead_header_forms.ts"
+        log_line = header.count("\n") + 2
+        ts_file.write_text(
+            f"{header}  var msg = track();\n"
+            "console.log('[DEBUG]', msg);\n"
+            "after();\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": log_line,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == (
+            f"{header}  var msg = track();\nafter();\n"
+        )
+
+    @pytest.mark.parametrize(
+        "initializer",
+        [
+            pytest.param("1.5.toString", id="numeric-member"),
+            pytest.param("42..foo", id="double-dot-member"),
+            pytest.param("42.`hi`", id="numeric-tagged-template"),
+        ],
+    )
+    def test_keeps_dead_log_var_with_numeric_member_or_template(
+        self, tmp_path, initializer
+    ):
+        """A dead log var whose initializer is not a pure literal survives."""
+        ts_file = tmp_path / "dead_numeric_side_effect.ts"
+        ts_file.write_text(
+            f"const msg = {initializer};\nconsole.log('[DEBUG]', msg);\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == f"const msg = {initializer};\n"
+
+    @pytest.mark.parametrize("initializer", ["42", "1.5", "0xff", "1_000n"])
+    def test_removes_dead_log_var_with_numeric_literal(self, tmp_path, initializer):
+        """Pure numeric dead log vars are still removed after the log."""
+        ts_file = tmp_path / "dead_numeric_literal.ts"
+        ts_file.write_text(
+            f"const msg = {initializer};\n"
+            "keep();\n"
+            "console.log('[DEBUG]', msg);\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == "keep();\n"
 
     def test_keeps_dead_log_var_braceless_body_behind_comment(self, tmp_path):
         """A comment line between header and body must not detach the body."""

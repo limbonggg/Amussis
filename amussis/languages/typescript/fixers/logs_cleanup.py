@@ -93,7 +93,18 @@ _CALL_RE = re.compile(r"[\w$\].)]\s*\(")
 # Initializers starting like these cannot become a bare expression statement:
 # they would parse as a block, a declaration or JSX instead.
 _NOT_A_STATEMENT_RE = re.compile(r"(?:\{|<|(?:async\s+)?function\b|class\b)")
-_NUMERIC_LITERAL_RE = re.compile(r"\d[\w.]*")
+_NUM_DIGITS = r"[0-9](?:_?[0-9])*"
+_DEC_INT = r"(?:0|[1-9](?:_?[0-9])*)"
+_NUMERIC_LITERAL_RE = re.compile(
+    rf"(?:"
+    rf"0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*n?"
+    rf"|0[bB][01](?:_?[01])*n?"
+    rf"|0[oO][0-7](?:_?[0-7])*n?"
+    rf"|{_DEC_INT}n"
+    rf"|{_DEC_INT}(?:\.(?:{_NUM_DIGITS})?)?(?:[eE][+-]?{_NUM_DIGITS})?"
+    rf"|\.{_NUM_DIGITS}(?:[eE][+-]?{_NUM_DIGITS})?"
+    rf")"
+)
 
 
 class InitializerDisposition(Enum):
