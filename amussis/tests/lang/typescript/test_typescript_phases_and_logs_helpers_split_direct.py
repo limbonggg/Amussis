@@ -27,7 +27,7 @@ def test_logs_cleanup_helpers_cover_comment_marking_dead_vars_and_block_cleanup(
 
     dead_lines = logs_cleanup_mod.find_dead_log_variables(
         [
-            "const dbg = token;\n",
+            "const dbg = 42;\n",
             "console.log(dbg);\n",
             "const keep = token;\n",
             "doSomething(keep);\n",

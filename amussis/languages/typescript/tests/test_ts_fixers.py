@@ -16,6 +16,10 @@ from amussis.languages.typescript.fixers.if_chain import (
 )
 from amussis.languages.typescript.fixers.imports import fix_unused_imports
 from amussis.languages.typescript.fixers.logs import fix_debug_logs
+from amussis.languages.typescript.fixers.logs_cleanup import (
+    InitializerDisposition,
+    classify_initializer,
+)
 from amussis.languages.typescript.fixers.params import (
     _is_param_context,
     fix_unused_params,
@@ -428,6 +432,40 @@ class TestFixUnusedVars:
         assert "alpha" in content
         assert "gamma" in content
 
+    def test_keeps_declaration_when_block_comment_continues_past_line(self, tmp_path):
+        """A trailing open block comment must not orphan the rest of the comment."""
+        ts_file = tmp_path / "comment.ts"
+        original = textwrap.dedent("""\
+            const unused = 1; /*
+             * comment
+             */
+            next();
+        """)
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+
+    def test_keeps_comment_glued_tagged_template(self, tmp_path):
+        """A comment between a tag and its template still makes it a call."""
+        ts_file = tmp_path / "tagged_comment.ts"
+        original = "const unused = tag/*keep*/`hello`;\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+
+    def test_rewrite_emits_leading_semicolon_for_asi(self, tmp_path):
+        """A bare statement must not continue the previous no-semicolon line."""
+        ts_file = tmp_path / "asi.ts"
+        ts_file.write_text(
+            "const base = load\n"
+            "const x = (makeClient)();\n"
+        )
+        entries = [{"file": str(ts_file), "name": "x", "line": 2}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == "const base = load\n;(makeClient)();\n"
+
     def test_remove_inline_destructuring_member(self, tmp_path):
         """A member in a single-line destructuring is removed."""
         ts_file = tmp_path / "comp.ts"
@@ -484,6 +522,168 @@ class TestFixUnusedVars:
         assert "unused" not in content
         assert "used" in content
 
+    def test_rewrites_standalone_var_with_call(self, tmp_path):
+        """An unused var whose initializer is a call keeps the call.
+
+        Deleting the declaration would delete the ``track()`` call's side
+        effect with it.
+        """
+        ts_file = tmp_path / "call.ts"
+        ts_file.write_text("const unused = track();\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "track();" in content
+        assert "const unused" not in content
+
+    def test_keeps_standalone_var_sharing_line_with_sibling_statement(self, tmp_path):
+        """A sibling statement on the declaration line must keep its binding."""
+        ts_file = tmp_path / "sibling.ts"
+        original = "const unused = track(); render(unused);\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    @pytest.mark.parametrize(
+        "header", ["if (ready)", "while (ready)", "else", "do", "} else"]
+    )
+    @pytest.mark.parametrize("initializer", ["track()", "42"])
+    def test_keeps_standalone_var_that_is_braceless_control_body(
+        self, tmp_path, header, initializer
+    ):
+        """Removing or rewriting a braceless body changes control flow."""
+        ts_file = tmp_path / "braceless.ts"
+        original = f"{header}\n  var unused = {initializer};\nafter();\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 2}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_keeps_standalone_var_with_await(self, tmp_path):
+        """Awaiting is a side effect: the declaration must survive."""
+        ts_file = tmp_path / "await.ts"
+        ts_file.write_text("const unused = await pending;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert "await pending" in ts_file.read_text()
+        assert result.skip_reasons == {"standalone_var_kept": 1}
+
+    def test_keeps_standalone_var_with_update(self, tmp_path):
+        """A ``++`` update mutates state: the declaration must survive."""
+        ts_file = tmp_path / "update.ts"
+        ts_file.write_text("const unused = counter++;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "counter++" in ts_file.read_text()
+
+    @pytest.mark.parametrize("comment", ["  // note", "  /* note */"])
+    @pytest.mark.parametrize("initializer", ["track()", "42"])
+    def test_keeps_standalone_var_braceless_body_behind_comment(
+        self, tmp_path, comment, initializer
+    ):
+        """Comment-only lines do not detach a braceless control body."""
+        ts_file = tmp_path / "braceless_comment.ts"
+        original = (
+            "if (ready)\n"
+            f"{comment}\n"
+            f"  var unused = {initializer};\n"
+            "after();\n"
+        )
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 3}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_removes_var_after_multiline_call_closing_paren(self, tmp_path):
+        """A call closing in ``)`` is not a braceless control header."""
+        ts_file = tmp_path / "call_tail.ts"
+        ts_file.write_text("doWork(\n  value\n)\nconst unused = 1;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 4}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == "doWork(\n  value\n)\n"
+
+    def test_keeps_standalone_var_braceless_multiline_header(self, tmp_path):
+        """A multiline control header still guards its braceless body."""
+        ts_file = tmp_path / "multiline_header.ts"
+        original = (
+            "if (\n"
+            "  ready &&\n"
+            "  enabled\n"
+            ")\n"
+            "  // note\n"
+            "  var unused = track();\n"
+            "after();\n"
+        )
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 6}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_keeps_standalone_var_braceless_header_with_regex_condition(
+        self, tmp_path
+    ):
+        """Regex parens and quotes must not hide a control header."""
+        ts_file = tmp_path / "regex_header.ts"
+        original = (
+            "const re = /['\"]/;\n"
+            "if (/\\)/.test(input))\n"
+            "  var unused = track();\n"
+            "after();\n"
+        )
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 3}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_keeps_standalone_var_braceless_header_after_jsx_apostrophe(
+        self, tmp_path
+    ):
+        """An earlier JSX apostrophe must not swallow the header line."""
+        ts_file = tmp_path / "tsx_header.ts"
+        original = (
+            "const el = <p>don't</p>;\n"
+            "if (ready)\n"
+            "  var unused = track();\n"
+            "after();\n"
+        )
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 3}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_keeps_standalone_var_with_getter(self, tmp_path):
+        """A member read may run a getter: the declaration must survive."""
+        ts_file = tmp_path / "getter.ts"
+        ts_file.write_text("const unused = store.value;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "store.value" in ts_file.read_text()
+
+    def test_keeps_standalone_var_with_bare_identifier(self, tmp_path):
+        """A bare identifier read may hit a global getter or throw; keep it."""
+        ts_file = tmp_path / "bare_identifier.ts"
+        original = "const unused = zz;\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.skip_reasons == {"standalone_var_kept": 1}
+
+    def test_keeps_standalone_var_with_tagged_template(self, tmp_path):
+        """A tagged template is a call: the declaration must survive."""
+        ts_file = tmp_path / "tagged.ts"
+        ts_file.write_text("const unused = tag`hello`;\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        fix_unused_vars(entries, dry_run=False)
+        assert "tag`hello`" in ts_file.read_text()
+
     def test_dry_run(self, tmp_path):
         """dry_run=True does not modify files."""
         ts_file = tmp_path / "comp.ts"
@@ -492,6 +692,50 @@ class TestFixUnusedVars:
         entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
         fix_unused_vars(entries, dry_run=True)
         assert ts_file.read_text() == original
+
+
+class TestClassifyInitializer:
+    """Tests for classify_initializer()."""
+
+    def test_refuses_declaration_sharing_line_with_sibling_statement(self):
+        """A `;` after the initializer means another statement shares the line."""
+        assert (
+            classify_initializer("load(); render(x);")
+            is InitializerDisposition.KEEP
+        )
+        assert (
+            classify_initializer("'a'; render(x);")
+            is InitializerDisposition.KEEP
+        )
+
+    def test_comment_does_not_join_tokens(self):
+        """A comment separates tokens: await/*x*/pending stays awaited."""
+        assert (
+            classify_initializer(" await/*x*/pending;")
+            is InitializerDisposition.KEEP
+        )
+
+    def test_block_comment_continuing_past_line_is_kept(self):
+        """An unclosed block comment means the declaration line is not whole."""
+        assert classify_initializer("1; /*") is InitializerDisposition.KEEP
+
+    def test_comment_glued_tagged_template_is_kept(self):
+        """A tagged template is a call even with a comment before the backtick."""
+        assert (
+            classify_initializer("tag/*keep*/`hello`;")
+            is InitializerDisposition.KEEP
+        )
+
+    def test_bare_identifier_is_kept(self):
+        """Reading a global identifier may invoke a getter or throw."""
+        assert classify_initializer(" zz;") is InitializerDisposition.KEEP
+        assert classify_initializer(" SOME_CONST;") is InitializerDisposition.KEEP
+
+    def test_literal_is_removable(self):
+        """Literals are provably side-effect free."""
+        assert classify_initializer(" 42;") is InitializerDisposition.REMOVABLE
+        assert classify_initializer(" 'text';") is InitializerDisposition.REMOVABLE
+        assert classify_initializer(" true;") is InitializerDisposition.REMOVABLE
 
 
 class TestFixDebugLogs:
@@ -549,17 +793,20 @@ class TestFixDebugLogs:
         assert "track(total)" in content
         assert "console.log" in content
 
-    def test_refuses_log_that_is_a_braceless_control_body(self, tmp_path):
-        """A log that is the body of a braceless ``if`` is refused.
+    @pytest.mark.parametrize(
+        "header", ["if (ready)", "else if (ready)", "while (ready)"]
+    )
+    def test_refuses_log_that_is_a_braceless_control_body(self, tmp_path, header):
+        """A log that is the body of a braceless control header is refused.
 
         Deleting it would re-bind the next statement under the header,
         silently changing control flow.
         """
         ts_file = tmp_path / "braceless.ts"
         ts_file.write_text(
-            textwrap.dedent("""\
+            textwrap.dedent(f"""\
             const ready = true;
-            if (ready)
+            {header}
               console.log('[DEBUG]', total);
             bar();
         """)
@@ -622,6 +869,296 @@ class TestFixDebugLogs:
         content = ts_file.read_text()
         assert "console.log" not in content
         assert "return 1;" in content
+
+    def test_rewrites_dead_log_var_with_call(self, tmp_path):
+        """Removing the log keeps the call in a dead declaration's initializer."""
+        ts_file = tmp_path / "dead_call.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = track();
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "track();" in content
+        assert "const msg" not in content
+
+    def test_keeps_dead_log_var_sharing_line_with_sibling_statement(self, tmp_path):
+        """A sibling statement on the declaration line must keep its binding."""
+        ts_file = tmp_path / "dead_sibling.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = load(); render(msg);
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "const msg = load(); render(msg);" in content
+        assert "console.log" not in content
+
+    @pytest.mark.parametrize(
+        ("header", "initializer"),
+        [("if (ready)", "track()"), ("else", "42"), ("do", "track()")],
+    )
+    def test_keeps_dead_log_var_that_is_braceless_control_body(
+        self, tmp_path, header, initializer
+    ):
+        """A dead variable that is a braceless body keeps its declaration."""
+        ts_file = tmp_path / "dead_braceless.ts"
+        ts_file.write_text(
+            f"{header}\n"
+            f"  var msg = {initializer};\n"
+            "console.log('[DEBUG]', msg);\n"
+            "after();\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert f"  var msg = {initializer};" in content
+        assert "console.log" not in content
+
+    def test_keeps_dead_log_var_with_comment_glued_await(self, tmp_path):
+        """Comment-separated await keeps the declaration intact."""
+        ts_file = tmp_path / "dead_await_comment.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = await/*keep*/pending;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "const msg = await/*keep*/pending;" in content
+        assert "console.log" not in content
+
+    def test_rewrite_emits_leading_semicolon_for_asi(self, tmp_path):
+        """A rewritten dead-var call must not continue the previous line."""
+        ts_file = tmp_path / "asi_log.ts"
+        ts_file.write_text(
+            "const base = load\n"
+            "const msg = track();\n"
+            "console.log('[DEBUG]', msg);\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == "const base = load\n;track();\n"
+
+    def test_keeps_dead_log_var_with_await(self, tmp_path):
+        """An awaited initializer is a side effect and must survive."""
+        ts_file = tmp_path / "dead_await.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = await pending;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert "await pending" in ts_file.read_text()
+
+    def test_keeps_dead_log_var_with_update(self, tmp_path):
+        """A ``++`` initializer mutates state and must survive."""
+        ts_file = tmp_path / "dead_update.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = seq++;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert "seq++" in ts_file.read_text()
+
+    def test_keeps_dead_log_var_with_getter(self, tmp_path):
+        """A member read may run a getter and must survive."""
+        ts_file = tmp_path / "dead_getter.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = store.value;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert "store.value" in ts_file.read_text()
+
+    def test_keeps_dead_log_var_with_bare_identifier(self, tmp_path):
+        """A bare identifier initializer may trigger a getter or throw."""
+        ts_file = tmp_path / "dead_bare_identifier.ts"
+        ts_file.write_text(
+            textwrap.dedent("""\
+            const msg = zz;
+            console.log('[DEBUG]', msg);
+        """)
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == "const msg = zz;\n"
+
+    def test_keeps_dead_log_var_braceless_body_behind_comment(self, tmp_path):
+        """A comment line between header and body must not detach the body."""
+        ts_file = tmp_path / "dead_braceless_comment.ts"
+        ts_file.write_text(
+            "if (ready)\n"
+            "  // note\n"
+            "  var msg = track();\n"
+            "console.log('[DEBUG]', msg);\n"
+            "after();\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 4,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "  var msg = track();" in content
+        assert "console.log" not in content
+
+    def test_keeps_dead_log_var_braceless_header_with_regex_condition(
+        self, tmp_path
+    ):
+        """Regex parens inside an if condition keep the dead var guarded."""
+        ts_file = tmp_path / "dead_regex_header.ts"
+        ts_file.write_text(
+            "if (/\\)/.test(input))\n"
+            "  var msg = track();\n"
+            "console.log('[DEBUG]', msg);\n"
+            "after();\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "  var msg = track();" in content
+        assert "console.log" not in content
+
+    def test_keeps_dead_log_var_braceless_header_after_regex_quote(
+        self, tmp_path
+    ):
+        """An earlier regex quote must not swallow a later control header."""
+        ts_file = tmp_path / "dead_regex_quote.ts"
+        ts_file.write_text(
+            "const re = /['\"]/;\n"
+            "if (ready)\n"
+            "  var msg = track();\n"
+            "console.log('[DEBUG]', msg);\n"
+            "after();\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 4,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', msg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "  var msg = track();" in content
+        assert "console.log" not in content
+
+    @pytest.mark.parametrize("comment", ["  // note", "  /* note */"])
+    def test_refuses_log_that_is_braceless_body_behind_comment(
+        self, tmp_path, comment
+    ):
+        """A comment between control header and log does not detach the log."""
+        ts_file = tmp_path / "braceless_comment_log.ts"
+        original = (
+            "const ready = true;\n"
+            "if (ready)\n"
+            f"{comment}\n"
+            "  console.log('[DEBUG]', total);\n"
+            "bar();\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 4,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', total);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
 
     def test_removes_orphaned_debug_comment(self, tmp_path):
         """A preceding // DEBUG comment is removed along with the log."""

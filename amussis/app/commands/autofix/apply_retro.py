@@ -182,7 +182,7 @@ _SKIP_REASON_LABELS = {
     "rest_element": "has ...rest (removing changes rest contents)",
     "array_destructuring": "array destructuring (positional — can't remove)",
     "function_param": "function/callback parameter (use `fix unused-params` to prefix with _)",
-    "standalone_var_with_call": "standalone variable with function call (may have side effects)",
+    "standalone_var_kept": "standalone variable kept (cannot be safely removed or rewritten)",
     "no_destr_context": "destructuring member without context",
     "out_of_range": "line out of range (stale data?)",
     "other": "other patterns (needs manual review)",

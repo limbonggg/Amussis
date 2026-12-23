@@ -21,6 +21,7 @@ from amussis.languages.typescript.fixers.logs_context import (
 from amussis.languages.typescript.fixers.syntax_scan import (
     collapse_blank_lines,
     find_balanced_end,
+    is_braceless_control_body,
 )
 
 
@@ -46,21 +47,7 @@ def fix_debug_logs(
             # Guard: a log that is the whole body of a braceless
             # control header must not be deleted — the next statement
             # would silently fall under the header.
-            prev = next(
-                (
-                    lines[idx].rstrip()
-                    for idx in range(start - 1, -1, -1)
-                    if lines[idx].strip()
-                ),
-                None,
-            )
-            if prev is not None and (
-                (
-                    prev.endswith(")")
-                    and not prev.endswith((";", "{", "}"))
-                )
-                or re.fullmatch(r"(?:else|do)\s*", prev)
-            ):
+            if is_braceless_control_body(lines, start):
                 print(
                     colorize(
                         (
