@@ -21,8 +21,14 @@ from amussis.languages._framework.base.parse_helpers import (
 DART_FILE_EXCLUSIONS = ["build", ".dart_tool", ".fvm", ".git", "node_modules"]
 
 _FUNC_DECL_RE = re.compile(
-    r"(?m)^\s*"
-    r"(?:(?:@[\w\.\(\),<>\s]++)\s*+)*"
+    r"(?m)^[ \t]*"
+    # An annotation is ``@name`` or ``@name(args)`` and must never consume
+    # past its own argument list: a ``\s``-and-``\w`` class here swallowed
+    # a same-line ``void f()`` into the annotation and lost the function.
+    # Generic arguments and one level of nested parentheses (``@Foo(Bar())``,
+    # ``@JsonKey(converters: [Conv()])``) stay inside the annotation.
+    r"(?:@[\w.]++(?:<[^<>()]*>)?"
+    r"(?:\((?:[^()]++|\([^()]*\))*\))?[ \t]*+)*"
     r"(?:(?:external|static|final|const|factory|late|required|covariant)\s++)*"
     r"(?:[A-Za-z_]\w*(?:<[^>{}]+>)?\??\s++)?"
     r"([A-Za-z_]\w*)\s*+\(([^)]*)\)\s*+(?:async\s*+)?(=>|\{)"

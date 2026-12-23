@@ -143,13 +143,74 @@ def test_auto_detect_lang_refuses_a_tie_with_no_source_files(monkeypatch, tmp_pa
     cfg_by_name["typescript"].file_finder = lambda _root: ["index.ts"]
     assert lang_resolution_mod.auto_detect_lang(tmp_path) == "typescript"
 
+
+def test_auto_detect_lang_restricts_marker_bonus_to_source_dependent_markers(
+    monkeypatch, tmp_path
+):
+    """A unique pyproject.toml must not outvote hundreds of JS source files."""
+    (tmp_path / "package.json").write_text("{}\n")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+
+    monkeypatch.setattr(
+        registry_state._STATE,
+        "registry",
+        {"javascript": object(), "typescript": object(), "python": object()},
+    )
+    monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    cfg_by_name = {
+        "javascript": SimpleNamespace(
+            detect_markers=["package.json"],
+            file_finder=lambda _root: ["a.js"] * 500,
+        ),
+        "typescript": SimpleNamespace(
+            detect_markers=["package.json", "tsconfig.json"],
+            file_finder=lambda _root: [],
+        ),
+        "python": SimpleNamespace(
+            detect_markers=["pyproject.toml"],
+            file_finder=lambda _root: ["main.py"],
+        ),
+    }
+    monkeypatch.setattr(
+        lang_resolution_mod,
+        "make_lang_config",
+        lambda name, _cfg_cls: cfg_by_name[name],
+    )
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) == "javascript"
+
+
+def test_auto_detect_lang_cold_with_tsconfig_matches_warm_answer(tmp_path):
+    """The cold shortcut must defer when a source-dependent marker is present."""
+    root = tmp_path / "mixed"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (root / "tsconfig.json").write_text("{}\n")
+    (root / "app.ts").write_text("export const x = 1;\n")
+
+    code = (
+        "import json, os, sys;"
+        f"sys.path.insert(0, {str(REPO_ROOT)!r});"
+        "os.environ.pop('AMUSSIS_ROOT', None);"
+        "from pathlib import Path;"
+        "from amussis.languages._framework.registry import resolution, state;"
+        f"d = resolution.auto_detect_lang(Path({str(root)!r}));"
+        "print(json.dumps({'detected': d, 'keys': len(state.all_keys())}))"
+    )
+    proc = _fresh_interpreter(code)
+    assert proc.returncode == 0, proc.stderr[:2000]
+    payload = json.loads(proc.stdout)
+    assert payload["detected"] == "typescript"
+    assert payload["keys"] > 1
+
+
 def test_auto_detect_lang_real_registry_acceptance_cases(tmp_path):
     """Cold, the measured cases keep their answers (one interpreter each).
 
     ``Cargo.toml`` alone must still detect ``rust``: one marker is evidence of
-    intent, and the static shortcut answers it after loading exactly one
-    plugin.  The refusal this file pins is only about *competing* markers with
-    nothing behind them.
+    intent, but no source file carries it, so the static shortcut declines and
+    the dynamic path keeps the answer.  A single marker with sources behind it
+    (``pyproject.toml + main.py``) still takes the one-plugin shortcut.
     """
     cases = [
         ("package.json + index.ts", {"package.json": "{}\n", "index.ts": "export const x = 1;\n"}, "typescript"),
@@ -177,7 +238,78 @@ def test_auto_detect_lang_real_registry_acceptance_cases(tmp_path):
         assert payload["detected"] == expected, label
 
         if label == "Cargo.toml alone":
+            assert payload["keys"] > 1, label
+        if label == "pyproject.toml + main.py":
             assert payload["keys"] == 1, label
+
+
+def test_auto_detect_lang_cold_pyproject_with_js_sources_matches_warm_answer(tmp_path):
+    """Zero-source Python must not answer before the dynamic path can see JS.
+
+    A directory with ``pyproject.toml`` + ``app.js`` has no Python sources.
+    The static shortcut used to answer ``python`` cold, while a second call in
+    the same process (registry populated -> dynamic path) answered
+    ``javascript``.  Cold, warm, and a preloaded dynamic path must agree.
+    """
+    root = tmp_path / "mixed_py_js"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (root / "app.js").write_text("const x = 1;\n")
+
+    cold_code = (
+        "import json, os, sys;"
+        f"sys.path.insert(0, {str(REPO_ROOT)!r});"
+        "os.environ.pop('AMUSSIS_ROOT', None);"
+        "from pathlib import Path;"
+        "from amussis.languages._framework.registry import resolution, state;"
+        "root = Path(os.environ['TARGET_ROOT']);"
+        "cold = resolution.auto_detect_lang(root);"
+        "second = resolution.auto_detect_lang(root);"
+        "print(json.dumps({'cold': cold, 'second': second,"
+        " 'keys': len(state.all_keys())}))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", cold_code],
+        cwd=REPO_ROOT,
+        env={
+            **os.environ,
+            **child_sandbox_env(),
+            "TARGET_ROOT": str(root),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr[:2000]
+    cold_payload = json.loads(proc.stdout)
+    assert cold_payload["cold"] == "javascript"
+    assert cold_payload["second"] == "javascript"
+    assert cold_payload["keys"] > 1, "the zero-source static shortcut declined"
+
+    dynamic_code = (
+        "import json, os, sys;"
+        f"sys.path.insert(0, {str(REPO_ROOT)!r});"
+        "os.environ.pop('AMUSSIS_ROOT', None);"
+        "from pathlib import Path;"
+        "from amussis.languages._framework.registry import discovery, resolution;"
+        "discovery.load_all();"
+        "root = Path(os.environ['TARGET_ROOT']);"
+        "print(json.dumps({'dynamic': resolution.auto_detect_lang(root)}))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", dynamic_code],
+        cwd=REPO_ROOT,
+        env={
+            **os.environ,
+            **child_sandbox_env(),
+            "TARGET_ROOT": str(root),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr[:2000]
+    dynamic_payload = json.loads(proc.stdout)
+    assert dynamic_payload["dynamic"] == cold_payload["cold"] == "javascript"
+
 
 def test_auto_detect_lang_markerless_fallback(monkeypatch, tmp_path):
     monkeypatch.setattr(

@@ -12,7 +12,7 @@ from amussis.languages._framework.base.shared_phases import (
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages.dart.detectors.deps import build_dep_graph
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 DART_COMPLEXITY_SIGNALS = [
     ComplexitySignal(

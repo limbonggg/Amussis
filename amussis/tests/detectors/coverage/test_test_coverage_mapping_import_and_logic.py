@@ -1067,3 +1067,42 @@ def test_naming_based_mapping_plural_hook_absent_is_noop():
     tests = {"src/widget.test.ts"}
     tested = naming_based_mapping(tests, production, "typescript")
     assert "src/other.ts" not in tested
+
+
+def test_resolution_context_is_scoped_to_the_owning_hook_module() -> None:
+    from types import SimpleNamespace
+
+    import amussis.engine.detectors.test_coverage.mapping.imports as imports_mod
+
+    built: list[str] = []
+
+    def _module(name: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            build_resolution_index=(
+                lambda production, name=name: built.append(name)
+                or {name: production}
+            ),
+            resolve_barrel_reexports=lambda *args, **kwargs: set(),
+        )
+
+    class _Reader:
+        def __call__(self, path: str) -> None:
+            del path
+
+    production = {"src/app.py"}
+    reader = _Reader()
+    first_mod = _module("python")
+    second_mod = _module("typescript")
+
+    first = imports_mod._resolution_context(first_mod, production, reader)
+    second = imports_mod._resolution_context(second_mod, production, reader)
+    again = imports_mod._resolution_context(first_mod, production, reader)
+
+    assert first is not None
+    assert second is not None
+    assert second is not first
+    assert first.path_index == {"python": production}
+    assert second.path_index == {"typescript": production}
+    assert built == ["python", "typescript", "python"]
+    assert again is not first
+    assert again.path_index == {"python": production}

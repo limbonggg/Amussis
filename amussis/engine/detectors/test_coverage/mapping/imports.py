@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 from .._lang_loader import (
@@ -69,6 +71,77 @@ def _discover_additional_test_mapping_files(
     return result
 
 
+_CONTEXT_ATTR = "_amussis_import_resolution_context"
+
+
+class _ImportResolutionContext:
+    """Resolution state shared by every hook call of one detector pass.
+
+    ``pass_reader`` hands out one stable reader per context for a whole pass,
+    and its identity is the documented cache key language hooks use. Hanging
+    the index and memos off that reader keeps them scoped to the pass without
+    a module-global cache that would leak entries across scans.
+    """
+
+    __slots__ = ("memo", "mod", "path_index", "production_files")
+
+    def __init__(
+        self,
+        mod: object,
+        production_files: set[str],
+        path_index: object | None,
+    ) -> None:
+        self.mod = mod
+        self.production_files = production_files
+        self.path_index = path_index
+        self.memo: dict[object, object] = {}
+
+
+@lru_cache(maxsize=None)
+def _accepts_keyword(hook: object, keyword: str) -> bool:
+    """Whether a language hook takes an optional keyword; memoized per hook."""
+    if not callable(hook):
+        return False
+    try:
+        return keyword in inspect.signature(hook).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _resolution_context(
+    mod: object,
+    production_files: set[str],
+    read_text_fn: Callable[[str], str | None] | None,
+) -> _ImportResolutionContext | None:
+    """Per-pass context for one production set, or None when nothing is shared.
+
+    The context lives on the stable pass reader, so every test file of a scan
+    reuses one production index and one barrel-expansion memo. It is never
+    stored in a module global: when the pass ends the reader dies and the
+    context with it.
+    """
+    if read_text_fn is None:
+        return None
+    existing = getattr(read_text_fn, _CONTEXT_ATTR, None)
+    if (
+        isinstance(existing, _ImportResolutionContext)
+        and existing.production_files is production_files
+        and existing.mod is mod
+    ):
+        return existing
+    builder = getattr(mod, "build_resolution_index", None)
+    path_index = builder(production_files) if callable(builder) else None
+    barrel_resolver = getattr(mod, "resolve_barrel_reexports", None)
+    if path_index is None and not _accepts_keyword(barrel_resolver, "memo"):
+        return None
+    context = _ImportResolutionContext(mod, production_files, path_index)
+    try:
+        setattr(read_text_fn, _CONTEXT_ATTR, context)
+    except (AttributeError, TypeError):
+        pass
+    return context
+
+
 def _resolve_import(
     spec: str,
     test_path: str,
@@ -76,16 +149,18 @@ def _resolve_import(
     lang_name: str | None,
     *,
     read_text_fn: Callable[[str], str | None] | None = None,
+    resolution_context: _ImportResolutionContext | None = None,
 ) -> str | None:
     mod = _load_lang_test_coverage_module(lang_name)
     resolver = getattr(mod, "resolve_import_spec", None)
-    if callable(resolver):
-        if read_text_fn is not None and accepts_read_text_fn(resolver):
-            return resolver(
-                spec, test_path, production_files, read_text_fn=read_text_fn
-            )
-        return resolver(spec, test_path, production_files)
-    return None
+    if not callable(resolver):
+        return None
+    kwargs: dict[str, object] = {}
+    if read_text_fn is not None and accepts_read_text_fn(resolver):
+        kwargs["read_text_fn"] = read_text_fn
+    if resolution_context is not None and _accepts_keyword(resolver, "path_index"):
+        kwargs["path_index"] = resolution_context.path_index
+    return resolver(spec, test_path, production_files, **kwargs)
 
 
 def _resolve_barrel_reexports(
@@ -94,19 +169,26 @@ def _resolve_barrel_reexports(
     lang_name: str | None = None,
     *,
     read_text_fn: Callable[[str], str | None] | None = None,
+    resolution_context: _ImportResolutionContext | None = None,
 ) -> set[str]:
     """Resolve one-hop re-exports using language-specific helpers."""
     if lang_name is None:
         lang_name = _infer_lang_name({filepath}, production_files)
     mod = _load_lang_test_coverage_module(lang_name)
     resolver = getattr(mod, "resolve_barrel_reexports", None)
-    if callable(resolver):
-        if read_text_fn is not None and accepts_read_text_fn(resolver):
-            return resolver(
-                filepath, production_files, read_text_fn=read_text_fn
-            )
-        return resolver(filepath, production_files)
-    return set()
+    if not callable(resolver):
+        return set()
+    if resolution_context is None:
+        resolution_context = _resolution_context(mod, production_files, read_text_fn)
+    kwargs: dict[str, object] = {}
+    if read_text_fn is not None and accepts_read_text_fn(resolver):
+        kwargs["read_text_fn"] = read_text_fn
+    if resolution_context is not None:
+        if _accepts_keyword(resolver, "path_index"):
+            kwargs["path_index"] = resolution_context.path_index
+        if _accepts_keyword(resolver, "memo"):
+            kwargs["memo"] = resolution_context.memo
+    return resolver(filepath, production_files, **kwargs)
 
 
 def _parse_test_imports(
@@ -135,6 +217,7 @@ def _parse_test_imports(
     if callable(extract_dynamic):
         specs.extend(extract_dynamic(content))
     reader = pass_reader("coverage_import_mapping_resolve")
+    resolution_context = _resolution_context(mod, production_files, reader)
     seen: set[str] = set()
     for spec in specs:
         if not spec or spec in seen:
@@ -142,12 +225,21 @@ def _parse_test_imports(
         seen.add(spec)
 
         resolved = _resolve_import(
-            spec, test_path, production_files, lang_name, read_text_fn=reader
+            spec,
+            test_path,
+            production_files,
+            lang_name,
+            read_text_fn=reader,
+            resolution_context=resolution_context,
         )
         if resolved:
             tested.add(resolved)
             tested |= _resolve_barrel_reexports(
-                resolved, production_files, lang_name, read_text_fn=reader
+                resolved,
+                production_files,
+                lang_name,
+                read_text_fn=reader,
+                resolution_context=resolution_context,
             )
             continue
 
@@ -166,6 +258,7 @@ def _parse_test_imports(
                     production_files,
                     lang_name,
                     read_text_fn=reader,
+                    resolution_context=resolution_context,
                 )
                 break
 

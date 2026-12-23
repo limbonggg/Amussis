@@ -25,7 +25,7 @@ import amussis.languages.typescript.detectors.deps as deps_detector_mod
 import amussis.languages.typescript.detectors.facade as facade_detector_mod
 import amussis.languages.typescript.detectors.patterns.analysis as patterns_detector_mod
 from amussis.languages.typescript.phases_config import TS_SKIP_DIRS, TS_SKIP_NAMES
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def detect_single_use(

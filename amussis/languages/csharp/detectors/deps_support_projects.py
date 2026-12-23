@@ -4,19 +4,52 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 try:
     import defusedxml.ElementTree as _element_tree
+
+    _DEFUSED_XML = True
 except ModuleNotFoundError:  # pragma: no cover
     import xml.etree.ElementTree as _element_tree  # nosec B405
-from pathlib import Path
 
+    _DEFUSED_XML = False
+
+from amussis.base.discovery.backup_rotation import (
+    DocumentTooLargeError,
+    read_document_bytes,
+    read_document_text,
+)
 from amussis.base.discovery.file_paths import resolve_path
+from amussis.base.discovery.paths import is_within
 from amussis.languages.csharp.extractors import CSHARP_FILE_EXCLUSIONS
+
+if TYPE_CHECKING:
+    from xml.etree.ElementTree import Element
 
 logger = logging.getLogger(__name__)
 ET = _element_tree
+_FALLBACK_WARNING_EMITTED = False
 
+
+def _warn_stdlib_fallback_once() -> None:  # pragma: no cover
+    """Warn once on the first parse that runs without defusedxml."""
+    global _FALLBACK_WARNING_EMITTED
+    if _FALLBACK_WARNING_EMITTED:
+        return
+    _FALLBACK_WARNING_EMITTED = True
+    logger.warning(
+        "defusedxml is not installed; .csproj parsing falls back to the "
+        "standard-library XML parser, which does not defuse entity expansion. "
+        "Install the csharp-xml extra to harden it."
+    )
+
+MAX_CSPROJ_BYTES = 4 * 1024 * 1024
+MAX_PROJECT_ASSETS_BYTES = 16 * 1024 * 1024
+
+_FORBIDDEN_XML_DECLARATION = re.compile(rb"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 _PROJECT_EXCLUSIONS = set(CSHARP_FILE_EXCLUSIONS) | {".git"}
 
 
@@ -27,21 +60,86 @@ def is_excluded_path(path: Path) -> bool:
 
 def find_csproj_files(path: Path) -> list[Path]:
     """Find .csproj files under path, excluding build artifact directories."""
+    try:
+        root = path.resolve()
+    except (OSError, RuntimeError) as exc:
+        logger.debug("Skipping unresolvable scan root %s: %s", path, exc)
+        return []
+
     found: list[Path] = []
-    for candidate in path.rglob("*.csproj"):
-        if is_excluded_path(candidate):
+    for candidate in root.rglob("*.csproj"):
+        if is_excluded_path(candidate.relative_to(root)):
             continue
-        found.append(candidate.resolve())
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            logger.debug("Skipping unresolvable project file %s: %s", candidate, exc)
+            continue
+        if not is_within(resolved, root) or not resolved.is_file():
+            continue
+        found.append(resolved)
     return sorted(found)
+
+
+def _parse_csproj_root(csproj_file: Path) -> Element | None:
+    """Parse a .csproj root element with size and DTD/entity hardening."""
+    try:
+        if csproj_file.stat().st_size > MAX_CSPROJ_BYTES:
+            logger.debug(
+                "Skipping oversized project file %s (limit %d bytes)",
+                csproj_file,
+                MAX_CSPROJ_BYTES,
+            )
+            return None
+        raw = read_document_bytes(csproj_file, max_bytes=MAX_CSPROJ_BYTES)
+    except (OSError, DocumentTooLargeError) as exc:
+        logger.debug("Skipping unreadable project file %s: %s", csproj_file, exc)
+        return None
+
+    if _DEFUSED_XML:
+        try:
+            return ET.fromstring(
+                raw,
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            )
+        except (ET.ParseError, ValueError) as exc:
+            # DefusedXmlException (DTDForbidden/EntitiesForbidden) subclasses
+            # ValueError, so entity declarations are refused without escaping.
+            logger.debug(
+                "Skipping unsafe or malformed project file %s: %s",
+                csproj_file,
+                exc,
+            )
+            return None
+
+    _warn_stdlib_fallback_once()
+    if b"\x00" in raw:
+        logger.debug(
+            "Skipping project file %s with NUL bytes (unsupported XML encoding)",
+            csproj_file,
+        )
+        return None
+    if _FORBIDDEN_XML_DECLARATION.search(raw):
+        logger.debug(
+            "Skipping project file %s with a DTD or entity declaration",
+            csproj_file,
+        )
+        return None
+    try:
+        return ET.fromstring(raw)
+    except (ET.ParseError, ValueError) as exc:
+        logger.debug("Skipping malformed project file %s: %s", csproj_file, exc)
+        return None
 
 
 def parse_csproj_references(csproj_file: Path) -> tuple[set[Path], str | None]:
     """Parse ProjectReference includes and optional RootNamespace."""
     refs: set[Path] = set()
     root_ns: str | None = None
-    try:
-        root = ET.parse(csproj_file).getroot()
-    except (ET.ParseError, OSError):
+    root = _parse_csproj_root(csproj_file)
+    if root is None:
         return refs, root_ns
 
     for elem in root.iter():
@@ -96,11 +194,35 @@ def resolve_project_ref_path(raw_ref: str, base_dirs: tuple[Path, ...]) -> Path 
 def parse_project_assets_references(csproj_file: Path) -> set[Path]:
     """Parse project refs from obj/project.assets.json, if available."""
     assets_file = csproj_file.parent / "obj" / "project.assets.json"
-    if not assets_file.exists():
+    if assets_file.is_symlink() or not assets_file.is_file():
         return set()
     try:
-        payload = json.loads(assets_file.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        project_dir = csproj_file.parent.resolve(strict=True)
+        resolved_assets = assets_file.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        logger.debug("Skipping unresolvable assets file %s: %s", assets_file, exc)
+        return set()
+    if not is_within(resolved_assets, project_dir):
+        logger.debug(
+            "Skipping assets file %s outside project directory %s",
+            resolved_assets,
+            project_dir,
+        )
+        return set()
+    try:
+        if resolved_assets.stat().st_size > MAX_PROJECT_ASSETS_BYTES:
+            logger.debug(
+                "Skipping oversized assets file %s (limit %d bytes)",
+                resolved_assets,
+                MAX_PROJECT_ASSETS_BYTES,
+            )
+            return set()
+        payload = json.loads(
+            read_document_text(
+                resolved_assets, max_bytes=MAX_PROJECT_ASSETS_BYTES
+            )
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, DocumentTooLargeError):
         return set()
     if not isinstance(payload, dict):
         return set()

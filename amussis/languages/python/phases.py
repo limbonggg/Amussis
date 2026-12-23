@@ -40,7 +40,7 @@ from amussis.languages.python.phases_runtime import (
     run_phase_coupling,
     run_phase_structural,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 PY_COMPLEXITY_SIGNALS = [

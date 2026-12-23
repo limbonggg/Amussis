@@ -25,7 +25,7 @@ from amussis.languages._framework.base.types_shared import (
     CoverageStatus,
     PHASE_FAILURE_REASON,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def _boilerplate_zone_key(filepath: object, scan_root: Path | None) -> str:

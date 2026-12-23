@@ -15,7 +15,7 @@ from amussis.languages._framework.base.types import (
     LangRuntimeContract,
 )
 from amussis.languages._framework.generic_parts.tool_factories import make_tool_phase
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 from .detection import detect_ecosystem_frameworks
 from .registry import ensure_builtin_specs_loaded, list_framework_specs

@@ -25,7 +25,7 @@ from amussis.languages.cxx._helpers import build_cxx_dep_graph
 from amussis.languages.cxx.detectors.security_tools import CPPCHECK_CAPABILITIES
 from amussis.languages.cxx.extractors import CXX_HEADER_EXTENSIONS, find_cxx_files
 from amussis.languages.cxx.tool_argv import run_tool_argv
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 CXX_COMPLEXITY_SIGNALS = [
     ComplexitySignal("includes", r"(?m)^\s*#include\s+", weight=1, threshold=20),

@@ -13,6 +13,10 @@ from .lang_markers import LANG_MARKERS
 
 
 _MARKER_GLOB_CHARS = ("*", "?", "[")
+# Compiler config that JavaScript projects keep too: its presence alone does
+# not prove TypeScript sources, so the static shortcut defers it to the
+# dynamic path, which counts sources.
+_SOURCE_DEPENDENT_MARKERS = frozenset({"tsconfig.json"})
 
 
 def make_lang_config(name: str, cfg_cls: type) -> LangConfig:
@@ -75,8 +79,10 @@ def auto_detect_lang(
     ``config.json`` while the user-plugin trust gate runs.
 
     When multiple config files are present (e.g. package.json + pyproject.toml),
-    counts actual source files to pick the dominant language instead of relying
-    on first-match ordering.
+    a language matching a source-dependent marker no other candidate matches
+    (tsconfig.json for TypeScript) is preferred, but only while it finds at
+    least one source file; otherwise actual source-file counts pick the
+    dominant language instead of first-match ordering.
 
     Cold path: while the registry is still empty, a project whose root matches
     exactly one language's markers is answered from the static
@@ -95,31 +101,80 @@ def auto_detect_lang(
     load_all(read_only=read_only)
     candidates: list[str] = []
     configs: dict[str, LangConfig] = {}
+    found_markers: dict[str, set[str]] = {}
 
     for lang_name, obj in state.all_items():
         cfg = obj if isinstance(obj, LangConfig) else make_lang_config(lang_name, obj)
         configs[lang_name] = cfg
         markers = getattr(cfg, "detect_markers", []) or []
-        if markers and any(_detect_marker_exists(project_root, marker) for marker in markers):
+        found = {
+            marker for marker in markers if _detect_marker_exists(project_root, marker)
+        }
+        if found:
             candidates.append(lang_name)
+            found_markers[lang_name] = found
 
     if not candidates:
-        best, best_count = None, 0
-        for lang_name in sorted(configs):
-            count = _file_count(configs[lang_name], project_root)
-            if count > best_count:
-                best, best_count = lang_name, count
+        best, best_count = _best_source_language(configs, project_root)
         return best if best_count > 0 else None
 
     if len(candidates) == 1:
-        return candidates[0]
+        only = candidates[0]
+        if _file_count(configs[only], project_root) > 0:
+            return only
+        best, best_count = _best_source_language(
+            configs, project_root, exclude=only
+        )
+        if best_count > 0:
+            return best
+        # No language has sources at all. A marker that does not prove sources
+        # (tsconfig.json) is not a project on its own; a source-independent
+        # marker (pyproject.toml) is kept so the scan refusal can name it and
+        # the marker files that selected it.
+        if found_markers.get(only, set()) <= _SOURCE_DEPENDENT_MARKERS:
+            return None
+        return only
 
+    file_counts = {
+        lang_name: _file_count(configs[lang_name], project_root)
+        for lang_name in candidates
+    }
+    marker_claims: dict[str, int] = {}
+    for markers in found_markers.values():
+        for marker in markers:
+            marker_claims[marker] = marker_claims.get(marker, 0) + 1
+    specific = [
+        lang_name
+        for lang_name in candidates
+        if file_counts[lang_name] > 0
+        and any(
+            marker in _SOURCE_DEPENDENT_MARKERS
+            and marker_claims[marker] == 1
+            for marker in found_markers[lang_name]
+        )
+    ]
+    pool = specific or [
+        lang_name for lang_name in candidates if file_counts[lang_name] > 0
+    ]
     best, best_count = None, 0
-    for lang_name in sorted(candidates):
-        count = _file_count(configs[lang_name], project_root)
+    for lang_name in sorted(pool):
+        count = file_counts[lang_name]
         if count > best_count:
             best, best_count = lang_name, count
     return best if best_count > 0 else None
+
+
+def _best_source_language(
+    configs: dict[str, LangConfig], project_root: Path, *, exclude: str | None = None
+) -> tuple[str | None, int]:
+    best, best_count = None, 0
+    for lang_name in sorted(configs):
+        if lang_name == exclude:
+            continue
+        count = _file_count(configs[lang_name], project_root)
+        if count > best_count:
+            best, best_count = lang_name, count
+    return best, best_count
 
 
 def _detect_marker_exists(project_root: Path, marker: str) -> bool:
@@ -139,23 +194,37 @@ def _static_marker_match(project_root: Path) -> str | None:
 
     ``None`` means "not decisive": zero matches (a marker-less project), more
     than one (several languages claim the same file, e.g. ``package.json`` for
-    both javascript and typescript), a single match whose plugin does not
-    actually load, or user plugins in the active or scanned root.  Every one of
-    those falls through to the plugin-loaded path.
+    both javascript and typescript), a source-dependent marker present at the
+    root (it can change the dynamic answer), a single match whose plugin does
+    not actually load or finds no matching source file, or user plugins in the
+    active or scanned root.  Every one of those falls through to the
+    plugin-loaded path.
     """
     if user_plugins_present() or user_plugins_present(project_root):
+        return None
+    if any(
+        _detect_marker_exists(project_root, marker)
+        for marker in _SOURCE_DEPENDENT_MARKERS
+    ):
         return None
 
     matches = [
         lang_name
         for lang_name, markers in LANG_MARKERS.items()
-        if any(_detect_marker_exists(project_root, marker) for marker in markers)
+        if any(
+            marker not in _SOURCE_DEPENDENT_MARKERS
+            and _detect_marker_exists(project_root, marker)
+            for marker in markers
+        )
     ]
     if len(matches) != 1:
         return None
 
     lang_name = matches[0]
     if not load_single_plugin(lang_name):
+        return None
+    cfg = state.get(lang_name)
+    if cfg is None or _file_count(cfg, project_root) == 0:
         return None
     return lang_name
 

@@ -29,6 +29,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Grammars whose imports do not bind a name the file spells. Dart imports a
+# whole library (the URI names a file, not a symbol) and extension members
+# apply implicitly, so usage cannot be decided from the importing file alone.
+UNSUPPORTED_UNUSED_IMPORT_GRAMMARS = frozenset({"dart"})
+
+
+def unused_imports_supported(spec: TreeSitterLangSpec) -> bool:
+    """Return True when unused-import detection can decide usage for ``spec``."""
+    return bool(spec.import_query) and (
+        spec.grammar not in UNSUPPORTED_UNUSED_IMPORT_GRAMMARS
+    )
+
 
 def _is_implicitly_used(name: str, body: str, spec: TreeSitterLangSpec) -> bool:
     """Return True if ``name`` is resolved by language convention rather than by name.
@@ -75,10 +87,7 @@ def detect_unused_imports(
     Raises :class:`GrammarUnavailable` when the grammar cannot be initialised:
     an empty list would read as "no unused imports" for files never parsed.
     """
-    if not spec.import_query:
-        return [], 0
-
-    if spec.grammar == "dart":
+    if not unused_imports_supported(spec):
         return [], 0
 
     parser, language = _require_parser(spec.grammar, _get_parser)
@@ -366,4 +375,8 @@ def _extract_import_name(import_path: str) -> str:
     return candidate
 
 
-__all__ = ["detect_unused_imports"]
+__all__ = [
+    "UNSUPPORTED_UNUSED_IMPORT_GRAMMARS",
+    "detect_unused_imports",
+    "unused_imports_supported",
+]

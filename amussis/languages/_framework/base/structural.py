@@ -8,7 +8,7 @@ from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.file_paths import count_lines
 from amussis.base.discovery.paths import get_project_root
 from amussis.engine.contracts.issues import make_issue
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 
 def add_structural_signal(structural: dict, file: str, signal: str, detail: dict):

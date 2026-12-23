@@ -28,7 +28,7 @@ from amussis.languages.cxx.compile_commands import (
     load_compile_commands,
 )
 from amussis.languages.cxx.extractors import CXX_SOURCE_EXTENSIONS
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 logger = logging.getLogger(__name__)
 

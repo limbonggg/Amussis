@@ -131,7 +131,8 @@ def test_dart_decline_publishes_no_unused_denominator(tmp_path):
     returns early because Dart import usage needs library resolution the tree-sitter
     path cannot do. Registering the phase is not evidence of analysing the files.
     No grammar is initialised on this path, so the pin holds with or without the
-    tree-sitter language pack.
+    tree-sitter language pack. The decline is published as reduced coverage, not
+    as the clean result of a detector that never looked.
     """
     files = []
     for i in range(3):
@@ -161,7 +162,10 @@ def test_dart_decline_publishes_no_unused_denominator(tmp_path):
 
         assert issues == []
         assert potentials == {}, "a declined analyzer published a clean denominator"
-        assert lang.detector_coverage == {}
+        record = lang.detector_coverage["unused"]
+        assert record["status"] == "reduced"
+        assert record["reason"] == "lang_not_supported"
+        assert record["confidence"] == 0.0
 
 
 class _EmptyTreeRoot:
