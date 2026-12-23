@@ -74,7 +74,9 @@ def test_config_metadata():
 
 
 def test_test_coverage_hooks_registered():
-    assert get_lang_hook("rust", "test_coverage") is not None
+    from amussis.languages.rust import test_coverage as rust_test_coverage
+
+    assert get_lang_hook("rust", "test_coverage") is rust_test_coverage
 
 
 def test_rust_zone_rules_classify_targets():

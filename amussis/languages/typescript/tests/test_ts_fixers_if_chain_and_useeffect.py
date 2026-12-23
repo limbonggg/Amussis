@@ -36,8 +36,7 @@ class TestFindIfChainEnd:
             "  b();\n",
             "}\n",
         ]
-        result = _find_if_chain_end(lines, 0)
-        assert isinstance(result, int)
+        assert _find_if_chain_end(lines, 0) == 4
 
     def test_fallback_to_start(self):
         """If no braces found, returns start index."""

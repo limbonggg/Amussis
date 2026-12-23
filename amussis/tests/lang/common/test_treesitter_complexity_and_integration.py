@@ -205,11 +205,14 @@ class TestFsharpExtraction:
 open System
 
 let greet name =
-    printfn "Hello %s" name
-    "Hello " + name
+    let message = "Hello " + name
+    printfn "%s" message
+    message
 
 let add a b =
-    a + b
+    let total = a + b
+    printfn "%d" total
+    total
 """
         f = tmp_path / "Program.fs"
         f.write_text(code)
@@ -222,7 +225,10 @@ let add a b =
         from amussis.languages._framework.treesitter.specs.functional import FSHARP_SPEC
 
         functions = ts_extract_functions(tmp_path, FSHARP_SPEC, [fsharp_file])
-        assert isinstance(functions, list)
+        assert [(fn.name, fn.line, fn.end_line, fn.loc) for fn in functions] == [
+            ("greet", 3, 6, 4),
+            ("add", 8, 11, 4),
+        ]
 
 
 class TestNewLanguageIntegration:

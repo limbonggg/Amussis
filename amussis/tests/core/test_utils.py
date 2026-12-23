@@ -391,13 +391,15 @@ def test_check_tool_staleness_cheap_tolerates_unknown_version(monkeypatch):
 
 def test_current_tool_version_is_non_raising():
     """The version lookup feeds status; it must never raise."""
+    import amussis
+
     tooling_mod.current_tool_version.cache_clear()
     try:
         version = tooling_mod.current_tool_version()
     finally:
         tooling_mod.current_tool_version.cache_clear()
 
-    assert isinstance(version, str)
+    assert version == amussis.__version__
 
 
 def test_current_tool_version_falls_back_when_metadata_is_unavailable(monkeypatch):

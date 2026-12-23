@@ -281,9 +281,11 @@ def test_go_tool_phases_declare_valid_capabilities():
     cfg = get_lang("go")
     by_label = {phase.label: phase for phase in cfg.phases}
     for label in ("golangci-lint", "go vet"):
-        assert validate_tool_capabilities(
-            by_label[label].tool_capabilities
-        ) is not None, label
+        capabilities = by_label[label].tool_capabilities
+        assert validate_tool_capabilities(capabilities) == (
+            "reads_project_config",
+            "executes_project_build",
+        ), label
 
 
 # ------------------------------------------------------------------ parser ---
