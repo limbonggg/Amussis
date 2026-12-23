@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 
 import pytest
 
+from amussis.app.commands.review.importing import cmd as import_cmd_mod
 from amussis.base.search import query as search_query
+from amussis.intelligence.review.blind_packet import build_blind_packet
+from amussis.intelligence.review.importing import coverage as importing_coverage
 from amussis.intelligence.review.importing import policy as importing_policy
 from amussis.intelligence.review.runtime import paths as runtime_paths
 
@@ -125,7 +129,7 @@ def test_read_packet_bytes_refuses_oversized_and_outside_packets(
     packet_dir.mkdir(parents=True)
     monkeypatch.setattr(runtime_paths, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_DIR", packet_dir)
-    monkeypatch.setattr(importing_policy, "REVIEW_PACKET_MAX_BYTES", 32)
+    monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_MAX_BYTES", 32)
 
     valid = packet_dir / "custom_packet.json"
     valid.write_bytes(b"{}")
@@ -142,3 +146,108 @@ def test_read_packet_bytes_refuses_oversized_and_outside_packets(
     outside = tmp_path / "outside_packet.json"
     outside.write_bytes(b"{}")
     assert importing_policy._read_packet_bytes(outside) is None
+
+
+def test_read_sha256_matched_bytes_refuses_oversized_candidate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packet_dir = tmp_path / "review_packets"
+    packet_dir.mkdir()
+    monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_MAX_BYTES", 32)
+
+    small_data = b"{}"
+    (packet_dir / "review_packet_blind_small.json").write_bytes(small_data)
+    assert importing_coverage._read_sha256_matched_bytes(
+        packet_dir, hashlib.sha256(small_data).hexdigest()
+    ) == small_data
+
+    oversized_data = b'{"padding":"' + b"x" * 32 + b'"}'
+    assert len(oversized_data) > 32
+    (packet_dir / "review_packet_blind_oversized.json").write_bytes(
+        oversized_data
+    )
+    assert (
+        importing_coverage._read_sha256_matched_bytes(
+            packet_dir, hashlib.sha256(oversized_data).hexdigest()
+        )
+        is None
+    )
+
+
+_SIBLING_PACKET = "holistic_packet_20261221_000000_abcd1234.json"
+
+
+def _drift_packet_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, dict, Path, bytes]:
+    packet_dir = tmp_path / "review_packets"
+    packet_dir.mkdir()
+    monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_DIR", packet_dir)
+    full = {
+        "command": "review",
+        "dimensions": ["naming_quality"],
+        "prepared_packet_contract": {"retrospective": False},
+    }
+    blind = build_blind_packet(full)
+    blind_bytes = (json.dumps(blind, indent=2) + "\n").encode("utf-8")
+    (packet_dir / "review_packet_blind_20261221_000000_abcd1234.json").write_bytes(
+        blind_bytes
+    )
+    payload = tmp_path / "payload.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "reviewed_packet": {
+                    "packet_sha256": hashlib.sha256(blind_bytes).hexdigest()
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return payload, blind, packet_dir, blind_bytes
+
+
+def test_drift_packet_ignores_oversized_sibling_packet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload, blind, packet_dir, blind_bytes = _drift_packet_fixture(
+        tmp_path, monkeypatch
+    )
+    full_bytes = (
+        json.dumps(
+            {
+                "command": "review",
+                "dimensions": ["naming_quality"],
+                "prepared_packet_contract": {"retrospective": False},
+                "padding": "x" * 512,
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+    limit = len(blind_bytes) + 16
+    assert len(full_bytes) > limit
+    monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_MAX_BYTES", limit)
+    (packet_dir / _SIBLING_PACKET).write_bytes(full_bytes)
+
+    result = import_cmd_mod._drift_packet_for_import(payload)
+
+    assert result == blind
+
+
+def test_drift_packet_survives_recursive_sibling_packet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload, blind, packet_dir, _ = _drift_packet_fixture(
+        tmp_path,
+        monkeypatch,
+    )
+    (packet_dir / _SIBLING_PACKET).write_bytes(b"[" * 2000 + b"]" * 2000)
+
+    result = import_cmd_mod._drift_packet_for_import(payload)
+
+    assert result == blind

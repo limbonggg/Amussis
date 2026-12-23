@@ -22,6 +22,10 @@ _UNSAFE_TOKEN_PARTS = ("/", "\\", "..")
 
 _PACKET_GLOB = "review_packet_blind_*.json"
 _LEGACY_PACKET_NAME = "review_packet_blind.json"
+#: Shared byte ceiling for one retained review-packet read: the provenance
+#: path hint, the content-addressed coverage join, and the sibling full
+#: packet check all apply the same cap.
+REVIEW_PACKET_MAX_BYTES = 16 * 1024 * 1024
 
 PROJECT_ROOT: Path | None = None
 REVIEW_PACKET_DIR: Path | None = None
@@ -47,6 +51,11 @@ def review_packet_dir(
     if isinstance(override, Path):
         return override
     return runtime_project_root(project_root_override=project_root_override) / ".amussis" / "review_packets"
+
+
+def review_packet_read_limit() -> int:
+    """Return the byte ceiling for reading one retained review packet."""
+    return min(backup_rotation.DOCUMENT_MAX_BYTES, REVIEW_PACKET_MAX_BYTES)
 
 
 def _holistic_max_age_days(state_dir: Path) -> int:
@@ -253,8 +262,10 @@ __all__ = [
     "blind_packet_path",
     "external_session_root",
     "legacy_blind_packet_path",
+    "REVIEW_PACKET_MAX_BYTES",
     "prune_review_packets",
     "review_packet_dir",
+    "review_packet_read_limit",
     "runtime_project_root",
     "subagent_runs_dir",
     "validate_path_token",

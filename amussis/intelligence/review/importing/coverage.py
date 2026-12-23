@@ -31,20 +31,22 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import math
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from amussis.base.discovery.backup_rotation import read_document_bytes
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.evidence_fanout import (
     _is_non_negative_int,
     _join_expected_dimension,
     _normalize_file_entry,
     _packet_evidence_pairs,
+)
+from amussis.intelligence.review.importing.packet_read import (
+    parse_retained_packet as _parse_retained_packet,
+    read_sha256_matched_bytes as _read_sha256_matched_bytes,
 )
 from amussis.intelligence.review.runtime.paths import review_packet_dir
 
@@ -299,45 +301,6 @@ def _hex64(value: object) -> str | None:
     if not isinstance(value, str) or not _SHA256_HEX_PATTERN.fullmatch(value):
         return None
     return value.lower()
-
-
-_BLIND_PACKET_GLOB = "review_packet_blind_*.json"
-
-
-def _read_sha256_matched_bytes(packet_dir: Path, supplied_sha: str) -> bytes | None:
-    """Return the retained blind-packet bytes whose SHA-256 is *supplied_sha*.
-
-    The stamped filename is only a hint; identity is the content itself. Every
-    ``review_packet_blind_*.json`` in the directory is hashed, so a reviewer
-    can never be joined against a packet merely because it is newest, and no
-    payload- or artifact-supplied path is ever consulted. Files that vanish
-    or cannot be read mid-scan simply do not match. Multiple matches are
-    byte-identical by construction (a hash is a content address), so the
-    first is every match; newest-first order never affects the result.
-    """
-    try:
-        candidates = sorted(packet_dir.glob(_BLIND_PACKET_GLOB), reverse=True)
-    except OSError:
-        return None
-    for candidate in candidates:
-        try:
-            if not candidate.is_file():
-                continue
-            data = read_document_bytes(candidate)
-        except (OSError, ValueError):
-            continue
-        if hashlib.sha256(data).hexdigest() == supplied_sha:
-            return data
-    return None
-
-
-def _parse_retained_packet(data: bytes) -> dict | None:
-    """Parse matched blind-packet bytes back into the packet payload."""
-    try:
-        payload = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
 
 
 def _supplied_packet_identity(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +18,6 @@ from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.discovery.backup_rotation import read_document_bytes
 from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
@@ -47,8 +45,6 @@ from amussis.intelligence.review.importing.contracts_types import (
 )
 from amussis.intelligence.review.importing.coverage import (
     ExpectedEvidenceExtraction,
-    _parse_retained_packet,
-    _read_sha256_matched_bytes,
     bind_expected_evidence_to_reviewed_packet,
     persist_coverage_and_usage,
 )
@@ -62,6 +58,7 @@ from amussis.intelligence.review.assessment_integrity import (
     subjective_at_target_dimensions,
 )
 from amussis.intelligence.review.state_payloads import append_assessment_import_audit
+from .drift import drift_packet_for_import as _drift_packet_for_import
 from .flags import (
     ReviewImportConfig,
     build_import_load_config,
@@ -94,75 +91,6 @@ _SCORECARD_SUBJECTIVE_AT_TARGET = bind_scorecard_subjective_at_target(
     reporting_dimensions_mod=reporting_dimensions_mod,
     subjective_integrity_mod=subjective_integrity_mod,
 )
-
-
-def _drift_packet_for_import(import_file) -> dict | None:
-    """Return the retained full packet for the payload's blind SHA, or None.
-
-    Drift context: read the payload's declared packet SHA
-    (provenance or reviewed_packet), match retained blind bytes by
-    content, then resolve the sibling full packet by shared run stamp
-    (``holistic_packet_<stamp>.json`` beside ``review_packet_blind_
-    <stamp>.json``). The full packet carries
-    ``prepared_packet_contract`` — the retrospective flag the reviewer
-    cannot self-declare honestly — and its blind transform hashes
-    identically for drift evaluation. A sibling is accepted only when
-    re-deriving its blind packet matches the retained blind packet
-    content; otherwise the sibling is ignored and the blind packet itself
-    is returned. Falls back to the blind packet when no sibling exists.
-    Any miss degrades to None (no drift check).
-    """
-    try:
-        import json as _json
-
-        raw = _json.loads(Path(import_file).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, dict):
-        return None
-    supplied_sha = ""
-    for section in ("provenance", "reviewed_packet"):
-        block = raw.get(section)
-        if isinstance(block, dict):
-            candidate = block.get("packet_sha256")
-            if isinstance(candidate, str) and candidate.strip():
-                supplied_sha = candidate.strip()
-                break
-    if not supplied_sha:
-        return None
-    packet_dir = review_packet_dir()
-    packet_bytes = _read_sha256_matched_bytes(packet_dir, supplied_sha)
-    if packet_bytes is None:
-        return None
-    blind_packet = _parse_retained_packet(packet_bytes)
-    if blind_packet is None:
-        return None
-    stamp = ""
-    try:
-        for candidate_file in sorted(packet_dir.glob("review_packet_blind_*.json"), reverse=True):
-            try:
-                if hashlib.sha256(read_document_bytes(candidate_file)).hexdigest() == supplied_sha:
-                    stamp = candidate_file.stem.removeprefix("review_packet_blind_")
-                    break
-            except (OSError, ValueError):
-                continue
-    except OSError:
-        stamp = ""
-    if stamp:
-        sibling = packet_dir / f"holistic_packet_{stamp}.json"
-        try:
-            if sibling.is_file():
-                full = _parse_retained_packet(read_document_bytes(sibling))
-                if full is not None:
-                    from amussis.intelligence.review.blind_packet import (
-                        build_blind_packet,
-                    )
-
-                    if build_blind_packet(dict(full)) == blind_packet:
-                        return full
-        except (OSError, ValueError):
-            pass
-    return blind_packet
 
 
 def _resolve_import_payload(

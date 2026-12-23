@@ -20,6 +20,9 @@ from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
     ReviewImportPayload,
 )
+from amussis.intelligence.review.importing.packet_read import (
+    read_sha256_matched_bytes,
+)
 from amussis.intelligence.review.importing.retrospective import (
     _retrospective_contamination_errors,
 )
@@ -30,12 +33,12 @@ from amussis.intelligence.review.packet.policy import (
 from amussis.intelligence.review.runtime.paths import (
     legacy_blind_packet_path,
     review_packet_dir,
+    review_packet_read_limit,
     runtime_project_root,
 )
 
 ASSESSMENT_POLICY_KEY: Literal["_assessment_policy"] = "_assessment_policy"
 BLIND_PROVENANCE_KIND = "blind_review_batch_import"
-REVIEW_PACKET_MAX_BYTES = 16 * 1024 * 1024
 # Runner names are self-reported metadata; trust comes from the blind-packet
 # HMAC/SHA-256, blind=true, and the attestation, so any harness token passes.
 _RUNNER_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -76,8 +79,9 @@ def _read_packet_bytes(path: Path) -> bytes | None:
             return None
         if not resolved.is_file():
             return None
-        limit = min(backup_rotation.DOCUMENT_MAX_BYTES, REVIEW_PACKET_MAX_BYTES)
-        return backup_rotation.read_document_bytes(resolved, max_bytes=limit)
+        return backup_rotation.read_document_bytes(
+            resolved, max_bytes=review_packet_read_limit()
+        )
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -112,14 +116,10 @@ def _read_sha_matched_packet_bytes(supplied_sha: str) -> bytes | None:
 
     Content-addressed join: the stamped filename is only a
     hint; identity is the bytes themselves. Delegates to the one shared
-    implementation (``coverage._read_sha256_matched_bytes``) so provenance
+    implementation (``packet_read.read_sha256_matched_bytes``) so provenance
     and coverage can never disagree on which packet a SHA names.
     """
-    from amussis.intelligence.review.importing.coverage import (
-        _read_sha256_matched_bytes,
-    )
-
-    return _read_sha256_matched_bytes(review_packet_dir(), supplied_sha)
+    return read_sha256_matched_bytes(review_packet_dir(), supplied_sha)
 
 
 def _assessment_provenance_status(
