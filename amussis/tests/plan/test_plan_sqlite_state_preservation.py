@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from amussis.base.discovery.backup_rotation import backup_path
 from amussis.engine._plan.persistence import (
     load_plan,
     mutate_plan,
@@ -260,6 +261,148 @@ def test_db_only_state_folds_sibling_legacy_plan_without_recursion(
 
     assert loaded["plan"]["queue_order"] == [_ITEM_ID]
     assert _ITEM_ID in loaded["work_items"]
+
+
+def _broken_plan(queue_id: str, protected_id: str) -> dict:
+    plan = empty_plan()
+    plan["queue_order"] = [queue_id]
+    plan["skipped"] = {queue_id: {"kind": "temporary"}}
+    plan["epic_triage_meta"] = {"protected_review_issue_ids": [protected_id]}
+    return plan
+
+
+def _stale_backup_state(queue_id: str, protected_id: str) -> dict:
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    plan = empty_plan()
+    plan["queue_order"] = [queue_id]
+    plan["epic_triage_meta"] = {"protected_review_issue_ids": [protected_id]}
+    state["plan"] = plan
+    return state
+
+
+@pytest.mark.parametrize(
+    "explicit_backend", [False, True], ids=["auto-detected", "env-sqlite"]
+)
+def test_sqlite_plan_load_skips_stale_json_backup_after_validation_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    explicit_backend: bool,
+) -> None:
+    """A rotated JSON mirror must not outrank a committed SQLite plan."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    if explicit_backend:
+        monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    state["plan"] = _broken_plan("review::db::committed", "review::db::keep")
+    db_path = state_db_path(state_path)
+    save_state_sqlite(db_path, state)
+    backup_path(state_path).write_text(
+        json.dumps(
+            _stale_backup_state("STALE-BACKUP", "review::stale::backup")
+        ),
+        encoding="utf-8",
+    )
+
+    status = resolve_plan_load_status(state_path)
+
+    assert status.degraded is True
+    assert status.error_kind == "ValueError"
+    assert status.recovery == "fresh_start"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == []
+    assert status.plan["epic_triage_meta"] == {
+        "protected_review_issue_ids": ["review::db::keep"]
+    }
+
+    save_plan(status.plan, state_path)
+
+    persisted = load_state_sqlite(db_path)
+    assert persisted["plan"]["queue_order"] == []
+    assert "STALE-BACKUP" not in json.dumps(persisted["plan"])
+    assert _ITEM_ID in persisted["work_items"]
+
+
+def test_legacy_shaped_sqlite_payload_does_not_fall_back_to_json_backup(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    sparse_state = {
+        "version": 8,
+        "queue_order": ["review::db::committed"],
+        "skipped": {"review::db::committed": {"kind": "temporary"}},
+    }
+    save_state_sqlite(state_db_path(state_path), sparse_state)
+    backup_path(state_path).write_text(
+        json.dumps(_stale_backup_state("STALE-BACKUP", "review::stale::backup")),
+        encoding="utf-8",
+    )
+
+    status = resolve_plan_load_status(state_path)
+
+    assert status.degraded is True
+    assert status.recovery == "fresh_start"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == []
+
+
+def test_json_state_plan_load_still_recovers_from_json_backup(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    state["plan"] = _broken_plan("review::json::broken", "review::json::keep")
+    state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    backup_path(state_path).write_text(
+        json.dumps(_stale_backup_state("JSON-BACKUP", "review::json::backup")),
+        encoding="utf-8",
+    )
+
+    status = resolve_plan_load_status(state_path)
+
+    assert status.degraded is True
+    assert status.recovery == "backup"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == ["JSON-BACKUP"]
+
+
+def test_forced_json_backend_still_recovers_from_json_backup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    db_state = empty_state()
+    db_state["work_items"] = {_ITEM_ID: _work_item()}
+    db_plan = empty_plan()
+    db_plan["queue_order"] = ["DB-PLAN"]
+    db_state["plan"] = db_plan
+    save_state_sqlite(state_db_path(state_path), db_state)
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    state["plan"] = _broken_plan("review::json::broken", "review::json::keep")
+    state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    backup_path(state_path).write_text(
+        json.dumps(_stale_backup_state("JSON-BACKUP", "review::json::backup")),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "json")
+
+    status = resolve_plan_load_status(state_path)
+
+    assert status.degraded is True
+    assert status.recovery == "backup"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == ["JSON-BACKUP"]
 
 
 def test_db_only_state_without_embedded_plan_loads_sibling_legacy_plan(

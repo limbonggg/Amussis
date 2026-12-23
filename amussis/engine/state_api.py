@@ -216,6 +216,13 @@ def state_document_exists(state_path: Path) -> bool:
     return fn(state_path)
 
 
+def state_backend_is_sqlite(state_path: Path) -> bool:
+    """True when *state_path* resolves to an active SQLite state store."""
+    from amussis.engine._state.persistence_io import _use_sqlite_for as fn
+
+    return fn(state_path)
+
+
 def save_state(state: dict[str, Any], path: Path | None = None, **kwargs: Any) -> None:
     """Save state through the state package."""
     from amussis.engine._state.persistence import save_state as fn
@@ -313,6 +320,7 @@ __all__ = [
     "mutate_state",
     "pending_rotation_mark",
     "save_state",
+    "state_backend_is_sqlite",
     "state_document_exists",
     "state_file_lock",
     "state_lock_held",
