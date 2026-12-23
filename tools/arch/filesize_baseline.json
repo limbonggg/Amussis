@@ -14,7 +14,7 @@
   "amussis/app/commands/status/render.py": 550,
   "amussis/app/output/presentation.py": 603,
   "amussis/app/output/scorecard_parts/draw.py": 523,
-  "amussis/base/config/operator.py": 574,
+  "amussis/base/config/operator.py": 573,
   "amussis/base/config/zone_scope.py": 612,
   "amussis/base/discovery/source.py": 723,
   "amussis/base/registry/catalog_entries.py": 507,
