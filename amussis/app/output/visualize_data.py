@@ -17,6 +17,7 @@ from amussis.base.output.fallbacks import (
     log_best_effort_failure,
     warn_best_effort,
 )
+from amussis.base.project_root import get_project_root
 
 logger = logging.getLogger(__name__)
 
@@ -133,13 +134,59 @@ def _collect_file_data(path: Path, lang=None) -> list[dict]:
     return files
 
 
-def _build_tree(files: list[dict], dep_graph: dict, issues_by_file: dict) -> dict:
-    """Build nested tree structure for D3 treemap."""
-    root: dict = {"name": "src", "children": {}}
+def _scan_target_parts(scan_path: Path | None) -> list[str]:
+    """Project-relative segments of the scan target.
+
+    Discovery anchors a relative scan path at the project root
+    (``find_source_files``), so the prefix uses ``rel_to_project`` -- the same
+    coordinate system as the file keys -- never the CWD-anchored ``rel``.
+    """
+    if scan_path is None:
+        return []
+    return [
+        part
+        for part in rel_to_project(scan_path).split("/")
+        if part not in ("", ".")
+    ]
+
+
+def _scan_root_name(scan_path: Path | None) -> str:
+    """Basename of the scan target in project-root coordinates."""
+    if scan_path is None:
+        return ""
+    parts = _scan_target_parts(scan_path)
+    return parts[-1] if parts else get_project_root().name
+
+
+def _build_tree(
+    files: list[dict],
+    dep_graph: dict,
+    issues_by_file: dict,
+    scan_path: Path | None = None,
+) -> dict:
+    """Build nested tree structure for D3 treemap.
+
+    The root is named for the scan target (``.`` resolves to the project
+    directory), never a hardcoded ``src``: a library-rooted project renders
+    under its own root. Discovery paths stay project-root relative, so the
+    scan target's own prefix is stripped before a file is inserted under
+    that root -- otherwise ``tree --path pkg`` renders ``pkg/pkg/``. A
+    genuine leading ``src`` segment remains the fallback virtual source root
+    for a root scan (or a path discovery did not anchor under the target).
+    """
+    root_name = _scan_root_name(scan_path)
+    scan_prefix = _scan_target_parts(scan_path)
+    root: dict = {"name": root_name or "src", "children": {}}
 
     for f in files:
         parts = f["path"].split("/")
-        if parts and parts[0] == "src":
+        if (
+            scan_prefix
+            and len(parts) > len(scan_prefix)
+            and parts[: len(scan_prefix)] == scan_prefix
+        ):
+            parts = parts[len(scan_prefix):]
+        elif parts and parts[0] == "src":
             parts = parts[1:]
         node = root
         for part in parts[:-1]:
@@ -217,4 +264,6 @@ __all__ = [
     "_fallback_source_files",
     "_issues_by_file",
     "_resolve_visualization_lang",
+    "_scan_root_name",
+    "_scan_target_parts",
 ]
