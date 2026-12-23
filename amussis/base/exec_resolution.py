@@ -243,12 +243,13 @@ _CMD_CONTROL_CHARS: frozenset[str] = frozenset(
 #: (``%VAR%``, ``!VAR!``, ``"``, and controls); a batch shim refuses them.
 _CMD_ALWAYS_UNSAFE_CHARS: frozenset[str] = frozenset('%!"') | _CMD_CONTROL_CHARS
 
-#: Operators ``cmd.exe`` reads only when unquoted: ``& | < > ^ ; , =``.
-_CMD_UNQUOTED_UNSAFE_CHARS: frozenset[str] = frozenset("&|<>^;,=")
+#: Syntax ``cmd.exe`` reads only when unquoted: ``& | < > ^ ; , =`` and
+#: command-grouping parentheses ``( )``.
+_CMD_UNQUOTED_UNSAFE_CHARS: frozenset[str] = frozenset("&|<>^;,=()")
 
-#: Batch-parameter delimiters force double-quoting (``list2cmdline`` leaves
-#: them bare, but ``cmd.exe`` would split a batch file's parameters on them).
-_CMD_QUOTE_TRIGGER_CHARS: frozenset[str] = frozenset(" \t;,")
+#: Whitespace, batch delimiters ``; , =`` and grouping parentheses ``( )``
+#: force double-quoting (``list2cmdline`` leaves them bare for ``cmd.exe``).
+_CMD_QUOTE_TRIGGER_CHARS: frozenset[str] = frozenset(" \t;,=()")
 
 #: Every character a cmd.exe-parsed argv element may not carry safely; see
 #: :func:`shim_argv_hazard` for the quoting rule that picks the subset.
@@ -263,8 +264,9 @@ class UnsafeToolInvocationError(ValueError):
     A ``.cmd``/``.bat`` shim runs through ``cmd.exe``, which expands
     ``%VAR%``/``!VAR!`` and cannot carry ``"`` or control characters inside a
     quoted argument, and reads ``& | < > ^`` as operators when an argument is
-    left unquoted. ``; , =`` batch-parameter delimiters are double-quoted by
-    the shim builders. The invocation is refused instead of spawned.
+    left unquoted. Batch-parameter delimiters ``; , =`` and grouping
+    parentheses ``( )`` are double-quoted by the shim builders. The invocation
+    is refused instead of spawned.
     """
 
 
@@ -274,7 +276,8 @@ def is_batch_shim(argv0: str) -> bool:
 
 
 def _cmd_quotes_argument(arg: str) -> bool:
-    return not arg or "=" in arg or any(c in _CMD_QUOTE_TRIGGER_CHARS for c in arg)
+    """True when *arg* is empty or contains whitespace, ``;,=()``."""
+    return not arg or any(c in _CMD_QUOTE_TRIGGER_CHARS for c in arg)
 
 
 def _quote_cmd_argument(arg: str) -> str:
@@ -296,10 +299,12 @@ def shim_argv_hazard(cmd: list[str]) -> tuple[int, str] | None:
     """First ``(index, char)`` *cmd* cannot hand to ``cmd.exe`` safely.
 
     The shim quoting rule double-quotes an argument when it is empty or
-    contains whitespace or a batch-parameter delimiter (``; , =``). Inside
-    those quotes ``& | < > ^`` are literal to ``cmd.exe``; ``% ! "`` and
-    control characters remain hazardous in every position. Outside quotes
-    ``& | < > ^`` are hazardous operators. Returns ``None`` when safe.
+    contains whitespace, a batch-parameter delimiter (``; , =``), or a
+    grouping parenthesis (``( )``). Inside those quotes ``& | < > ^`` are
+    literal to ``cmd.exe``; ``% ! "`` and control characters remain hazardous
+    in every position. Outside quotes ``& | < > ^`` are hazardous operators.
+    Returns ``None`` when safe; parentheses and ``; , =`` are quote-triggered,
+    not refused.
     """
     for index, arg in enumerate(cmd):
         quoted = _cmd_quotes_argument(arg)
@@ -318,8 +323,8 @@ def _refuse_unsafe_shim_argv(cmd: list[str]) -> None:
     An argument the shim quoting rule leaves unquoted cannot carry
     ``& | < > ^`` (operators to ``cmd.exe``); ``% ! "`` and control
     characters are refused even inside double quotes. Batch-parameter
-    delimiters ``; , =`` are quoted, not refused. See
-    :func:`shim_argv_hazard`.
+    delimiters ``; , =`` and parentheses ``( )`` are quoted, not refused.
+    See :func:`shim_argv_hazard`.
     """
     hazard = shim_argv_hazard(cmd)
     if hazard is None:
@@ -364,8 +369,8 @@ def shim_command_line(cmd: list[str]) -> str:
     (``\\"``) that ``cmd.exe`` does not unescape the same way. The ``/c``
     payload is wrapped in one quote pair (the shape ``cmd.exe /s``
     preserves) with arguments quoted by the shim quoting rule (empty,
-    whitespace, or ``; , =``). The resolved shim path stays first: no PATH
-    re-lookup, no ``shell=True``.
+    whitespace, ``; , =``, or parentheses). The resolved shim path stays
+    first: no PATH re-lookup, no ``shell=True``.
 
     Refuses (:class:`UnsafeToolInvocationError`) an argv carrying a
     cmd.exe hazard (see :func:`shim_argv_hazard`): the ``/c`` payload is

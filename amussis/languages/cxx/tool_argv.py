@@ -17,9 +17,9 @@ literal-argv guarantee exists there, so a shim invocation whose
 arguments carry cmd.exe syntax is refused instead of spawned: ``% ! "``
 and control characters are hazardous even inside double quotes, while
 ``& | < > ^`` are hazardous when unquoted; ``; , =`` batch-parameter
-delimiters are double-quoted by the shim builders. The rule is shared with
-:mod:`amussis.base.exec_resolution` through :func:`shim_argv_hazard` and
-:func:`is_batch_shim`.
+delimiters and ``( )`` parentheses are double-quoted by the shim builders.
+The rule is shared with :mod:`amussis.base.exec_resolution` through
+:func:`shim_argv_hazard` and :func:`is_batch_shim`.
 
 Before (Windows, hostile filename ``x&calc.exe&.cpp``): the string
 runner produced ``cmd.exe /d /s /c "... 'x&calc.exe&.cpp'"`` — the

@@ -529,6 +529,32 @@ class TestPrepareSpawnCommand:
         wrapped = shim_argv(argv)
         assert wrapped[4].endswith(f'"{arg}"')
 
+    @pytest.mark.parametrize(
+        "arg",
+        [
+            r"C:\repo\pkg(1)\tsconfig.json",
+            "a(b)c",
+            "prog(foo)",
+            "a(b",
+            "a)b",
+            r"C:\Program Files (x86)\tsconfig.json",
+        ],
+    )
+    def test_prepare_quotes_parenthesis_arguments(self, arg: str) -> None:
+        argv = [r"C:\Program Files\nodejs\npx.CMD", arg]
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            out = prepare_spawn_command(argv)
+        assert isinstance(out, str)
+        assert f' "{arg}"' in out
+        assert out.count(arg) == 1
+        assert shim_argv_hazard(argv) is None
+        line = shim_command_line(argv)
+        assert f' "{arg}"' in line
+        assert line.count(arg) == 1
+        payload = shim_argv(argv)[4]
+        assert f' "{arg}"' in payload
+        assert payload.count(arg) == 1
+
     def test_shim_command_line_allows_spaced_ampersand_path(self) -> None:
         line = shim_command_line(
             [
