@@ -158,15 +158,18 @@ def _line_fully_stored(content: str, line: int) -> bool:
     Old records stored ``raw_code[:200]``: every line carries a number
     prefix. A normalized line can coincidentally start with its own line
     number, so a block whose only prefix is the finding's own is treated as
-    ambiguous and left alone. A finding line that is the last line of a
-    capped block may have lost its tail, and no digest derived from the
-    remainder can match a fresh mint -- also left alone rather than writing
-    a second wrong id.
+    ambiguous and left alone -- except a one-line block that ends with a
+    newline: normalized content never keeps one, so the trailing newline
+    marks a complete raw block unambiguously. A finding line that is the
+    last line of a capped block may have lost its tail, and no digest
+    derived from the remainder can match a fresh mint -- also left alone
+    rather than writing a second wrong id.
     """
     lines = content.splitlines()
     capped = len(content) >= 200
     complete_tail = content.endswith(("\n", "\r"))
     numbered: list[tuple[int, int]] = []
+    tolerated_tail = False
     for index, raw in enumerate(lines):
         if not raw:
             continue
@@ -174,9 +177,16 @@ def _line_fully_stored(content: str, line: int) -> bool:
         if parsed is None:
             # A capped block can end mid-prefix; tolerate only that last line.
             if capped and index == len(lines) - 1:
+                tolerated_tail = True
                 continue
             return False
         numbered.append((parsed[0], index))
+    if (
+        len(numbered) == 1
+        and numbered[0][0] == line
+        and not tolerated_tail
+    ):
+        return complete_tail
     if not any(number != line for number, _index in numbered):
         return False
     for number, index in numbered:

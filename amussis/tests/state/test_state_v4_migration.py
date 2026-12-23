@@ -1096,3 +1096,93 @@ def test_save_plan_round_trip_heals_a_stale_ref_to_a_dosed_legacy_id(
     assert healed["work_items"][dosed]["id"] == dosed
     assert old not in healed["plan"]["queue_order"]
     assert healed["plan"]["queue_order"][-1] == dosed
+
+
+def test_v7_reconciliation_rekeys_complete_single_line_bandit_block():
+    """A one-line raw block ending in a newline is unambiguous, so its
+    dispositions and plan refs follow the normalized id."""
+    from amussis.engine._state.id_migration_security import (
+        reconcile_security_id,
+        reconcile_security_ids,
+    )
+    from amussis.engine.contracts.security_identity import identity_content
+
+    content = "1 token = 'x'\n"
+    old_digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    new_text = identity_content(content, 1)
+    assert new_text == "token = 'x'"
+    new_digest = hashlib.sha256(new_text.encode()).hexdigest()[:16]
+    prefix = "security::src/app.py::security::B602::"
+    old, new = prefix + old_digest, prefix + new_digest
+    item = {
+        "id": old,
+        "detector": "security",
+        "status": "fixed",
+        "suppressed": True,
+        "detail": {"kind": "B602", "line": 1, "content": content,
+                   "source": "bandit"},
+    }
+    state = {
+        "version": 7,
+        "work_items": {old: item},
+        "plan": {
+            "queue_order": [old],
+            "skipped": {old: {"issue_id": old}},
+            "clusters": {"epic/demo": {"issue_ids": [old]}},
+        },
+    }
+
+    reconcile_security_ids(state)
+
+    assert set(state["work_items"]) == {new}
+    rekeyed = state["work_items"][new]
+    assert rekeyed["id"] == new
+    assert rekeyed["status"] == "fixed"
+    assert rekeyed["suppressed"] is True
+    assert state["plan"]["queue_order"] == [new]
+    assert state["plan"]["skipped"] == {new: {"issue_id": new}}
+    assert state["plan"]["clusters"]["epic/demo"]["issue_ids"] == [new]
+    assert reconcile_security_id(new, rekeyed) == new
+
+
+def test_v7_reconciliation_refuses_single_numbered_line_without_newline():
+    """A normalized line that starts with its own number and has no trailing
+    newline is indistinguishable from a raw one-line block: leave it alone."""
+    from amussis.engine._state.id_migration_security import (
+        reconcile_security_id,
+        security_id_rename_map,
+    )
+
+    content = "1 + 2"
+    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    issue_id = f"security::src/app.py::security::B602::{digest}"
+    item = {"detail": {"kind": "B602", "line": 1, "content": content,
+                       "source": "bandit"}}
+    assert reconcile_security_id(issue_id, item) == issue_id
+    assert security_id_rename_map({issue_id: item}) == {}
+
+
+def test_v7_reconciliation_refuses_mismatched_or_repeated_numbered_lines():
+    from amussis.engine._state.id_migration_security import reconcile_security_id
+
+    content = "1 token = 'x'\n"
+    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    issue_id = f"security::src/app.py::security::B602::{digest}"
+    mismatched = {"detail": {"kind": "B602", "line": 2, "content": content,
+                             "source": "bandit"}}
+    assert reconcile_security_id(issue_id, mismatched) == issue_id
+
+    repeated = "1 a\n1 b\n"
+    repeated_digest = hashlib.sha256(repeated.encode()).hexdigest()[:16]
+    repeated_id = f"security::src/app.py::security::B602::{repeated_digest}"
+    duplicated = {"detail": {"kind": "B602", "line": 1, "content": repeated,
+                             "source": "bandit"}}
+    assert reconcile_security_id(repeated_id, duplicated) == repeated_id
+
+    capped = "1 " + "a" * 198
+    assert len(capped) == 200
+    capped_digest = hashlib.sha256(capped.encode()).hexdigest()[:16]
+    capped_id = f"security::src/app.py::security::B602::{capped_digest}"
+    truncated = {"detail": {"kind": "B602", "line": 1, "content": capped,
+                            "source": "bandit"}}
+    assert reconcile_security_id(capped_id, truncated) == capped_id
