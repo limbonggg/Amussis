@@ -42,16 +42,18 @@ from amussis.state_scoring import (
 logger = logging.getLogger(__name__)
 
 
-def detect_present_languages_detailed(path: Path) -> tuple[list[str], dict[str, str]]:
-    """Probe which registered languages have sources under *path*.
+def detect_present_language_counts(
+    path: Path,
+) -> tuple[list[tuple[str, int]], dict[str, str]]:
+    """Probe every registered language once, returning counts and failures.
 
-    Returns ``(present, finder_errors)``: the languages whose finder
-    reported at least one file, and -- keyed by language -- a human-readable
-    description of every finder failure. A language in ``finder_errors``
-    was *not* proved absent: its finder raised (permission-denied tree,
-    symlink loop, broken plugin), which is a different fact from a finder
-    that ran and found nothing, and callers that treat emptiness as
-    evidence (the absent-language sweep) must not conflate the two.
+    Returns ``(detected, finder_errors)``: each present language with its
+    file count, and -- keyed by language -- a human-readable description of
+    every finder failure. A language in ``finder_errors`` was *not* proved
+    absent: its finder raised (permission-denied tree, symlink loop, broken
+    plugin), which is a different fact from a finder that ran and found
+    nothing, and callers that treat emptiness as evidence (the
+    absent-language sweep) must not conflate the two.
     """
     detected: list[tuple[str, int]] = []
     finder_errors: dict[str, str] = {}
@@ -70,6 +72,19 @@ def detect_present_languages_detailed(path: Path) -> tuple[list[str], dict[str, 
             continue
         if count > 0:
             detected.append((lang_name, count))
+    return detected, finder_errors
+
+
+def detect_present_languages_detailed(path: Path) -> tuple[list[str], dict[str, str]]:
+    """Probe which registered languages have sources under *path*.
+
+    Returns ``(present, finder_errors)``: the languages whose finder
+    reported at least one file, and -- keyed by language -- a human-readable
+    description of every finder failure. See
+    :func:`detect_present_language_counts` for the failure-versus-absence
+    distinction.
+    """
+    detected, finder_errors = detect_present_language_counts(path)
     present = [
         name for name, _count in sorted(detected, key=lambda item: (-item[1], item[0]))
     ]
