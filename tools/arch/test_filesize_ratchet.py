@@ -47,7 +47,7 @@ MAX_BASELINE_FILES = 47
 # regenerated) or be deleted (when a module leaves the oversized set).
 MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/app/commands/helpers/subjective.py": 615,
-    "amussis/app/commands/next/queue_flow.py": 654,
+    "amussis/app/commands/next/queue_flow.py": 595,
     "amussis/app/commands/plan/cluster/update_flow.py": 660,
     "amussis/app/commands/plan/override/resolve_workflow.py": 512,
     "amussis/app/commands/plan/override/skip.py": 592,
