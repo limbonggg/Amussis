@@ -631,6 +631,11 @@ platform = "win32"
 reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
 
 [[skip]]
+nodeid = "amussis.tests.base.test_path_memo.test_a_new_pass_does_not_read_the_previous_pass"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating directory symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
 nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
 platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
