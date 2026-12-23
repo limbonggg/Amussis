@@ -45,6 +45,7 @@ from amussis.state_io import StateModel, work_items_of
 from amussis.app.commands.config_gates import (  # noqa: F401  (re-exported: one identity)
     _OPERATOR_LEVER_GATES, _PINNED_SET_REFUSALS, _LeverGate,
 )
+from amussis.app.commands.config_helpers import _usage_error
 
 _SET_REFUSALS: dict[str, str] = {
     "ignore": (
@@ -129,41 +130,33 @@ def cmd_config(args: argparse.Namespace) -> None:
         _config_show(args)
 
 
-def _usage_error(exc: Exception) -> CommandError:
-    """Render an exception's first argument as a clean usage message.
-
-    ``str(KeyError(msg))`` reprs its argument, so the operator saw quotes
-    around the message -- ``'Unknown config key: nosuchkey'`` with the leading
-    and trailing quote -- for the one class of mistake whose text was written
-    to be read verbatim.
-    """
-    message = exc.args[0] if exc.args else str(exc)
-    return UsageError(str(message))
-
-
 def _config_show(args: argparse.Namespace):
     """Print all config keys with current values and descriptions."""
-    config = command_runtime(args).config
+    runtime = command_runtime(args)
 
     print(colorize("\n  Amussis Configuration\n", "bold"))
     for key, schema in CONFIG_SCHEMA.items():
-        value = config.get(key, schema.default)
-        is_default = value == schema.default
+        value, usable = runtime.settings.effective(key)
 
         if schema.type is int and key.endswith("_days") and value == 0:
             display = "never (0)"
         elif isinstance(value, list):
-            display = ", ".join(value) if value else "(empty)"
+            display = safe_display(", ".join(value), limit=0) if value else "(empty)"
         elif isinstance(value, dict):
             display = f"{len(value)} entries" if value else "(empty)"
         else:
-            display = str(value)
+            display = safe_display(value, limit=0)
 
         scope_tag = (
             colorize(" [operator]", "cyan") if key in OPERATOR_SCOPE_KEYS else ""
         )
-        default_tag = colorize(" (default)", "dim") if is_default else ""
-        print(f"  {key:<25} {display}{default_tag}{scope_tag}")
+        default_tag = (
+            colorize(" (default)", "dim")
+            if usable and value == schema.default
+            else ""
+        )
+        invalid_tag = "" if usable else colorize(" (invalid, using default)", "yellow")
+        print(f"  {key:<25} {display}{default_tag}{invalid_tag}{scope_tag}")
         print(colorize(f"  {'':25} {schema.description}", "dim"))
     print()
     print(

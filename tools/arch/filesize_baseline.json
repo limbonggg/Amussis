@@ -1,5 +1,4 @@
 {
-  "amussis/app/commands/config.py": 507,
   "amussis/app/commands/helpers/subjective.py": 615,
   "amussis/app/commands/next/queue_flow.py": 651,
   "amussis/app/commands/plan/cluster/update_flow.py": 658,

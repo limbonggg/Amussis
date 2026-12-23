@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands import config as config_cmd
-from amussis.base.config import migrate_operator_scope
+from amussis.base.config import ConfigView, migrate_operator_scope
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.persistence import load_state, save_state
@@ -51,6 +51,122 @@ def test_cmd_config_routes_unset(monkeypatch):
     assert "set" not in calls
     assert "show" not in calls
     assert len(calls) == 1
+
+
+def test_config_show_marks_an_ignored_stored_value(monkeypatch, capsys):
+    """A value consumers coerce away is shown as effective, not as active."""
+    monkeypatch.setattr(
+        config_cmd,
+        "command_runtime",
+        lambda _args: SimpleNamespace(
+            config={"review_max_age_days": "banana"},
+            settings=ConfigView.from_mapping({"review_max_age_days": "banana"}),
+        ),
+    )
+
+    config_cmd._config_show(SimpleNamespace())
+
+    line = next(
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if "review_max_age_days" in line
+    )
+    assert "30" in line
+    assert "banana" not in line
+    assert "invalid" in line
+
+
+@pytest.mark.parametrize(
+    ("stored", "default_shown", "invalid_shown"),
+    [(30, True, False), ("banana", False, True)],
+)
+def test_config_show_default_tag_is_gated_on_usable(
+    monkeypatch, capsys, stored, default_shown, invalid_shown
+):
+    """An ignored stored value must not render ``(default) (invalid...)``."""
+    monkeypatch.setattr(
+        config_cmd,
+        "command_runtime",
+        lambda _args: SimpleNamespace(
+            config={"review_max_age_days": stored},
+            settings=ConfigView.from_mapping({"review_max_age_days": stored}),
+        ),
+    )
+
+    config_cmd._config_show(SimpleNamespace())
+
+    line = next(
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if "review_max_age_days" in line
+    )
+    assert ("(default)" in line) is default_shown
+    assert ("invalid" in line) is invalid_shown
+
+
+@pytest.mark.parametrize(
+    ("stored", "effective_display", "invalid_shown"),
+    [
+        (92.5, "92.5", False),
+        ("92.5", "92.5", False),
+        (85.5, "85.5", False),
+        ("85.5", "85.5", False),
+        (150, "100.0", True),
+        ("banana", "85.0", True),
+    ],
+)
+def test_config_show_target_score_uses_consumer_coercion(
+    monkeypatch, capsys, stored, effective_display, invalid_shown
+):
+    """`config show` agrees with coerce_target_score: floats/strings, clamp."""
+    monkeypatch.setattr(
+        config_cmd,
+        "command_runtime",
+        lambda _args: SimpleNamespace(
+            config={"target_strict_score": stored},
+            settings=ConfigView.from_mapping({"target_strict_score": stored}),
+        ),
+    )
+
+    config_cmd._config_show(SimpleNamespace())
+
+    line = next(
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if "target_strict_score" in line
+    )
+    assert effective_display in line
+    assert ("invalid" in line) is invalid_shown
+    assert "(default)" not in line
+
+
+@pytest.mark.parametrize(
+    ("key", "hostile"),
+    [
+        ("commit_default_branch", "main\x1b[31m\r\nforged"),
+        ("test_roots", ["tests/\x1b[2J\r\nforged"]),
+    ],
+)
+def test_config_show_sanitizes_terminal_controls_in_values(
+    monkeypatch, capsys, key, hostile
+):
+    """Repo-controlled values must not inject terminal controls into `config show`."""
+    settings = ConfigView.from_mapping({key: hostile})
+    monkeypatch.setattr(
+        config_cmd,
+        "command_runtime",
+        lambda _args: SimpleNamespace(config={key: hostile}, settings=settings),
+    )
+
+    config_cmd._config_show(SimpleNamespace())
+
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\r" not in out
+    forged_lines = [line for line in out.splitlines() if "forged" in line]
+    assert len(forged_lines) == 1
+    assert key in forged_lines[0]
+    assert settings[key] == hostile
 
 
 def test_cmd_config_routes_show_for_default(monkeypatch):
