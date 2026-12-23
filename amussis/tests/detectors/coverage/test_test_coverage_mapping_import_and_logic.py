@@ -1106,3 +1106,28 @@ def test_resolution_context_is_scoped_to_the_owning_hook_module() -> None:
     assert built == ["python", "typescript", "python"]
     assert again is not first
     assert again.path_index == {"python": production}
+
+
+def test_python_import_specs_route_through_shared_ast_cache(
+    tmp_path, monkeypatch
+) -> None:
+    import ast
+
+    from amussis.languages.python._test_coverage_imports import parse_import_specs
+
+    calls = 0
+    real_parse = ast.parse
+
+    def counting_parse(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_parse(*args, **kwargs)
+
+    monkeypatch.setattr(ast, "parse", counting_parse)
+    source = f"from pkg import alpha, beta  # cache probe {tmp_path.name}\n"
+
+    first = parse_import_specs(source, "tests/test_x.py")
+    second = parse_import_specs(source, "tests/test_x.py")
+
+    assert first == second
+    assert calls == 1

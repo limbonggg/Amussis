@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import re
 
+from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
 from amussis.languages.python._test_coverage_paths import _normalized_path
 
 PY_IMPORT_RE = re.compile(
@@ -63,13 +64,13 @@ def _ast_import_specs(content: str, test_path: str) -> list[str] | None:
     aliases, and parenthesized or backslash-continued lists.
     """
     try:
-        tree = ast.parse(content)
+        tree = parse_python_ast(content)
     except (SyntaxError, ValueError):
         return None
     specs: list[str] = []
     imports = [
         node
-        for node in ast.walk(tree)
+        for node in walk_nodes(tree)
         if isinstance(node, (ast.Import, ast.ImportFrom))
     ]
     imports.sort(key=lambda node: (node.lineno, node.col_offset))
