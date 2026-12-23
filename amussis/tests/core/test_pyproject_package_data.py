@@ -21,3 +21,14 @@ def test_visualization_template_is_packaged() -> None:
         "amussis.app.output package data must be declared in pyproject.toml"
     )
     assert "_viz_template.html" in template_files
+
+
+def test_py_typed_marker_is_packaged() -> None:
+    package_data = _package_data()
+    marker_files = package_data.get("amussis")
+    assert isinstance(marker_files, list), (
+        "amussis package data must be declared in pyproject.toml"
+    )
+    assert "py.typed" in marker_files
+    marker = Path(__file__).resolve().parents[3] / "amussis" / "py.typed"
+    assert marker.is_file(), "amussis/py.typed must exist on disk"
