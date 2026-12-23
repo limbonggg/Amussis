@@ -29,6 +29,7 @@ from amussis.app.commands.scan.helpers import (
     resolve_scan_profile,
     warn_explicit_lang_with_no_files,
 )
+from amussis.app.commands.scan.state_carry import _ISSUE_STATE_KEYS
 from amussis.app.commands.scan.wontfix import (
     augment_with_stale_wontfix_issues as _augment_stale_wontfix_impl,
 )
@@ -38,7 +39,6 @@ from amussis.app.commands.scan.workflow_reporting import (
     ScanRuntime,
     ScanStateContractError,
     ScanTargetUnscannableError,
-    _ISSUE_STATE_KEYS,
     _ensure_state_lang_capabilities,
     _reset_subjective_assessments_for_scan_reset,
     _scan_review_cache,
