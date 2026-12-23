@@ -159,6 +159,66 @@ def isolated_operator_config(tmp_path: Path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_user_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Keep every test off the developer's real ``HOME`` and ``XDG_*`` dirs.
+
+    Font lookup walks ``~/.local/share/fonts`` and tool caches/configs resolve
+    through the XDG base directories; without this a test that reads them
+    observes the developer's machine and one that writes them edits it.  Each
+    test gets a throwaway tree instead.  It sits beside ``tmp_path``, not
+    inside it: tests that enumerate ``tmp_path`` to prove which files a
+    command wrote must not see the sandbox as an extra entry.  ``Path.home()``
+    follows ``HOME`` on POSIX, so the probe in ``tests/test_hermetic_state.py``
+    sees the sandbox too.
+
+    One deliberate exception: ``RUSTUP_HOME`` is preserved (or derived from
+    the real home when unset) so a test that legitimately probes an installed
+    Rust toolchain still finds it.  It is read-only toolchain discovery -- the
+    sandbox ``HOME`` still governs every config, cache and write path.
+    """
+    real_home = Path.home()
+    home = tmp_path.parent / f"{tmp_path.name}-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    # Windows resolves Path.home() and the per-user config/data directories
+    # from these, never from HOME: a test that reads them must see the sandbox
+    # too, or it observes (and can write) the developer's real profile.
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name, leaf in (
+        ("APPDATA", "AppData/Roaming"),
+        ("LOCALAPPDATA", "AppData/Local"),
+    ):
+        # Created like the XDG dirs: tools that resolve a cache directory
+        # must find an existing one, not just an environment variable.
+        path = home / leaf
+        path.mkdir(parents=True)
+        monkeypatch.setenv(name, str(path))
+    rustup_home = Path(os.environ.get("RUSTUP_HOME") or real_home / ".rustup")
+    if rustup_home.is_dir():
+        monkeypatch.setenv("RUSTUP_HOME", str(rustup_home))
+    for name, leaf in (
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_RUNTIME_DIR", "runtime"),
+    ):
+        path = home / leaf
+        path.mkdir(mode=0o700)
+        monkeypatch.setenv(name, str(path))
+    # The tree-sitter language pack checks this before its platform cache
+    # lookup (SHGetKnownFolderPath on Windows, where the sandboxed profile is
+    # not a known folder), so the lookup is bypassed on every OS and a failed
+    # probe degrades to the sandbox instead of the developer's real cache.
+    monkeypatch.setenv(
+        "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR", str(home / "cache")
+    )
+    return home
+
+
+@pytest.fixture(autouse=True)
 def isolated_state_directory(tmp_path: Path, request):
     """Keep every test's state artifacts inside ``tmp_path``.
 

@@ -815,19 +815,72 @@ def _call_name(node: ast.AST) -> str | None:
     return None
 
 
-def _has_assertion_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True when *func*'s own body asserts (ast, unittest, or raises/warns)."""
+def _asserts_directly(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+) -> bool:
+    """True when *func* itself contains an assertion that can fail.
+
+    A name is not an assertion.  ``pytest.raises(...)`` as a bare statement
+    only builds a context manager -- it asserts nothing until ``with`` enters
+    it -- and a call to a no-op helper called ``assert_ok`` proves nothing
+    either.  ``x.assert*()`` methods (unittest, mock, numpy.testing) do raise
+    on failure; a bare ``assert*`` helper is trusted only when the transitive
+    resolution below reaches a real assertion in its body.
+    """
     for node in _own_nodes(func):
         if isinstance(node, ast.Assert):
             return True
         if isinstance(node, ast.Call):
             name = _call_name(node)
-            if name is not None and (name.startswith("assert") or name in {"raises", "warns", "fail"}):
+            if name == "fail":
                 return True
-        if isinstance(node, ast.With):
+            if (
+                name is not None
+                and name.startswith("assert")
+                and isinstance(node.func, ast.Attribute)
+                and name not in by_name
+            ):
+                return True
+        if isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
-                if _call_name(item.context_expr) in {"raises", "warns"}:
+                expr = item.context_expr
+                name = _call_name(expr)
+                if name in {"raises", "warns"}:
                     return True
+                if (
+                    name is not None
+                    and name.startswith("assert")
+                    and isinstance(expr, ast.Call)
+                    and isinstance(expr.func, ast.Attribute)
+                    and name not in by_name
+                ):
+                    return True
+    return False
+
+
+def _asserts_transitively(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    seen: frozenset[ast.FunctionDef | ast.AsyncFunctionDef],
+) -> bool:
+    """True when *func* or any helper it calls (transitively) asserts."""
+    if func in seen:
+        return False
+    seen = seen | {func}
+    if _asserts_directly(func, by_name):
+        return True
+    for node in _own_nodes(func):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node)
+        if name is None:
+            continue
+        for helper in by_name.get(name, ()):
+            if helper is func:
+                continue
+            if _asserts_transitively(helper, by_name, seen):
+                return True
     return False
 
 
@@ -879,20 +932,11 @@ def _has_no_assertion(
     all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef],
 ) -> str | None:
     """Rule 8 verdict for one test, or ``None`` when it asserts something."""
-    if _has_assertion_nodes(func):
-        return None
     by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
     for fn in all_funcs:
         by_name.setdefault(fn.name, []).append(fn)
-    for node in _own_nodes(func):
-        name = _call_name(node) if isinstance(node, ast.Call) else None
-        if name is None:
-            continue
-        for helper in by_name.get(name, []):
-            if helper is func:
-                continue
-            if _has_assertion_nodes(helper):
-                return None
+    if _asserts_transitively(func, by_name, frozenset()):
+        return None
     return (
         "test has no assertion (no assert, pytest.raises/warns, assert* call, "
         "or assertion-bearing helper call): it cannot fail when the code "
@@ -1639,7 +1683,11 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "class TestX(unittest.TestCase):\n"
         "    def test_a(self):\n"
         "        self.assertTrue(callable(len))\n"
-        "        self.assertTrue(True)\n",
+        "        self.assertTrue(True)\n"
+        "\n"
+        "    def test_with_assert_raises(self):\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            raise ValueError\n",
         encoding="utf-8",
     )
     (tmp_path / "test_probe_zero.py").write_text(
@@ -1653,6 +1701,32 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "        pass\n",
         encoding="utf-8",
     )
+    # A raises/warns call only asserts as a ``with`` context manager, and an
+    # ``assert*`` name only asserts when its callee does.  Both vacuous
+    # spellings must be flagged while the genuine spellings stay clean.
+    (tmp_path / "test_probe_assert_calls.py").write_text(
+        "import pytest\n"
+        "\n"
+        "def assert_ok(value):\n"
+        "    return value\n"
+        "\n"
+        "def assert_really(value):\n"
+        "    assert value == 1\n"
+        "\n"
+        "def test_bare_raises():\n"
+        "    pytest.raises(ValueError)\n"
+        "\n"
+        "def test_noop_assert_name():\n"
+        "    assert_ok(1)\n"
+        "\n"
+        "def test_with_raises():\n"
+        "    with pytest.raises(ValueError):\n"
+        "        raise ValueError\n"
+        "\n"
+        "def test_real_assert_helper():\n"
+        "    assert_really(1)\n",
+        encoding="utf-8",
+    )
 
     result = scan(tmp_path)
 
@@ -1663,7 +1737,11 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "test_probe_constcmp.test_a",
         "test_probe_unittest.TestX.test_a",
     }
-    assert set(result.no_assertion or {}) == {"test_probe_zero.test_swallows"}
+    assert set(result.no_assertion or {}) == {
+        "test_probe_zero.test_swallows",
+        "test_probe_assert_calls.test_bare_raises",
+        "test_probe_assert_calls.test_noop_assert_name",
+    }
 
 
 def test_the_gate_records_an_unparseable_module_instead_of_crashing(

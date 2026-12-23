@@ -945,6 +945,30 @@ def test_isolated_operator_config_clears_every_production_environment_variable(
     finally:
         monkeypatch.undo()
 
+
+def test_home_and_xdg_directories_are_sandboxed(tmp_path: Path) -> None:
+    """A test that reads Path.home()/XDG_* sees the throwaway tree.
+
+    Font lookup walks ``~/.local/share/fonts`` and tool caches resolve through
+    the XDG base directories; observing the developer's real ones is how a
+    machine-specific outcome sneaks into the suite.
+    """
+    home = tmp_path.parent / f"{tmp_path.name}-home"
+    assert Path.home() == home
+    for name in (
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR",
+    ):
+        value = os.environ.get(name)
+        assert value is not None, name
+        assert Path(value).is_relative_to(home), name
+
+
 @pytest.mark.skipif(
     os.name != "posix", reason="dir_fd and /proc/self/fd are POSIX-only"
 )
