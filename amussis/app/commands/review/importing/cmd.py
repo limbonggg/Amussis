@@ -25,7 +25,6 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.runtime_state import current_runtime_context
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID, has_living_plan, load_plan, plan_path_for_state
 from amussis.engine.state_api import load_state_read_only
@@ -102,12 +101,13 @@ def _resolve_import_payload(
 ) -> tuple[NormalizedReviewImportPayload, bool, str | None]:
     """Validate import flags and load payload with policy checks.
 
-    The trust-mode policy runs here for every caller, preflight included:
-    ``--validate-import`` must refuse exactly what ``--import`` refuses
-    instead of blessing a payload the real door later rejects. The drift
-    packet is content-addressed from the payload's own SHA, so it resolves
-    without state; the session-baseline comparison additionally needs the
-    loaded state and is skipped only when a direct caller supplies none.
+    The trust-mode policy runs here for every caller, preflight included, so
+    ``--validate-import`` rejects the same payload and trust-policy
+    violations as ``--import`` instead of blessing a payload the real door
+    later rejects. The drift packet is content-addressed from the payload's
+    own SHA, so it resolves without state; the session-baseline comparison
+    additionally needs the loaded state and is skipped only when a direct
+    caller supplies none.
     """
     override_enabled, override_attest = resolve_override_context(
         manual_override=import_config.manual_override,
@@ -356,6 +356,25 @@ _PERSISTED_CONTENT_KEYS = (
     "runner_usage",
 )
 
+_PLAN_SEED_KEYS = frozenset({"version", "created", "updated"})
+
+
+def _plan_has_persisted_content(plan: object) -> bool:
+    """True when the embedded plan holds more than the fresh seed bounds.
+
+    ``empty_state`` seeds a plan carrying only schema version and creation
+    timestamps; any populated other key (queue order, protection record,
+    overrides, log entries) is state an import must not replace with a stale
+    pre-lock snapshot.
+    """
+    if isinstance(plan, Mapping):
+        return any(
+            value
+            for key, value in plan.items()
+            if str(key) not in _PLAN_SEED_KEYS
+        )
+    return bool(plan)
+
 
 def _has_persisted_content(state: dict) -> bool:
     """True when a document holds something an import would otherwise lose.
@@ -363,12 +382,17 @@ def _has_persisted_content(state: dict) -> bool:
     A pre-scan import can legitimately persist nothing but its self-reported
     coverage or runner usage. That is still content: a concurrent import that
     entered the door with an older snapshot must merge onto it instead of
-    replacing the document. Empty defaults (``{}``) are not content, so an
-    untouched document is still replaced by the caller's base.
+    replacing the document. A plan-only document carries the same stake: its
+    embedded plan can hold a protection record or queue written under the
+    lock, so replacing it would silently drop that write. Empty defaults
+    (``{}``) and the untouched plan seed are not content, so a fresh document
+    is still replaced by the caller's base.
     """
     if work_items_of(state) or coerce_mapping(state.get("issues")):
         return True
-    return any(state.get(key) for key in _PERSISTED_CONTENT_KEYS)
+    if any(state.get(key) for key in _PERSISTED_CONTENT_KEYS):
+        return True
+    return _plan_has_persisted_content(state.get("plan"))
 
 
 def _persist_import_state(
@@ -621,25 +645,28 @@ def do_import(
     return None
 
 
-def _validation_state_file() -> Path:
-    """Return the active state document path without writing or consolidating."""
-    runtime_plan = current_runtime_context().plan_file
-    if isinstance(runtime_plan, Path):
-        return runtime_plan
-    return get_state_file()
-
-
 def do_validate_import(
     import_file,
     lang,
     *,
     import_config: ReviewImportConfig | None = None,
+    state_file: Path | str | None = None,
 ) -> None:
-    """Validate import payload/policy and print mode without mutating state."""
+    """Validate import payload/policy and refusal gates without mutating state.
+
+    Runs the same payload and trust policy as ``--import`` plus the import
+    mutator's refusal gates (partial-skip refusal without ``--allow-partial``
+    and corrupt protection records) against a read-only copy of the state.
+    It does not perform the locked write, post-import plan sync, badge
+    refresh, or follow-up scan, and a state layout that needs consolidation
+    is refused here rather than repaired.
+    """
     resolved_import_config = import_config or ReviewImportConfig()
-    state_file = _validation_state_file()
-    state = cast(dict, load_state_read_only(state_file))
-    issues_data, _override_enabled, _override_attest = _resolve_import_payload(
+    target_state_file = (
+        Path(state_file) if state_file is not None else get_state_file()
+    )
+    state = cast(dict, load_state_read_only(target_state_file))
+    issues_data, _override_enabled, override_attest = _resolve_import_payload(
         import_file,
         lang_name=lang.name,
         import_config=resolved_import_config,
@@ -672,11 +699,28 @@ def do_validate_import(
     )
     _guard_pending_import_scores_match(
         state=state,
-        state_file=state_file,
+        state_file=target_state_file,
         import_file=str(import_file),
         issues_data=issues_data,
         assessment_policy=assessment_policy,
         dry_run=True,
+    )
+    working_state = copy.deepcopy(state)
+    _apply_import_mutation(
+        working_state,
+        issues_data=issues_data,
+        lang_name=lang.name,
+        preserve_open_issue_ids=_protected_review_issue_ids_for_import(
+            working_state
+        ),
+        assessment_policy=assessment_policy,
+        override_attest=override_attest,
+        import_file=import_file,
+        allow_partial=resolved_import_config.allow_partial,
+        expected_evidence=expected_extraction.evidence,
+        config=resolved_import_config.config,
+        packet_binding=expected_extraction.packet_binding,
+        resolve_missing=resolved_import_config.resolve_missing,
     )
 
     issues_count = len(issues_data["issues"])

@@ -13,7 +13,13 @@ import hashlib
 import hmac
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from amussis.app.commands.review.importing.cmd import do_validate_import
+from amussis.app.commands.review.importing.flags import ReviewImportConfig
+from amussis.base.exception_sets import PacketValidationError
 from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID
 from amussis.state_io import empty_state
 from amussis.tests._cli_harness import run_cli, write_tree
@@ -115,6 +121,25 @@ def _run(
         "--attest",
         _ATTEST,
         anchor_key=_ANCHOR_KEY,
+    )
+
+
+def _run_plain(
+    root: Path,
+    tmp_path: Path,
+    mode: str,
+    payload: Path,
+    *,
+    allow_partial: bool = False,
+):
+    extra = ("--allow-partial",) if allow_partial else ()
+    return run_cli(
+        tmp_path,
+        root,
+        "review",
+        mode,
+        str(payload),
+        *extra,
     )
 
 
@@ -293,3 +318,159 @@ def test_sibling_full_packet_cannot_override_retained_blind_packet(
     assert validated.returncode == 2, validated.stdout + validated.stderr
     assert "carried retrospective history" in validated.stderr
     assert "Import payload validation passed" not in validated.stdout
+
+
+def test_validate_import_refuses_the_partial_skip_import_refuses(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    payload = root / "partial-issues.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "issues": [
+                    {
+                        "dimension": "naming_quality",
+                        "identifier": "positive_observation",
+                        "kind": "positive",
+                        "summary": "Clear naming across the sample module",
+                        "related_files": ["src/sample.py"],
+                        "evidence": ["src/sample.py:1 uses a descriptive name"],
+                        "suggestion": "No change needed",
+                        "confidence": "high",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    imported = _run_plain(root, tmp_path, "--import", payload)
+    validated = _run_plain(root, tmp_path, "--validate-import", payload)
+
+    assert imported.returncode == 2, imported.stdout + imported.stderr
+    assert "refusing partial import" in imported.stderr
+    assert validated.returncode == 2, validated.stdout + validated.stderr
+    assert "refusing partial import" in validated.stderr
+    assert "Import payload validation passed" not in validated.stdout
+
+    imported_allowed = _run_plain(
+        root, tmp_path, "--import", payload, allow_partial=True
+    )
+    validated_allowed = _run_plain(
+        root, tmp_path, "--validate-import", payload, allow_partial=True
+    )
+
+    assert imported_allowed.returncode == 0, (
+        imported_allowed.stdout + imported_allowed.stderr
+    )
+    assert validated_allowed.returncode == 0, (
+        validated_allowed.stdout + validated_allowed.stderr
+    )
+    assert "Import payload validation passed" in validated_allowed.stdout
+
+
+def test_validate_import_refuses_the_corrupt_protection_import_refuses(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    state = empty_state()
+    state["plan"]["epic_triage_meta"] = {"protected_review_issue_ids": 5}
+    state_file = _write_state(root, state)
+    payload = root / "issues.json"
+    payload.write_text(json.dumps({"issues": []}), encoding="utf-8")
+    before = state_file.read_bytes()
+
+    imported = _run_plain(root, tmp_path, "--import", payload)
+    validated = _run_plain(root, tmp_path, "--validate-import", payload)
+
+    assert imported.returncode == 3, imported.stdout + imported.stderr
+    assert "protected_review_issue_ids" in imported.stderr
+    assert validated.returncode == 3, validated.stdout + validated.stderr
+    assert "protected_review_issue_ids" in validated.stderr
+    assert "Import payload validation passed" not in validated.stdout
+    assert state_file.read_bytes() == before
+
+
+def test_import_and_validate_survive_a_recursive_sibling_packet(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    packet_sha, packet_hmac = _retained_packet(
+        root,
+        {"command": "review", "dimensions": ["naming_quality"]},
+    )
+    packet_dir = root / ".amussis" / "review_packets"
+    (packet_dir / "holistic_packet_20261221_000000_abcd1234.json").write_bytes(
+        b"[" * 2000 + b"]" * 2000
+    )
+    payload = _payload(root, packet_sha=packet_sha, packet_hmac=packet_hmac)
+
+    validated = _run(root, tmp_path, "--validate-import", payload)
+    imported = _run(root, tmp_path, "--import", payload)
+
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    assert "Import payload validation passed" in validated.stdout
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+
+
+def test_do_validate_import_uses_the_explicit_state_file(
+    tmp_path: Path,
+    set_project_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", _ANCHOR_KEY)
+    packet_sha, packet_hmac = _retained_packet(
+        tmp_path,
+        {"command": "review", "dimensions": ["naming_quality"]},
+    )
+
+    def _state(scan_count: int) -> dict:
+        state = empty_state()
+        state["scan_metadata"] = {
+            "python": {
+                "scan_path": ".",
+                "scan_count": scan_count,
+                "last_scan": "2026-12-21T00:00:00+00:00",
+            }
+        }
+        return state
+
+    default_state = tmp_path / ".amussis" / "state.json"
+    default_state.parent.mkdir(parents=True, exist_ok=True)
+    default_state.write_text(json.dumps(_state(2)), encoding="utf-8")
+    explicit_state = tmp_path / ".amussis" / "explicit-state.json"
+    explicit_state.write_text(json.dumps(_state(3)), encoding="utf-8")
+    payload = _payload(
+        tmp_path,
+        packet_sha=packet_sha,
+        packet_hmac=packet_hmac,
+        session_baseline={"scan_count": 2},
+    )
+    config = ReviewImportConfig(
+        attested_external=True,
+        manual_attest=_ATTEST,
+    )
+    lang = SimpleNamespace(name="python")
+
+    assert (
+        do_validate_import(
+            str(payload),
+            lang,
+            import_config=config,
+            state_file=default_state,
+        )
+        is None
+    )
+    capsys.readouterr()
+
+    with pytest.raises(PacketValidationError):
+        do_validate_import(
+            str(payload),
+            lang,
+            import_config=config,
+            state_file=explicit_state,
+        )
+
+    assert "scan_count changed" in capsys.readouterr().err
