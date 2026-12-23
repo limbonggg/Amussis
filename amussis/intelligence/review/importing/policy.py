@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
 import re
 from copy import copy
 from dataclasses import replace
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import Literal, TypeGuard
 
 from amussis.base.attestation import validate_substantive_attestation
-from amussis.base.config.anchor_key import read_operator_anchor_key
+from amussis.base.discovery import backup_rotation
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel, AssessmentProvenanceModel,
 )
@@ -21,8 +20,13 @@ from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
     ReviewImportPayload,
 )
-
-from amussis.intelligence.review.blind_packet import history_carried_verdicts
+from amussis.intelligence.review.importing.retrospective import (
+    _retrospective_contamination_errors,
+)
+from amussis.intelligence.review.packet.policy import (
+    REVIEW_ANCHOR_ENV,
+    review_anchor_key,
+)
 from amussis.intelligence.review.runtime.paths import (
     legacy_blind_packet_path,
     review_packet_dir,
@@ -30,8 +34,8 @@ from amussis.intelligence.review.runtime.paths import (
 )
 
 ASSESSMENT_POLICY_KEY: Literal["_assessment_policy"] = "_assessment_policy"
-REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
 BLIND_PROVENANCE_KIND = "blind_review_batch_import"
+REVIEW_PACKET_MAX_BYTES = 16 * 1024 * 1024
 # Runner names are self-reported metadata; trust comes from the blind-packet
 # HMAC/SHA-256, blind=true, and the attestation, so any harness token passes.
 _RUNNER_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -56,27 +60,25 @@ def _is_sha256_hex(raw: object) -> TypeGuard[str]:
     )
 
 
-def review_anchor_key() -> bytes | None:
-    """Return the operator's blind-packet HMAC key, or ``None`` when unusable.
-
-    Checks ``AMUSSIS_REVIEW_ANCHOR_KEY`` first, then falls back to the
-    operator-scoped key file outside the scanned repo (``review --init-key``).
-    """
-    value = os.environ.get(REVIEW_ANCHOR_ENV, "").strip()
-    if value:
-        return value.encode() if len(value) >= 32 else None
-    return read_operator_anchor_key()
-
-
 def packet_hmac_hex(data: bytes, key: bytes) -> str:
     """Return the HMAC-SHA256 of *data* under *key*, as lowercase hex."""
     return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
 def _read_packet_bytes(path: Path) -> bytes | None:
+    """Read a provenance-named packet under the retained-dir and size caps."""
     try:
-        return path.read_bytes()
-    except OSError:
+        resolved = path.resolve()
+        packet_dir = review_packet_dir().resolve()
+        if resolved != legacy_blind_packet_path().resolve() and not (
+            resolved.is_relative_to(packet_dir)
+        ):
+            return None
+        if not resolved.is_file():
+            return None
+        limit = min(backup_rotation.DOCUMENT_MAX_BYTES, REVIEW_PACKET_MAX_BYTES)
+        return backup_rotation.read_document_bytes(resolved, max_bytes=limit)
+    except (OSError, RuntimeError, ValueError):
         return None
 
 
@@ -291,35 +293,6 @@ def _session_baseline_drift_errors(
         f"({'; '.join(reasons)}). Re-prepare the review packet against "
         "the current codebase and re-run the review."
     ]
-
-
-def _retrospective_contamination_errors(
-    issues_data: NormalizedReviewImportPayload,
-    *,
-    drift_packet: object = None,
-) -> list[str]:
-    """Refuse attested-external when the reviewed packet carried history.
-
-    The flag comes from the retained packet, never from a payload-declared
-    boolean a contaminated submission could omit. ``--retrospective`` is the
-    default and prepare always attaches a history payload, so key presence or
-    the mode flag alone proves nothing: only a payload that actually holds
-    prior verdicts is contamination, plus the blind packet's carried boolean.
-    """
-    contaminated = False
-    if isinstance(drift_packet, dict):
-        if history_carried_verdicts(drift_packet.get("historical_review_issues")):
-            contaminated = True
-        if drift_packet.get("retrospective_context") is True:
-            contaminated = True
-    if contaminated:
-        return [
-            "--attested-external refused: the reviewed packet carried "
-            "retrospective history, so the review was not blind. Re-prepare "
-            "with --no-retrospective for an attested-external import, or "
-            "use --operator-attested to vouch for it explicitly."
-        ]
-    return []
 
 
 def apply_assessment_import_policy(
