@@ -7,6 +7,7 @@ import platform
 import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as get_version
+from typing import Any
 
 from amussis.app.cli_support.parser_groups import (
     _add_backlog_parser,
@@ -53,8 +54,8 @@ investigate:
 
 improve:
   autofix    Auto-fix mechanical issues
-  suppress   Suppress issues matching a pattern
-  exclude    Exclude path pattern from scanning
+  suppress   Suppress issues matching a pattern (operator-global)
+  exclude    Exclude path pattern from scanning (operator-global)
   move       Move file/dir and update import references
   review     Holistic subjective review (LLM-based)
 
@@ -86,6 +87,35 @@ examples:
 """
 
 
+#: Subcommand copies of repeatable global options use a distinct dest:
+#: argparse deletes a same-dest attribute before the subcommand action fires,
+#: silently dropping values given before the subcommand. The top-level parser
+#: folds the subcommand values back, in argv order (global first). Deeper
+#: nested subcommands get a per-depth dest (``exclude_sub_2``, ...) so a leaf
+#: copy cannot overwrite an intermediate copy before the fold runs.
+_MERGED_SUBCOMMAND_DESTS = {
+    "allow_tool_execution": "allow_tool_execution_sub",
+    "exclude": "exclude_sub",
+}
+
+
+def _subcommand_dest(base: str, depth: int) -> str:
+    """Destination for a repeatable global option copy at *depth*."""
+    return base if depth == 1 else f"{base}_{depth}"
+
+
+def _subcommand_depth(name: str, base: str) -> int | None:
+    """Depth encoded in *name* for *base*, or ``None`` if unrelated."""
+    if name == base:
+        return 1
+    prefix = f"{base}_"
+    if name.startswith(prefix):
+        suffix = name[len(prefix) :]
+        if suffix.isdigit():
+            return int(suffix)
+    return None
+
+
 class _NoAbbrevArgumentParser(argparse.ArgumentParser):
     """Argparse parser variant that disables long-option abbreviation."""
 
@@ -93,13 +123,7 @@ class _NoAbbrevArgumentParser(argparse.ArgumentParser):
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
 
-    @staticmethod
-    def _merge_consent_subvalues(namespace):
-        # Subcommand --allow-tool-execution copies use a distinct dest
-        # (allow_tool_execution_sub): argparse deletes a same-dest
-        # attribute before the subcommand action fires, silently
-        # dropping values given before the subcommand. Fold the
-        # subcommand values back, in argv order (global first).
+    def _merge_subcommand_options(self, namespace):
         # Subparsers parse into a local namespace that lacks the global
         # values (no ``command`` dest yet); merging there would write a
         # subcommand-only list that then overwrites the global one, so
@@ -107,21 +131,126 @@ class _NoAbbrevArgumentParser(argparse.ArgumentParser):
         # present) and the subcommand values have been carried back.
         if not hasattr(namespace, "command"):
             return namespace
-        sub_values = getattr(namespace, "allow_tool_execution_sub", None)
-        if sub_values:
-            merged = list(getattr(namespace, "allow_tool_execution", None) or [])
-            merged.extend(sub_values)
-            namespace.allow_tool_execution = merged
-        if hasattr(namespace, "allow_tool_execution_sub"):
-            del namespace.allow_tool_execution_sub
+        present = list(vars(namespace))
+        for dest, base_sub_dest in _MERGED_SUBCOMMAND_DESTS.items():
+            sub_names = [
+                (depth, name)
+                for name in present
+                if (depth := _subcommand_depth(name, base_sub_dest)) is not None
+            ]
+            sub_names.sort()
+            merged: list[Any] = list(getattr(namespace, dest, None) or [])
+            saw_sub_values = False
+            for _, name in sub_names:
+                sub_values = getattr(namespace, name, None)
+                if sub_values:
+                    merged.extend(sub_values)
+                    saw_sub_values = True
+                delattr(namespace, name)
+            if saw_sub_values:
+                setattr(namespace, dest, merged)
         return namespace
 
     def parse_args(self, args=None, namespace=None):
-        return self._merge_consent_subvalues(super().parse_args(args, namespace))
+        return self._merge_subcommand_options(super().parse_args(args, namespace))
 
     def parse_known_args(self, args=None, namespace=None):
         namespace, remaining = super().parse_known_args(args, namespace)
-        return self._merge_consent_subvalues(namespace), remaining
+        return self._merge_subcommand_options(namespace), remaining
+
+
+#: Global flags on the top-level parser. Subcommands get a copy with
+#: ``default=argparse.SUPPRESS`` so a value given before the command is not
+#: overwritten by the subparser's default; duplicated copies that a subparser
+#: already defines keep their own definition (and semantics).
+_PROPAGATED_GLOBAL_OPTIONS = frozenset(
+    {
+        "--lang",
+        "--exclude",
+        "--log-level",
+        "--trust-plugins",
+        "--untrusted-project",
+        "--allow-tool-execution",
+    }
+)
+
+
+def _clone_global_option(
+    subparser: argparse.ArgumentParser,
+    action: argparse.Action,
+    *,
+    depth: int = 1,
+) -> None:
+    """Add *action* to *subparser* without shadowing a value parsed earlier."""
+    merged_dest = _MERGED_SUBCOMMAND_DESTS.get(action.dest)
+    dest = (
+        action.dest if merged_dest is None else _subcommand_dest(merged_dest, depth)
+    )
+    kwargs: dict[str, Any] = {
+        "dest": dest,
+        "default": argparse.SUPPRESS,
+        "help": action.help,
+    }
+    if isinstance(action, argparse._StoreTrueAction):
+        kwargs["action"] = "store_true"
+        kwargs["required"] = bool(action.required)
+    elif isinstance(action, argparse._StoreAction):
+        kwargs["action"] = "store"
+    elif isinstance(action, argparse._AppendAction):
+        kwargs["action"] = "append"
+    else:
+        raise TypeError(
+            "cannot propagate unsupported global option action "
+            f"{type(action).__name__} for {action.option_strings}: "
+            "extend _clone_global_option with its semantics"
+        )
+    if kwargs["action"] != "store_true":
+        for attr in ("nargs", "const", "choices", "metavar", "type"):
+            value = getattr(action, attr, None)
+            if value is not None:
+                kwargs[attr] = value
+        kwargs["required"] = bool(action.required)
+    subparser.add_argument(*action.option_strings, **kwargs)
+
+
+def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
+    """Give every subcommand parser the global flags it does not define.
+
+    Argparse only accepts an option on the parser it was declared on, so
+    ``amussis status --lang python`` exited 2 while ``amussis scan --lang
+    python`` worked only because scan carried a hand-written copy. Copies are
+    installed recursively (nested subcommands included) with ``SUPPRESS``
+    defaults, so the spelling keeps one meaning in both positions.
+    Repeatable options get a destination per nesting depth so every copy's
+    values survive until the top-level parser folds them in argv order.
+    """
+    global_actions = [
+        action
+        for action in parser._actions
+        if _PROPAGATED_GLOBAL_OPTIONS.intersection(action.option_strings)
+    ]
+    seen: set[int] = set()
+
+    def walk(current: argparse.ArgumentParser, depth: int) -> None:
+        if id(current) in seen:
+            return
+        seen.add(id(current))
+        for action in current._actions:
+            if not isinstance(action, argparse._SubParsersAction):
+                continue
+            for child in action.choices.values():
+                defined = {
+                    option
+                    for child_action in child._actions
+                    for option in child_action.option_strings
+                }
+                for global_action in global_actions:
+                    if defined.intersection(global_action.option_strings):
+                        continue
+                    _clone_global_option(child, global_action, depth=depth)
+                walk(child, depth + 1)
+
+    walk(parser, 1)
 
 
 def cli_version_string() -> str:
@@ -249,6 +378,7 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
     from amussis.app.cli_support.parser_groups_v1 import register_v1_parsers
 
     register_v1_parsers(sub)
+    _propagate_global_options(parser)
     return parser
 
 

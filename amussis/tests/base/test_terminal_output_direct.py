@@ -1,6 +1,16 @@
 from __future__ import annotations
 
+import pytest
+
 from amussis.base.output import terminal
+
+
+@pytest.fixture(autouse=True)
+def _color_capable_terminal(monkeypatch):
+    """Colour assertions must not inherit the developer's terminal settings."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("CLICOLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
 
 
 def test_no_color_flag_reads_environment_live(monkeypatch) -> None:
@@ -40,6 +50,26 @@ def test_colorize_gates_on_the_stream_being_written(monkeypatch) -> None:
 
     monkeypatch.setattr(terminal.sys, "stdout", _FakeStream(True))
     assert terminal.colorize("x", "red") == "\x1b[31mx\x1b[0m"
+
+
+def test_colorize_honors_term_dumb_on_a_tty(monkeypatch) -> None:
+    """A TTY is not enough: ``TERM=dumb`` asks for no escape sequences."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("CLICOLOR", raising=False)
+    monkeypatch.setenv("TERM", "dumb")
+
+    assert terminal.colorize("x", "red", stream=_FakeStream(True)) == "x"
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    assert terminal.colorize("x", "red", stream=_FakeStream(True)) == "\x1b[31mx\x1b[0m"
+
+
+def test_colorize_honors_clicolor_zero_on_a_tty(monkeypatch) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TERM", raising=False)
+    monkeypatch.setenv("CLICOLOR", "0")
+
+    assert terminal.colorize("x", "red", stream=_FakeStream(True)) == "x"
 
 
 def test_log_and_emit_error_pass_stderr_to_the_tty_gate(monkeypatch) -> None:
