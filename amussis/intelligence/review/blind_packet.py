@@ -362,5 +362,6 @@ def _sanitize_blind_config(config: dict[str, Any]) -> dict[str, Any]:
 __all__ = [
     "blind_workflow",
     "build_blind_packet",
+    "history_carried_verdicts",
     "split_retrospective_payload",
 ]
