@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_confidence, coerce_mapping
 from amussis.engine.contracts.coverage_types import ScanCoverageRecord
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.state_types import StateModel
 
 
@@ -114,29 +115,32 @@ def _reduced_coverage_detectors(state: StateModel) -> dict[str, dict[str, object
     return _collect_reduced_detectors(coerce_mapping(coverage_payload.get("detectors")))
 
 
-def _configured_detector_weights() -> dict[str, float]:
-    """Configured weight of each mechanical detector inside its dimension.
+def _configured_detector_weights(
+    all_detectors: Mapping[str, Mapping[str, object]],
+) -> dict[str, float]:
+    """Configured weight of each participating detector in its dimension.
 
-    Scoring gives every participating detector an equal vote inside a
-    dimension, so a detector's configured weight is its dimension's
-    configured weight split evenly across that dimension's detectors. The
-    subjective pool is scored through one assessment entry per dimension and
-    is not part of scan coverage, so it is deliberately excluded.
+    Each detector's weight is its dimension's configured weight split across
+    participating detectors; scoring-excluded zero-weight pseudo-detectors do
+    not shrink that share, and the subjective pool is excluded.
     """
     from amussis.engine._scoring.policy.core import (
         DIMENSIONS,
         MECHANICAL_DIMENSION_WEIGHTS,
     )
 
+    participating = {
+        detector for detector, payload in all_detectors.items()
+        if isinstance(payload, Mapping) and not is_scoring_excluded_detector(detector)
+    }
     weights: dict[str, float] = {}
     for dimension in DIMENSIONS:
-        dimension_weight = MECHANICAL_DIMENSION_WEIGHTS.get(dimension.name.lower(), 1.0)
-        detector_count = len(dimension.detectors)
-        if detector_count == 0:
+        members = [d for d in dimension.detectors if d in participating]
+        if not members:
             continue
-        share = dimension_weight / detector_count
-        for detector in dimension.detectors:
-            weights[detector] = share
+        base = MECHANICAL_DIMENSION_WEIGHTS.get(dimension.name.lower(), 1.0)
+        share = base / len(members)
+        weights.update(dict.fromkeys(members, share))
     return weights
 
 
@@ -262,9 +266,7 @@ def _has_configured_weight_basis(
 
 
 def _detector_weight(detector: str, weights: Mapping[str, float]) -> float:
-    """Return a detector's configured weight, excluding zero-weight backlog ids."""
-    from amussis.engine.contracts.issues import is_scoring_excluded_detector
-
+    """Return a participating detector's weight, excluding zero-weight backlog ids."""
     if is_scoring_excluded_detector(detector):
         return 0.0
     return weights.get(detector, 1.0)
@@ -276,8 +278,10 @@ def _coverage_weight_totals(
     *,
     weights: Mapping[str, float] | None = None,
 ) -> tuple[float, float]:
-    """Return total measured-or-declared weight and its reduced share."""
-    configured = _configured_detector_weights() if weights is None else weights
+    """Return total participating weight and its reduced share."""
+    configured = (
+        _configured_detector_weights(all_detectors) if weights is None else weights
+    )
     total = 0.0
     reduced = 0.0
     for detector in sorted(all_detectors):
@@ -381,7 +385,7 @@ def _score_confidence_payload(
         }
     if all_detectors is None:
         all_detectors = reduced_detectors
-    weights = _configured_detector_weights()
+    weights = _configured_detector_weights(all_detectors)
     total_weight, reduced_weight = _coverage_weight_totals(
         all_detectors, reduced_detectors, weights=weights
     )

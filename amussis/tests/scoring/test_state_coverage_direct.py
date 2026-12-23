@@ -182,11 +182,137 @@ def test_apply_scan_coverage_projects_reduced_detector_into_dimensions() -> None
     duplication_meta = dimension_scores["Duplication"]["detectors"]["dupes"]
     assert "coverage_status" not in duplication_meta
     assert state["score_confidence"]["status"] == "reduced"
-    # Weighted by configured dimension weight, not the minimum detector
-    # confidence: Security 0.5 reduced against Duplication 0.5 full and
-    # File health 2.0 full -> 1 - 0.5 / 3.0 == 0.83.
-    assert state["score_confidence"]["confidence"] == 0.83
+    # Only the materialized detectors participate: the whole Security
+    # dimension (1.0) is reduced against Duplication (1.0) and File health
+    # (2.0) full -> 1 - 1.0 / 4.0 == 0.75.
+    assert state["score_confidence"]["confidence"] == 0.75
     assert state["score_confidence"]["dimensions"] == ["Security"]
+
+
+def test_only_participating_detector_carries_whole_dimension_weight() -> None:
+    """A language-subset dimension gives its full weight to its participants."""
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "structural": {"status": "full", "confidence": 1.0},
+                    "security": {"status": "full", "confidence": 1.0},
+                    "cycles": {"status": "full", "confidence": 1.0},
+                    "dupes": {"status": "full", "confidence": 1.0},
+                    "boilerplate_duplication": {
+                        "status": "full",
+                        "confidence": 1.0,
+                    },
+                    "test_coverage": {"status": "reduced", "confidence": 0.4},
+                }
+            }
+        }
+    }
+    dimension_scores = {
+        "File health": {"detectors": {"structural": {}}},
+        "Security": {"detectors": {"security": {}, "cycles": {}}},
+        "Duplication": {
+            "detectors": {
+                "dupes": {},
+                "boilerplate_duplication": {},
+            }
+        },
+        "Test health": {"detectors": {"test_coverage": {}}},
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=dimension_scores
+    )
+
+    score_confidence = state["score_confidence"]
+    assert score_confidence["confidence"] == 0.8
+    entry = score_confidence["detectors"][0]
+    assert entry["detector"] == "test_coverage"
+    assert entry["weight"] == 1.0
+    assert entry["weight_share"] == 0.2
+
+
+def test_partial_dimension_participation_splits_weight_between_participants() -> None:
+    """Two of Test health's four static detectors each get half the dimension."""
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "structural": {"status": "full", "confidence": 1.0},
+                    "security": {"status": "full", "confidence": 1.0},
+                    "cycles": {"status": "full", "confidence": 1.0},
+                    "dupes": {"status": "full", "confidence": 1.0},
+                    "boilerplate_duplication": {
+                        "status": "full",
+                        "confidence": 1.0,
+                    },
+                    "test_coverage": {"status": "full", "confidence": 1.0},
+                    "rustdoc_warning": {"status": "reduced", "confidence": 0.5},
+                }
+            }
+        }
+    }
+    dimension_scores = {
+        "File health": {"detectors": {"structural": {}}},
+        "Security": {"detectors": {"security": {}, "cycles": {}}},
+        "Duplication": {
+            "detectors": {
+                "dupes": {},
+                "boilerplate_duplication": {},
+            }
+        },
+        "Test health": {
+            "detectors": {"test_coverage": {}, "rustdoc_warning": {}}
+        },
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=dimension_scores
+    )
+
+    score_confidence = state["score_confidence"]
+    # File health 2.0 + Security 1.0 + Duplication 1.0 + Test health 1.0;
+    # rustdoc_warning takes 0.5 of the 5.0 participating total.
+    assert score_confidence["confidence"] == 0.9
+    entry = score_confidence["detectors"][0]
+    assert entry["detector"] == "rustdoc_warning"
+    assert entry["weight"] == 0.5
+    assert entry["weight_share"] == 0.1
+
+
+def test_excluded_zero_weight_detectors_do_not_shrink_participating_share() -> None:
+    """Backlog pseudo-detectors weigh zero and never split a dimension's vote."""
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "test_coverage": {"status": "full", "confidence": 1.0},
+                    "rustdoc_warning": {"status": "reduced", "confidence": 0.5},
+                    "clippy_pedantic": {"status": "reduced", "confidence": 0.0},
+                    "signature": {"status": "reduced", "confidence": 0.0},
+                }
+            }
+        }
+    }
+    dimension_scores = {
+        "Test health": {
+            "detectors": {"test_coverage": {}, "rustdoc_warning": {}}
+        }
+    }
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=dimension_scores
+    )
+
+    score_confidence = state["score_confidence"]
+    entries = {
+        entry["detector"]: entry for entry in score_confidence["detectors"]
+    }
+    assert score_confidence["confidence"] == 0.5
+    assert entries["rustdoc_warning"]["weight"] == 0.5
+    assert entries["rustdoc_warning"]["weight_share"] == 0.5
+    assert entries["clippy_pedantic"]["weight"] == 0.0
+    assert entries["signature"]["weight"] == 0.0
 
 
 def test_aggregate_uses_configured_weights_not_minimum() -> None:
