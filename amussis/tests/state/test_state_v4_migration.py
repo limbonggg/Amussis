@@ -451,6 +451,33 @@ class TestPlanRewrite:
             "security::src/app.py::security::insecure_random::"
             + _sec_digest(content))
 
+    def test_generic_security_without_provenance_keeps_raw_digest(self):
+        from amussis.engine._state.id_migration_security import (
+            reconcile_security_id,
+            security_id_rename_map,
+        )
+
+        content = "0 if random() else 1"
+        old = "security::src/app.py::security::insecure_random::src/app.py::7"
+        raw_v4 = (
+            "security::src/app.py::security::insecure_random::"
+            + _sec_digest(content)
+        )
+        item = {"detail": {"line": 7, "content": content}}
+        assert rekey_v3_id(old, item) == raw_v4
+        assert reconcile_security_id(raw_v4, item) == raw_v4
+        assert security_id_rename_map({raw_v4: item}) == {}
+
+    def test_bandit_rekey_rejects_short_content_without_finding_line(self):
+        content = "1 token = 'x'\n"
+        old = "security::src/app.py::security::B602::src/app.py::10"
+        missing_line = {"detail": {"kind": "B602", "content": content,
+                                   "source": "bandit"}}
+        mismatched = {"detail": {"kind": "B602", "line": 10,
+                                 "content": content, "source": "bandit"}}
+        assert rekey_v3_id(old, missing_line) == old
+        assert rekey_v3_id(old, mismatched) == old
+
     def test_v4_security_occurrence_id_is_idempotent(self):
         item = {"detail": {"kind": "B602", "line": 10, "content": "x"}}
         v4 = "security::src/app.py::security::B602::0123456789abcdef#2"
@@ -641,8 +668,9 @@ _BANDIT_NORMALIZATION_CORPUS = (
 
 
 def test_bandit_mint_and_migration_digests_agree_on_shared_corpus():
-    """Mint and migration normalize one corpus identically, truncation included."""
+    """Mint and migration normalize one corpus identically when recoverable."""
     from amussis.engine._state.id_migration import rekey_v3_id
+    from amussis.engine._state.id_migration_security import _line_fully_stored
     from amussis.languages.python.detectors.bandit_identity import identity_content
 
     for code, line, test_id, expected in _BANDIT_NORMALIZATION_CORPUS:
@@ -651,9 +679,25 @@ def test_bandit_mint_and_migration_digests_agree_on_shared_corpus():
         old = f"security::src/app.py::security::{test_id}::src/app.py::{line}"
         item = {"detail": {"kind": test_id, "line": line, "content": code,
                            "source": "bandit"}}
-        assert rekey_v3_id(old, item) == (
-            f"security::src/app.py::security::{test_id}::{minted}"
-        ), code
+        if _line_fully_stored(code, line):
+            assert rekey_v3_id(old, item) == (
+                f"security::src/app.py::security::{test_id}::{minted}"
+            ), code
+        else:
+            assert rekey_v3_id(old, item) == old, code
+
+
+def test_bandit_migration_refuses_ambiguous_short_blocks():
+    from amussis.engine._state.id_migration import rekey_v3_id
+
+    for code, line, test_id in (
+        ("1 10 leading\n", 10, "B102"),
+        ("1 a\n1 b\n", 1, "B102"),
+    ):
+        old = f"security::src/app.py::security::{test_id}::src/app.py::{line}"
+        item = {"detail": {"kind": test_id, "line": line, "content": code,
+                           "source": "bandit"}}
+        assert rekey_v3_id(old, item) == old, code
 
 
 _RECONCILE_ROWS = (
@@ -799,6 +843,85 @@ def test_v7_reconciliation_ignores_generic_security_records():
     item = {"detail": {"kind": "hardcoded_secret_value", "line": 1,
                        "content": content}}
     assert reconcile_security_id(issue_id, item) == issue_id
+
+
+def test_v7_reconciliation_doses_pending_record_beside_stable_old_spelling():
+    from amussis.engine._state.id_migration_security import (
+        reconcile_security_ids,
+        security_id_rename_map,
+    )
+
+    block = "9 before = 1\n10 token = 'x'\n11 after = 2\n"
+    old, stable = _numbered_security_ids(block, "token = 'x'")
+    items = {
+        stable: {"id": stable,
+                 "detail": {"kind": "B602", "line": 10, "content": block,
+                            "source": "bandit"}},
+        old: {"id": old,
+              "detail": {"kind": "B602", "line": 10, "content": block,
+                         "source": "bandit"}},
+    }
+    assert security_id_rename_map(items) == {old: stable + "#2"}
+    state = {
+        "version": 7,
+        "work_items": items,
+        "plan": {"queue_order": [old]},
+    }
+    reconcile_security_ids(state)
+    assert set(state["work_items"]) == {stable, stable + "#2"}
+    assert state["plan"]["queue_order"] == [stable + "#2"]
+
+
+@pytest.mark.parametrize("stable_order", [("first", "second"), ("second", "first")])
+def test_v7_reconciliation_phantom_legacy_alias_never_steals_real_target(
+    stable_order: tuple[str, str],
+):
+    from amussis.engine._state.id_migration_security import security_id_rename_map
+
+    block = "14 exec(a); exec(b)\n"
+    old, new = _numbered_security_ids(block, "exec(a); exec(b)")
+    records = {
+        new: {"id": new,
+              "detail": {"kind": "B102", "line": 14, "content": block,
+                         "source": "bandit"}},
+        new + "#2": {"id": new + "#2",
+                     "detail": {"kind": "B102", "line": 14, "content": block,
+                                "source": "bandit"}},
+    }
+    ordered = {
+        key: records[key]
+        for key in (new, new + "#2")
+        if (key == new) == (stable_order[0] == "first")
+    }
+    ordered.update(
+        {key: value for key, value in records.items() if key not in ordered}
+    )
+    assert security_id_rename_map(ordered) == {old: new, old + "#2": new + "#2"}
+
+
+def test_reconcile_security_ids_reports_work_item_and_ref_only_changes():
+    from amussis.base.repair import RepairReport
+    from amussis.engine._state.id_migration_security import reconcile_security_ids
+
+    block = "9 before = 1\n10 token = 'x'\n11 after = 2\n"
+    old, new = _numbered_security_ids(block, "token = 'x'")
+    item = {"detail": {"kind": "B602", "line": 10, "content": block,
+                       "source": "bandit"}}
+    renamed_state = {"version": 7, "work_items": {old: dict(item, id=old)}}
+    renamed_report = RepairReport()
+    reconcile_security_ids(renamed_state, renamed_report)
+    assert renamed_report.rekeyed == {old: new}
+
+    ref_state = {
+        "version": 7,
+        "work_items": {new: dict(item, id=new)},
+        "plan": {"queue_order": [old]},
+    }
+    ref_report = RepairReport()
+    reconcile_security_ids(ref_state, ref_report)
+    assert ref_state["plan"]["queue_order"] == [new]
+    assert ref_report.rekeyed == {old: new}
+    assert ref_report.changed()
 
 
 def test_a_plan_only_save_cannot_orphan_reconciled_dispositions(tmp_path: Path):

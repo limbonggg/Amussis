@@ -17,6 +17,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
+from amussis.base.repair import RepairReport
 from amussis.engine._state.id_migration_base import rekey_state_refs
 from amussis.engine._state.versioning import declared_or_legacy_version
 from amussis.engine.contracts.issues import _occurrence_sort_key
@@ -33,16 +34,15 @@ _LINE_OCCURRENCE_RE = re.compile(r"^(?:\d+)?#(\d+)$")
 _BANDIT_TEST_ID_RE = re.compile(r"^B\d+$")
 
 
-def _bandit_provenance(detail: dict[str, Any]) -> bool | None:
-    """Whether a security record came from bandit: True/False, None if unstated.
+def _bandit_provenance(detail: dict[str, Any]) -> bool:
+    """Whether a security record has positive evidence of coming from bandit.
 
     Bandit is the only security source whose stored content is a numbered
-    code block. Generic entries (``make_security_entry``) hash the raw source
-    line, so stripping their prefixes would re-key them onto an id the next
-    scan never mints. A record carrying no provenance at all is normalized
-    (pre-provenance bandit state); a record that names a non-bandit source is
-    not, even when its ``test_name`` or ``kind`` happens to look like a bandit
-    test id.
+    code block. Generic entries hash the raw source line, so stripping their
+    prefixes would re-key them onto an id the next scan never mints. Provenance
+    is positive-evidence-only: a record naming a non-bandit source is not
+    bandit (even when its ``test_name``/``kind`` looks bandit-shaped), and a
+    record with no provenance at all is treated as non-bandit too.
     """
     source = detail.get("source")
     if source == "bandit":
@@ -54,7 +54,7 @@ def _bandit_provenance(detail: dict[str, Any]) -> bool | None:
     kind = detail.get("kind")
     if isinstance(kind, str) and kind:
         return _BANDIT_TEST_ID_RE.match(kind) is not None
-    return None
+    return False
 
 
 def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
@@ -83,21 +83,14 @@ def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
     if not isinstance(content, str) or not content:
         return ""
     digest_source = content
-    if _bandit_provenance(record_detail) is not False:
-        raw_line = record_detail.get("line")
-        line_number = (
-            raw_line
-            if isinstance(raw_line, int) and not isinstance(raw_line, bool)
-            else None
-        )
-        if len(content) >= 200 and (
-            line_number is None
-            or not _line_fully_stored(content, line_number)
-        ):
+    if _bandit_provenance(record_detail):
+        line_number = _record_line(record_detail)
+        if line_number is None or not _line_fully_stored(content, line_number):
             # Old records stored ``raw_code[:200]``: when the cut lands
-            # inside the finding line, the full text is gone and no digest
-            # derived from the remainder matches a fresh scan. Keep the old
-            # id rather than minting a second wrong one.
+            # inside the finding line, or the finding line is missing, the
+            # full text is gone and no digest derived from the remainder
+            # matches a fresh scan. Keep the old id rather than minting a
+            # second wrong one.
             return ""
         digest_source = identity_content(content, line_number)
     digest = hashlib.sha256(digest_source[:200].encode("utf-8")).hexdigest()[:16]
@@ -114,7 +107,7 @@ def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
     return "::".join(head + tail) if tail else "::".join(head)
 
 
-def _cxx_security_rekey(parts: list[str], item: dict[str, Any]) -> str:
+def _cxx_security_rekey(parts: list[str]) -> str:
     """Re-key one C++ security-tools id, keeping its dedupe token.
 
     ``security::<f>::security::<kind>::<rel>::<line>::<token>`` becomes
@@ -140,7 +133,7 @@ def rekey_security_id(parts: list[str], item: dict[str, Any]) -> str:
     """
     detail = item.get("detail") if isinstance(item, dict) else None
     if isinstance(detail, dict) and "check_id" in detail:
-        return _cxx_security_rekey(parts, item)
+        return _cxx_security_rekey(parts)
     return _security_rekey(parts, item)
 
 
@@ -179,8 +172,13 @@ def _line_fully_stored(content: str, line: int) -> bool:
             if capped and index == len(lines) - 1:
                 tolerated_tail = True
                 continue
+            if not numbered and not capped:
+                # Complete unnumbered content is already its own line text.
+                return True
             return False
         numbered.append((parsed[0], index))
+    if not numbered and not capped:
+        return True
     if (
         len(numbered) == 1
         and numbered[0][0] == line
@@ -240,7 +238,7 @@ def _security_id_pair(
         # C++ security-tools ids keep their dedupe token and are never
         # re-keyed from stored content.
         return None
-    if _bandit_provenance(record_detail) is False:
+    if not _bandit_provenance(record_detail):
         return None
     digests = _security_digests(
         record_detail.get("content"), _record_line(record_detail)
@@ -329,7 +327,8 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
     its id (``#2`` order mirrors the occurrence pass).
     """
     stable: set[str] = set()
-    already: list[tuple[str, str]] = []
+    rename: dict[str, str] = {}
+    phantoms: list[tuple[str, str]] = []
     pending: list[tuple[tuple[int, int], int, str, str]] = []
     for index, (current_id, item) in enumerate(items.items()):
         if not isinstance(current_id, str):
@@ -340,22 +339,22 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
             stable.add(current_id)
         elif pair[1] == current_id:
             stable.add(current_id)
-            already.append(pair)
+            rename[pair[0]] = current_id
             undosed = _undosed_legacy_spelling(current_id, pair[0], items)
             if undosed is not None:
-                already.append((undosed, current_id))
+                phantoms.append((undosed, current_id))
         else:
             pending.append((_occurrence_sort_key(record), index, *pair))
-    rename: dict[str, str] = {}
-    for old_id, new_id in already:
-        rename[old_id] = new_id
+    # A stable record's undosed spelling is only a fallback alias; a live
+    # pending record claiming the same legacy id must still be dosed beside
+    # the stable record it collides with.
+    for old_id, new_id in phantoms:
+        rename.setdefault(old_id, new_id)
     taken = set(stable)
     # The fresh mint suffixes occurrences in (line, col) order; dose in the
     # same order so migrated ids match the next scan even when the persisted
     # map was written in a different order.
     for _position, _index, old_id, new_id in sorted(pending):
-        if old_id in rename:
-            continue
         candidate = new_id
         index = 2
         while candidate in taken:
@@ -366,7 +365,10 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
     return rename
 
 
-def reconcile_security_ids(state: StateModel | dict[str, Any]) -> None:
+def reconcile_security_ids(
+    state: StateModel | dict[str, Any],
+    report: RepairReport | None = None,
+) -> None:
     """Re-key already-v4 security ids minted before bandit's line selection.
 
     The v3->v4 ladder only runs on pre-v4 documents, so a v7 document still
@@ -424,10 +426,17 @@ def reconcile_security_ids(state: StateModel | dict[str, Any]) -> None:
     changed = 0
     for old_id, item in items.items():
         new_id = final[old_id]
-        if new_id != old_id and isinstance(item, dict):
-            item = dict(item)
-            item["id"] = new_id
+        if new_id != old_id:
+            if isinstance(item, dict):
+                item = dict(item)
+                item["id"] = new_id
             changed += 1
+            if (
+                report is not None
+                and isinstance(old_id, str)
+                and isinstance(new_id, str)
+            ):
+                report.rekeyed[old_id] = new_id
         rekeyed[new_id] = item
     state["work_items"] = rekeyed
     if isinstance(state.get("issues"), dict):
@@ -436,7 +445,13 @@ def reconcile_security_ids(state: StateModel | dict[str, Any]) -> None:
     # duplicate moves with its disposition); dead refs fall back to the raw
     # old->new map.
     resolved = {**rename, **final}
-    rekey_state_refs(state, resolved)
+    changed_refs = rekey_state_refs(state, resolved)
+    changed += len(changed_refs)
+    if report is not None:
+        for old_ref in changed_refs:
+            new_ref = resolved.get(old_ref)
+            if isinstance(new_ref, str):
+                report.rekeyed.setdefault(old_ref, new_ref)
     plan = state.get("plan")
     if isinstance(plan, dict):
         from amussis.engine.plan_state import rewrite_plan_refs
@@ -447,6 +462,8 @@ def reconcile_security_ids(state: StateModel | dict[str, Any]) -> None:
             if new is None or new == value:
                 return value
             changed += 1
+            if report is not None:
+                report.rekeyed.setdefault(value, new)
             return new
 
         rewrite_plan_refs(plan, tracked)

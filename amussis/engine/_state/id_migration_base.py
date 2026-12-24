@@ -8,24 +8,35 @@ general ladder.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import MutableMapping
 from typing import Any
 
 
-def rekey_state_refs(state: Mapping[str, Any], rename: dict[str, str]) -> None:
-    """Rewrite state-side id references through a computed rename map."""
+def rekey_state_refs(
+    state: MutableMapping[str, Any],
+    rename: dict[str, str],
+) -> set[str]:
+    """Rewrite state-side id references; return the old ids actually rewritten."""
+    changed: set[str] = set()
+
+    def _mapped(value: object) -> object:
+        if isinstance(value, str):
+            new = rename.get(value)
+            if new is not None and new != value:
+                changed.add(value)
+                return new
+        return value
+
     dismissals = state.get("concern_dismissals")
     if isinstance(dismissals, dict):
         for entry in dismissals.values():
             if isinstance(entry, dict):
                 sources = entry.get("source_issue_ids")
                 if isinstance(sources, list):
-                    entry["source_issue_ids"] = [
-                        rename.get(s, s) if isinstance(s, str) else s
-                        for s in sources]
+                    entry["source_issue_ids"] = [_mapped(s) for s in sources]
     items = state.get("work_items")
     if not isinstance(items, dict):
-        return
+        return changed
     for item in items.values():
         if not isinstance(item, dict):
             continue
@@ -33,14 +44,16 @@ def rekey_state_refs(state: Mapping[str, Any], rename: dict[str, str]) -> None:
         if isinstance(detail, dict):
             merged = detail.get("merged_from")
             if isinstance(merged, list):
-                detail["merged_from"] = [
-                    rename.get(m, m) if isinstance(m, str) else m
-                    for m in merged]
+                detail["merged_from"] = [_mapped(m) for m in merged]
         attestation = item.get("resolution_attestation")
         if isinstance(attestation, dict):
             into = attestation.get("merged_into")
             if isinstance(into, str) and into in rename:
-                attestation["merged_into"] = rename[into]
+                new = rename[into]
+                if new != into:
+                    attestation["merged_into"] = new
+                    changed.add(into)
+    return changed
 
 
 __all__ = ["rekey_state_refs"]

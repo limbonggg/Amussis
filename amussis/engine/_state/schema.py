@@ -883,7 +883,7 @@ def normalize_and_repair(state: StateModel | dict[str, Any]) -> RepairReport:
     """Default, migrate, and repair one state document; return what changed."""
     report = RepairReport()
     ensure_state_defaults(state, report=report)
-    reconcile_security_ids(state)
+    reconcile_security_ids(state, report)
     report.merge(repair_state_document(state))
     return report
 
