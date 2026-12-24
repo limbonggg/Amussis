@@ -214,6 +214,77 @@ def test_declared_detectors_including_detector_preserves_carryover():
     assert issue.get("resolution_kind") == "scan_absent"
 
 
+def test_omitted_declared_detectors_falls_back_to_recorded_boundary_set():
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+    state["scan_metadata"] = {
+        "source": "scan",
+        "rust": {"declared_detectors": ["clippy_warning", "cargo_error"]},
+    }
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+        ),
+    )
+
+    assert diff["auto_resolved"] == 1
+    assert issue["status"] == "auto_resolved"
+    assert issue["resolution_kind"] == "scan_absent"
+
+
+def test_recorded_declared_set_still_gates_omitted_option():
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+    state["scan_metadata"] = {
+        "source": "scan",
+        "rust": {"declared_detectors": ["clippy_warning"]},
+    }
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
+
+
+def test_explicit_empty_declared_set_disables_recorded_fallback():
+    state = empty_state()
+    issue = _add(state, "cargo_error::src/lib.rs::boom", "cargo_error", file="src/lib.rs", lang="rust")
+    state["potentials"] = {"rust": {"cargo_error": 1, "clippy_warning": 2}}
+    state["scan_metadata"] = {
+        "source": "scan",
+        "rust": {"declared_detectors": ["clippy_warning", "cargo_error"]},
+    }
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="rust",
+            potentials={"clippy_warning": 3},
+            include_slow=True,
+            declared_detectors=frozenset(),
+        ),
+    )
+
+    assert diff["auto_resolved"] == 0
+    assert issue["status"] == "open"
+
+
 def test_crashed_declared_detector_does_not_carry_over():
     """A declared-but-crashed detector stays open: declaring a phase's
     ids does not prove a crashed run executed. The scan workflow

@@ -39,6 +39,7 @@ from amussis.engine._state.merge_issues import (
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_for_lang
+from amussis.engine.contracts.state_reads import lang_scan_metadata
 from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_types import (
     ScanDiff,
@@ -197,12 +198,11 @@ class MergeScanOptions:
     zone_map: Any | None = None
     semantic_corrections: dict[str, dict[str, str]] | None = None
     unconfirmed_detectors: frozenset[str] = frozenset()
-    #: Detector ids this scan's selected phase set declares.
-    #: Clean-zero carryover is intersected with it, so a detector
-    #: deselected between scans is not confirmed from last scan's
-    #: inventory. The scan workflow always supplies it; ``None`` (direct
-    #: callers, review doors) disables carryover: without the phase set a
-    #: clean zero cannot be told from a crashed phase.
+    #: Detector ids this scan's selected phase set declares. Clean-zero
+    #: carryover is intersected with it, so a detector deselected between
+    #: scans is not confirmed from last scan's inventory. ``None`` falls
+    #: back to the last recorded boundary set; an explicit empty set
+    #: disables carryover.
     declared_detectors: frozenset[str] | None = None
     #: Detector ids a crashed phase could not confirm this scan, by real
     #: id (never phase label). Carryover excludes them even when the
@@ -337,11 +337,20 @@ def merge_scan(
         # supplies both sets from its selected phases, so the label
         # fallback (a crashed phase recorded under its label) cannot
         # confirm: undeclared ids intersect out, declared-but-crashed
-        # ids are unexecuted. Without a declared set there is no
-        # carryover at all: a clean zero is indistinguishable from a
-        # crashed phase, so confirming would resolve a crashed detector's
-        # findings as absent.
+        # ids are unexecuted. A caller that omits the set falls back to
+        # the last boundary scan's recorded phase set; with no recorded
+        # set there is no carryover at all (a clean zero cannot be told
+        # from a crashed phase).
         declared = resolved_options.declared_detectors
+        if declared is None:
+            recorded = lang_scan_metadata(
+                state, resolved_options.lang
+            ).get("declared_detectors")
+            if isinstance(recorded, (list, tuple, set, frozenset)):
+                declared = frozenset(
+                    item for item in recorded
+                    if isinstance(item, str) and item.strip()
+                ) or None
         if declared is not None:
             unexecuted = frozenset(resolved_options.unexecuted_detectors)
             for detector in previous_potentials.get(resolved_options.lang, {}):

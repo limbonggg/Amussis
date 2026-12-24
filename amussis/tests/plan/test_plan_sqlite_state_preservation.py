@@ -351,6 +351,32 @@ def test_legacy_shaped_sqlite_payload_does_not_fall_back_to_json_backup(
     assert status.plan["queue_order"] == []
 
 
+def test_env_sqlite_without_database_still_recovers_from_json_backup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Env-enabled SQLite with no db file leaves JSON authoritative."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    state["plan"] = _broken_plan("review::json::broken", "review::json::keep")
+    state_path.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    backup_path(state_path).write_text(
+        json.dumps(_stale_backup_state("JSON-BACKUP", "review::json::backup")),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+
+    status = resolve_plan_load_status(state_path)
+
+    assert status.degraded is True
+    assert status.recovery == "backup"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == ["JSON-BACKUP"]
+
+
 def test_json_state_plan_load_still_recovers_from_json_backup(
     tmp_path: Path,
 ) -> None:

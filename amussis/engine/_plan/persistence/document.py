@@ -252,10 +252,14 @@ def resolve_plan_load_status(
         backend_path = origin_state_path or state_document_path
         json_backup_recovery_allowed = True
         if backend_path is not None:
-            from amussis.engine.state_api import state_backend_is_sqlite
+            from amussis.engine.state_api import (
+                state_backend_is_sqlite,
+                state_sqlite_database_present,
+            )
 
-            json_backup_recovery_allowed = not state_backend_is_sqlite(
-                backend_path
+            json_backup_recovery_allowed = not (
+                state_backend_is_sqlite(backend_path)
+                and state_sqlite_database_present(backend_path)
             )
         if backup.exists() and json_backup_recovery_allowed:
             try:

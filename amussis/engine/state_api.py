@@ -60,6 +60,10 @@ from amussis.engine.contracts.state_types import (
     ScanDiff,
     StateModel,
 )
+from amussis.engine._state.id_migration_security import (
+    reconcile_security_ids,
+    security_id_rename_map,
+)
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.resolution import (
     FORBIDDEN_CALLER_EVIDENCE_FIELDS,
@@ -216,6 +220,17 @@ def state_document_exists(state_path: Path) -> bool:
     return fn(state_path)
 
 
+def state_sqlite_database_present(state_path: Path) -> bool:
+    """True when the active SQLite database file actually exists."""
+    from amussis.engine._state.persistence_io import (
+        _active_sqlite_db_path,
+        _path_present,
+    )
+
+    db_path = _active_sqlite_db_path(state_path)
+    return db_path is not None and _path_present(db_path)
+
+
 def state_backend_is_sqlite(state_path: Path) -> bool:
     """True when *state_path* resolves to an active SQLite state store."""
     from amussis.engine._state.persistence_io import _use_sqlite_for as fn
@@ -319,11 +334,14 @@ __all__ = [
     "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",
+    "reconcile_security_ids",
     "save_state",
+    "security_id_rename_map",
     "state_backend_is_sqlite",
     "state_document_exists",
     "state_file_lock",
     "state_lock_held",
+    "state_sqlite_database_present",
     "v4_rename_for",
     "get_dimension_for_detector",
     "get_objective_score",
