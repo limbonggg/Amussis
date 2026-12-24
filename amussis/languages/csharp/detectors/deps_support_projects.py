@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING
+from xml.parsers import expat
 
 try:
     import defusedxml.ElementTree as _element_tree
@@ -49,8 +49,51 @@ def _warn_stdlib_fallback_once() -> None:  # pragma: no cover
 MAX_CSPROJ_BYTES = 4 * 1024 * 1024
 MAX_PROJECT_ASSETS_BYTES = 16 * 1024 * 1024
 
-_FORBIDDEN_XML_DECLARATION = re.compile(rb"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 _PROJECT_EXCLUSIONS = set(CSHARP_FILE_EXCLUSIONS) | {".git"}
+
+
+class _ForbiddenXmlDeclarationError(Exception):
+    """Raised when a fallback XML parse sees a DTD or entity declaration."""
+
+
+def _normalize_xml_payload(raw: bytes) -> bytes | str:
+    """Decode UTF-16/32 BOM payloads so expat accepts the XML declaration."""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        try:
+            return raw.decode("utf-32")
+        except UnicodeDecodeError:
+            return raw
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError:
+            return raw
+    return raw
+
+
+def _validate_xml_declarations(payload: bytes | str, csproj_file: Path) -> bool:
+    """Reject DTDs and entity declarations with expat's parser-level handlers."""
+    parser = expat.ParserCreate()
+
+    def _reject(*_args: object) -> None:
+        raise _ForbiddenXmlDeclarationError
+
+    parser.StartDoctypeDeclHandler = _reject
+    parser.EntityDeclHandler = _reject
+    parser.UnparsedEntityDeclHandler = _reject
+    parser.ExternalEntityRefHandler = _reject
+    try:
+        parser.Parse(payload, True)
+    except _ForbiddenXmlDeclarationError:
+        logger.debug(
+            "Skipping project file %s with a DTD or entity declaration",
+            csproj_file,
+        )
+        return False
+    except expat.ExpatError as exc:
+        logger.debug("Skipping malformed project file %s: %s", csproj_file, exc)
+        return False
+    return True
 
 
 def is_excluded_path(path: Path) -> bool:
@@ -85,7 +128,7 @@ def _parse_csproj_root(csproj_file: Path) -> Element | None:
     """Parse a .csproj root element with size and DTD/entity hardening."""
     try:
         if csproj_file.stat().st_size > MAX_CSPROJ_BYTES:
-            logger.debug(
+            logger.warning(
                 "Skipping oversized project file %s (limit %d bytes)",
                 csproj_file,
                 MAX_CSPROJ_BYTES,
@@ -96,10 +139,11 @@ def _parse_csproj_root(csproj_file: Path) -> Element | None:
         logger.debug("Skipping unreadable project file %s: %s", csproj_file, exc)
         return None
 
+    payload = _normalize_xml_payload(raw)
     if _DEFUSED_XML:
         try:
             return ET.fromstring(
-                raw,
+                payload,
                 forbid_dtd=True,
                 forbid_entities=True,
                 forbid_external=True,
@@ -115,20 +159,10 @@ def _parse_csproj_root(csproj_file: Path) -> Element | None:
             return None
 
     _warn_stdlib_fallback_once()
-    if b"\x00" in raw:
-        logger.debug(
-            "Skipping project file %s with NUL bytes (unsupported XML encoding)",
-            csproj_file,
-        )
-        return None
-    if _FORBIDDEN_XML_DECLARATION.search(raw):
-        logger.debug(
-            "Skipping project file %s with a DTD or entity declaration",
-            csproj_file,
-        )
+    if not _validate_xml_declarations(payload, csproj_file):
         return None
     try:
-        return ET.fromstring(raw)
+        return ET.fromstring(payload)
     except (ET.ParseError, ValueError) as exc:
         logger.debug("Skipping malformed project file %s: %s", csproj_file, exc)
         return None
@@ -194,8 +228,6 @@ def resolve_project_ref_path(raw_ref: str, base_dirs: tuple[Path, ...]) -> Path 
 def parse_project_assets_references(csproj_file: Path) -> set[Path]:
     """Parse project refs from obj/project.assets.json, if available."""
     assets_file = csproj_file.parent / "obj" / "project.assets.json"
-    if assets_file.is_symlink() or not assets_file.is_file():
-        return set()
     try:
         project_dir = csproj_file.parent.resolve(strict=True)
         resolved_assets = assets_file.resolve(strict=True)
@@ -211,7 +243,7 @@ def parse_project_assets_references(csproj_file: Path) -> set[Path]:
         return set()
     try:
         if resolved_assets.stat().st_size > MAX_PROJECT_ASSETS_BYTES:
-            logger.debug(
+            logger.warning(
                 "Skipping oversized assets file %s (limit %d bytes)",
                 resolved_assets,
                 MAX_PROJECT_ASSETS_BYTES,

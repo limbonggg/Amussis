@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
+from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.languages._framework.base.shared_phases import (
     run_coupling_phase,
@@ -12,7 +13,6 @@ from amussis.languages._framework.base.shared_phases import (
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages.dart.detectors.deps import build_dep_graph
-from amussis.engine.contracts.issues import Issue
 
 DART_COMPLEXITY_SIGNALS = [
     ComplexitySignal(

@@ -9,6 +9,7 @@ mutate the already-imported module every other test shares.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -34,6 +35,16 @@ _ENTITY_CSPROJ = (
     "]>\n"
     '<Project Sdk="Microsoft.NET.Sdk">\n'
     "  <PropertyGroup><RootNamespace>&injected;</RootNamespace></PropertyGroup>\n"
+    "</Project>\n"
+)
+
+_COMMENTED_CSPROJ = (
+    '<?xml version="1.0"?>\n'
+    '<!-- <!DOCTYPE Project [<!ENTITY ignored "x">]> -->\n'
+    '<Project Sdk="Microsoft.NET.Sdk">\n'
+    "  <PropertyGroup><RootNamespace>App</RootNamespace></PropertyGroup>\n"
+    '  <ItemGroup><ProjectReference Include="Other/Other.csproj" />'
+    "<Metadata><![CDATA[<!ENTITY ignored>]]></Metadata></ItemGroup>\n"
     "</Project>\n"
 )
 
@@ -189,6 +200,9 @@ def test_stdlib_xml_fallback_rejects_entity_declaration(tmp_path: Path) -> None:
     payload = json.loads(result.stdout.split("RESULT:", 1)[1].strip())
     assert payload["hostile_refs"] == []
     assert payload["hostile_ns"] is None
+    assert payload["benign_refs"] == [
+        str((tmp_path / "Other" / "Other.csproj").resolve())
+    ]
     assert payload["benign_ns"] == "App"
 
 
@@ -222,7 +236,83 @@ def test_stdlib_xml_fallback_rejects_utf16_entity_declaration(
     payload = json.loads(result.stdout.split("RESULT:", 1)[1].strip())
     assert payload["hostile_refs"] == []
     assert payload["hostile_ns"] is None
+    assert payload["benign_refs"] == [
+        str((tmp_path / "Other" / "Other.csproj").resolve())
+    ]
     assert payload["benign_ns"] == "App"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
+def test_stdlib_xml_fallback_accepts_benign_utf16_and_utf32(
+    tmp_path: Path, encoding: str
+) -> None:
+    hostile = _write(tmp_path / "Hostile.csproj", _ENTITY_CSPROJ)
+    benign = tmp_path / "Benign.csproj"
+    benign.write_bytes(_CSPROJ.encode(encoding))
+
+    result = subprocess.run(
+        [sys.executable, "-c", _FALLBACK_PARSE_PROBE, str(hostile), str(benign)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+
+    assert "RESULT:" in result.stdout
+    payload = json.loads(result.stdout.split("RESULT:", 1)[1].strip())
+    assert payload["hostile_refs"] == []
+    assert payload["hostile_ns"] is None
+    assert payload["benign_refs"] == [
+        str((tmp_path / "Other" / "Other.csproj").resolve())
+    ]
+    assert payload["benign_ns"] == "App"
+
+
+def test_stdlib_xml_fallback_accepts_markup_in_comment_and_cdata(
+    tmp_path: Path,
+) -> None:
+    hostile = _write(tmp_path / "Hostile.csproj", _ENTITY_CSPROJ)
+    benign = _write(tmp_path / "Benign.csproj", _COMMENTED_CSPROJ)
+
+    result = subprocess.run(
+        [sys.executable, "-c", _FALLBACK_PARSE_PROBE, str(hostile), str(benign)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+
+    assert "RESULT:" in result.stdout
+    payload = json.loads(result.stdout.split("RESULT:", 1)[1].strip())
+    assert payload["hostile_refs"] == []
+    assert payload["hostile_ns"] is None
+    assert payload["benign_refs"] == [
+        str((tmp_path / "Other" / "Other.csproj").resolve())
+    ]
+    assert payload["benign_ns"] == "App"
+
+
+def test_defusedxml_rejection_degrades_to_empty_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    csproj = _write(tmp_path / "App.csproj", _ENTITY_CSPROJ)
+
+    class _RejectingTree:
+        ParseError = support_projects.ET.ParseError
+
+        @staticmethod
+        def fromstring(raw, **kwargs):
+            del raw, kwargs
+            raise ValueError("DTDForbidden")
+
+    monkeypatch.setattr(support_projects, "_DEFUSED_XML", True)
+    monkeypatch.setattr(support_projects, "ET", _RejectingTree)
+
+    assert support_projects.parse_csproj_references(csproj) == (set(), None)
 
 
 def test_find_csproj_files_skips_symlink_outside_scan_root(tmp_path: Path) -> None:
@@ -268,7 +358,33 @@ def test_assets_file_under_symlinked_obj_outside_project_is_ignored(
     assert support_projects.parse_project_assets_references(csproj) == set()
 
 
-def test_oversized_project_assets_file_is_ignored(tmp_path: Path) -> None:
+def test_assets_file_references_inside_project_are_parsed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    csproj = _write(project / "App.csproj", _CSPROJ)
+    other = _write(project / "Other" / "Other.csproj", _CSPROJ)
+    _write(project / "obj" / "project.assets.json", _assets_payload())
+
+    assert support_projects.parse_project_assets_references(csproj) == {
+        other.resolve()
+    }
+
+
+def test_symlinked_assets_file_inside_project_is_parsed(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    csproj = _write(project / "App.csproj", _CSPROJ)
+    other = _write(project / "Other" / "Other.csproj", _CSPROJ)
+    real_assets = _write(project / "real" / "project.assets.json", _assets_payload())
+    link = project / "obj" / "project.assets.json"
+    _symlink_or_skip(link, real_assets)
+
+    assert support_projects.parse_project_assets_references(csproj) == {
+        other.resolve()
+    }
+
+
+def test_oversized_project_assets_file_is_ignored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     csproj = _write(tmp_path / "App.csproj", _CSPROJ)
     assets = tmp_path / "obj" / "project.assets.json"
     assets.parent.mkdir(parents=True)
@@ -276,7 +392,12 @@ def test_oversized_project_assets_file_is_ignored(tmp_path: Path) -> None:
         handle.write(b" " * (support_projects.MAX_PROJECT_ASSETS_BYTES + 1))
         handle.write(_assets_payload().encode("utf-8"))
 
-    assert support_projects.parse_project_assets_references(csproj) == set()
+    with caplog.at_level(logging.WARNING, logger=support_projects.__name__):
+        assert support_projects.parse_project_assets_references(csproj) == set()
+
+    assert any(
+        "oversized assets file" in record.getMessage() for record in caplog.records
+    )
 
 
 def test_csproj_with_entity_declaration_is_rejected(tmp_path: Path) -> None:
@@ -288,13 +409,19 @@ def test_csproj_with_entity_declaration_is_rejected(tmp_path: Path) -> None:
     assert root_ns is None
 
 
-def test_oversized_csproj_is_ignored(tmp_path: Path) -> None:
+def test_oversized_csproj_is_ignored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     csproj = tmp_path / "App.csproj"
     with csproj.open("wb") as handle:
         handle.write(b" " * (support_projects.MAX_CSPROJ_BYTES + 1))
         handle.write(_CSPROJ.encode("utf-8"))
 
-    refs, root_ns = support_projects.parse_csproj_references(csproj)
+    with caplog.at_level(logging.WARNING, logger=support_projects.__name__):
+        refs, root_ns = support_projects.parse_csproj_references(csproj)
 
     assert refs == set()
     assert root_ns is None
+    assert any(
+        "oversized project file" in record.getMessage() for record in caplog.records
+    )

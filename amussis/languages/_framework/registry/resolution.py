@@ -79,10 +79,11 @@ def auto_detect_lang(
     ``config.json`` while the user-plugin trust gate runs.
 
     When multiple config files are present (e.g. package.json + pyproject.toml),
-    a language matching a source-dependent marker no other candidate matches
-    (tsconfig.json for TypeScript) is preferred, but only while it finds at
-    least one source file; otherwise actual source-file counts pick the
-    dominant language instead of first-match ordering.
+    source-file counts pick the dominant language instead of first-match
+    ordering. A language matching a source-dependent marker no other candidate
+    matches (tsconfig.json for TypeScript) wins only as a tie-break: it is
+    preferred when its source count ties the best non-specific candidate, but
+    never overrides a larger source population.
 
     Cold path: while the registry is still empty, a project whose root matches
     exactly one language's markers is answered from the static
@@ -120,11 +121,17 @@ def auto_detect_lang(
 
     if len(candidates) == 1:
         only = candidates[0]
-        if _file_count(configs[only], project_root) > 0:
-            return only
+        only_count = _file_count(configs[only], project_root)
         best, best_count = _best_source_language(
             configs, project_root, exclude=only
         )
+        if only_count > 0:
+            if (
+                found_markers.get(only, set()) <= _SOURCE_DEPENDENT_MARKERS
+                and best_count > only_count
+            ):
+                return best
+            return only
         if best_count > 0:
             return best
         # No language has sources at all. A marker that does not prove sources
@@ -143,7 +150,7 @@ def auto_detect_lang(
     for markers in found_markers.values():
         for marker in markers:
             marker_claims[marker] = marker_claims.get(marker, 0) + 1
-    specific = [
+    specific = {
         lang_name
         for lang_name in candidates
         if file_counts[lang_name] > 0
@@ -152,16 +159,20 @@ def auto_detect_lang(
             and marker_claims[marker] == 1
             for marker in found_markers[lang_name]
         )
-    ]
-    pool = specific or [
-        lang_name for lang_name in candidates if file_counts[lang_name] > 0
-    ]
-    best, best_count = None, 0
-    for lang_name in sorted(pool):
+    }
+    best: str | None = None
+    best_count = 0
+    for lang_name in sorted(candidates):
         count = file_counts[lang_name]
-        if count > best_count:
+        if count <= 0:
+            continue
+        if count > best_count or (
+            count == best_count
+            and lang_name in specific
+            and (best is None or best not in specific)
+        ):
             best, best_count = lang_name, count
-    return best if best_count > 0 else None
+    return best
 
 
 def _best_source_language(
@@ -212,9 +223,7 @@ def _static_marker_match(project_root: Path) -> str | None:
         lang_name
         for lang_name, markers in LANG_MARKERS.items()
         if any(
-            marker not in _SOURCE_DEPENDENT_MARKERS
-            and _detect_marker_exists(project_root, marker)
-            for marker in markers
+            _detect_marker_exists(project_root, marker) for marker in markers
         )
     ]
     if len(matches) != 1:

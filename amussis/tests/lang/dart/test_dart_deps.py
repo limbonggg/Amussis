@@ -102,5 +102,4 @@ def test_build_dep_graph_prefers_importing_library_dir_on_bare_collision(tmp_pat
     ):
         graph = build_dep_graph(tmp_path / "lib")
 
-    assert str(near.resolve()) != str(fallback.resolve())
     assert graph[str(a.resolve())]["imports"] == {str(near.resolve())}

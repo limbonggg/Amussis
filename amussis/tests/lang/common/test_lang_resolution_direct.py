@@ -144,6 +144,181 @@ def test_auto_detect_lang_refuses_a_tie_with_no_source_files(monkeypatch, tmp_pa
     assert lang_resolution_mod.auto_detect_lang(tmp_path) == "typescript"
 
 
+def test_auto_detect_lang_single_marker_candidate_defers_to_markerless_majority(
+    monkeypatch, tmp_path
+):
+    """tsconfig + one TS file must not outvote a markerless JS tree."""
+    (tmp_path / "tsconfig.json").write_text("{}\n")
+
+    monkeypatch.setattr(
+        registry_state._STATE,
+        "registry",
+        {"javascript": object(), "typescript": object()},
+    )
+    monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    cfg_by_name = {
+        "javascript": SimpleNamespace(
+            detect_markers=[],
+            file_finder=lambda _root: ["a.js"] * 1000,
+        ),
+        "typescript": SimpleNamespace(
+            detect_markers=["tsconfig.json"],
+            file_finder=lambda _root: ["a.ts"],
+        ),
+    }
+    monkeypatch.setattr(
+        lang_resolution_mod,
+        "make_lang_config",
+        lambda name, _cfg_cls: cfg_by_name[name],
+    )
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) == "javascript"
+
+
+def test_auto_detect_lang_source_independent_marker_keeps_immediate_answer(
+    monkeypatch, tmp_path
+):
+    """pyproject.toml + one .py stays Python even with more markerless JS."""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+
+    monkeypatch.setattr(
+        registry_state._STATE,
+        "registry",
+        {"javascript": object(), "python": object()},
+    )
+    monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    cfg_by_name = {
+        "javascript": SimpleNamespace(
+            detect_markers=[],
+            file_finder=lambda _root: ["a.js"] * 2,
+        ),
+        "python": SimpleNamespace(
+            detect_markers=["pyproject.toml"],
+            file_finder=lambda _root: ["main.py"],
+        ),
+    }
+    monkeypatch.setattr(
+        lang_resolution_mod,
+        "make_lang_config",
+        lambda name, _cfg_cls: cfg_by_name[name],
+    )
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) == "python"
+
+
+def test_auto_detect_lang_pyproject_with_python_and_js_sources_is_cold_warm_stable(
+    tmp_path,
+):
+    root = tmp_path / "mixed"
+    root.mkdir()
+    (root / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (root / "main.py").write_text("print('x')\n")
+    (root / "app.js").write_text("const x = 1;\n")
+    (root / "util.js").write_text("const y = 2;\n")
+    code = (
+        "import json, os, sys;"
+        f"sys.path.insert(0, {str(REPO_ROOT)!r});"
+        "os.environ.pop('AMUSSIS_ROOT', None);"
+        "from pathlib import Path;"
+        "from amussis.languages._framework.registry import resolution;"
+        "root = Path(os.environ['TARGET_ROOT']);"
+        "print(json.dumps({'first': resolution.auto_detect_lang(root),"
+        " 'second': resolution.auto_detect_lang(root)}))"
+    )
+    cold = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=REPO_ROOT,
+        env={**os.environ, **child_sandbox_env(), "TARGET_ROOT": str(root)},
+        capture_output=True,
+        text=True,
+    )
+    assert cold.returncode == 0, cold.stderr[:2000]
+    first_payload = json.loads(cold.stdout)
+    assert first_payload == {"first": "python", "second": "python"}
+
+    dynamic_code = code.replace(
+        "from amussis.languages._framework.registry import resolution;",
+        "from amussis.languages._framework.registry import discovery, resolution;"
+        "discovery.load_all();",
+    )
+    dynamic = subprocess.run(
+        [sys.executable, "-c", dynamic_code],
+        cwd=REPO_ROOT,
+        env={**os.environ, **child_sandbox_env(), "TARGET_ROOT": str(root)},
+        capture_output=True,
+        text=True,
+    )
+    assert dynamic.returncode == 0, dynamic.stderr[:2000]
+    assert json.loads(dynamic.stdout) == first_payload
+
+
+def test_auto_detect_lang_tsconfig_bonus_breaks_equal_count_tie(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "package.json").write_text("{}\n")
+    (tmp_path / "tsconfig.json").write_text("{}\n")
+
+    monkeypatch.setattr(
+        registry_state._STATE,
+        "registry",
+        {"javascript": object(), "typescript": object()},
+    )
+    monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    cfg_by_name = {
+        "javascript": SimpleNamespace(
+            detect_markers=["package.json"],
+            file_finder=lambda _root: ["a.js"],
+        ),
+        "typescript": SimpleNamespace(
+            detect_markers=["package.json", "tsconfig.json"],
+            file_finder=lambda _root: ["a.ts"],
+        ),
+    }
+    monkeypatch.setattr(
+        lang_resolution_mod,
+        "make_lang_config",
+        lambda name, _cfg_cls: cfg_by_name[name],
+    )
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) == "typescript"
+
+
+def test_auto_detect_lang_tsconfig_bonus_does_not_outvote_source_majority(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "package.json").write_text("{}\n")
+    (tmp_path / "tsconfig.json").write_text("{}\n")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+
+    monkeypatch.setattr(
+        registry_state._STATE,
+        "registry",
+        {"javascript": object(), "typescript": object(), "python": object()},
+    )
+    monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    cfg_by_name = {
+        "javascript": SimpleNamespace(
+            detect_markers=["package.json"],
+            file_finder=lambda _root: [],
+        ),
+        "typescript": SimpleNamespace(
+            detect_markers=["package.json", "tsconfig.json"],
+            file_finder=lambda _root: ["app.ts"],
+        ),
+        "python": SimpleNamespace(
+            detect_markers=["pyproject.toml"],
+            file_finder=lambda _root: ["main.py"] * 100,
+        ),
+    }
+    monkeypatch.setattr(
+        lang_resolution_mod,
+        "make_lang_config",
+        lambda name, _cfg_cls: cfg_by_name[name],
+    )
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) == "python"
+
+
 def test_auto_detect_lang_restricts_marker_bonus_to_source_dependent_markers(
     monkeypatch, tmp_path
 ):
@@ -157,6 +332,7 @@ def test_auto_detect_lang_restricts_marker_bonus_to_source_dependent_markers(
         {"javascript": object(), "typescript": object(), "python": object()},
     )
     monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    (tmp_path / "tsconfig.json").write_text("{}\n")
     cfg_by_name = {
         "javascript": SimpleNamespace(
             detect_markers=["package.json"],

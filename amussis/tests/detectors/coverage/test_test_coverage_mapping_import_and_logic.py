@@ -382,6 +382,26 @@ class TestResolveBarrelReexports:
         assert utils in result
         assert helpers in result
 
+    def test_barrel_expansion_reuses_resolution_index(self, tmp_path, monkeypatch):
+        import amussis.languages.python.test_coverage as python_cov
+
+        builds: list[object] = []
+        real_builder = python_cov.build_resolution_index
+
+        def _counting_builder(production):
+            builds.append(production)
+            return real_builder(production)
+
+        monkeypatch.setattr(python_cov, "build_resolution_index", _counting_builder)
+        utils = _write_file(tmp_path, "pkg/core.py", "def f():\n    return 1\n")
+        barrel = _write_file(tmp_path, "pkg/__init__.py", "from .core import f\n")
+        test = _write_file(tmp_path, "tests/test_pkg.py", "from pkg import f\n")
+
+        result = import_based_mapping({}, {test}, {utils, barrel}, "python")
+
+        assert utils in result
+        assert len(builds) == 1
+
     def test_prod_module_index_drops_ambiguous_basename_aliases(
         self,
         tmp_path,
@@ -1103,8 +1123,8 @@ def test_resolution_context_is_scoped_to_the_owning_hook_module() -> None:
     assert second is not first
     assert first.path_index == {"python": production}
     assert second.path_index == {"typescript": production}
-    assert built == ["python", "typescript", "python"]
-    assert again is not first
+    assert built == ["python", "typescript"]
+    assert again is first
     assert again.path_index == {"python": production}
 
 

@@ -637,23 +637,6 @@ nodeid = "amussis.tests.detectors.test_jscpd_process.test_symlink_to_directory_r
 platform = "win32"
 reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
 
-# The C# support-project symlink cases skip when the host cannot create
-# symlinks, which Windows CI cannot without privileges.
-[[skip]]
-nodeid = "amussis.languages.csharp.tests.test_csharp_deps_support_projects.test_find_csproj_files_skips_symlink_outside_scan_root"
-platform = "win32"
-reason = "the test creates a symlink with pytest.skip fallback; Windows CI cannot create symlinks without developer mode or elevation."
-
-[[skip]]
-nodeid = "amussis.languages.csharp.tests.test_csharp_deps_support_projects.test_symlinked_project_assets_file_is_ignored"
-platform = "win32"
-reason = "the test creates a symlink with pytest.skip fallback; Windows CI cannot create symlinks without developer mode or elevation."
-
-[[skip]]
-nodeid = "amussis.languages.csharp.tests.test_csharp_deps_support_projects.test_assets_file_under_symlinked_obj_outside_project_is_ignored"
-platform = "win32"
-reason = "the test creates a directory symlink with pytest.skip fallback; Windows CI cannot create symlinks without developer mode or elevation."
-
 [[skip]]
 nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
 platform = "win32"

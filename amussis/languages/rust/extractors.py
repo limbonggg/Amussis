@@ -34,7 +34,7 @@ from amussis.languages.rust.support_text import (
 
 logger = logging.getLogger(__name__)
 _FUNC_DECL_RE = re.compile(
-    r"(?m)^[ \t]*"
+    r"(?m)^[^\S\n]*"
     r"(?:(?:#\[[^\]]+\]\s*)*)"
     r"(?:(?:pub(?:\([^)]*\))?|async|const|unsafe|extern\s+\"[^\"]+\")\s+)*"
     r"fn\s+([A-Za-z_]\w*)"

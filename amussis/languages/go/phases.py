@@ -8,13 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
+from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.languages._framework.base.shared_phases import (
     run_coupling_phase,
     run_structural_phase,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
-from amussis.engine.contracts.issues import Issue
 
 GO_COMPLEXITY_SIGNALS = [
     ComplexitySignal(

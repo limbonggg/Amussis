@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
+from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.languages._framework.base.shared_phases import (
     run_coupling_phase,
@@ -15,7 +16,6 @@ from amussis.languages.gdscript.detectors.deps import (
     build_dep_graph,
     find_gdscript_dynamic_imports,
 )
-from amussis.engine.contracts.issues import Issue
 
 GDSCRIPT_COMPLEXITY_SIGNALS = [
     ComplexitySignal("funcs", r"(?m)^\s*func\s+\w+\s*\(", weight=1, threshold=20),

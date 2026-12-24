@@ -66,8 +66,16 @@ def _stub_plugin_load(
     *actual* project root, so a developer checkout that happens to contain
     ``.amussis/plugins/*.py`` would otherwise flip every routing test.
     """
+    suffixes = {"python": ".py", "fsharp": ".fs", "typescript": ".ts"}
+
     def _fake_load(name: str) -> bool:
         if loads:
+            suffix = suffixes.get(name)
+            file_finder = (
+                (lambda root, suffix=suffix: list(root.rglob(f"*{suffix}")))
+                if suffix is not None
+                else (lambda _root: [])
+            )
             registry_state.register(
                 name,
                 LangConfig(
@@ -78,7 +86,7 @@ def _stub_plugin_load(
                     build_dep_graph=lambda _root: {},
                     entry_patterns=[],
                     barrel_names=set(),
-                    file_finder=lambda _root: ["source"],
+                    file_finder=file_finder,
                 ),
             )
         return loads
@@ -150,8 +158,8 @@ def test_static_shortcut_declines_when_source_dependent_marker_present(
     monkeypatch, tmp_path
 ):
     """tsconfig.json changes the dynamic answer, so the shortcut must defer."""
-    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
     (tmp_path / "tsconfig.json").write_text("{}\n")
+    (tmp_path / "app.ts").write_text("export const x = 1;\n")
     _clear_registry(monkeypatch)
     calls = _stub_plugin_load(monkeypatch, loads=True)
 

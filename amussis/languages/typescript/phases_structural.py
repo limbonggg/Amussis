@@ -10,7 +10,7 @@ from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import large as large_detector_mod
 from amussis.engine.detectors import satd as satd_detector_mod
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
@@ -28,7 +28,6 @@ from amussis.languages.typescript.phases_config import (
     TS_COMPLEXITY_SIGNALS,
     TS_GOD_RULES,
 )
-from amussis.engine.contracts.issues import Issue
 
 
 def _detect_structural_signals(

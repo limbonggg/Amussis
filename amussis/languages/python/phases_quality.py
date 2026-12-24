@@ -7,7 +7,7 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
 from amussis.base.output.terminal import log
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.issue_factories import make_smell_issues
 from amussis.languages._framework.base.shared_phases_cache import (
@@ -36,7 +36,6 @@ from amussis.languages.python.detectors import smells as smells_detector_mod
 from amussis.languages.python.detectors.ruff_smells import (
     detect_with_ruff_smells_result,
 )
-from amussis.engine.contracts.issues import Issue
 
 
 def _smell_fingerprint_files(files: list[str], path: Path) -> list[str]:

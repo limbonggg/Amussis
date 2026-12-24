@@ -122,7 +122,13 @@ def _resolution_context(
     """
     if read_text_fn is None:
         return None
-    existing = getattr(read_text_fn, _CONTEXT_ATTR, None)
+    existing_entries = getattr(read_text_fn, _CONTEXT_ATTR, None)
+    existing: _ImportResolutionContext | None = None
+    if isinstance(existing_entries, list):
+        for entry_mod, entry_context in existing_entries:
+            if entry_mod is mod:
+                existing = entry_context
+                break
     if (
         isinstance(existing, _ImportResolutionContext)
         and existing.production_files is production_files
@@ -135,10 +141,13 @@ def _resolution_context(
     if path_index is None and not _accepts_keyword(barrel_resolver, "memo"):
         return None
     context = _ImportResolutionContext(mod, production_files, path_index)
-    try:
-        setattr(read_text_fn, _CONTEXT_ATTR, context)
-    except (AttributeError, TypeError):
-        pass
+    if isinstance(existing_entries, list):
+        existing_entries.append((mod, context))
+    else:
+        try:
+            setattr(read_text_fn, _CONTEXT_ATTR, [(mod, context)])
+        except (AttributeError, TypeError):
+            pass
     return context
 
 
@@ -196,6 +205,7 @@ def _parse_test_imports(
     production_files: set[str],
     prod_by_module: dict[str, str],
     lang_name: str | None = None,
+    resolution_context: _ImportResolutionContext | None = None,
 ) -> set[str]:
     """Parse import statements from a test file and resolve production files."""
     tested: set[str] = set()
@@ -217,7 +227,8 @@ def _parse_test_imports(
     if callable(extract_dynamic):
         specs.extend(extract_dynamic(content))
     reader = pass_reader("coverage_import_mapping_resolve")
-    resolution_context = _resolution_context(mod, production_files, reader)
+    if resolution_context is None:
+        resolution_context = _resolution_context(mod, production_files, reader)
     seen: set[str] = set()
     for spec in specs:
         if not spec or spec in seen:

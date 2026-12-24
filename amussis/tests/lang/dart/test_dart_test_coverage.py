@@ -229,13 +229,17 @@ def test_map_test_to_source_rejects_test_ancestor_outside_project_root(tmp_path)
     (root / "lib").mkdir()
     source = root / "lib" / "service.dart"
     source.write_text("class Service {}")
+    outside_source = tmp_path / "lib" / "service.dart"
+    outside_source.parent.mkdir()
+    outside_source.write_text("class OutsideService {}")
     outside_test = tmp_path / "test" / "service_test.dart"
     outside_test.parent.mkdir()
     outside_test.write_text("import 'package:test/test.dart';")
 
     with runtime_scope(RuntimeContext(project_root=root)):
         mapped = dart_cov.map_test_to_source(
-            str(outside_test), {str(source.resolve())}
+            str(outside_test),
+            {str(source.resolve()), str(outside_source.resolve())},
         )
 
     assert mapped is None
