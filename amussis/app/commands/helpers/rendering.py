@@ -145,16 +145,16 @@ def format_strict_target_progress(
         lines.append((f"  * {warning_text}", "yellow"))
 
     blocking = strict_target.get("blocking_open")
+    blocking_count = (
+        blocking
+        if isinstance(blocking, int) and not isinstance(blocking, bool) and blocking > 0
+        else 0
+    )
     warning_mentions_blockers = "blocker" in warning_text.lower()
-    if (
-        isinstance(blocking, int)
-        and not isinstance(blocking, bool)
-        and blocking > 0
-        and not warning_mentions_blockers
-    ):
+    if blocking_count and not warning_mentions_blockers:
         lines.append(
             (
-                f"  * {pluralize(blocking, 'blocker')} still open "
+                f"  * {pluralize(blocking_count, 'blocker')} still open "
                 "(tier 4 or security); resolve or skip before stopping",
                 "yellow",
             )
@@ -180,6 +180,11 @@ def format_strict_target_progress(
     if gap_f > 0:
         lines.append((
             f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 ({gap_f:.1f} below target)",
+            "yellow",
+        ))
+    elif blocking_count:
+        lines.append((
+            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100",
             "yellow",
         ))
     elif gap_f < 0:

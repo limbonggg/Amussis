@@ -1,8 +1,8 @@
 """Detector-cache loads beside persisted state carry a trust caveat.
 
 The cache fingerprint is self-describing: it detects corruption, not
-tampering. These tests pin the caveat's one-per-tree surface and prove the
-warning path never changes what the loader returns.
+tampering. These tests pin the caveat's one-per-process info surface and
+prove the logging path never changes what the loader returns.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def test_cache_beside_state_logs_the_caveat_once(
     state_path = _state_document(tmp_path)
     save_detector_cache(state_path, _DETECTORS)
 
-    with caplog.at_level(logging.WARNING, logger=detector_cache_mod.__name__):
+    with caplog.at_level(logging.INFO, logger=detector_cache_mod.__name__):
         first = load_detector_cache(state_path)
         second = load_detector_cache(state_path)
 
@@ -48,6 +48,7 @@ def test_cache_beside_state_logs_the_caveat_once(
     assert first[0] == _DETECTORS
     messages = [r.message for r in caplog.records]
     assert len(messages) == 1
+    assert caplog.records[0].levelno == logging.INFO
     assert "input, not authority" in messages[0]
     assert "corruption, not tampering" in messages[0]
 
@@ -58,7 +59,7 @@ def test_cache_without_a_state_document_is_silent(
     state_path = tmp_path / "state.json"
     save_detector_cache(state_path, _DETECTORS)
 
-    with caplog.at_level(logging.WARNING, logger=detector_cache_mod.__name__):
+    with caplog.at_level(logging.INFO, logger=detector_cache_mod.__name__):
         detectors, fingerprint = load_detector_cache(state_path)
 
     assert detectors == _DETECTORS
@@ -76,13 +77,14 @@ def test_cache_beside_db_only_state_logs_the_caveat(
     assert not state_path.exists()
     save_detector_cache(state_path, _DETECTORS)
 
-    with caplog.at_level(logging.WARNING, logger=detector_cache_mod.__name__):
+    with caplog.at_level(logging.INFO, logger=detector_cache_mod.__name__):
         detectors, fingerprint = load_detector_cache(state_path)
 
     assert detectors == _DETECTORS
     assert fingerprint
     messages = [record.message for record in caplog.records]
     assert len(messages) == 1
+    assert caplog.records[0].levelno == logging.INFO
     assert "input, not authority" in messages[0]
     assert "corruption, not tampering" in messages[0]
 
@@ -100,7 +102,7 @@ def test_cache_beside_stale_db_under_forced_json_backend_is_silent(
     save_detector_cache(state_path, _DETECTORS)
     monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "json")
 
-    with caplog.at_level(logging.WARNING, logger=detector_cache_mod.__name__):
+    with caplog.at_level(logging.INFO, logger=detector_cache_mod.__name__):
         detectors, fingerprint = load_detector_cache(state_path)
 
     assert detectors == _DETECTORS
@@ -114,12 +116,13 @@ def test_targeted_load_beside_state_logs_once(
     state_path = _state_document(tmp_path)
     save_detector_cache(state_path, _DETECTORS, lang="python")
 
-    with caplog.at_level(logging.WARNING, logger=detector_cache_mod.__name__):
+    with caplog.at_level(logging.INFO, logger=detector_cache_mod.__name__):
         loaded = load_detector_cache(state_path, lang="python")
         load_detector_cache(state_path, lang="python")
 
     assert loaded[0] == _DETECTORS
     assert len(caplog.records) == 1
+    assert caplog.records[0].levelno == logging.INFO
 
 
 def test_caveat_does_not_change_the_fingerprint(tmp_path: Path) -> None:

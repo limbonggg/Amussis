@@ -190,6 +190,8 @@ def test_show_score_delta_renders_blocker_warning_beside_target(monkeypatch, cap
     out = capsys.readouterr().out
     assert "1 blocker still open" in out
     assert "Strict target: 85.0/100" in out
+    assert "above target" not in out
+    assert "on target" not in out
 
 
 def test_show_score_delta_without_blockers_keeps_the_nudge(monkeypatch, capsys):

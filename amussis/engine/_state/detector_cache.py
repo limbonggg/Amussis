@@ -41,13 +41,13 @@ _DETECTOR_CACHE_FORMAT_VERSION = 2
 
 logger = logging.getLogger(__name__)
 
-# One caveat per state document: every scan loads this cache, and repeating
-# the warning per language would train operators to ignore it.
+# One caveat per state document per process: every scan loads this cache,
+# and repeating the caveat per language would train operators to ignore it.
 _CACHE_CAVEAT_LOGGED: set[Path] = set()
 
 
-def _warn_cache_beside_state(state_path: Path) -> None:
-    """Surface once that a loaded cache is no more trusted than the checkout.
+def _log_cache_caveat_beside_state(state_path: Path) -> None:
+    """Log once at INFO that a loaded cache is no more trusted than the checkout.
 
     The cache fingerprint is computed over the cache's own payload, so it
     detects corruption but not tampering. A tree that ships both a state
@@ -70,7 +70,7 @@ def _warn_cache_beside_state(state_path: Path) -> None:
     if key in _CACHE_CAVEAT_LOGGED:
         return
     _CACHE_CAVEAT_LOGGED.add(key)
-    logger.warning(
+    logger.info(
         "Loading detector cache %s beside persisted state %s: .amussis/ artifacts "
         "are input, not authority. The cache is validated only as JSON with the "
         "expected format version; its fingerprint is compared at save time to "
@@ -181,14 +181,14 @@ def load_detector_cache(
         subtree = detectors.get(wanted)
         fingerprint = fingerprints.get(wanted, "")
         if isinstance(subtree, dict) and subtree:
-            _warn_cache_beside_state(state_path)
+            _log_cache_caveat_beside_state(state_path)
         return (
             _detector_first({wanted: subtree}) if isinstance(subtree, dict) else {},
             fingerprint if isinstance(fingerprint, str) else "",
         )
     if not detectors:
         return {}, ""
-    _warn_cache_beside_state(state_path)
+    _log_cache_caveat_beside_state(state_path)
     return _detector_first(detectors), _envelope_fingerprint(envelope)
 
 

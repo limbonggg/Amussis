@@ -485,6 +485,15 @@ def test_scan_coverage_rollup_treats_boolean_confidence_like_coerce_confidence()
     ) == ("reduced", 1.0)
 
 
+def test_reduced_confidence_never_rounds_to_full_confidence() -> None:
+    assert coverage_mod._rounded_confidence(0.995) == 0.99
+    assert coverage_mod._rounded_confidence(0.999) == 0.99
+    assert coverage_mod._rounded_confidence(1.0) == 1.0
+    assert coverage_mod._rounded_confidence(0.001) == 0.01
+    assert coverage_mod._rounded_confidence(0.0) == 0.0
+    assert "scan_coverage_rollup" in coverage_mod.__all__
+
+
 def test_zero_weight_reduced_detectors_publish_full_confidence() -> None:
     state = {
         "scan_coverage": {

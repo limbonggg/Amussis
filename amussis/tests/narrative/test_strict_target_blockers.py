@@ -161,6 +161,9 @@ def test_rendering_shows_blockers_beside_a_met_target() -> None:
     blocker_lines = [text for text, _style in lines if "2 blockers" in text]
     assert blocker_lines
     assert "tier 4" in blocker_lines[0] or "security" in blocker_lines[0]
+    assert not any("on target" in text or "above target" in text for text, _ in lines)
+    target_lines = [style for text, style in lines if "Strict target:" in text]
+    assert target_lines == ["yellow"]
 
 
 def test_rendering_does_not_repeat_the_blocker_warning() -> None:

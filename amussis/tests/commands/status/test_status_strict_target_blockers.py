@@ -134,6 +134,8 @@ def test_status_terminal_renders_blocker_warning(monkeypatch, capsys) -> None:
 
     out = capsys.readouterr().out
     assert "2 open blockers remain" in out
+    assert "Strict 90.0 (target: 85.0)" in out
+    assert "target 85.0 reached!" not in out
 
 
 def test_status_terminal_without_blockers_keeps_output_unchanged(
@@ -166,6 +168,8 @@ def test_by_language_terminal_renders_blocker_warning(monkeypatch, capsys) -> No
 
     out = capsys.readouterr().out
     assert "2 open blockers remain" in out
+    assert "above target" not in out
+    assert "on target" not in out
 
 
 def test_by_language_json_carries_blocking_open(monkeypatch, capsys) -> None:

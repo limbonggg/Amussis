@@ -276,18 +276,15 @@ def _coverage_weight_totals(
     all_detectors: Mapping[str, Mapping[str, object]],
     reduced_detectors: Mapping[str, Mapping[str, object]],
     *,
-    weights: Mapping[str, float] | None = None,
+    weights: Mapping[str, float],
 ) -> tuple[float, float]:
     """Return total participating weight and its reduced share."""
-    configured = (
-        _configured_detector_weights(all_detectors) if weights is None else weights
-    )
     total = 0.0
     reduced = 0.0
     for detector in sorted(all_detectors):
         if not isinstance(all_detectors[detector], Mapping):
             continue
-        weight = _detector_weight(detector, configured)
+        weight = _detector_weight(detector, weights)
         total += weight
         if detector in reduced_detectors:
             reduced += weight
@@ -297,19 +294,14 @@ def _coverage_weight_totals(
 def _confidence_from_weight_totals(
     total_weight: float,
     reduced_weight: float,
-    *,
-    has_reduced: bool,
 ) -> float:
     """Convert configured weight totals to the documented confidence fallback."""
-    if total_weight <= 0:
-        return 0.0 if has_reduced else 1.0
-    if reduced_weight >= total_weight:
+    if total_weight <= 0 or reduced_weight >= total_weight:
         return 0.0
     return 1.0 - reduced_weight / total_weight
 
 
 def _aggregate_coverage_confidence(
-    all_detectors: Mapping[str, Mapping[str, object]],
     reduced_detectors: Mapping[str, Mapping[str, object]],
 ) -> float:
     """Compatibility min-confidence roll-up for scan-ledger callers.
@@ -318,7 +310,6 @@ def _aggregate_coverage_confidence(
     this helper intentionally retains the ledger's conservative worst-
     detector semantics for any legacy importer.
     """
-    del all_detectors
     reduced = [
         payload
         for payload in reduced_detectors.values()
@@ -343,15 +334,17 @@ def scan_coverage_rollup(
     }
     if not reduced:
         return "full", 1.0
-    confidence = _aggregate_coverage_confidence(detectors, reduced)
+    confidence = _aggregate_coverage_confidence(reduced)
     return "reduced", round(max(0.0, min(1.0, confidence)), 2)
 
 
 def _rounded_confidence(value: float) -> float:
-    """Keep the existing precision without rounding a positive share to zero."""
+    """Keep the existing precision without rounding a reduced share to 0 or 1."""
     rounded = round(value, 2)
     if value > 0 and rounded == 0:
         return 0.01
+    if 0 < value < 1 and rounded == 1:
+        return 0.99
     return rounded
 
 
@@ -391,9 +384,7 @@ def _score_confidence_payload(
     )
     if reduced_weight <= 0:
         return _full_score_confidence_payload()
-    confidence = _confidence_from_weight_totals(
-        total_weight, reduced_weight, has_reduced=True
-    )
+    confidence = _confidence_from_weight_totals(total_weight, reduced_weight)
     score_confidence_detectors = []
     for det, payload in reduced_detectors.items():
         entry = _score_confidence_detector_entry(det, dict(payload))
@@ -497,4 +488,5 @@ def apply_scan_coverage_to_dimension_scores(
 __all__ = [
     "apply_scan_coverage_to_dimension_scores",
     "publish_scan_coverage_confidence",
+    "scan_coverage_rollup",
 ]

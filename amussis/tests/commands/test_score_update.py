@@ -101,6 +101,8 @@ def test_print_score_update_never_says_target_reached_with_open_blocker(
 
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "reached!" not in out
+    assert "above target" not in out
+    assert "on target" not in out
     assert "blocker" in out
     assert "resolve or skip before stopping" in out
 

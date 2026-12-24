@@ -179,9 +179,10 @@ def _cmd_status(args: argparse.Namespace) -> None:
     scorecard_dims = scorecard_dimensions_payload(state, dim_scores=dim_scores)
     subjective_measures = [row for row in scorecard_dims if row.get("subjective")]
     suppression = suppression_metrics(state)
+    scoped = scoped_issues(state)
+    blocking_open = count_blocking_open(scoped)
 
     if json_mode:
-        scoped = scoped_issues(state)
         emit_document(
             _status_json_payload(
                 state,
@@ -193,7 +194,7 @@ def _cmd_status(args: argparse.Namespace) -> None:
                 strict_target=compute_strict_target(
                     measured_score_snapshot(state).strict,
                     settings,
-                    blocking_open=count_blocking_open(scoped),
+                    blocking_open=blocking_open,
                 ),
                 plan=load_plan(read_only=True),
                 scoped=scoped,
@@ -212,11 +213,12 @@ def _cmd_status(args: argparse.Namespace) -> None:
         scorecard_dims=scorecard_dims,
         subjective_measures=subjective_measures,
         suppression=suppression,
+        blocking_open=blocking_open,
     )
     strict_target = compute_strict_target(
         measured_score_snapshot(state).strict,
         settings,
-        blocking_open=count_blocking_open(scoped_issues(state)),
+        blocking_open=blocking_open,
     )
     if strict_target.get("blocking_open"):
         lines, _target, _gap = format_strict_target_progress(strict_target)

@@ -319,21 +319,6 @@ def is_scoring_excluded_detector(detector: object) -> bool:
     return detector_name in SCORING_EXCLUDED_DETECTORS
 
 
-def suppressed_issue_ids(issues: Mapping[str, Any]) -> set[str]:
-    """Return the IDs of inventory entries marked suppressed.
-
-    Suppressed rows stay ``open`` in state (the flag is reversible) while
-    nothing serves them, so callers judging servability must exclude them
-    by ID. One definition keeps that judgment identical across the queue,
-    the plan policy and the concern readers.
-    """
-    return {
-        issue_id
-        for issue_id, issue in issues.items()
-        if isinstance(issue, Mapping) and issue.get("suppressed")
-    }
-
-
 def _occurrence_sort_key(issue: dict[str, Any]) -> tuple[int, int]:
     detail = issue.get("detail")
     if not isinstance(detail, dict):
@@ -410,7 +395,6 @@ __all__ = [
     "is_synthetic_id",
     "make_issue",
     "suffix_occurrences",
-    "suppressed_issue_ids",
     "normalized_work_item_kind",
     "normalized_work_item_origin",
     "utc_now",
