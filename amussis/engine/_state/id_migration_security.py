@@ -49,11 +49,10 @@ def _bandit_provenance(detail: dict[str, Any]) -> bool:
         return True
     if source:
         return False
-    if detail.get("test_name"):
-        return True
-    kind = detail.get("kind")
-    if isinstance(kind, str) and kind:
-        return _BANDIT_TEST_ID_RE.match(kind) is not None
+    for key in ("kind", "test_name"):
+        value = detail.get(key)
+        if isinstance(value, str) and _BANDIT_TEST_ID_RE.match(value):
+            return True
     return False
 
 
@@ -316,16 +315,8 @@ def reconcile_security_id(issue_id: str, item: dict[str, Any]) -> str:
     return pair[1]
 
 
-def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
-    """Exact old->new map for bandit records whose stored block is recoverable.
-
-    The pair is derived from stored content on every load, not only while an
-    id is still old: a plan verb can re-save stale refs over an already
-    normalized document, and the next load must still repair them. Records
-    already at their stable spelling keep it; only records still carrying the
-    old spelling are dosed on collision, so a stable record is never moved off
-    its id (``#2`` order mirrors the occurrence pass).
-    """
+def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
+    """Alias map for stale refs before dosing live keys against collisions."""
     stable: set[str] = set()
     rename: dict[str, str] = {}
     phantoms: list[tuple[str, str]] = []
@@ -365,6 +356,58 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
     return rename
 
 
+def _security_id_final_ids(
+    items: Mapping[object, Any], rename: Mapping[str, str]
+) -> dict[Any, str]:
+    """Resolve every live key through *rename*, dosing collisions in order."""
+    final: dict[Any, str] = {}
+    taken: set[Any] = set()
+    for old_id in items:
+        if not isinstance(old_id, str) or old_id not in rename:
+            final[old_id] = old_id
+            taken.add(old_id)
+    pending_old = [
+        (
+            _occurrence_sort_key(
+                items[old_id] if isinstance(items[old_id], dict) else {}
+            ),
+            index,
+            old_id,
+        )
+        for index, old_id in enumerate(items)
+        if old_id not in final
+    ]
+    for _position, _index, old_id in sorted(pending_old):
+        candidate = rename[old_id]
+        index = 2
+        while candidate in taken:
+            candidate = f"{rename[old_id]}#{index}"
+            index += 1
+        taken.add(candidate)
+        final[old_id] = candidate
+    return final
+
+
+def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
+    """Exact old->new map for bandit records whose stored block is recoverable.
+
+    The pair is derived from stored content on every load, not only while an
+    id is still old: a plan verb can re-save stale refs over an already
+    normalized document, and the next load must still repair them. Records
+    already at their stable spelling keep it; only records still carrying the
+    old spelling are dosed on collision, so a stable record is never moved off
+    its id (``#2`` order mirrors the occurrence pass). The result is the same
+    resolved map ``reconcile_security_ids`` applies to live keys and refs.
+    """
+    rename = _security_id_alias_map(items)
+    resolved = {**rename, **_security_id_final_ids(items, rename)}
+    return {
+        old_id: new_id
+        for old_id, new_id in resolved.items()
+        if isinstance(old_id, str) and old_id != new_id
+    }
+
+
 def reconcile_security_ids(
     state: StateModel | dict[str, Any],
     report: RepairReport | None = None,
@@ -392,36 +435,10 @@ def reconcile_security_ids(
     items = state.get("work_items")
     if not isinstance(items, dict):
         return
-    rename = security_id_rename_map(items)
+    rename = _security_id_alias_map(items)
     if not rename:
         return
-    # Live ids keep their spelling; a record still carrying an old spelling
-    # is dosed rather than overwriting the stable record it collides with.
-    final: dict[Any, str] = {}
-    taken: set[Any] = set()
-    for old_id in items:
-        if not isinstance(old_id, str) or old_id not in rename:
-            final[old_id] = old_id
-            taken.add(old_id)
-    pending_old = [
-        (
-            _occurrence_sort_key(
-                items[old_id] if isinstance(items[old_id], dict) else {}
-            ),
-            index,
-            old_id,
-        )
-        for index, old_id in enumerate(items)
-        if old_id not in final
-    ]
-    for _position, _index, old_id in sorted(pending_old):
-        candidate = rename[old_id]
-        index = 2
-        while candidate in taken:
-            candidate = f"{rename[old_id]}#{index}"
-            index += 1
-        taken.add(candidate)
-        final[old_id] = candidate
+    final = _security_id_final_ids(items, rename)
     rekeyed: dict[str, Any] = {}
     changed = 0
     for old_id, item in items.items():

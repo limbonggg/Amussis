@@ -1173,6 +1173,71 @@ def test_non_bandit_source_disables_bandit_rekey_heuristics(source: str):
     assert security_id_rename_map({raw_v4: item}) == {}
 
 
+def test_bandit_provenance_requires_b_test_id_on_test_name() -> None:
+    from amussis.engine._state.id_migration_security import (
+        reconcile_security_id,
+        security_id_rename_map,
+    )
+
+    content = "1 token = 'x'\n2 after = 1\n"
+    old_digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    raw_id = f"security::src/app.py::security::custom_check::{old_digest}"
+    item = {
+        "detail": {"test_name": "custom_check", "line": 1, "content": content}
+    }
+    assert reconcile_security_id(raw_id, item) == raw_id
+    assert security_id_rename_map({raw_id: item}) == {}
+
+    labelled = {"detail": {"test_name": "B101", "line": 1, "content": content}}
+    new_digest = hashlib.sha256(b"token = 'x'").hexdigest()[:16]
+    assert reconcile_security_id(raw_id, labelled) == (
+        f"security::src/app.py::security::custom_check::{new_digest}"
+    )
+
+
+def test_security_id_rename_map_matches_reconcile_for_live_normalized_duplicate() -> None:
+    from amussis.engine._state.id_migration_security import (
+        reconcile_security_ids,
+        security_id_rename_map,
+    )
+
+    block = "9 before = 1\n10 token = 'x'\n11 after = 2\n"
+    old = (
+        "security::src/app.py::security::B602::"
+        + hashlib.sha256(block.encode()).hexdigest()[:16]
+    )
+    stable = (
+        "security::src/app.py::security::B602::"
+        + hashlib.sha256(b"token = 'x'").hexdigest()[:16]
+    )
+    items = {
+        stable: {
+            "id": stable,
+            "detail": {
+                "kind": "B602",
+                "line": 10,
+                "content": block,
+                "source": "bandit",
+            },
+        },
+        old: {
+            "id": old,
+            "detail": {
+                "kind": "B602",
+                "line": 10,
+                "content": "token = 'x'",
+                "source": "bandit",
+            },
+        },
+    }
+    assert security_id_rename_map(items) == {old: stable + "#2"}
+
+    state = {"version": 7, "work_items": items, "plan": {"queue_order": [old]}}
+    reconcile_security_ids(state)
+    assert set(state["work_items"]) == {stable, stable + "#2"}
+    assert state["plan"]["queue_order"] == [stable + "#2"]
+
+
 def test_bandit_mint_and_migration_share_one_normalization_contract():
     from amussis.engine._state import id_migration_security
     from amussis.engine.contracts import security_identity
