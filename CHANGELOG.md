@@ -83,6 +83,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   validated with the consumers' coercion (floats and decimal strings accepted,
   clamped to 0..100), and the `(default)` tag no longer accompanies an invalid
   value.
+- The optional `scorecard` and `full` extras require `Pillow>=13`, which
+  excludes the known vulnerabilities in the 12.x line.
 - A global `--exclude` and a subcommand `--exclude` combine in argv order
   instead of the subcommand list replacing the earlier occurrence, and the
   operator-suppress help examples quote their glob patterns.
