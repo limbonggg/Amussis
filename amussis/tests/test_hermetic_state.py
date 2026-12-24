@@ -740,7 +740,7 @@ rustup_home = Path(os.environ["RUSTUP_HOME"])
 assert rustup_home.is_relative_to(sandbox_home), rustup_home
 assert (
     rustup_home / "toolchains" / "sentinel-toolchain"
-).exists(), "real toolchain was not exposed read-only in the sandbox"
+).exists(), "real toolchain was not linked into the sandbox"
 assert (
     rustup_home / "settings.toml"
 ).read_text(encoding="utf-8") == 'default_toolchain = "sentinel-toolchain"\\n'
@@ -1119,15 +1119,15 @@ def test_home_and_xdg_directories_are_sandboxed(
         assert Path(value).is_relative_to(home), name
 
 
-def test_rustup_home_is_sandboxed_with_read_only_toolchain_access(
+def test_rustup_home_sandbox_links_installed_toolchains(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``RUSTUP_HOME`` must stay in the sandbox, not point at the real tree.
 
-    Installed toolchains are exposed read-only through sandbox symlinks and
-    rustup's settings are copied, so toolchain discovery still works while a
-    test carrying a ``rust-toolchain.toml`` cannot install or switch the
-    developer's real toolchains.
+    Installed toolchains are linked into sandbox symlinks and rustup's settings
+    are copied, so toolchain discovery still works while new installs or
+    toolchain switches stay in the sandbox.  The links are not a hard write
+    barrier: tests must not mutate files inside an installed toolchain.
     """
     from amussis import conftest
 
@@ -1158,6 +1158,93 @@ def test_rustup_home_is_sandboxed_with_read_only_toolchain_access(
         assert real_settings.read_text(encoding="utf-8") == settings_text
     finally:
         environment.undo()
+
+
+def test_rustup_sandbox_skips_unreadable_toolchain_and_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One unreadable entry or settings copy must not abort collection.
+
+    ``Path.resolve`` and ``shutil.copyfile`` can raise ``OSError`` on
+    permission failures; those entries are skipped while healthy toolchains
+    remain discoverable through the sandbox.
+    """
+    from amussis import conftest
+
+    real_rustup = tmp_path / "real-home" / ".rustup"
+    healthy = real_rustup / "toolchains" / "stable-healthy"
+    (healthy / "bin").mkdir(parents=True)
+    unreadable = real_rustup / "toolchains" / "unreadable"
+    (unreadable / "bin").mkdir(parents=True)
+    real_settings = real_rustup / "settings.toml"
+    real_settings.write_text(
+        'default_toolchain = "stable-healthy"\n', encoding="utf-8"
+    )
+
+    original_resolve = Path.resolve
+
+    def resolve_or_fail(self: Path, *args, **kwargs):
+        if self == unreadable:
+            raise PermissionError("cannot resolve toolchain")
+        return original_resolve(self, *args, **kwargs)
+
+    def deny_copyfile(src, dst, *args, **kwargs):
+        raise PermissionError("cannot read rustup settings")
+
+    monkeypatch.setattr(Path, "resolve", resolve_or_fail)
+    monkeypatch.setattr(conftest.shutil, "copyfile", deny_copyfile)
+
+    rustup_home = conftest._sandbox_rustup_home(tmp_path / "home", real_rustup)
+
+    sandbox_toolchains = rustup_home / "toolchains"
+    assert (sandbox_toolchains / "stable-healthy").is_symlink()
+    assert (sandbox_toolchains / "stable-healthy").exists()
+    assert not (sandbox_toolchains / "unreadable").exists()
+    assert not (sandbox_toolchains / "unreadable").is_symlink()
+    assert not (rustup_home / "settings.toml").exists()
+
+
+def test_rustup_sandbox_skips_unreadable_home_and_toolchains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unreadable rustup directories must not abort collection.
+
+    Python 3.11 propagates ``PermissionError`` from ``Path.is_dir()`` when a
+    parent directory is unreadable, so both the rustup home and its
+    ``toolchains`` directory probe degrade to an empty sandbox.
+    """
+    from amussis import conftest
+
+    real_rustup = tmp_path / "real-home" / ".rustup"
+    (real_rustup / "toolchains" / "stable-probe" / "bin").mkdir(parents=True)
+    real_settings = real_rustup / "settings.toml"
+    settings_text = 'default_toolchain = "stable-probe"\n'
+    real_settings.write_text(settings_text, encoding="utf-8")
+
+    original_is_dir = Path.is_dir
+
+    def unreadable_home(self: Path) -> bool:
+        if self == real_rustup:
+            raise PermissionError("cannot stat rustup home")
+        return original_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", unreadable_home)
+    rustup_home = conftest._sandbox_rustup_home(tmp_path / "home-1", real_rustup)
+    assert rustup_home.is_dir()
+    assert not (rustup_home / "toolchains").exists()
+    assert not (rustup_home / "settings.toml").exists()
+
+    def unreadable_toolchains(self: Path) -> bool:
+        if self == real_rustup / "toolchains":
+            raise PermissionError("cannot stat rustup toolchains")
+        return original_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", unreadable_toolchains)
+    rustup_home = conftest._sandbox_rustup_home(tmp_path / "home-2", real_rustup)
+    assert not (rustup_home / "toolchains").exists()
+    assert (rustup_home / "settings.toml").read_text(
+        encoding="utf-8"
+    ) == settings_text
 
 
 def test_rustup_sandbox_survives_unavailable_links(

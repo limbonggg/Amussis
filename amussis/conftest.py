@@ -104,12 +104,24 @@ _CONFIGURE_ENV_KEYS = tuple(
 )
 
 
+logger = logging.getLogger(__name__)
+
+
+def _is_directory(path: Path) -> bool:
+    """Return whether *path* is a directory; unreadable paths count as absent."""
+    try:
+        return path.is_dir()
+    except OSError as exc:
+        logger.debug("skipping unreadable rustup path %s: %s", path, exc)
+        return False
+
+
 def _discover_rustup_home(env: Mapping[str, str]) -> Path | None:
     """Return the developer's real rustup home from an unsandboxed *env*."""
     explicit = env.get("RUSTUP_HOME")
     if explicit:
         candidate = Path(explicit)
-        return candidate if candidate.is_dir() else None
+        return candidate if _is_directory(candidate) else None
     home_vars = (
         ("USERPROFILE", "HOME") if os.name == "nt" else ("HOME", "USERPROFILE")
     )
@@ -118,7 +130,7 @@ def _discover_rustup_home(env: Mapping[str, str]) -> Path | None:
         if not value:
             continue
         candidate = Path(value) / ".rustup"
-        if candidate.is_dir():
+        if _is_directory(candidate):
             return candidate
     return None
 
@@ -141,11 +153,16 @@ def _link_toolchain_entry(link: Path, target: Path) -> None:
 
     Windows without Developer Mode raises ``OSError`` (or
     ``NotImplementedError``) for ``symlink_to``; a directory junction works
-    without that privilege.  If neither is available the entry is skipped
-    instead of aborting pytest collection: the sandboxed ``RUSTUP_HOME`` still
-    exists and no exported path points at the real tree.
+    without that privilege.  If neither is available, or the entry cannot be
+    inspected, it is skipped instead of aborting pytest collection: the
+    sandboxed ``RUSTUP_HOME`` still exists and no exported path points at the
+    real tree.
     """
-    is_directory = target.is_dir()
+    try:
+        is_directory = target.is_dir()
+    except OSError as exc:
+        logger.debug("skipping unreadable rustup toolchain %s: %s", target, exc)
+        return
     try:
         link.symlink_to(target, target_is_directory=is_directory)
         return
@@ -156,31 +173,51 @@ def _link_toolchain_entry(link: Path, target: Path) -> None:
 
 
 def _sandbox_rustup_home(home: Path, real_rustup_home: Path | None) -> Path:
-    """Create a sandbox ``RUSTUP_HOME`` that discovers real toolchains read-only.
+    """Create a sandbox ``RUSTUP_HOME`` that discovers real toolchains.
 
     Rustup proxies resolve installed toolchains through ``RUSTUP_HOME``.
-    Exporting the developer's real directory there lets a test carrying a
-    ``rust-toolchain.toml`` install or switch toolchains outside the sandbox.
-    Instead only the installed ``toolchains/*`` directories are linked
-    read-only into the sandbox (symlinks, or directory junctions when symlinks
-    are unavailable), and ``settings.toml`` is copied so rustup writes land in
-    the sandbox copy.  No exported path names the real tree.
+    Exporting the developer's real directory there would let a test carrying a
+    ``rust-toolchain.toml`` write into the developer's rustup state.  Instead
+    only the installed ``toolchains/*`` directories are linked into the
+    sandbox (symlinks, or directory junctions when symlinks are unavailable),
+    and ``settings.toml`` is copied so settings writes and new installs or
+    toolchain switches land in the sandbox.  The links redirect discovery; they
+    are not a read-only barrier, so tests must not mutate files inside an
+    installed toolchain.  No exported path names the real tree.
     """
     rustup_home = home / ".rustup"
     rustup_home.mkdir(parents=True, exist_ok=True)
-    if real_rustup_home is None or not real_rustup_home.is_dir():
+    if real_rustup_home is None or not _is_directory(real_rustup_home):
         return rustup_home
     real_toolchains = real_rustup_home / "toolchains"
-    if real_toolchains.is_dir():
+    if _is_directory(real_toolchains):
         sandbox_toolchains = rustup_home / "toolchains"
         sandbox_toolchains.mkdir(exist_ok=True)
-        for toolchain in sorted(real_toolchains.iterdir()):
+        try:
+            toolchains = sorted(real_toolchains.iterdir())
+        except OSError as exc:
+            logger.debug(
+                "skipping unreadable rustup toolchains directory %s: %s",
+                real_toolchains,
+                exc,
+            )
+            toolchains = []
+        for toolchain in toolchains:
             link = sandbox_toolchains / toolchain.name
-            if not link.exists() and not link.is_symlink():
+            try:
+                if link.exists() or link.is_symlink():
+                    continue
                 _link_toolchain_entry(link, toolchain.resolve())
+            except OSError as exc:
+                logger.debug(
+                    "skipping unreadable rustup toolchain %s: %s", toolchain, exc
+                )
     settings = real_rustup_home / "settings.toml"
-    if settings.is_file():
-        shutil.copyfile(settings, rustup_home / "settings.toml")
+    try:
+        if settings.is_file():
+            shutil.copyfile(settings, rustup_home / "settings.toml")
+    except OSError as exc:
+        logger.debug("skipping unreadable rustup settings %s: %s", settings, exc)
     return rustup_home
 
 
@@ -370,9 +407,12 @@ def isolated_user_environment(
     sees the sandbox too.
 
     ``RUSTUP_HOME`` stays inside the same sandbox.  Installed toolchains are
-    symlinked read-only and rustup's ``settings.toml`` is copied, so a test
-    that legitimately probes an installed Rust toolchain still finds it while
-    toolchain installs or switches never touch the developer's real tree.
+    linked into it (symlinks, or directory junctions when symlinks are
+    unavailable) and rustup's ``settings.toml`` is copied, so a test that
+    legitimately probes an installed Rust toolchain still finds it while new
+    installs or toolchain switches land in the sandbox.  The links are not a
+    hard write barrier: tests must not mutate files inside an installed
+    toolchain.
     """
     home = tmp_path.parent / f"{tmp_path.name}-home"
     environment = _sandbox_user_environment(home, _REAL_RUSTUP_HOME)
