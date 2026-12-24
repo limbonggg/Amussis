@@ -21,12 +21,11 @@ from amussis.engine.plan_ops import (
     collect_known_issue_ids,
     current_lifecycle_phase,
     ensure_triage_queue,
-    expand_synthetic_patterns,
     finalize_workflow_resolution,
     missing_triage_stages,
     reconcile_plan,
     required_triage_stages,
-    resolvable_synthetic_ids, lifecycle_scan_count, scan_gate_status,
+    lifecycle_scan_count, scan_gate_status,
     triage_gate_stage_order,
 )
 from amussis.state_ops import maybe_append_entered_planning, maybe_append_execution_drain
@@ -38,8 +37,10 @@ from amussis.engine.plan_triage import (
 )
 from amussis.engine.work_queue import queue_boundary_ready
 
-from .resolve_helpers import preflight_real_patterns
-from .resolve_workflow_guard import refuse_active_run_scan
+from .resolve_workflow_guard import (
+    prepare_resolution_targets,
+    refuse_active_run_scan,
+)
 from ..save_transaction import PlanSaveTransaction
 
 _logger = logging.getLogger(__name__)
@@ -429,10 +430,9 @@ def _resolve_workflow_patterns_locked(
     force = getattr(args, "force_resolve", False)
     save_once = save_transaction or PlanSaveTransaction(save_plan)
 
-    refuse_active_run_scan(plan, synthetic_ids)
-    resolvable = resolvable_synthetic_ids(plan)
-    synthetic_ids = expand_synthetic_patterns(synthetic_ids, resolvable)
-    refuse_active_run_scan(plan, synthetic_ids)
+    synthetic_ids = prepare_resolution_targets(
+        args, plan, synthetic_ids, real_patterns, state=state
+    )
 
     blocked_map = blocked_triage_stages(plan)
     for synthetic_id in synthetic_ids:
@@ -455,11 +455,6 @@ def _resolve_workflow_patterns_locked(
         )
         if not force:
             return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
-
-    if real_patterns and not isinstance(state, dict):
-        state = state_mod.load_state(state_path(args))
-    if real_patterns:
-        preflight_real_patterns(plan, real_patterns, state=state)
 
     gated_ids = [
         synthetic_id
