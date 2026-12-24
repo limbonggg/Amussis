@@ -302,6 +302,29 @@ def test_tree_focus_below_a_src_scan_target_keeps_the_src_prefix(
     assert out == ""
 
 
+def test_tree_focus_on_the_scan_target_itself_keeps_the_root(
+    tmp_path, monkeypatch, capsys
+):
+    """``--path src/pkg --focus src/pkg`` renders the scan root once as ``pkg/``."""
+    project, cwd = _make_src_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "src/pkg", "--focus", "src/pkg", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("pkg/")
+    assert "src/" not in out
+    assert "a.py" in out
+    assert "b.py" not in out
+    assert "test_a.py" not in out
+
+
 def _make_lib_layout_project(tmp_path: Path) -> tuple[Path, Path]:
     project = tmp_path / "project"
     (project / "lib" / "pkg").mkdir(parents=True)
@@ -365,3 +388,49 @@ def test_tree_strips_only_a_real_leading_src_segment(tmp_path, monkeypatch, caps
     assert "  tests/" in out
     assert "  srcpkg/" in out
     assert "  src/" not in out
+
+
+def test_tree_focus_bare_src_on_a_src_scan_target_keeps_the_root(
+    tmp_path, monkeypatch, capsys
+):
+    """Scanning ``src`` names that target, so ``--focus src`` keeps the scan root."""
+    project, cwd = _make_src_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "src", "--focus", "src", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("src/")
+    assert "  pkg/" in out
+    assert "a.py" in out
+    assert "srcpkg/" not in out
+    assert "test_a.py" not in out
+
+
+def test_tree_focus_on_a_src_scan_target_resolves_scan_relative_paths(
+    tmp_path, monkeypatch, capsys
+):
+    """A ``--path src`` scan exposes ``pkg`` without repeating ``src/``."""
+    project, cwd = _make_src_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "src", "--focus", "src/pkg", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("pkg/")
+    assert "src/" not in out
+    assert "a.py" in out
+    assert "b.py" not in out
+    assert "test_a.py" not in out
