@@ -12,9 +12,10 @@ from amussis.app.output.visualize_data import (
     _build_tree,
     _collect_file_data,
     _issues_by_file,
+    _scan_target_parts,
 )
 from amussis.app.output.tree_text import format_tree_lines
-from amussis.base.discovery.file_paths import rel_to_project, safe_write_text
+from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
@@ -116,13 +117,9 @@ def _tree_node_parts(parts: list[str]) -> list[str]:
     return parts[1:] if parts[:1] == ["src"] else parts
 
 
-def _scan_prefix_parts(path: Path) -> list[str]:
-    """Project-relative segments of the scan target, minus the virtual root."""
-    rel = rel_to_project(path)
-    return _tree_node_parts([part for part in rel.split("/") if part not in ("", ".")])
-
-
-def _focus_candidates(focus_parts: list[str], scan_prefix: list[str]) -> list[list[str]]:
+def _focus_candidates(
+    focus_parts: list[str], scan_prefix: list[str]
+) -> list[list[str]]:
     """Candidate node paths: scan-target-relative first, project-relative after.
 
     The tree is rendered relative to the scan target (its root is the scan
@@ -133,15 +130,24 @@ def _focus_candidates(focus_parts: list[str], scan_prefix: list[str]) -> list[li
     with the scan target's project-relative prefix (``lib/pkg`` while scanning
     ``lib/``) is also tried with that prefix cut, so the caller who already
     knows the project-relative spelling is not refused.
+
+    An empty candidate would match the tree root, so it is only kept when the
+    focus names the scan target itself: a bare ``--focus src`` on a root scan
+    must not collapse the virtual ``src`` root into the whole project.
     """
+    keep_root = bool(scan_prefix) and focus_parts == scan_prefix
     candidates: list[list[str]] = []
+
+    def add(candidate: list[str]) -> None:
+        if not candidate and not keep_root:
+            return
+        if candidate not in candidates:
+            candidates.append(candidate)
+
     for spelling in (list(focus_parts), _tree_node_parts(focus_parts)):
-        if spelling not in candidates:
-            candidates.append(spelling)
+        add(spelling)
         if scan_prefix and spelling[: len(scan_prefix)] == scan_prefix:
-            stripped = spelling[len(scan_prefix):]
-            if stripped not in candidates:
-                candidates.append(stripped)
+            add(spelling[len(scan_prefix) :])
     return candidates
 
 
@@ -160,7 +166,7 @@ def _resolve_focus(tree: dict, focus: str, path: Path) -> dict:
         raise UsageError(
             f"Directory not found: {focus} (use a path relative to {path})"
         )
-    for candidate in _focus_candidates(focus_parts, _scan_prefix_parts(path)):
+    for candidate in _focus_candidates(focus_parts, _scan_target_parts(path)):
         node = tree
         for part in candidate:
             match = next(

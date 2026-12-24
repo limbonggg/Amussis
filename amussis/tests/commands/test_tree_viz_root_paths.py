@@ -266,6 +266,42 @@ def test_tree_focus_still_accepts_a_virtual_src_prefix_on_a_root_scan(
     assert "test_a.py" not in out
 
 
+def test_tree_focus_bare_src_on_a_root_scan_is_refused(tmp_path, monkeypatch, capsys):
+    """Bare ``--focus src`` names no real subtree: the virtual root is not one."""
+    project, cwd = _make_src_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--focus", "src", "--depth", "3"],
+    )
+
+    assert code == 2
+    assert "Directory not found: src" in err
+    assert out == ""
+
+
+def test_tree_focus_below_a_src_scan_target_keeps_the_src_prefix(
+    tmp_path, monkeypatch, capsys
+):
+    """``--path src/pkg --focus pkg`` names a missing child, not the scan root."""
+    project, cwd = _make_src_layout_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "src/pkg", "--focus", "pkg", "--depth", "3"],
+    )
+
+    assert code == 2
+    assert "Directory not found: pkg" in err
+    assert out == ""
+
+
 def _make_lib_layout_project(tmp_path: Path) -> tuple[Path, Path]:
     project = tmp_path / "project"
     (project / "lib" / "pkg").mkdir(parents=True)
