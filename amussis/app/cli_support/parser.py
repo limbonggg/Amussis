@@ -197,12 +197,16 @@ def _clone_global_option(
         "default": argparse.SUPPRESS,
         "help": action.help,
     }
-    if isinstance(action, argparse._StoreTrueAction):
+    # Match exact action classes: ``_ExtendAction`` subclasses
+    # ``_AppendAction`` but extends lists, so an isinstance check would
+    # silently turn it into nested-list append semantics. Unknown subclasses
+    # must fail loudly instead of acquiring nearby action semantics.
+    if type(action) is argparse._StoreTrueAction:
         kwargs["action"] = "store_true"
         kwargs["required"] = bool(action.required)
-    elif isinstance(action, argparse._StoreAction):
+    elif type(action) is argparse._StoreAction:
         kwargs["action"] = "store"
-    elif isinstance(action, argparse._AppendAction):
+    elif type(action) is argparse._AppendAction:
         kwargs["action"] = "append"
     else:
         raise TypeError(

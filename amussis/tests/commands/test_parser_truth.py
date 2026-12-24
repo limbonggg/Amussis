@@ -662,13 +662,28 @@ def test_propagated_append_option_clone_preserves_shape() -> None:
     _clone_global_option(child, _option_action(parent, "--pick"))
 
     clone = _option_action(child, "--pick")
-    assert isinstance(clone, argparse._AppendAction)
+    assert type(clone) is argparse._AppendAction
     assert clone.choices == ("A", "B")
     assert clone.default == argparse.SUPPRESS
     assert not hasattr(child.parse_args([]), "pick")
     assert child.parse_args(["--pick", "A", "--pick", "B"]).pick == ["A", "B"]
     with pytest.raises(SystemExit):
         child.parse_args(["--pick", "C"])
+
+
+def test_propagated_option_clone_refuses_extend_action() -> None:
+    """``extend`` subclasses ``_AppendAction``; cloning it as append nests lists."""
+    from amussis.app.cli_support.parser import _clone_global_option
+
+    parent = argparse.ArgumentParser()
+    parent.add_argument("--pick", action="extend", nargs="+", default=None)
+    child = argparse.ArgumentParser()
+
+    with pytest.raises(
+        TypeError, match="unsupported global option action _ExtendAction"
+    ):
+        _clone_global_option(child, _option_action(parent, "--pick"))
+    assert not any("--pick" in action.option_strings for action in child._actions)
 
 
 def test_propagated_option_clone_refuses_unsupported_action() -> None:
