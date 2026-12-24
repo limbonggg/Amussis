@@ -12,13 +12,13 @@ import amussis.intelligence.narrative.core as narrative_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.plan_state import plan_path_for_state
-from amussis.intelligence.review.blind_packet import history_carried_verdicts
+from amussis.intelligence.review.packet.policy import history_carried_verdicts
 from amussis.intelligence.review.dimensions.parse import (
     validate_requested_dimensions,
 )
 from amussis.intelligence.review.packet.policy import (
     coerce_review_batch_file_limit,
-    label_packet_import_modes,
+    label_packet_mode,
     redacted_review_config,
 )
 from amussis.intelligence.review.prepare import (
@@ -71,7 +71,7 @@ def build_holistic_packet(
     )
     packet["narrative"] = narrative
     _attach_plan_deferral_context(packet, state_path=context.state_path)
-    label_packet_import_modes(
+    label_packet_mode(
         packet,
         prior_verdicts=history_carried_verdicts(
             packet.get("historical_review_issues")

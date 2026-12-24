@@ -61,7 +61,36 @@ def supported_import_modes(
     return tuple(modes)
 
 
-def label_packet_import_modes(
+def history_carried_verdicts(history: object) -> bool:
+    """Whether a history payload actually holds prior review verdicts.
+
+    ``--retrospective`` is the default, and prepare always attaches a history
+    payload - even an empty one (``total_review_issues: 0``, no recent
+    issues). Key presence therefore cannot mean contamination; content can.
+    """
+    if not isinstance(history, dict):
+        return history is not None
+    recent = history.get("recent_issues")
+    if isinstance(recent, list) and recent:
+        return True
+    summary = history.get("summary")
+    if isinstance(summary, dict):
+        total = summary.get("total_review_issues")
+        if isinstance(total, int) and not isinstance(total, bool):
+            return total > 0
+    return False
+
+
+def packet_carries_retrospective(packet: dict[str, Any]) -> bool:
+    """Whether a full or blind packet carries prior-review contamination."""
+    return (
+        history_carried_verdicts(packet.get("historical_review_issues"))
+        or packet.get("retrospective_context") is True
+        or packet.get("review_packet_mode") == PACKET_MODE_RETROSPECTIVE
+    )
+
+
+def label_packet_mode(
     packet: dict[str, Any], *, prior_verdicts: bool
 ) -> None:
     """Attach the deterministic review-context label to a packet.

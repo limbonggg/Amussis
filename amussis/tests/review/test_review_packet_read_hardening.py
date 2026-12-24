@@ -82,11 +82,41 @@ def test_prune_review_packets_survives_unresolvable_protected_path(
     pruned = runtime_paths.prune_review_packets(
         packet_dir,
         max_age_days=30,
-        protected={loop_path},
+        protected={loop_path, Path("bad\x00path")},
         now=runtime_paths.datetime(2026, 1, 3, tzinfo=runtime_paths.UTC),
     )
 
     assert pruned == [old]
+
+
+def test_prune_review_packets_skips_dangling_symlink_candidate(
+    tmp_path: Path,
+) -> None:
+    packet_dir = tmp_path / "review_packets"
+    packet_dir.mkdir()
+    old = packet_dir / "review_packet_blind_old.json"
+    new = packet_dir / "review_packet_blind_new.json"
+    dangling = packet_dir / "review_packet_blind_dangling.json"
+    old.write_text("{}", encoding="utf-8")
+    new.write_text("{}", encoding="utf-8")
+    dangling.symlink_to(tmp_path / "missing.json")
+    cutoff = runtime_paths.datetime(2026, 1, 3, tzinfo=runtime_paths.UTC)
+    old_mtime = runtime_paths.datetime(2025, 11, 1, tzinfo=runtime_paths.UTC).timestamp()
+    new_mtime = runtime_paths.datetime(2025, 12, 20, tzinfo=runtime_paths.UTC).timestamp()
+    dangling_mtime = runtime_paths.datetime(2025, 12, 24, tzinfo=runtime_paths.UTC).timestamp()
+    os.utime(old, (old_mtime, old_mtime))
+    os.utime(new, (new_mtime, new_mtime))
+    os.utime(dangling, (dangling_mtime, dangling_mtime), follow_symlinks=False)
+
+    pruned = runtime_paths.prune_review_packets(
+        packet_dir,
+        max_age_days=30,
+        now=cutoff,
+    )
+
+    assert pruned == [old]
+    assert new.exists()
+    assert dangling.is_symlink()
 
 
 def test_prune_review_packets_survives_unresolvable_packet_path(
@@ -232,6 +262,24 @@ def test_drift_packet_ignores_oversized_sibling_packet(
     assert len(full_bytes) > limit
     monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_MAX_BYTES", limit)
     (packet_dir / _SIBLING_PACKET).write_bytes(full_bytes)
+
+    result = import_cmd_mod._drift_packet_for_import(payload)
+
+    assert result == blind
+
+
+def test_drift_packet_normalizes_uppercase_packet_sha(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload, blind, _packet_dir, _blind_bytes = _drift_packet_fixture(
+        tmp_path, monkeypatch
+    )
+    raw = json.loads(payload.read_text(encoding="utf-8"))
+    raw["reviewed_packet"]["packet_sha256"] = raw["reviewed_packet"][
+        "packet_sha256"
+    ].upper()
+    payload.write_text(json.dumps(raw), encoding="utf-8")
 
     result = import_cmd_mod._drift_packet_for_import(payload)
 

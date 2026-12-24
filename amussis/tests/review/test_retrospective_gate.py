@@ -21,6 +21,14 @@ def test_retrospective_blind_packet_refuses_attested_external() -> None:
     assert "--attested-external refused" in errors[0]
 
 
+def test_retrospective_packet_mode_label_refuses_attested_external() -> None:
+    errors = _retrospective_contamination_errors(
+        {}, drift_packet={"review_packet_mode": "retrospective"}
+    )
+    assert errors
+    assert "--attested-external refused" in errors[0]
+
+
 def test_clean_packet_passes_the_retrospective_gate() -> None:
     assert (
         _retrospective_contamination_errors({}, drift_packet={"command": "review"})

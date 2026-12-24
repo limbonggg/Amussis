@@ -17,7 +17,11 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
+from amussis.app.commands.review.packet import build as packet_build
 from amussis.app.commands.review.packet.build import write_packet_snapshot
+from amussis.base.exception_sets import CommandError
 from amussis.intelligence.review.runtime import paths as review_paths
 
 
@@ -148,6 +152,42 @@ def test_prepare_resolves_prunes_with_the_configured_window(
     assert not stale.exists(), "10 days old is past the configured 7-day window"
     assert referenced.exists(), "the packet query.json names is kept for its import"
     assert fresh.exists()
+
+
+def test_write_packet_snapshot_refuses_packet_over_read_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packet_dir = tmp_path / "review_packets"
+    blind_path = packet_dir / "review_packet_blind_stamp.json"
+    monkeypatch.setattr(packet_build, "review_packet_read_limit", lambda: 8)
+
+    with pytest.raises(CommandError, match="size limit"):
+        write_packet_snapshot(
+            _PACKET,
+            stamp="stamp1",
+            review_packet_dir=packet_dir,
+            blind_path=blind_path,
+            safe_write_text_fn=_safe_write,
+        )
+    assert not blind_path.exists()
+
+
+def test_prepare_falls_back_for_out_of_range_retention_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from amussis.intelligence.review.runtime.paths import blind_packet_path
+
+    state_dir = tmp_path / ".amussis"
+    packet_dir = state_dir / "review_packets"
+    packet_dir.mkdir(parents=True)
+    (state_dir / "config.json").write_text(
+        json.dumps({"holistic_max_age_days": 3_000_000}), encoding="utf-8"
+    )
+    monkeypatch.setattr(review_paths, "REVIEW_PACKET_DIR", packet_dir)
+
+    resolved = blind_packet_path(stamp="this-run", project_root_override=tmp_path)
+
+    assert resolved == packet_dir / "review_packet_blind_this-run.json"
 
 
 def test_no_full_packet_resolver_remains() -> None:

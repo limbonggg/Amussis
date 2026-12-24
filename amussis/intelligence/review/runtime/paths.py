@@ -26,6 +26,9 @@ _LEGACY_PACKET_NAME = "review_packet_blind.json"
 #: path hint, the content-addressed coverage join, and the sibling full
 #: packet check all apply the same cap.
 REVIEW_PACKET_MAX_BYTES = 16 * 1024 * 1024
+#: A configured retention window beyond this would push ``now - timedelta``
+#: past ``datetime.min``; treat it as unusable config and fall back to default.
+MAX_HOLISTIC_MAX_AGE_DAYS = 36500
 
 PROJECT_ROOT: Path | None = None
 REVIEW_PACKET_DIR: Path | None = None
@@ -74,7 +77,16 @@ def _holistic_max_age_days(state_dir: Path) -> int:
     except (OSError, ValueError, TypeError, KeyError) as exc:
         logger.debug("Falling back to the default review packet age: %s", exc)
         payload = {}
-    return ConfigView.from_mapping(payload).holistic_max_age_days
+    days = ConfigView.from_mapping(payload).holistic_max_age_days
+    if days < 0 or days > MAX_HOLISTIC_MAX_AGE_DAYS:
+        fallback = ConfigView.from_mapping({}).holistic_max_age_days
+        logger.debug(
+            "Holistic review packet age %s is out of range; using default %s",
+            days,
+            fallback,
+        )
+        return fallback
+    return days
 
 
 def _referenced_review_packets(packet_dir: Path) -> set[Path]:
@@ -131,28 +143,31 @@ def prune_review_packets(
     for path in protected:
         try:
             protected_paths.add(path.resolve())
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             continue
+    entries: list[tuple[float, Path]] = []
     try:
-        packets = sorted(
-            packet_dir.glob(_PACKET_GLOB),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
+        candidates = list(packet_dir.glob(_PACKET_GLOB))
     except OSError as exc:
         logger.debug("Skipping review packet pruning for %s: %s", packet_dir, exc)
         return []
+    for packet in candidates:
+        try:
+            entries.append((packet.lstat().st_mtime, packet))
+        except OSError as exc:
+            logger.debug("Skipping unreadable review packet %s: %s", packet, exc)
+    ordered = sorted(entries, key=lambda item: item[0], reverse=True)
 
     pruned: list[Path] = []
-    for index, packet in enumerate(packets):
+    for index, (mtime, packet) in enumerate(ordered):
         if index == 0:
             continue
         try:
             if packet.resolve() in protected_paths:
                 continue
-            modified = datetime.fromtimestamp(packet.stat().st_mtime, UTC)
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             continue
+        modified = datetime.fromtimestamp(mtime, UTC)
         if modified >= cutoff:
             continue
         try:

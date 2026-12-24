@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from amussis.intelligence.review.blind_packet import history_carried_verdicts
 from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
 )
 from amussis.intelligence.review.packet.policy import (
-    PACKET_MODE_RETROSPECTIVE,
+    packet_carries_retrospective,
     packet_import_mode_message,
 )
 
@@ -25,15 +24,7 @@ def _retrospective_contamination_errors(
     verdicts is contamination, plus the blind packet's carried boolean or
     its explicit retrospective packet label.
     """
-    contaminated = False
-    if isinstance(drift_packet, dict):
-        if history_carried_verdicts(drift_packet.get("historical_review_issues")):
-            contaminated = True
-        if drift_packet.get("retrospective_context") is True:
-            contaminated = True
-        if drift_packet.get("review_packet_mode") == PACKET_MODE_RETROSPECTIVE:
-            contaminated = True
-    if contaminated:
+    if isinstance(drift_packet, dict) and packet_carries_retrospective(drift_packet):
         return [
             "--attested-external refused: the reviewed packet carried "
             "retrospective history, so the review was not blind. "

@@ -145,7 +145,9 @@ def _collect_tree_summaries(
     """Build a collector of compact records from parsed trees.
 
     Legacy AST entry points delegate to the replay passes through this helper
-    so the rule implementations live in one place.
+    so the rule implementations live in one place. This populates only
+    ``file_derivations``; census and enum maps stay empty and must be filled
+    by the caller or use ``_collect_tree_derivations``.
     """
     col = _AbstractionsCollector()
     for filepath, tree in parsed_trees.items():
@@ -269,6 +271,7 @@ def _enum_bypass_patterns(col: _AbstractionsCollector) -> list[dict]:
 __all__ = [
     "_AbstractionsCollector",
     "_collect_tree_derivations",
+    "_collect_tree_summaries",
     "_dict_any_annotations",
     "_enum_bypass_patterns",
     "_typed_dict_usage_violations",

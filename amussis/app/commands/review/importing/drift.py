@@ -49,7 +49,7 @@ def drift_packet_for_import(import_file) -> dict | None:
         if isinstance(block, dict):
             candidate = block.get("packet_sha256")
             if isinstance(candidate, str) and candidate.strip():
-                supplied_sha = candidate.strip()
+                supplied_sha = candidate.strip().lower()
                 break
     if not supplied_sha:
         return None

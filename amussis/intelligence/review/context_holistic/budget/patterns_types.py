@@ -5,10 +5,7 @@ from __future__ import annotations
 import ast
 
 from .patterns_core import (
-    _VIOLATION_METHODS,
-    _annotation_name,
     _collect_typed_dict_defs,
-    _first_string_arg,
     _guess_alternative,
     _is_dict_str_any,
 )
@@ -47,12 +44,9 @@ def _find_dict_any_annotations(
 
 
 __all__ = [
-    "_VIOLATION_METHODS",
-    "_annotation_name",
     "_collect_typed_dict_defs",
     "_find_dict_any_annotations",
     "_find_typed_dict_usage_violations",
-    "_first_string_arg",
     "_guess_alternative",
     "_is_dict_str_any",
 ]

@@ -26,14 +26,13 @@ from amussis.intelligence.review.packet.build import (
     build_review_packet_payload,
     build_import_next_command,
 )
-from amussis.intelligence.review.blind_packet import (
-    blind_workflow,
-    history_carried_verdicts,
-)
+from amussis.intelligence.review.blind_packet import blind_workflow
 from amussis.intelligence.review.packet.policy import (
     PACKET_MODE_BLIND,
     PACKET_MODE_RETROSPECTIVE,
     REVIEW_ANCHOR_ENV,
+    history_carried_verdicts,
+    packet_carries_retrospective,
     packet_import_mode_message,
     review_anchor_key,
 )
@@ -272,11 +271,7 @@ def _print_prepare_summary(
     history_carried = history_carried_verdicts(
         data.get("historical_review_issues")
     )
-    prior_verdicts = (
-        history_carried
-        or data.get("retrospective_context") is True
-        or data.get("review_packet_mode") == PACKET_MODE_RETROSPECTIVE
-    )
+    prior_verdicts = packet_carries_retrospective(data)
     if retrospective:
         if history_carried:
             retrospective_message = (

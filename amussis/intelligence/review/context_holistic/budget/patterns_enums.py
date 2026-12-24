@@ -5,8 +5,6 @@ from __future__ import annotations
 import ast
 
 from .patterns_core import (
-    _EQUALITY_OPS,
-    _GENERIC_INT_VALUES,
     _census_type_strategies,
     _collect_enum_defs,
 )
@@ -30,8 +28,6 @@ def _find_enum_bypass(
 
 
 __all__ = [
-    "_EQUALITY_OPS",
-    "_GENERIC_INT_VALUES",
     "_census_type_strategies",
     "_collect_enum_defs",
     "_find_enum_bypass",

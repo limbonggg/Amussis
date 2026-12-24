@@ -22,8 +22,9 @@ from copy import deepcopy
 from typing import Any
 
 from amussis.intelligence.review.packet.policy import (
-    PACKET_MODE_RETROSPECTIVE,
-    label_packet_import_modes,
+    history_carried_verdicts,
+    label_packet_mode,
+    packet_carries_retrospective,
 )
 
 # Keys stripped at the packet root (provenance hashes, the narrative block
@@ -241,45 +242,6 @@ def _strip_score_anchors(node: Any) -> Any:
     return node
 
 
-def history_carried_verdicts(history: object) -> bool:
-    """Whether a history payload actually holds prior review verdicts.
-
-    ``--retrospective`` is the default, and prepare always attaches a history
-    payload - even an empty one (``total_review_issues: 0``, no recent
-    issues). Key presence therefore cannot mean contamination; content can.
-    """
-    if not isinstance(history, dict):
-        return history is not None
-    recent = history.get("recent_issues")
-    if isinstance(recent, list) and recent:
-        return True
-    summary = history.get("summary")
-    if isinstance(summary, dict):
-        total = summary.get("total_review_issues")
-        if isinstance(total, int) and not isinstance(total, bool):
-            return total > 0
-    return False
-
-
-def _packet_carried_retrospective(packet: dict[str, Any]) -> bool:
-    """Whether the packet was prepared with prior-verdict history.
-
-    The full packet's ``prepared_packet_contract`` is stripped by the blind
-    transform, so a blind packet built from a retrospective prepare could not
-    be told apart from a clean one - which made the attested-external refusal
-    in the import path structurally unreachable. The boolean is carried
-    forward without the history itself when the history held real verdicts.
-    An empty retrospective payload is not contamination; an explicit
-    retrospective packet label is also honored so relabelled packets fail
-    closed rather than bypassing the import gate.
-    """
-    return (
-        history_carried_verdicts(packet.get("historical_review_issues"))
-        or packet.get("retrospective_context") is True
-        or packet.get("review_packet_mode") == PACKET_MODE_RETROSPECTIVE
-    )
-
-
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     """Return a blind-review packet built from the allowlist.
 
@@ -295,7 +257,7 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     # Whether it was injected at all is kept as one boolean - it names no
     # prior verdict, and the import door needs it to refuse a blind
     # attestation for a review that was not blind.
-    retrospective_carried = _packet_carried_retrospective(packet)
+    retrospective_carried = packet_carries_retrospective(packet)
     blind_safe, _retrospective = split_retrospective_payload(packet)
     blind = _strip_score_anchors(deepcopy(blind_safe))
     if not isinstance(blind, dict):  # pragma: no cover - packet is a dict
@@ -305,7 +267,7 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     }
     if retrospective_carried:
         blind["retrospective_context"] = True
-    label_packet_import_modes(blind, prior_verdicts=retrospective_carried)
+    label_packet_mode(blind, prior_verdicts=retrospective_carried)
 
     holistic = blind.get("holistic_context")
     if isinstance(holistic, dict):
