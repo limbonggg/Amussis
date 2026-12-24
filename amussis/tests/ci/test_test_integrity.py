@@ -817,13 +817,16 @@ def _call_name(node: ast.AST) -> str | None:
 
 # unittest assertion methods that only build a context manager unless given a
 # callable.  The value is how many positional arguments precede the optional
-# callable (expected exception/warning, then optional regex).
+# callable (expected exception/warning, then optional regex).  The
+# context-manager-only methods below have no callable slot at all, so their
+# arguments never make a bare call assert.
 _UNITTEST_CONTEXT_MANAGER_ASSERTS = {
     "assertRaises": 1,
     "assertRaisesRegex": 2,
     "assertWarns": 1,
     "assertWarnsRegex": 2,
 }
+_UNITTEST_CONTEXT_MANAGER_ONLY = frozenset({"assertLogs", "assertNoLogs"})
 
 
 def _bare_call_asserts(node: ast.Call) -> bool:
@@ -832,15 +835,19 @@ def _bare_call_asserts(node: ast.Call) -> bool:
     ``unittest``'s ``assertRaises``/``assertRaisesRegex``/``assertWarns``/
     ``assertWarnsRegex`` only return a context manager unless a callable is
     supplied positionally (``callable=`` is rejected by unittest), so a bare
-    ``self.assertRaises(ValueError)`` asserts nothing.
+    ``self.assertRaises(ValueError)`` asserts nothing.  ``assertLogs`` and
+    ``assertNoLogs`` are context-manager-only whatever their arguments, so
+    even ``self.assertLogs("pkg")`` asserts nothing bare.  A splatted argument
+    after the expected exception/warning counts as a callable slot (the call
+    is not vacuous), so only the positional count is compared.
     """
     name = _call_name(node)
+    if name in _UNITTEST_CONTEXT_MANAGER_ONLY:
+        return False
     expected_args = _UNITTEST_CONTEXT_MANAGER_ASSERTS.get(name or "")
     if expected_args is None:
         return True
-    return any(
-        not isinstance(arg, ast.Starred) for arg in node.args[expected_args:]
-    )
+    return len(node.args) > expected_args
 
 
 def _asserts_directly(
@@ -854,9 +861,10 @@ def _asserts_directly(
     it -- and a call to a no-op helper called ``assert_ok`` proves nothing
     either.  ``x.assert*()`` methods (unittest, mock, numpy.testing) do raise
     on failure, except unittest's ``assertRaises``/``assertWarns`` family,
-    which without a callable also only builds a context manager; a bare
-    ``assert*`` helper is trusted only when the transitive resolution below
-    reaches a real assertion in its body.
+    which without a callable also only builds a context manager, and
+    ``assertLogs``/``assertNoLogs``, which are context-manager-only however
+    they are called; a bare ``assert*`` helper is trusted only when the
+    transitive resolution below reaches a real assertion in its body.
     """
     for node in _own_nodes(func):
         if isinstance(node, ast.Assert):
@@ -1776,12 +1784,15 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
 
 
 def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
-    """Bare assertRaises/Warns calls only build context managers.
+    """Bare assertRaises/Warns/Logs calls only build context managers.
 
     unittest's assertRaises/assertRaisesRegex/assertWarns/assertWarnsRegex
     assert only when given a callable positional argument or entered via
     ``with``; calling one bare is as vacuous as ``pytest.raises(...)``
-    without ``with``.  The callable and ``with`` spellings stay clean.
+    without ``with``.  assertLogs/assertNoLogs are context-manager-only
+    whatever their arguments, while a splatted positional callable (such as
+    ``assertRaises(ValueError, *facts)``) is still an assertion.  The
+    callable, splatted and ``with`` spellings stay clean.
     """
     probe = tmp_path / "test_probe_unittest_contexts.py"
     probe.write_text(
@@ -1803,6 +1814,12 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         "    def test_bare_assert_warns_regex(self):\n"
         "        self.assertWarnsRegex(UserWarning, 'boom')\n"
         "\n"
+        "    def test_bare_assert_logs(self):\n"
+        "        self.assertLogs('pkg')\n"
+        "\n"
+        "    def test_bare_assert_no_logs(self):\n"
+        "        self.assertNoLogs('pkg')\n"
+        "\n"
         "    def test_callable_assert_raises(self):\n"
         "        self.assertRaises(ValueError, boom)\n"
         "\n"
@@ -1814,6 +1831,14 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         "\n"
         "    def test_callable_assert_warns_regex(self):\n"
         "        self.assertWarnsRegex(UserWarning, 'boom', boom)\n"
+        "\n"
+        "    def test_splatted_assert_raises(self):\n"
+        "        facts = (boom,)\n"
+        "        self.assertRaises(ValueError, *facts)\n"
+        "\n"
+        "    def test_splatted_assert_raises_regex(self):\n"
+        "        facts = (boom,)\n"
+        "        self.assertRaisesRegex(ValueError, 'boom', *facts)\n"
         "\n"
         "    def test_with_assert_raises(self):\n"
         "        with self.assertRaises(ValueError):\n"
@@ -1829,7 +1854,15 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         "\n"
         "    def test_with_assert_warns_regex(self):\n"
         "        with self.assertWarnsRegex(UserWarning, 'boom'):\n"
-        "            raise UserWarning('boom')\n",
+        "            raise UserWarning('boom')\n"
+        "\n"
+        "    def test_with_assert_logs(self):\n"
+        "        with self.assertLogs('pkg'):\n"
+        "            pass\n"
+        "\n"
+        "    def test_with_assert_no_logs(self):\n"
+        "        with self.assertNoLogs('pkg'):\n"
+        "            pass\n",
         encoding="utf-8",
     )
 
@@ -1841,6 +1874,8 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         f"{prefix}test_bare_assert_raises_regex",
         f"{prefix}test_bare_assert_warns",
         f"{prefix}test_bare_assert_warns_regex",
+        f"{prefix}test_bare_assert_logs",
+        f"{prefix}test_bare_assert_no_logs",
     }
     assert result.tautologies == {}
     assert result.constants == {}

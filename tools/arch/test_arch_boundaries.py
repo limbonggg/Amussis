@@ -709,34 +709,72 @@ _RATCHET_PARAMETER_COUNTS = {
 RATCHET_TESTS = frozenset().union(*_RATCHET_MODULES.values())
 
 
-def _defined_test_names(path: Path) -> set[str]:
-    """Test-prefixed functions defined anywhere in *path*, methods included.
+def _is_collectable_test_class(node: ast.ClassDef) -> bool:
+    """True when pytest collects methods defined directly in *node*."""
+    if not node.name.startswith("Test"):
+        return False
+    return not any(
+        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and item.name == "__init__"
+        for item in node.body
+    )
 
-    Walks the module AST rather than matching source text: guards may be
-    methods on a ``Test*`` class or ``async def`` coroutines, and a
-    line-anchored regex on ``def`` missed both, letting an unpinned guard
-    evade the bidirectional census.
+
+def _defined_test_names(path: Path) -> set[str]:
+    """Pytest-collectable test ids defined in *path*, qualified by class.
+
+    Only definitions pytest actually collects count: module-level ``test_*``
+    functions and ``test_*`` methods on a ``Test*`` class without
+    ``__init__``.  Class methods are qualified (``TestC::test_method``) so a
+    same-named module function cannot satisfy a pinned guard, and functions
+    nested inside other functions or non-test classes are excluded because
+    pytest never reaches them.  ``async def`` tests are collectable too.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    return {
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name.startswith("test_")
-    }
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                names.add(node.name)
+        elif isinstance(node, ast.ClassDef) and _is_collectable_test_class(node):
+            for item in node.body:
+                if (
+                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and item.name.startswith("test_")
+                ):
+                    names.add(f"{node.name}::{item.name}")
+    return names
 
 
-def _ratchet_module_census(tools: Path = TOOLS) -> list[str]:
+def _junit_test_key(module: str, pinned: str) -> tuple[str, str]:
+    """Map a pinned test id to pytest's ``(classname, test name)`` JUnit key."""
+    class_part, _, method = pinned.rpartition("::")
+    if not class_part:
+        return module, pinned
+    return f"{module}.{class_part.replace('::', '.')}", method
+
+
+def _ratchet_module_census(
+    tools: Path = TOOLS, *, root: Path = REPO
+) -> list[str]:
     """Every problem with the ``tools/arch`` ratchet census, one line each.
 
-    Each ``test_*.py`` module must be listed in ``_RATCHET_MODULES`` or
-    exempted with a documented reason, and each listed module must exist.  For
-    a listed module the defined tests must equal the pinned set in both
-    directions: deleting a pinned guard and adding an unpinned one are the same
-    defect, because neither is protected from the next deletion.
+    Each ``test_*.py`` module in *tools* must be listed in ``_RATCHET_MODULES``
+    or exempted with a documented reason, and each listed module must exist.
+    Module keys are POSIX paths relative to *root* (the repository root by
+    default), so the census never labels a supplied root with a hardcoded
+    ``tools/arch/`` prefix.  For a listed module the defined tests must equal
+    the pinned set in both directions: deleting a pinned guard and adding an
+    unpinned one are the same defect, because neither is protected from the
+    next deletion.
     """
+    root = root.resolve()
+    module_paths = {
+        path.resolve().relative_to(root).as_posix(): path
+        for path in sorted(tools.glob("test_*.py"))
+    }
+    present = set(module_paths)
     problems: list[str] = []
-    present = {f"tools/arch/{path.name}" for path in tools.glob("test_*.py")}
     problems.extend(
         f"{relative}: listed in _RATCHET_MODULES but missing"
         for relative in sorted(set(_RATCHET_MODULES) - present)
@@ -755,8 +793,8 @@ def _ratchet_module_census(tools: Path = TOOLS) -> list[str]:
         if not reason.strip():
             problems.append(f"{relative}: exempt without a documented reason")
     for relative, pinned in sorted(_RATCHET_MODULES.items()):
-        path = tools / Path(relative).name
-        if not path.is_file():
+        path = module_paths.get(relative)
+        if path is None:
             continue
         defined = _defined_test_names(path)
         problems.extend(
@@ -822,41 +860,87 @@ def test_ratchet_census_flags_unlisted_and_missing_guards(monkeypatch) -> None:
 def test_ratchet_census_detects_class_and_async_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Class methods, nested defs, and async defs are all census entries.
+    """Class/async guards count with qualified ids; uncollectable defs do not.
 
     A line-anchored ``^def test_...`` regex only saw module-level functions
     and let a Test-class method or coroutine guard slip past the pinned set.
+    Pytest also cannot collect nested functions, plain classes, or Test classes
+    with ``__init__``, and bare names let a module function satisfy a pinned
+    class method.  The probe exercises each distinction below a
+    ``tools/arch``-shaped root.
     """
-    probe = tmp_path / "test_probe_ratchet.py"
+    probe_root = tmp_path / "tools" / "arch"
+    probe_root.mkdir(parents=True)
+    probe = probe_root / "test_probe_ratchet.py"
     probe.write_text(
         "def test_pinned() -> None:\n"
         "    def test_nested_guard() -> None:\n"
         "        pass\n"
         "\n"
-        "class TestNewGuard:\n"
+        "def helper() -> None:\n"
+        "    def test_nested_helper_guard() -> None:\n"
+        "        pass\n"
+        "\n"
+        "class NotATestClass:\n"
+        "    def test_plain_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "class TestWithInit:\n"
+        "    def __init__(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "    def test_init_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "class TestCollectable:\n"
+        "    def test_pinned_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
         "    def test_unpinned_class_guard(self) -> None:\n"
         "        pass\n"
+        "\n"
+        "    def test_shared_name(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "def test_shared_name() -> None:\n"
+        "    pass\n"
         "\n"
         "async def test_unpinned_async_guard() -> None:\n"
         "    pass\n",
         encoding="utf-8",
     )
+    assert _defined_test_names(probe) == {
+        "test_pinned",
+        "test_shared_name",
+        "TestCollectable::test_pinned_class_guard",
+        "TestCollectable::test_unpinned_class_guard",
+        "TestCollectable::test_shared_name",
+        "test_unpinned_async_guard",
+    }
     module = sys.modules[__name__]
     monkeypatch.setattr(
         module,
         "_RATCHET_MODULES",
-        {"tools/arch/test_probe_ratchet.py": frozenset({"test_pinned"})},
+        {
+            "tools/arch/test_probe_ratchet.py": frozenset(
+                {
+                    "test_pinned",
+                    "TestCollectable::test_pinned_class_guard",
+                    "TestCollectable::test_shared_name",
+                }
+            )
+        },
     )
     monkeypatch.setattr(module, "_RATCHET_EXEMPT_MODULES", {})
 
-    problems = _ratchet_module_census(tools=tmp_path)
+    problems = _ratchet_module_census(tools=probe_root, root=tmp_path)
 
     assert problems == [
-        "tools/arch/test_probe_ratchet.py::test_nested_guard: "
+        "tools/arch/test_probe_ratchet.py::TestCollectable::"
+        "test_unpinned_class_guard: defined but not pinned",
+        "tools/arch/test_probe_ratchet.py::test_shared_name: "
         "defined but not pinned",
         "tools/arch/test_probe_ratchet.py::test_unpinned_async_guard: "
-        "defined but not pinned",
-        "tools/arch/test_probe_ratchet.py::test_unpinned_class_guard: "
         "defined but not pinned",
     ]
 
@@ -900,9 +984,17 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         "ratchet guard module map is incomplete: "
         f"{sorted(expected_names - set(expected))}"
     )
+    expected_keys = {
+        _junit_test_key(module, name)
+        for name, module in expected.items()
+    }
+    expected_counts = {
+        _junit_test_key(module, name): _RATCHET_PARAMETER_COUNTS.get(name, 1)
+        for name, module in expected.items()
+    }
 
     junit = tmp_path / "ratchet.xml"
-    selected = RATCHET_TESTS - {"test_ratchet_tests_are_collected_and_executed"}
+    selected = {name.rpartition("::")[2] for name in expected_names}
     k_expr = " or ".join(sorted(selected))
     try:
         proc = subprocess.run(
@@ -943,7 +1035,6 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
             continue
         executed.setdefault(key, set()).add(full_name)
 
-    expected_keys = {(module, name) for name, module in expected.items()}
     problems: list[str] = []
     for module, name in sorted(expected_keys):
         key = (module, name)
@@ -951,7 +1042,7 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         if skipped_cases:
             problems.append(f"{module}::{name} skipped {skipped_cases}")
             continue
-        expected_count = _RATCHET_PARAMETER_COUNTS.get(name, 1)
+        expected_count = expected_counts[key]
         ran = executed.get(key, set())
         if len(ran) != expected_count:
             problems.append(
