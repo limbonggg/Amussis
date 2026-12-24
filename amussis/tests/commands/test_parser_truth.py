@@ -40,6 +40,7 @@ from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.commands.helpers.attestation import validate_attestation
 from amussis.app.commands.helpers.lang import LangResolutionError, resolve_lang
 from amussis.base.exception_sets import EXIT_USAGE
+from amussis.base.tool_execution_policy import KNOWN_TOOL_CAPABILITIES
 from amussis.cli import create_parser
 
 
@@ -401,6 +402,26 @@ def test_global_options_are_accepted_after_any_subcommand() -> None:
         assert getattr(args, attribute) == expected, argv
 
 
+def test_non_repeatable_global_options_keep_pre_command_values() -> None:
+    """The SUPPRESS default keeps a pre-command value from being reset.
+
+    Each non-repeatable flag shares the top-level dest with its subcommand
+    clone, so a ``status`` parse returning the default would silently erase
+    what the operator wrote before the command.
+    """
+    parser = create_parser()
+    cases = [
+        (["--lang", "python", "status"], "lang", "python"),
+        (["--log-level", "debug", "status"], "log_level", "debug"),
+        (["--trust-plugins", "status"], "trust_plugins", True),
+        (["--untrusted-project", "status"], "untrusted_project", True),
+    ]
+    for argv, attribute, expected in cases:
+        args = parser.parse_args(argv)
+        assert args.command == "status", argv
+        assert getattr(args, attribute) == expected, argv
+
+
 def test_scan_lang_reaches_the_same_language_validation(tmp_path: Path) -> None:
     """Both spellings land in the namespace field the scan command reads."""
     parser = create_parser()
@@ -625,6 +646,31 @@ def test_propagated_option_clone_preserves_action_shape() -> None:
         child.parse_args([])
 
 
+def test_propagated_append_option_clone_preserves_shape() -> None:
+    """A repeatable global clone stays append, keeps choices, defaults SUPPRESS."""
+    from amussis.app.cli_support.parser import _clone_global_option
+
+    parent = argparse.ArgumentParser()
+    parent.add_argument(
+        "--pick",
+        action="append",
+        choices=("A", "B"),
+        default=None,
+        help="repeatable choice",
+    )
+    child = argparse.ArgumentParser()
+    _clone_global_option(child, _option_action(parent, "--pick"))
+
+    clone = _option_action(child, "--pick")
+    assert isinstance(clone, argparse._AppendAction)
+    assert clone.choices == ("A", "B")
+    assert clone.default == argparse.SUPPRESS
+    assert not hasattr(child.parse_args([]), "pick")
+    assert child.parse_args(["--pick", "A", "--pick", "B"]).pick == ["A", "B"]
+    with pytest.raises(SystemExit):
+        child.parse_args(["--pick", "C"])
+
+
 def test_propagated_option_clone_refuses_unsupported_action() -> None:
     """An unknown action type must fail loudly instead of degrading to store."""
     from amussis.app.cli_support.parser import _clone_global_option
@@ -657,6 +703,63 @@ def test_global_exclude_merges_with_subcommand_values_in_argv_order() -> None:
     )
     assert nested.exclude == ["a", "b"]
     assert not hasattr(nested, "exclude_sub")
+
+
+@pytest.mark.parametrize("command", ["suppress", "exclude"])
+def test_operator_lever_commands_do_not_inherit_global_exclude(
+    command: str, capsys
+) -> None:
+    """Each operator-lever command keeps one positional pattern lever.
+
+    Inheriting the global ``--exclude`` would accept
+    ``amussis exclude pattern --exclude extra`` and fold both spellings into
+    the same operator-wide exclusion list.
+    """
+    parser = create_parser()
+    lever_parser = _subparser(parser, command)
+    assert not any(
+        "--exclude" in action.option_strings for action in lever_parser._actions
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        parser.parse_args([command, "pattern", "--exclude", "extra"])
+    assert excinfo.value.code == EXIT_USAGE
+    assert "unrecognized arguments: --exclude extra" in capsys.readouterr().err
+
+    before = parser.parse_args(["--exclude", "extra", command, "pattern"])
+    assert before.exclude == ["extra"]
+    assert not hasattr(before, "exclude_sub")
+
+
+def test_allow_tool_execution_accepts_repeatable_pre_command_values() -> None:
+    """Repeated capabilities before the command all survive and merge."""
+    assert {"cli", "network"} <= KNOWN_TOOL_CAPABILITIES
+    args = create_parser().parse_args(
+        [
+            "--allow-tool-execution",
+            "cli",
+            "--allow-tool-execution",
+            "network",
+            "status",
+        ]
+    )
+    assert args.allow_tool_execution == ["cli", "network"]
+    assert not hasattr(args, "allow_tool_execution_sub")
+
+
+def test_allow_tool_execution_merges_before_and_after_the_command() -> None:
+    """A capability on each side of ``status`` merges in argv order."""
+    args = create_parser().parse_args(
+        [
+            "--allow-tool-execution",
+            "cli",
+            "status",
+            "--allow-tool-execution",
+            "network",
+        ]
+    )
+    assert args.allow_tool_execution == ["cli", "network"]
+    assert not hasattr(args, "allow_tool_execution_sub")
 
 
 def test_nested_global_repeatable_options_keep_intermediate_values() -> None:

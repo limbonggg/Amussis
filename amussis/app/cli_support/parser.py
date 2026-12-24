@@ -175,6 +175,12 @@ _PROPAGATED_GLOBAL_OPTIONS = frozenset(
 )
 
 
+#: Top-level operator-lever commands whose positional pattern already owns the
+#: operator-wide scope; inheriting ``--exclude`` would give them a second,
+#: silently different exclusion lever.
+_OPERATOR_LEVER_COMMANDS = frozenset({"suppress", "exclude"})
+
+
 def _clone_global_option(
     subparser: argparse.ArgumentParser,
     action: argparse.Action,
@@ -223,6 +229,8 @@ def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
     defaults, so the spelling keeps one meaning in both positions.
     Repeatable options get a destination per nesting depth so every copy's
     values survive until the top-level parser folds them in argv order.
+    ``suppress`` and ``exclude`` already own an operator-wide pattern lever,
+    so their depth-1 parsers do not inherit the global ``--exclude``.
     """
     global_actions = [
         action
@@ -238,7 +246,7 @@ def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
         for action in current._actions:
             if not isinstance(action, argparse._SubParsersAction):
                 continue
-            for child in action.choices.values():
+            for name, child in action.choices.items():
                 defined = {
                     option
                     for child_action in child._actions
@@ -246,6 +254,12 @@ def _propagate_global_options(parser: argparse.ArgumentParser) -> None:
                 }
                 for global_action in global_actions:
                     if defined.intersection(global_action.option_strings):
+                        continue
+                    if (
+                        depth == 1
+                        and name in _OPERATOR_LEVER_COMMANDS
+                        and "--exclude" in global_action.option_strings
+                    ):
                         continue
                     _clone_global_option(child, global_action, depth=depth)
                 walk(child, depth + 1)
