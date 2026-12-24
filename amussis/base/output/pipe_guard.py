@@ -82,15 +82,9 @@ def write_error_message(exc: OSError) -> str:
 
 
 def _exit_after_output_error(exc: OSError, exit_code: int) -> None:
-    broken_pipe = isinstance(exc, BrokenPipeError)
-    if broken_pipe:
-        exit_code = BROKEN_PIPE_EXIT
-    elif exit_code == 0:
+    if exit_code == 0:
         exit_code = EXIT_FAILURE
     _silence_stream_after_broken_pipe(sys.stdout)
-    if broken_pipe:
-        _silence_stream_after_broken_pipe(sys.stderr)
-        sys.exit(exit_code)
     emit_error(write_error_message(exc))
     sys.exit(exit_code)
 
@@ -174,6 +168,8 @@ def run_with_pipe_guard(command: Callable[[], None]) -> None:
             raise
         _flush_stdout_for_exit()
     finally:
+        if sys.stderr is stderr_guard:
+            sys.stderr = original_stderr
         if not stderr_guard.failed:
             try:
                 stderr_guard.flush()
@@ -184,8 +180,6 @@ def run_with_pipe_guard(command: Callable[[], None]) -> None:
             if sys.exc_info()[0] is None:
                 _flush_stdout_for_exit(exit_code=BROKEN_PIPE_EXIT)
                 sys.exit(BROKEN_PIPE_EXIT)
-        if sys.stderr is stderr_guard:
-            sys.stderr = original_stderr
 
 
 __all__ = [

@@ -286,6 +286,47 @@ class TestC12DeadStderr:
                 sink_after.close()
         assert excinfo.value.code == EXIT_USAGE
 
+    def test_pipe_guard_restores_fd_backed_stderr_on_broken_pipe_exit(
+        self, tmp_path: Path, monkeypatch
+    ):
+        """Exit 141 from the finally block must not leave stderr guarded."""
+        from amussis.base.output import pipe_guard
+
+        class _FdBackedBrokenStderr:
+            def __init__(self, stream) -> None:
+                self._stream = stream
+
+            def write(self, text: str) -> int:
+                raise BrokenPipeError(32, "Broken pipe")
+
+            def flush(self) -> None:
+                self._stream.flush()
+
+            def fileno(self) -> int:
+                return self._stream.fileno()
+
+        with open(tmp_path / "stderr.log", "w", encoding="utf-8") as backing:
+            original_stderr = _FdBackedBrokenStderr(backing)
+            monkeypatch.setattr(sys, "stdout", io.StringIO())
+            monkeypatch.setattr(sys, "stderr", original_stderr)
+
+            def command() -> None:
+                sys.stderr.write("diagnostic")
+
+            sink_before = pipe_guard._DEVNULL_SINK
+            try:
+                with pytest.raises(SystemExit) as excinfo:
+                    pipe_guard.run_with_pipe_guard(command)
+            finally:
+                sink_after = pipe_guard._DEVNULL_SINK
+                pipe_guard._DEVNULL_SINK = sink_before
+                if sink_after is not None and sink_after is not sink_before:
+                    sink_after.close()
+
+        assert excinfo.value.code == _BROKEN_PIPE_EXIT
+        assert sys.stderr is original_stderr
+        assert not isinstance(sys.stderr, pipe_guard._StderrPipeGuard)
+
     @needs_dev_full
     def test_funnel_preserves_usage_exit_with_dead_stderr(
         self, tmp_path: Path
