@@ -9,26 +9,32 @@ import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 import amussis.languages.typescript.fixers as fixers_pkg
+import amussis.languages.typescript.fixers.syntax_scan as syntax_scan
 from amussis.languages.typescript.fixers import __all__
 from amussis.languages.typescript.fixers.fixer_io import apply_fixer
 from amussis.languages.typescript.fixers.if_chain import (
     fix_empty_if_chain,
 )
 from amussis.languages.typescript.fixers.imports import fix_unused_imports
-from amussis.languages.typescript.fixers.logs import fix_debug_logs
-from amussis.languages.typescript.fixers.logs_cleanup import (
+from amussis.languages.typescript.fixers.initializer import (
     InitializerDisposition,
+    as_expression_statement,
     classify_initializer,
 )
+from amussis.languages.typescript.fixers.logs import fix_debug_logs
 from amussis.languages.typescript.fixers.params import (
     _is_param_context,
     fix_unused_params,
 )
 from amussis.languages.typescript.fixers.syntax_scan import (
+    BracelessControlIndex,
+    CodeMask,
+    LITERAL_SENTINEL,
     collapse_blank_lines,
     extract_body_between_braces,
     find_balanced_end,
     is_braceless_control_body,
+    mask_code,
 )
 from amussis.languages.typescript.fixers.useeffect import fix_dead_useeffect
 from amussis.languages.typescript.fixers.vars import fix_unused_vars
@@ -203,6 +209,40 @@ class TestCommonCollapseBlankLines:
         assert result == ["x\n", "\n", "y\n"]
 
 
+class TestMaskCode:
+    """Tests for mask_code() lexical masking."""
+
+    def test_masks_regex_literal_and_consumes_flags(self):
+        """A regex literal and its flags become one sentinel token."""
+        masked = mask_code("const re = /ab+c/gi;\nconst ratio = 1 / 2;\n")
+        assert isinstance(masked, CodeMask)
+        assert masked.text == (
+            f"const re = {LITERAL_SENTINEL};\n"
+            "const ratio = 1 / 2;\n"
+        )
+
+    def test_reports_lexical_flags(self):
+        """Open comments, tagged templates and interpolations are reported."""
+        masked = mask_code(
+            "const msg = tag`hi ${name}`;\nconst open = /* pending"
+        )
+        assert isinstance(masked, CodeMask)
+        assert masked.open_block_comment is True
+        assert masked.tagged_template is True
+        assert masked.template_interpolation is True
+
+    def test_preserves_division_operator(self):
+        """Division slashes are not mistaken for regex literals."""
+        assert mask_code("total / count").text == "total / count"
+        assert mask_code("(a + b) / 2").text == "(a + b) / 2"
+
+    def test_sentinel_cannot_collide_with_source_identifier(self):
+        """The mask sentinel is not a valid identifier and leaves _lit alone."""
+        assert LITERAL_SENTINEL == "\x00lit"
+        assert not LITERAL_SENTINEL.isidentifier()
+        assert mask_code("_lit").text == "_lit"
+
+
 class TestIsBracelessControlBody:
     """Tests for is_braceless_control_body()."""
 
@@ -320,6 +360,96 @@ class TestIsBracelessControlBody:
     )
     def test_rejects_closed_statements(self, lines, index):
         assert is_braceless_control_body(lines, index) is False
+
+    @pytest.mark.parametrize(
+        ("lines", "index"),
+        [
+            pytest.param(
+                ["do work(); while (ready)\n", "  body();\n"],
+                1,
+                id="single-line-do-while-tail",
+            ),
+            pytest.param(
+                ["do\n", "  work();\n", "while (ready)\n", "  body();\n"],
+                3,
+                id="multiline-do-while-tail",
+            ),
+        ],
+    )
+    def test_rejects_do_while_tails_as_braceless_while_body(self, lines, index):
+        assert is_braceless_control_body(lines, index) is False
+
+    @pytest.mark.parametrize(
+        ("lines", "index"),
+        [
+            pytest.param(
+                ["setup(); while (ready)\n", "  body();\n"],
+                1,
+                id="after-semicolon-statement",
+            ),
+            pytest.param(
+                ["obj.do(); while (ready)\n", "  body();\n"],
+                1,
+                id="after-member-call-named-do",
+            ),
+        ],
+    )
+    def test_detects_while_headers_after_earlier_statements(self, lines, index):
+        assert is_braceless_control_body(lines, index) is True
+
+    def test_index_tokenizes_once_for_non_crossing_queries(self, monkeypatch):
+        lines = [
+            "const ready = true;\n",
+            "if (ready)\n",
+            "  body();\n",
+            "do work(); while (ready)\n",
+            "setup(); while (ready)\n",
+            "  next();\n",
+            "after();\n",
+        ]
+        indices = [1, 2, 3, 4, 5, 6]
+        expected = {
+            idx: is_braceless_control_body(lines, idx) for idx in indices
+        }
+        original_tokenize = syntax_scan.tokenize_code
+        calls = 0
+
+        def counting_tokenize(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return original_tokenize(*args, **kwargs)
+
+        monkeypatch.setattr(syntax_scan, "tokenize_code", counting_tokenize)
+        index = BracelessControlIndex(lines)
+        for idx in indices:
+            assert index.is_braceless(idx) is expected[idx]
+        assert calls == 1
+
+    def test_index_falls_back_across_multiline_template_boundary(self, monkeypatch):
+        lines = [
+            "const label = `first\n",
+            "second`;\n",
+            "if (ready)\n",
+            "  body();\n",
+        ]
+        expected = {
+            candidate: is_braceless_control_body(lines, candidate)
+            for candidate in (1, 3)
+        }
+        original_tokenize = syntax_scan.tokenize_code
+        calls = 0
+
+        def counting_tokenize(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return original_tokenize(*args, **kwargs)
+
+        monkeypatch.setattr(syntax_scan, "tokenize_code", counting_tokenize)
+        index = BracelessControlIndex(lines)
+        assert index.is_braceless(3) is expected[3]
+        assert calls == 1
+        assert index.is_braceless(1) is expected[1]
+        assert calls == 2
 
 
 class TestCommonApplyFixer:
@@ -656,6 +786,24 @@ class TestFixUnusedVars:
         assert "track();" in content
         assert "const unused" not in content
 
+    def test_rewrites_indented_standalone_var_with_call(self, tmp_path):
+        """Indentation survives when a side-effecting initializer is rewritten."""
+        ts_file = tmp_path / "indented_call.ts"
+        ts_file.write_text(
+            "function run() {\n"
+            "  const unused = track();\n"
+            "  return 1;\n"
+            "}\n"
+        )
+        entries = [{"file": str(ts_file), "name": "unused", "line": 2}]
+        fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == (
+            "function run() {\n"
+            "  ;track();\n"
+            "  return 1;\n"
+            "}\n"
+        )
+
     def test_keeps_standalone_var_sharing_line_with_sibling_statement(self, tmp_path):
         """A sibling statement on the declaration line must keep its binding."""
         ts_file = tmp_path / "sibling.ts"
@@ -826,6 +974,18 @@ class TestFixUnusedVars:
         assert ts_file.read_text() == original
         assert result.skip_reasons == {"standalone_var_kept": 1}
 
+    def test_keeps_standalone_var_initialized_from_identifier_named_lit(
+        self, tmp_path
+    ):
+        """The mask sentinel cannot collide with the source identifier _lit."""
+        ts_file = tmp_path / "sentinel_collision.ts"
+        original = "const unused = _lit;\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.skip_reasons == {"standalone_var_kept": 1}
+
     def test_keeps_standalone_var_with_tagged_template(self, tmp_path):
         """A tagged template is a call: the declaration must survive."""
         ts_file = tmp_path / "tagged.ts"
@@ -840,10 +1000,10 @@ class TestFixUnusedVars:
             pytest.param("1.5.toString", id="numeric-member"),
             pytest.param("1.5.foo", id="numeric-getter-member"),
             pytest.param("42..foo", id="double-dot-member"),
-            pytest.param("42.`hi`", id="numeric-tagged-template"),
+            pytest.param("tag`hi`", id="tagged-template"),
         ],
     )
-    def test_keeps_standalone_var_with_numeric_member_or_template(
+    def test_keeps_standalone_var_with_member_access_or_tagged_template(
         self, tmp_path, initializer
     ):
         """Numeric member access and tagged templates are not pure literals."""
@@ -859,6 +1019,18 @@ class TestFixUnusedVars:
     def test_removes_standalone_var_with_numeric_literal(self, tmp_path, initializer):
         """Pure numeric literals remain safe to remove."""
         ts_file = tmp_path / "numeric_literal.ts"
+        ts_file.write_text(f"const unused = {initializer};\nkeep();\n")
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == "keep();\n"
+        assert result.entries
+
+    @pytest.mark.parametrize("initializer", ["1 / 2", "/re/g"])
+    def test_removes_standalone_var_with_pure_division_or_regex(
+        self, tmp_path, initializer
+    ):
+        """Literal-only division and regex literals are safe to remove."""
+        ts_file = tmp_path / "pure_division_regex.ts"
         ts_file.write_text(f"const unused = {initializer};\nkeep();\n")
         entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
         result = fix_unused_vars(entries, dry_run=False)
@@ -942,17 +1114,78 @@ class TestClassifyInitializer:
             (" 1.5.toString;", InitializerDisposition.KEEP),
             (" 1.5.foo;", InitializerDisposition.KEEP),
             (" 42..foo;", InitializerDisposition.KEEP),
-            (" 42.`hi`;", InitializerDisposition.KEEP),
+            (" tag`hi`;", InitializerDisposition.KEEP),
             (" 1.5.toString();", InitializerDisposition.REWRITE_AS_STATEMENT),
+            (" 1.5.toFixed();", InitializerDisposition.REWRITE_AS_STATEMENT),
             (" 42..foo();", InitializerDisposition.REWRITE_AS_STATEMENT),
-            (" 42.`hi`();", InitializerDisposition.REWRITE_AS_STATEMENT),
         ],
     )
-    def test_numeric_member_and_tagged_forms_are_not_removable(
+    def test_numeric_member_access_and_tagged_templates_are_not_removable(
         self, initializer, expected
     ):
-        """Member accesses and numeric-tagged templates are not pure literals."""
+        """Member accesses and tagged templates are not pure literals."""
         assert classify_initializer(initializer) is expected
+
+    def test_source_identifier_does_not_collide_with_mask_sentinel(self):
+        """A source identifier named _lit is not the mask sentinel."""
+        assert classify_initializer(" _lit;") is InitializerDisposition.KEEP
+        assert classify_initializer("_lit;") is InitializerDisposition.KEEP
+
+    def test_numeric_division_is_removable(self):
+        """Division of numeric literals has no observable side effect."""
+        assert classify_initializer(" 1 / 2;") is InitializerDisposition.REMOVABLE
+
+    def test_regex_literal_is_removable(self):
+        """A regex literal evaluates to an object without running user code."""
+        assert classify_initializer(" /re/g;") is InitializerDisposition.REMOVABLE
+
+    @pytest.mark.parametrize(
+        "initializer",
+        [" 1 / obj;", " obj / 1;", " a / b;"],
+    )
+    def test_division_with_identifier_operand_is_kept(self, initializer):
+        """Division can invoke coercion hooks, so any identifier keeps it."""
+        assert classify_initializer(initializer) is InitializerDisposition.KEEP
+
+    def test_call_with_numeric_division_is_rewritten_as_statement(self):
+        """A call keeps its side effect even when its argument divides."""
+        assert (
+            classify_initializer(" track(1 / 2);")
+            is InitializerDisposition.REWRITE_AS_STATEMENT
+        )
+
+    @pytest.mark.parametrize(
+        "initializer",
+        [" 1n / 2n;", " 1n / 2;", " 1 / 0n;", " 1n / 0n;"],
+    )
+    def test_bigint_division_is_kept(self, initializer):
+        """BigInt division can throw on mixed operands or a zero divisor."""
+        assert classify_initializer(initializer) is InitializerDisposition.KEEP
+
+    @pytest.mark.parametrize(
+        "initializer",
+        [" await pending;", " store.value;", " tag`hi`;"],
+    )
+    def test_await_member_and_tagged_template_are_kept(self, initializer):
+        """Existing non-removable categories still keep their declarations."""
+        assert classify_initializer(initializer) is InitializerDisposition.KEEP
+
+
+class TestAsExpressionStatement:
+    """Tests for as_expression_statement()."""
+
+    def test_preserves_indentation_and_crlf_with_leading_semicolon(self):
+        """A rewritten indented CRLF declaration becomes an indented statement."""
+        line = "  const unused = track();\r\n"
+        assert (
+            as_expression_statement(line, line.index("=") + 1)
+            == "  ;track();\r\n"
+        )
+
+    def test_preserves_unindented_statement_with_lf_ending(self):
+        """An unindented declaration keeps its line ending."""
+        line = "const unused = track();\n"
+        assert as_expression_statement(line, line.index("=") + 1) == ";track();\n"
 
 
 class TestFixDebugLogs:
@@ -1009,6 +1242,174 @@ class TestFixDebugLogs:
         content = ts_file.read_text()
         assert "track(total)" in content
         assert "console.log" in content
+
+    def test_refuses_log_removal_that_would_join_asi_hazard(self, tmp_path, capsys):
+        """Removing a log must not let a bracketed line join prior code."""
+        ts_file = tmp_path / "asi_join.ts"
+        original = (
+            "setup()\n"
+            "console.log('[DEBUG]', x);\n"
+            "[1, 2].forEach(f)\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("original", "expected"),
+        [
+            pytest.param(
+                "setup();\n"
+                "console.log('[DEBUG]', x);\n"
+                "[1, 2].forEach(f)\n",
+                "setup();\n"
+                "[1, 2].forEach(f)\n",
+                id="semicolon-before-log",
+            ),
+            pytest.param(
+                "if (ready) {\n"
+                "  console.log('[DEBUG]', x);\n"
+                "  [1, 2].forEach(f);\n"
+                "}\n",
+                "if (ready) {\n"
+                "  [1, 2].forEach(f);\n"
+                "}\n",
+                id="open-brace-before-log",
+            ),
+            pytest.param(
+                "if (ready) { setup(); }\n"
+                "console.log('[DEBUG]', x);\n"
+                "[1, 2].forEach(f);\n",
+                "if (ready) { setup(); }\n"
+                "[1, 2].forEach(f);\n",
+                id="close-brace-before-log",
+            ),
+        ],
+    )
+    def test_removes_log_when_previous_line_terminates_statement(
+        self, tmp_path, original, expected
+    ):
+        """Terminated previous lines cannot join a following hazard line."""
+        ts_file = tmp_path / "asi_safe_previous.ts"
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == expected
+
+    def test_removes_log_when_next_line_starts_with_identifier(self, tmp_path):
+        """An identifier cannot continue the previous call expression."""
+        ts_file = tmp_path / "asi_safe_next.ts"
+        ts_file.write_text(
+            "setup()\n"
+            "console.log('[DEBUG]', x);\n"
+            "next()\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == "setup()\nnext()\n"
+
+    def test_refuses_log_removal_when_asi_hazard_follows_blank_line(
+        self, tmp_path, capsys
+    ):
+        """Blank lines do not stop a bracketed line joining prior code."""
+        ts_file = tmp_path / "asi_blank_line.ts"
+        original = (
+            "setup()\n"
+            "console.log('[DEBUG]', x);\n"
+            "\n"
+            "[1, 2].forEach(f)\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
+    def test_removes_log_after_orphaned_debug_comment_when_prior_code_safe(
+        self, tmp_path
+    ):
+        """Orphaned debug comments do not mask a safe preceding statement."""
+        ts_file = tmp_path / "orphan_asi.ts"
+        ts_file.write_text(
+            "setup();\n"
+            "// DEBUG: temp\n"
+            "console.log('[DEBUG]', x);\n"
+            "[1, 2].forEach(f)\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == "setup();\n[1, 2].forEach(f)\n"
+
+    def test_adjacent_log_removals_keep_one_before_asi_hazard(self, tmp_path):
+        """Only one adjacent log is removed so the hazard line stays separate."""
+        ts_file = tmp_path / "adjacent_logs.ts"
+        ts_file.write_text(
+            "setup()\n"
+            "console.log('[DEBUG]', x);\n"
+            "console.log('[DEBUG]', y);\n"
+            "[1, 2].forEach(f)\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            },
+            {
+                "file": str(ts_file),
+                "line": 3,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', y);",
+            },
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert content == (
+            "setup()\n"
+            "console.log('[DEBUG]', y);\n"
+            "[1, 2].forEach(f)\n"
+        )
+        assert result.entries
 
     @pytest.mark.parametrize(
         "header", ["if (ready)", "else if (ready)", "while (ready)"]
@@ -1361,10 +1762,10 @@ class TestFixDebugLogs:
         [
             pytest.param("1.5.toString", id="numeric-member"),
             pytest.param("42..foo", id="double-dot-member"),
-            pytest.param("42.`hi`", id="numeric-tagged-template"),
+            pytest.param("tag`hi`", id="tagged-template"),
         ],
     )
-    def test_keeps_dead_log_var_with_numeric_member_or_template(
+    def test_keeps_dead_log_var_with_numeric_member_or_tagged_template(
         self, tmp_path, initializer
     ):
         """A dead log var whose initializer is not a pure literal survives."""
