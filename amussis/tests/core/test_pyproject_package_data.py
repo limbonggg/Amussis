@@ -32,3 +32,18 @@ def test_py_typed_marker_is_packaged() -> None:
     assert "py.typed" in marker_files
     marker = Path(__file__).resolve().parents[3] / "amussis" / "py.typed"
     assert marker.is_file(), "amussis/py.typed must exist on disk"
+
+
+def test_pillow_floor_is_enforced_for_scorecard_and_full_extras() -> None:
+    pyproject_path = Path(__file__).resolve().parents[3] / "pyproject.toml"
+    data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    extras = data.get("project", {}).get("optional-dependencies", {})
+    assert isinstance(extras, dict)
+    for extra in ("scorecard", "full"):
+        requirements = extras.get(extra)
+        assert isinstance(requirements, list)
+        normalized = {requirement.replace(" ", "") for requirement in requirements}
+        assert "Pillow>=13" in normalized, (
+            f"{extra} extra must require Pillow>=13 to exclude vulnerable releases; "
+            f"got {requirements!r}"
+        )
