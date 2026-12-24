@@ -56,7 +56,7 @@ a ``*_cases.py`` module re-exported by a wrapper runs its tests, so its
 assertions are scanned too.
 
 8. **No zero-assertion tests.**  A test with no ``assert``, no
-   ``pytest.raises``/``warns`` context, no ``assert*`` call and no
+   ``pytest.raises``/``warns`` context, no effective ``assert*`` call and no
    assertion-bearing helper call proves nothing -- ``try: boom() except:
    pass`` passes while checking nothing.  Helpers reached from a test count:
    the assertion lives in the called helper, not the caller.
@@ -815,6 +815,34 @@ def _call_name(node: ast.AST) -> str | None:
     return None
 
 
+# unittest assertion methods that only build a context manager unless given a
+# callable.  The value is how many positional arguments precede the optional
+# callable (expected exception/warning, then optional regex).
+_UNITTEST_CONTEXT_MANAGER_ASSERTS = {
+    "assertRaises": 1,
+    "assertRaisesRegex": 2,
+    "assertWarns": 1,
+    "assertWarnsRegex": 2,
+}
+
+
+def _bare_call_asserts(node: ast.Call) -> bool:
+    """True when an ``assert*`` attribute call asserts without ``with``.
+
+    ``unittest``'s ``assertRaises``/``assertRaisesRegex``/``assertWarns``/
+    ``assertWarnsRegex`` only return a context manager unless a callable is
+    supplied positionally (``callable=`` is rejected by unittest), so a bare
+    ``self.assertRaises(ValueError)`` asserts nothing.
+    """
+    name = _call_name(node)
+    expected_args = _UNITTEST_CONTEXT_MANAGER_ASSERTS.get(name or "")
+    if expected_args is None:
+        return True
+    return any(
+        not isinstance(arg, ast.Starred) for arg in node.args[expected_args:]
+    )
+
+
 def _asserts_directly(
     func: ast.FunctionDef | ast.AsyncFunctionDef,
     by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
@@ -825,8 +853,10 @@ def _asserts_directly(
     only builds a context manager -- it asserts nothing until ``with`` enters
     it -- and a call to a no-op helper called ``assert_ok`` proves nothing
     either.  ``x.assert*()`` methods (unittest, mock, numpy.testing) do raise
-    on failure; a bare ``assert*`` helper is trusted only when the transitive
-    resolution below reaches a real assertion in its body.
+    on failure, except unittest's ``assertRaises``/``assertWarns`` family,
+    which without a callable also only builds a context manager; a bare
+    ``assert*`` helper is trusted only when the transitive resolution below
+    reaches a real assertion in its body.
     """
     for node in _own_nodes(func):
         if isinstance(node, ast.Assert):
@@ -840,6 +870,7 @@ def _asserts_directly(
                 and name.startswith("assert")
                 and isinstance(node.func, ast.Attribute)
                 and name not in by_name
+                and _bare_call_asserts(node)
             ):
                 return True
         if isinstance(node, (ast.With, ast.AsyncWith)):
@@ -1742,6 +1773,78 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "test_probe_assert_calls.test_bare_raises",
         "test_probe_assert_calls.test_noop_assert_name",
     }
+
+
+def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
+    """Bare assertRaises/Warns calls only build context managers.
+
+    unittest's assertRaises/assertRaisesRegex/assertWarns/assertWarnsRegex
+    assert only when given a callable positional argument or entered via
+    ``with``; calling one bare is as vacuous as ``pytest.raises(...)``
+    without ``with``.  The callable and ``with`` spellings stay clean.
+    """
+    probe = tmp_path / "test_probe_unittest_contexts.py"
+    probe.write_text(
+        "import unittest\n"
+        "\n"
+        "def boom():\n"
+        "    raise ValueError('boom')\n"
+        "\n"
+        "class TestContextManagers(unittest.TestCase):\n"
+        "    def test_bare_assert_raises(self):\n"
+        "        self.assertRaises(ValueError)\n"
+        "\n"
+        "    def test_bare_assert_raises_regex(self):\n"
+        "        self.assertRaisesRegex(ValueError, 'boom')\n"
+        "\n"
+        "    def test_bare_assert_warns(self):\n"
+        "        self.assertWarns(UserWarning)\n"
+        "\n"
+        "    def test_bare_assert_warns_regex(self):\n"
+        "        self.assertWarnsRegex(UserWarning, 'boom')\n"
+        "\n"
+        "    def test_callable_assert_raises(self):\n"
+        "        self.assertRaises(ValueError, boom)\n"
+        "\n"
+        "    def test_callable_assert_raises_regex(self):\n"
+        "        self.assertRaisesRegex(ValueError, 'boom', boom)\n"
+        "\n"
+        "    def test_callable_assert_warns(self):\n"
+        "        self.assertWarns(UserWarning, boom)\n"
+        "\n"
+        "    def test_callable_assert_warns_regex(self):\n"
+        "        self.assertWarnsRegex(UserWarning, 'boom', boom)\n"
+        "\n"
+        "    def test_with_assert_raises(self):\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            boom()\n"
+        "\n"
+        "    def test_with_assert_warns(self):\n"
+        "        with self.assertWarns(UserWarning):\n"
+        "            raise UserWarning('boom')\n"
+        "\n"
+        "    def test_with_assert_raises_regex(self):\n"
+        "        with self.assertRaisesRegex(ValueError, 'boom'):\n"
+        "            boom()\n"
+        "\n"
+        "    def test_with_assert_warns_regex(self):\n"
+        "        with self.assertWarnsRegex(UserWarning, 'boom'):\n"
+        "            raise UserWarning('boom')\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    prefix = "test_probe_unittest_contexts.TestContextManagers."
+    assert set(result.no_assertion or {}) == {
+        f"{prefix}test_bare_assert_raises",
+        f"{prefix}test_bare_assert_raises_regex",
+        f"{prefix}test_bare_assert_warns",
+        f"{prefix}test_bare_assert_warns_regex",
+    }
+    assert result.tautologies == {}
+    assert result.constants == {}
+    assert result.uncollectable == {}
 
 
 def test_the_gate_records_an_unparseable_module_instead_of_crashing(

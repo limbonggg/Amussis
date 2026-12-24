@@ -33,9 +33,9 @@ Runs in the required check through ``pyproject.toml`` ``testpaths``.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
-import re
 import subprocess
 import sys
 import tomllib
@@ -643,6 +643,7 @@ _RATCHET_BOUNDARY_TESTS = frozenset(
         "test_cli_harness_scrubs_exactly_the_hostile_env",
         "test_ratchet_assertions_still_exist",
         "test_ratchet_census_flags_unlisted_and_missing_guards",
+        "test_ratchet_census_detects_class_and_async_guards",
         "test_ratchet_tests_are_collected_and_executed",
     }
 )
@@ -709,14 +710,20 @@ RATCHET_TESTS = frozenset().union(*_RATCHET_MODULES.values())
 
 
 def _defined_test_names(path: Path) -> set[str]:
-    """Module-level test functions defined in *path*."""
-    return set(
-        re.findall(
-            r"^def (test_\w+)\(",
-            path.read_text(encoding="utf-8"),
-            re.MULTILINE,
-        )
-    )
+    """Test-prefixed functions defined anywhere in *path*, methods included.
+
+    Walks the module AST rather than matching source text: guards may be
+    methods on a ``Test*`` class or ``async def`` coroutines, and a
+    line-anchored regex on ``def`` missed both, letting an unpinned guard
+    evade the bidirectional census.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("test_")
+    }
 
 
 def _ratchet_module_census(tools: Path = TOOLS) -> list[str]:
@@ -810,6 +817,48 @@ def test_ratchet_census_flags_unlisted_and_missing_guards(monkeypatch) -> None:
         "tools/arch/test_filesize_ratchet.py::test_removed_guard: "
         "pinned but not defined"
     ) in message
+
+
+def test_ratchet_census_detects_class_and_async_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Class methods, nested defs, and async defs are all census entries.
+
+    A line-anchored ``^def test_...`` regex only saw module-level functions
+    and let a Test-class method or coroutine guard slip past the pinned set.
+    """
+    probe = tmp_path / "test_probe_ratchet.py"
+    probe.write_text(
+        "def test_pinned() -> None:\n"
+        "    def test_nested_guard() -> None:\n"
+        "        pass\n"
+        "\n"
+        "class TestNewGuard:\n"
+        "    def test_unpinned_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "async def test_unpinned_async_guard() -> None:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    module = sys.modules[__name__]
+    monkeypatch.setattr(
+        module,
+        "_RATCHET_MODULES",
+        {"tools/arch/test_probe_ratchet.py": frozenset({"test_pinned"})},
+    )
+    monkeypatch.setattr(module, "_RATCHET_EXEMPT_MODULES", {})
+
+    problems = _ratchet_module_census(tools=tmp_path)
+
+    assert problems == [
+        "tools/arch/test_probe_ratchet.py::test_nested_guard: "
+        "defined but not pinned",
+        "tools/arch/test_probe_ratchet.py::test_unpinned_async_guard: "
+        "defined but not pinned",
+        "tools/arch/test_probe_ratchet.py::test_unpinned_class_guard: "
+        "defined but not pinned",
+    ]
 
 
 def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
