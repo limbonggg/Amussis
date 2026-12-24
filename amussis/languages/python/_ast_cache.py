@@ -65,6 +65,8 @@ from amussis.base.runtime_state import (
 # Cost is ``len(content)`` -- code points, equal to bytes for ASCII source --
 # because re-encoding every file just to count bytes would copy the corpus.
 _DEFAULT_MAX_SOURCE_BYTES = 8 * 1024 * 1024
+_CACHE_INIT_LOCK = threading.Lock()
+
 
 FUNCTION_NODES: tuple[type[ast.AST], ...] = (ast.FunctionDef, ast.AsyncFunctionDef)
 FUNCTION_OR_CLASS_NODES: tuple[type[ast.AST], ...] = (
@@ -208,9 +210,13 @@ def current_ast_cache(*, runtime: RuntimeContext | None = None) -> _AstParseCach
     cache = resolved_runtime.python_ast_cache
     if isinstance(cache, _AstParseCache):
         return cache
-    owned_cache = _AstParseCache(resolved_runtime)
-    resolved_runtime.python_ast_cache = owned_cache
-    return owned_cache
+    with _CACHE_INIT_LOCK:
+        cache = resolved_runtime.python_ast_cache
+        if isinstance(cache, _AstParseCache):
+            return cache
+        owned_cache = _AstParseCache(resolved_runtime)
+        resolved_runtime.python_ast_cache = owned_cache
+        return owned_cache
 
 
 def parse_python_ast(content: str, *, filename: str = "<unknown>") -> ast.Module:

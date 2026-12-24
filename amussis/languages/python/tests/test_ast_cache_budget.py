@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import ast
 import gc
+import threading
+import time
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -203,6 +206,31 @@ def test_interleaved_consumers_share_a_window_smaller_than_the_corpus(
     stats = cache.stats()
     assert stats.hits == len(sources)
     assert stats.source_bytes <= stats.max_source_bytes
+
+
+def test_concurrent_first_use_initializes_one_runtime_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent detector workers must share one cache, not orphan each other's."""
+    runtime = RuntimeContext()
+    real_init = _AstParseCache.__init__
+
+    def slow_init(self, *args, **kwargs):
+        time.sleep(0.05)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(_AstParseCache, "__init__", slow_init)
+    start = threading.Barrier(2)
+
+    def fetch() -> _AstParseCache:
+        start.wait(timeout=5)
+        return _ast_cache.current_ast_cache(runtime=runtime)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = list(pool.map(lambda _index: fetch(), range(2)))
+
+    assert first is second
+    assert runtime.python_ast_cache is first
 
 
 def test_parse_cache_is_scoped_per_runtime() -> None:
