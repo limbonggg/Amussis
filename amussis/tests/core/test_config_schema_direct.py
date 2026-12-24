@@ -80,23 +80,27 @@ def test_effective_reports_coerced_and_invalid_values(caplog) -> None:
         {"review_max_age_days": "banana", "commit_pr": "42"}
     )
 
-    assert view.effective("review_max_age_days") == (30, False)
-    assert view.effective("commit_pr") == (42, True)
+    assert view.effective("review_max_age_days") == (30, False, False)
+    assert view.effective("commit_pr") == (42, True, False)
     assert "banana" in caplog.text
 
 
 def test_effective_target_strict_score_matches_consumer_coercion() -> None:
-    for stored, expected, usable in [
-        (85.5, 85.5, True),
-        ("85.5", 85.5, True),
-        (150, 100.0, False),
-        ("banana", 85.0, False),
+    for stored, expected, usable, clamped in [
+        (85.5, 85.5, True, False),
+        ("85.5", 85.5, True, False),
+        (150, 100.0, False, True),
+        (-5, 0.0, False, True),
+        (float("inf"), 85.0, False, False),
+        ("inf", 100.0, False, True),
+        ("banana", 85.0, False, False),
     ]:
         view = config_schema.ConfigView.from_mapping({"target_strict_score": stored})
-        assert view.effective("target_strict_score") == (expected, usable)
-        assert view.effective("target_strict_score")[0] == (
-            config_schema.coerce_target_score(stored)
-        )
+        effective = view.effective("target_strict_score")
+        assert effective == (expected, usable, clamped)
+        assert effective[0] == config_schema.coerce_target_score(stored)
+        assert view.target_strict_score == effective[0]
+        assert isinstance(view.target_strict_score, float)
 
 
 def test_typed_wrong_type_warns_and_uses_schema_default(caplog) -> None:

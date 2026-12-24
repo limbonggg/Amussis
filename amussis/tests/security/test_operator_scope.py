@@ -29,6 +29,7 @@ from amussis.base.config.operator import (
     operator_config_path,
     save_operator_config,
 )
+from amussis.base.config.operator_file import write_operator_config
 from amussis.base.config.trust import (
     plugin_digest,
     plugin_trust_decision,
@@ -1209,16 +1210,26 @@ class TestOperatorConfigPermissions:
     def test_identical_save_strips_group_and_other_bits(
         self, operator_file, before, after
     ):
-        """A no-op save must still tighten an existing file to owner-only."""
+        """A no-op save must still tighten existing file and directory modes."""
         operator_file.parent.mkdir(parents=True, exist_ok=True)
         content = json.dumps({"trust_plugins": True}, indent=2) + "\n"
         operator_file.write_text(content, encoding="utf-8")
         os.chmod(operator_file, before)
+        os.chmod(operator_file.parent, 0o755)
 
         save_operator_config({"trust_plugins": True})
 
         assert stat.S_IMODE(operator_file.stat().st_mode) == after
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
         assert operator_file.read_text(encoding="utf-8") == content
+
+        # A direct writer call that skips the rewrite follows the same policy.
+        os.chmod(operator_file, before)
+        os.chmod(operator_file.parent, 0o755)
+        write_operator_config(operator_file, content)
+
+        assert stat.S_IMODE(operator_file.stat().st_mode) == after
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
 
     @pytest.mark.parametrize(
         ("before", "after"),

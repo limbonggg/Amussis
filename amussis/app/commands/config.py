@@ -136,7 +136,7 @@ def _config_show(args: argparse.Namespace):
 
     print(colorize("\n  Amussis Configuration\n", "bold"))
     for key, schema in CONFIG_SCHEMA.items():
-        value, usable = runtime.settings.effective(key)
+        value, usable, clamped = runtime.settings.effective(key)
 
         if schema.type is int and key.endswith("_days") and value == 0:
             display = "never (0)"
@@ -155,7 +155,7 @@ def _config_show(args: argparse.Namespace):
             if usable and value == schema.default
             else ""
         )
-        invalid_tag = _invalid_tag(usable, value, schema.default)
+        invalid_tag = _invalid_tag(usable, clamped)
         print(f"  {key:<25} {display}{default_tag}{invalid_tag}{scope_tag}")
         print(colorize(f"  {'':25} {schema.description}", "dim"))
     print()

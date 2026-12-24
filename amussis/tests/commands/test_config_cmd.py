@@ -11,6 +11,7 @@ import pytest
 
 from amussis.app.commands import config as config_cmd
 from amussis.base.config import ConfigView, migrate_operator_scope
+from amussis.base.config.schema import ConfigKey
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.persistence import load_state, save_state
@@ -146,6 +147,37 @@ def test_config_show_target_score_uses_consumer_coercion(
             assert "using default" not in line
         else:
             assert "clamped" not in line
+
+
+@pytest.mark.parametrize(("stored", "bound"), [(150, 100), (-5, 0)])
+def test_config_show_clamped_score_is_not_tagged_default(
+    monkeypatch, capsys, stored, bound
+):
+    """A clamp bound equal to the schema default still reads as clamped."""
+    key = "target_strict_score"
+    monkeypatch.setitem(
+        config_cmd.CONFIG_SCHEMA,
+        key,
+        ConfigKey(int, bound, config_cmd.CONFIG_SCHEMA[key].description),
+    )
+    monkeypatch.setattr(
+        config_cmd,
+        "command_runtime",
+        lambda _args: SimpleNamespace(
+            config={key: stored},
+            settings=ConfigView.from_mapping({key: stored}),
+        ),
+    )
+
+    config_cmd._config_show(SimpleNamespace())
+
+    line = next(
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if "target_strict_score" in line
+    )
+    assert "(invalid, clamped)" in line
+    assert "using default" not in line
 
 
 @pytest.mark.parametrize(

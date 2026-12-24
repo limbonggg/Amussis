@@ -9,19 +9,19 @@ from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 
 
-def _invalid_tag(usable: bool, value: object, default: object) -> str:
+def _invalid_tag(usable: bool, clamped: bool) -> str:
     """Tag an ignored stored value, distinguishing clamp from default fallback.
 
     A value consumers clamp into range (``target_strict_score`` 150 -> 100.0)
-    was not discarded; saying "using default" would misreport the effective
-    display. Only a value that actually fell back to the schema default gets
-    the default wording.
+    or reject as non-finite was numeric; saying "using default" would
+    misreport the effective display. Only a non-numeric value that fell back
+    to the schema default gets the default wording.
     """
     if usable:
         return ""
-    if value == default:
-        return colorize(" (invalid, using default)", "yellow")
-    return colorize(" (invalid, clamped)", "yellow")
+    if clamped:
+        return colorize(" (invalid, clamped)", "yellow")
+    return colorize(" (invalid, using default)", "yellow")
 
 
 def _usage_error(exc: Exception) -> CommandError:

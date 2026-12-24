@@ -243,36 +243,32 @@ def _coerce_stored_value(
     return copy.deepcopy(schema.default), False
 
 
-def _target_strict_score_effective(value: object) -> tuple[float, bool]:
+def _target_strict_score_effective(value: object) -> tuple[float, bool, bool]:
     """Coerce ``target_strict_score`` exactly as its consumers do.
 
     Consumers pass the stored value through :func:`coerce_target_score`:
     ints, finite floats, and decimal strings are clamped to [0, 100], while
     booleans, non-finite numbers, and non-numeric spellings fall back to the
-    default. A value that had to be clamped or discarded is flagged unusable so
-    ``config show`` surfaces it.
+    default. Returns ``(effective, usable, clamped)``: *clamped* is true when
+    consumers clamp the numeric value to a bound, false for a default fallback.
     """
     if isinstance(value, bool):
-        return coerce_target_score(value), False
-    if isinstance(value, int):
-        return coerce_target_score(value), (
-            MIN_TARGET_STRICT_SCORE <= value <= MAX_TARGET_STRICT_SCORE
-        )
-    if isinstance(value, float):
-        usable = math.isfinite(value) and (
-            MIN_TARGET_STRICT_SCORE <= value <= MAX_TARGET_STRICT_SCORE
-        )
-        return coerce_target_score(value), usable
+        return coerce_target_score(value), False, False
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return coerce_target_score(value), False, False
+        clamped = not (MIN_TARGET_STRICT_SCORE <= value <= MAX_TARGET_STRICT_SCORE)
+        return coerce_target_score(value), not clamped, clamped
     if isinstance(value, str):
         try:
             parsed = float(value.strip())
         except ValueError:
-            return coerce_target_score(value), False
-        usable = math.isfinite(parsed) and (
+            return coerce_target_score(value), False, False
+        clamped = not math.isfinite(parsed) or not (
             MIN_TARGET_STRICT_SCORE <= parsed <= MAX_TARGET_STRICT_SCORE
         )
-        return coerce_target_score(value), usable
-    return coerce_target_score(value), False
+        return coerce_target_score(value), not clamped, clamped
+    return coerce_target_score(value), False, False
 
 
 @dataclass(frozen=True)
@@ -336,24 +332,25 @@ class ConfigView(Mapping[str, Any]):
         value, usable = _coerce_stored_value(key, self._values[key], matches)
         return self._egress(value) if usable else value
 
-    def effective(self, key: str) -> tuple[Any, bool]:
-        """Return ``(value consumers see, stored value usable)`` for *key*.
+    def effective(self, key: str) -> tuple[Any, bool, bool]:
+        """Return ``(value consumers see, stored usable, clamped)`` for *key*.
 
         Consumers coerce a numeric string for an int key and otherwise fall
         back to the schema default; this exposes that same resolution so
         ``config show`` can display the effective value and flag a stored one
-        that was ignored.
+        that was ignored. *clamped* marks a numeric score outside the range
+        that consumers clamp instead of falling back to the default.
         """
         if key == "target_strict_score":
             return _target_strict_score_effective(self._values[key])
         value, usable = _coerce_stored_value(
             key, self._values[key], _TYPE_MATCHERS[CONFIG_SCHEMA[key].type]
         )
-        return self._egress(value), usable
+        return self._egress(value), usable, False
 
     @property
-    def target_strict_score(self) -> int:
-        return cast(int, self._typed("target_strict_score", _is_int))
+    def target_strict_score(self) -> float:
+        return cast(float, self.effective("target_strict_score")[0])
 
     @property
     def review_max_age_days(self) -> int:
