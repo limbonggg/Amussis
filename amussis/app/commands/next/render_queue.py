@@ -115,16 +115,18 @@ def show_empty_queue(
             print(colorize(f"  {cluster_reason}", "dim"))
         if not full_queue_total:
             return True
+        surface = "backlog" if command_name == "backlog" else "queue"
+        command = "amussis backlog" if command_name == "backlog" else "amussis next"
         if filter_name == "cluster":
             continuation = (
-                "run `amussis next` without --cluster to continue."
+                f"run `{command}` without --cluster to continue."
                 if cluster_from_arg
-                else "run `amussis plan focus --clear`, then `amussis next` to continue."
+                else f"run `amussis plan focus --clear`, then `{command}` to continue."
             )
         else:
-            continuation = "run `amussis next` without this scope to continue."
+            continuation = f"run `{command}` without this scope to continue."
         print(colorize(
-            f"  The full queue still has {full_queue_total} {item_word}; "
+            f"  The full {surface} still has {full_queue_total} {item_word}; "
             f"{continuation}",
             "dim",
         ))

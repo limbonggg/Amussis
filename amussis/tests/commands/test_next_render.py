@@ -854,6 +854,18 @@ def test_show_empty_queue_backlog_copy_does_not_claim_nothing_to_do(capsys) -> N
     assert "No items match scope 'missing'." in filtered_out
     assert "No backlog items." not in filtered_out
 
+    support_mod.show_empty_queue(
+        {"items": []},
+        91.0,
+        scope="missing",
+        command_name="backlog",
+        full_queue_total=2,
+    )
+    filtered_with_total = _strip_ansi(capsys.readouterr().out)
+    assert "The full backlog still has 2 items" in filtered_with_total
+    assert "amussis backlog" in filtered_with_total
+    assert "amussis next" not in filtered_with_total
+
     support_mod.show_empty_queue({"items": []}, 91.0)
     next_out = _strip_ansi(capsys.readouterr().out)
     assert "Nothing to do!" in next_out
