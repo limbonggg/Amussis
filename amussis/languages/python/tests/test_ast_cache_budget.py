@@ -1,10 +1,10 @@
-"""Byte-budgeted parse cache and non-pinning walk cache for Python ASTs.
+"""Byte-budgeted runtime parse cache and node-local walk cache for Python ASTs.
 
 The parse cache is keyed on source content, so its cost is tree memory (about
 35x source bytes), not entry count: the budget is enforced in source bytes and
-eviction only decides what gets re-parsed. The walk cache is keyed on tree
-identity; it stores descendants only so it can never keep an evicted tree
-alive.
+eviction only decides what gets re-parsed. Each runtime context owns an
+isolated cache. The walk cache stores the full walk tuple on the tree node
+itself, so hits return the same tuple and the cache dies with the tree.
 """
 
 from __future__ import annotations
@@ -23,11 +23,9 @@ from amussis.languages.python._ast_cache import _AstParseCache
 
 @pytest.fixture(autouse=True)
 def _fresh_caches():
-    _ast_cache._PARSE_CACHE.clear()
-    _ast_cache._WALK_CACHE.clear()
+    _ast_cache.current_ast_cache().clear()
     yield
-    _ast_cache._PARSE_CACHE.clear()
-    _ast_cache._WALK_CACHE.clear()
+    _ast_cache.current_ast_cache().clear()
 
 
 def _tree(source: str) -> ast.Module:
@@ -57,13 +55,14 @@ def test_parse_cache_evicts_least_recently_used_to_stay_within_budget() -> None:
 def test_entry_larger_than_the_budget_is_served_but_never_retained(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 8)
+    cache = _ast_cache.current_ast_cache()
+    monkeypatch.setattr(cache, "max_source_bytes", 8)
     source = "def f():\n    return 1\n"
 
     tree = _ast_cache.parse_python_ast(source)
 
     assert isinstance(tree, ast.Module)
-    stats = _ast_cache._PARSE_CACHE.stats()
+    stats = cache.stats()
     assert stats.entries == 0
     assert stats.source_bytes == 0
 
@@ -72,50 +71,65 @@ def test_inside_a_pass_the_cache_stops_admitting_once_full(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A fixed corpus is swept repeatedly, so a fixed subset beats LRU churn."""
-    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 8)
     runtime = RuntimeContext()
     runtime.cache_enabled = True
     first, second = "a = 1\n", "b = 2\n"
 
     with runtime_scope(runtime):
+        cache = _ast_cache.current_ast_cache()
+        monkeypatch.setattr(cache, "max_source_bytes", 8)
         _ast_cache.parse_python_ast(first)
         _ast_cache.parse_python_ast(second)
-        stats = _ast_cache._PARSE_CACHE.stats()
+        stats = cache.stats()
         assert stats.entries == 1
         assert stats.source_bytes == len(first)
         assert _ast_cache.parse_python_ast(first) is not None
-        assert _ast_cache._PARSE_CACHE.stats().hits == 1
+        assert cache.stats().hits == 1
 
 
 def test_leaving_a_pass_drops_entries_admitted_inside_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 32)
     runtime = RuntimeContext()
-    runtime.cache_enabled = True
     inside, outside = "a = 1\n", "b = 2\n"
 
     with runtime_scope(runtime):
+        cache = _ast_cache.current_ast_cache()
+        monkeypatch.setattr(cache, "max_source_bytes", 32)
+        enable_file_cache(runtime=runtime)
         _ast_cache.parse_python_ast(inside)
-    # Leaving the pass drops what was admitted inside it on the next cache
-    # use, not as a side effect of inspecting stats.
+        assert cache.stats().entries == 1
+
+    # Exiting the scope does not clear the scoped cache; a parse outside the
+    # scope uses the process fallback cache instead.
+    fallback = _ast_cache.current_ast_cache()
+    assert fallback is not cache
     _ast_cache.parse_python_ast(outside)
-    stats = _ast_cache._PARSE_CACHE.stats()
-    assert stats.entries == 1
-    assert _ast_cache._PARSE_CACHE.get(inside) is None
-    assert _ast_cache._PARSE_CACHE.get(outside) is not None
+    assert fallback.get(outside) is not None
+    assert cache.stats().entries == 1
+
+    with runtime_scope(runtime):
+        # The pass boundary drops entries admitted inside it on the next
+        # cache use, not as a side effect of inspecting stats.
+        disable_file_cache(runtime=runtime)
+        assert cache.stats().entries == 1
+        assert cache.get(inside) is None
+        _ast_cache.parse_python_ast(outside)
+        assert cache.get(inside) is None
+        assert cache.get(outside) is not None
 
 
 def test_a_new_pass_drops_previous_entries_without_an_intervening_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """enable/disable is the pass boundary even when no lookup observes it."""
-    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 4)
     runtime = RuntimeContext()
     first, second = "x=1\n", "y=2\n"
     assert len(first) == len(second) == 4
 
     with runtime_scope(runtime):
+        cache = _ast_cache.current_ast_cache()
+        monkeypatch.setattr(cache, "max_source_bytes", 4)
         enable_file_cache(runtime=runtime)
         _ast_cache.parse_python_ast(first)
         # The pass budget is full, so a new source is refused admission.
@@ -124,19 +138,20 @@ def test_a_new_pass_drops_previous_entries_without_an_intervening_lookup(
         # No parse-cache access between disable and the next enable.
         enable_file_cache(runtime=runtime)
         _ast_cache.parse_python_ast(second)
-        assert _ast_cache._PARSE_CACHE.get(second) is not None
-        assert _ast_cache._PARSE_CACHE.get(first) is None
+        assert cache.get(second) is not None
+        assert cache.get(first) is None
         disable_file_cache(runtime=runtime)
 
 
 def test_retained_source_bytes_stay_within_the_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 32)
+    cache = _ast_cache.current_ast_cache()
+    monkeypatch.setattr(cache, "max_source_bytes", 32)
     for index in range(10):
         _ast_cache.parse_python_ast(f"value = {index}\n" * 2)
 
-    stats = _ast_cache._PARSE_CACHE.stats()
+    stats = cache.stats()
     assert stats.entries > 0
     assert stats.source_bytes <= stats.max_source_bytes
 
@@ -146,7 +161,7 @@ def test_repeated_parses_of_the_same_source_hit_the_cache() -> None:
     first = _ast_cache.parse_python_ast(source)
     second = _ast_cache.parse_python_ast(source)
     assert first is second
-    stats = _ast_cache._PARSE_CACHE.stats()
+    stats = _ast_cache.current_ast_cache().stats()
     assert stats.misses == 1
     assert stats.hits == 1
 
@@ -155,18 +170,19 @@ def test_syntax_error_is_not_cached_and_reports_the_caller_filename() -> None:
     with pytest.raises(SyntaxError) as raised:
         _ast_cache.parse_python_ast("def broken(", filename="caller.py")
     assert raised.value.filename == "caller.py"
-    assert _ast_cache._PARSE_CACHE.stats().entries == 0
+    assert _ast_cache.current_ast_cache().stats().entries == 0
 
 
 def test_a_second_sweep_of_a_fixture_corpus_is_all_hits() -> None:
     """The working set fits the default budget: a repeat sweep re-parses nothing."""
+    cache = _ast_cache.current_ast_cache()
     sources = [f"value_{index} = {index}\n" * 20 for index in range(50)]
     for source in sources:
         _ast_cache.parse_python_ast(source)
-    before = _ast_cache._PARSE_CACHE.stats().hits
+    before = cache.stats().hits
     for source in sources:
         _ast_cache.parse_python_ast(source)
-    after = _ast_cache._PARSE_CACHE.stats().hits
+    after = cache.stats().hits
     assert after - before == len(sources)
 
 
@@ -178,14 +194,98 @@ def test_interleaved_consumers_share_a_window_smaller_than_the_corpus(
     Even when the budget cannot hold the whole corpus, a second consumer
     arriving at the same file right after the first must hit.
     """
+    cache = _ast_cache.current_ast_cache()
     sources = [f"value_{index} = {index}\n" for index in range(20)]
-    monkeypatch.setattr(_ast_cache._PARSE_CACHE, "max_source_bytes", 32)
+    monkeypatch.setattr(cache, "max_source_bytes", 32)
     for source in sources:
         _ast_cache.parse_python_ast(source)
         _ast_cache.parse_python_ast(source)
-    stats = _ast_cache._PARSE_CACHE.stats()
+    stats = cache.stats()
     assert stats.hits == len(sources)
     assert stats.source_bytes <= stats.max_source_bytes
+
+
+def test_parse_cache_is_scoped_per_runtime() -> None:
+    fallback_source = "f = 0\n"
+    fallback = _ast_cache.current_ast_cache()
+    fallback_tree = _ast_cache.parse_python_ast(fallback_source)
+    fallback_before = fallback.stats()
+    assert fallback_before.entries == 1
+
+    outer = RuntimeContext(cache_enabled=True)
+    inner = RuntimeContext(cache_enabled=False)
+    first, second = "x = 1\n", "y = 2\n"
+
+    with runtime_scope(outer):
+        outer_cache = _ast_cache.current_ast_cache()
+        assert outer_cache is not fallback
+        outer_cache.max_source_bytes = len(first)
+        outer_tree = _ast_cache.parse_python_ast(first)
+        # Static admission: the full budget refuses the second source.
+        _ast_cache.parse_python_ast(second)
+        assert outer_cache.get(first) is outer_tree
+        assert outer_cache.get(second) is None
+        assert outer_cache.stats().entries == 1
+        outer_before = outer_cache.stats()
+
+        with runtime_scope(inner):
+            inner_cache = _ast_cache.current_ast_cache()
+            assert inner_cache is not outer_cache
+            assert inner_cache is not fallback
+            inner_cache.max_source_bytes = len(first)
+            _ast_cache.parse_python_ast(first)
+            # LRU admission: the second source evicts the first.
+            _ast_cache.parse_python_ast(second)
+            assert inner_cache.get(first) is None
+            assert inner_cache.get(second) is not None
+            inner_stats = inner_cache.stats()
+            assert inner_stats.entries == 1
+            assert inner_stats.hits == 1
+            assert inner_stats.misses == 3
+
+        # Exiting the inner scope neither clears nor flips the outer cache.
+        assert outer_cache.stats() == outer_before
+        assert _ast_cache.parse_python_ast(first) is outer_tree
+        assert outer_cache.stats().hits == outer_before.hits + 1
+
+    # Exiting the outer scope leaves the process fallback cache untouched.
+    assert fallback.stats() == fallback_before
+    assert _ast_cache.parse_python_ast(fallback_source) is fallback_tree
+    assert fallback.stats().hits == fallback_before.hits + 1
+
+
+def test_stats_is_read_only_from_a_foreign_context() -> None:
+    runtime = RuntimeContext(cache_enabled=True)
+    source = "def f():\n    return 1\n"
+
+    with runtime_scope(runtime):
+        cache = _ast_cache.current_ast_cache()
+        tree = _ast_cache.parse_python_ast(source)
+        before = cache.stats()
+        assert before.entries == 1
+        assert before.source_bytes == len(source)
+
+    # Outside the runtime scope the ambient context is the process fallback
+    # (cache disabled, pass generation 0); a foreign runtime scope is also
+    # unrelated. Reading stats must not sync against either, clear entries,
+    # or flip the admission policy.
+    outside = cache.stats()
+    assert outside == before
+    assert outside.entries == before.entries
+    assert outside.source_bytes == before.source_bytes
+
+    with runtime_scope(RuntimeContext(cache_enabled=False)):
+        foreign = cache.stats()
+    assert foreign == before
+    assert foreign.entries == before.entries
+    assert foreign.source_bytes == before.source_bytes
+
+    with runtime_scope(runtime):
+        assert _ast_cache.parse_python_ast(source) is tree
+        after = cache.stats()
+        assert after.entries == before.entries
+        assert after.source_bytes == before.source_bytes
+        assert after.hits == before.hits + 1
 
 
 def test_walk_nodes_matches_ast_walk() -> None:
@@ -193,36 +293,25 @@ def test_walk_nodes_matches_ast_walk() -> None:
     assert _ast_cache.walk_nodes(tree) == tuple(ast.walk(tree))
 
 
+def test_walk_nodes_reuses_the_cached_tuple_for_roots_and_subtrees() -> None:
+    tree = ast.parse("def f():\n    return [n for n in range(3)]\n")
+    nodes = _ast_cache.walk_nodes(tree)
+    assert nodes == tuple(ast.walk(tree))
+    assert nodes[0] is tree
+    assert _ast_cache.walk_nodes(tree) is nodes
+
+    subtree = next(node for node in nodes if isinstance(node, ast.FunctionDef))
+    subtree_nodes = _ast_cache.walk_nodes(subtree)
+    assert subtree_nodes == tuple(ast.walk(subtree))
+    assert _ast_cache.walk_nodes(subtree) is subtree_nodes
+
+
 def test_walk_cache_never_pins_its_tree() -> None:
     tree = ast.parse("x = [n for n in range(3)]\n")
     _ast_cache.walk_nodes(tree)
-    assert len(_ast_cache._WALK_CACHE) == 1
 
     ref = weakref.ref(tree)
     del tree
     gc.collect()
 
     assert ref() is None
-    assert len(_ast_cache._WALK_CACHE) == 0
-
-
-def test_walk_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_ast_cache, "_WALK_CACHE_MAX_ENTRIES", 2)
-    trees = [ast.parse(f"x = {index}\n") for index in range(4)]
-    for tree in trees:
-        _ast_cache.walk_nodes(tree)
-    assert len(_ast_cache._WALK_CACHE) <= 2
-
-
-def test_walk_cache_evicts_the_oldest_entry_at_capacity(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(_ast_cache, "_WALK_CACHE_MAX_ENTRIES", 2)
-    trees = [ast.parse(f"x = {index}\n") for index in range(3)]
-    for tree in trees:
-        _ast_cache.walk_nodes(tree)
-
-    assert len(_ast_cache._WALK_CACHE) == 2
-    assert trees[0] not in _ast_cache._WALK_CACHE
-    assert trees[1] in _ast_cache._WALK_CACHE
-    assert trees[2] in _ast_cache._WALK_CACHE

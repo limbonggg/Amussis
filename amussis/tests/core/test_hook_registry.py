@@ -73,6 +73,26 @@ def test_importing_a_detector_does_not_load_the_language_framework() -> None:
     assert probe["framework"] is True
 
 
+def test_framework_clear_before_first_resolve_still_bootstraps() -> None:
+    """A framework clear before lazy listener registration leaves no stale epoch.
+
+    ``hook_registry`` attaches the clear listener only when it first loads the
+    framework. Clearing a freshly imported framework before any resolution has
+    no bootstrap state to forget, so the next resolve must bootstrap Python.
+    """
+    _clear_lang_hooks()
+    framework = importlib.import_module("amussis.languages.framework")
+    framework.clear()
+    try:
+        resolution = resolve_lang_hook("python", "test_coverage")
+
+        assert resolution.status == "ok"
+        assert resolution.hook is not None
+        assert hasattr(resolution.hook, "parse_test_import_specs")
+    finally:
+        _clear_lang_hooks()
+
+
 def test_get_lang_hook_lazy_loads_language_hooks() -> None:
     _clear_lang_hooks()
 

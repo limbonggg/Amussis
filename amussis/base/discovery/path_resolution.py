@@ -32,34 +32,61 @@ def safe_relpath(path: str | Path, start: str | Path) -> str:
         return str(Path(path).resolve())
 
 
+def _cwd() -> str:
+    """Return the process CWD, or an empty discriminator when it is gone."""
+    try:
+        return os.getcwd()
+    except OSError:
+        # A removed CWD must not break pure path helpers; the empty
+        # discriminator still separates entries resolved without one.
+        return ""
+
+
+def _root_needs_cwd(
+    project_root: str | Path | None, runtime_root: str | Path | None
+) -> bool:
+    """Whether resolving the project root can depend on the process CWD.
+
+    Priority matches :func:`get_project_root`: explicit ``project_root``,
+    then ``runtime_root``, then ``AMUSSIS_ROOT``, then the CWD default. Only a
+    relative winning source (or the absent-source default) consults the CWD.
+    """
+    if project_root is not None:
+        return not Path(project_root).is_absolute()
+    if runtime_root is not None:
+        return not Path(runtime_root).is_absolute()
+    env_root = os.environ.get("AMUSSIS_ROOT")
+    if env_root is None:
+        return True
+    return not Path(env_root).is_absolute()
+
+
 def _resolve_project_root(
     project_root: str | Path | None,
 ) -> tuple[Path, PathMemo, str | None]:
-    """Return the project root, its memo, and the CWD spelling when memoized.
+    """Return the project root, its memo, and the CWD spelling when queried.
 
     The root is itself a ``Path.resolve()`` (every component stat'ed) in
     ``get_project_root``, and the path helpers run it once per file. Inside a
     scan pass the memo holds it under a key carrying every input that can
     change the answer -- explicit root, runtime root, CWD and
     ``AMUSSIS_ROOT`` -- so a pass cannot serve another pass's or another
-    language child's root. The CWD spelling comes back so CWD-anchored
-    callers can include it in their own keys.
+    language child's root. CWD is queried and keyed only when the effective
+    root source is absent or relative; an absolute explicit, runtime, or
+    ``AMUSSIS_ROOT`` root cannot depend on it. The third item is the fetched
+    CWD spelling, or ``None`` when the root did not need one, so CWD-anchored
+    callers know whether they still have to query it.
     """
     runtime = current_runtime_context()
     memo = runtime.path_memo
     if not memo.enabled:
         return get_project_root(project_root=project_root), memo, None
-    try:
-        cwd = os.getcwd()
-    except OSError:
-        # A removed CWD must not break pure path helpers; the empty
-        # discriminator still separates entries resolved without one.
-        cwd = ""
+    cwd = _cwd() if _root_needs_cwd(project_root, runtime.project_root) else None
     key = (
         "project_root",
         "" if project_root is None else str(project_root),
         "" if runtime.project_root is None else str(runtime.project_root),
-        cwd,
+        "" if cwd is None else cwd,
         os.environ.get("AMUSSIS_ROOT", ""),
     )
     cached = memo.get(key)
@@ -76,7 +103,9 @@ def rel(path: str | Path, *, project_root: str | Path | None = None) -> str:
     A *relative* ``path`` is interpreted against the process CWD (``Path.resolve``
     semantics), then made relative to the project root. Use this for paths the
     user supplied on the command line or in a shell, where a relative spelling
-    means "relative to where I am standing".
+    means "relative to where I am standing". Only a relative path spelling (or
+    a relative root source) needs the CWD; an absolute path under an absolute
+    root resolves without querying it.
 
     Do **not** pass a discovery key (a path already stated relative to the
     project root, e.g. ``"a.js"`` from file discovery or a detector entry); use
@@ -84,12 +113,16 @@ def rel(path: str | Path, *, project_root: str | Path | None = None) -> str:
     it escape the project (``"../a.js"``) whenever the CWD is not the root.
     """
     root, memo, cwd = _resolve_project_root(project_root)
-    # rel() is CWD-anchored, so the CWD spelling is part of the answer.
+    p = Path(path)
+    # rel() is CWD-anchored only for a relative path spelling; reuse the
+    # root's CWD capture when it fetched one, otherwise query it here.
+    if memo.enabled and cwd is None and not p.is_absolute():
+        cwd = _cwd()
     key = ("rel", str(path), str(root), cwd or "")
     cached = memo.get(key)
     if isinstance(cached, str):
         return cached
-    resolved = Path(path).resolve()
+    resolved = p.resolve()
     try:
         result = normalize_path_separators(str(resolved.relative_to(root)))
     except ValueError:
@@ -117,7 +150,7 @@ def rel_to_project(path: str | Path, *, project_root: str | Path | None = None) 
     Use :func:`rel` instead for user-supplied paths whose relative spelling is
     meant to be resolved against the CWD.
     """
-    root, memo, _cwd = _resolve_project_root(project_root)
+    root, memo, _ = _resolve_project_root(project_root)
     key = ("rel_to_project", str(path), str(root))
     cached = memo.get(key)
     if isinstance(cached, str):
@@ -144,7 +177,7 @@ def resolve_path(filepath: str, *, project_root: str | Path | None = None) -> st
         resolved = str(p.resolve())
         memo.put(key, resolved)
         return resolved
-    root, memo, _cwd = _resolve_project_root(project_root)
+    root, memo, _ = _resolve_project_root(project_root)
     key = ("resolve_path", filepath, str(root))
     cached = memo.get(key)
     if isinstance(cached, str):
@@ -176,7 +209,7 @@ def resolve_scan_file(
         memo.put(key, resolved)
         return resolved
 
-    root, memo, _cwd = _resolve_project_root(project_root)
+    root, memo, _ = _resolve_project_root(project_root)
     key = (
         "resolve_scan_file",
         str(filepath),

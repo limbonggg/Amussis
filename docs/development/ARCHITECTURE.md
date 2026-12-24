@@ -488,12 +488,15 @@ same change — a stale map is worse than no map, because it is believed.
 Capabilities added in this release build on the seven-layer boundary model
 without relaxing any ratchet in §1–§4:
 
-* **Parallel deterministic phase execution.** `engine/scan.py` executes
-  `parallel_safe` detector phases concurrently across a bounded worker pool
-  controlled by `AMUSSIS_SCAN_WORKERS` (set to `1` to force sequential
-  execution), backed by a thread-safe `FileTextCache`. Results are folded back
-  in deterministic phase order so issue IDs, potentials, and scores are
-  independent of thread scheduling.
+* **GIL-aware deterministic phase execution.** `engine/scan.py` runs
+  `parallel_safe` detector phases sequentially by default while the
+  interpreter holds the GIL (an effective default of one worker), and on
+  free-threaded Python defaults to a bounded worker pool of
+  `min(4, max(1, cpu_count))` workers. `AMUSSIS_SCAN_WORKERS` overrides the
+  default (`1` forces sequential execution). Phases are backed by a
+  thread-safe `FileTextCache`, and results are folded back in deterministic
+  phase order so issue IDs, potentials, and scores are independent of thread
+  scheduling.
 * **First-class SQLite WAL state backend & compact JSON mode.** Alongside the
   default `state.json` persistence path (§5), persistence supports an opt-in
   ACID SQLite WAL companion database (`foo.json -> foo.db`; default

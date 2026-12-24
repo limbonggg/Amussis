@@ -177,3 +177,62 @@ def test_memoized_resolution_survives_a_removed_cwd(
         assert rel_to_project("pkg/mod.py") == "pkg/mod.py"
         assert resolve_path("pkg/mod.py") == str((root / "pkg" / "mod.py").resolve())
         assert len(runtime.path_memo) > 0
+
+
+def test_absolute_runtime_root_helpers_never_query_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    runtime = RuntimeContext(project_root=root)
+    target = (root / "pkg" / "mod.py").resolve()
+    calls: list[str] = []
+    real_getcwd = os.getcwd
+
+    def counting_getcwd() -> str:
+        calls.append("getcwd")
+        return real_getcwd()
+
+    monkeypatch.setattr(os, "getcwd", counting_getcwd)
+    with runtime_scope(runtime):
+        runtime.path_memo.enable()
+        assert rel_to_project("pkg/mod.py") == "pkg/mod.py"
+        assert resolve_path("pkg/mod.py") == str(target)
+        assert resolve_scan_file("pkg/mod.py", scan_root=root) == target
+
+    assert calls == [], "absolute roots must not query CWD on memoized helpers"
+
+
+def test_relative_rel_invalidates_on_mid_pass_chdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path)
+    (root / "other").mkdir()
+    runtime = RuntimeContext(project_root=root)
+
+    with runtime_scope(runtime):
+        runtime.path_memo.enable()
+        monkeypatch.chdir(root / "pkg")
+        assert rel("mod.py") == "pkg/mod.py"
+        monkeypatch.chdir(root / "other")
+        assert rel("mod.py") == "other/mod.py"
+
+
+def test_relative_project_root_invalidates_on_mid_pass_chdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    (first / "project" / "pkg").mkdir(parents=True)
+    (second / "project" / "pkg").mkdir(parents=True)
+    runtime = RuntimeContext()
+
+    with runtime_scope(runtime):
+        runtime.path_memo.enable()
+        monkeypatch.chdir(first)
+        assert resolve_path("pkg/mod.py", project_root="project") == str(
+            (first / "project" / "pkg" / "mod.py").resolve()
+        )
+        monkeypatch.chdir(second)
+        assert resolve_path("pkg/mod.py", project_root="project") == str(
+            (second / "project" / "pkg" / "mod.py").resolve()
+        )

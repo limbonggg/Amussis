@@ -14,6 +14,13 @@ import pytest
 from amussis.languages.python.detectors.dict_keys import schema as schema_mod
 
 
+def _reference_jaccard(a: frozenset, b: frozenset) -> float:
+    """The pre-optimization Jaccard, kept independent of the production formula."""
+    if not a and not b:
+        return 1.0
+    return len(a & b) / len(a | b)
+
+
 def _exhaustive_clusters(
     literals: list[dict],
     *,
@@ -38,7 +45,7 @@ def _exhaustive_clusters(
             ) != literal.get("comparison_scope", "generic"):
                 continue
             if any(
-                schema_mod._jaccard(member["keys"], candidate["keys"]) >= threshold
+                _reference_jaccard(member["keys"], candidate["keys"]) >= threshold
                 for member in cluster
             ):
                 cluster.append(candidate)
@@ -84,6 +91,47 @@ def test_candidate_generation_preserves_the_exhaustive_greedy_clusters() -> None
         ) == _exhaustive_clusters(
             literals, threshold=threshold, respect_comparison_scope=respect_scope
         )
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        pytest.param(frozenset(), frozenset(), id="empty-empty"),
+        pytest.param(frozenset(), frozenset({"a"}), id="empty-nonempty"),
+        pytest.param(frozenset({"a", "b"}), frozenset({"c", "d"}), id="disjoint"),
+        pytest.param(
+            frozenset({"a", "b", "c"}),
+            frozenset({"a", "b", "c"}),
+            id="identical",
+        ),
+        pytest.param(
+            frozenset({"a", "b"}),
+            frozenset({"a", "b", "c", "d"}),
+            id="subset",
+        ),
+    ],
+)
+def test_jaccard_matches_the_reference_formula_on_edge_pairs(
+    left: frozenset, right: frozenset
+) -> None:
+    assert schema_mod._jaccard(left, right) == _reference_jaccard(left, right)
+
+
+@pytest.mark.parametrize(
+    ("size", "shared", "threshold"),
+    [(63, 56, 0.8), (117, 104, 0.8), (126, 112, 0.8), (133, 126, 0.9)],
+)
+def test_jaccard_matches_the_reference_formula_on_exact_threshold_pairs(
+    size: int, shared: int, threshold: float
+) -> None:
+    common = frozenset(f"k{index:03d}" for index in range(shared))
+    left = common | frozenset(f"k{index:03d}" for index in range(shared, size))
+    right = common | frozenset(
+        f"k{index:03d}" for index in range(size, 2 * size - shared)
+    )
+
+    assert _reference_jaccard(left, right) == pytest.approx(threshold)
+    assert schema_mod._jaccard(left, right) == _reference_jaccard(left, right)
 
 
 def test_boundary_similarity_pairs_still_cluster() -> None:

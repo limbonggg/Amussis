@@ -323,6 +323,7 @@ class RuntimeContext:
     path_memo: PathMemo = field(default_factory=PathMemo)
     cache_enabled: bool = False
     treesitter_parse_cache: object | None = None
+    python_ast_cache: object | None = None
     source_file_cache: SourceFileCache = field(
         default_factory=lambda: SourceFileCache(max_entries=16)
     )
