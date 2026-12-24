@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 ROSLYN_CAPABILITIES = ("cli",)
 ROSLYN_ANALYSIS_FAILED_REASON = "roslyn_analysis_failed"
 ROSLYN_EDGE_LIMIT_REASON = "roslyn_edge_limit"
-ROSLYN_EDGE_LIMIT_PREFIX = "the Roslyn report exceeded the"
+ROSLYN_EDGE_LIMIT_PREFIX = "the Roslyn report exceeded the edge budget"
 _ROSLYN_MAX_EDGES_ENV = "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES"
 _DEFAULT_ROSLYN_TIMEOUT_SECONDS = 20
 _MIB_BYTES = 1 << 20
@@ -83,7 +83,7 @@ def _parse_roslyn_graph_payload(
     """Parse Roslyn JSON payload into the shared graph format."""
     edge_map: dict[str, set[str]] = defaultdict(set)
     max_edges = _resolve_env_int(_ROSLYN_MAX_EDGES_ENV, _DEFAULT_ROSLYN_MAX_EDGES)
-    edge_limit = f"{ROSLYN_EDGE_LIMIT_PREFIX} edge budget ({_ROSLYN_MAX_EDGES_ENV}="
+    edge_limit = f"{ROSLYN_EDGE_LIMIT_PREFIX} ({_ROSLYN_MAX_EDGES_ENV}="
     edge_count = 0
 
     files = payload.get("files")

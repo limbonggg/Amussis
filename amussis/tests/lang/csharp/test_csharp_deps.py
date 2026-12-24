@@ -857,6 +857,38 @@ def test_edge_limit_roslyn_analysis_records_coupling_coverage(tmp_path, monkeypa
     )
 
 
+def test_output_budget_failure_is_not_misclassified_as_edge_limit(tmp_path, monkeypatch):
+    """Output-cap fallback keeps the generic Roslyn failure reason."""
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    monkeypatch.setattr(
+        csharp_deps,
+        "_build_dep_graph_roslyn",
+        lambda *a, **k: (None, "the Roslyn report exceeded the output budget"),
+    )
+
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    csharp_phases.phase_coupling(tmp_path, lang)
+
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["reason"] == "roslyn_analysis_failed"
+        assert "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES" not in record["remediation"]
+        assert "output budget" in record["summary"]
+
+
 def test_empty_roslyn_report_records_no_coupling_coverage(tmp_path, monkeypatch):
     """A valid empty Roslyn report is a clean analysis, not a fallback."""
     from amussis.languages.csharp import phases as csharp_phases
