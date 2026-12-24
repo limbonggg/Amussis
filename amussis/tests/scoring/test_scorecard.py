@@ -524,7 +524,11 @@ def _stub_scorecard_metadata(monkeypatch, project_name="owner/demo"):
     )
 
 class _LegacyLatin1Font:
-    """Pillow 9 default-font protocol: Latin-1, no modern metric methods."""
+    """Pillow 9 default-font protocol: Latin-1, no modern metric methods.
+
+    Simulates hosts that run a Pillow older than the ``scorecard`` extra's
+    Pillow>=13 floor, where the production bitmap fallback stays active.
+    """
 
     def __init__(self, delegate):
         self._delegate = delegate
@@ -564,6 +568,7 @@ class _LegacyLatin1Font:
 
 
 def _install_legacy_latin1_default_font(monkeypatch):
+    """Simulate Pillow 9's default font and ImageDraw protocol on modern Pillow."""
     image_font_mod = pytest.importorskip("PIL.ImageFont")
     image_draw_mod = pytest.importorskip("PIL.ImageDraw")
     import amussis.app.output.scorecard_parts.theme as theme_mod
