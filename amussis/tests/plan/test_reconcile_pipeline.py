@@ -350,6 +350,42 @@ def test_reconcile_detaches_suppressed_ids_from_action_references() -> None:
     assert detach_log[-1]["detail"]["reason"] == "suppressed finding"
 
 
+def test_reconcile_tombstones_closed_suppressed_action_references() -> None:
+    """Closed suppressed references keep their superseded audit tombstone."""
+    suppressed_id = "unused::a.py::old"
+    state = {
+        "work_items": {
+            suppressed_id: {
+                "id": suppressed_id,
+                "detector": "unused",
+                "status": "fixed",
+                "file": "a.py",
+                "tier": 3,
+                "confidence": "high",
+                "summary": suppressed_id,
+                "detail": {},
+                "suppressed": True,
+            }
+        },
+        "scan_count": 1,
+    }
+    plan = empty_plan()
+    plan["queue_order"] = [suppressed_id]
+    plan["promoted_ids"] = [suppressed_id]
+    plan["clusters"] = {
+        "manual/stale": {"name": "manual/stale", "issue_ids": [suppressed_id]}
+    }
+
+    result = reconcile_plan_after_scan(plan, state)
+
+    assert suppressed_id not in plan["queue_order"]
+    assert suppressed_id not in plan["promoted_ids"]
+    assert plan["clusters"]["manual/stale"]["issue_ids"] == []
+    assert plan["superseded"][suppressed_id]["status"] == "superseded"
+    assert suppressed_id in result.superseded
+    assert suppressed_id not in plan["skipped"]
+
+
 def test_live_planned_queue_empty_ignores_skipped_items() -> None:
     plan = empty_plan()
     plan["queue_order"] = ["unused::a"]

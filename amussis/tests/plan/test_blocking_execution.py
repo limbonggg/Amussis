@@ -226,3 +226,52 @@ def test_subjective_visibility_excludes_unqueued_auto_queue_blocker() -> None:
     policy = compute_subjective_visibility(narrow_state, plan=_queued_mechanical_plan())
 
     assert policy.objective_count == 1
+
+
+def test_suppressed_queued_objective_is_not_returned_by_fallback() -> None:
+    """The no-substantive fallback must not revive a suppressed objective."""
+    plan = _queued_mechanical_plan()
+    other_id = "exports::src/app.py::public_api"
+
+    assert executable_objective_ids(
+        {_MECHANICAL_ID, other_id},
+        plan,
+        suppressed_ids={_MECHANICAL_ID},
+    ) == {other_id}
+    assert executable_objective_ids(
+        {_MECHANICAL_ID},
+        plan,
+        suppressed_ids={_MECHANICAL_ID},
+    ) == set()
+    assert executable_objective_ids(
+        {_MECHANICAL_ID, other_id},
+        None,
+        suppressed_ids={_MECHANICAL_ID},
+    ) == {other_id}
+
+
+def test_suppressed_judgment_objective_is_not_executable() -> None:
+    """Suppression removes judgment findings from the unconditional set."""
+    plan = _queued_mechanical_plan()
+
+    result = executable_objective_ids(
+        {_T4_JUDGMENT_ID, _MECHANICAL_ID},
+        plan,
+        suppressed_ids={_T4_JUDGMENT_ID},
+    )
+
+    assert result == {_MECHANICAL_ID}
+
+
+def test_suppressed_always_executable_id_is_not_executable() -> None:
+    """Suppression wins over always-executable blocker membership."""
+    plan = _queued_mechanical_plan()
+
+    result = executable_objective_ids(
+        {_T4_AUTO_QUEUE_ID, _MECHANICAL_ID},
+        plan,
+        suppressed_ids={_T4_AUTO_QUEUE_ID},
+        always_executable_ids={_T4_AUTO_QUEUE_ID},
+    )
+
+    assert result == {_MECHANICAL_ID}

@@ -81,6 +81,7 @@ def show_empty_queue(
     cluster_reason: str | None = None,
     status: str = "open",
     full_queue_total: int | None = None,
+    command_name: str = "next",
 ) -> bool:
     del target_strict
     if queue.get("items"):
@@ -130,9 +131,10 @@ def show_empty_queue(
         return True
     view_total = queue.get("total") or 0
     if view_total:
+        surface = "backlog" if command_name == "backlog" else "queue"
         item_word = "item" if view_total == 1 else "items"
         print(colorize(
-            f"\n  Nothing shown: this page is empty, but the queue still has "
+            f"\n  Nothing shown: this page is empty, but the {surface} still has "
             f"{view_total} {item_word}.",
             "yellow",
         ))
@@ -140,6 +142,14 @@ def show_empty_queue(
             "  Pass a positive --count, or omit it, to see them.",
             "dim",
         ))
+        return True
+    if command_name == "backlog":
+        suffix = (
+            f" Strict score: {display_score_int(float(strict))}/100"
+            if strict is not None
+            else ""
+        )
+        print(colorize(f"\n  No backlog items.{suffix}", "green"))
         return True
     if plan_start_strict is not None and strict is not None:
         frozen_shown = display_score(float(plan_start_strict))

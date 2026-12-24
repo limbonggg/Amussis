@@ -820,3 +820,41 @@ def test_serialize_cluster_member_carries_hotspot() -> None:
 
     assert members[0]["behavioral_hotspot"] == 1.5
     assert "behavioral_hotspot" not in members[1]
+
+
+def test_north_star_blocker_verb_agrees_with_count(capsys) -> None:
+    """A single open blocker takes the singular verb; many take plural."""
+    from amussis.app.commands.next import render_nudges as nudges_mod
+
+    nudges_mod._render_north_star(
+        strict_score=100.0, target_strict_score=100.0, blocking_open=1
+    )
+    singular = _strip_ansi(capsys.readouterr().out)
+    assert singular.strip().endswith("1 open blocker remains")
+
+    nudges_mod._render_north_star(
+        strict_score=100.0, target_strict_score=100.0, blocking_open=3
+    )
+    plural = _strip_ansi(capsys.readouterr().out)
+    assert plural.strip().endswith("3 open blockers remain")
+
+
+def test_show_empty_queue_backlog_copy_does_not_claim_nothing_to_do(capsys) -> None:
+    """An empty backlog names the backlog, not project-wide idleness."""
+    support_mod.show_empty_queue({"items": []}, 91.0, command_name="backlog")
+    backlog_out = _strip_ansi(capsys.readouterr().out)
+    assert "No backlog items." in backlog_out
+    assert "Strict score: 91/100" in backlog_out
+    assert "Nothing to do!" not in backlog_out
+
+    support_mod.show_empty_queue(
+        {"items": []}, 91.0, scope="missing", command_name="backlog"
+    )
+    filtered_out = _strip_ansi(capsys.readouterr().out)
+    assert "No items match scope 'missing'." in filtered_out
+    assert "No backlog items." not in filtered_out
+
+    support_mod.show_empty_queue({"items": []}, 91.0)
+    next_out = _strip_ansi(capsys.readouterr().out)
+    assert "Nothing to do!" in next_out
+    assert "No backlog items." not in next_out

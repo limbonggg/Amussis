@@ -264,23 +264,23 @@ def test_override_resolve_cmd_attest_is_recorded_as_note(monkeypatch) -> None:
     monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
 
-    override_resolve_cmd_mod.cmd_plan_resolve(
-        argparse.Namespace(
-            patterns=["i1"],
-            attest=attestation,
-            note=None,
-            confirm=False,
-            force_resolve=False,
-            state=None,
-            lang=None,
-            path=".",
-            exclude=None,
-        )
+    args = argparse.Namespace(
+        patterns=["i1"],
+        attest=attestation,
+        note=None,
+        confirm=False,
+        force_resolve=False,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
     )
+    override_resolve_cmd_mod.cmd_plan_resolve(args)
 
     assert len(delegated) == 1
     assert delegated[0].note == attestation
     assert delegated[0].attest == attestation
+    assert args.note is None
 
 
 def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -> None:
@@ -477,6 +477,7 @@ def test_resolve_workflow_patterns_refuses_mixed_batch_atomically(
     plan = {
         "queue_order": ["workflow::run-scan"],
         "clusters": {},
+        "refresh_state": {"postflight_scan_completed_at_scan_count": 1},
     }
     calls: list[tuple[str, list[str]]] = []
 
@@ -665,7 +666,11 @@ def test_cmd_plan_resolve_refuses_mixed_real_and_synthetic_batch(
 ) -> None:
     """A bogus synthetic id in a batch with a real pattern refuses the whole
     batch: the real issues are not resolved either."""
-    plan = {"queue_order": ["workflow::run-scan"], "clusters": {}}
+    plan = {
+        "queue_order": ["workflow::run-scan"],
+        "clusters": {},
+        "refresh_state": {"postflight_scan_completed_at_scan_count": 1},
+    }
     calls: list[tuple[str, list[str]]] = []
     resolve_calls: list[argparse.Namespace] = []
 

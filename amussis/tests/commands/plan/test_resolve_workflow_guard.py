@@ -35,6 +35,42 @@ def test_completed_run_scan_row_left_in_queue_order_is_not_active() -> None:
     assert refuse_active_run_scan(plan, [_RUN_SCAN]) is None
 
 
+def test_pending_run_scan_not_in_queue_refuses_before_pattern_expansion(
+    monkeypatch,
+) -> None:
+    plan = {"queue_order": [], "clusters": {}, "refresh_state": {}}
+    calls: list[str] = []
+
+    monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(
+        resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {}
+    )
+    monkeypatch.setattr(
+        workflow_resolution_mod,
+        "purge_ids",
+        lambda *_a, **_k: calls.append("purge"),
+    )
+    monkeypatch.setattr(
+        resolve_workflow_mod,
+        "save_plan",
+        lambda *_a, **_k: calls.append("save"),
+    )
+    args = argparse.Namespace(
+        force_resolve=False, state=None, lang=None, path=".", exclude=None
+    )
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        resolve_workflow_mod.resolve_workflow_patterns(
+            args,
+            synthetic_ids=[_RUN_SCAN],
+            real_patterns=[],
+            note=None,
+        )
+
+    assert "amussis scan" in excinfo.value.message
+    assert calls == []
+
+
 def test_stale_completed_run_scan_resolves_instead_of_refusing(
     monkeypatch, capsys
 ) -> None:

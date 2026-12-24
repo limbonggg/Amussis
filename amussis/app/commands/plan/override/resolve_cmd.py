@@ -178,7 +178,6 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     # instead of refusing an invocation the help advertises.
     if (not note or not note.strip()) and validate_attestation(attestation):
         note = attestation
-        args.note = note
 
     if getattr(args, "confirm", False):
         if not note or not note.strip():

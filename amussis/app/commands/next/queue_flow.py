@@ -288,7 +288,7 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
         _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
     _show_empty_queue(
         queue,
-        strict_score,
+        strict_score, command_name=command_name,
         plan_start_strict=plan_start_strict,
         plan_start_qualification=plan_start_qualification(plan_for_queue),
         target_strict=target_strict,

@@ -165,17 +165,20 @@ def executable_objective_ids(
     through reconcile), but nothing serves them, so they are not
     substantive ownership: counting them gated every objective out of
     execution and left ``next`` advising a scan that could not repair
-    the queue. Stale or sibling-owned entries stay substantive (the
+    the queue. They are excluded from every returned set (queued,
+    judgment, always-executable, and the no-queue fallback) so no branch
+    can serve them. Stale or sibling-owned entries stay substantive (the
     caller cannot prove they are unservable), draining into postflight
     instead of broadening execution. Callers without state keep the
     empty default.
 
     *always_executable_ids* adds blocker findings to the unconditional
     executable set, just like judgment findings. Only IDs in
-    *all_objective_ids* are eligible, and skipped IDs remain excluded.
+    *all_objective_ids* are eligible, and skipped and suppressed IDs
+    remain excluded.
     """
     if not isinstance(plan, dict):
-        return set(all_objective_ids)
+        return set(all_objective_ids) - suppressed_ids
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     queued_entries = {
         issue_id
@@ -198,14 +201,16 @@ def executable_objective_ids(
         issue_id
         for issue_id in all_objective_ids
         if is_judgment_detector(issue_id.partition("::")[0])
-    } - skipped_ids
-    always = (set(always_executable_ids) & all_objective_ids) - skipped_ids
+    } - skipped_ids - suppressed_ids
+    always = (
+        (set(always_executable_ids) & all_objective_ids) - skipped_ids - suppressed_ids
+    )
     unconditional = judgment | always
     queued_objective_ids = (all_objective_ids & queued_entries) - suppressed_ids
     if queued_objective_ids:
         return queued_objective_ids | unconditional
     if not substantive_ids:
-        return set(all_objective_ids) - skipped_ids
+        return set(all_objective_ids) - skipped_ids - suppressed_ids
     return unconditional
 
 

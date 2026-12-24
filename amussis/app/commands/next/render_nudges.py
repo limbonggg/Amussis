@@ -146,10 +146,13 @@ def _render_north_star(
     if blocking_open > 0:
         # The documented stop rule is target AND no open blockers: a met
         # target is not "done" while a tier-4/security finding is open.
-        blockers = "blocker" if blocking_open == 1 else "blockers"
+        verb = "remains" if blocking_open == 1 else "remain"
         print(
             colorize(
-                f"\n  North star: strict {display_score_int(strict_shown)}/100 meets target {target_strict_score:.1f}, but {blocking_open} open {blockers} remain",
+                "\n  North star: strict "
+                f"{display_score_int(strict_shown)}/100 meets target "
+                f"{target_strict_score:.1f}, but "
+                f"{pluralize(blocking_open, 'open blocker')} {verb}",
                 "yellow",
             )
         )

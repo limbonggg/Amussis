@@ -422,6 +422,45 @@ def test_build_and_render_backlog_queue_reports_empty_scope(capsys) -> None:
     assert "Nothing to do!" not in out
 
 
+def test_build_and_render_backlog_queue_empty_does_not_claim_nothing_to_do(
+    capsys,
+) -> None:
+    """An empty backlog is not an empty execution queue."""
+    planned = _issue(
+        "unused::src/a.py::planned",
+        detector="unused",
+        summary="Planned issue",
+    )
+    plan = empty_plan()
+    plan["queue_order"] = [planned["id"]]
+
+    written: list[dict] = []
+    queue_flow_mod.build_and_render_backlog_queue(
+        _args(),
+        state={
+            "issues": {planned["id"]: planned},
+            "dimension_scores": {},
+            "scan_path": ".",
+            "potentials": {},
+            "scan_count": 0,
+        },
+        config=ConfigView.from_mapping({}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
+            load_plan_fn=lambda: plan,
+            build_work_queue_fn=queue_flow_mod.build_backlog_queue,
+            write_query_fn=lambda payload: written.append(payload),
+        ),
+    )
+
+    out = capsys.readouterr().out
+    assert written[0]["items"] == []
+    assert "Backlog: 0 items" in out
+    assert "No backlog items." in out
+    assert "Nothing to do!" not in out
+    assert "Queue cleared!" not in out
+
+
 def test_build_and_render_backlog_queue_hides_execution_prompt(capsys) -> None:
     written: list[dict] = []
     item = {

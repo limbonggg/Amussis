@@ -81,3 +81,4 @@ def test_unknown_id_error_names_plan_promote(tmp_path: Path) -> None:
     assert applied.returncode == 2, applied.stdout + applied.stderr
     assert _ISSUE_ID in applied.stderr
     assert "plan promote <id> top" in applied.stderr
+    assert "one id per command" not in applied.stderr

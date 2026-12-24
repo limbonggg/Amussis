@@ -429,8 +429,10 @@ def _resolve_workflow_patterns_locked(
     force = getattr(args, "force_resolve", False)
     save_once = save_transaction or PlanSaveTransaction(save_plan)
 
+    refuse_active_run_scan(plan, synthetic_ids)
     resolvable = resolvable_synthetic_ids(plan)
     synthetic_ids = expand_synthetic_patterns(synthetic_ids, resolvable)
+    refuse_active_run_scan(plan, synthetic_ids)
 
     blocked_map = blocked_triage_stages(plan)
     for synthetic_id in synthetic_ids:
@@ -458,8 +460,6 @@ def _resolve_workflow_patterns_locked(
         state = state_mod.load_state(state_path(args))
     if real_patterns:
         preflight_real_patterns(plan, real_patterns, state=state)
-
-    refuse_active_run_scan(plan, synthetic_ids)
 
     gated_ids = [
         synthetic_id

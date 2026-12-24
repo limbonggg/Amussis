@@ -14,8 +14,10 @@ import argparse
 
 import pytest
 
+from amussis.app.commands.resolve import cmd as resolve_cmd_mod
 from amussis.app.commands.resolve.apply import _resolve_all_patterns
-from amussis.app.commands.resolve.cmd import _refuse_protected_targets
+from amussis.app.commands.resolve.cmd import _refuse_protected_targets, _run_guards
+from amussis.engine._plan.schema import empty_plan
 from amussis.app.commands.resolve.plan_load import (
     DegradedPlanWarningState,
     ResolvePlanAccess,
@@ -149,6 +151,34 @@ def test_resolve_all_patterns_expands_cluster_from_locked_state_plan() -> None:
     assert resolved == [kept["id"]]
     assert state["work_items"][kept["id"]]["status"] == "fixed"
     assert state["work_items"][removed["id"]]["status"] == "open"
+
+
+def test_queue_order_guard_reads_locked_state_plan(monkeypatch) -> None:
+    first = _issue("unused", "src/first.py", "first", "first")
+    second = _issue("unused", "src/second.py", "second", "second")
+    state = empty_state()
+    state["work_items"] = {first["id"]: first, second["id"]: second}
+    locked_plan = empty_plan()
+    locked_plan["queue_order"] = [first["id"], second["id"]]
+    state["plan"] = locked_plan
+    stale_plan = empty_plan()
+    stale_plan["queue_order"] = [second["id"], first["id"]]
+    pre_lock = _access(stale_plan)
+    args = argparse.Namespace(
+        patterns=[second["id"]],
+        status="fixed",
+        note="done",
+        force_resolve=False,
+        attest="",
+    )
+    monkeypatch.setattr(
+        resolve_cmd_mod, "require_triage_current_or_exit", lambda **_kwargs: None
+    )
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        _run_guards(state, args, plan_access=pre_lock, protected_ids=set())
+
+    assert "Queue order guard refused" in excinfo.value.message
 
 
 def test_resolve_all_patterns_keeps_degraded_fallback_without_embedded_plan(

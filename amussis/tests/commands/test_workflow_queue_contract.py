@@ -81,8 +81,10 @@ def test_next_run_scan_offers_action_not_resolve(
         ],
     )
     resolve_output = capsys.readouterr()
-    assert resolve_exit == 2
-    assert "Unknown synthetic id(s)" in resolve_output.out + resolve_output.err
+    assert resolve_exit == 3
+    combined = resolve_output.out + resolve_output.err
+    assert "amussis scan" in combined
+    assert "Unknown synthetic id(s)" not in combined
 
 
 def test_plan_queue_top_zero_exposes_complete_stable_id(

@@ -116,16 +116,17 @@ def _run_guards(
     The guards read the document the write door just loaded under the lock, so
     they cannot approve a queue head that a concurrent command already changed.
     """
+    locked_plan_access = _state_plan_access(state, plan_access)
     if args.status == Status.FIXED:
         _refuse_protected_targets(
-            state, args, plan_access=plan_access, protected_ids=protected_ids
+            state, args, plan_access=locked_plan_access, protected_ids=protected_ids
         )
     if not getattr(args, "force_resolve", False):
         if _check_queue_order_guard(
             state,
             args.patterns,
             args.status,
-            plan_access=plan_access,
+            plan_access=locked_plan_access,
         ):
             raise PlanGateBlockedError(
                 "Queue order guard refused the resolve; clear the queue head first."
@@ -134,7 +135,12 @@ def _run_guards(
     if args.status == Status.FIXED:
         require_triage_current_or_exit(
             state=state,
-            plan=plan_access.plan if isinstance(plan_access.plan, dict) and not plan_access.degraded else None,
+            plan=(
+                locked_plan_access.plan
+                if isinstance(locked_plan_access.plan, dict)
+                and not locked_plan_access.degraded
+                else None
+            ),
             patterns=args.patterns,
             bypass=bool(getattr(args, "force_resolve", False)),
             attest=getattr(args, "attest", "") or "",
