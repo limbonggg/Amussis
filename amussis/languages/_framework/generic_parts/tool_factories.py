@@ -98,11 +98,16 @@ def _record_tool_failure_coverage(
     error_kind = result.error_kind or "error"
     summary = f"{label} tooling unavailable ({error_kind})"
     if error_kind == "output_truncated":
-        summary = f"{summary}: {output_truncated_message(tool=label)}"
+        summary = f"{summary}: {output_truncated_message()}"
         remediation = TOOL_OUTPUT_CAP_REMEDY
     elif error_kind == TOOL_EXECUTION_REFUSED_KIND and result.message:
         # A consent refusal's remediation is the refusal itself: it names the
         # exact --allow-tool-execution flag(s) that would let the tool run.
+        remediation = result.message
+    elif error_kind == "unsafe_tool_invocation" and result.message:
+        # A refused batch shim's message carries the shim guidance (use a
+        # native executable); surface it in both the summary and remedy.
+        summary = f"{summary}: {result.message}"
         remediation = result.message
     else:
         remediation = "Install/fix the tool command and rerun scan."

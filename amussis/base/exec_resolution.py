@@ -284,8 +284,6 @@ def _quote_cmd_argument(arg: str) -> str:
     """Double-quote *arg* using the shim quoting rule and MSVC escaping."""
     if not _cmd_quotes_argument(arg):
         return arg
-    if '"' in arg:
-        return subprocess.list2cmdline([arg])
     trailing = len(arg) - len(arg.rstrip("\\"))
     return f'"{arg}' + ("\\" * trailing if trailing else "") + '"'
 

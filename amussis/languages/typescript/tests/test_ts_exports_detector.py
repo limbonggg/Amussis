@@ -392,6 +392,8 @@ def test_knip_truncated_output_is_error_not_clean(tmp_path):
     coverage = status.coverage()
     assert coverage is not None
     assert coverage.reason == "output_truncated"
+    assert coverage.summary.startswith("knip output exceeded")
+    assert coverage.summary.count("exceeded") == 1
     assert str(LARGE_MAX_OUTPUT_BYTES) in coverage.summary
     assert "narrow the scan scope" in coverage.remediation
     assert "--exclude" in coverage.remediation
@@ -445,6 +447,7 @@ def test_knip_cap_is_raised_and_truncation_is_error_not_clean(
     assert covered is not None
     assert covered.reason == "output_truncated"
     assert "4-byte cap" in covered.summary
+    assert covered.summary.count("exceeded") == 1
 
 
 def test_knip_report_paths_resolve_against_the_run_root(tmp_path):

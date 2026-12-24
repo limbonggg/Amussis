@@ -38,7 +38,7 @@ from typing import Literal
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
+from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, UnsafeToolInvocationError, run_bounded
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import DetectorCoverageStatus
@@ -388,7 +388,7 @@ def _run_bandit(
     except subprocess.TimeoutExpired:
         logger.debug("bandit: timed out after %ds", timeout)
         return BanditScanResult([], 0, BanditRunStatus(state="timeout", detail=f"timeout={timeout}s"))
-    except (OSError, ValueError) as exc:
+    except (OSError, UnsafeToolInvocationError) as exc:
         logger.debug("bandit: execution error: %s", exc)
         return BanditScanResult([], 0, BanditRunStatus(state="error", detail=str(exc)))
 

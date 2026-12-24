@@ -9,6 +9,7 @@ parse of the kept prefix.
 from __future__ import annotations
 
 import json
+import logging
 import shlex
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import pytest
 import amussis.languages.csharp.detectors.deps as deps_mod
 from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.languages.csharp.detectors.deps import (
+    ROSLYN_EDGE_LIMIT_PREFIX,
     _build_dep_graph_roslyn,
     build_dep_graph,
     build_dep_graph_with_status,
@@ -339,9 +341,10 @@ def test_untrusted_roslyn_cli_refused_before_spawn(tmp_path, monkeypatch, allowe
         allowed_tool_capabilities=allowed,
     )
     with runtime_scope(runtime):
-        graph, _reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+        graph, reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
 
     assert graph is None
+    assert reason is None
     assert calls == []
 
 
@@ -370,3 +373,93 @@ def test_untrusted_roslyn_allowed_invokes_existing_runner(tmp_path, monkeypatch)
         _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
 
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("shape", ["files", "edges"])
+def test_roslyn_edge_limit_reports_edge_budget_failure(tmp_path, monkeypatch, shape):
+    source = (tmp_path / "Program.cs").resolve()
+    targets = [str((tmp_path / name).resolve()) for name in ("A.cs", "B.cs")]
+    if shape == "files":
+        payload = {"files": [{"file": str(source), "imports": targets}]}
+    else:
+        payload = {
+            "edges": [
+                {"source": str(source), "target": target} for target in targets
+            ]
+        }
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_MAX_EDGES", "1")
+    monkeypatch.setattr(
+        deps_mod,
+        "run_bounded",
+        lambda *a, **k: _proc(json.dumps(payload).encode("utf-8")),
+    )
+
+    graph, reason = _build_dep_graph_roslyn(tmp_path)
+
+    assert graph is None
+    assert reason is not None
+    assert reason.startswith(ROSLYN_EDGE_LIMIT_PREFIX)
+    assert "edge budget" in reason
+    assert "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES=1" in reason
+
+
+@pytest.mark.parametrize("payload", [b'{"files": []}', b'{"edges": []}'])
+def test_roslyn_empty_report_is_clean_not_fallback(tmp_path, monkeypatch, payload):
+    _write_heuristic_sources(tmp_path)
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+    monkeypatch.setattr(deps_mod, "run_bounded", lambda *a, **k: _proc(payload))
+
+    graph, failure = _build_dep_graph_roslyn(tmp_path)
+    assert graph == {}
+    assert failure is None
+
+    graph, failure = build_dep_graph_with_status(tmp_path)
+
+    assert graph == {}
+    assert failure is None
+
+
+def test_untrusted_unparseable_roslyn_template_refused_before_argv(
+    tmp_path, monkeypatch
+):
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+    calls: list = []
+    built: list = []
+
+    def _record_build(*args, **kwargs):
+        built.append(args)
+        return None
+
+    monkeypatch.setattr(deps_mod, "_build_roslyn_command", _record_build)
+    monkeypatch.setattr(
+        deps_mod, "run_bounded", lambda *a, **k: calls.append(a)
+    )
+    runtime = RuntimeContext(project_root=tmp_path, untrusted_project=True)
+    with runtime_scope(runtime):
+        result = _build_dep_graph_roslyn(tmp_path, 'cmd "unterminated')
+
+    assert result == (None, None)
+    assert built == []
+    assert calls == []
+
+
+def test_build_dep_graph_logs_static_fallback_warning(tmp_path, monkeypatch, caplog):
+    program, service = _write_heuristic_sources(tmp_path)
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn")
+    monkeypatch.setattr(
+        deps_mod,
+        "run_bounded",
+        lambda *a, **k: _proc(b"", returncode=1, stderr=b"failed"),
+    )
+    caplog.set_level(logging.WARNING, logger=deps_mod.__name__)
+
+    graph = build_dep_graph(tmp_path)
+
+    _assert_heuristic_edge(graph, program, service)
+    assert any(
+        "the Roslyn command exited with status 1" in record.getMessage()
+        and "static fallback" in record.getMessage()
+        for record in caplog.records
+    )

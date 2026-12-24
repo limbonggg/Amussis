@@ -14,6 +14,7 @@ import pytest
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.process_runner import UnsafeToolInvocationError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, FileZoneMap, Zone
 from amussis.languages.python import _security
@@ -113,6 +114,30 @@ def test_to_security_entry_honors_bare_ruff_noqa(tmp_path):
         _result_for_file(src), _StubZoneMap(Zone.PRODUCTION)
     )
     assert entry is None
+
+
+def test_unexpected_value_error_from_runner_propagates(tmp_path, monkeypatch):
+    """Programming errors from run_bounded must not become error scan status."""
+    def _boom(*_args, **_kwargs):
+        raise ValueError("bad run_bounded argument")
+
+    monkeypatch.setattr(adapter_mod, "run_bounded", _boom)
+
+    with pytest.raises(ValueError, match="bad run_bounded argument"):
+        adapter_mod.detect_with_bandit_result(tmp_path, zone_map=None)
+
+
+def test_unsafe_tool_invocation_maps_to_error_status(tmp_path, monkeypatch):
+    """The spawn-seam refusal remains a covered execution error for bandit."""
+    def _refuse(*_args, **_kwargs):
+        raise UnsafeToolInvocationError("batch shim refused")
+
+    monkeypatch.setattr(adapter_mod, "run_bounded", _refuse)
+
+    result = adapter_mod.detect_with_bandit_result(tmp_path, zone_map=None)
+
+    assert result.status.state == "error"
+    assert "batch shim refused" in result.status.detail
 
 
 def test_to_security_entry_ignores_noqa_for_unrelated_code(tmp_path):

@@ -198,14 +198,12 @@ class KnipRunStatus:
                 reason="empty_output",
             )
 
-        detail = f" ({self.detail})" if self.detail else ""
         if self.state == "output_truncated":
-            summary = (
-                "knip output exceeded the size cap and was truncated — this "
-                f"tree's dead exports were not checked{detail}."
-            )
+            lead = self.detail or "knip output was truncated"
+            summary = f"{lead} — this tree's dead exports were not checked."
             remediation, reason = TOOL_OUTPUT_CAP_REMEDY, "output_truncated"
         else:
+            detail = f" ({self.detail})" if self.detail else ""
             summary = (
                 f"knip failed to execute — dead exports were not checked{detail}."
             )

@@ -118,10 +118,9 @@ def _diagnostic_entry(
     line: object,
     message: object,
     *,
-    parser_name: str,
     detail: dict | None = None,
-) -> dict:
-    """Validate one parsed diagnostic and shape it as a tool entry."""
+) -> dict | None:
+    """Shape one parsed diagnostic; an incomplete row returns ``None``."""
     number = _coerce_line(line)
     if not (
         isinstance(filename, str)
@@ -130,7 +129,7 @@ def _diagnostic_entry(
         and isinstance(message, str)
         and message
     ):
-        raise ToolParserError(f"{parser_name} row has no file, line or message")
+        return None
     entry: dict = {"file": filename, "line": number, "message": message}
     if detail:
         entry["detail"] = detail
@@ -147,14 +146,13 @@ def parse_hlint(output: str, scan_path: Path) -> list[dict]:
     for item in data:
         if not isinstance(item, dict):
             raise ToolParserError("hlint idea must be a JSON object")
-        entries.append(
-            _diagnostic_entry(
-                item.get("file"),
-                item.get("startLine"),
-                item.get("hint"),
-                parser_name="hlint",
-            )
+        entry = _diagnostic_entry(
+            item.get("file"),
+            item.get("startLine"),
+            item.get("hint"),
         )
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 
@@ -171,22 +169,22 @@ def parse_clj_kondo(output: str, scan_path: Path) -> list[dict]:
     for finding in findings:
         if not isinstance(finding, dict):
             raise ToolParserError("clj-kondo finding must be a JSON object")
-        entries.append(
-            _diagnostic_entry(
-                finding.get("filename"),
-                finding.get("row"),
-                finding.get("message"),
-                parser_name="clj-kondo",
-            )
+        entry = _diagnostic_entry(
+            finding.get("filename"),
+            finding.get("row"),
+            finding.get("message"),
         )
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 
 def parse_psscriptanalyzer(output: str, scan_path: Path) -> list[dict]:
     """Parse PSScriptAnalyzer diagnostics serialized by ``ConvertTo-Json``.
 
-    ``ScriptPath`` is the full path; ``ScriptName`` alone is a basename and
-    would collapse findings from different directories onto one file.
+    Only ``ScriptPath`` identifies the source file: ``ScriptName`` is a
+    basename and would collapse findings from different directories onto one
+    file, so a row without ``ScriptPath`` (or any incomplete row) is skipped.
     """
     del scan_path
     data = _load_json_output(output, parser_name="psscriptanalyzer")
@@ -197,15 +195,14 @@ def parse_psscriptanalyzer(output: str, scan_path: Path) -> list[dict]:
         if not isinstance(item, dict):
             raise ToolParserError("PSScriptAnalyzer diagnostic must be a JSON object")
         rule = item.get("RuleName")
-        entries.append(
-            _diagnostic_entry(
-                item.get("ScriptPath") or item.get("ScriptName"),
-                item.get("Line"),
-                item.get("Message"),
-                parser_name="PSScriptAnalyzer",
-                detail={"rule": rule} if isinstance(rule, str) and rule else None,
-            )
+        entry = _diagnostic_entry(
+            item.get("ScriptPath"),
+            item.get("Line"),
+            item.get("Message"),
+            detail={"rule": rule} if isinstance(rule, str) and rule else None,
         )
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 

@@ -168,18 +168,36 @@ class TestHlint:
     def test_empty_array_is_clean(self, tmp_path):
         assert PARSERS["hlint"]("[]", tmp_path) == []
 
-    @pytest.mark.parametrize(
-        "output",
-        [
-            "{}",
-            '[{"file": "src/Main.hs"}]',
-            '[{"file": "src/Main.hs", "startLine": 4}]',
-            "[1]",
-        ],
-    )
+    @pytest.mark.parametrize("output", ["{}", "[1]"])
     def test_wrong_shape_fails_closed(self, tmp_path, output):
         with pytest.raises(ToolParserError):
             PARSERS["hlint"](output, tmp_path)
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            '[{"file": "src/Main.hs"}]',
+            '[{"file": "src/Main.hs", "startLine": 4}]',
+        ],
+    )
+    def test_incomplete_rows_are_skipped(self, tmp_path, output):
+        assert PARSERS["hlint"](output, tmp_path) == []
+
+    def test_valid_idea_survives_incomplete_siblings(self, tmp_path):
+        output = json.dumps(
+            [
+                {"file": "src/Main.hs", "startLine": None, "hint": "No line"},
+                {
+                    "file": "src/Main.hs",
+                    "startLine": 4,
+                    "hint": "Redundant bracket",
+                },
+                {"file": "src/Main.hs", "startLine": 9},
+            ]
+        )
+        assert PARSERS["hlint"](output, tmp_path) == [
+            {"file": "src/Main.hs", "line": 4, "message": "Redundant bracket"}
+        ]
 
     def test_finding_surfaces_through_the_phase(self, monkeypatch, tmp_path):
         issues, signals = _run_phase(
@@ -215,18 +233,47 @@ class TestCljKondo:
 
     @pytest.mark.parametrize(
         "output",
-        [
-            "[]",
-            "{}",
-            '{"findings": {}}',
-            '{"findings": [{"filename": "a.clj"}]}',
-            '{"findings": [{"filename": "a.clj", "row": 1}]}',
-            '{"findings": ["oops"]}',
-        ],
+        ["[]", "{}", '{"findings": {}}', '{"findings": ["oops"]}'],
     )
     def test_wrong_shape_fails_closed(self, tmp_path, output):
         with pytest.raises(ToolParserError):
             PARSERS["clj_kondo"](output, tmp_path)
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            '{"findings": [{"filename": "a.clj"}]}',
+            '{"findings": [{"filename": "a.clj", "row": 1}]}',
+        ],
+    )
+    def test_incomplete_rows_are_skipped(self, tmp_path, output):
+        assert PARSERS["clj_kondo"](output, tmp_path) == []
+
+    def test_valid_finding_survives_incomplete_siblings(self, tmp_path):
+        output = json.dumps(
+            {
+                "findings": [
+                    {
+                        "filename": "src/app/core.clj",
+                        "row": None,
+                        "message": "no row",
+                    },
+                    {
+                        "filename": "src/app/core.clj",
+                        "row": 7,
+                        "message": "unused binding: x",
+                    },
+                    {"filename": "src/app/core.clj", "row": 11},
+                ]
+            }
+        )
+        assert PARSERS["clj_kondo"](output, tmp_path) == [
+            {
+                "file": "src/app/core.clj",
+                "line": 7,
+                "message": "unused binding: x",
+            }
+        ]
 
     def test_finding_surfaces_through_the_phase(self, monkeypatch, tmp_path):
         issues, signals = _run_phase(
@@ -371,7 +418,8 @@ class TestPerlcritic:
         assert record["status"] == "reduced"
         assert record["reason"] == "unsafe_tool_invocation"
         assert "unsafe_tool_invocation" in record["summary"]
-        assert record["remediation"]
+        assert "native executable" in record["summary"]
+        assert "native executable" in record["remediation"]
 
 
 class TestPSScriptAnalyzer:
@@ -400,17 +448,69 @@ class TestPSScriptAnalyzer:
 
     @pytest.mark.parametrize(
         "output",
-        [
-            "{}",
-            '{"ScriptName": "Deploy.ps1"}',
-            '[{"ScriptName": "Deploy.ps1", "Line": 12}]',
-            '[{"ScriptPath": "/repo/Deploy.ps1", "Message": "no line"}]',
-            "[1]",
-        ],
+        ["{}", '{"ScriptName": "Deploy.ps1"}', "[1]"],
     )
     def test_wrong_shape_fails_closed(self, tmp_path, output):
         with pytest.raises(ToolParserError):
             PARSERS["psscriptanalyzer"](output, tmp_path)
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            '[{"ScriptName": "Deploy.ps1", "Line": 12}]',
+            '[{"ScriptPath": "/repo/Deploy.ps1", "Message": "no line"}]',
+        ],
+    )
+    def test_incomplete_rows_are_skipped(self, tmp_path, output):
+        assert PARSERS["psscriptanalyzer"](output, tmp_path) == []
+
+    def test_null_line_row_is_skipped_but_valid_sibling_survives(self, tmp_path):
+        output = json.dumps(
+            [
+                {
+                    "ScriptPath": "/repo/scripts/Deploy.ps1",
+                    "Line": None,
+                    "Message": "file-level diagnostic.",
+                },
+                {
+                    "RuleName": "PSAvoidUsingWriteHost",
+                    "ScriptPath": "/repo/scripts/Deploy.ps1",
+                    "Line": 12,
+                    "Message": "Avoid using Write-Host.",
+                },
+            ]
+        )
+        assert PARSERS["psscriptanalyzer"](output, tmp_path) == [
+            {
+                "file": "/repo/scripts/Deploy.ps1",
+                "line": 12,
+                "message": "Avoid using Write-Host.",
+                "detail": {"rule": "PSAvoidUsingWriteHost"},
+            }
+        ]
+
+    def test_script_name_only_row_is_not_used(self, tmp_path):
+        output = json.dumps(
+            [
+                {
+                    "ScriptName": "Deploy.ps1",
+                    "Line": 12,
+                    "Message": "Basename only must not name a file.",
+                },
+                {
+                    "ScriptPath": "/repo/scripts/Deploy.ps1",
+                    "Line": 20,
+                    "Message": "Valid finding.",
+                },
+            ]
+        )
+        assert PARSERS["psscriptanalyzer"](output, tmp_path) == [
+            {
+                "file": "/repo/scripts/Deploy.ps1",
+                "line": 20,
+                "message": "Valid finding.",
+            }
+        ]
 
     @pytest.mark.parametrize("platform", ["posix", "nt"])
     def test_command_is_direct_argv_on_every_platform(

@@ -593,6 +593,12 @@ class TestPrepareSpawnCommand:
         with pytest.raises(UnsafeToolInvocationError, match="cmd.exe metacharacter"):
             shim_command_line([r"C:\Program Files\nodejs\npx.CMD", "a&calc"])
 
+    def test_embedded_quote_is_refused_before_quoting(self) -> None:
+        argv = [r"C:\Program Files\nodejs\npx.CMD", 'say"hi']
+        assert shim_argv_hazard(argv) == (1, '"')
+        with pytest.raises(UnsafeToolInvocationError, match="argv\\[1\\]"):
+            shim_command_line(argv)
+
 
 class TestCmdExeResolution:
     """The batch shim's shell is the system cmd.exe on Windows, never cwd."""

@@ -27,6 +27,8 @@ from amussis.languages._framework.base.types import (
 from amussis.languages.csharp.detectors.deps import (
     ROSLYN_ANALYSIS_FAILED_REASON,
     ROSLYN_CAPABILITIES,
+    ROSLYN_EDGE_LIMIT_PREFIX,
+    ROSLYN_EDGE_LIMIT_REASON,
     build_dep_graph_with_status,
 )
 from amussis.languages.csharp.extractors import extract_csharp_classes
@@ -270,21 +272,37 @@ def phase_coupling(
         # graph in place; without this record the fallback would read as the
         # configured analysis's clean result.
         failure = roslyn_failures[0]
-        _record_roslyn_coupling_coverage(
-            lang,
-            summary=(
+        if failure.startswith(ROSLYN_EDGE_LIMIT_PREFIX):
+            reason = ROSLYN_EDGE_LIMIT_REASON
+            summary = (
+                "Roslyn dependency analysis was rejected by the edge cap "
+                f"({failure}); the static graph was used instead."
+            )
+            remediation = (
+                "Raise AMUSSIS_CSHARP_ROSLYN_MAX_EDGES or narrow the "
+                "Roslyn report so the dependency graph fits the edge "
+                "budget, or unset roslyn_cmd to use the static graph "
+                "intentionally."
+            )
+        else:
+            reason = ROSLYN_ANALYSIS_FAILED_REASON
+            summary = (
                 "Roslyn dependency analysis failed "
                 f"({failure}); the static graph was used instead."
-            ),
+            )
+            remediation = (
+                "Check that the configured roslyn_cmd runs on this "
+                "project and emits its JSON graph, or unset it to use "
+                "the static graph intentionally."
+            )
+        _record_roslyn_coupling_coverage(
+            lang,
+            summary=summary,
             impact=(
                 "Coupling results may be less precise than the "
                 "configured Roslyn analysis for this scan."
             ),
-            remediation=(
-                "Check that the configured roslyn_cmd runs on this "
-                "project and emits its JSON graph, or unset it to use "
-                "the static graph intentionally."
-            ),
-            reason=ROSLYN_ANALYSIS_FAILED_REASON,
+            remediation=remediation,
+            reason=reason,
         )
     return issues, potentials

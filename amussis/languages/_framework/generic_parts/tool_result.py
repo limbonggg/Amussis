@@ -12,7 +12,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from amussis.base.output.terminal import strip_terminal_controls
+from amussis.base.output.terminal import safe_display, strip_terminal_controls
+
+
+def _display_text(value: str) -> str:
+    """Strip controls, then collapse whitespace so the value stays one line."""
+    return safe_display(strip_terminal_controls(value), limit=0)
 
 
 @dataclass(frozen=True)
@@ -29,14 +34,12 @@ class ToolRunResult:
     def __post_init__(self) -> None:
         # The message and the entry file/message fields embed tool output and
         # repository-controlled names and are printed raw by ``emit_error``
-        # and detect displays: neutralise terminal controls at the one
+        # and detect displays: strip controls and fold line breaks at the one
         # boundary every construction site passes through, so a hostile file
         # name cannot drive the operator's terminal (OSC 52 clipboard, title
-        # changes, screen clears).
+        # changes, screen clears) or break out of a table row.
         if self.message is not None:
-            object.__setattr__(
-                self, "message", strip_terminal_controls(self.message)
-            )
+            object.__setattr__(self, "message", _display_text(self.message))
         entries = self.entries
         entry_view: Sequence[object] = entries
         sanitized: list[dict] | None = None
@@ -60,13 +63,13 @@ _ENTRY_TEXT_FIELDS = ("file", "message", "summary")
 
 
 def _sanitized_entry(entry: dict) -> dict:
-    """Strip terminal controls from the entry fields displayed raw."""
+    """Sanitise the entry fields displayed raw into one terminal line."""
     changed: dict | None = None
     for key in _ENTRY_TEXT_FIELDS:
         value = entry.get(key)
         if not isinstance(value, str):
             continue
-        cleaned = strip_terminal_controls(value)
+        cleaned = _display_text(value)
         if cleaned != value:
             if changed is None:
                 changed = dict(entry)

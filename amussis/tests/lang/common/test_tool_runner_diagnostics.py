@@ -119,22 +119,36 @@ def test_the_preview_neutralises_terminal_controls(tmp_path):
 
 
 def test_tool_result_entries_neutralise_terminal_controls():
-    """Entry file and message fields are repository content too."""
-    hostile_file = "\x1b]52;c;cHduZWQ=\x07\x1b[2Jsrc/app.hs"
-    hostile_message = "\x1b[31mRedundant bracket\x1b[0m\x1b]0;pwned\x07"
+    """Entry file, message and summary fields are repository content too."""
+    hostile_file = "\x1b]52;c;cHduZWQ=\x07\x1b[2Jsrc/app.hs\n\t"
+    hostile_message = "\x1b[31mRedundant bracket\x1b[0m\x1b]0;pwned\x07\t"
     source = {
         "file": hostile_file,
         "line": 4,
         "message": hostile_message,
+        "summary": "clean summary\n",
         "detail": {"keep": True},
     }
+    multiline = {
+        "file": "src/\napp.hs",
+        "line": 7,
+        "message": "Redundant\tbracket",
+        "summary": "one\r\ntwo",
+    }
 
-    result = ToolRunResult(entries=[source], status="ok")
+    result = ToolRunResult(entries=[source, multiline], status="ok")
 
-    entry = result.entries[0]
+    entry, embedded = result.entries
     assert entry["file"] == "src/app.hs"
     assert entry["message"] == "Redundant bracket"
+    assert entry["summary"] == "clean summary"
     assert entry["detail"] == {"keep": True}
+    assert embedded["file"] == "src/ app.hs"
+    assert embedded["message"] == "Redundant bracket"
+    assert embedded["summary"] == "one two"
+    for field in ("file", "message", "summary"):
+        assert "\n" not in entry[field] and "\t" not in entry[field]
+        assert "\n" not in embedded[field] and "\t" not in embedded[field]
     assert source["file"] == hostile_file
 
 
@@ -157,7 +171,9 @@ def test_a_parser_exception_message_is_neutralised(tmp_path):
     """The parser's own text is another route from tool output to the terminal."""
 
     def hostile_parser(_output: str, _path: Path) -> list[dict]:
-        raise ValueError("bad row \x1b[2J\x1b]52;c;cHduZWQ=\x07")
+        raise ValueError(
+            "bad row\nforged\tcolumn \x1b[2J\x1b]52;c;cHduZWQ=\x07"
+        )
 
     result = run_tool_result(
         "/bin/true",
@@ -167,8 +183,20 @@ def test_a_parser_exception_message_is_neutralised(tmp_path):
     )
 
     assert "bad row" in result.message
+    assert "\n" not in result.message
+    assert "\t" not in result.message
     assert "\x1b" not in result.message
     assert "\x07" not in result.message
+
+
+def test_tool_run_result_message_is_single_line():
+    result = ToolRunResult(
+        entries=[],
+        status="error",
+        message="line1\nline2\tcol",
+    )
+
+    assert result.message == "line1 line2 col"
 
 
 def test_no_output_adds_no_preview(tmp_path):

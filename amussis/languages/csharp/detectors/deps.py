@@ -56,6 +56,9 @@ logger = logging.getLogger(__name__)
 # built-in descriptor, so ``cli`` is the consent an untrusted scan needs.
 ROSLYN_CAPABILITIES = ("cli",)
 ROSLYN_ANALYSIS_FAILED_REASON = "roslyn_analysis_failed"
+ROSLYN_EDGE_LIMIT_REASON = "roslyn_edge_limit"
+ROSLYN_EDGE_LIMIT_PREFIX = "the Roslyn report exceeded the"
+_ROSLYN_MAX_EDGES_ENV = "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES"
 _DEFAULT_ROSLYN_TIMEOUT_SECONDS = 20
 _MIB_BYTES = 1 << 20
 _DEFAULT_ROSLYN_MAX_OUTPUT_BYTES = 5 * _MIB_BYTES
@@ -74,12 +77,13 @@ def _resolve_env_int(name: str, default: int, *, min_value: int = 1) -> int:
     return max(min_value, parsed)
 
 
-def _parse_roslyn_graph_payload(payload: dict) -> dict[str, dict] | None:
+def _parse_roslyn_graph_payload(
+    payload: dict,
+) -> tuple[dict[str, dict] | None, str | None]:
     """Parse Roslyn JSON payload into the shared graph format."""
     edge_map: dict[str, set[str]] = defaultdict(set)
-    max_edges = _resolve_env_int(
-        "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES", _DEFAULT_ROSLYN_MAX_EDGES
-    )
+    max_edges = _resolve_env_int(_ROSLYN_MAX_EDGES_ENV, _DEFAULT_ROSLYN_MAX_EDGES)
+    edge_limit = f"{ROSLYN_EDGE_LIMIT_PREFIX} edge budget ({_ROSLYN_MAX_EDGES_ENV}="
     edge_count = 0
 
     files = payload.get("files")
@@ -101,10 +105,8 @@ def _parse_roslyn_graph_payload(payload: dict) -> dict[str, dict] | None:
                 edge_map[source_resolved].add(_safe_resolve_graph_path(target))
                 edge_count += 1
                 if edge_count > max_edges:
-                    return None
-        if edge_map:
-            return _build_graph_from_edge_map(edge_map)
-        return None
+                    return None, f"{edge_limit}{max_edges})"
+        return _build_graph_from_edge_map(edge_map), None
 
     edges = payload.get("edges")
     if isinstance(edges, list):
@@ -122,11 +124,10 @@ def _parse_roslyn_graph_payload(payload: dict) -> dict[str, dict] | None:
             )
             edge_count += 1
             if edge_count > max_edges:
-                return None
-        if edge_map:
-            return _build_graph_from_edge_map(edge_map)
+                return None, f"{edge_limit}{max_edges})"
+        return _build_graph_from_edge_map(edge_map), None
 
-    return None
+    return None, None
 
 
 def _build_roslyn_command(roslyn_cmd: str, path: Path) -> list[str] | None:
@@ -172,11 +173,11 @@ def _build_dep_graph_roslyn(
     if not roslyn_cmd:
         return None, None
 
+    if tool_execution_refusal(ROSLYN_CAPABILITIES) is not None:
+        return None, None
     cmd = _build_roslyn_command(roslyn_cmd, path)
     if not cmd:
         return None, "the configured Roslyn command could not be parsed into argv"
-    if tool_execution_refusal(ROSLYN_CAPABILITIES) is not None:
-        return None, None
     timeout_seconds = _resolve_env_int(
         "AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS",
         _DEFAULT_ROSLYN_TIMEOUT_SECONDS,
@@ -224,9 +225,9 @@ def _build_dep_graph_roslyn(
         return None, "the Roslyn report was not valid JSON"
     if not isinstance(payload, dict):
         return None, "the Roslyn report was not a JSON object"
-    graph = _parse_roslyn_graph_payload(payload)
+    graph, failure = _parse_roslyn_graph_payload(payload)
     if graph is None:
-        return None, "the Roslyn report contained no usable dependency graph"
+        return None, failure or "the Roslyn report contained no usable dependency graph"
     return graph, None
 
 
@@ -469,9 +470,9 @@ def build_dep_graph_with_status(
 
 def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict]:
     """Build a C# dependency graph compatible with shared graph detectors."""
-    graph, _roslyn_failure = build_dep_graph_with_status(
-        path, roslyn_cmd=roslyn_cmd
-    )
+    graph, failure = build_dep_graph_with_status(path, roslyn_cmd=roslyn_cmd)
+    if failure is not None:
+        logger.warning("C# Roslyn failed (%s); using static fallback", failure)
     return graph
 
 

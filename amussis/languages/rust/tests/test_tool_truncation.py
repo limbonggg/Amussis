@@ -84,6 +84,7 @@ def test_truncated_coverage_summary_keeps_reason_and_adds_action(tmp_path) -> No
     record = lang.detector_coverage["clippy_pedantic"]
     assert record["status"] == "reduced"
     assert record["reason"] == "output_truncated"
+    assert record["summary"].count("cargo clippy (pedantic backlog)") == 1
     assert str(DEFAULT_MAX_OUTPUT_BYTES) in record["summary"]
     assert "narrow the scan scope" in record["summary"]
     assert "--exclude" in record["summary"]
