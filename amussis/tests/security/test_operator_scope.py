@@ -1176,7 +1176,9 @@ class TestOperatorConfigPermissions:
     ``0666 & ~umask`` (typically 0644) -- every local user could read
     ``trusted_plugins`` and the operator's home paths -- while the anchor key
     beside it was 0600. The write now sets the mode on the temp fd before the
-    rename, and creates the directory 0700.
+    rename, creates the directory 0700 when missing, and tightens a
+    pre-existing default amussis directory; an arbitrary existing parent such
+    as ``$HOME`` or ``~/.config`` is left untouched.
     """
 
     def test_new_config_and_directory_are_owner_only(self, operator_file):
@@ -1190,12 +1192,47 @@ class TestOperatorConfigPermissions:
         assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
         assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
 
+    def test_missing_nested_parents_follow_umask(self, tmp_path):
+        """parents=True applies the operator 0700 mode only to the leaf."""
+        target = tmp_path / "new-ancestor" / "operator" / "config.json"
+        previous = os.umask(0)
+        try:
+            write_operator_config(target, "{}\n")
+        finally:
+            os.umask(previous)
+
+        assert stat.S_IMODE(target.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(target.parent.parent.stat().st_mode) == 0o777
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
     def test_mutate_keeps_the_private_mode(self, operator_file):
         save_operator_config({"trust_plugins": True})
 
         mutate_operator_config(lambda current: current.update({"exclude": ["x/**"]}))
 
         assert stat.S_IMODE(operator_file.stat().st_mode) == 0o600
+
+    def test_pre_existing_default_directory_is_tightened(
+        self, tmp_path, monkeypatch
+    ):
+        """The default amussis-owned directory is the only one repaired."""
+        config_home = tmp_path / "xdg"
+        default_dir = config_home / "amussis"
+        previous = os.umask(0)
+        try:
+            default_dir.mkdir(parents=True)
+        finally:
+            os.umask(previous)
+        loose_mode = stat.S_IMODE(default_dir.stat().st_mode)
+        assert loose_mode & 0o077, "fixture directory must start over-permissive"
+
+        monkeypatch.delenv("AMUSSIS_OPERATOR_CONFIG", raising=False)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+
+        save_operator_config({"trust_plugins": True})
+
+        assert stat.S_IMODE(default_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE((default_dir / "config.json").stat().st_mode) == 0o600
 
     @pytest.mark.parametrize(
         ("before", "after"),
@@ -1210,26 +1247,30 @@ class TestOperatorConfigPermissions:
     def test_identical_save_strips_group_and_other_bits(
         self, operator_file, before, after
     ):
-        """A no-op save must still tighten existing file and directory modes."""
-        operator_file.parent.mkdir(parents=True, exist_ok=True)
+        """A no-op save tightens the file but leaves an arbitrary parent alone."""
+        previous = os.umask(0)
+        try:
+            operator_file.parent.mkdir(parents=True, exist_ok=True)
+        finally:
+            os.umask(previous)
+        parent_mode = stat.S_IMODE(operator_file.parent.stat().st_mode)
+        assert parent_mode & 0o077, "fixture parent must start over-permissive"
         content = json.dumps({"trust_plugins": True}, indent=2) + "\n"
         operator_file.write_text(content, encoding="utf-8")
         os.chmod(operator_file, before)
-        os.chmod(operator_file.parent, 0o755)
 
         save_operator_config({"trust_plugins": True})
 
         assert stat.S_IMODE(operator_file.stat().st_mode) == after
-        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == parent_mode
         assert operator_file.read_text(encoding="utf-8") == content
 
         # A direct writer call that skips the rewrite follows the same policy.
         os.chmod(operator_file, before)
-        os.chmod(operator_file.parent, 0o755)
         write_operator_config(operator_file, content)
 
         assert stat.S_IMODE(operator_file.stat().st_mode) == after
-        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == parent_mode
 
     @pytest.mark.parametrize(
         ("before", "after"),
@@ -1250,12 +1291,14 @@ class TestOperatorConfigPermissions:
         bits untouched.
         """
         operator_file.parent.mkdir(parents=True, exist_ok=True)
+        parent_mode = stat.S_IMODE(operator_file.parent.stat().st_mode)
         operator_file.write_text("{}", encoding="utf-8")
         os.chmod(operator_file, before)
 
         save_operator_config({"trust_plugins": True})
 
         assert stat.S_IMODE(operator_file.stat().st_mode) == after
+        assert stat.S_IMODE(operator_file.parent.stat().st_mode) == parent_mode
 
 
 class TestOperatorConfigWriteFailure:

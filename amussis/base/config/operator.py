@@ -366,7 +366,7 @@ def _save_operator_config_unlocked(p: Path, config: dict[str, Any]) -> None:
     reentrant). Callers hold the sidecar lock around this.
 
     A byte-identical document is not rewritten, but an over-permissive
-    existing mode is still tightened to owner-only by the writer.
+    existing file mode is still tightened to owner-only by the writer.
 
     Only ``OPERATOR_SCOPE_KEYS`` are persisted -- this file is not a second
     place for project settings to accumulate.
@@ -447,7 +447,7 @@ def mutate_operator_config(
     non-dict return value is passed through to the caller unchanged while the
     mutated in-place document is what persists. A mutation that leaves the
     document byte-identical writes nothing, but still tightens an
-    over-permissive existing mode to owner-only bits.
+    over-permissive existing file mode to owner-only bits.
 
     Containment is refused before the lock, and lock contention fails loudly
     and retryably exactly as :func:`save_operator_config` documents.

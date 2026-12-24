@@ -87,6 +87,8 @@ def test_effective_reports_coerced_and_invalid_values(caplog) -> None:
 
 def test_effective_target_strict_score_matches_consumer_coercion() -> None:
     for stored, expected, usable, clamped in [
+        (92.5, 92.5, True, False),
+        ("90", 90.0, True, False),
         (85.5, 85.5, True, False),
         ("85.5", 85.5, True, False),
         (150, 100.0, False, True),

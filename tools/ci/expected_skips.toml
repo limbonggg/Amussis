@@ -653,6 +653,16 @@ platform = "win32"
 reason = "the class is skipif(os.name == 'nt'): owner-only 0600 mode bits are POSIX-only."
 
 [[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_pre_existing_default_directory_is_tightened"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): owner-only 0700 directory and 0600 file mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_missing_nested_parents_follow_umask"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): POSIX umask semantics and owner-only 0700/0600 mode bits are POSIX-only."
+
+[[skip]]
 nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_strips_group_and_other_bits[420-384]"
 platform = "win32"
 reason = "the class is skipif(os.name == 'nt'): tightening an identical-content 0644 file to owner-only 0600 mode is POSIX-only."

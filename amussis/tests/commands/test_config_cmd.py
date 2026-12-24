@@ -110,6 +110,7 @@ def test_config_show_default_tag_is_gated_on_usable(
     [
         (92.5, "92.5", None),
         ("92.5", "92.5", None),
+        ("90", "90.0", None),
         (85.5, "85.5", None),
         ("85.5", "85.5", None),
         (150, "100.0", "(invalid, clamped)"),
@@ -121,12 +122,13 @@ def test_config_show_target_score_uses_consumer_coercion(
     monkeypatch, capsys, stored, effective_display, expected_tag
 ):
     """`config show` agrees with coerce_target_score: floats/strings, clamp."""
+    settings = ConfigView.from_mapping({"target_strict_score": stored})
     monkeypatch.setattr(
         config_cmd,
         "command_runtime",
         lambda _args: SimpleNamespace(
             config={"target_strict_score": stored},
-            settings=ConfigView.from_mapping({"target_strict_score": stored}),
+            settings=settings,
         ),
     )
 
@@ -138,6 +140,7 @@ def test_config_show_target_score_uses_consumer_coercion(
         if "target_strict_score" in line
     )
     assert effective_display in line
+    assert settings.target_strict_score == float(effective_display)
     assert "(default)" not in line
     if expected_tag is None:
         assert "invalid" not in line
