@@ -183,6 +183,31 @@ def test_a_raising_finder_is_reported_not_raised(
     assert errors == {"broken": "permission denied"}
 
 
+def test_a_scanned_languages_failed_probe_is_still_disclosed(
+    monkeypatch, tmp_path
+) -> None:
+    """Every failing finder is disclosed, even the scanned language's own.
+
+    The scanned language is left out of the rows, but its probe failing proves
+    nothing about its files; dropping that error would hide a broken finder
+    behind the scan's own target.
+    """
+    broken_go = SimpleNamespace(
+        file_finder=lambda path: (_ for _ in ()).throw(OSError("permission denied"))
+    )
+    good_python = _FakeLang("python", ".py", ["a.py"])
+    _patch_registry(
+        monkeypatch,
+        lambda: ["go", "python"],
+        lambda name: broken_go if name == "go" else good_python,
+    )
+
+    rows, errors = disclosure_mod.unscanned_language_counts(tmp_path, "go")
+
+    assert rows == [("python", 1)]
+    assert errors == {"go": "permission denied"}
+
+
 def test_the_predicate_agrees_with_detect_present_languages(tmp_path, monkeypatch) -> None:
     """The two must never disagree about which languages are present.
 

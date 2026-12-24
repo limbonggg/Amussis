@@ -48,11 +48,11 @@ def unscanned_language_counts(
     ``detect_present_languages``), so this disclosure and the presence-only
     callers cannot disagree about which languages are present. A language
     whose finder raised is returned in ``finder_errors`` instead of being
-    dropped: "found nothing" and "could not look" are different facts.
+    dropped: "found nothing" and "could not look" are different facts. The
+    scanned language is excluded from ``rows`` only; its own failed probe is
+    still disclosed in ``finder_errors`` like every other failing finder.
     """
     detected, finder_errors = detect_present_language_counts(path)
-    if scanned is not None:
-        finder_errors.pop(scanned, None)
     rows = [
         (lang_name, count)
         for lang_name, count in detected

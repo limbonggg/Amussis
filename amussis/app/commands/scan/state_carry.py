@@ -57,6 +57,8 @@ def _carry_scan_accumulated_state(
     merge, so every non-issue key that differs from ``state_baseline`` (the
     document as loaded, before the scan touched it) is carried forward. Issue maps
     are excluded: ``merge_scan`` merges into the on-disk copy on purpose.
+    ``plan`` is excluded too: post-scan plan reconciliation owns it and
+    rewrites it against the reloaded document.
 
     A carried value is not copied whole: mapping values merge per sub-entry
     (see :func:`_merge_carried_value`) so a concurrent writer's update to a
@@ -65,6 +67,8 @@ def _carry_scan_accumulated_state(
     """
     baseline = runtime.state_baseline
     for key, value in runtime.state.items():
+        # Issue maps merge via merge_scan; plan is owned by post-scan plan
+        # reconciliation against the reloaded document.
         if key in _ISSUE_STATE_KEYS or key == "plan":
             continue
         if key in baseline and baseline[key] == value:

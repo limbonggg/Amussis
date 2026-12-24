@@ -50,10 +50,14 @@ def detect_present_language_counts(
     Returns ``(detected, finder_errors)``: each present language with its
     file count, and -- keyed by language -- a human-readable description of
     every finder failure. A language in ``finder_errors`` was *not* proved
-    absent: its finder raised (permission-denied tree, symlink loop, broken
-    plugin), which is a different fact from a finder that ran and found
-    nothing, and callers that treat emptiness as evidence (the
-    absent-language sweep) must not conflate the two.
+    absent: loading its plugin or running its finder raised (permission-denied
+    tree, symlink loop, broken plugin), which is a different fact from a
+    finder that ran and found nothing, and callers that treat emptiness as
+    evidence (the absent-language sweep) must not conflate the two.
+
+    Any ``Exception`` is recorded against its language so one broken plugin
+    cannot abort the probe; ``KeyboardInterrupt`` and ``SystemExit`` still
+    propagate.
     """
     detected: list[tuple[str, int]] = []
     finder_errors: dict[str, str] = {}
@@ -62,7 +66,7 @@ def detect_present_language_counts(
             lang = get_lang(lang_name)
             finder = getattr(lang, "file_finder", None)
             count = len(finder(path)) if finder else 0
-        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+        except Exception as exc:
             log_best_effort_failure(
                 logger,
                 f"probe file finder for language '{lang_name}'",
@@ -476,6 +480,7 @@ def _was_scanned(row: dict[str, object]) -> bool:
     return any(coerce_percent(row.get(key)) is not None for key in _SCORE_KEYS)
 
 __all__ = [
+    "detect_present_language_counts",
     "detect_present_languages",
     "detect_present_languages_detailed",
     "language_score_row",

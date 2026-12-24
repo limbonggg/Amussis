@@ -108,3 +108,20 @@ def test_the_disclosure_warns_when_a_finder_raises(
     err = capsys.readouterr().err
     assert "broken" in err, "the warning must name the language"
     assert "no grammar" in err
+
+
+def test_an_import_error_from_a_finder_is_disclosed_not_raised(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """An unimportable plugin is a failed probe, not a traceback."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    _registry(monkeypatch, ImportError("no module named grammar"))
+
+    scan_cmd_mod._disclose_unscanned_languages(
+        SimpleNamespace(path=str(tmp_path), _by_language_child=False),
+        SimpleNamespace(lang=SimpleNamespace(name="go")),
+    )
+
+    err = capsys.readouterr().err
+    assert "broken" in err
+    assert "no module named grammar" in err
