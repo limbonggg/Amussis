@@ -40,7 +40,7 @@ from amussis.languages._framework.node.frameworks.nextjs.scanners import (
     scan_nextjs_use_server_not_first,
     scan_rsc_missing_use_client,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 from ..types import DetectionConfig, FrameworkSpec, ScannerRule, ToolIntegration
 

@@ -382,6 +382,26 @@ class TestResolveBarrelReexports:
         assert utils in result
         assert helpers in result
 
+    def test_barrel_expansion_reuses_resolution_index(self, tmp_path, monkeypatch):
+        import amussis.languages.python.test_coverage as python_cov
+
+        builds: list[object] = []
+        real_builder = python_cov.build_resolution_index
+
+        def _counting_builder(production):
+            builds.append(production)
+            return real_builder(production)
+
+        monkeypatch.setattr(python_cov, "build_resolution_index", _counting_builder)
+        utils = _write_file(tmp_path, "pkg/core.py", "def f():\n    return 1\n")
+        barrel = _write_file(tmp_path, "pkg/__init__.py", "from .core import f\n")
+        test = _write_file(tmp_path, "tests/test_pkg.py", "from pkg import f\n")
+
+        result = import_based_mapping({}, {test}, {utils, barrel}, "python")
+
+        assert utils in result
+        assert len(builds) == 1
+
     def test_prod_module_index_drops_ambiguous_basename_aliases(
         self,
         tmp_path,
@@ -1067,3 +1087,104 @@ def test_naming_based_mapping_plural_hook_absent_is_noop():
     tests = {"src/widget.test.ts"}
     tested = naming_based_mapping(tests, production, "typescript")
     assert "src/other.ts" not in tested
+
+
+def test_resolution_context_is_scoped_to_the_owning_hook_module() -> None:
+    from types import SimpleNamespace
+
+    import amussis.engine.detectors.test_coverage.mapping.imports as imports_mod
+
+    built: list[str] = []
+
+    def _module(name: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            build_resolution_index=(
+                lambda production, name=name: built.append(name)
+                or {name: production}
+            ),
+            resolve_barrel_reexports=lambda *args, **kwargs: set(),
+        )
+
+    class _Reader:
+        def __call__(self, path: str) -> None:
+            del path
+
+    production = {"src/app.py"}
+    reader = _Reader()
+    first_mod = _module("python")
+    second_mod = _module("typescript")
+
+    first = imports_mod._resolution_context(first_mod, production, reader)
+    second = imports_mod._resolution_context(second_mod, production, reader)
+    again = imports_mod._resolution_context(first_mod, production, reader)
+
+    assert first is not None
+    assert second is not None
+    assert second is not first
+    assert first.path_index == {"python": production}
+    assert second.path_index == {"typescript": production}
+    assert built == ["python", "typescript"]
+    assert again is first
+    assert again.path_index == {"python": production}
+
+
+def test_resolution_context_is_scoped_to_the_production_set_identity() -> None:
+    from types import SimpleNamespace
+
+    import amussis.engine.detectors.test_coverage.mapping.imports as imports_mod
+
+    built: list[str] = []
+
+    def _module() -> SimpleNamespace:
+        return SimpleNamespace(
+            build_resolution_index=lambda production: (
+                built.append("python") or {"python": production}
+            ),
+            resolve_barrel_reexports=lambda *args, **kwargs: set(),
+        )
+
+    class _Reader:
+        def __call__(self, path: str) -> None:
+            del path
+
+    reader = _Reader()
+    mod = _module()
+    first_set = {"src/a.py"}
+    second_set = {"src/a.py", "src/b.py"}
+
+    first = imports_mod._resolution_context(mod, first_set, reader)
+    second = imports_mod._resolution_context(mod, second_set, reader)
+    second_again = imports_mod._resolution_context(mod, second_set, reader)
+    first_again = imports_mod._resolution_context(mod, first_set, reader)
+
+    assert first is not None
+    assert second is not None
+    assert second is not first
+    assert second_again is second
+    assert first_again is first
+    assert built == ["python", "python"]
+
+
+def test_python_import_specs_route_through_shared_ast_cache(
+    tmp_path, monkeypatch
+) -> None:
+    import ast
+
+    from amussis.languages.python._test_coverage_imports import parse_import_specs
+
+    calls = 0
+    real_parse = ast.parse
+
+    def counting_parse(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_parse(*args, **kwargs)
+
+    monkeypatch.setattr(ast, "parse", counting_parse)
+    source = f"from pkg import alpha, beta  # cache probe {tmp_path.name}\n"
+
+    first = parse_import_specs(source, "tests/test_x.py")
+    second = parse_import_specs(source, "tests/test_x.py")
+
+    assert first == second
+    assert calls == 1

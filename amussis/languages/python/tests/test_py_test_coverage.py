@@ -1,11 +1,22 @@
 """Tests for Python-specific static test coverage mapping."""
 
+import random
+import re
+import time
 from pathlib import Path
 
+import amussis.languages.python._test_coverage_paths as py_paths
+import amussis.languages.python.test_coverage as py_tc
+from amussis.languages.python._test_coverage_paths import (
+    PY_IMPORT_MODULE_RE,
+    _match_production_candidate,
+    _ProductionPathIndex,
+)
 from amussis.languages.python.test_coverage import (
     extract_dynamic_import_specs,
     parse_test_import_specs,
     promote_owner_covered_files,
+    resolve_barrel_reexports,
     resolve_import_spec,
 )
 
@@ -85,6 +96,35 @@ spec = importlib.util.spec_from_file_location("helper_test", HELPER_PATH)
         "backend/crusoe_runtime/crusoe_helper.py"
         in parse_test_import_specs(content, "")
     )
+
+
+def test_parse_test_import_specs_credits_every_imported_name() -> None:
+    """Every name in a from-import list is credited, not just the first.
+
+    ``from pkg import (alpha, beta)`` used to credit only ``alpha``: the
+    single-name pattern stopped at the first entry, so ``pkg/beta.py`` stayed
+    untested even though the test imported it.
+    """
+    content = (
+        "from pkg import (alpha, beta)\n"
+        "from pkg.mod import Sep, Other\n"
+        "from pkg.deep import (\n"
+        "    first,\n"
+        "    second as renamed,\n"
+        ")\n"
+    )
+
+    assert parse_test_import_specs(content, "") == [
+        "pkg",
+        "pkg.alpha",
+        "pkg.beta",
+        "pkg.mod",
+        "pkg.mod.Sep",
+        "pkg.mod.Other",
+        "pkg.deep",
+        "pkg.deep.first",
+        "pkg.deep.second",
+    ]
 
 
 def test_resolve_import_spec_finds_unique_dynamic_python_script() -> None:
@@ -422,3 +462,189 @@ def test_extract_dynamic_specs_ignores_parametrize_def_in_literal_false_branch()
     )
 
     assert extract_dynamic_import_specs(content) == []
+
+
+_LEGACY_IMPORT_MODULE_RE = re.compile(
+    r"(?P<name>\w+)\s*=\s*import_module\(\s*['\"](?P<spec>[\w.]+)['\"]\s*\)"
+)
+
+
+def _legacy_match_production_candidate(
+    candidate: str, production_files: set[str]
+) -> str | None:
+    """The pre-index matcher this module used to run per candidate."""
+    normalized_candidate = candidate.replace("\\", "/").lstrip("/")
+    exact_matches = [
+        prod
+        for prod in production_files
+        if prod.replace("\\", "/").lstrip("/") == normalized_candidate
+    ]
+    if len(exact_matches) == 1:
+        return exact_matches[0]
+    suffix = f"/{normalized_candidate}"
+    suffix_matches = [
+        prod for prod in production_files if prod.replace("\\", "/").endswith(suffix)
+    ]
+    if len(suffix_matches) == 1:
+        return suffix_matches[0]
+    return None
+
+
+def test_import_module_regex_keeps_legacy_semantics() -> None:
+    """The possessive run and start-of-word guard only remove retries."""
+    rng = random.Random(20261221)
+    alphabet = "ab_1 ='\"()import_module.x\\\né"
+    for _ in range(400):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randrange(120)))
+        assert [
+            (match.span(), match.groupdict())
+            for match in PY_IMPORT_MODULE_RE.finditer(text)
+        ] == [
+            (match.span(), match.groupdict())
+            for match in _LEGACY_IMPORT_MODULE_RE.finditer(text)
+        ]
+
+    crafted = [
+        "alias = import_module('pkg.mod')",
+        "x=import_module(\"a.b\")",
+        "prefix_alias  =  import_module( 'pkg.sub' )",
+        "name = import_module('unterminated",
+        "名 = import_module('pkg.模块')",
+        "a" * 5000,
+    ]
+    for text in crafted:
+        assert PY_IMPORT_MODULE_RE.findall(text) == _LEGACY_IMPORT_MODULE_RE.findall(
+            text
+        )
+
+
+def test_import_module_regex_stays_fast_on_long_word_runs() -> None:
+    """A 64k word run must not re-attempt from every position (~24 s before)."""
+    text = "a" * 65536
+    start = time.perf_counter()
+    assert PY_IMPORT_MODULE_RE.findall(text) == []
+    assert time.perf_counter() - start < 0.5
+
+
+def test_production_path_index_matches_legacy_scan() -> None:
+    production_files = {
+        "/repo/src/app/models/user.py",
+        "src/app/models/user.py",
+        "src/app/models/account.py",
+        "src/app/services/user.py",
+        "src\\app\\services\\billing.py",
+        "tests/user.py",
+        "pkg/__init__.py",
+        "other/pkg/__init__.py",
+    }
+    index = _ProductionPathIndex(production_files)
+    candidates = [
+        "/repo/src/app/models/user.py",
+        "repo/src/app/models/user.py",
+        "src/app/models/user.py",
+        "app/models/user.py",
+        "models/user.py",
+        "user.py",
+        "src/app/services/billing.py",
+        "src/app/services/user.py",
+        "pkg/__init__.py",
+        "__init__.py",
+        "src\\app\\models\\account.py",
+        "",
+        "src",
+        "missing.py",
+    ]
+    for candidate in candidates:
+        assert _match_production_candidate(
+            candidate, production_files, path_index=index
+        ) == _legacy_match_production_candidate(candidate, production_files)
+
+
+def test_production_path_index_agrees_with_legacy_scan_on_generated_sets() -> None:
+    rng = random.Random(7)
+    directories = ["", "src", "src/pkg", "lib", "lib/pkg", "pkg", "other/pkg"]
+    basenames = ["mod.py", "__init__.py", "util.py", "x.py"]
+    for _ in range(40):
+        production_files = {
+            f"{directory}/{basename}".replace("//", "/")
+            for directory in rng.sample(directories, rng.randrange(1, 5))
+            for basename in rng.sample(basenames, rng.randrange(1, 4))
+        }
+        if rng.random() < 0.3 and production_files:
+            production_files.add(
+                "\\".join(sorted(production_files)[0].split("/"))
+            )
+        index = _ProductionPathIndex(production_files)
+        for _ in range(20):
+            parts = rng.sample(
+                ["src", "pkg", "lib", "other", "models", "user", "__init__.py"],
+                rng.randrange(1, 4),
+            )
+            candidate = "/".join(parts)
+            assert _match_production_candidate(
+                candidate, production_files, path_index=index
+            ) == _legacy_match_production_candidate(candidate, production_files)
+
+
+def test_production_path_index_lookups_do_not_rescan_production(monkeypatch) -> None:
+    production_files = {f"pkg/mod_{i}.py" for i in range(2000)}
+    index = _ProductionPathIndex(production_files)
+    normalized: list[str] = []
+    real = py_paths._normalized_path
+
+    def counting(path: str) -> str:
+        normalized.append(path)
+        return real(path)
+
+    monkeypatch.setattr(py_paths, "_normalized_path", counting)
+    for candidate in ("pkg/mod_1.py", "pkg/mod_2", "mod_999"):
+        _match_production_candidate(candidate, production_files, path_index=index)
+
+    assert len(normalized) == 3
+
+
+def test_barrel_expansion_memoized_per_scan(tmp_path) -> None:
+    barrel = tmp_path / "__init__.py"
+    barrel.write_text(
+        "from . import child\n__all__ = child.__all__\n", encoding="utf-8"
+    )
+    child = tmp_path / "child.py"
+    child.write_text("value = 1\n", encoding="utf-8")
+    production = {str(barrel), str(child)}
+    reads: list[str] = []
+
+    def reader(filepath: str) -> str | None:
+        reads.append(filepath)
+        return barrel.read_text(encoding="utf-8")
+
+    memo: dict[object, object] = {}
+    first = resolve_barrel_reexports(
+        str(barrel), production, read_text_fn=reader, memo=memo
+    )
+    second = resolve_barrel_reexports(
+        str(barrel), production, read_text_fn=reader, memo=memo
+    )
+
+    assert first == second == {str(child)}
+    assert reads == [str(barrel)]
+
+
+def test_identity_alias_targets_memoized_by_file_content(monkeypatch) -> None:
+    content = (
+        "from importlib import import_module\n"
+        "alias = import_module('pkg.mod')\n"
+        "sys.modules[__name__] = alias\n"
+    )
+    calls: list[str] = []
+    real = py_paths._identity_alias_targets
+
+    def counting(text: str) -> tuple[str, ...]:
+        calls.append(text)
+        return real(text)
+
+    monkeypatch.setattr(py_paths, "_identity_alias_targets", counting)
+    memo: dict[object, object] = {}
+    for _ in range(3):
+        assert py_paths._memoized_identity_alias_targets(content, memo) == ("pkg.mod",)
+
+    assert calls == [content]

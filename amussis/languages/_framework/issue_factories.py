@@ -9,10 +9,9 @@ from typing import Any
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.enums import Confidence, Tier
-from amussis.engine.contracts.issues import make_issue
-from amussis.languages._framework.base.smell_contracts import coerce_confidence
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.detectors.flat_dirs import format_flat_dir_summary
-from amussis.state_io import Issue
+from amussis.languages._framework.base.smell_contracts import coerce_confidence
 
 
 def make_unused_issues(entries: list[dict], stderr_fn) -> list[Issue]:

@@ -63,7 +63,7 @@ LANG_MARKERS: dict[str, tuple[str, ...]] = {
     "scala": ("build.sbt",),
     "scss": ("_scss", ".stylelintrc"),
     "swift": ("Package.swift",),
-    "typescript": ("package.json",),
+    "typescript": ("package.json", "tsconfig.json"),
     "zig": ("build.zig",),
 }
 

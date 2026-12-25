@@ -190,6 +190,13 @@ nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCa
 missing = "tree-sitter-language-pack"
 reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
 
+# The clean-file half of the unused-import coverage contract needs a real
+# grammar: without the pack the phase degrades instead of deciding the file.
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_unused_imports_coverage.test_supported_language_clean_file_records_no_coverage"
+missing = "tree-sitter-language-pack"
+reason = "asserts that a decidable language records no reduced coverage on a clean file; without the pack the phase degrades instead of deciding."
+
 # The "grammar present" half of the A5 degradation tests needs a real grammar,
 # so those tests skip in the core profile. The degradation half is
 # profile-independent: it patches the grammar getter, and the structural one

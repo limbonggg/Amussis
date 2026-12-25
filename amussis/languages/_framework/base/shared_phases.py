@@ -8,7 +8,7 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import log
 from amussis.languages._framework.base.types import DetectorEntry, LangRuntimeContract
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 from .shared_phases_helpers import (
     _find_external_test_files,

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.languages._framework.base.types import LangRuntimeContract
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 FrameworkEvidence = dict[str, Any]
 

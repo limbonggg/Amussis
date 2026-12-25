@@ -29,6 +29,14 @@ TEST_FUNCTION_RE = re.compile(r"""(?:test|testWidgets)\s*\(\s*['"]""")
 BARREL_BASENAMES: set[str] = {"index.dart"}
 
 
+def _anchored_path(path: str | Path) -> Path:
+    """Anchor a project-relative path at the configured project root."""
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = get_project_root() / candidate
+    return candidate
+
+
 def _find_pubspec_root(path: Path) -> Path:
     cursor = path if path.is_dir() else path.parent
     for candidate in (cursor, *cursor.parents):
@@ -46,7 +54,7 @@ def _candidate_matches(candidate: Path, production_files: set[str]) -> str | Non
         if probe_str in production_files:
             return probe_str
         try:
-            rel_probe = str(probe.relative_to(get_project_root()))
+            rel_probe = probe.relative_to(get_project_root()).as_posix()
         except ValueError:
             rel_probe = None
         if rel_probe and rel_probe in production_files:
@@ -69,7 +77,8 @@ def resolve_import_spec(
     if not cleaned or cleaned.startswith("dart:"):
         return None
 
-    project_root = _find_pubspec_root(Path(test_path))
+    test_file = _anchored_path(test_path)
+    project_root = _find_pubspec_root(test_file)
     package_name = read_package_name(project_root)
     candidates: list[Path] = []
 
@@ -80,10 +89,13 @@ def resolve_import_spec(
             if package_name and package == package_name:
                 candidates.append((project_root / "lib" / rel_path).resolve())
     elif cleaned.startswith("./") or cleaned.startswith("../"):
-        candidates.append((Path(test_path).parent / cleaned).resolve())
+        candidates.append((test_file.parent / cleaned).resolve())
     elif cleaned.startswith("/"):
         candidates.append((project_root / cleaned.lstrip("/")).resolve())
     else:
+        # Bare specs resolve against the importing library first (Dart URI
+        # semantics), with lib/ kept as the historical fallback.
+        candidates.append((test_file.parent / cleaned).resolve())
         candidates.append((project_root / "lib" / cleaned).resolve())
 
     for candidate in candidates:
@@ -100,18 +112,21 @@ def resolve_barrel_reexports(
     read_text_fn: Callable[[str], str | None] | None = None,
 ) -> set[str]:
     """Resolve exported modules from Dart barrel files."""
+    source_file = _anchored_path(filepath)
     if read_text_fn is not None:
         content = read_text_fn(filepath)
         if content is None:
             return set()
     else:
         try:
-            content = Path(filepath).read_text(errors="replace")
+            content = source_file.read_text(errors="replace")
         except OSError:
             return set()
     out: set[str] = set()
     for match in _DART_EXPORT_RE.finditer(content):
-        resolved = resolve_import_spec(match.group(1), filepath, production_files)
+        resolved = resolve_import_spec(
+            match.group(1), str(source_file), production_files
+        )
         if resolved:
             out.add(resolved)
     return out
@@ -129,17 +144,21 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
         return None
 
     src_name = f"{basename[:-10]}.dart"
-    test_file = Path(test_path).resolve()
+    test_file = _anchored_path(test_path).resolve()
     dirname = test_file.parent
     candidates: list[Path] = [dirname / src_name]
 
-    for marker in ("test", "integration_test"):
-        parts = test_file.parts
-        if marker not in parts:
-            continue
-        idx = parts.index(marker)
-        project_root = Path(*parts[:idx]) if idx > 0 else Path("/")
-        rel_tail = Path(*parts[idx + 1 : -1]) if idx + 1 < len(parts) - 1 else Path()
+    project_root = _find_pubspec_root(test_file).resolve()
+    try:
+        rel_test = test_file.relative_to(project_root)
+    except ValueError:
+        rel_test = None
+    if (
+        rel_test is not None
+        and len(rel_test.parts) >= 2
+        and rel_test.parts[0] in ("test", "integration_test")
+    ):
+        rel_tail = Path(*rel_test.parts[1:-1])
         candidates.append(project_root / "lib" / rel_tail / src_name)
 
     for candidate in candidates:
