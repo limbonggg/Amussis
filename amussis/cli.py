@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.paths import is_within
+from amussis.app.cli_support.attempt_finalization import run_with_attempt_finalization
 from amussis.app.cli_support.lang_manifest import LANG_NAMES
 from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.cli_support.parser import cli_version_string
@@ -42,7 +43,6 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.logging_setup import configure_logging
 from amussis.base.output.pipe_guard import (
     BROKEN_PIPE_EXIT,
-    run_with_pipe_guard,
     silence_stderr_after_dead_channel,
     silence_stdout_after_broken_pipe,
     write_error_message,
@@ -549,10 +549,10 @@ def _record_parse_usage_attempt() -> None:
 
 def main() -> None:
     """Run the CLI with pipe and shutdown handling."""
-    run_with_pipe_guard(_main)
+    run_with_attempt_finalization(_main, _record_attempt)
 
 
-def _main() -> None:
+def _main() -> tuple[argparse.Namespace, Path | None] | None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
@@ -654,7 +654,6 @@ def _main() -> None:
                 silence_stdout_after_broken_pipe()
                 emit_error(write_error_message(exc))
                 sys.exit(EXIT_FAILURE)
-            _record_attempt(args, exit_code=0, state_dir=attempt_state_dir)
     except CommandError as exc:
         _record_attempt(
             args,
@@ -713,6 +712,7 @@ def _main() -> None:
             # A dead stderr must not replace an in-flight exit (for example a
             # CommandError taxonomy exit) raised from a finally block.
             silence_stderr_after_dead_channel()
+    return args, attempt_state_dir
 
 
 if __name__ == "__main__":
