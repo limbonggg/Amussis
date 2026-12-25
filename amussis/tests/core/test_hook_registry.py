@@ -73,22 +73,40 @@ def test_importing_a_detector_does_not_load_the_language_framework() -> None:
     assert probe["framework"] is True
 
 
-def test_framework_clear_before_first_resolve_still_bootstraps() -> None:
-    """A framework clear before lazy listener registration leaves no stale epoch.
+def test_framework_clear_after_resolve_rearms_bootstrap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A framework clear after a resolve re-arms language bootstrap.
 
-    ``hook_registry`` attaches the clear listener only when it first loads the
-    framework. Clearing a freshly imported framework before any resolution has
-    no bootstrap state to forget, so the next resolve must bootstrap Python.
+    ``hook_registry`` attaches its clear listener lazily when the framework is
+    first loaded. Once bootstrap state exists, ``clear()`` must reset that
+    epoch so the next resolve runs ``register_hooks`` again instead of serving
+    a stale pre-clear result.
     """
     _clear_lang_hooks()
     framework = importlib.import_module("amussis.languages.framework")
-    framework.clear()
-    try:
-        resolution = resolve_lang_hook("python", "test_coverage")
+    python_lang = importlib.import_module("amussis.languages.python")
+    real_register_hooks = python_lang.register_hooks
+    calls = {"n": 0}
 
-        assert resolution.status == "ok"
-        assert resolution.hook is not None
-        assert hasattr(resolution.hook, "parse_test_import_specs")
+    def counting_register_hooks() -> None:
+        calls["n"] += 1
+        real_register_hooks()
+
+    monkeypatch.setattr(python_lang, "register_hooks", counting_register_hooks)
+    try:
+        first = resolve_lang_hook("python", "test_coverage")
+        assert first.status == "ok"
+        assert first.hook is not None
+        assert calls["n"] == 1
+
+        framework.clear()
+
+        second = resolve_lang_hook("python", "test_coverage")
+        assert second.status == "ok"
+        assert second.hook is not None
+        assert hasattr(second.hook, "parse_test_import_specs")
+        assert calls["n"] == 2, "clear must re-arm the bootstrap epoch"
     finally:
         _clear_lang_hooks()
 

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import amussis.base.discovery.path_resolution as path_resolution
 from amussis.base.discovery.file_paths import (
     rel,
     rel_to_project,
@@ -171,7 +172,11 @@ def test_memoized_resolution_survives_a_removed_cwd(
     def removed_cwd() -> str:
         raise FileNotFoundError(2, "No such file or directory")
 
-    monkeypatch.setattr(os, "getcwd", removed_cwd)
+    # Patch the module seam rather than ``os.getcwd``: Windows 3.11
+    # ``Path.resolve`` queries the OS CWD even for absolute paths, which is
+    # outside the invariant under test. An absolute runtime root must never
+    # consult this seam, so a CWD it cannot report survives resolution.
+    monkeypatch.setattr(path_resolution, "_cwd", removed_cwd)
     with runtime_scope(runtime):
         runtime.path_memo.enable()
         assert rel_to_project("pkg/mod.py") == "pkg/mod.py"
@@ -186,13 +191,14 @@ def test_absolute_runtime_root_helpers_never_query_cwd(
     runtime = RuntimeContext(project_root=root)
     target = (root / "pkg" / "mod.py").resolve()
     calls: list[str] = []
-    real_getcwd = os.getcwd
 
-    def counting_getcwd() -> str:
-        calls.append("getcwd")
-        return real_getcwd()
+    def counting_cwd() -> str:
+        calls.append("cwd")
+        return os.getcwd()
 
-    monkeypatch.setattr(os, "getcwd", counting_getcwd)
+    # Count the module seam; ``Path.resolve`` itself queries the OS CWD on
+    # Windows 3.11, so patching ``os.getcwd`` would count the wrong layer.
+    monkeypatch.setattr(path_resolution, "_cwd", counting_cwd)
     with runtime_scope(runtime):
         runtime.path_memo.enable()
         assert rel_to_project("pkg/mod.py") == "pkg/mod.py"
