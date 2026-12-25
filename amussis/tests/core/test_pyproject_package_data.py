@@ -7,8 +7,11 @@ from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
+from packaging.version import InvalidVersion, Version
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_PILLOW_FLOOR = Version("13")
+_FLOOR_OPERATORS = frozenset({">=", ">", "==", "===", "~="})
 
 
 def _load_pyproject() -> dict:
@@ -24,11 +27,20 @@ def _package_data() -> dict[str, list[str]]:
 
 def _requires_pillow_13(requirement: str) -> bool:
     parsed = Requirement(requirement)
-    return (
-        parsed.name.lower() == "pillow"
-        and parsed.specifier.contains("13")
-        and not parsed.specifier.contains("12.99")
-    )
+    if parsed.name.lower() != "pillow":
+        return False
+    for specifier in parsed.specifier:
+        if specifier.operator not in _FLOOR_OPERATORS:
+            continue
+        version_text = specifier.version
+        if specifier.operator == "==" and version_text.endswith(".*"):
+            version_text = version_text[:-2]
+        try:
+            if Version(version_text) >= _PILLOW_FLOOR:
+                return True
+        except InvalidVersion:
+            continue
+    return False
 
 
 def test_visualization_template_is_packaged() -> None:
@@ -98,6 +110,9 @@ def test_pillow_floor_is_enforced_for_scorecard_and_full_extras() -> None:
     [
         "Pillow>=13",
         "pillow>=13.0",
+        "Pillow==13.0",
+        "Pillow==13.*",
+        "Pillow~=13.0",
         "Pillow >= 13 ; python_version >= '3.11'",
     ],
 )
@@ -105,5 +120,19 @@ def test_pillow_floor_parser_accepts_equivalent_spellings(requirement: str) -> N
     assert _requires_pillow_13(requirement)
 
 
-def test_pillow_floor_parser_rejects_older_floor() -> None:
-    assert not _requires_pillow_13("Pillow>=12")
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        "Pillow>=12",
+        "Pillow>=12.5",
+        "Pillow>=12.999",
+        "Pillow>12.999",
+        "Pillow!=12.99",
+        "Pillow<14",
+        "numpy>=13",
+    ],
+)
+def test_pillow_floor_parser_rejects_requirements_below_floor(
+    requirement: str,
+) -> None:
+    assert not _requires_pillow_13(requirement)
