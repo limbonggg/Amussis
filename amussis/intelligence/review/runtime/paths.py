@@ -157,6 +157,7 @@ def prune_review_packets(
         except OSError as exc:
             logger.debug("Skipping unreadable review packet %s: %s", packet, exc)
     ordered = sorted(entries, key=lambda item: item[0], reverse=True)
+    cutoff_ts = cutoff.timestamp()
 
     pruned: list[Path] = []
     for index, (mtime, packet) in enumerate(ordered):
@@ -167,8 +168,7 @@ def prune_review_packets(
                 continue
         except (OSError, RuntimeError, ValueError):
             continue
-        modified = datetime.fromtimestamp(mtime, UTC)
-        if modified >= cutoff:
+        if mtime >= cutoff_ts:
             continue
         try:
             packet.unlink()

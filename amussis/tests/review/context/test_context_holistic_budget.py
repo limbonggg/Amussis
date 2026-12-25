@@ -386,6 +386,33 @@ def test_typed_dict_no_violation_without_annotation():
     assert len(violations) == 0
 
 
+def test_typed_dict_get_violation_detected_on_positional_only_parameter():
+    """A positional-only parameter is still annotated and checked for .get()."""
+    decl_content = (
+        "from typing import TypedDict\n"
+        "\n"
+        "class Config(TypedDict):\n"
+        "    name: str\n"
+    )
+    usage_content = (
+        "from .types import Config\n"
+        "\n"
+        "def process(cfg: Config, /) -> str:\n"
+        "    return cfg.get('name', '')\n"
+    )
+    defs: dict = {}
+    budget_mod._collect_typed_dict_defs(_parse(decl_content), defs)
+    parsed_trees = {
+        "/fake/types.py": _parse(decl_content),
+        "/fake/usage.py": _parse(usage_content),
+    }
+    violations = budget_mod._find_typed_dict_usage_violations(parsed_trees, defs)
+    assert len(violations) == 1
+    assert violations[0]["typed_dict_name"] == "Config"
+    assert violations[0]["violation_type"] == "get"
+    assert violations[0]["line"] == 4
+
+
 def test_typed_dict_no_violations_returns_empty():
     """No TypedDict classes means no violations."""
     parsed_trees = {

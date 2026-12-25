@@ -96,7 +96,7 @@ def _reduce_tree(rpath: str, tree: ast.Module) -> _FileDerivations:
             if ann_name is not None:
                 summary.typed_annotations.append((node.target.id, ann_name))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for arg in node.args.args + node.args.kwonlyargs:
+            for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
                 if arg.annotation is None:
                     continue
                 ann_name = _annotation_name(arg.annotation)

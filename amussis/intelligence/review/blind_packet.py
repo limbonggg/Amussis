@@ -22,7 +22,6 @@ from copy import deepcopy
 from typing import Any
 
 from amussis.intelligence.review.packet.policy import (
-    history_carried_verdicts,
     label_packet_mode,
     packet_carries_retrospective,
 )
@@ -324,6 +323,5 @@ def _sanitize_blind_config(config: dict[str, Any]) -> dict[str, Any]:
 __all__ = [
     "blind_workflow",
     "build_blind_packet",
-    "history_carried_verdicts",
     "split_retrospective_payload",
 ]

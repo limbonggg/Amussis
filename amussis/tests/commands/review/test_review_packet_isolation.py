@@ -21,7 +21,7 @@ import pytest
 
 from amussis.app.commands.review.packet import build as packet_build
 from amussis.app.commands.review.packet.build import write_packet_snapshot
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import UsageError
 from amussis.intelligence.review.runtime import paths as review_paths
 
 
@@ -161,7 +161,7 @@ def test_write_packet_snapshot_refuses_packet_over_read_limit(
     blind_path = packet_dir / "review_packet_blind_stamp.json"
     monkeypatch.setattr(packet_build, "review_packet_read_limit", lambda: 8)
 
-    with pytest.raises(CommandError, match="size limit"):
+    with pytest.raises(UsageError, match="size limit") as excinfo:
         write_packet_snapshot(
             _PACKET,
             stamp="stamp1",
@@ -169,6 +169,7 @@ def test_write_packet_snapshot_refuses_packet_over_read_limit(
             blind_path=blind_path,
             safe_write_text_fn=_safe_write,
         )
+    assert excinfo.value.exit_code == 2
     assert not blind_path.exists()
 
 

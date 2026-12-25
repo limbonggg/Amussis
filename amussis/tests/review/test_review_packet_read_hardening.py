@@ -152,6 +152,50 @@ def test_prune_review_packets_survives_unresolvable_packet_path(
     assert old.exists()
 
 
+def test_prune_review_packets_handles_out_of_range_mtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extreme filesystem mtime must not abort pruning the other packets."""
+    from types import SimpleNamespace
+
+    packet_dir = tmp_path / "review_packets"
+    packet_dir.mkdir()
+    old = packet_dir / "review_packet_blind_old.json"
+    new = packet_dir / "review_packet_blind_new.json"
+    extreme = packet_dir / "review_packet_blind_extreme.json"
+    old.write_text("{}", encoding="utf-8")
+    new.write_text("{}", encoding="utf-8")
+    extreme.write_text("{}", encoding="utf-8")
+    old_mtime = runtime_paths.datetime(
+        2025, 11, 1, tzinfo=runtime_paths.UTC
+    ).timestamp()
+    new_mtime = runtime_paths.datetime(
+        2025, 12, 20, tzinfo=runtime_paths.UTC
+    ).timestamp()
+    os.utime(old, (old_mtime, old_mtime))
+    os.utime(new, (new_mtime, new_mtime))
+    original_lstat = Path.lstat
+
+    def _lstat(path: Path):
+        if path == extreme:
+            return SimpleNamespace(st_mtime=-1.0e30)
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", _lstat)
+
+    pruned = runtime_paths.prune_review_packets(
+        packet_dir,
+        max_age_days=30,
+        now=runtime_paths.datetime(2026, 1, 3, tzinfo=runtime_paths.UTC),
+    )
+
+    assert pruned == [old, extreme]
+    assert new.exists()
+    assert not old.exists()
+    assert not extreme.exists()
+
+
 def test_read_packet_bytes_refuses_oversized_and_outside_packets(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

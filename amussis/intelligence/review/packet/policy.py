@@ -10,7 +10,10 @@ import os
 from typing import Any
 
 from amussis.base.config import OPERATOR_SCOPE_KEYS  # noqa: E402
-from amussis.base.config.anchor_key import read_operator_anchor_key
+from amussis.base.config.anchor_key import (
+    MIN_REVIEW_ANCHOR_KEY_LENGTH,
+    read_operator_anchor_key,
+)
 
 DEFAULT_REVIEW_BATCH_MAX_FILES = 80
 
@@ -35,7 +38,9 @@ def review_anchor_key() -> bytes | None:
     """
     value = os.environ.get(REVIEW_ANCHOR_ENV, "").strip()
     if value:
-        return value.encode() if len(value) >= 32 else None
+        return (
+            value.encode() if len(value) >= MIN_REVIEW_ANCHOR_KEY_LENGTH else None
+        )
     return read_operator_anchor_key()
 
 
