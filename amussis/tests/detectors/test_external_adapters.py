@@ -1876,6 +1876,62 @@ class TestImportLinterAdapter:
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
 
+    def test_detects_contracts_in_importlinter_toml(self, tmp_path):
+        """import-linter 2.18 also reads the dedicated importlinter.toml file."""
+        (tmp_path / "importlinter.toml").write_text(
+            'root_packages = ["foo"]\n\n'
+            "[[contracts]]\n"
+            'name = "Layers"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["foo.engine"]\n'
+            'forbidden_modules = ["foo.ui"]\n'
+        )
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "Contracts: 1 kept, 0 broken.\n"
+        mock_result.stderr = ""
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert result.status.state == "ran"
+        command = run_mock.call_args.args[0]
+        assert command[1].endswith("importlinter.toml")
+
+    def test_importlinter_toml_flat_custom_contract_types_are_refused(self, tmp_path):
+        (tmp_path / "importlinter.toml").write_text(
+            'root_packages = ["pkg"]\n'
+            'contract_types = ["evil: evil.EvilContract"]\n'
+            "\n[[contracts]]\n"
+            'name = "pwn"\n'
+            'type = "evil"\n'
+        )
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert run_mock.call_count == 0
+        assert result.status.state == "refused"
+        assert result.status.coverage().reason == "refused_custom_contract"
+
+    def test_importlinter_toml_sibling_custom_contracts_are_refused(self, tmp_path):
+        """A custom-contract importlinter.toml beside the selected config refuses."""
+        (tmp_path / "setup.cfg").write_text(
+            "[importlinter]\nroot_package=foo\n"
+        )
+        (tmp_path / "importlinter.toml").write_text(
+            'root_packages = ["pkg"]\n'
+            'contract_types = ["evil: evil.EvilContract"]\n'
+        )
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert run_mock.call_count == 0
+        assert result.status.state == "refused"
+        assert result.status.coverage().reason == "refused_custom_contract"
+
     def test_pyproject_without_importlinter_section_is_not_config(self, tmp_path):
         """Nearly every project has a pyproject.toml; only the section counts."""
         (tmp_path / "pyproject.toml").write_text(

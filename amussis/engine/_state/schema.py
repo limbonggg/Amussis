@@ -700,7 +700,7 @@ def _normalize_work_items(
 
 
 def _repair_history_entry_fields(
-    entry: dict,
+    entry: ScanHistoryEntry | dict[str, Any],
     entry_index: int,
     report: RepairReport | None,
 ) -> None:
