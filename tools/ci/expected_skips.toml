@@ -872,6 +872,21 @@ platform = "win32"
 reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
 
 [[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC12DeadStderr.test_funnel_preserves_usage_exit_with_dead_stderr"
+platform = "win32"
+reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1Enospc.test_help_to_dev_full_exits_nonzero"
+platform = "win32"
+reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1BrokenPipe.test_silence_stream_repeated_calls_do_not_grow_fds"
+platform = "win32"
+reason = "the fd-table probe (/proc/self/fd or /dev/fd) is unavailable on Windows; the leak is covered by the dup2-failure close test there."
+
+[[skip]]
 nodeid = "amussis.tests.security.test_scan_trust_hardening.test_shell_arm_executes_spaced_path_entry"
 platform = "win32"
 reason = "the test skips in-body on os.name == 'nt': it pins the POSIX /bin/sh shell-arm string shape, which does not exist on Windows (cmd.exe spawn)."
