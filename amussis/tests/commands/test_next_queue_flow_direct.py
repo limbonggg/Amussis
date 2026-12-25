@@ -461,6 +461,47 @@ def test_build_and_render_backlog_queue_empty_does_not_claim_nothing_to_do(
     assert "Queue cleared!" not in out
 
 
+def test_build_and_render_empty_execution_queue_with_open_blocker_warns(capsys) -> None:
+    """An empty queue with an open blocker must not claim there is nothing to do."""
+    blocker = _issue(
+        "security::src/a.py::hardcoded-token",
+        detector="security",
+        summary="Hard-coded credential",
+    )
+    blocker["tier"] = 4
+    written: list[dict] = []
+
+    queue_flow_mod.build_and_render_execution_queue(
+        _args(),
+        state={
+            "issues": {blocker["id"]: blocker},
+            "dimension_scores": {},
+            "scan_path": ".",
+            "potentials": {},
+            "scan_count": 1,
+            "last_scan": "2026-05-01T00:00:00+00:00",
+            "strict_score": 95.0,
+            "overall_score": 95.0,
+            "objective_score": 95.0,
+        },
+        config=ConfigView.from_mapping({"target_strict_score": 90}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
+            load_plan_fn=empty_plan,
+            build_work_queue_fn=lambda *_a, **_k: {"items": [], "total": 0},
+            write_query_fn=lambda payload: written.append(payload),
+        ),
+    )
+
+    out = capsys.readouterr().out
+    assert written[0]["items"] == []
+    assert "Nothing to do!" not in out
+    assert "Queue cleared!" not in out
+    assert "1 open blocker remains" in out
+    assert "blocking findings must be resolved" in out
+    assert "Strict score: 95/100" in out
+
+
 def test_build_and_render_backlog_queue_hides_execution_prompt(capsys) -> None:
     written: list[dict] = []
     item = {

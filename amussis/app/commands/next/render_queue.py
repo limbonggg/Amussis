@@ -12,9 +12,15 @@ from amussis.app.commands.helpers.queue_progress import (
     format_partial_baseline_note,
     format_plan_delta,
 )
+from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import colorize
 from amussis.base.rounding import display_score, display_score_int
+from amussis.engine.contracts.state_reads import scan_path_of
+from amussis.engine.state_api import blocking_open_ids
+from amussis.state_io import work_items_of
+from amussis.state_ops import path_scoped_issues
 
 if TYPE_CHECKING:
     from amussis.engine.work_queue import QueueSnapshot
@@ -68,10 +74,21 @@ def render_phase_context_line(
     print(colorize(f"  Phase: {mode}{suffix}", "cyan"))
 
 
+def _open_blocker_count(state: dict | None) -> int:
+    if not isinstance(state, dict):
+        return 0
+    issues_scoped = path_scoped_issues(
+        (work_items_of(state) or coerce_mapping(state.get("issues"))),
+        scan_path_of(state),
+    )
+    return len(blocking_open_ids(issues_scoped))
+
+
 def show_empty_queue(
     queue: dict,
     strict: float | None,
     *,
+    state: dict | None = None,
     plan_start_strict: float | None = None,
     plan_start_qualification: str | None = None,
     target_strict: float | None = None,
@@ -143,6 +160,21 @@ def show_empty_queue(
         print(colorize(
             "  Pass a positive --count, or omit it, to see them.",
             "dim",
+        ))
+        return True
+    open_blockers = _open_blocker_count(state) if command_name != "backlog" else 0
+    if open_blockers > 0:
+        verb = "remains" if open_blockers == 1 else "remain"
+        suffix = (
+            f" Strict score: {display_score_int(float(strict))}/100"
+            if strict is not None
+            else ""
+        )
+        print(colorize(
+            f"\n  {pluralize(open_blockers, 'open blocker')} {verb} — "
+            "the queue is empty, but blocking findings must be resolved "
+            f"before the target is met.{suffix}",
+            "yellow",
         ))
         return True
     if command_name == "backlog":
