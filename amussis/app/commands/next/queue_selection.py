@@ -6,7 +6,10 @@ orchestration module small; the flow imports these helpers back.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from amussis.base.config import ConfigView
+from amussis.base.enums import Status
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     collapse_clusters,
@@ -17,6 +20,9 @@ from amussis.engine.work_queue import (
 from .flow_helpers import resolve_cluster_focus as _resolve_cluster_focus
 from .options import NextOptions
 
+if TYPE_CHECKING:
+    from .queue_flow import QueueViewInvocation
+
 
 def _plan_data_for_view(plan: dict, *, show_plan_context: bool) -> dict | None:
     if not show_plan_context:
@@ -24,6 +30,32 @@ def _plan_data_for_view(plan: dict, *, show_plan_context: bool) -> dict | None:
     if plan.get("queue_order") or plan.get("overrides") or plan.get("clusters"):
         return plan
     return None
+
+
+def _empty_backlog_total(inv: QueueViewInvocation) -> int | None:
+    """Return the unscoped backlog total for a filtered-empty backlog view.
+
+    Backlog surfaces skip the plan-context breakdown, so the filtered-empty
+    continuation has no total to cite unless the renderer asks for one. The
+    context snapshot is unscoped, so this rebuild only filters/ranks the
+    already-built partition and runs solely for a filtered-empty backlog.
+    """
+    if inv.view.command_name != "backlog" or not inv.opts.scope:
+        return None
+    if inv.opts.status != Status.OPEN:
+        return None
+    result = inv.deps.build_work_queue_fn(
+        inv.state,
+        options=QueueBuildOptions(
+            count=None,
+            status=inv.opts.status,
+            include_subjective=True,
+            subjective_threshold=inv.target_strict,
+            include_skipped=inv.opts.include_skipped,
+            context=inv.ctx,
+        ),
+    )
+    return len(result.get("items", []))
 
 
 def _resolve_queue_items(
@@ -92,6 +124,7 @@ def _apply_queue_view_transforms(
 
 __all__ = [
     "_apply_queue_view_transforms",
+    "_empty_backlog_total",
     "_plan_data_for_view",
     "_resolve_queue_items",
 ]

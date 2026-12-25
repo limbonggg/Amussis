@@ -302,21 +302,21 @@ def test_override_resolve_cmd_force_requires_note_not_just_attestation() -> None
     assert "--note is required" in str(excinfo.value)
 
 
-def test_override_resolve_cmd_force_synthetic_passes_no_fabricated_note(
+def test_override_resolve_cmd_force_nongated_synthetic_requires_note(
     monkeypatch,
 ) -> None:
-    """A gated synthetic force-resolve must not manufacture a note from --attest."""
-    captured: dict[str, object] = {}
+    """A non-gated synthetic force resolve cannot reuse --attest as its note."""
+    captured: list[object] = []
 
     def _resolve(args, *, synthetic_ids, real_patterns, note, state=None):
-        captured["note"] = note
-        return SimpleNamespace(status="blocked", remaining_patterns=[])
+        captured.append(note)
+        return SimpleNamespace(status="handled", remaining_patterns=[])
 
     monkeypatch.setattr(
         override_resolve_cmd_mod, "resolve_workflow_patterns", _resolve
     )
     args = argparse.Namespace(
-        patterns=["workflow::run-scan"],
+        patterns=["workflow::communicate-score"],
         attest="Checked the call sites and removed the dead branch.",
         note=None,
         confirm=False,
@@ -326,10 +326,41 @@ def test_override_resolve_cmd_force_synthetic_passes_no_fabricated_note(
         path=".",
         exclude=None,
     )
-    with pytest.raises(PlanGateBlockedError):
+    with pytest.raises(UsageError) as excinfo:
         override_resolve_cmd_mod.cmd_plan_resolve(args)
 
-    assert captured["note"] is None
+    assert "--note is required" in str(excinfo.value)
+    assert captured == []
+
+
+def test_override_resolve_cmd_force_nongated_synthetic_records_note(
+    monkeypatch,
+) -> None:
+    """A non-gated synthetic force resolve dispatches the explicit note."""
+    captured: list[object] = []
+
+    def _resolve(args, *, synthetic_ids, real_patterns, note, state=None):
+        captured.append(note)
+        return SimpleNamespace(status="handled", remaining_patterns=[])
+
+    monkeypatch.setattr(
+        override_resolve_cmd_mod, "resolve_workflow_patterns", _resolve
+    )
+    note = "Reviewed the score output and marked it complete."
+    args = argparse.Namespace(
+        patterns=["workflow::communicate-score"],
+        attest="Checked the call sites and removed the dead branch.",
+        note=note,
+        confirm=False,
+        force_resolve=True,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
+    )
+    override_resolve_cmd_mod.cmd_plan_resolve(args)
+
+    assert captured == [note]
 
 
 def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -> None:
@@ -1489,7 +1520,7 @@ def test_resolve_workflow_holds_drain_for_absent_id_with_unreadable_sibling(
 
 
 def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -> None:
-    """Command-level workflow gating smoke: triage block, short forced note, scan gate."""
+    """Command-level workflow gating smoke: triage block, missing forced note, scan gate."""
     current_plan: dict = {}
     state = {"scan_count": 0}
     resolve_calls: list[argparse.Namespace] = []
@@ -1552,7 +1583,8 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
                 exclude=None,
             )
         )
-    assert excinfo.value.exit_code == 3
+    assert excinfo.value.exit_code == 2
+    assert "--note is required" in str(excinfo.value)
     out_short = capsys.readouterr().out
 
     current_plan = {
@@ -1583,7 +1615,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     out_scan = capsys.readouterr().out
 
     assert "triage not complete" in out_triage
-    assert "--force-resolve still requires a non-empty --note" in out_short
+    assert out_short == ""
     assert "no scan has run this cycle" in out_scan
     assert resolve_calls == []
 

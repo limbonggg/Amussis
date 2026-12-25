@@ -100,7 +100,6 @@ def show_empty_queue(
     full_queue_total: int | None = None,
     command_name: str = "next",
 ) -> bool:
-    del target_strict
     if queue.get("items"):
         return False
 
@@ -165,17 +164,30 @@ def show_empty_queue(
     open_blockers = _open_blocker_count(state) if command_name != "backlog" else 0
     if open_blockers > 0:
         verb = "remains" if open_blockers == 1 else "remain"
-        suffix = (
-            f" Strict score: {display_score_int(float(strict))}/100"
-            if strict is not None
-            else ""
-        )
-        print(colorize(
-            f"\n  {pluralize(open_blockers, 'open blocker')} {verb} — "
-            "the queue is empty, but blocking findings must be resolved "
-            f"before the target is met.{suffix}",
-            "yellow",
-        ))
+        blockers = f"{pluralize(open_blockers, 'open blocker')} {verb}"
+        shown = display_score(float(strict)) if strict is not None else None
+        if shown is not None and target_strict is not None:
+            gap = round(float(target_strict) - shown, 1)
+            if gap > 0:
+                message = (
+                    f"{blockers} — the queue is empty, but blocking findings "
+                    f"must be resolved before target {float(target_strict):.1f} is met. "
+                    f"Strict score: {display_score_int(shown)}/100"
+                )
+            else:
+                message = (
+                    f"Strict score: {display_score_int(shown)}/100 meets "
+                    f"target {float(target_strict):.1f}, but {blockers} — "
+                    "the queue is empty."
+                )
+        elif shown is not None:
+            message = (
+                f"{blockers} — the queue is empty, but blocking findings remain. "
+                f"Strict score: {display_score_int(shown)}/100"
+            )
+        else:
+            message = f"{blockers} — the queue is empty, but blocking findings remain."
+        print(colorize(f"\n  {message}", "yellow"))
         return True
     if command_name == "backlog":
         suffix = (

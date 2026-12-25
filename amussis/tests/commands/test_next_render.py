@@ -839,6 +839,53 @@ def test_north_star_blocker_verb_agrees_with_count(capsys) -> None:
     assert plural.strip().endswith("3 open blockers remain")
 
 
+def test_show_empty_queue_blocker_banner_matches_target_state(capsys) -> None:
+    """The empty-queue blocker banner only claims an unmet target below target."""
+    state = {
+        "issues": {
+            "security::src/a.py::token": {
+                "id": "security::src/a.py::token",
+                "status": "open",
+                "detector": "security",
+                "file": "src/a.py",
+                "tier": 4,
+                "confidence": "high",
+                "summary": "Hard-coded credential",
+                "detail": {},
+            }
+        }
+    }
+    support_mod.show_empty_queue(
+        {"items": []}, 95.0, state=state, target_strict=90.0
+    )
+    met = _strip_ansi(capsys.readouterr().out)
+    assert "meets target 90.0, but 1 open blocker remains" in met
+    assert "before the target is met" not in met
+    assert "Nothing to do!" not in met
+
+    support_mod.show_empty_queue(
+        {"items": []}, 80.0, state=state, target_strict=90.0
+    )
+    below = _strip_ansi(capsys.readouterr().out)
+    assert "must be resolved before target 90.0 is met" in below
+    assert "meets target" not in below
+    assert "Nothing to do!" not in below
+
+    support_mod.show_empty_queue(
+        {"items": []}, None, state=state, target_strict=90.0
+    )
+    unknown = _strip_ansi(capsys.readouterr().out)
+    assert "1 open blocker remains" in unknown
+    assert "target" not in unknown
+    assert "Nothing to do!" not in unknown
+
+    support_mod.show_empty_queue({"items": []}, 95.0, state=state)
+    no_target = _strip_ansi(capsys.readouterr().out)
+    assert "1 open blocker remains" in no_target
+    assert "target" not in no_target
+    assert "Nothing to do!" not in no_target
+
+
 def test_show_empty_queue_backlog_copy_does_not_claim_nothing_to_do(capsys) -> None:
     """An empty backlog names the backlog, not project-wide idleness."""
     support_mod.show_empty_queue({"items": []}, 91.0, command_name="backlog")

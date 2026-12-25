@@ -39,9 +39,8 @@ from . import output as next_output_mod
 from . import render as next_render_mod
 from . import render_nudges as next_nudges_mod
 from .queue_selection import (
-    _apply_queue_view_transforms,
-    _plan_data_for_view,
-    _resolve_queue_items,
+    _apply_queue_view_transforms, _empty_backlog_total,
+    _plan_data_for_view, _resolve_queue_items,
 )
 from .flow_helpers import merge_potentials_safe as _merge_potentials_safe
 from .flow_helpers import plan_queue_context as _plan_queue_context
@@ -300,7 +299,7 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
             plan_for_queue, cluster_filter
         ),
         status=opts.status,
-        full_queue_total=breakdown.queue_total if breakdown else None,
+        full_queue_total=breakdown.queue_total if breakdown else _empty_backlog_total(inv),
     )
 
 

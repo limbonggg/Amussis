@@ -205,6 +205,12 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             attestation = candidate
             args.attest = attestation
 
+    if getattr(args, "force_resolve", False) and (not note or not note.strip()):
+        raise UsageError(
+            "  --note is required to describe what you did, "
+            "including with --force-resolve."
+        )
+
     strategy_state = None
     if any(pattern.startswith(STRATEGY_PREFIX) for pattern in patterns):
         strategy_state = command_runtime(args).state

@@ -388,7 +388,8 @@ def test_build_and_render_backlog_queue_reports_empty_scope(capsys) -> None:
         summary="Planned issue",
     )
     unplanned = _issue(
-        "smells::src/b.py::unplanned",
+        "unused::src/b.py::unplanned",
+        detector="unused",
         file="src/b.py",
         summary="Unplanned issue",
     )
@@ -419,6 +420,8 @@ def test_build_and_render_backlog_queue_reports_empty_scope(capsys) -> None:
     out = capsys.readouterr().out
     assert written[0]["items"] == []
     assert "No items match scope 'missing'." in out
+    assert "The full backlog still has 1 item;" in out
+    assert "amussis backlog" in out
     assert "Nothing to do!" not in out
 
 
@@ -498,7 +501,8 @@ def test_build_and_render_empty_execution_queue_with_open_blocker_warns(capsys) 
     assert "Nothing to do!" not in out
     assert "Queue cleared!" not in out
     assert "1 open blocker remains" in out
-    assert "blocking findings must be resolved" in out
+    assert "meets target 90.0, but 1 open blocker remains" in out
+    assert "before the target is met" not in out
     assert "Strict score: 95/100" in out
 
 

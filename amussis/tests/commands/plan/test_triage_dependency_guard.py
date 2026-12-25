@@ -139,7 +139,11 @@ def test_plan_resolve_force_resolve_overrides_block(monkeypatch, capsys):
     saved_plans = []
     monkeypatch.setattr(override_workflow_mod, "save_plan", lambda p, *a, **kw: saved_plans.append(p))
 
-    args = _args(patterns=["triage::reflect"], force_resolve=True)
+    args = _args(
+        patterns=["triage::reflect"],
+        force_resolve=True,
+        note="Reviewed the blocked dependency and forcing the stage.",
+    )
     override_mod.cmd_plan_resolve(args)
 
     out = capsys.readouterr().out
