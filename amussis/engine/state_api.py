@@ -60,6 +60,10 @@ from amussis.engine.contracts.state_types import (
     ScanDiff,
     StateModel,
 )
+from amussis.engine._state.id_migration_security import (
+    reconcile_security_ids,
+    security_id_rename_map,
+)
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.resolution import (
     FORBIDDEN_CALLER_EVIDENCE_FIELDS,
@@ -184,11 +188,54 @@ def load_state(path: Path | None = None) -> dict[str, Any]:
     return fn(path)
 
 
+def load_state_raw(path: Path) -> dict[str, Any]:
+    """Read the active store's raw document (SQLite when active, else JSON).
+
+    No normalization or recovery: a caller that must adopt exactly what the
+    ordinary load would read -- for instance a rollback handing the document
+    back to an enclosing write -- gets the authoritative store, never the
+    best-effort JSON mirror.
+    """
+    from amussis.engine._state import persistence_io
+
+    return persistence_io._load_state_raw(path, persistence_io.load_state_json)
+
+
 def load_state_read_only(path: Path | None = None) -> StateModel:
     """Load state for inspection without writing, through the state package."""
     from amussis.engine._state.persistence_read_only import load_state_read_only as fn
 
     return fn(path)
+
+
+def state_document_exists(state_path: Path) -> bool:
+    """True when *state_path* or its active SQLite companion exists.
+
+    The JSON document is only a mirror under the SQLite backend, so a caller
+    deciding whether there is state to load must ask this, never
+    ``state_path.exists()``.
+    """
+    from amussis.engine._state.persistence_io import _state_exists as fn
+
+    return fn(state_path)
+
+
+def state_sqlite_database_present(state_path: Path) -> bool:
+    """True when the active SQLite database file actually exists."""
+    from amussis.engine._state.persistence_io import (
+        _active_sqlite_db_path,
+        _path_present,
+    )
+
+    db_path = _active_sqlite_db_path(state_path)
+    return db_path is not None and _path_present(db_path)
+
+
+def state_backend_is_sqlite(state_path: Path) -> bool:
+    """True when *state_path* resolves to an active SQLite state store."""
+    from amussis.engine._state.persistence_io import _use_sqlite_for as fn
+
+    return fn(state_path)
 
 
 def save_state(state: dict[str, Any], path: Path | None = None, **kwargs: Any) -> None:
@@ -283,12 +330,18 @@ __all__ = [
     "has_sibling_state_files",
     "legacy_plan_source",
     "load_state",
+    "load_state_raw",
     "load_state_read_only",
     "mutate_state",
     "pending_rotation_mark",
+    "reconcile_security_ids",
     "save_state",
+    "security_id_rename_map",
+    "state_backend_is_sqlite",
+    "state_document_exists",
     "state_file_lock",
     "state_lock_held",
+    "state_sqlite_database_present",
     "v4_rename_for",
     "get_dimension_for_detector",
     "get_objective_score",

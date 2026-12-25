@@ -39,6 +39,7 @@ from amussis.engine._state.merge_issues import (
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_for_lang
+from amussis.engine.contracts.state_reads import lang_scan_metadata
 from amussis.engine.contracts.issues import utc_now
 from amussis.engine.contracts.state_types import (
     ScanDiff,
@@ -197,11 +198,11 @@ class MergeScanOptions:
     zone_map: Any | None = None
     semantic_corrections: dict[str, dict[str, str]] | None = None
     unconfirmed_detectors: frozenset[str] = frozenset()
-    #: Detector ids this scan's selected phase set declares.
-    #: Clean-zero carryover is intersected with it, so a detector
-    #: deselected between scans is not confirmed from last scan's
-    #: inventory. The scan workflow always supplies it; ``None`` (direct
-    #: callers, review doors) keeps the legacy carryover.
+    #: Detector ids this scan's selected phase set declares. Clean-zero
+    #: carryover is intersected with it, so a detector deselected between
+    #: scans is not confirmed from last scan's inventory. ``None`` falls
+    #: back to the last recorded boundary set; an explicit empty set
+    #: disables carryover.
     declared_detectors: frozenset[str] | None = None
     #: Detector ids a crashed phase could not confirm this scan, by real
     #: id (never phase label). Carryover excludes them even when the
@@ -253,17 +254,13 @@ def merge_scan(
     # Confirmed-vs-ineligible is decided from this scan's options before any
     # record is written: a detector the scan could not confirm (reduced
     # coverage or a crashed phase) may only land scoped evidence, never a
-    # complete headline. The disposition machinery below recomputes its own
-    # confirmed set from the merged inventory; this set gates only the
-    # potential records.
+    # complete headline, and its previous headline stays when it published
+    # nothing (see ``_merge_scan_inputs``). The disposition machinery below
+    # recomputes its own confirmed set from the merged inventory; this set
+    # gates only the potential records.
     _record_ineligible = frozenset(
         resolved_options.unconfirmed_detectors
     ) | frozenset(resolved_options.unexecuted_detectors)
-    _record_confirmed = (
-        set(resolved_options.potentials) - _record_ineligible
-        if resolved_options.potentials is not None
-        else set()
-    )
     if resolved_options.record_scan:
         _record_scan_metadata(
             state,
@@ -285,11 +282,7 @@ def merge_scan(
         merge_potentials=resolved_options.merge_potentials,
         codebase_metrics=resolved_options.codebase_metrics,
         partial_scan=_is_partial_scan,
-        unconfirmed_detectors=(
-            frozenset(resolved_options.potentials) - frozenset(_record_confirmed)
-            if resolved_options.potentials is not None
-            else _record_ineligible
-        ),
+        ineligible_detectors=_record_ineligible,
         scan_time=now,
         scope=(resolved_options.partial_scope_label or "changed-since") if _is_file_scoped else (_new_scope if _is_partial_scan else "project"),
     )
@@ -338,26 +331,38 @@ def merge_scan(
         # Carryover is evidence-bounded: it only confirms ids
         # still registered globally (``DetectorMeta`` has no lang, so the
         # registry cannot prove this language's phase set — ids deregistered
-        # everywhere drop here), only ids in the declared phase set when
-        # one is supplied, and never ids a crashed phase left unexecuted
+        # everywhere drop here), only ids in the declared phase set, and
+        # never ids a crashed phase left unexecuted
         # (``unexecuted_detectors``, by real id). The scan workflow
         # supplies both sets from its selected phases, so the label
         # fallback (a crashed phase recorded under its label) cannot
         # confirm: undeclared ids intersect out, declared-but-crashed
-        # ids are unexecuted. Without a declared set the legacy
-        # behaviour stands for direct/review callers.
+        # ids are unexecuted. A caller that omits the set falls back to
+        # the last boundary scan's recorded phase set; with no recorded
+        # set there is no carryover at all (a clean zero cannot be told
+        # from a crashed phase).
         declared = resolved_options.declared_detectors
-        unexecuted = frozenset(resolved_options.unexecuted_detectors)
-        for detector in previous_potentials.get(resolved_options.lang, {}):
-            if detector in unconfirmed_detectors or detector in unexecuted:
-                continue
-            if is_scoring_excluded_detector(detector):
-                continue
-            if detector not in DETECTORS:
-                continue
-            if declared is not None and detector not in declared:
-                continue
-            ran_detectors.add(detector)
+        if declared is None:
+            recorded = lang_scan_metadata(
+                state, resolved_options.lang
+            ).get("declared_detectors")
+            if isinstance(recorded, (list, tuple, set, frozenset)):
+                declared = frozenset(
+                    item for item in recorded
+                    if isinstance(item, str) and item.strip()
+                ) or None
+        if declared is not None:
+            unexecuted = frozenset(resolved_options.unexecuted_detectors)
+            for detector in previous_potentials.get(resolved_options.lang, {}):
+                if detector in unconfirmed_detectors or detector in unexecuted:
+                    continue
+                if is_scoring_excluded_detector(detector):
+                    continue
+                if detector not in DETECTORS:
+                    continue
+                if detector not in declared:
+                    continue
+                ran_detectors.add(detector)
         confirmed_detectors.update(ran_detectors)
     deregistered_detectors: set[str] = set()
     if resolved_options.potentials is not None and not resolved_options.import_merge:

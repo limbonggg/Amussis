@@ -147,7 +147,7 @@ def _merge_scan_inputs(
     merge_potentials: bool,
     codebase_metrics: dict | None,
     partial_scan: bool = False,
-    unconfirmed_detectors: frozenset[str] = frozenset(),
+    ineligible_detectors: frozenset[str] = frozenset(),
     scan_time: str | None = None,
     scope: str | None = None,
 ) -> None:
@@ -175,11 +175,19 @@ def _merge_scan_inputs(
                 raw_count,
                 detector=detector,
                 eligible=(
-                    detector not in unconfirmed_detectors and not partial_scan
+                    detector not in ineligible_detectors and not partial_scan
                 ),
                 scope=effective_scope,
                 scan=scan_time,
             )
+        if not merge_potentials and not partial_scan:
+            # An unconfirmed/unexecuted detector may publish no potential at
+            # all (a crashed phase). Its persisted headline is still the last
+            # real measurement: dropping it would let denominator synthesis
+            # replace it with a pessimistic guess derived from open findings.
+            for detector, record in previous_map.items():
+                if detector not in updated and detector in ineligible_detectors:
+                    updated[detector] = record
         all_potentials[lang] = updated
 
     if codebase_metrics is not None and lang:
