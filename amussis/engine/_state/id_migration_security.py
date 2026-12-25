@@ -320,6 +320,7 @@ def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
     """Alias map for stale refs before dosing live keys against collisions."""
     stable: set[str] = set()
     rename: dict[str, str] = {}
+    stable_aliases: list[tuple[tuple[int, int], int, str, str]] = []
     phantoms: list[tuple[str, str]] = []
     pending: list[tuple[tuple[int, int], int, str, str]] = []
     for index, (current_id, item) in enumerate(items.items()):
@@ -331,15 +332,20 @@ def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
             stable.add(current_id)
         elif pair[1] == current_id:
             stable.add(current_id)
-            rename[pair[0]] = current_id
+            stable_aliases.append(
+                (_occurrence_sort_key(record), index, pair[0], current_id)
+            )
             undosed = _undosed_legacy_spelling(current_id, pair[0], items)
             if undosed is not None:
                 phantoms.append((undosed, current_id))
         else:
             pending.append((_occurrence_sort_key(record), index, *pair))
-    # A stable record's undosed spelling is only a fallback alias; a live
-    # pending record claiming the same legacy id must still be dosed beside
-    # the stable record it collides with.
+    # Two stable records can share one legacy block digest when they point at
+    # different source lines. Pick the earliest occurrence deterministically,
+    # independent of persisted map order; its undosed spelling remains only a
+    # fallback alias so a live pending record can still dose beside it.
+    for _position, _index, old_id, new_id in sorted(stable_aliases):
+        rename.setdefault(old_id, new_id)
     for old_id, new_id in phantoms:
         rename.setdefault(old_id, new_id)
     taken = set(stable)

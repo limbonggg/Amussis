@@ -906,6 +906,47 @@ def test_v7_reconciliation_phantom_legacy_alias_never_steals_real_target(
     assert security_id_rename_map(ordered) == {old: new, old + "#2": new + "#2"}
 
 
+@pytest.mark.parametrize("stable_order", [("first", "second"), ("second", "first")])
+def test_v7_reconciliation_stable_legacy_alias_is_position_deterministic(
+    stable_order: tuple[str, str],
+):
+    from amussis.engine._state.id_migration_security import security_id_rename_map
+
+    block = "9 before = 1\n10 token = 'x'\n19 before = 2\n20 token = 'y'\n"
+    old, first = _numbered_security_ids(block, "token = 'x'")
+    old_second, second = _numbered_security_ids(block, "token = 'y'")
+    assert old == old_second
+    records = {
+        first: {
+            "id": first,
+            "detail": {
+                "kind": "B602",
+                "line": 10,
+                "content": block,
+                "source": "bandit",
+            },
+        },
+        second: {
+            "id": second,
+            "detail": {
+                "kind": "B602",
+                "line": 20,
+                "content": block,
+                "source": "bandit",
+            },
+        },
+    }
+    ordered = {
+        key: records[key]
+        for key in (first, second)
+        if (key == first) == (stable_order[0] == "first")
+    }
+    ordered.update(
+        {key: value for key, value in records.items() if key not in ordered}
+    )
+    assert security_id_rename_map(ordered) == {old: first}
+
+
 def test_reconcile_security_ids_reports_work_item_and_ref_only_changes():
     from amussis.base.repair import RepairReport
     from amussis.engine._state.id_migration_security import reconcile_security_ids
