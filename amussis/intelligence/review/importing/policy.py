@@ -72,10 +72,9 @@ def _read_packet_bytes(path: Path) -> bytes | None:
     """Read a provenance-named packet under the retained-dir and size caps."""
     try:
         resolved = path.resolve()
+        legacy = legacy_blind_packet_path().resolve()
         packet_dir = review_packet_dir().resolve()
-        if resolved != legacy_blind_packet_path().resolve() and not (
-            resolved.is_relative_to(packet_dir)
-        ):
+        if resolved != legacy and not resolved.is_relative_to(packet_dir):
             return None
         if not resolved.is_file():
             return None
@@ -101,13 +100,16 @@ def _resolve_packet_path(raw_path: object) -> Path | None:
     text = raw_path.strip()
     if not text:
         return None
-    path = Path(text).expanduser()
-    resolved_path = path if path.is_absolute() else runtime_project_root() / path
-    resolved = resolved_path.resolve()
-    if resolved == legacy_blind_packet_path().resolve():
-        return resolved
-    if resolved.is_relative_to(review_packet_dir().resolve()):
-        return resolved
+    try:
+        path = Path(text).expanduser()
+        resolved_path = path if path.is_absolute() else runtime_project_root() / path
+        resolved = resolved_path.resolve()
+        if resolved == legacy_blind_packet_path().resolve():
+            return resolved
+        if resolved.is_relative_to(review_packet_dir().resolve()):
+            return resolved
+    except (OSError, RuntimeError, ValueError):
+        return None
     return None
 
 
@@ -276,9 +278,7 @@ def _session_baseline_drift_errors(
     baseline = provenance.get("session_baseline")
     if not isinstance(baseline, dict) or not baseline:
         return []
-    from amussis.intelligence.review.coordinator import (
-        evaluate_session_baseline_drift,
-    )
+    from amussis.intelligence.review.coordinator import evaluate_session_baseline_drift
 
     reasons = evaluate_session_baseline_drift(
         expected=baseline,

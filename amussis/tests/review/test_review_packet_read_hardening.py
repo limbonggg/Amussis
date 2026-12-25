@@ -14,6 +14,7 @@ from amussis.base.search import query as search_query
 from amussis.intelligence.review.blind_packet import build_blind_packet
 from amussis.intelligence.review.importing import coverage as importing_coverage
 from amussis.intelligence.review.importing import policy as importing_policy
+from amussis.intelligence.review.importing.parse import load_import_issues_data
 from amussis.intelligence.review.runtime import paths as runtime_paths
 
 
@@ -221,6 +222,44 @@ def test_read_packet_bytes_refuses_oversized_and_outside_packets(
     outside = tmp_path / "outside_packet.json"
     outside.write_bytes(b"{}")
     assert importing_policy._read_packet_bytes(outside) is None
+
+
+@pytest.mark.parametrize(
+    "raw_packet_path",
+    ["bad\x00path", "~no-such-review-user/packet.json"],
+)
+def test_import_payload_unresolvable_packet_path_is_refused_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raw_packet_path: str,
+) -> None:
+    """A hostile packet_path hint must degrade to untrusted, not crash import."""
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True)
+    monkeypatch.setattr(runtime_paths, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(runtime_paths, "REVIEW_PACKET_DIR", packet_dir)
+    payload = tmp_path / "issues.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "issues": [],
+                "assessments": {"naming_quality": 100},
+                "provenance": {
+                    "kind": "blind_review_batch_import",
+                    "blind": True,
+                    "runner": "claude",
+                    "packet_sha256": "0" * 64,
+                    "packet_path": raw_packet_path,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    data = load_import_issues_data(str(payload))
+
+    reason = data["_assessment_policy"]["reason"]
+    assert "blind packet path outside the review packet directory" in reason
 
 
 def test_read_sha256_matched_bytes_refuses_oversized_candidate(

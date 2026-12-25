@@ -72,6 +72,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Review import payloads whose provenance names an unresolvable packet path
+  receive the normal policy refusal instead of crashing payload validation.
 - Primary state and plan reads honor the shared 64 MiB document cap, a diverging
   SQLite/JSON state pair is reported, and an embedded-plan salvage is recorded
   as a repair so the pre-repair document is preserved.
