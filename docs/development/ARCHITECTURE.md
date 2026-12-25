@@ -50,7 +50,7 @@ Assignment is mechanical:
 | **L1 contracts** | `engine.contracts`, `engine.detectors` | `top == "engine"` and third part in `{detectors, contracts}` |
 | **L2 framework** | `languages`, `languages._framework` | `top == "languages"` and (`len < 3` or third part is `_framework`) |
 | **L3 plugin** | `languages.<lang>` — 31 packages | every other `languages.*` |
-| **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `scoring`, `work_queue` | remaining `top == "engine"` |
+| **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `work_queue` | remaining `top == "engine"` |
 | **L5 intelligence** | `intelligence`, `intelligence.narrative`, `intelligence.review`, `intelligence.integrity` | `top == "intelligence"` |
 | **L6 app** | `app`, `app.cli_support`, `app.commands`, `app.output`, plus `cli.py` and `__main__.py` | `top == "app"`, or module in `ENTRY_MODULES` |
 | **ROOT** *(unplaced, not a layer)* | `state`, `state_ops`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
@@ -137,9 +137,10 @@ detector language-loader still crosses).
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured budgeted sources are at or below the ceilings
-(currently L4 measures 7 against its ceiling of 7; the engine-local
-`engine.state_api` door imports only `engine._state`/`engine._scoring`
-internals, so engine consumers of score getters pay no root edge); L6-to-root
+(L0, L2 and L3 currently measure 0; L4 measures 7 against its ceiling of 7;
+the engine-local `engine.state_api` door imports only
+`engine._state`/`engine._scoring` internals, so engine consumers of score
+getters pay no root edge); L6-to-root
 and root-to-root edges are deliberately unbudgeted. The L5 ceiling moved
 13 → 16 in cycle 8 as a deliberate direction change: intelligence/review
 narrative callers now import the sanctioned root state facades (`state_ops`,
@@ -156,12 +157,12 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 15 | 172 | 7 |
+| measured now | 0 | 0 | 0 | 7 | 15 | 174 | 7 |
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
 (the umbrella at 25 names) and the set of runtime importers of the frozen
-umbrella (29 pairs) exactly: adding an export or a new umbrella importer
+umbrella (25 pairs) exactly: adding an export or a new umbrella importer
 fails, and removing a name or migrating a pair fails until the baseline is
 updated in the same change.
 
@@ -175,7 +176,7 @@ Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 7 intra-layer SCCs totalling 41 modules (largest 22, engine state/plan boundary cluster),
+holds 9 intra-layer SCCs totalling 49 modules (largest 26, engine state/plan boundary cluster),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -184,8 +185,10 @@ machinery — is gone: the record is defined once in
 cross-layer cycle budget is therefore **0**
 (`MAX_STATIC_CROSS_LAYER_MODULES`): any future cross-layer cycle,
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
-intra-layer cycles are pre-existing, layer-local, and unchanged by this
-refactor; `module+tc` scope shows 4 intra-layer SCCs totalling 9 modules
+intra-layer cycles are layer-local, but the all-scope cycle set did change
+with this refactor: the pre-refactor base measured 7 SCCs totalling 42 modules
+(largest 23), while HEAD measures 9 SCCs totalling 49 modules (largest 26).
+`module+tc` scope shows 6 intra-layer SCCs totalling 13 modules
 (largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
 
 ---
@@ -239,7 +242,7 @@ recorded size fails, and a baseline entry whose file dropped to ≤500
 (or disappeared) is stale and fails until the baseline is regenerated
 — the two-way discipline of the expected-skip manifest. Regenerate
 with `python tools/arch/filesize_lint.py --write-baseline` and review
-the diff; the entry count is pinned at 48 (`MAX_BASELINE_FILES` in
+the diff; the entry count is pinned at 47 (`MAX_BASELINE_FILES` in
 `test_filesize_ratchet.py`) and may only shrink as modules are split,
 and each file's recorded size is pinned by a per-file ceiling
 (`MAX_BASELINE_LINES`, the analogue of the facade `MAX_BASELINE_PAIRS`)
@@ -433,8 +436,9 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
   with `MergeScanOptions.declared_detectors` when the caller supplies this
   scan's phase set (scan-side plumbing of the declared set, and the
   label-fallback crash arm where a phase without `detector_ids` records
-  reduced coverage under its label, remain follow-ups — see
-  `local/reports/w6-statemerge.md`).
+  reduced coverage under its label, remain open;
+  `amussis/tests/commands/scan/test_scan_declared_detectors.py` pins the
+  current fallback behavior).
 * **Score.** `engine/_scoring/state_integration.py::recompute_stats` is called
   by the merge/resolution/persistence paths — *state persistence calls scoring,
   never the reverse*. `engine/_state/__init__.py::_recompute_stats` is a lazy
@@ -475,7 +479,7 @@ next  ←── build_work_queue ←── state.json (work items + plan) ←─
 | ≤500-line production modules / module-size baseline | `test_filesize_ratchet` (`filesize_lint.py --check`); count pinned by `test_filesize_baseline_size_does_not_grow` |
 | three import-linter contracts (runtime ↛ tests, engine ↛ app, intelligence ↛ app) | `make arch` |
 | `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
-| 31 language plugins (8 full + 23 generic) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
+| 31 language plugins (3 deep + 5 standard + 23 adapters) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
 | `docs/SKILL.md` and `docs/scoring.md` are hand-authored runtime docs bundled into `data/global/` | `amussis/tests/commands/test_bundled_sync.py` |
 
 Nothing pins the prose. When a ratchet budget changes, update this file in the
@@ -488,12 +492,15 @@ same change — a stale map is worse than no map, because it is believed.
 Capabilities added in this release build on the seven-layer boundary model
 without relaxing any ratchet in §1–§4:
 
-* **Parallel deterministic phase execution.** `engine/scan.py` executes
-  `parallel_safe` detector phases concurrently across a bounded worker pool
-  controlled by `AMUSSIS_SCAN_WORKERS` (set to `1` to force sequential
-  execution), backed by a thread-safe `FileTextCache`. Results are folded back
-  in deterministic phase order so issue IDs, potentials, and scores are
-  independent of thread scheduling.
+* **GIL-aware deterministic phase execution.** `engine/scan.py` runs
+  `parallel_safe` detector phases sequentially by default while the
+  interpreter holds the GIL (an effective default of one worker), and on
+  free-threaded Python defaults to a bounded worker pool of
+  `min(4, max(1, cpu_count))` workers. `AMUSSIS_SCAN_WORKERS` overrides the
+  default (`1` forces sequential execution). Phases are backed by a
+  thread-safe `FileTextCache`, and results are folded back in deterministic
+  phase order so issue IDs, potentials, and scores are independent of thread
+  scheduling.
 * **First-class SQLite WAL state backend & compact JSON mode.** Alongside the
   default `state.json` persistence path (§5), persistence supports an opt-in
   ACID SQLite WAL companion database (`foo.json -> foo.db`; default
@@ -551,3 +558,65 @@ deprecation window completes:
    multi-stage triage engine (`engine/_plan/triage/`) and its command adapters
    (`app/commands/plan/triage/`) from the core `direct` workflow into an
    opt-in extension package once the CI deprecation window completes.
+
+### Open compatibility decisions
+
+Deferred compatibility work is recorded here with an owner and a status so a
+review decision is not silently dropped. Counts below are live tool output at
+the time of writing; re-run the command for today's measurement.
+
+**D-04 -- root `amussis/state.py` umbrella shim (open, retained).**
+Owner: Amussis architecture, enforced by
+`tools/arch/test_state_umbrella_ratchet.py`. Current status: the module is
+frozen at 25 exports and `state_umbrella_baseline.json` pins 25 runtime
+importer-to-name pairs (`python tools/arch/state_umbrella_lint.py --check`
+prints `state umbrella ratchet ok: 25 umbrella exports, 25 umbrella pairs`).
+The test tree still imports the umbrella 109 times across 83 files
+(`grep -rnE '(from amussis\.state import\b|from amussis import state\b|import amussis\.state\b)' amussis/tests --include=*.py | wc -l`;
+`-l` instead of `-n` counts the 83 files). A looser pattern without the word
+boundary also matches the canonical `state_*` doors and over-counts.
+It remains because it is the long-standing `from amussis import state` path
+and the ratchet already forbids growth; deleting it now breaks test and
+downstream imports for no functional gain. Retirement plan (roadmap item 2):
+migrate the test-tree imports to the canonical doors (`state_io`,
+`state_ops`, `state_scoring`, `state_score_snapshot`; `engine.state_api`
+inside the engine), re-pin the importer set to empty, then delete the module
+and the baseline. Prerequisite: `state_umbrella_lint` must cover the test
+tree first -- its `EXCLUDE_DIRS` currently contains `tests` -- otherwise the
+migration cannot be verified and can regrow unnoticed. Removal is a product
+decision (a breaking-change window), not an internal cleanup; no removal date
+is set.
+
+**D-09 -- combined pre-v4 rename maps can collapse plan refs (open,
+deferred).** Owner: state migration. Where:
+`amussis/engine/_state/rename_map.py` (`v4_rename_for` combines the target's
+map with each sibling's through `combined.setdefault(old_id, new_id)`)
+feeding `amussis/engine/_plan/schema/ref_rewrite.py` (`_rewrite_id_map`
+re-keys a container with `renamed[new_key] = entry`). Root cause: pre-v4 ids
+are document-local positional spellings, and each document's map is computed
+independently (`pre_v4_id_rename_map` -> `v3_id_rename_map`), so the same old
+id can name different records in the target and in a per-language sibling.
+`setdefault` keeps the target's entry and silently drops the sibling's, and
+every plan ref spelled with that old id is then attributed to the target's
+record. When two old ids from different documents re-key onto one new id,
+`_rewrite_id_map` keeps only the last entry. Reproduced with a v3 target and
+a v3 `state-python.json` sibling sharing one id: the target mapped it to
+`...#2`, the sibling to `...`, and the combined callable returned `...#2`; a
+plan `issue_dispositions` map holding both old ids kept one entry after the
+rewrite. Scope: mixed legacy layouts only -- the gate is a pre-v4 target or
+sibling, so an all-v4+ set never reaches the combination. Fix sketch:
+compute the per-document maps against one shared `taken` set in absorption
+order (target first, then `sibling_state_files` order) so colliding sibling
+entries are disambiguated instead of overwriting the target's, and the
+combined map is injective; if a plan ref cannot be attributed to a document,
+keep a colliding old id as an explicit skip (leave the ref unchanged) instead
+of guessing. A fix needs a test proving both entries survive; until then this
+is a documented deferral.
+
+The scoring-channel decisions from the same review are recorded in
+`docs/scoring.md`: D-05 (verified coincides with strict today; both fields
+retained) under "Lenient, strict, verified, and objective scoring", and D-06
+(sample dampening cancels under pool renormalization) under "Sample
+dampening". Status: documented, no code change; owner: scoring. Collapsing
+the verified channel or adding a prior to dampening would change persisted
+scores, so either is a product decision, not a drive-by fix.

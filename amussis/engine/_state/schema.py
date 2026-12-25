@@ -36,6 +36,7 @@ from amussis.engine._state.id_migration import (
     migrate_v3_to_v4,
     migrate_v4_to_v5, migrate_v5_to_v6,
     normalize_v5_scan_metadata,
+    reconcile_security_ids,
     validate_lang_scan_entries,
 )
 from amussis.engine._state.schema_plan import empty_plan_seed, migrate_v6_to_v7
@@ -699,7 +700,7 @@ def _normalize_work_items(
 
 
 def _repair_history_entry_fields(
-    entry: dict,
+    entry: ScanHistoryEntry | dict[str, Any],
     entry_index: int,
     report: RepairReport | None,
 ) -> None:
@@ -882,6 +883,7 @@ def normalize_and_repair(state: StateModel | dict[str, Any]) -> RepairReport:
     """Default, migrate, and repair one state document; return what changed."""
     report = RepairReport()
     ensure_state_defaults(state, report=report)
+    reconcile_security_ids(state, report)
     report.merge(repair_state_document(state))
     return report
 

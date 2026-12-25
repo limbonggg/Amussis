@@ -1,12 +1,12 @@
 """Detect architectural layer violations via import-linter.
 
 Finds import-linter config by walking up from the scan path to the first
-directory holding one, stopping at `.git` boundaries. All three locations the
+directory holding one, stopping at `.git` boundaries. All four locations the
 tool itself reads are recognised (see ``_directory_has_importlinter_config``):
-`setup.cfg` and `.importlinter` (INI) and `pyproject.toml` with a
-`[tool.importlinter]` section. A config file passed explicitly on the command
-line, or one in a non-standard path such as this repo's
-`.github/importlinter.ini`, is not discovered.
+`setup.cfg` and `.importlinter` (INI), `pyproject.toml` and `importlinter.toml`
+(TOML; `[tool.importlinter]`, plus flat config in the latter). A config file
+passed explicitly on the command line, or one in a non-standard path such as
+this repo's `.github/importlinter.ini`, is not discovered.
 
 Every invocation reports a typed outcome instead of a bare ``None``: ``ran``
 (with zero or more entries), ``no_config`` (no contracts found in the standard
@@ -51,13 +51,17 @@ import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from amussis.base.discovery.paths import is_within
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import UnsafeToolInvocationError, run_bounded
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.base.output.terminal import safe_block, safe_display, strip_terminal_controls
 from amussis.languages._framework.base.types import DetectorCoverageStatus
+from amussis.languages.python.detectors.import_linter_toml import (
+    toml_has_importlinter_section,
+    toml_session_section,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -170,31 +174,18 @@ def _ini_has_importlinter_section(file_path: Path) -> bool:
         return False
     return "importlinter" in parser.sections()
 
-def _toml_has_importlinter_section(file_path: Path) -> bool:
-    """Whether a ``pyproject.toml`` declares a non-empty ``[tool.importlinter]``."""
-    try:
-        data = tomllib.loads(file_path.read_text(encoding="utf-8", errors="replace"))
-    except (tomllib.TOMLDecodeError, OSError):
-        return False
-    tool = data.get("tool")
-    if not isinstance(tool, dict):
-        return False
-    section = tool.get("importlinter")
-    return isinstance(section, dict) and bool(section)
-
 def _directory_has_importlinter_config(directory: Path) -> bool:
     """Whether ``lint-imports`` would find contracts in this directory.
 
-    import-linter reads three locations (``importlinter/cli.py``): ``setup.cfg``
-    and ``.importlinter`` (INI) and ``pyproject.toml`` (``[tool.importlinter]``).
-    Recognising only ``.importlinter`` made every project that keeps its
-    contracts in one of the other two files look like it had none — the same
-    "zero violations reads clean" failure, one config format over.
+    import-linter reads four locations (``importlinter/cli.py``): ``setup.cfg``
+    and ``.importlinter`` (INI), ``pyproject.toml`` (``[tool.importlinter]``),
+    and ``importlinter.toml`` (flat config or ``[tool.importlinter]``).
 
     ``setup.cfg`` and ``pyproject.toml`` exist in most projects for unrelated
-    reasons, so their *section* must be present. ``.importlinter`` is a
-    dedicated file, so its presence alone counts: treating an unparseable one as
-    absent would silently restore the hole this check exists to close.
+    reasons, so their *section* must be present. ``.importlinter`` and
+    ``importlinter.toml`` are dedicated files, so their presence alone counts:
+    treating an unparseable one as absent would silently restore the hole this
+    check exists to close.
     """
     if (directory / ".importlinter").is_file():
         return True
@@ -202,9 +193,9 @@ def _directory_has_importlinter_config(directory: Path) -> bool:
     if setup_cfg.is_file() and _ini_has_importlinter_section(setup_cfg):
         return True
     pyproject = directory / "pyproject.toml"
-    if pyproject.is_file() and _toml_has_importlinter_section(pyproject):
+    if pyproject.is_file() and toml_has_importlinter_section(pyproject):
         return True
-    return False
+    return (directory / "importlinter.toml").is_file()
 
 def _find_importlinter_root(path: Path) -> Path | None:
     """Walk up from path to find the directory holding import-linter config.
@@ -313,10 +304,10 @@ def _select_config_file(config_dir: Path) -> Path | None:
     """The config file ``lint-imports`` would read, in its own precedence.
 
     The tool tries its INI reader (``setup.cfg``, then ``.importlinter``)
-    before its TOML reader (``pyproject.toml``), skipping files without the
-    tool's section. A bare ``.importlinter`` with no section is still
-    selected last: presence alone counts as config (see
-    ``_directory_has_importlinter_config``), and the tool reports the
+    before its TOML reader (``pyproject.toml``, then ``importlinter.toml``),
+    skipping files without a recognized section. A bare ``.importlinter`` or
+    ``importlinter.toml`` is selected last: presence alone counts as config
+    (see ``_directory_has_importlinter_config``), and the tool reports the
     missing section itself.
     """
     setup_cfg = config_dir / "setup.cfg"
@@ -325,11 +316,15 @@ def _select_config_file(config_dir: Path) -> Path | None:
     dotfile = config_dir / ".importlinter"
     if dotfile.is_file() and _ini_has_importlinter_section(dotfile):
         return dotfile
-    pyproject = config_dir / "pyproject.toml"
-    if pyproject.is_file() and _toml_has_importlinter_section(pyproject):
-        return pyproject
+    for toml_name in ("pyproject.toml", "importlinter.toml"):
+        toml_file = config_dir / toml_name
+        if toml_file.is_file() and toml_has_importlinter_section(toml_file):
+            return toml_file
     if dotfile.is_file():
         return dotfile
+    importlinter_toml = config_dir / "importlinter.toml"
+    if importlinter_toml.is_file():
+        return importlinter_toml
     return None
 
 
@@ -398,11 +393,8 @@ def _toml_config_hazard(text: str, filename: str) -> tuple[str, str] | None:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         return ("refused_unparseable_config", f"{filename} is not parseable as TOML")
-    tool = data.get("tool")
-    if not isinstance(tool, dict):
-        return None
-    section = tool.get("importlinter")
-    if not isinstance(section, dict) or not section:
+    section = toml_session_section(data, filename)
+    if section is None:
         return None
     if section.get("contract_types"):
         return (
@@ -480,7 +472,12 @@ def _refusal_cause(
     hazard = _config_hazard(selected_file, selected_text)
     if hazard is not None:
         return hazard
-    for filename in ("setup.cfg", ".importlinter", "pyproject.toml"):
+    for filename in (
+        "setup.cfg",
+        ".importlinter",
+        "pyproject.toml",
+        "importlinter.toml",
+    ):
         candidate = config_dir / filename
         if candidate == selected_file or not candidate.is_file():
             continue
@@ -874,7 +871,7 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
                 "import-linter: timed out after %ss", _IMPORT_LINTER_TIMEOUT_SECONDS
             )
             return _empty_result("timeout", residual_risks=_RESIDUAL_RISKS)
-        except OSError as exc:
+        except (OSError, UnsafeToolInvocationError) as exc:
             logger.debug("import-linter: execution failed — %s", exc)
             return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
 

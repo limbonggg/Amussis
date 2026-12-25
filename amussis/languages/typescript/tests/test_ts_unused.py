@@ -17,7 +17,8 @@ import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
 from amussis.base.exception_sets import CommandError
-from amussis.base.process_runner import BoundedCompletedProcess
+from amussis.base.exec_resolution import cmd_exe_path
+from amussis.base.process_runner import DEFAULT_MAX_OUTPUT_BYTES, BoundedCompletedProcess
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
     TS6192_RE,
@@ -391,7 +392,7 @@ class TestDenoFallback:
         assert result.returncode == 0
         spawn = captured["spawn"]
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn
 
     def test_run_tsc_unused_check_raises_without_npx(self, tmp_path, monkeypatch):
@@ -1565,6 +1566,51 @@ class TestCompilerInvocationFailure:
 
         return _fake_run
 
+    def test_show_config_degrades_when_batch_shim_invocation_is_refused(
+        self, tmp_path, monkeypatch
+    ):
+        """Best-effort --showConfig treats an unsafe shim argv as no config."""
+        from amussis.base.exec_resolution import UnsafeToolInvocationError
+
+        monkeypatch.setattr(
+            ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: "/opt/bin/npx"
+        )
+
+        def _refuse(*args, **kwargs):
+            raise UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            )
+
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _refuse)
+        assert (
+            ts_unused_mod._show_config(tmp_path, tmp_path / "tsconfig.json")
+            is None
+        )
+
+    def test_unsafe_shim_invocation_raises_command_error(
+        self, tmp_path, monkeypatch
+    ):
+        """The compiler spawn maps an unsafe shim argv to CommandError."""
+        from amussis.base.exec_resolution import UnsafeToolInvocationError
+
+        _write(tmp_path, "tsconfig.json", "{}\n")
+        _write(tmp_path, "src/app.ts", "const x = 1;\n")
+        monkeypatch.setattr(
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/bin/npx" if name == "npx" else None,
+        )
+
+        def _refuse(*args, **kwargs):
+            raise UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            )
+
+        monkeypatch.setattr(ts_unused_mod, "run_bounded", _refuse)
+        with pytest.raises(CommandError) as excinfo:
+            detect_unused(tmp_path / "src")
+        assert "batch shim invocation refused" in excinfo.value.message
+
     def test_npx_no_install_failure_is_not_a_clean_zero_result(
         self, tmp_path, monkeypatch
     ):
@@ -1828,6 +1874,9 @@ class TestTruncatedTscOutput:
         with pytest.raises(CommandError) as excinfo:
             detect_unused(tmp_path / "src")
         assert "truncated" in excinfo.value.message
+        assert str(DEFAULT_MAX_OUTPUT_BYTES) in excinfo.value.message
+        assert "narrow the scan scope" in excinfo.value.message
+        assert "--exclude" in excinfo.value.message
 
     def test_truncated_show_config_degrades_to_no_references(
         self, tmp_path, monkeypatch

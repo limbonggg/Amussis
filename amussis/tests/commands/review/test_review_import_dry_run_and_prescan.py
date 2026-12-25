@@ -293,3 +293,33 @@ def test_non_empty_coverage_or_usage_store_is_persisted_content() -> None:
     usage_state = state_mod.empty_state()
     usage_state["runner_usage"] = {"Naming batch": {"model": "m"}}
     assert import_cmd_mod._has_persisted_content(usage_state) is True
+
+
+def test_embedded_plan_content_is_persisted_content() -> None:
+    fresh = state_mod.empty_state()
+    assert import_cmd_mod._has_persisted_content(fresh) is False
+
+    protected = state_mod.empty_state()
+    protected["plan"]["epic_triage_meta"]["protected_review_issue_ids"] = [
+        "review::naming_quality::kept"
+    ]
+    assert import_cmd_mod._has_persisted_content(protected) is True
+
+
+def test_plan_only_document_keeps_embedded_plan_across_import(
+    set_project_root, tmp_path
+) -> None:
+    state_file = tmp_path / "state.json"
+    protected = state_mod.empty_state()
+    protected["plan"]["epic_triage_meta"]["protected_review_issue_ids"] = [
+        "review::naming_quality::kept"
+    ]
+    state_mod.save_state(protected, state_file)
+    payload = _write_payload(tmp_path)
+
+    do_import(str(payload), state_mod.empty_state(), _LANG, state_file)
+
+    persisted = state_mod.load_state(state_file)
+    assert persisted["plan"]["epic_triage_meta"][
+        "protected_review_issue_ids"
+    ] == ["review::naming_quality::kept"]

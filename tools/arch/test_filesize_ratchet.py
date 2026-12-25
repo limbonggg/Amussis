@@ -36,7 +36,7 @@ import filesize_lint  # noqa: E402
 # and may only shrink as modules are split and leave the baseline.
 # Raising it is a policy decision: it admits a brand-new oversized
 # module to the grandfathered set instead of forcing the split.
-MAX_BASELINE_FILES = 48
+MAX_BASELINE_FILES = 47
 
 # Per-file size ceilings for the grandfathered census (the analogue of
 # the facade ratchet's ``MAX_BASELINE_PAIRS``).  ``--write-baseline``
@@ -46,31 +46,30 @@ MAX_BASELINE_FILES = 48
 # only move down (when a module shrinks and the baseline is
 # regenerated) or be deleted (when a module leaves the oversized set).
 MAX_BASELINE_LINES: dict[str, int] = {
-    "amussis/app/commands/config.py": 608,
     "amussis/app/commands/helpers/subjective.py": 615,
-    "amussis/app/commands/next/queue_flow.py": 654,
+    "amussis/app/commands/next/queue_flow.py": 595,
     "amussis/app/commands/plan/cluster/update_flow.py": 660,
     "amussis/app/commands/plan/override/resolve_workflow.py": 512,
     "amussis/app/commands/plan/override/skip.py": 592,
     "amussis/app/commands/plan/triage/prompts/stage_prompts.py": 639,
     "amussis/app/commands/plan/triage/prompts/stage_prompts_instruction_blocks.py": 592,
     "amussis/app/commands/plan/triage/stages/completion.py": 578,
-    "amussis/app/commands/review/importing/cmd.py": 789,
+    "amussis/app/commands/review/importing/cmd.py": 741,
     "amussis/app/commands/review/importing/plan_sync.py": 605,
-    "amussis/app/commands/scan/cmd.py": 576,
-    "amussis/app/commands/scan/workflow_reporting.py": 651,
+    "amussis/app/commands/scan/cmd.py": 514,
+    "amussis/app/commands/scan/workflow_reporting.py": 631,
     "amussis/app/commands/status/render.py": 550,
     "amussis/app/output/presentation.py": 603,
     "amussis/app/output/scorecard_parts/draw.py": 528,
-    "amussis/base/config/operator.py": 650,
+    "amussis/base/config/operator.py": 573,
     "amussis/base/config/zone_scope.py": 612,
-    "amussis/base/discovery/source.py": 751,
+    "amussis/base/discovery/source.py": 722,
     "amussis/base/registry/catalog_entries.py": 507,
-    "amussis/cli.py": 744,
-    "amussis/engine/_plan/schema/normalize.py": 738,
+    "amussis/cli.py": 719,
+    "amussis/engine/_plan/schema/normalize.py": 730,
     "amussis/engine/_plan/sync/pipeline.py": 618,
     "amussis/engine/_plan/sync/workflow.py": 524,
-    "amussis/engine/_plan/triage/prompt.py": 657,
+    "amussis/engine/_plan/triage/prompt.py": 609,
     "amussis/engine/_plan/triage/stages/evidence_parsing.py": 699,
     "amussis/engine/_plan/triage/validation/completion_decisions.py": 756,
     "amussis/engine/_state/merge_issues.py": 1005,
@@ -78,20 +77,20 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/engine/_state/schema.py": 917,
     "amussis/engine/detectors/dupes.py": 793,
     "amussis/intelligence/review/importing/contracts_validation.py": 513,
-    "amussis/intelligence/review/importing/coverage.py": 769,
+    "amussis/intelligence/review/importing/coverage.py": 625,
     "amussis/intelligence/review/importing/parse.py": 1140,
-    "amussis/intelligence/review/importing/policy.py": 592,
-    "amussis/languages/_framework/base/shared_phases_helpers.py": 575,
+    "amussis/intelligence/review/importing/policy.py": 533,
+    "amussis/languages/_framework/base/shared_phases_helpers.py": 566,
     "amussis/languages/_framework/base/shared_phases_review.py": 744,
     "amussis/languages/_framework/frameworks/specs/nextjs.py": 599,
     "amussis/languages/_framework/generic_support/capabilities.py": 579,
-    "amussis/languages/_framework/registry/discovery.py": 581,
-    "amussis/languages/python/detectors/bandit_adapter.py": 651,
+    "amussis/languages/_framework/registry/discovery.py": 560,
+    "amussis/languages/python/detectors/bandit_adapter.py": 599,
     "amussis/languages/python/detectors/import_linter_adapter.py": 914,
-    "amussis/languages/python/test_coverage.py": 805,
+    "amussis/languages/python/test_coverage.py": 749,
     "amussis/languages/rust/detectors/api.py": 554,
     "amussis/languages/rust/review.py": 647,
-    "amussis/languages/rust/tools.py": 687,
+    "amussis/languages/rust/tools.py": 680,
     "amussis/languages/rust/tools_cfg_parser.py": 501,
     "amussis/languages/rust/tools_messages.py": 667,
 }

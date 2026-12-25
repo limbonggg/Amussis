@@ -36,6 +36,7 @@ from amussis.base.tooling import check_tool_staleness
 from amussis.engine.work_queue import queue_context
 from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
+from amussis.intelligence.narrative.signals import count_blocking_open, scoped_issues
 from amussis.intelligence.narrative.review_staleness import (
     describe_review_staleness,
     review_staleness,
@@ -154,8 +155,11 @@ def print_score_section(
     plan: dict,
     target_strict_score: float | None,
     ctx: object | None = None,
+    blocking_open: int | None = None,
 ):
     """Print score header using live or frozen plan-start mode."""
+    if blocking_open is None:
+        blocking_open = count_blocking_open(scoped_issues(state))
     plan_start_strict = get_plan_start_strict(plan)
     breakdown = None
     try:
@@ -181,6 +185,7 @@ def print_score_section(
             verified_strict_score=scores.verified,
             target_strict=target_strict_score,
             score_confidence_reduced=is_score_confidence_reduced(state),
+            blocking_open=blocking_open,
             evidence_qualifiers=score_evidence_qualifiers(state),
         ):
             print(colorize(line, style))
@@ -221,10 +226,13 @@ def render_terminal_status(
     scorecard_dims: list[dict],
     subjective_measures: list[dict],
     suppression: dict,
+    blocking_open: int | None = None,
 ) -> None:
     """Render full terminal status output and write status query payload."""
     _print_status_warnings(state, config_warning=config_warning)
     scores = measured_score_snapshot(state)
+    if blocking_open is None:
+        blocking_open = count_blocking_open(scoped_issues(state))
     by_tier = {
         tier: coerce_mapping(value)
         for tier, value in coerce_mapping(stats.get("by_tier")).items()
@@ -240,7 +248,9 @@ def render_terminal_status(
 
     print_triage_guardrail_info(plan=plan, state=state)
 
-    print_score_section(state, scores, plan, target_strict_score, queue_ctx)
+    print_score_section(
+        state, scores, plan, target_strict_score, queue_ctx, blocking_open=blocking_open
+    )
     print_scan_metrics(state)
     print_open_scope_breakdown(state)
     print_scan_completeness(state)

@@ -47,5 +47,8 @@ class TestNoBudgetFlag:
             ConfigView.from_mapping({}),
             matches,
         )
-        assert isinstance(surfaced, list)
-        assert isinstance(hidden, dict)
+        assert len(surfaced) == 10
+        assert hidden == {"review": 40}
+        assert budget == 10
+        assert global_budget == 0
+        assert warning is None

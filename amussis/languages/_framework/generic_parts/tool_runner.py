@@ -9,9 +9,7 @@ import shlex
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from amussis.base.discovery.file_paths import (
     matches_exclusion,
@@ -20,40 +18,61 @@ from amussis.base.discovery.file_paths import (
 )
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     build_child_env,
+    cmd_exe_path,
     prepare_spawn_command,
     resolve_tool_path,
     split_windows_command,
 )
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import DEFAULT_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
 )
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
+from amussis.languages._framework.generic_parts.tool_result import (
+    ToolRunResult,
+    output_preview,
+)
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
 ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 
 logger = logging.getLogger(__name__)
 
+TOOL_OUTPUT_CAP_REMEDY = (
+    "narrow the scan scope or exclude generated files (--exclude/`amussis exclude`) "
+    "to reduce the tool's output"
+)
 
-@dataclass(frozen=True)
-class ToolRunResult:
-    """Structured execution result for generic-tool detector commands."""
 
-    entries: list[dict]
-    status: Literal["ok", "empty", "error"]
-    meta: dict | None = None
-    error_kind: str | None = None
-    message: str | None = None
-    returncode: int | None = None
+def _parser_shape_error(message: str, returncode: int | None) -> ToolRunResult:
+    return ToolRunResult(
+        entries=[], status="error", error_kind="parser_shape_error",
+        message=message, returncode=returncode,
+    )
+
+
+def output_truncated_message(
+    *, tool: str = "tool", max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES
+) -> str:
+    """Describe truncated output without hiding the bound or its remedy."""
+    return (
+        f"{tool} output exceeded the {max_output_bytes}-byte cap and was "
+        f"truncated; {TOOL_OUTPUT_CAP_REMEDY}"
+    )
 
 
 def _shell_argv(cmd: str) -> list[str]:
-    """Return a platform-appropriate shell argv for shell-meta commands."""
+    """Return a platform-appropriate shell argv for shell-meta commands.
+
+    The Windows shell is resolved to the system ``cmd.exe``: a bare name is
+    looked up in the scanned repository (the child cwd) first, which would
+    run a repository-shipped binary. No ``shell=True`` is involved.
+    """
     if os.name == "nt":
-        return ["cmd.exe", "/d", "/s", "/c", cmd]
+        return [cmd_exe_path(), "/d", "/s", "/c", cmd]
     return ["/bin/sh", "-c", cmd]
 
 
@@ -301,14 +320,6 @@ def python_module_launcher(module: str) -> list[str]:
     return [sys.executable, "-P", "-m", module]
 
 
-def _output_preview(output: str, *, limit: int = 160) -> str:
-    """Return a compact one-line preview of tool output for diagnostics."""
-    text = " ".join(output.split())
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit].rstrip()}..."
-
-
 def run_tool_result(
     cmd: str,
     path: Path,
@@ -356,26 +367,26 @@ def run_tool_result(
             timeout=120,
             env=build_child_env(),
         )
-    except FileNotFoundError as exc:
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="tool_not_found",
-            message=str(exc),
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        error_kind = (
+            "tool_not_found"
+            if isinstance(exc, FileNotFoundError)
+            else "tool_timeout"
         )
-    except subprocess.TimeoutExpired as exc:
         return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="tool_timeout",
-            message=str(exc),
+            entries=[], status="error", error_kind=error_kind, message=str(exc),
+        )
+    except UnsafeToolInvocationError as exc:
+        return ToolRunResult(
+            entries=[], status="error", error_kind="unsafe_tool_invocation",
+            message=f"{exc}; use a native executable instead of a .cmd/.bat shim",
         )
     if getattr(result, "truncated", False):
         return ToolRunResult(
             entries=[],
             status="error",
             error_kind="output_truncated",
-            message="tool output exceeded the size cap and was truncated",
+            message=output_truncated_message(),
             returncode=result.returncode,
         )
     stdout = result.stdout or ""
@@ -400,7 +411,7 @@ def run_tool_result(
         parsed: object = parser(parse_input, path)
     except ToolParserError as exc:
         logger.debug("Parser decode error for tool output: %s", exc)
-        preview = _output_preview(combined)
+        preview = output_preview(combined)
         return ToolRunResult(
             entries=[],
             status="error",
@@ -410,7 +421,7 @@ def run_tool_result(
         )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.debug("Skipping tool output due to parser exception: %s", exc)
-        preview = _output_preview(combined)
+        preview = output_preview(combined)
         return ToolRunResult(
             entries=[],
             status="error",
@@ -420,33 +431,26 @@ def run_tool_result(
         )
     meta: dict | None = None
     parsed_entries = parsed
+    rc = result.returncode
     if isinstance(parsed, tuple):
         if (
             len(parsed) != 2
             or not isinstance(parsed[0], list)
             or not isinstance(parsed[1], dict)
         ):
-            return ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="parser_shape_error",
-                message="parser returned invalid (entries, meta) tuple",
-                returncode=result.returncode,
+            return _parser_shape_error(
+                "parser returned invalid (entries, meta) tuple", rc
             )
         parsed_entries = parsed[0]
         meta = dict(parsed[1])
 
     if not isinstance(parsed_entries, list):
-        return ToolRunResult(
-            entries=[],
-            status="error",
-            error_kind="parser_shape_error",
-            message="parser returned non-list output",
-            returncode=result.returncode,
-        )
+        return _parser_shape_error("parser returned non-list output", rc)
+    if not all(isinstance(entry, dict) for entry in parsed_entries):
+        return _parser_shape_error("parser returned non-object entries", rc)
     if not parsed_entries:
         if result.returncode not in (0, None):
-            preview = _output_preview(combined)
+            preview = output_preview(combined)
             return ToolRunResult(
                 entries=[],
                 status="error",
@@ -489,6 +493,7 @@ def run_tool_result(
 __all__ = [
     "SubprocessRun",
     "ToolRunResult",
+    "output_truncated_message",
     "python_module_launcher",
     "resolve_command_argv",
     "run_tool_result",

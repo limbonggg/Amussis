@@ -7,13 +7,13 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_src_path
 from amussis.base.output.terminal import log
+from amussis.engine.contracts.issues import Issue, make_issue
+from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.engine.detectors import coupling as coupling_detector_mod
 from amussis.engine.detectors import graph as graph_detector_mod
 from amussis.engine.detectors import naming as naming_detector_mod
 from amussis.engine.detectors import orphaned as orphaned_detector_mod
 from amussis.engine.detectors import single_use as single_use_detector_mod
-from amussis.engine.contracts.issues import make_issue
-from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.issue_factories import (
     make_cycle_issues,
@@ -25,7 +25,6 @@ import amussis.languages.typescript.detectors.deps as deps_detector_mod
 import amussis.languages.typescript.detectors.facade as facade_detector_mod
 import amussis.languages.typescript.detectors.patterns.analysis as patterns_detector_mod
 from amussis.languages.typescript.phases_config import TS_SKIP_DIRS, TS_SKIP_NAMES
-from amussis.state_io import Issue
 
 
 def detect_single_use(

@@ -21,7 +21,7 @@ def _add_triage_subparser(plan_sub) -> None:
 examples:
   amussis plan triage
   amussis plan triage --stage-prompt strategize
-  amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable"}'   # manual fallback
+  amussis plan triage --stage strategize --report "<json briefing>"   # manual fallback
   amussis plan triage --confirm-existing --note "..." --strategy "same" --confirmed "I reviewed the new issues and the existing plan still holds."\
 """,
         formatter_class=argparse.RawDescriptionHelpFormatter,

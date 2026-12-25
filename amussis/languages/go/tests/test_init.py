@@ -78,7 +78,9 @@ def test_integration_depth_full():
 
 
 def test_test_coverage_hooks_registered():
-    assert get_lang_hook("go", "test_coverage") is not None
+    from amussis.languages.go import test_coverage as go_test_coverage
+
+    assert get_lang_hook("go", "test_coverage") is go_test_coverage
 
 
 def test_go_test_files_classified_as_test_zone():

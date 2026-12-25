@@ -60,3 +60,46 @@ def test_build_dep_graph_ignores_external_package_imports(tmp_path):
     main_key = str(main.resolve())
     lib2_key = str(lib2.resolve())
     assert graph[main_key]["imports"] == {lib2_key}
+
+
+def test_build_dep_graph_resolves_bare_import_against_importing_library_dir(tmp_path):
+    _write(tmp_path, "pubspec.yaml", "name: sample_app\n")
+    a = _write(tmp_path, "lib/src/a.dart", "import 'b.dart';\n")
+    b = _write(tmp_path, "lib/src/b.dart", "")
+
+    with patch(
+        "amussis.languages.dart.detectors.deps.get_project_root",
+        return_value=tmp_path,
+    ):
+        graph = build_dep_graph(tmp_path / "lib")
+
+    assert graph[str(a.resolve())]["imports"] == {str(b.resolve())}
+
+
+def test_build_dep_graph_falls_back_to_lib_for_bare_import(tmp_path):
+    _write(tmp_path, "pubspec.yaml", "name: sample_app\n")
+    a = _write(tmp_path, "lib/src/a.dart", "import 'shared.dart';\n")
+    shared = _write(tmp_path, "lib/shared.dart", "")
+
+    with patch(
+        "amussis.languages.dart.detectors.deps.get_project_root",
+        return_value=tmp_path,
+    ):
+        graph = build_dep_graph(tmp_path / "lib")
+
+    assert graph[str(a.resolve())]["imports"] == {str(shared.resolve())}
+
+
+def test_build_dep_graph_prefers_importing_library_dir_on_bare_collision(tmp_path):
+    _write(tmp_path, "pubspec.yaml", "name: sample_app\n")
+    a = _write(tmp_path, "lib/src/a.dart", "import 'b.dart';\n")
+    near = _write(tmp_path, "lib/src/b.dart", "class Near {}\n")
+    fallback = _write(tmp_path, "lib/b.dart", "class Fallback {}\n")
+
+    with patch(
+        "amussis.languages.dart.detectors.deps.get_project_root",
+        return_value=tmp_path,
+    ):
+        graph = build_dep_graph(tmp_path / "lib")
+
+    assert graph[str(a.resolve())]["imports"] == {str(near.resolve())}

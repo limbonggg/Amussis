@@ -21,6 +21,10 @@ from amussis.app.cli_support.arg_types import (
     positive_int,
 )
 from amussis.app.cli_support.output_options import add_json_flag, add_output_options
+from amussis.app.cli_support.parser_groups_operator import (
+    _add_exclude_parser,
+    _add_suppress_parser,
+)
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 from amussis.app.cli_support.target_path_help import SKILL_PATH_HELP, TARGET_PATH_HELP
 from amussis.base.enums import issue_status_tokens
@@ -412,47 +416,6 @@ file-level locations.""",
         type=str,
         metavar="FILE",
         help="Write to FILE instead of stdout",
-    )
-
-
-def _add_suppress_parser(sub) -> None:
-    p_suppress = sub.add_parser(
-        "suppress", help="Permanently silence issues matching a pattern (false positives / accepted debt)"
-    )
-    p_suppress.add_argument(
-        "pattern",
-        help=(
-            "File path, glob, or detector::prefix. Use detector::*::rule to keep "
-            "a suppression across file moves."
-        ),
-    )
-    p_suppress.add_argument(
-        "--attest",
-        type=str,
-        default=None,
-        help=(
-            "Required attestation: a substantive statement (at least 10 "
-            "characters, not a placeholder) of what you did and why this "
-            "is right, recorded on the audit log."
-        ),
-    )
-    p_suppress.add_argument("--state", type=str, default=None, help="Path to state file")
-
-
-def _add_exclude_parser(sub) -> None:
-    p_exclude = sub.add_parser(
-        "exclude", help="Exclude paths from scanning entirely"
-    )
-    p_exclude.add_argument("pattern", help="Path pattern to exclude from scanning")
-    p_exclude.add_argument(
-        "--attest",
-        type=str,
-        default=None,
-        help=(
-            "Required attestation: a substantive statement (at least 10 "
-            "characters, not a placeholder) of what you did and why this "
-            "is right, recorded on the audit log."
-        ),
     )
 
 

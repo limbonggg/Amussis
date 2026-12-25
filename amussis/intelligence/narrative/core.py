@@ -39,6 +39,9 @@ from amussis.intelligence.narrative.signals import (
     compute_why_now as _compute_why_now,
 )
 from amussis.intelligence.narrative.signals import (
+    count_blocking_open as _count_blocking_open,
+)
+from amussis.intelligence.narrative.signals import (
     count_open_by_detector as _count_open_by_detector,
 )
 from amussis.intelligence.narrative.signals import (
@@ -119,7 +122,9 @@ def compute_narrative(
     verification_step = _compute_verification_step(command)
     risk_flags = _compute_risk_flags(state, debt)
     score_temporality = _compute_score_temporality(state, issues, plan)
-    strict_target = _compute_strict_target(strict_score, config)
+    strict_target = _compute_strict_target(
+        strict_score, config, blocking_open=_count_blocking_open(issues)
+    )
     headline = compute_headline(
         phase,
         dimensions,

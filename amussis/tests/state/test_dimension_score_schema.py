@@ -22,6 +22,7 @@ import pytest
 from amussis.engine._scoring.state_integration import _update_objective_health
 from amussis.engine._state.schema import empty_state
 from amussis.engine.contracts.state_types import DimensionScore
+from amussis.engine.contracts.state_types_issues import ScoreConfidenceDetector
 
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,
@@ -105,3 +106,12 @@ def test_the_declaration_still_covers_the_fields_readers_index(score_key):
     declaration would hide the fact that it is load-bearing.
     """
     assert score_key in _declared_keys()
+
+
+def test_score_confidence_weight_metadata_is_optional_and_declared():
+    hints = get_type_hints(ScoreConfidenceDetector)
+    metadata = {"weight", "weight_share"}
+
+    assert metadata <= set(hints)
+    assert metadata <= ScoreConfidenceDetector.__optional_keys__
+    assert not metadata & ScoreConfidenceDetector.__required_keys__

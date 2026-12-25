@@ -1,8 +1,10 @@
-"""Tests for json_default serializer fallback.
+"""Tests for the json_default serializer fallback.
 
 The dataclass handler was added after @0-CYBERDYNE-SYSTEMS-0 reported in PR #486
 that EcosystemFrameworkDetection instances crash serialization when they leak into
-review_cache via shared dict references.
+review_cache via shared dict references. The helper lives in ``base.coercions``
+as a generic value coercion; the state layer re-exports it for its persistence
+callers.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from amussis.engine._state.schema_scores import json_default
+from amussis.base.coercions import json_default
 
 
 @dataclasses.dataclass

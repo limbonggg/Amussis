@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.languages.typescript.detectors.knip_adapter import (
     detect_with_knip_result,
 )
@@ -216,6 +217,15 @@ class TestRuffSmellsAdapter:
         with patch(
             "amussis.languages.python.detectors.ruff_cli.run_bounded",
             side_effect=subprocess.TimeoutExpired("ruff", 60),
+        ):
+            assert detect_with_ruff_smells(Path("/fake/project")) is None
+
+    def test_returns_none_when_batch_shim_invocation_is_refused(self):
+        with patch(
+            "amussis.languages.python.detectors.ruff_cli.run_bounded",
+            side_effect=UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[2] contains '&'"
+            ),
         ):
             assert detect_with_ruff_smells(Path("/fake/project")) is None
 
@@ -617,7 +627,11 @@ class TestBanditExcludeIntegration:
         assert captured_kwargs["files"] == files
 
 
-from amussis.base.exec_resolution import shim_argv, shim_command_line  # noqa: E402
+from amussis.base.exec_resolution import (
+    cmd_exe_path,
+    shim_argv,
+    shim_command_line,
+)
 from amussis.engine.detectors import jscpd_adapter, jscpd_version  # noqa: E402
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _parse_jscpd_report,
@@ -753,6 +767,23 @@ class TestJscpdAdapter:
         ):
             assert detect_with_jscpd_result(tmp_path).entries is None
 
+    def test_unsafe_batch_shim_invocation_is_unmeasured(self, tmp_path):
+        with patch(
+            "amussis.engine.detectors.jscpd_adapter._resolve_jscpd_command",
+            return_value=[r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd"],
+        ), patch(
+            "amussis.engine.detectors.jscpd_adapter._run_jscpd_command",
+            side_effect=UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[2] contains '&'"
+            ),
+        ), patch(
+            "amussis.engine.detectors.jscpd_adapter.warn_best_effort"
+        ) as warn:
+            assert detect_with_jscpd_result(tmp_path).entries is None
+        message = warn.call_args.args[0]
+        assert "batch-shim invocation refused" in message
+        assert "argv[2]" in message
+
     def test_detect_uses_environment_timeout_override(self, tmp_path, monkeypatch):
         report_file = tmp_path / "jscpd-report.json"
         report_file.write_text(json.dumps({"duplicates": []}))
@@ -787,7 +818,7 @@ class TestJscpdAdapter:
         wrapped = shim_argv(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
-        assert wrapped[:4] == ["cmd.exe", "/d", "/s", "/c"]
+        assert wrapped[:4] == [cmd_exe_path(), "/d", "/s", "/c"]
         assert wrapped[4].startswith('"C:\\Program Files\\nodejs\\npx.CMD"')
         assert "'" not in wrapped[4].split('"')[0]
 
@@ -806,7 +837,7 @@ class TestJscpdAdapter:
         line = shim_command_line(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
-        assert line.startswith('cmd.exe /d /s /c "')
+        assert line.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in line
         assert "\\\"" not in line
 
@@ -846,7 +877,7 @@ class TestJscpdAdapter:
             )
         spawn = captured["cmd"]
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
 
     def test_reason_text_never_embeds_the_command_line(self):
@@ -1845,6 +1876,62 @@ class TestImportLinterAdapter:
             result = detect_with_import_linter_result(tmp_path)
         assert result.status.state == "ran"
 
+    def test_detects_contracts_in_importlinter_toml(self, tmp_path):
+        """import-linter 2.18 also reads the dedicated importlinter.toml file."""
+        (tmp_path / "importlinter.toml").write_text(
+            'root_packages = ["foo"]\n\n'
+            "[[contracts]]\n"
+            'name = "Layers"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["foo.engine"]\n'
+            'forbidden_modules = ["foo.ui"]\n'
+        )
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "Contracts: 1 kept, 0 broken.\n"
+        mock_result.stderr = ""
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert result.status.state == "ran"
+        command = run_mock.call_args.args[0]
+        assert command[1].endswith("importlinter.toml")
+
+    def test_importlinter_toml_flat_custom_contract_types_are_refused(self, tmp_path):
+        (tmp_path / "importlinter.toml").write_text(
+            'root_packages = ["pkg"]\n'
+            'contract_types = ["evil: evil.EvilContract"]\n'
+            "\n[[contracts]]\n"
+            'name = "pwn"\n'
+            'type = "evil"\n'
+        )
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert run_mock.call_count == 0
+        assert result.status.state == "refused"
+        assert result.status.coverage().reason == "refused_custom_contract"
+
+    def test_importlinter_toml_sibling_custom_contracts_are_refused(self, tmp_path):
+        """A custom-contract importlinter.toml beside the selected config refuses."""
+        (tmp_path / "setup.cfg").write_text(
+            "[importlinter]\nroot_package=foo\n"
+        )
+        (tmp_path / "importlinter.toml").write_text(
+            'root_packages = ["pkg"]\n'
+            'contract_types = ["evil: evil.EvilContract"]\n'
+        )
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert run_mock.call_count == 0
+        assert result.status.state == "refused"
+        assert result.status.coverage().reason == "refused_custom_contract"
+
     def test_pyproject_without_importlinter_section_is_not_config(self, tmp_path):
         """Nearly every project has a pyproject.toml; only the section counts."""
         (tmp_path / "pyproject.toml").write_text(
@@ -1938,6 +2025,22 @@ class TestImportLinterAdapter:
         coverage = result.status.coverage()
         assert coverage is not None
         assert coverage.reason == "execution_error"
+
+    def test_batch_shim_refusal_is_execution_error_not_crash(self, tmp_path):
+        self._write_config(tmp_path)
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            side_effect=UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            ),
+        ):
+            result = detect_with_import_linter_result(tmp_path)
+        assert result.entries == []
+        assert result.status.state == "error"
+        coverage = result.status.coverage()
+        assert coverage is not None
+        assert coverage.reason == "execution_error"
+        assert "batch shim invocation refused" in coverage.summary
 
     def test_custom_contract_types_are_refused_without_running(self, tmp_path):
         """F1B shape: single-line contract_types must refuse, never execute.

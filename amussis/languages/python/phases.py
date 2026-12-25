@@ -6,9 +6,9 @@ from pathlib import Path
 
 from amussis.base.output.terminal import log
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND
-from amussis.engine.detectors.base import ComplexitySignal, GodRule
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
+from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
 )
@@ -40,7 +40,6 @@ from amussis.languages.python.phases_runtime import (
     run_phase_coupling,
     run_phase_structural,
 )
-from amussis.state_io import Issue
 
 
 PY_COMPLEXITY_SIGNALS = [

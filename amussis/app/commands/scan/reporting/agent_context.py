@@ -21,7 +21,7 @@ from amussis.base.output.terminal import (
     format_percent_cell,
     safe_display,
 )
-from amussis.base.rounding import display_delta, display_score, display_score_int
+from amussis.base.rounding import display_delta, display_score
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
@@ -95,14 +95,14 @@ def _print_score_lines(
 ) -> None:
     lines: list[str] = []
     if strict_score is not None:
-        lines.append(f"Strict score:    {display_score_int(strict_score)}/100")
+        lines.append(f"Strict score:    {display_score(strict_score):.1f}/100")
     if overall_score is not None:
-        lines.append(f"Overall score:   {display_score_int(overall_score)}/100")
+        lines.append(f"Overall score:   {display_score(overall_score):.1f}/100")
     if objective_score is not None:
-        lines.append(f"Objective score: {display_score_int(objective_score)}/100")
+        lines.append(f"Objective score: {display_score(objective_score):.1f}/100")
     if verified_strict_score is not None:
         lines.append(
-            f"Verified score:  {display_score_int(verified_strict_score)}/100"
+            f"Verified score:  {display_score(verified_strict_score):.1f}/100"
         )
     if lines:
         print("\n".join(lines))
@@ -255,7 +255,7 @@ def _print_stats_summary(
     )
     if wontfix or ignored or ignore_pats:
         print(
-            f"Ignored: {ignored} (by {ignore_pats} patterns) | Strict gap: {strict_gap} pts"
+            f"Ignored: {ignored} (by {ignore_pats} patterns) | Strict vs lenient: {strict_gap} pts"
         )
         print("Focus on strict score — wontfix and ignore inflate the lenient score.")
     print()

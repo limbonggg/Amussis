@@ -9,7 +9,7 @@ generic_tool_lang(
         {
             "label": "clj-kondo",
             "cmd": "clj-kondo --lint . --config '{:output {:format :json}}'",
-            "fmt": "json",
+            "fmt": "clj_kondo",
             "id": "clj_kondo_issue",
             "tier": 2,
             "capabilities": ["reads_project_config"],

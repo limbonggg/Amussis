@@ -244,7 +244,7 @@ class TypeScriptConfig(LangConfig):
             large_threshold=TS_LARGE_THRESHOLD,
             complexity_threshold=TS_COMPLEXITY_THRESHOLD,
             default_scan_profile="objective",
-            detect_markers=["package.json"],
+            detect_markers=["package.json", "tsconfig.json"],
             external_test_dirs=["tests", "test", "__tests__"],
             test_file_extensions=[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
             review_module_patterns_fn=ts_review_module_patterns,

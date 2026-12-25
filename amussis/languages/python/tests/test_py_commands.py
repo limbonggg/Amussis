@@ -1,17 +1,18 @@
 """Tests for amussis.languages.python.commands — command registry."""
 
-from amussis.languages.python.commands import get_detect_commands
+from amussis.languages.python.commands import cmd_smells, cmd_unused, get_detect_commands
 
 
 class TestGetDetectCommands:
     def test_returns_dict(self):
         commands = get_detect_commands()
-        assert isinstance(commands, dict)
+        assert commands["unused"] is cmd_unused
+        assert commands["smells"] is cmd_smells
+        assert all(callable(command) for command in commands.values())
 
     def test_keys_are_strings(self):
         commands = get_detect_commands()
-        for key in commands:
-            assert isinstance(key, str)
+        assert all(isinstance(key, str) and key.isidentifier() for key in commands)
 
     def test_expected_commands_present(self):
         commands = get_detect_commands()

@@ -388,7 +388,8 @@ def test_build_and_render_backlog_queue_reports_empty_scope(capsys) -> None:
         summary="Planned issue",
     )
     unplanned = _issue(
-        "smells::src/b.py::unplanned",
+        "unused::src/b.py::unplanned",
+        detector="unused",
         file="src/b.py",
         summary="Unplanned issue",
     )
@@ -419,7 +420,90 @@ def test_build_and_render_backlog_queue_reports_empty_scope(capsys) -> None:
     out = capsys.readouterr().out
     assert written[0]["items"] == []
     assert "No items match scope 'missing'." in out
+    assert "The full backlog still has 1 item;" in out
+    assert "amussis backlog" in out
     assert "Nothing to do!" not in out
+
+
+def test_build_and_render_backlog_queue_empty_does_not_claim_nothing_to_do(
+    capsys,
+) -> None:
+    """An empty backlog is not an empty execution queue."""
+    planned = _issue(
+        "unused::src/a.py::planned",
+        detector="unused",
+        summary="Planned issue",
+    )
+    plan = empty_plan()
+    plan["queue_order"] = [planned["id"]]
+
+    written: list[dict] = []
+    queue_flow_mod.build_and_render_backlog_queue(
+        _args(),
+        state={
+            "issues": {planned["id"]: planned},
+            "dimension_scores": {},
+            "scan_path": ".",
+            "potentials": {},
+            "scan_count": 0,
+        },
+        config=ConfigView.from_mapping({}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
+            load_plan_fn=lambda: plan,
+            build_work_queue_fn=queue_flow_mod.build_backlog_queue,
+            write_query_fn=lambda payload: written.append(payload),
+        ),
+    )
+
+    out = capsys.readouterr().out
+    assert written[0]["items"] == []
+    assert "Backlog: 0 items" in out
+    assert "No backlog items." in out
+    assert "Nothing to do!" not in out
+    assert "Queue cleared!" not in out
+
+
+def test_build_and_render_empty_execution_queue_with_open_blocker_warns(capsys) -> None:
+    """An empty queue with an open blocker must not claim there is nothing to do."""
+    blocker = _issue(
+        "security::src/a.py::hardcoded-token",
+        detector="security",
+        summary="Hard-coded credential",
+    )
+    blocker["tier"] = 4
+    written: list[dict] = []
+
+    queue_flow_mod.build_and_render_execution_queue(
+        _args(),
+        state={
+            "issues": {blocker["id"]: blocker},
+            "dimension_scores": {},
+            "scan_path": ".",
+            "potentials": {},
+            "scan_count": 1,
+            "last_scan": "2026-05-01T00:00:00+00:00",
+            "strict_score": 95.0,
+            "overall_score": 95.0,
+            "objective_score": 95.0,
+        },
+        config=ConfigView.from_mapping({"target_strict_score": 90}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
+            load_plan_fn=empty_plan,
+            build_work_queue_fn=lambda *_a, **_k: {"items": [], "total": 0},
+            write_query_fn=lambda payload: written.append(payload),
+        ),
+    )
+
+    out = capsys.readouterr().out
+    assert written[0]["items"] == []
+    assert "Nothing to do!" not in out
+    assert "Queue cleared!" not in out
+    assert "1 open blocker remains" in out
+    assert "meets target 90.0, but 1 open blocker remains" in out
+    assert "before the target is met" not in out
+    assert "Strict score: 95/100" in out
 
 
 def test_build_and_render_backlog_queue_hides_execution_prompt(capsys) -> None:
@@ -456,7 +540,8 @@ def test_build_and_render_backlog_queue_hides_execution_prompt(capsys) -> None:
     out = capsys.readouterr().out
     assert "Backlog item" in out
     assert "Start working on the task above." not in out
-    assert "Queue: 1 item" in out
+    assert "Backlog: 1 item" in out
+    assert "Queue:" not in out
     assert written[0]["command"] == "backlog"
     assert written[0]["queue"]["mode"] == "backlog"
     assert "plan" not in written[0]

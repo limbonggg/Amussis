@@ -1,19 +1,24 @@
 """Tests for amussis.languages.typescript.commands — command registry."""
 
-from amussis.languages.typescript.commands import get_detect_commands
+from amussis.languages.typescript.commands import (
+    cmd_smells,
+    cmd_unused,
+    get_detect_commands,
+)
 
 
 def test_returns_dict():
-    """get_detect_commands() returns a dict."""
+    """get_detect_commands() wires each name to the language's command."""
     cmds = get_detect_commands()
-    assert isinstance(cmds, dict)
+    assert cmds["unused"] is cmd_unused
+    assert cmds["smells"] is cmd_smells
+    assert all(callable(command) for command in cmds.values())
 
 
 def test_keys_are_strings():
-    """All keys in the command registry are strings."""
+    """Registry keys are dispatchable identifiers, not display labels."""
     cmds = get_detect_commands()
-    for key in cmds:
-        assert isinstance(key, str)
+    assert all(isinstance(key, str) and key.isidentifier() for key in cmds)
 
 
 def test_expected_commands_present():

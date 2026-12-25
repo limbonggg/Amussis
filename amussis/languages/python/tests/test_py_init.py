@@ -13,13 +13,18 @@ from amussis.languages.python import (
     PY_SKIP_NAMES,
     PY_ZONE_RULES,
     PythonConfig,
+    build_dep_graph,
+    find_py_files,
 )
 
 
 class TestPythonConfig:
     def test_instantiation(self):
         config = PythonConfig()
-        assert config is not None
+        assert config.build_dep_graph is build_dep_graph
+        assert config.file_finder is find_py_files
+        assert config.complexity_threshold == 25
+        assert config.default_scan_profile == "objective"
 
     def test_name(self):
         config = PythonConfig()

@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.output.terminal import log
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.base.shared_phases_helpers import (
@@ -18,7 +18,6 @@ import amussis.languages.typescript.detectors.deprecated as deprecated_detector_
 import amussis.languages.typescript.detectors.exports as exports_detector_mod
 import amussis.languages.typescript.detectors.logs as logs_detector_mod
 import amussis.languages.typescript.detectors.unused as unused_detector_mod
-from amussis.state_io import Issue
 
 
 def phase_logs(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:

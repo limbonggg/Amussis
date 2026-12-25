@@ -202,14 +202,16 @@ class TestTriageGateBlocksWorkflow:
         plan = _plan_with_workflow_item(triage_complete=False)
         _mock_plan_io(monkeypatch, plan)
 
-        _resolve_expecting_refusal(_args(
-            force_resolve=True,
-            note=None,
-            confirm=False,
-        ))
+        with pytest.raises(UsageError) as excinfo:
+            resolve_mod.cmd_plan_resolve(_args(
+                force_resolve=True,
+                note=None,
+                confirm=False,
+            ))
 
-        out = capsys.readouterr().out
-        assert "requires a non-empty --note" in out
+        assert excinfo.value.exit_code == 2
+        assert "--note is required" in str(excinfo.value)
+        assert capsys.readouterr().out == ""
 
     def test_force_resolve_with_long_note_passes_triage(self, monkeypatch, capsys):
         """Force-resolve with 50+ char note bypasses triage gate."""

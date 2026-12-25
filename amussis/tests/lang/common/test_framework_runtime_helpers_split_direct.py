@@ -120,6 +120,43 @@ def test_shared_phase_helpers_cover_filtering_and_coverage_recording(monkeypatch
     assert lang_runtime.detector_coverage["unused"]["status"] == "reduced"
 
 
+def test_reduced_coverage_rounding_never_publishes_full_confidence() -> None:
+    near_full = DetectorCoverageStatus(
+        detector="smells", status="reduced", confidence=0.996, summary="partial"
+    )
+    legacy_full = DetectorCoverageStatus(
+        detector="smells", status="reduced", confidence=1.0, summary="legacy"
+    )
+    complete = DetectorCoverageStatus(
+        detector="smells", status="full", confidence=1.0, summary="complete"
+    )
+
+    assert shared_helpers_mod._coverage_to_dict(near_full)["confidence"] == 0.99
+    assert shared_helpers_mod._coverage_to_dict(legacy_full)["confidence"] == 0.99
+    assert shared_helpers_mod._coverage_to_dict(complete)["confidence"] == 1.0
+
+    merged = shared_helpers_mod._merge_detector_coverage(
+        {"detector": "smells", "status": "reduced", "confidence": 1.0},
+        {"detector": "smells", "status": "reduced", "confidence": 0.996},
+    )
+    assert merged["status"] == "reduced"
+    assert merged["confidence"] == 0.99
+
+    legacy_merged = shared_helpers_mod._merge_detector_coverage(
+        {"detector": "smells", "status": "reduced", "confidence": 1.0},
+        {"detector": "smells", "status": "reduced", "confidence": 1.0},
+    )
+    assert legacy_merged["status"] == "reduced"
+    assert legacy_merged["confidence"] == 0.99
+
+    complete_merged = shared_helpers_mod._merge_detector_coverage(
+        {"detector": "smells", "status": "full", "confidence": 1.0},
+        {"detector": "smells", "status": "full", "confidence": 1.0},
+    )
+    assert complete_merged["status"] == "full"
+    assert complete_merged["confidence"] == 1.0
+
+
 def test_coverage_merge_is_order_independent_and_idempotent():
     first = {
         "detector": "structural",

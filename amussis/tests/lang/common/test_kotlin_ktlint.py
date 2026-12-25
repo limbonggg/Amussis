@@ -11,7 +11,7 @@ import subprocess
 import pytest
 
 from amussis.base.exception_sets import CommandError, UsageError
-from amussis.base.exec_resolution import shim_command_line
+from amussis.base.exec_resolution import cmd_exe_path, shim_command_line
 from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.base.runtime_state import runtime_scope
 from amussis.languages import get_lang
@@ -455,7 +455,7 @@ def test_format_source_wraps_ktlint_bat_at_runner_seam(tmp_path, monkeypatch):
     assert len(calls) == 2
     for spawn in calls:
         assert isinstance(spawn, str)
-        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
         assert '"C:\\Program Files\\ktlint\\ktlint.bat"' in spawn
 
 

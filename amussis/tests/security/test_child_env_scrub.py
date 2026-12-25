@@ -4085,7 +4085,7 @@ def test_rust_tools_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
         Path("."), run_subprocess=fake_run, timeout_seconds=10
     )
     _assert_scrubbed(captured.get("env"))
-    assert result is not None
+    assert result == (None, [], [], {})
 
 
 def test_tool_runner_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4159,7 +4159,7 @@ def test_kotlin_fixer_env_scrubbed(monkeypatch: pytest.MonkeyPatch) -> None:
     result = kotlin_fixers._format_source(
         Path("a.kt"), "fun x() {}", Path("."), run_subprocess=fake_run
     )
-    assert result is not None
+    assert result == ("fun x() {}", True)
     _assert_scrubbed(captured.get("env"))
 
 

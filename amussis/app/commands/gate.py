@@ -9,13 +9,14 @@ from pathlib import Path
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.emit import emit_document
-from amussis.base.output.terminal import colorize
+from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine.contracts.state_boundary import StateSnapshotView
 from amussis.engine.gate import (
     GateEvaluationResult,
     GatePolicy,
     _format_score_pair,
     evaluate_gate,
+    state_provenance_warnings,
 )
 
 
@@ -108,6 +109,20 @@ def cmd_gate(args: argparse.Namespace) -> None:
     """Evaluate the project state against policy-as-code quality gate rules."""
     policy = _resolve_policy(args)
     state = command_runtime(args, read_only=True).state
+    for warning in state_provenance_warnings(state):
+        # The warning embeds tool_version and other fields read from
+        # .amussis/state.json, which arrives with the checkout: sanitize at
+        # the emit boundary so a hostile state cannot inject terminal
+        # controls that spoof the provenance warning itself. limit=0 keeps
+        # the whole advisory; the JSON document is unaffected.
+        print(
+            colorize(
+                f"  {safe_display(warning, limit=0)}",
+                "yellow",
+                stream=sys.stderr,
+            ),
+            file=sys.stderr,
+        )
     result = evaluate_gate(StateSnapshotView.from_state(state), policy)
 
     if _is_json_output(args):

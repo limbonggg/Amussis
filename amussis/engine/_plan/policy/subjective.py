@@ -22,7 +22,10 @@ from amussis.engine._plan.schema import (
 )
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
-from amussis.engine.contracts.issues import counts_toward_objective_backlog
+from amussis.engine.contracts.issues import (
+    counts_toward_objective_backlog,
+    suppressed_issue_ids,
+)
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import (
@@ -31,6 +34,7 @@ from amussis.engine.scan_path_option import (
     _ScanPathFromState,
 )
 from amussis.engine.confidence_order import CONFIDENCE_ORDER
+from amussis.engine.state_api import executable_blocker_ids
 
 NON_OBJECTIVE_DETECTORS: frozenset[str] = frozenset({
     "review", "concerns", "subjective_review", "subjective_assessment",
@@ -127,7 +131,16 @@ def compute_subjective_visibility(
         and issue_id not in skipped_ids
     ]
 
-    objective_count = len(_executable_objective_ids(set(objective_issue_ids), plan))
+    suppressed_ids = suppressed_issue_ids(issues)
+    blocker_ids = executable_blocker_ids(issues)
+    objective_count = len(
+        _executable_objective_ids(
+            set(objective_issue_ids),
+            plan,
+            suppressed_ids=suppressed_ids,
+            always_executable_ids=blocker_ids,
+        )
+    )
 
     unscored = current_unscored_ids(state)
     stale = current_stale_ids(state)

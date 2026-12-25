@@ -7,7 +7,7 @@ import copy
 import logging
 from pathlib import Path
 
-from amussis.app.commands.helpers.by_language import detect_present_languages
+from amussis.app.commands.helpers.by_language import detect_present_languages_detailed
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import query_file_path
 from amussis.app.commands.helpers.runtime_options import LangRuntimeOptionsError, resolve_lang_runtime_options
@@ -66,12 +66,14 @@ from amussis.engine.detectors.test_coverage.io import (
 from amussis.engine.scan import phase_failures
 from amussis.languages.framework import (
     DetectorCoverageStatus,
-    available_langs,
-    get_lang,
     record_detector_coverage,
 )
 
 from . import preflight as scan_preflight_mod
+from .language_disclosure import (
+    disclose_unscanned_languages as _disclose_unscanned_languages,
+    warn_finder_errors as _warn_finder_errors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -213,75 +215,6 @@ def _record_coverage_read_loss(
         reason=_COVERAGE_READ_LOSS_REASON,
     )
     record_detector_coverage(lang, record)
-
-
-def _unscanned_language_counts(
-    path: Path, scanned: str | None
-) -> list[tuple[str, int]]:
-    """Return ``(language, file count)`` for every present language but *scanned*.
-
-    The same predicate ``detect_present_languages`` uses -- the language's own
-    file finder reports at least one file under the path -- so the two cannot
-    disagree about which languages are present.
-    """
-    rows: list[tuple[str, int]] = []
-    for lang_name in available_langs():
-        if lang_name == scanned:
-            continue
-        try:
-            lang = get_lang(lang_name)
-            finder = getattr(lang, "file_finder", None)
-            count = len(finder(path)) if finder else 0
-        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
-            log_best_effort_failure(
-                logger,
-                f"probe file finder for language '{lang_name}'",
-                exc,
-            )
-            continue
-        if count > 0:
-            rows.append((lang_name, count))
-    return sorted(rows, key=lambda row: (-row[1], row[0]))
-
-
-def _disclose_unscanned_languages(args: argparse.Namespace, runtime) -> None:
-    """Say what a single-language scan left out, and how to include it.
-
-    One ``scan`` commits to one language -- the explicit ``--lang`` or the
-    auto-detected winner -- and scores only that language's files.  On a
-    polyglot tree the headline then reads ``100.0/100`` for a repository whose
-    other languages were never opened: three files measured, fifteen implied.
-    ``--by-language`` is the remedy, and it has to be said at the moment the
-    number is printed rather than reconstructed later by whoever wonders why
-    the score moved.
-    """
-    if getattr(args, "_by_language_child", False):
-        return
-    scanned = getattr(getattr(runtime, "lang", None), "name", None)
-    if not scanned:
-        return
-    path = Path(getattr(args, "path", None) or get_project_root())
-    unscanned = _unscanned_language_counts(path, scanned)
-    if not unscanned:
-        return
-    total = sum(count for _name, count in unscanned)
-    listed = ", ".join(f"{name} ({count})" for name, count in unscanned)
-    plural = total != 1
-    print(
-        colorize(
-            f"  * Scanned {scanned} only: {total} file{'s' if plural else ''} in "
-            f"other language{'s' if plural else ''} "
-            f"{'were' if plural else 'was'} not scanned -- {listed}.",
-            "yellow",
-        )
-    )
-    print(
-        colorize(
-            "    The score below covers those files alone, not the project. "
-            "Run `amussis scan --by-language` to score every language.",
-            "yellow",
-        )
-    )
 
 
 def _print_plan_workflow_nudge(state: dict) -> None:
@@ -532,9 +465,16 @@ def _reconcile_absent_languages(
 
 def _cmd_scan_by_language(args: argparse.Namespace) -> None:
     path = Path(getattr(args, "path", None) or get_project_root())
-    languages = detect_present_languages(path)
+    languages, finder_errors = detect_present_languages_detailed(path)
+    _warn_finder_errors(finder_errors)
     if not languages:
         _reconcile_absent_languages(args, path, rel(str(path)))
+        if finder_errors:
+            raise CommandError(
+                "No languages could be detected under scan path; the file "
+                "finder failed for: " + ", ".join(sorted(finder_errors)) + ".",
+                exit_code=EXIT_FAILURE,
+            )
         raise CommandError("No languages detected under scan path.", exit_code=EXIT_BLOCKED)
     print(colorize("\nAmussis Scan by Language\n", "bold"))
     print(
@@ -560,10 +500,13 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
                 raise
             failures.append((lang_name, exc))
     _reconcile_absent_languages(args, path, rel(str(path)))
-    if failures:
-        raise CommandError(
-            "\n".join(f"[{lang}] {exc}" for lang, exc in failures)
-        )
+    problems = [f"[{lang}] {exc}" for lang, exc in failures]
+    problems.extend(
+        f"[{lang}] language detection failed: {error}"
+        for lang, error in sorted(finder_errors.items())
+    )
+    if problems:
+        raise CommandError("\n".join(problems))
 
 
 __all__ = [

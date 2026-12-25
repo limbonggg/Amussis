@@ -23,9 +23,11 @@ from .analysis import (
     get_test_files_for_prod as _get_test_files_for_prod,
 )
 from .imports import (
+    _ImportResolutionContext,
     _infer_lang_name,
     _load_lang_test_coverage_module,
     _parse_test_imports,
+    _resolution_context,
     _resolve_barrel_reexports,
 )
 from ..io import (
@@ -51,6 +53,8 @@ def _graph_tested_imports(
     production_files: set[str],
     prod_by_module: dict[str, str],
     lang_name: str | None,
+    *,
+    resolution_context: _ImportResolutionContext | None = None,
 ) -> set[str]:
     """Follow import graph edges from test files to find directly-tested production files."""
     tested: set[str] = set()
@@ -64,7 +68,11 @@ def _graph_tested_imports(
             tested |= graph_mapped
 
         tested |= _parse_test_imports(
-            tf, production_files, prod_by_module, lang_name
+            tf,
+            production_files,
+            prod_by_module,
+            lang_name,
+            resolution_context=resolution_context,
         )
     return tested
 
@@ -75,6 +83,7 @@ def _expand_barrel_targets(
     barrel_basenames: set[str],
     production_files: set[str],
     lang_name: str | None,
+    resolution_context: _ImportResolutionContext | None = None,
 ) -> set[str]:
     """Expand barrel/index file imports to the actual modules they re-export."""
     extra: set[str] = set()
@@ -82,7 +91,11 @@ def _expand_barrel_targets(
     reader = pass_reader("barrel_reexports")
     for bf in barrel_files:
         extra |= _resolve_barrel_reexports(
-            bf, production_files, lang_name, read_text_fn=reader
+            bf,
+            production_files,
+            lang_name,
+            read_text_fn=reader,
+            resolution_context=resolution_context,
         )
     return extra
 
@@ -130,8 +143,18 @@ def import_based_mapping(
     mod = _load_lang_test_coverage_module(lang_name)
 
     prod_by_module = _build_prod_module_index(production_files)
+    resolution_context = _resolution_context(
+        mod,
+        production_files,
+        pass_reader("coverage_import_mapping_resolve"),
+    )
     tested = _graph_tested_imports(
-        graph, test_files, production_files, prod_by_module, lang_name
+        graph,
+        test_files,
+        production_files,
+        prod_by_module,
+        lang_name,
+        resolution_context=resolution_context,
     )
 
     barrel_basenames: set[str] = getattr(mod, "BARREL_BASENAMES", set())
@@ -141,6 +164,7 @@ def import_based_mapping(
             barrel_basenames=barrel_basenames,
             production_files=production_files,
             lang_name=lang_name,
+            resolution_context=resolution_context,
         )
 
     has_logic = getattr(mod, "has_testable_logic", None)

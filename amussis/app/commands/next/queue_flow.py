@@ -28,10 +28,8 @@ from amussis.engine.work_queue import (
     build_backlog_queue,
     build_execution_queue,
     build_queue_snapshot,
-    collapse_clusters,
     explain_queue,
     filter_cluster_focus,
-    queue_context,
 )
 from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
@@ -40,9 +38,12 @@ from amussis.state_scoring import measured_score_snapshot
 from . import output as next_output_mod
 from . import render as next_render_mod
 from . import render_nudges as next_nudges_mod
+from .queue_selection import (
+    _apply_queue_view_transforms, _empty_backlog_total,
+    _plan_data_for_view, _resolve_queue_items,
+)
 from .flow_helpers import merge_potentials_safe as _merge_potentials_safe
 from .flow_helpers import plan_queue_context as _plan_queue_context
-from .flow_helpers import resolve_cluster_focus as _resolve_cluster_focus
 from .options import NextOptions
 from .render_support import render_queue_header as _render_queue_header
 from .render_support import render_phase_context_line as _render_phase_context_line
@@ -275,12 +276,18 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
     if _emit_requested_output(opts, payload, items, command_name=command_name):
         return
 
-    _render_queue_header(queue, opts.explain, snapshot=explain_snapshot, plan=plan_for_queue)
+    _render_queue_header(
+        queue,
+        opts.explain,
+        command_name=command_name,
+        snapshot=explain_snapshot,
+        plan=plan_for_queue,
+    )
     if show_plan_context and not opts.explain and inv.phase_snapshot is not None:
         _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
     _show_empty_queue(
         queue,
-        strict_score,
+        strict_score, state=state, command_name=command_name,
         plan_start_strict=plan_start_strict,
         plan_start_qualification=plan_start_qualification(plan_for_queue),
         target_strict=target_strict,
@@ -292,7 +299,7 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
             plan_for_queue, cluster_filter
         ),
         status=opts.status,
-        full_queue_total=breakdown.queue_total if breakdown else None,
+        full_queue_total=breakdown.queue_total if breakdown else _empty_backlog_total(inv),
     )
 
 
@@ -329,6 +336,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
     _render_queue_header(
         queue,
         opts.explain,
+        command_name=inv.view.command_name,
         snapshot=explain_snapshot,
         plan=plan_for_queue,
     )
@@ -350,6 +358,7 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         dim_scores,
         issues_scoped,
         group=opts.group,
+        command_name=inv.view.command_name,
         explain=opts.explain,
         potentials=potentials,
         plan=plan_data,
@@ -372,84 +381,18 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         )
     print()
 
-    if items and plan_data and show_execution_prompt:
+    # Workflow items provide their own action commands. A generic resolve
+    # hint would promise a completion path that the served item does not have.
+    has_workflow_item = any(
+        item.get("kind") in {"workflow_stage", "workflow_action"}
+        for item in items
+    )
+    if items and plan_data and show_execution_prompt and not has_workflow_item:
         print_agent_guidance(
             "Start working on the task above. When done:"
             " `amussis plan resolve`. Full queue:"
             " `amussis plan show`."
         )
-
-
-def _plan_data_for_view(plan: dict, *, show_plan_context: bool) -> dict | None:
-    if not show_plan_context:
-        return None
-    if plan.get("queue_order") or plan.get("overrides") or plan.get("clusters"):
-        return plan
-    return None
-
-
-def _resolve_queue_items(
-    *,
-    state: dict,
-    config: ConfigView,
-    opts: NextOptions,
-    plan_for_queue: dict,
-    target_strict: float,
-    build_work_queue_fn,
-) -> tuple[object, dict, list[dict], str | None]:
-    ctx = queue_context(
-        state,
-        target_strict=target_strict,
-        config=config,
-        plan=plan_for_queue,
-    )
-    effective_cluster = _resolve_cluster_focus(
-        plan_for_queue,
-        cluster_arg=opts.cluster,
-        scope=opts.scope,
-    )
-    queue = build_work_queue_fn(
-        state,
-        options=QueueBuildOptions(
-            count=None,
-            scope=opts.scope,
-            status=opts.status,
-            include_subjective=True,
-            subjective_threshold=target_strict,
-            explain=opts.explain,
-            include_skipped=opts.include_skipped,
-            context=ctx,
-        ),
-    )
-    return ctx, queue, queue.get("items", []), effective_cluster
-
-
-def _apply_queue_view_transforms(
-    *,
-    items: list[dict],
-    queue: dict,
-    opts: NextOptions,
-    plan_for_queue: dict,
-    effective_cluster: str | None,
-    collapse_plan_clusters: bool,
-) -> list[dict]:
-    visible = items
-    if collapse_plan_clusters and effective_cluster and plan_for_queue:
-        visible = filter_cluster_focus(visible, plan_for_queue, effective_cluster)
-    elif (
-        collapse_plan_clusters
-        and plan_for_queue
-        and not effective_cluster
-        and not plan_for_queue.get("active_cluster")
-    ):
-        visible = collapse_clusters(visible, plan_for_queue)
-
-    queue["total"] = len(visible)
-    if opts.count:
-        visible = visible[: opts.count]
-        queue["shown_total"] = len(visible)
-    queue["items"] = visible
-    return visible
 
 
 def _render_non_empty_queue(*, inv: QueueViewInvocation) -> None:

@@ -36,6 +36,7 @@ from amussis.tests._hermetic_state import child_sandbox_env
 import amussis.languages._framework.registry.discovery as discovery_mod
 import amussis.languages._framework.registry.resolution as lang_resolution_mod
 import amussis.languages._framework.registry.state as registry_state
+from amussis.languages._framework.base.types import LangConfig
 from amussis.languages._framework.registry.lang_markers import LANG_MARKERS
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -65,9 +66,32 @@ def _stub_plugin_load(
     *actual* project root, so a developer checkout that happens to contain
     ``.amussis/plugins/*.py`` would otherwise flip every routing test.
     """
-    monkeypatch.setattr(
-        lang_resolution_mod, "load_single_plugin", lambda _name: loads
-    )
+    suffixes = {"python": ".py", "fsharp": ".fs", "typescript": ".ts"}
+
+    def _fake_load(name: str) -> bool:
+        if loads:
+            suffix = suffixes.get(name)
+            file_finder = (
+                (lambda root, suffix=suffix: list(root.rglob(f"*{suffix}")))
+                if suffix is not None
+                else (lambda _root: [])
+            )
+            registry_state.register(
+                name,
+                LangConfig(
+                    name=name,
+                    extensions=[],
+                    exclusions=[],
+                    default_src="src",
+                    build_dep_graph=lambda _root: {},
+                    entry_patterns=[],
+                    barrel_names=set(),
+                    file_finder=file_finder,
+                ),
+            )
+        return loads
+
+    monkeypatch.setattr(lang_resolution_mod, "load_single_plugin", _fake_load)
     monkeypatch.setattr(
         lang_resolution_mod, "user_plugins_present", lambda *_a, **_k: user_plugins
     )
@@ -122,6 +146,7 @@ def test_lang_markers_matches_registry() -> None:
 def test_static_single_marker_skips_load_all(monkeypatch, tmp_path):
     """One matching language is answered without importing every plugin."""
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (tmp_path / "main.py").write_text("print('x')\n")
     _clear_registry(monkeypatch)
     calls = _stub_plugin_load(monkeypatch, loads=True)
 
@@ -129,9 +154,23 @@ def test_static_single_marker_skips_load_all(monkeypatch, tmp_path):
     assert calls == []
 
 
+def test_static_shortcut_declines_when_source_dependent_marker_present(
+    monkeypatch, tmp_path
+):
+    """tsconfig.json changes the dynamic answer, so the shortcut must defer."""
+    (tmp_path / "tsconfig.json").write_text("{}\n")
+    (tmp_path / "app.ts").write_text("export const x = 1;\n")
+    _clear_registry(monkeypatch)
+    calls = _stub_plugin_load(monkeypatch, loads=True)
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) is None
+    assert calls == ["x"]
+
+
 def test_static_wildcard_marker_matches_at_project_root(monkeypatch, tmp_path):
     """``*.fsproj`` globs at the root exactly as ``_detect_marker_exists`` does."""
     (tmp_path / "sample.fsproj").write_text("<Project></Project>\n")
+    (tmp_path / "Program.fs").write_text("module Program\n")
     _clear_registry(monkeypatch)
     calls = _stub_plugin_load(monkeypatch, loads=True)
 
@@ -234,6 +273,7 @@ def test_user_plugins_present_probes_the_root_it_is_given(monkeypatch, tmp_path)
 def test_single_marker_shortcut_imports_one_plugin(tmp_path):
     """Cold, the shortcut registers exactly the matched language."""
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+    (tmp_path / "main.py").write_text("print('x')\n")
     code = (
         "import json, sys;"
         f"sys.path.insert(0, {str(REPO_ROOT)!r});"

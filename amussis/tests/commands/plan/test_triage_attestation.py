@@ -143,6 +143,9 @@ class TestValidateAttestation:
             cluster_names=["fix-naming"],
         )
         assert err is not None
+        assert "must reference at least one dimension or cluster name" in err
+        assert "naming" in err
+        assert "fix-naming" in err
 
     def test_validate_reflect_accepts_cluster_name(self):
         """Text with cluster name passes for reflect."""
@@ -201,6 +204,8 @@ class TestValidateAttestation:
             cluster_names=["fix-naming", "reduce-coupling"],
         )
         assert err is not None
+        assert "must reference at least one cluster you enriched" in err
+        assert "fix-naming, reduce-coupling" in err
 
     def test_validate_sense_check_rejects_keyword_salad_without_cluster_name(self):
         """Verification keywords no longer substitute for naming a cluster."""
@@ -210,6 +215,8 @@ class TestValidateAttestation:
             cluster_names=["fix-naming", "reduce-coupling"],
         )
         assert err is not None
+        assert "must reference at least one cluster you sense-checked" in err
+        assert "fix-naming, reduce-coupling" in err
 
     def test_validate_no_data_passes(self):
         """When no dimensions/clusters provided, validation passes (nothing to check)."""

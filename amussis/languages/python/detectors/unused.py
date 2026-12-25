@@ -10,7 +10,7 @@ from pathlib import Path
 from amussis.base.discovery.source import collect_exclude_dirs as _collect_exclude_dirs
 from amussis.base.discovery.source import find_py_files
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
 from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
 from amussis.languages._framework.generic_parts.tool_exclusions import (
@@ -277,7 +277,7 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
             timeout=60,
             scan_root=get_project_root(),
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired, UnsafeToolInvocationError):
         return None
     if result.returncode not in (0, 1):
         return None

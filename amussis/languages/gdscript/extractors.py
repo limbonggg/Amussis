@@ -23,7 +23,7 @@ GDSCRIPT_FILE_EXCLUSIONS = [
     ".git",
     "node_modules",
 ]
-_FUNC_DECL_RE = re.compile(r"(?m)^(\s*)func\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*:")
+_FUNC_DECL_RE = re.compile(r"(?m)^([ \t]*)func\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*:")
 _COMMENT_RE = re.compile(r"(?m)#.*$")
 
 
@@ -49,6 +49,12 @@ def _normalize_body(body: str) -> str:
     return collapse_body_lines(_COMMENT_RE.sub("", body))
 
 
+def _indent_width(line: str) -> int:
+    """Visual indentation of a line, counting a tab as four columns."""
+    prefix = line[: len(line) - len(line.lstrip(" \t"))]
+    return len(prefix.expandtabs(4))
+
+
 def _block_end_line(lines: list[str], start_index: int, base_indent: int) -> int:
     idx = start_index + 1
     while idx < len(lines):
@@ -56,8 +62,7 @@ def _block_end_line(lines: list[str], start_index: int, base_indent: int) -> int
         if not line.strip():
             idx += 1
             continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent <= base_indent:
+        if _indent_width(line) <= base_indent:
             break
         idx += 1
     return max(start_index, idx - 1)
@@ -73,10 +78,11 @@ def extract_gdscript_functions(filepath: str) -> list[FunctionInfo]:
     functions: list[FunctionInfo] = []
 
     for match in _FUNC_DECL_RE.finditer(content):
-        indent = len(match.group(1).replace("\t", "    "))
+        func_offset = match.start() + len(match.group(1))
+        indent = _indent_width(match.group(1))
         name = match.group(2)
         params = _extract_params(match.group(3))
-        start_line = content.count("\n", 0, match.start()) + 1
+        start_line = content.count("\n", 0, func_offset) + 1
         start_index = start_line - 1
         end_index = _block_end_line(lines, start_index, indent)
         end_line = end_index + 1

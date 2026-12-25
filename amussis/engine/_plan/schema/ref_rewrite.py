@@ -25,6 +25,11 @@ _ENTRY_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("superseded", ("original_id", "remapped_to")),
 )
 
+# List-valued entry fields rewritten alongside ``_ENTRY_FIELDS``.
+_ENTRY_LIST_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("superseded", ("candidates",)),
+)
+
 _ID_LISTS: tuple[str, ...] = (
     "queue_order",
     "deferred",
@@ -68,6 +73,21 @@ def _rewrite_id_map(
         renamed[new_key] = entry
     container.clear()
     container.update(renamed)
+
+
+def _rewrite_entry_list_fields(
+    container: dict[str, Any],
+    fields: tuple[str, ...],
+    rename: Callable[[str], str],
+) -> None:
+    """Rewrite list-valued id fields on each entry in *container*."""
+    for entry in container.values():
+        if not isinstance(entry, dict):
+            continue
+        for field in fields:
+            rewritten = _rekey_list(entry.get(field), rename)
+            if rewritten is not None:
+                entry[field] = rewritten
 
 
 def rewrite_triage_stage_refs(stage: dict[str, Any],
@@ -146,6 +166,10 @@ def rewrite_plan_refs(plan: dict[str, Any],
         container = view.get(container_key)
         if isinstance(container, dict):
             _rewrite_id_map(container, fields, rename)
+    for container_key, fields in _ENTRY_LIST_FIELDS:
+        container = view.get(container_key)
+        if isinstance(container, dict):
+            _rewrite_entry_list_fields(container, fields, rename)
     clusters = coerce_mapping(view.get("clusters"))
     for cluster in clusters.values():
         if not isinstance(cluster, dict):

@@ -200,7 +200,9 @@ def test_by_language_continues_after_a_badge_failure(monkeypatch, tmp_path):
             raise CommandError("badge boom (error_kind: badge_generation_error)")
 
     monkeypatch.setattr(
-        scan_cmd_mod, "detect_present_languages", lambda _path: ["python", "rust"]
+        scan_cmd_mod,
+        "detect_present_languages_detailed",
+        lambda _path: (["python", "rust"], {}),
     )
     monkeypatch.setattr(scan_cmd_mod, "cmd_scan", _fake_cmd_scan)
 
@@ -225,7 +227,9 @@ def test_by_language_still_aborts_on_a_refusal(monkeypatch, tmp_path):
         raise UsageError("bad flag")
 
     monkeypatch.setattr(
-        scan_cmd_mod, "detect_present_languages", lambda _path: ["python", "rust"]
+        scan_cmd_mod,
+        "detect_present_languages_detailed",
+        lambda _path: (["python", "rust"], {}),
     )
     monkeypatch.setattr(scan_cmd_mod, "cmd_scan", _fake_cmd_scan)
 
@@ -287,8 +291,8 @@ def test_by_language_children_tag_their_language_for_the_badge(
     captured = []
     monkeypatch.setattr(
         scan_cmd_mod,
-        "detect_present_languages",
-        lambda _path: ["python", "rust"],
+        "detect_present_languages_detailed",
+        lambda _path: (["python", "rust"], {}),
     )
     monkeypatch.setattr(
         scan_cmd_mod, "cmd_scan", lambda args: captured.append(args)

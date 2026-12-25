@@ -114,3 +114,40 @@ pub fn run() {
     assert "// comment" not in normalized
     assert "println!" not in normalized
     assert "let value = 1;" in normalized
+
+
+def test_extract_rust_functions_ignores_blank_lines_before_declaration(tmp_path):
+    filepath = _write(
+        tmp_path,
+        "src/lib.rs",
+        "\n"
+        "\n"
+        "pub fn late() -> i32 {\n"
+        "    let first = 1;\n"
+        "    let second = 2;\n"
+        "    first + second\n"
+        "}\n",
+    )
+
+    functions = extract_rust_functions(filepath)
+
+    assert [function.name for function in functions] == ["late"]
+    assert functions[0].line == 3
+    assert functions[0].body.startswith("pub fn late")
+
+
+def test_extract_rust_functions_accepts_non_newline_vertical_whitespace(tmp_path):
+    filepath = _write(
+        tmp_path,
+        "src/lib.rs",
+        "\x0cpub fn indented() -> i32 {\n"
+        "    let first = 1;\n"
+        "    let second = 2;\n"
+        "    first + second\n"
+        "}\n",
+    )
+
+    functions = extract_rust_functions(filepath)
+
+    assert [function.name for function in functions] == ["indented"]
+    assert functions[0].line == 1

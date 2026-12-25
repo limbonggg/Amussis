@@ -31,6 +31,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import amussis.app.commands.helpers.command_runtime as command_runtime_mod
 import amussis.app.commands.status.cmd as status_cmd_mod
 from amussis.app.commands.helpers.by_language import language_score_row
 from amussis.base.config import ConfigView
@@ -344,6 +345,34 @@ def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> Non
     assert plain["scan_coverage"]["python"]["detectors"]["smells"]["reason"] == (
         "ruff_unavailable"
     )
+
+
+def test_status_by_language_reads_state_once_without_runtime_reload(
+    monkeypatch, capsys
+) -> None:
+    """The settings-only runtime call must not load state a second time."""
+    doc = _single_doc_state()
+    loads: list[object] = []
+    monkeypatch.setattr(
+        status_cmd_mod,
+        "load_state_read_only",
+        lambda path: loads.append(path) or doc,
+    )
+
+    def _must_not_load(_path):
+        raise AssertionError("by-language reloaded state via command_runtime")
+
+    monkeypatch.setattr(command_runtime_mod, "load_state_read_only", _must_not_load)
+
+    status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["languages"]
+    assert len(loads) == 1
+
+    status_cmd_mod.cmd_status(SimpleNamespace(json=False, by_language=True))
+    out = capsys.readouterr().out
+    assert "Amussis Status by Language" in out
+    assert len(loads) == 2
 
 
 def test_by_language_payload_carries_every_language_row(monkeypatch, capsys, tmp_path) -> None:

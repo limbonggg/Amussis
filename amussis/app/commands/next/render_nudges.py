@@ -127,6 +127,7 @@ def _render_north_star(
     *,
     strict_score: float | None,
     target_strict_score: float,
+    blocking_open: int = 0,
 ) -> None:
     if strict_score is None:
         return
@@ -139,6 +140,20 @@ def _render_north_star(
             colorize(
                 f"\n  North star: strict {display_score_int(strict_shown)}/100 → target {target_strict_score:.1f} (+{gap:.1f} needed)",
                 "cyan",
+            )
+        )
+        return
+    if blocking_open > 0:
+        # The documented stop rule is target AND no open blockers: a met
+        # target is not "done" while a tier-4/security finding is open.
+        verb = "remains" if blocking_open == 1 else "remain"
+        print(
+            colorize(
+                "\n  North star: strict "
+                f"{display_score_int(strict_shown)}/100 meets target "
+                f"{target_strict_score:.1f}, but "
+                f"{pluralize(blocking_open, 'open blocker')} {verb}",
+                "yellow",
             )
         )
         return
@@ -258,9 +273,12 @@ def render_followup_nudges(
         plan_start_qualification=plan_start_qualification,
     )
     if not rendered_frozen:
+        from amussis.engine.state_api import blocking_open_ids
+
         _render_north_star(
             strict_score=strict_score,
             target_strict_score=target_strict_score,
+            blocking_open=len(blocking_open_ids(issues_scoped)),
         )
     _render_live_queue_block(
         breakdown=breakdown,

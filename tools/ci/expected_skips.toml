@@ -190,6 +190,13 @@ nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCa
 missing = "tree-sitter-language-pack"
 reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
 
+# The clean-file half of the unused-import coverage contract needs a real
+# grammar: without the pack the phase degrades instead of deciding the file.
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_unused_imports_coverage.test_supported_language_clean_file_records_no_coverage"
+missing = "tree-sitter-language-pack"
+reason = "asserts that a decidable language records no reduced coverage on a clean file; without the pack the phase degrades instead of deciding."
+
 # The "grammar present" half of the A5 degradation tests needs a real grammar,
 # so those tests skip in the core profile. The degradation half is
 # profile-independent: it patches the grammar getter, and the structural one
@@ -601,6 +608,11 @@ nodeid = "amussis.languages.rust.tests.test_tools.test_clippy_collects_diagnosti
 command = "cargo clippy --version"
 reason = "the test needs a WORKING clippy, not a binary on PATH: it skips when cargo is absent entirely AND when cargo exists but the clippy component does not. `cargo clippy --version` fails in exactly those two states -- the union of both skip paths in one probe. Neither `tool` (rustup puts cargo-clippy on PATH even without the component) nor `missing` (not a pip dependency) can express it. CI never hits this because ubuntu-latest ships cargo+clippy."
 
+[[skip]]
+nodeid = "amussis.languages.rust.tests.test_tools.test_backlog_keeps_pedantic_doc_markdown_and_scored_respects_allow"
+command = "cargo clippy --version"
+reason = "same WORKING-clippy probe as the clippy backlog test: it skips when cargo or the clippy component is unavailable."
+
 # --- missing-roslyn ---
 
 [[skip]]
@@ -631,6 +643,11 @@ platform = "win32"
 reason = "the test is skipif(os.name == 'nt'): creating symlinks needs a privilege Windows CI does not grant."
 
 [[skip]]
+nodeid = "amussis.tests.base.test_path_memo.test_a_new_pass_does_not_read_the_previous_pass"
+platform = "win32"
+reason = "the test is skipif(os.name == 'nt'): creating directory symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
 nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
 platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
@@ -639,6 +656,78 @@ reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are P
 nodeid = "amussis.tests.security.test_operator_scope.TestTrustDecision.test_fifo_candidate_is_refused_without_reading"
 platform = "win32"
 reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific plugin-file shape."
+
+# The whole class is skipif(os.name == "nt"): every case asserts owner-only
+# POSIX mode bits (0600 file, 0700 directory), which Windows cannot express.
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_new_config_and_directory_are_owner_only"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): owner-only 0600 file / 0700 directory mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_mutate_keeps_the_private_mode"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): owner-only 0600 mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_pre_existing_default_directory_is_tightened"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): owner-only 0700 directory and 0600 file mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_missing_nested_parents_follow_umask"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): POSIX umask semantics and owner-only 0700/0600 mode bits are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_strips_group_and_other_bits[420-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): tightening an identical-content 0644 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_strips_group_and_other_bits[416-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): tightening an identical-content 0640 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_strips_group_and_other_bits[432-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): tightening an identical-content 0660 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_strips_group_and_other_bits[384-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving an owner-only 0600 mode on a no-op save is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_identical_save_strips_group_and_other_bits[256-256]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving a read-only 0400 mode on a no-op save is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_group_and_other_bits[420-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): rewriting a 0644 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_group_and_other_bits[416-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): rewriting a 0640 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_group_and_other_bits[432-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): rewriting a 0660 file to owner-only 0600 mode is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_group_and_other_bits[384-384]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving an owner-only 0600 mode on a rewrite is POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestOperatorConfigPermissions.test_rewrite_strips_group_and_other_bits[256-256]"
+platform = "win32"
+reason = "the class is skipif(os.name == 'nt'): preserving a read-only 0400 mode on a rewrite is POSIX-only."
 
 [[skip]]
 nodeid = "amussis.tests.base.test_anchor_key.TestAnchorKeyHardening.test_read_operator_anchor_key_rejects_fifo_without_blocking"
@@ -863,6 +952,21 @@ reason = "dir_fd and /proc/self/fd are POSIX-only; Windows cannot express a dire
 nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1Enospc.test_status_json_to_dev_full"
 platform = "win32"
 reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC12DeadStderr.test_funnel_preserves_usage_exit_with_dead_stderr"
+platform = "win32"
+reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1Enospc.test_help_to_dev_full_exits_nonzero"
+platform = "win32"
+reason = "gated on needs_dev_full: /dev/full exists only on POSIX; the portable write-failure injection covers Windows separately."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_cli_contract_pins.TestC1BrokenPipe.test_silence_stream_repeated_calls_do_not_grow_fds"
+platform = "win32"
+reason = "the fd-table probe (/proc/self/fd or /dev/fd) is unavailable on Windows; the leak is covered by the dup2-failure close test there."
 
 [[skip]]
 nodeid = "amussis.tests.security.test_scan_trust_hardening.test_shell_arm_executes_spaced_path_entry"

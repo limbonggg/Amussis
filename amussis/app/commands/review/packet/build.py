@@ -14,10 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.exception_sets import UsageError
 from amussis.intelligence.review.blind_packet import build_blind_packet
 from amussis.intelligence.review.runtime.paths import (
     blind_packet_path,
     review_packet_dir,
+    review_packet_read_limit,
     runtime_project_root,
 )
 
@@ -66,8 +68,16 @@ def write_packet_snapshot(
     """
     review_packet_dir.mkdir(parents=True, exist_ok=True)
     blind_packet = build_blind_packet(packet)
+    payload = json.dumps(blind_packet, indent=2) + "\n"
+    limit = review_packet_read_limit()
+    if len(payload.encode("utf-8")) > limit:
+        raise UsageError(
+            "blind review packet exceeds the retained-packet size limit "
+            f"({limit} bytes); reduce the review scope or batch size before "
+            "preparing."
+        )
     blind_path.parent.mkdir(parents=True, exist_ok=True)
-    safe_write_text_fn(blind_path, json.dumps(blind_packet, indent=2) + "\n")
+    safe_write_text_fn(blind_path, payload)
     return blind_path
 
 

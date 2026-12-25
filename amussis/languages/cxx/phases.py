@@ -11,8 +11,8 @@ import tempfile
 
 from amussis.base.output.terminal import log
 from amussis.base.runtime_state import current_runtime_context
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.detectors.base import ComplexitySignal
-from amussis.engine.contracts.issues import make_issue
 from amussis.languages._framework.base.shared_phases import (
     run_coupling_phase,
     run_structural_phase,
@@ -25,7 +25,6 @@ from amussis.languages.cxx._helpers import build_cxx_dep_graph
 from amussis.languages.cxx.detectors.security_tools import CPPCHECK_CAPABILITIES
 from amussis.languages.cxx.extractors import CXX_HEADER_EXTENSIONS, find_cxx_files
 from amussis.languages.cxx.tool_argv import run_tool_argv
-from amussis.state_io import Issue
 
 CXX_COMPLEXITY_SIGNALS = [
     ComplexitySignal("includes", r"(?m)^\s*#include\s+", weight=1, threshold=20),

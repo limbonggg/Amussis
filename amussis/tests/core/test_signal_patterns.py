@@ -71,13 +71,13 @@ def test_server_only_path_absolute():
 
 def test_deprecation_marker_decorator():
     """Matches @deprecated and @Deprecated annotations."""
-    assert DEPRECATION_MARKER_RE.search("@deprecated") is not None
-    assert DEPRECATION_MARKER_RE.search("@Deprecated") is not None
+    assert DEPRECATION_MARKER_RE.search("@deprecated").group(0) == "@deprecated"
+    assert DEPRECATION_MARKER_RE.search("@Deprecated").group(0) == "@Deprecated"
 
 
 def test_deprecation_marker_word():
     """Matches DEPRECATED keyword."""
-    assert DEPRECATION_MARKER_RE.search("DEPRECATED: use newFunc") is not None
+    assert DEPRECATION_MARKER_RE.search("DEPRECATED: use newFunc").group(0) == "DEPRECATED"
 
 
 def test_deprecation_marker_no_match():
@@ -92,22 +92,30 @@ def test_deprecation_marker_word_boundary():
 
 def test_migration_todo_basic():
     """Matches TODO with migration keywords."""
-    assert MIGRATION_TODO_RE.search("TODO: migrate to new API") is not None
+    match = MIGRATION_TODO_RE.search("TODO: migrate to new API")
+    assert match is not None
+    assert match.group(0) == "TODO: migrate"
 
 
 def test_migration_todo_fixme_legacy():
     """Matches FIXME with legacy keyword."""
-    assert MIGRATION_TODO_RE.search("FIXME: legacy code needs rewrite") is not None
+    match = MIGRATION_TODO_RE.search("FIXME: legacy code needs rewrite")
+    assert match is not None
+    assert match.group(0) == "FIXME: legacy"
 
 
 def test_migration_todo_hack_deprecated():
     """Matches HACK with deprecated keyword."""
-    assert MIGRATION_TODO_RE.search("HACK: deprecated method used here") is not None
+    match = MIGRATION_TODO_RE.search("HACK: deprecated method used here")
+    assert match is not None
+    assert match.group(0) == "HACK: deprecated"
 
 
 def test_migration_todo_remove_after():
     """Matches TODO with remove-after pattern."""
-    assert MIGRATION_TODO_RE.search("TODO remove after v3 release") is not None
+    match = MIGRATION_TODO_RE.search("TODO remove after v3 release")
+    assert match is not None
+    assert match.group(0) == "TODO remove after"
 
 
 def test_migration_todo_no_migration_keyword():
@@ -117,22 +125,33 @@ def test_migration_todo_no_migration_keyword():
 
 def test_migration_todo_case_insensitive():
     """Match is case-insensitive for migration keywords."""
-    assert MIGRATION_TODO_RE.search("TODO: MIGRATE to new system") is not None
+    match = MIGRATION_TODO_RE.search("TODO: MIGRATE to new system")
+    assert match is not None
+    assert match.group(0) == "TODO: MIGRATE"
 
 
 def test_service_role_camel_case():
     """Matches serviceRole and serviceRoleKey."""
-    assert SERVICE_ROLE_TOKEN_RE.search("const serviceRoleKey = '...'") is not None
+    assert (
+        SERVICE_ROLE_TOKEN_RE.search("const serviceRoleKey = '...'").group(0)
+        == "serviceRoleKey"
+    )
 
 
 def test_service_role_snake_case():
     """Matches service_role and service_role_key."""
-    assert SERVICE_ROLE_TOKEN_RE.search("service_role_key = env('...')") is not None
+    assert (
+        SERVICE_ROLE_TOKEN_RE.search("service_role_key = env('...')").group(0)
+        == "service_role_key"
+    )
 
 
 def test_service_role_env_var():
     """Matches SUPABASE_SERVICE_ROLE_KEY."""
-    assert SERVICE_ROLE_TOKEN_RE.search("SUPABASE_SERVICE_ROLE_KEY") is not None
+    assert (
+        SERVICE_ROLE_TOKEN_RE.search("SUPABASE_SERVICE_ROLE_KEY").group(0)
+        == "SUPABASE_SERVICE_ROLE_KEY"
+    )
 
 
 def test_service_role_no_match():
@@ -142,7 +161,7 @@ def test_service_role_no_match():
 
 def test_service_role_case_insensitive():
     """Match is case-insensitive."""
-    assert SERVICE_ROLE_TOKEN_RE.search("SERVICE_ROLE") is not None
+    assert SERVICE_ROLE_TOKEN_RE.search("SERVICE_ROLE").group(0) == "SERVICE_ROLE"
 
 
 def test_server_only_path_hints_are_tuples():

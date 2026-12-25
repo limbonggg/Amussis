@@ -205,7 +205,12 @@ def test_missing_optional_parser_is_reported_as_unavailable(monkeypatch):
     with pytest.raises(SignatureExtractionUnavailable) as caught:
         signatures._get_parser()
 
-    assert isinstance(caught.value.__cause__, ImportError)
+    cause = caught.value.__cause__
+    assert isinstance(cause, ImportError)
+    assert "tree_sitter_language_pack" in str(cause)
+    assert str(caught.value) == (
+        "Dart signature analysis requires an available tree-sitter Dart grammar."
+    )
 
 
 def test_signature_hook_does_not_populate_or_replace_general_function_cache(

@@ -24,6 +24,7 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
     UsageError,
 )
+from amussis.base.output.pipe_guard import BROKEN_PIPE_EXIT
 from amussis.cli import create_parser
 from amussis.engine._state import progression_io
 from amussis.engine._state.progression_io import record_command_attempt
@@ -251,6 +252,49 @@ def test_unknown_command_argparse_error_records_nothing(
         cli_mod.main()
     assert excinfo.value.code == EXIT_USAGE
     assert _attempts(project) == []
+
+
+def test_funnel_records_dead_stderr_exit_141_attempt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A dead stderr turns process exit 141, and the attempt records it."""
+    project = _project(tmp_path)
+
+    class _FdBackedDeadStderr:
+        def __init__(self, stream) -> None:
+            self._stream = stream
+
+        def isatty(self) -> bool:
+            return False
+
+        def write(self, text: str) -> int:
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self) -> None:
+            self._stream.flush()
+
+        def fileno(self) -> int:
+            return self._stream.fileno()
+
+    def handler(_args):
+        sys.stderr.write("diagnostic")
+
+    with open(tmp_path / "stderr.log", "w", encoding="utf-8") as backing:
+        monkeypatch.setattr(sys, "stderr", _FdBackedDeadStderr(backing))
+        monkeypatch.setattr(cli_mod, "_resolve_handler", lambda _command: handler)
+        monkeypatch.chdir(project)
+        monkeypatch.setattr(sys, "argv", ["amussis", "status"])
+        with pytest.raises(SystemExit) as excinfo:
+            cli_mod.main()
+
+    assert excinfo.value.code == BROKEN_PIPE_EXIT
+    attempts = [e for e in _attempts(project) if e["event_type"] == "command_attempt"]
+    assert len(attempts) == 1
+    attempt = attempts[0]
+    assert attempt["command"] == "status"
+    assert attempt["outcome"] == "failure"
+    assert attempt["exit_code"] == BROKEN_PIPE_EXIT
+    assert "error_code" not in attempt
 
 
 def test_funnel_records_success_attempt(tmp_path: Path, monkeypatch) -> None:

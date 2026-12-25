@@ -147,7 +147,11 @@ class TestCmdScanExecution:
     def test_cmd_scan_by_language_runs_each_detected_language(self, monkeypatch):
         calls: list[str] = []
 
-        monkeypatch.setattr(scan_cmd_mod, "detect_present_languages", lambda _path: ["python", "rust"])
+        monkeypatch.setattr(
+            scan_cmd_mod,
+            "detect_present_languages_detailed",
+            lambda _path: (["python", "rust"], {}),
+        )
 
         def _single_scan(args):
             calls.append(args.lang)
