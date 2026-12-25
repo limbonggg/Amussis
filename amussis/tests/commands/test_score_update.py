@@ -78,6 +78,89 @@ def test_print_score_update_custom_label(capsys: object) -> None:
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "Updated:" in out
 
+
+def test_print_score_update_never_says_target_reached_with_open_blocker(
+    capsys: object,
+) -> None:
+    """A met target with an open tier-4 finding is not a green "reached"."""
+    state = _make_state(strict=95.0)
+    blocker = {
+        "id": "security::src/app.py::sqli",
+        "detector": "security",
+        "status": "open",
+        "tier": 4,
+        "file": "src/app.py",
+        "summary": "SQL injection",
+        "detail": {},
+    }
+    state["issues"] = {blocker["id"]: blocker}
+    state["work_items"] = {blocker["id"]: blocker}
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+
+    print_score_update(state, prev, config=ConfigView.from_mapping({"target_strict_score": 85}))
+
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "reached!" not in out
+    assert "above target" not in out
+    assert "on target" not in out
+    assert "blocker" in out
+    assert "resolve or skip before stopping" in out
+
+
+def test_reduced_confidence_with_open_blocker_keeps_dim_target(
+    capsys: object,
+) -> None:
+    state = _make_state(strict=90.0)
+    state["score_confidence"] = {"status": "reduced", "confidence": 0.5}
+    blocker = {
+        "id": "security::src/app.py::sqli",
+        "detector": "security",
+        "status": "open",
+        "tier": 4,
+        "file": "src/app.py",
+        "summary": "SQL injection",
+        "detail": {},
+    }
+    state["issues"] = {blocker["id"]: blocker}
+    state["work_items"] = {blocker["id"]: blocker}
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+
+    print_score_update(
+        state, prev, config=ConfigView.from_mapping({"target_strict_score": 85})
+    )
+
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "blocker" in out
+    assert "Strict 90.0 (target: 85.0)" in out
+    assert "above target" not in out
+    assert "reached!" not in out
+
+
+def test_unavailable_blocker_calculator_suppresses_target_reached(
+    monkeypatch, capsys: object
+) -> None:
+    """Unknown blocker status must never read as zero blockers."""
+    import amussis.intelligence.narrative.signals as signals_mod
+
+    state = _make_state(strict=95.0)
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+
+    def _unavailable(_issues):
+        raise ValueError("blocker inventory unavailable")
+
+    monkeypatch.setattr(signals_mod, "count_blocking_open", _unavailable)
+
+    print_score_update(
+        state, prev, config=ConfigView.from_mapping({"target_strict_score": 85})
+    )
+
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "reached!" not in captured.out
+    assert "Strict 95.0 (target: 85.0)" in captured.out
+    assert "Could not determine open blockers" in captured.err
+    assert "not claiming the target is reached" in captured.err
+
+
 def test_score_update_never_shows_an_imperfect_score_as_perfect(capsys: object) -> None:
     """The quartet and the strict nudge agree, and neither invents a 100.0.
 

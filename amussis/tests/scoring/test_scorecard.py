@@ -82,8 +82,9 @@ class TestScaleHelper:
         assert scale(0) == 0
 
     def test_float_truncated_to_int(self):
-        result = scale(5)
-        assert isinstance(result, int)
+        result = scale(5.9)
+        assert result == 11
+        assert type(result) is int
 
     def test_scale_factor_is_2(self):
         """Verify the module-level SCALE constant is 2 for retina."""

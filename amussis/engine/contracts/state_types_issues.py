@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 class TierStats(TypedDict, total=False):
@@ -68,6 +68,10 @@ class ScoreConfidenceDetector(TypedDict, total=False):
     remediation: str
     tool: str
     reason: str
+    weight: NotRequired[float]
+    """Configured weight used by the aggregate confidence calculation."""
+    weight_share: NotRequired[float]
+    """Detector's share of total measured-or-declared weight."""
 
 
 class ScoreConfidenceModel(TypedDict, total=False):

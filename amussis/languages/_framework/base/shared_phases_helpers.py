@@ -13,6 +13,7 @@ from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.output.terminal import log
+from amussis.base.rounding import rounded_confidence
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
 from amussis.languages._framework.base.types import (
@@ -275,7 +276,7 @@ def _coverage_to_dict(coverage: DetectorCoverageStatus) -> dict[str, Any]:
     return {
         "detector": coverage.detector,
         "status": coverage.status,
-        "confidence": round(coerce_confidence(coverage.confidence), 2),
+        "confidence": rounded_confidence(coerce_confidence(coverage.confidence), status=coverage.status),
         "summary": coverage.summary,
         "impact": coverage.impact,
         "remediation": coverage.remediation,
@@ -319,9 +320,9 @@ def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
 
     status = str(payload.get("status") or "full").strip().lower() or "full"
     confidence = coerce_confidence(payload.get("confidence"))
-    normalized_status: CoverageStatus = (
-        "reduced" if status == "reduced" or confidence < 1.0 else "full"
-    )
+    normalized_status: CoverageStatus = "reduced" if status == "reduced" or confidence < 1.0 else "full"
+    if normalized_status == "reduced" and confidence >= 1.0:
+        confidence = 0.99
     return {
         "detector": detector,
         "status": normalized_status,
@@ -367,7 +368,7 @@ def _merge_detector_coverage(
     )
     reduced = _coverage_is_reduced(existing) or _coverage_is_reduced(incoming) or confidence < 1.0
     merged["status"] = "reduced" if reduced else "full"
-    merged["confidence"] = round(confidence, 2)
+    merged["confidence"] = rounded_confidence(confidence, status=merged["status"])
     for key in ("summary", "impact", "remediation", "tool", "reason"):
         current = str(merged.get(key, "") or "").strip()
         update = str(incoming.get(key, "") or "").strip()

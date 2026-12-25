@@ -210,9 +210,27 @@ def _resolve_history_number(
     return max(1, offset + ordinal)
 
 
+def _advances_history(latest: TrendPoint, current: TrendPoint) -> bool:
+    """Whether *current* is a scan the history does not already record.
+
+    Between scans the live document still carries the last scan's timestamp
+    and number; resolving findings mutates only its scores and open count.
+    Appending that view fabricated a second point for one scan (same number,
+    same timestamp, different metrics) and a bogus ``open_delta``. An
+    identical non-empty timestamp is already recorded; a timestamp decides
+    when both sides carry one, and the scan number is only the fallback for
+    a missing timestamp.
+    """
+    if current.timestamp and latest.timestamp:
+        if current.timestamp == latest.timestamp:
+            return False
+        return current.timestamp > latest.timestamp
+    return current.scan_number > latest.scan_number
+
+
 def _matches_snapshot(latest: TrendPoint, current: TrendPoint) -> bool:
-    if latest.timestamp and current.timestamp and latest.timestamp != current.timestamp:
-        return False
+    if latest.timestamp and current.timestamp:
+        return latest.timestamp == current.timestamp
     # A missing timestamp on either side (or both) is a hole rather than
     # evidence of a different scan; fall back to metric equality.
     return (
@@ -275,7 +293,9 @@ def compute_trend(state: object, *, window: int = 10) -> TrendReport:
                 snapshot_number = snapshot.scan_count
             else:
                 snapshot_number = max(1, points[-1].scan_number + 1)
-            points.append(_snapshot_point(d, snapshot, snapshot_number))
+            current = _snapshot_point(d, snapshot, snapshot_number)
+            if _advances_history(points[-1], current):
+                points.append(current)
 
     windowed = tuple(points[-effective_window:])
     if len(windowed) >= 2:

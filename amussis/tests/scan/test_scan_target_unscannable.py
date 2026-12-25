@@ -219,7 +219,7 @@ def test_show_score_delta_reveal_suppresses_reached_under_reduced_confidence(
     assert "Target:     85.0 — reached!" not in out
     assert "reached!" not in out
     # The strict score stays visible in the reveal and the nudge line.
-    assert "Updated:    strict 90/100" in out
+    assert "Updated:    strict 90.0/100" in out
     assert "Strict 90.0 (target: 85.0)" in out
 
 
@@ -241,6 +241,60 @@ def test_show_score_delta_reveal_keeps_reached_under_full_confidence(capsys):
 
     out = capsys.readouterr().out
     assert "Target:     85.0 — reached!" in out
+
+
+def _blocking_work_item() -> dict:
+    return {
+        "id": "security::a.py::sqli",
+        "status": "open",
+        "detector": "security",
+        "tier": 2,
+        "file": "a.py",
+    }
+
+
+def test_show_score_delta_reveal_suppresses_reached_with_open_blocker(capsys):
+    state = _target_state(
+        score_confidence={
+            "status": "full",
+            "confidence": 1.0,
+            "detectors": [],
+            "dimensions": [],
+        }
+    )
+    state["_plan_start_scores_for_reveal"] = {"strict": 80.0}
+    state["work_items"] = {_blocking_work_item()["id"]: _blocking_work_item()}
+
+    show_score_delta(
+        state, 80.0, 80.0, 80.0, 80.0, target_strict=85.0
+    )
+
+    out = capsys.readouterr().out
+    assert "Target:     85.0 — reached!" not in out
+    assert "reached!" not in out
+    assert "Target:     85.0" in out
+
+
+def test_show_score_delta_blocker_branch_keeps_reduced_confidence_dim(capsys):
+    state = _target_state(
+        score_confidence={
+            "status": "reduced",
+            "confidence": 0.5,
+            "detectors": [],
+            "dimensions": [],
+        }
+    )
+    state["work_items"] = {_blocking_work_item()["id"]: _blocking_work_item()}
+
+    show_score_delta(
+        state, 80.0, 80.0, 80.0, 80.0, target_strict=85.0
+    )
+
+    out = capsys.readouterr().out
+    assert "1 blocker still open" in out
+    assert "Strict 90.0 (target: 85.0)" in out
+    assert "above target" not in out
+    assert "reached!" not in out
 
 
 def test_default_path_keeps_the_language_convention_when_it_exists(tmp_path, monkeypatch):

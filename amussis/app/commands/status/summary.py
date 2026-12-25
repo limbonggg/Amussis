@@ -33,6 +33,7 @@ def score_summary_lines(
     verified_strict_score: float | None,
     target_strict: float | None = None,
     score_confidence_reduced: bool = False,
+    blocking_open: int = 0,
     evidence_qualifiers: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Return formatted top-line score summary rows."""
@@ -70,7 +71,7 @@ def score_summary_lines(
                     " — run `amussis next` to find the next improvement",
                     "dim",
                 ))
-            elif score_confidence_reduced:
+            elif score_confidence_reduced or blocking_open > 0:
                 lines.append((
                     f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})",
                     "dim",

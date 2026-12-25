@@ -36,6 +36,25 @@ def display_score_int(value: float) -> int:
     return int(display_score(value))
 
 
+def rounded_confidence(value: float, *, status: str = "full") -> float:
+    """Round a coverage confidence to two decimals without inventing full.
+
+    A confidence below 1.0 never rounds up to 1.0, and a record whose status
+    is ``reduced`` is never full confidence -- a legacy payload that stored
+    ``{"status": "reduced", "confidence": 1.0}`` clamps to the highest value
+    below 1.0 at the same precision. A genuinely complete record (full status
+    at 1.0) stays 1.0.
+    """
+    confidence = max(0.0, min(1.0, value))
+    rounded = round(confidence, 2)
+    if confidence > 0 and rounded == 0:
+        rounded = 0.01
+    reduced = str(status or "").strip().lower() == "reduced"
+    if rounded == 1.0 and (confidence < 1.0 or reduced):
+        rounded = 0.99
+    return rounded
+
+
 def display_delta(value: float, previous: float | None) -> float:
     """Return the score change a reader sees, from the *displayed* values.
 
@@ -50,4 +69,10 @@ def display_delta(value: float, previous: float | None) -> float:
         return 0.0
     return round(display_score(value) - display_score(previous), 1)
 
-__all__ = ["IMPERFECT_DISPLAY_FLOOR", "display_delta", "display_score", "display_score_int"]
+__all__ = [
+    "IMPERFECT_DISPLAY_FLOOR",
+    "display_delta",
+    "display_score",
+    "display_score_int",
+    "rounded_confidence",
+]
