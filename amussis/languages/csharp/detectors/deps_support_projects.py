@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.parsers import expat
@@ -56,18 +57,26 @@ class _ForbiddenXmlDeclarationError(Exception):
     """Raised when a fallback XML parse sees a DTD or entity declaration."""
 
 
+_XML_ENCODING_DECL_RE = re.compile(
+    r'(<\?xml\b[^>]*?)\s+encoding\s*=\s*(["\'])[^"\']*\2',
+    re.IGNORECASE,
+)
+
+
 def _normalize_xml_payload(raw: bytes) -> bytes | str:
-    """Decode UTF-16/32 BOM payloads so expat accepts the XML declaration."""
+    """Decode UTF-32 BOM payloads and drop the stale encoding declaration.
+
+    UTF-16 bytes are left intact: expat detects the BOM and honors the
+    matching ``encoding="UTF-16"`` declaration natively. Expat cannot read
+    UTF-32, so decode it and rewrite the declaration to the UTF-8 encoding
+    that a Python ``str`` payload actually reaches expat as.
+    """
     if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
         try:
-            return raw.decode("utf-32")
+            text = raw.decode("utf-32")
         except UnicodeDecodeError:
             return raw
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        try:
-            return raw.decode("utf-16")
-        except UnicodeDecodeError:
-            return raw
+        return _XML_ENCODING_DECL_RE.sub(r'\1 encoding="utf-8"', text)
     return raw
 
 

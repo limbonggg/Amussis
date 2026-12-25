@@ -28,6 +28,10 @@ _CSPROJ = (
     "</Project>\n"
 )
 
+_CSPROJ_WITH_DECL = (
+    '<?xml version="1.0" encoding="{encoding}"?>\n' + _CSPROJ
+)
+
 _ENTITY_CSPROJ = (
     '<?xml version="1.0"?>\n'
     "<!DOCTYPE Project [\n"
@@ -242,13 +246,18 @@ def test_stdlib_xml_fallback_rejects_utf16_entity_declaration(
     assert payload["benign_ns"] == "App"
 
 
-@pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
+@pytest.mark.parametrize(
+    ("encoding", "declared"),
+    [("utf-16", "utf-16"), ("utf-32", "utf-32")],
+)
 def test_stdlib_xml_fallback_accepts_benign_utf16_and_utf32(
-    tmp_path: Path, encoding: str
+    tmp_path: Path, encoding: str, declared: str
 ) -> None:
     hostile = _write(tmp_path / "Hostile.csproj", _ENTITY_CSPROJ)
     benign = tmp_path / "Benign.csproj"
-    benign.write_bytes(_CSPROJ.encode(encoding))
+    benign.write_bytes(
+        _CSPROJ_WITH_DECL.format(encoding=declared).encode(encoding)
+    )
 
     result = subprocess.run(
         [sys.executable, "-c", _FALLBACK_PARSE_PROBE, str(hostile), str(benign)],

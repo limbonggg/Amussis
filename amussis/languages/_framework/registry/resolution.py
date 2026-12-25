@@ -122,14 +122,16 @@ def auto_detect_lang(
     if len(candidates) == 1:
         only = candidates[0]
         only_count = _file_count(configs[only], project_root)
+        source_dependent = (
+            found_markers.get(only, set()) <= _SOURCE_DEPENDENT_MARKERS
+        )
+        if only_count > 0 and not source_dependent:
+            return only
         best, best_count = _best_source_language(
             configs, project_root, exclude=only
         )
         if only_count > 0:
-            if (
-                found_markers.get(only, set()) <= _SOURCE_DEPENDENT_MARKERS
-                and best_count > only_count
-            ):
+            if source_dependent and best_count > only_count:
                 return best
             return only
         if best_count > 0:
@@ -138,7 +140,7 @@ def auto_detect_lang(
         # (tsconfig.json) is not a project on its own; a source-independent
         # marker (pyproject.toml) is kept so the scan refusal can name it and
         # the marker files that selected it.
-        if found_markers.get(only, set()) <= _SOURCE_DEPENDENT_MARKERS:
+        if source_dependent:
             return None
         return only
 
@@ -160,19 +162,19 @@ def auto_detect_lang(
             for marker in found_markers[lang_name]
         )
     }
-    best: str | None = None
-    best_count = 0
+    winner: str | None = None
+    winner_count = 0
     for lang_name in sorted(candidates):
         count = file_counts[lang_name]
         if count <= 0:
             continue
-        if count > best_count or (
-            count == best_count
+        if count > winner_count or (
+            count == winner_count
             and lang_name in specific
-            and (best is None or best not in specific)
+            and (winner is None or winner not in specific)
         ):
-            best, best_count = lang_name, count
-    return best
+            winner, winner_count = lang_name, count
+    return winner
 
 
 def _best_source_language(

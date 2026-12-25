@@ -1128,6 +1128,43 @@ def test_resolution_context_is_scoped_to_the_owning_hook_module() -> None:
     assert again.path_index == {"python": production}
 
 
+def test_resolution_context_is_scoped_to_the_production_set_identity() -> None:
+    from types import SimpleNamespace
+
+    import amussis.engine.detectors.test_coverage.mapping.imports as imports_mod
+
+    built: list[str] = []
+
+    def _module() -> SimpleNamespace:
+        return SimpleNamespace(
+            build_resolution_index=lambda production: (
+                built.append("python") or {"python": production}
+            ),
+            resolve_barrel_reexports=lambda *args, **kwargs: set(),
+        )
+
+    class _Reader:
+        def __call__(self, path: str) -> None:
+            del path
+
+    reader = _Reader()
+    mod = _module()
+    first_set = {"src/a.py"}
+    second_set = {"src/a.py", "src/b.py"}
+
+    first = imports_mod._resolution_context(mod, first_set, reader)
+    second = imports_mod._resolution_context(mod, second_set, reader)
+    second_again = imports_mod._resolution_context(mod, second_set, reader)
+    first_again = imports_mod._resolution_context(mod, first_set, reader)
+
+    assert first is not None
+    assert second is not None
+    assert second is not first
+    assert second_again is second
+    assert first_again is first
+    assert built == ["python", "python"]
+
+
 def test_python_import_specs_route_through_shared_ast_cache(
     tmp_path, monkeypatch
 ) -> None:

@@ -319,6 +319,37 @@ def test_auto_detect_lang_tsconfig_bonus_does_not_outvote_source_majority(
     assert lang_resolution_mod.auto_detect_lang(tmp_path) == "python"
 
 
+def test_auto_detect_lang_tsconfig_bonus_cannot_outvote_js_majority(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "package.json").write_text("{}\n")
+    (tmp_path / "tsconfig.json").write_text("{}\n")
+
+    monkeypatch.setattr(
+        registry_state._STATE,
+        "registry",
+        {"javascript": object(), "typescript": object()},
+    )
+    monkeypatch.setattr(lang_resolution_mod, "load_all", lambda **_kw: None)
+    cfg_by_name = {
+        "javascript": SimpleNamespace(
+            detect_markers=["package.json"],
+            file_finder=lambda _root: ["a.js", "b.js", "c.js"],
+        ),
+        "typescript": SimpleNamespace(
+            detect_markers=["package.json", "tsconfig.json"],
+            file_finder=lambda _root: ["app.ts"],
+        ),
+    }
+    monkeypatch.setattr(
+        lang_resolution_mod,
+        "make_lang_config",
+        lambda name, _cfg_cls: cfg_by_name[name],
+    )
+
+    assert lang_resolution_mod.auto_detect_lang(tmp_path) == "javascript"
+
+
 def test_auto_detect_lang_restricts_marker_bonus_to_source_dependent_markers(
     monkeypatch, tmp_path
 ):

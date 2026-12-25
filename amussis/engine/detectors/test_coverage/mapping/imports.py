@@ -126,7 +126,10 @@ def _resolution_context(
     existing: _ImportResolutionContext | None = None
     if isinstance(existing_entries, list):
         for entry_mod, entry_context in existing_entries:
-            if entry_mod is mod:
+            if (
+                entry_mod is mod
+                and entry_context.production_files is production_files
+            ):
                 existing = entry_context
                 break
     if (
