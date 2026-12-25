@@ -107,6 +107,7 @@ forwards the child's code (see the note below the table).
 | `2` | The invocation or its input was wrong (bad flag, missing file, malformed payload) | Fix the input and retry |
 | `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, no supported code under the scan path, untrusted state layout, unreadable state document) | Clear the named gate or repair the layout, then retry |
 | `130` | Interrupted (SIGINT, `128 + 2`) | Treat as cancelled |
+| `141` | Broken pipe — stdout closed early, or stderr is a dead pipe when the command otherwise returns normally (`128 + 13`, shell convention) | Treat the output as truncated; rerun with output redirected to a writable file or terminal |
 | `143` | Terminated by SIGTERM during a bounded child run (`128 + 15`, shell convention) | Treat as cancelled |
 
 `2` and `3` carry the useful information: `2` is retryable after correcting
@@ -190,7 +191,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `plan resolve --json` | The resolved issue ids, gate state, and next command |
 | `plan schema` | The version-1 `plan apply` payload contract (`schema_version`, `actions`, `payload`, `action_fields`, `limits`, `known_ids`, `dry_run`, `refusals`, `exit_codes`); `--output FILE` writes it to a file instead of stdout |
 | `plan apply` | The applied-action summary (count applied, per-action counts); `--dry-run` adds `dry_run: true` and writes no state or plan |
-| `status --json` target | `strict_target: {target, current, gap, state, warning}` — the pass mark an agent polls |
+| `status --json` target | `strict_target: {target, current, gap, state, blocking_open, warning}` — the pass mark an agent polls; stop only when `state` is `at`/`above` AND `blocking_open` is `0` (a met target with blockers warns instead) |
 | `status --json` score evidence | `score_evidence` reports complete measured checks `M` and verified detector coverage `K` as a 0–1 ratio. Missing declarations leave it `null`; partial/unconfirmed results never claim complete coverage |
 | `show --json` / `show --output FILE` | JSON issue detail on stdout or written to a file |
 | `export --format sarif` | SARIF 2.1.0 document with one result per open, unsuppressed finding; `--output FILE` writes it to a file instead of stdout |
@@ -198,7 +199,7 @@ completion authority stays with `plan resolve` / `plan skip
 | `trend --json` | Historical score series, velocity, and regression analytics over the requested window |
 | `state stats --json` | Active state backend (`json` or `sqlite`), file sizes, and record counts |
 | `langs --json` | Registered language plugins with integration tier (`deep`, `standard`, `adapter`) and tools |
-| `skill install --json` | `{action, path, version, changed}` — the installed target and whether bytes were written |
+| `skill install --json` | `{action, path, version, changed, scoring_changed}` — the installed target, whether the skill bytes were written, and whether the scoring reference was refreshed |
 | `skill path --json` | `{action, path, version}` — the bundled skill document's package path |
 | `.amussis/query.json` | The latest payload, rewritten by whichever payload-emitting command ran last: `scan`, `show`, `next`/`backlog` (every output mode), `status` (default terminal dashboard only; `status --json` and `status --by-language` do not), `review` prepare/import/merge, `autofix`, `suppress`, and `resolve apply`. `review --coverage` never writes it. Never treat it as stable across commands |
 
@@ -233,11 +234,21 @@ is no document to refuse; branch on the exit code. For the JSON-output
 commands that accept `--json` or `--format json`, the envelope covers every
 refusal raised *after* argument parsing succeeds.
 
-**Broken pipe / full disk:** when the payload channel itself fails (stdout
-closed early, `ENOSPC`), the command exits `1` with at most one stderr line
-naming the dead destination — never a traceback, and never a half-written
-document presented as success. A dead *stderr* never changes any exit code:
-diagnostics are best-effort, the taxonomy code and any stdout document carry
+**Broken pipe / full disk:** when the payload channel itself fails, the exit
+code follows the failure. A closed stdout (`BrokenPipeError`) exits `141`
+(`128 + SIGPIPE`, shell convention) after flushing any healthy stdout and
+silencing the dead streams so interpreter shutdown cannot emit a traceback or
+a second error. A dead *stderr* pipe also exits `141` after flushing healthy
+stdout when the command returns normally; a non-zero `SystemExit` already in
+flight (for example `2` usage or `3` gate) is preserved, with stdout flushed
+under that taxonomy code. A full disk (`ENOSPC`) or another non-pipe
+stdout/payload write failure exits `1` with at most one stderr line naming the
+dead destination; while a taxonomy `SystemExit` is already in flight, a
+refusal-document or stdout flush failure keeps that code instead of forcing
+`1`. Stderr diagnostic failures such as `ENOSPC` are swallowed by the
+best-effort emitter: a normally successful return still exits `0`, and an
+in-flight taxonomy code stays `2` or `3`. Neither path presents a half-written
+document as success, and the taxonomy code and any stdout document still carry
 the contract.
 
 **Bare invocation:** `amussis` with no command prints help to **stderr** and
@@ -290,9 +301,11 @@ pre-dispatch usage refusal), and exits `0` with an honest empty table
 imported coverage — absence of imports is data, not a gate.
 
 Review import trust flags: a bare `--import` applies issues only.
-`--manual-override --attest "..."` applies provisional scores that reset on
-the next scan. `--attested-external --attest "..."` applies durable scores
-when the payload carries valid HMAC-anchored blind-packet provenance.
+`--manual-override --attest "..."` applies provisional scores that expire on
+the second scan after the import (the importing command's own
+`--scan-after-import` follow-up does not count).
+`--attested-external --attest "..."` applies durable scores when the payload
+carries valid HMAC-anchored blind-packet provenance.
 `--operator-attested --attest "..."` (substantive statement of at least 10
 characters, not an unedited placeholder) applies durable scores on the operator's
 explicit attestation alone, without verified provenance — the recovery

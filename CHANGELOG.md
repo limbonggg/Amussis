@@ -20,17 +20,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   environments.
 - SKILL metadata now declares `license`, `compatibility`, and trigger-oriented
   usage; the install prerequisite moved to the top of the skill document and
-  the bundled skill version advances to `6`.
+  the bundled skill version advances to `9`.
+- The installed package omits `py.typed` and the `Typing :: Typed` classifier
+  while the mypy gate covers a curated allowlist; wheels exclude nested
+  language test packages.
 
 ### Changed
 
 - `amussis scan` and `amussis status` print detector coverage and stale-review
   share beside the headline score; the strict score is a pass rate over what
   was measured, and the qualifier now says so.
+- `score_confidence` now weights reduced coverage by configured detector weight
+  (the share of measured-or-declared weight lost) instead of the single worst
+  detector, so one unavailable optional tool no longer reports 0%; the scan
+  integrity text names the reducing detector and its share, and scan score
+  output uses one decimal precision and labels the strict-versus-lenient gap.
 - A retrospective review prepare (`--retrospective`, the default) warns that an
-  `--attested-external` import refuses a packet carrying prior verdicts; the
-  refusal is now reachable from the blind packet instead of being structurally
-  dead, and an empty retrospective payload is not treated as contamination.
+  `--attested-external` import refuses a packet carrying prior verdicts and
+  prints the packet context (`blind`/`retrospective`) and supported import
+  modes; the refusal is now reachable from the blind packet instead of being
+  structurally dead, and an empty retrospective payload is not treated as
+  contamination.
 - Non-mutating `amussis review` modes (`--validate-import`, `--coverage`, and
   the `--dry-run` previews of `--import`/`--merge`) and `amussis status` load
   state, plan, and configuration without repairing, creating, or rewriting
@@ -47,18 +57,44 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `trend` and `gate` read the already-loaded state once, read-only; a state
   file that needs recovery now refuses `gate` with the recovery hint instead
   of being repaired behind a verdict.
+- `amussis gate` warns on stderr when persisted state records a missing or
+  different amussis version, or carries no scan history or metadata evidence;
+  the warning is advisory and leaves the gate verdict and exit code unchanged.
 - `plan commit-log record` rewrites the configured PR description only with
   the explicit `--update-pr` flag, and refuses that rewrite under
   `--untrusted-project` unless the operator grants
   `--allow-tool-execution network`.
-- The bundled skill (v6) carries the exit-code taxonomy and the machine-output
+- The bundled skill carries the exit-code taxonomy and the machine-output
   entry points, and `skill install` places `scoring.md` beside it, reporting
   that write in its JSON document; README's scan exit-code claim and the
   scoring notes were corrected.
 - Detector phases run sequentially by default when the interpreter holds the
   GIL, use up to `min(4, max(1, cpu_count))` workers on free-threaded Python,
   and honor `AMUSSIS_SCAN_WORKERS` overrides (`1` forces sequential
-  execution).
+  execution). Review context collection no longer retains parsed ASTs, and
+  Python path/barrel resolution is indexed and memoized, cutting scan time and
+  peak memory.
+- `amussis config show` displays each key's effective value after the same
+  coercion consumers apply, sanitizes displayed values, and marks a stored
+  value that was discarded or clamped: `(invalid, using default)` when it falls
+  back to the schema default and `(invalid, clamped)` when
+  `target_strict_score` is clamped into range; an unknown config key is
+  reported once instead of being dropped silently. `target_strict_score` is
+  validated with the consumers' coercion (floats and decimal strings accepted,
+  clamped to 0..100), and the `(default)` tag no longer accompanies an invalid
+  value.
+- The optional `scorecard` and `full` extras require `Pillow>=13`, which
+  excludes the known vulnerabilities in the 12.x line.
+- A global `--exclude` and a subcommand `--exclude` combine in argv order
+  instead of the subcommand list replacing the earlier occurrence, and the
+  operator-suppress help examples quote their glob patterns.
+- The blind review packet no longer embeds operator-environment import
+  capability (`supported_import_modes`); import modes are computed when the
+  prepare summary is printed, so the packet bytes and HMAC stay reproducible
+  across shells with or without an anchor key.
+- Colour is disabled by `TERM=dumb` and `CLICOLOR=0` in addition to `NO_COLOR`,
+  and the engine hook registry loads the language framework lazily so importing
+  one detector no longer imports every language plugin.
 
 ### Removed
 
@@ -113,10 +149,171 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   on an idle queue whose score did not move from the frozen plan start.
 - The blind review packet no longer rewrites a prohibition into "do NOT read
   this blind packet".
+- Scan merging no longer loses work items when a re-keyed finding id collides
+  with an already-fixed record, carried scan state merges per sub-key, and a
+  plan save loads the real on-disk state instead of overwriting it with a
+  stale in-memory copy.
+- A rollback after a failed post-scan reconciliation reloads the authoritative
+  state store (SQLite or JSON) instead of a stale JSON mirror and restores it
+  with the denominators of detectors that could not be measured intact, and
+  the absent-language sweep is persisted in one write.
+- Security findings keep a stable identity when Bandit reports them at a
+  different position, so resolving one no longer reopens a duplicate;
+  persisted Bandit ids and plan references are re-keyed at load from the
+  stored finding line, while explicit non-Bandit and C++ `check_id` records are
+  left untouched.
+- TypeScript fixers remove only literal initializers: bare identifiers are
+  kept because reading them can invoke a getter or throw, and call initializers
+  are rewritten as guarded expression statements instead of deleted.
+- `next` no longer gates execution on queued ids that cannot be served, and a
+  met strict target reports its open blockers instead of coaching another
+  scan. `next` serves stop-gate blockers behind queued mechanical work while
+  keeping auto-queue detectors queue-driven: the stop-gate warning still
+  counts auto-queued blockers such as tier-4 `satd`, but forced execution
+  excludes them; a queued auto-queue item is still served normally.
+- A file-finder failure is disclosed in the by-language summary instead of
+  being silently dropped, and a failed plan supersede during the
+  absent-language sweep aborts that sweep rather than persisting a swept
+  state beside an unsuperseded plan. Tree-sitter read losses are charged to
+  the detector that caused them.
+- `plan resolve` holds quarantined references against step completion,
+  non-object issue dispositions are repaired on load, and carried score
+  dimensions are disclosed beside the headline.
+- Go projects run the coupling phase and god-struct detection again.
+- The operator config directory and file are created owner-only (0700/0600),
+  and tool-output previews are stripped of terminal control sequences before
+  reaching stderr.
+- Plan loads read the authoritative SQLite store instead of a stale JSON
+  mirror, so a plan verb can no longer overwrite queue order, clusters or
+  overrides with stale data; plan load also reconciles Bandit security ids
+  exactly like state load, and the reference rewrite covers
+  `superseded.candidates`.
+- Occurrence suffixes for reconciled security ids are assigned in source
+  order, and a v3 re-key keeps the old id when the stored code block was
+  truncated instead of minting an id a fresh scan never produces.
+- A post-scan restore treats an untrusted state directory as "no checkpoint"
+  and returns to the original failure instead of raising a second error.
+- A failed final stdout flush now exits nonzero even after a zero exit status
+  (help/version), broken pipes exit 141, and the `/dev/null` descriptor used
+  to silence a failed stream is closed.
+- Python AST cache entries are dropped at every scan-pass boundary, and the
+  walk cache evicts its oldest entry instead of refusing new ones at the cap.
+- Dict-key clustering matches the exhaustive result for non-positive
+  thresholds and no longer degrades to all-pairs for tiny shared-key literal
+  sets.
+- C# project and support-project discovery stays inside the scan root,
+  `project.assets.json` is read bounded and never through a symlink, and
+  `.csproj` parsing refuses DTD/entity declarations and oversized files instead
+  of hanging or raising an uncaught parser error.
+- Perl findings are attributed by physical file and line.
+- `--validate-import` applies the same payload, trust-mode, partial-skip,
+  corrupt-protection, session-drift, and pending-score refusals as `--import`,
+  and a plan-only document written under the lock is treated as persisted
+  content; the prepare capability label no longer advertises
+  `--attested-external` without an anchor key; `query.json` and
+  provenance-named packet reads are size-bounded, retained review-packet reads
+  share a 16 MiB cap, and deeply nested packet JSON parses without crashing.
+- `amussis tree` and `amussis viz` name the root from the scan target (or the
+  project directory for `.`) instead of a hardcoded `src`, strip a real
+  scan-target prefix so `tree --path pkg` does not render `pkg/pkg/`, and
+  resolve `--focus` scan-relative with a project-relative fallback; tree output
+  sanitizes repository-controlled filenames and issue summaries before printing
+  them.
+- Language auto-detection no longer selects TypeScript from `tsconfig.json`
+  alone when the project has no TypeScript sources: a source-bearing language
+  wins, and a config-only tree falls back to the marker language only when
+  that marker can exist without sources.
+- TypeScript fixers preserve token boundaries around comments, keep a
+  declaration followed by a multi-line comment, detect tagged templates from
+  the AST, and emit a leading semicolon when rewriting a declaration to a
+  statement.
+- Dart coverage import and barrel resolution anchor relative paths at the
+  project root instead of the process working directory, and Dart extraction
+  recognizes functions declared on the same line as `@override` or nested and
+  generic annotations.
+- Tree-sitter detectors report reduced unused-import coverage for grammars
+  whose imports cannot be decided from syntax (Dart) instead of a clean zero,
+  and resolver caches reset at scan boundaries.
+- A truncated external-tool report names the tool, the byte cap it exceeded,
+  and an achievable remedy (narrow the scan scope or exclude generated files)
+  instead of an internal setting no user can raise; truncated shellcheck output
+  fails closed instead of parsing as a complete report.
+- The score nudge after a command no longer prints a green "target reached"
+  while a tier-4 or security blocker is open; the reveal and the blocker
+  branch keep the reduced-confidence dim treatment, and a blocker line is no
+  longer dropped when another warning is printed beside it.
+- Score confidence counts only real detectors at their configured weight (the
+  synthetic subjective assessment is no longer a full-weight entry), never
+  reports `reduced` at 100% when only zero-weight detectors were reduced, and
+  coerces a boolean confidence to its documented 0.0/1.0 meaning.
+- SQLite-only checkouts no longer recurse infinitely or let a stray
+  legacy-looking `state.json` shadow the database, so plan loads and saves
+  stay on the active store.
+- Trend history treats an identical timestamp as the already-recorded scan, so
+  a between-scan edit (including after the 20-row history cap) no longer
+  appends a duplicate point; when timestamps are missing, the scan number is
+  the fallback. A security-id occurrence suffix invented by collision dosing
+  no longer prevents healing a stale plan reference to the original legacy id.
+- Batch-shim refusal is limited to real `cmd.exe` hazards: arguments
+  containing whitespace, grouping parentheses (`( )`), or batch-parameter
+  delimiters (`; , =`) are double-quoted, so quoted `& | < > ^` and
+  parentheses (for example a Windows user path with `&` or `pkg(1)`) are
+  supported; unquoted `& | < > ^` operators, and `% ! "` or control
+  characters in any position, are refused, and `UnsafeToolInvocationError` is
+  reported as a tool failure at every spawn seam (Knip, unused exports,
+  generic fixers, CXX tool argv, Roslyn, git probes, review baseline,
+  scorecard metadata, Cargo metadata, shell discovery) instead of escaping the
+  command. The Roslyn timeout message quotes the effective scan-deadline
+  timeout.
+- C# `.csproj` fallback parsing rejects UTF-16/UTF-32 XML with NUL bytes, and
+  the missing `defusedxml` warning fires only when a parse actually falls
+  back instead of at plugin import.
+- TypeScript fixers refuse a declaration sharing its line with another
+  statement and skip braceless control bodies, so rewriting or deleting can no
+  longer drop a live binding or run an initializer unconditionally.
+- `amussis detect <lang> <tool-id>` sanitises entry file/message/summary
+  fields as well as the summary message.
+- Language auto-detection's unique-marker bonus applies only to `tsconfig.json`,
+  and the cold static shortcut bails out when a source-dependent marker is
+  present, so cold and warm answers agree.
+- `review --prepare` survives a pathologically nested `query.json` and a
+  symlink loop in packet pruning; `plan resolve` expands patterns and clusters
+  against the locked plan so protection and target sets agree, and a completed
+  `workflow::run-scan` row left in `queue_order` resolves instead of refusing
+  forever. An active `workflow::run-scan` row is refused with exit `3` and an
+  `amussis scan` remedy instead of being marked complete without scanning,
+  while metadata-only cleanup paths still re-serve the scan.
+- `amussis plan queue` rows carry their stable item ID so they can be joined to
+  resolve commands; `plan apply` names `plan promote <id> top` as the remedy
+  for ids shown by `plan queue` but not yet in the plan, and queue/triage
+  commands match their documentation: `--include-skipped` lists deferred and
+  triaged-out items, a rejected strategize report is validated before triage
+  starts or the plan is rewritten, and `plan resolve --attest` works as the
+  documented alternative to `--note`.
+- The `amussis resolve` front-of-queue shortcut no longer lets a front
+  auto-cluster jump a visible, plan-backed workflow row (the resolve refuses
+  with exit `3`); unplanned, stale, and unserved entries stay exempt.
+- Scan language disclosure walks the tree once and reports a finder failure
+  through the existing warning instead of aborting the scan.
+- Operator-config saves strip group and other permission bits from pre-fix
+  files (keeping owner bits and tightening an identical-content save too),
+  close the raw descriptor when `fdopen` fails, and `PathMemo(0)` and a removed
+  working directory no longer crash path resolution. The triage strategize
+  hint uses an inline `--report` placeholder instead of naming a file the user
+  was never told to create.
+- A broken stdout/stderr descriptor that `os.open(/dev/null)` reuses no longer
+  leaves the stream on a closed fd, and an in-flight non-zero exit code is
+  preserved when stderr had already hit a broken pipe; the gate warning caps a
+  checkout-supplied `tool_version` before echoing it.
 
-## [0.1.2] - 2026-12-18
+## [0.1.2] - Unreleased
 
-Initial public release: a codebase health scanner that scores mechanical and
+The 0.1.2 release line, prepared but not published: no `v0.1.2` tag or GitHub
+Release exists, and publishing is owner-triggered
+(`docs/development/release/PUBLISHING.md`). The entries below describe what the
+tagged release will contain.
+
+First public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
