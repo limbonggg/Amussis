@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
 
 from amussis.languages.typescript.fixers.syntax_scan import (
@@ -10,7 +11,8 @@ from amussis.languages.typescript.fixers.syntax_scan import (
     tokenize_code,
 )
 
-_ASI_HAZARD_PREFIXES = ("(", "[", "`", "+", "-", "/")
+_ASI_HAZARD_PREFIXES = frozenset("([`+-*/%.,?:=<>!&|^")
+_ASI_HAZARD_WORDS_RE = re.compile(r"(?:in|instanceof)(?![A-Za-z0-9_$])")
 _ASI_SAFE_SUFFIXES = (";", "{")
 _DECLARATION_PREFIXES = frozenset(
     {";", "{", "}", ":", "else", "export", "default"}
@@ -245,8 +247,14 @@ class AsiJoinGuard:
         first = _first_code_char(
             self._lines[following_idx], self._masked[following_idx]
         )
-        if first is None or first not in _ASI_HAZARD_PREFIXES:
+        if first is None:
             return False
+        if first not in _ASI_HAZARD_PREFIXES:
+            stripped = _strip_masked_comment_tail(
+                self._masked[following_idx]
+            ).lstrip()
+            if not _ASI_HAZARD_WORDS_RE.match(stripped):
+                return False
         previous = self._masked[previous_idx].rstrip()
         if previous.endswith(_ASI_SAFE_SUFFIXES):
             return False

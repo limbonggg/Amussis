@@ -31,6 +31,9 @@ from amussis.languages.typescript.fixers.syntax_scan import (
 
 _ASSIGN_IN_ARGS_RE = re.compile(r"(?<![=!<>])=(?![=>])")
 _LOGGER_START_RE = re.compile(r"console\.(?:log|warn|info|debug)\s*\(")
+# `:` stays unconditional: object properties, ternary arms and statement
+# labels all put a continuation on the next line. Carving out switch labels
+# without structural context would misread object keys such as `default:`.
 _CONTINUATION_SUFFIXES = frozenset("=+-*/%&|^!~?<>.,:([")
 
 

@@ -1339,6 +1339,50 @@ class TestFixDebugLogs:
         assert "Warn" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
+        "following",
+        [
+            "&& bar()\n",
+            "|| bar()\n",
+            "?? bar()\n",
+            ".bar()\n",
+            "?.bar()\n",
+            "* 2\n",
+            "% 2\n",
+            "< 2\n",
+            "> 2\n",
+            "= 2\n",
+            "? bar() : baz()\n",
+            ": baz()\n",
+            ", other\n",
+            "in obj\n",
+            "instanceof Foo\n",
+        ],
+    )
+    def test_refuses_log_removal_before_continuation_operator(
+        self, tmp_path, capsys, following
+    ):
+        """A continuation operator on the next line must keep the log."""
+        ts_file = tmp_path / "asi_operator.ts"
+        original = (
+            "setup()\n"
+            "console.log('[DEBUG]', x);\n"
+            + following
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
         ("original", "expected"),
         [
             pytest.param(
