@@ -283,6 +283,55 @@ def test_override_resolve_cmd_attest_is_recorded_as_note(monkeypatch) -> None:
     assert args.note is None
 
 
+def test_override_resolve_cmd_force_requires_note_not_just_attestation() -> None:
+    """Force resolution cannot reuse --attest as the gate-override note."""
+    args = argparse.Namespace(
+        patterns=["i1"],
+        attest="Checked the call sites and removed the dead branch.",
+        note=None,
+        confirm=False,
+        force_resolve=True,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
+    )
+    with pytest.raises(UsageError) as excinfo:
+        override_resolve_cmd_mod.cmd_plan_resolve(args)
+
+    assert "--note is required" in str(excinfo.value)
+
+
+def test_override_resolve_cmd_force_synthetic_passes_no_fabricated_note(
+    monkeypatch,
+) -> None:
+    """A gated synthetic force-resolve must not manufacture a note from --attest."""
+    captured: dict[str, object] = {}
+
+    def _resolve(args, *, synthetic_ids, real_patterns, note, state=None):
+        captured["note"] = note
+        return SimpleNamespace(status="blocked", remaining_patterns=[])
+
+    monkeypatch.setattr(
+        override_resolve_cmd_mod, "resolve_workflow_patterns", _resolve
+    )
+    args = argparse.Namespace(
+        patterns=["workflow::run-scan"],
+        attest="Checked the call sites and removed the dead branch.",
+        note=None,
+        confirm=False,
+        force_resolve=True,
+        state=None,
+        lang=None,
+        path=".",
+        exclude=None,
+    )
+    with pytest.raises(PlanGateBlockedError):
+        override_resolve_cmd_mod.cmd_plan_resolve(args)
+
+    assert captured["note"] is None
+
+
 def test_override_resolve_cmd_resolves_state_backed_strategy_item(monkeypatch) -> None:
     strategy_id = "strategy::owner-boundary-type-safety"
     state = state_mod.empty_state()
@@ -865,6 +914,7 @@ def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
             "unused::src/a.py::x",
         ],
         "clusters": {},
+        "refresh_state": {"postflight_scan_completed_at_scan_count": 1},
     }
     calls: list[tuple[str, list[str]]] = []
 
@@ -916,6 +966,7 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
     plan = {
         "queue_order": ["workflow::communicate-score", "workflow::import-scores"],
         "clusters": {},
+        "refresh_state": {"postflight_scan_completed_at_scan_count": 1},
     }
     calls: list[tuple[str, list[str]]] = []
 
@@ -1042,6 +1093,7 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
     plan = {
         "queue_order": ["workflow::communicate-score", "workflow::import-scores"],
         "clusters": {},
+        "refresh_state": {"postflight_scan_completed_at_scan_count": 1},
     }
     calls: list[tuple[str, list[str]]] = []
 

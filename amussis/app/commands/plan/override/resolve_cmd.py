@@ -173,10 +173,16 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
     note: str | None = getattr(args, "note", None)
     verdict, verdict_reason = _validate_typed_verdict(args)
 
-    # --attest is the documented alternative to --note: a substantive
-    # attestation already states what was done, so record it as the note
-    # instead of refusing an invocation the help advertises.
-    if (not note or not note.strip()) and validate_attestation(attestation):
+    # --attest is the documented alternative to --note on the normal path: a
+    # substantive attestation already states what was done, so record it as
+    # the note instead of refusing an invocation the help advertises. Force
+    # resolution must still supply its own --note: an attestation alone cannot
+    # stand in for the explanation required to override a gate.
+    if (
+        not getattr(args, "force_resolve", False)
+        and (not note or not note.strip())
+        and validate_attestation(attestation)
+    ):
         note = attestation
 
     if getattr(args, "confirm", False):

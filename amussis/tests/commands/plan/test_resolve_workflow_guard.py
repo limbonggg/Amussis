@@ -35,8 +35,10 @@ def test_completed_run_scan_row_left_in_queue_order_is_not_active() -> None:
     assert refuse_active_run_scan(plan, [_RUN_SCAN]) is None
 
 
+@pytest.mark.parametrize("synthetic_ids", [[_RUN_SCAN], ["workflow::*"]])
 def test_pending_run_scan_not_in_queue_refuses_before_pattern_expansion(
     monkeypatch,
+    synthetic_ids,
 ) -> None:
     plan = {"queue_order": [], "clusters": {}, "refresh_state": {}}
     calls: list[str] = []
@@ -62,7 +64,7 @@ def test_pending_run_scan_not_in_queue_refuses_before_pattern_expansion(
     with pytest.raises(PlanGateBlockedError) as excinfo:
         resolve_workflow_mod.resolve_workflow_patterns(
             args,
-            synthetic_ids=[_RUN_SCAN],
+            synthetic_ids=synthetic_ids,
             real_patterns=[],
             note=None,
         )

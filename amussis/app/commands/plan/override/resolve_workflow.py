@@ -37,10 +37,7 @@ from amussis.engine.plan_triage import (
 )
 from amussis.engine.work_queue import queue_boundary_ready
 
-from .resolve_workflow_guard import (
-    prepare_resolution_targets,
-    refuse_active_run_scan,
-)
+from .resolve_workflow_guard import prepare_resolution_targets
 from ..save_transaction import PlanSaveTransaction
 
 _logger = logging.getLogger(__name__)
@@ -504,4 +501,4 @@ def _resolve_workflow_patterns_locked(
     )
 
 
-__all__ = ["WorkflowResolveOutcome", "resolve_workflow_patterns", "refuse_active_run_scan"]
+__all__ = ["WorkflowResolveOutcome", "resolve_workflow_patterns"]

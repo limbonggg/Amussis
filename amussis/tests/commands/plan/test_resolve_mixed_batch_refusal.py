@@ -290,10 +290,11 @@ def test_plan_backed_run_scan_refuses_without_scan(
     assert "Resolved:" not in capsys.readouterr().out
 
 
-def test_mixed_glob_batch_refuses_active_run_scan_outside_queue_order(
-    set_project_root, monkeypatch, capsys
+@pytest.mark.parametrize("include_real", [False, True])
+def test_glob_batch_refuses_active_run_scan_outside_queue_order(
+    set_project_root, monkeypatch, capsys, include_real
 ) -> None:
-    """A glob must still catch an active run-scan row absent from queue_order."""
+    """A glob must catch an active run-scan row absent from queue_order."""
     root = set_project_root
     monkeypatch.chdir(root)
     state_file, plan_file, real_id = _seed_project(
@@ -301,11 +302,12 @@ def test_mixed_glob_batch_refuses_active_run_scan_outside_queue_order(
     )
     state = state_mod.load_state(state_file)
     before = plan_file.read_bytes()
+    patterns = ["workflow::*"]
+    if include_real:
+        patterns.append(real_id)
 
     with pytest.raises(PlanGateBlockedError) as excinfo:
-        cmd_plan_resolve(
-            _args(state_file, root, ["workflow::*", real_id], state)
-        )
+        cmd_plan_resolve(_args(state_file, root, patterns, state))
 
     assert excinfo.value.exit_code == 3
     assert "amussis scan" in excinfo.value.message
