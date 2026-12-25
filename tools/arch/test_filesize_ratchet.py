@@ -36,7 +36,7 @@ import filesize_lint  # noqa: E402
 # and may only shrink as modules are split and leave the baseline.
 # Raising it is a policy decision: it admits a brand-new oversized
 # module to the grandfathered set instead of forcing the split.
-MAX_BASELINE_FILES = 48
+MAX_BASELINE_FILES = 47
 
 # Per-file size ceilings for the grandfathered census (the analogue of
 # the facade ratchet's ``MAX_BASELINE_PAIRS``).  ``--write-baseline``
@@ -46,7 +46,6 @@ MAX_BASELINE_FILES = 48
 # only move down (when a module shrinks and the baseline is
 # regenerated) or be deleted (when a module leaves the oversized set).
 MAX_BASELINE_LINES: dict[str, int] = {
-    "amussis/app/commands/config.py": 608,
     "amussis/app/commands/helpers/subjective.py": 615,
     "amussis/app/commands/next/queue_flow.py": 654,
     "amussis/app/commands/plan/cluster/update_flow.py": 660,
@@ -62,7 +61,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/app/commands/status/render.py": 550,
     "amussis/app/output/presentation.py": 603,
     "amussis/app/output/scorecard_parts/draw.py": 528,
-    "amussis/base/config/operator.py": 650,
+    "amussis/base/config/operator.py": 573,
     "amussis/base/config/zone_scope.py": 612,
     "amussis/base/discovery/source.py": 751,
     "amussis/base/registry/catalog_entries.py": 507,
