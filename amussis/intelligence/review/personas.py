@@ -116,31 +116,9 @@ def assign_personas(batch_count: int) -> list[Persona]:
     return [PERSONAS[index % len(PERSONAS)] for index in range(batch_count)]
 
 
-def resolve_persona(name: str) -> Persona | None:
-    normalized = name.strip().lower()
-    if not normalized:
-        return None
-    return next((persona for persona in PERSONAS if persona.name.lower() == normalized), None)
-
-
-def format_persona_block(persona: Persona | None) -> str:
-    """Render prompt guidance for *persona* without changing scoring rules."""
-    if persona is None:
-        return ""
-    return (
-        f"REVIEWER PERSONA: {persona.name}\n"
-        f"Attention bias: {persona.bias}\n"
-        f"Key question: {persona.key_question}\n\n"
-        "The persona biases where you spend attention, not the scoring rules. "
-        "Apply the same evidence and confidence thresholds as every other batch.\n"
-    )
-
-
 __all__ = [
     "PERSONAS",
     "Persona",
     "assign_personas",
-    "format_persona_block",
     "persona_for_dimension",
-    "resolve_persona",
 ]

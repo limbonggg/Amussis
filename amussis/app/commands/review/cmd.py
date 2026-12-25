@@ -264,12 +264,15 @@ def _run_review_mode(
             opts.validate_import_file,
             lang,
             import_config=ReviewImportConfig(
+                config=runtime.settings,
                 allow_partial=opts.allow_partial,
                 manual_override=opts.manual_override,
                 attested_external=opts.attested_external,
                 operator_attested=opts.operator_attested,
                 manual_attest=opts.attest,
+                resolve_missing=opts.resolve_missing,
             ),
+            state_file=state_file,
         )
         return
 
@@ -332,8 +335,9 @@ def cmd_review(args: argparse.Namespace) -> None:
         do_untrust_dimensions(opts.untrust_dimensions)
         return
 
-    # Validation reads config and the payload only; loading state here would
-    # consolidate a legacy layout right before printing that nothing changed.
+    # Validation reads state read-only (it runs the import refusal gates on a
+    # copy); loading it write-capably here would consolidate a legacy layout
+    # right before printing that nothing changed.
     validate_only = bool(getattr(args, "validate_import_file", None))
     read_only = read_only_mode(args)
     runtime = command_runtime(

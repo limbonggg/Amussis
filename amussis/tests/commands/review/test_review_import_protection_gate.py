@@ -2,15 +2,18 @@
 
 ``review --import`` writes state: every open holistic issue the new payload no
 longer mentions is moved to ``auto_resolved`` unless it is named in
-``preserve_open_issue_ids``. That set comes from the plan's protection record,
-so the record is an enforcement input, not a display hint. An unreadable one
-must refuse the command *before* the locked state door, leaving the persisted
-payload byte-identical.
+``preserve_open_issue_ids``. That set comes from the plan's protection record
+as embedded in the locked state document, so the record is an enforcement
+input, not a display hint. An unreadable one must refuse the command from
+inside the mutator: the refusal precedes the save, so the persisted payload
+stays byte-identical.
 """
 
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +22,7 @@ import pytest
 from amussis import state as state_mod
 from amussis.app.commands.review.importing import cmd as import_cmd_mod
 from amussis.base.exception_sets import PlanGateBlockedError
+from amussis.base.file_lock import exclusive_file_lock
 from amussis.engine._plan.triage.protection import EPIC_TRIAGE_META_CORRUPT_KEY
 from amussis.engine.plan_state import empty_plan, load_plan, save_plan
 
@@ -146,6 +150,71 @@ def test_import_refuses_on_corrupt_record_in_inert_plan(tmp_path: Path) -> None:
     plan["queue_order"] = []
 
     _assert_refused_without_write(tmp_path, plan)
+
+def test_import_honors_a_protect_that_lands_while_it_waits_for_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``plan protect`` committing between the first plan read and the write.
+
+    The import used to read the protection record before the locked state door
+    and hand the fixed set to the mutator, so a protect landing while the
+    import waited for the lock was invisible and the import auto-resolved the
+    issue the user had just pinned. Inside the door the document is locked, so
+    its embedded plan is the only source for the set.
+    """
+    held = _held_issue()
+    plan = _plan_with_protection(held["id"], {"protected_review_issue_ids": []})
+    plan["queue_order"] = []
+    state_file, payload_file, held = _seed(tmp_path, plan)
+
+    lock_path = state_file.with_suffix(".json.lock")
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+
+    def _hold_lock() -> None:
+        with exclusive_file_lock(lock_path, timeout=30.0, label="state"):
+            lock_held.set()
+            release_lock.wait(timeout=60.0)
+
+    holder = threading.Thread(target=_hold_lock, daemon=True)
+    holder.start()
+    assert lock_held.wait(timeout=30.0)
+
+    at_door = threading.Event()
+    proceed = threading.Event()
+    real_persist = import_cmd_mod._persist_import_state
+
+    def _persist_after_signal(**kwargs):
+        at_door.set()
+        assert proceed.wait(timeout=60.0)
+        return real_persist(**kwargs)
+
+    monkeypatch.setattr(import_cmd_mod, "_persist_import_state", _persist_after_signal)
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(_run_import, payload_file, state_file)
+    try:
+        assert at_door.wait(timeout=30.0)
+
+        # ``plan protect`` commits through the same unified-document lock.
+        # The holder owns that lock, so this is the write its transaction
+        # performs; the import cannot see it until it enters the door.
+        document = state_mod.load_state(state_file)
+        document["plan"]["epic_triage_meta"]["protected_review_issue_ids"] = [
+            held["id"]
+        ]
+        state_mod.save_state(document, state_file)
+    finally:
+        proceed.set()
+        release_lock.set()
+        pool.shutdown(wait=True)
+        holder.join(timeout=60.0)
+
+    future.result(timeout=60.0)
+
+    persisted = state_mod.load_state(state_file)
+    assert persisted["work_items"][held["id"]]["status"] == "open"
+
 
 def test_inert_plan_still_spares_the_held_issue(tmp_path: Path) -> None:
     """A plan whose only content is the record must still spare its ids.

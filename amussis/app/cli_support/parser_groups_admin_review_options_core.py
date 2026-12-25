@@ -28,7 +28,10 @@ def _add_core_options(p_review: argparse.ArgumentParser) -> None:
         dest="validate_import_file",
         type=str,
         metavar="FILE",
-        help="Validate review import payload and selected trust mode without mutating state",
+        help=(
+            "Validate review import payload, trust mode and refusal gates "
+            "without mutating state"
+        ),
     )
     g_core.add_argument(
         "--coverage",

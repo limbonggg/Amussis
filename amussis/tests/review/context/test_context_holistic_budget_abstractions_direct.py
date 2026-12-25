@@ -38,6 +38,47 @@ def test_budget_abstractions_scan_reuses_axes_helpers() -> None:
     }
 
 
+def test_abstractions_context_reports_enum_bypass_across_files() -> None:
+    """Enum values from one file flag raw comparisons in another file."""
+    file_contents = {
+        "pkg/enums.py": (
+            "from enum import StrEnum\n\n"
+            "class Color(StrEnum):\n"
+            '    RED = "red"\n'
+            '    BLUE = "blue"\n\n'
+            "def is_red(value):\n"
+            '    return value == "red"\n'
+        ),
+        "pkg/uses.py": (
+            "def check(color):\n"
+            '    if color == "red":\n'
+            "        return 1\n"
+            '    if color != "blue":\n'
+            "        return 2\n"
+            "    return 0\n"
+        ),
+    }
+
+    context = scan_mod._abstractions_context(file_contents)
+
+    assert context["enum_bypass_patterns"] == [
+        {
+            "file": "pkg/uses.py",
+            "line": 2,
+            "enum_name": "Color",
+            "member": "RED",
+            "raw_value": "'red'",
+        },
+        {
+            "file": "pkg/uses.py",
+            "line": 4,
+            "enum_name": "Color",
+            "member": "BLUE",
+            "raw_value": "'blue'",
+        },
+    ]
+
+
 def test_budget_abstractions_compute_sub_axes_callable() -> None:
     sub_axes = axes_mod._compute_sub_axes(
         wrapper_rate=0.1,

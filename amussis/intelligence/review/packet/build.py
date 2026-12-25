@@ -17,6 +17,8 @@ from amussis.intelligence.review.dimensions.parse import (
 )
 from amussis.intelligence.review.packet.policy import (
     coerce_review_batch_file_limit,
+    history_carried_verdicts,
+    label_packet_mode,
     redacted_review_config,
 )
 from amussis.intelligence.review.prepare import (
@@ -69,6 +71,12 @@ def build_holistic_packet(
     )
     packet["narrative"] = narrative
     _attach_plan_deferral_context(packet, state_path=context.state_path)
+    label_packet_mode(
+        packet,
+        prior_verdicts=history_carried_verdicts(
+            packet.get("historical_review_issues")
+        ),
+    )
     return packet, lang_name
 
 
