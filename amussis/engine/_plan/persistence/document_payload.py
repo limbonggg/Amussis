@@ -91,6 +91,8 @@ def _is_legacy_plan_file(path: Path) -> bool:
         return False
     if not _is_legacy_plan_payload(raw):
         return False
+    if path.suffix != ".json":
+        return True
     from amussis.engine.state_api import load_state_raw
 
     return _is_legacy_plan_payload(load_state_raw(path))

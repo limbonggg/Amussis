@@ -480,6 +480,24 @@ def test_legacy_plan_json_backup_recovers_when_sqlite_state_exists(
     assert status.plan["queue_order"] == [_ITEM_ID]
 
 
+def test_legacy_plan_archive_is_recognized_under_env_sqlite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from amussis.engine._plan.persistence.document_payload import (
+        _is_legacy_plan_file,
+    )
+
+    archive = tmp_path / "plan.json.pre-v7"
+    archive.write_text(
+        json.dumps({"version": 8, "queue_order": [_ITEM_ID]}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+
+    assert _is_legacy_plan_file(archive) is True
+
+
 def test_sqlite_plan_repair_does_not_quarantine_stale_json_mirror(
     tmp_path: Path,
 ) -> None:
