@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import amussis.engine._scoring.state_coverage as coverage_mod
+from amussis.app.commands.scan.coverage import persist_scan_coverage
+from amussis.languages._framework.base.shared_phases_helpers import (
+    _record_detector_coverage,
+)
+from amussis.languages._framework.base.types_shared import DetectorCoverageStatus
 
 
 def test_active_scan_coverage_selects_the_language_written_most_recently() -> None:
@@ -482,16 +489,153 @@ def test_scan_coverage_rollup_treats_boolean_confidence_like_coerce_confidence()
     ) == ("reduced", 0.0)
     assert coverage_mod.scan_coverage_rollup(
         {"reduced": {"status": "reduced", "confidence": True}}
-    ) == ("reduced", 1.0)
+    ) == ("reduced", 0.99)
+
+
+def test_scan_coverage_rollup_keeps_near_full_reduced_confidence_below_one() -> None:
+    assert coverage_mod.scan_coverage_rollup(
+        {"reduced": {"status": "reduced", "confidence": 0.996}}
+    ) == ("reduced", 0.99)
 
 
 def test_reduced_confidence_never_rounds_to_full_confidence() -> None:
     assert coverage_mod._rounded_confidence(0.995) == 0.99
     assert coverage_mod._rounded_confidence(0.999) == 0.99
     assert coverage_mod._rounded_confidence(1.0) == 1.0
+    assert coverage_mod._rounded_confidence(1.0, status="reduced") == 0.99
     assert coverage_mod._rounded_confidence(0.001) == 0.01
     assert coverage_mod._rounded_confidence(0.0) == 0.0
     assert "scan_coverage_rollup" in coverage_mod.__all__
+
+
+def test_unweighted_score_confidence_rounds_raw_near_full_confidence_below_one() -> None:
+    for raw in (0.996, 0.999):
+        payload = coverage_mod._score_confidence_payload(
+            {"smells": {"status": "reduced", "confidence": raw}},
+            [],
+            weighted=False,
+        )
+
+        assert payload["status"] == "reduced"
+        assert payload["confidence"] == 0.99
+        assert payload["detectors"][0]["confidence"] == 0.99
+
+
+def test_persisted_reduced_full_confidence_clamps_in_application_paths() -> None:
+    state = {
+        "scan_coverage": {
+            "python": {
+                "detectors": {
+                    "smells": {"status": "reduced", "confidence": 1.0},
+                    "unused": {"status": "full", "confidence": 1.0},
+                }
+            }
+        }
+    }
+    legacy_dimensions = {"Legacy": {"detectors": {"smells": {}}}}
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=legacy_dimensions
+    )
+
+    legacy = legacy_dimensions["Legacy"]
+    assert legacy["coverage_status"] == "reduced"
+    assert legacy["coverage_confidence"] == 0.99
+    assert legacy["detectors"]["smells"]["coverage_confidence"] == 0.99
+    assert legacy["coverage_impacts"][0]["confidence"] == 0.99
+    assert state["score_confidence"]["status"] == "reduced"
+    assert state["score_confidence"]["confidence"] == 0.99
+    assert state["score_confidence"]["detectors"][0]["confidence"] == 0.99
+
+    weighted_dimensions = {
+        "Code quality": {"detectors": {"smells": {}, "unused": {}}}
+    }
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=weighted_dimensions
+    )
+
+    weighted = weighted_dimensions["Code quality"]
+    assert weighted["coverage_status"] == "reduced"
+    assert weighted["coverage_confidence"] == 0.99
+    assert weighted["detectors"]["smells"]["coverage_confidence"] == 0.99
+    weighted_entries = {
+        entry["detector"]: entry for entry in state["score_confidence"]["detectors"]
+    }
+    assert weighted_entries["smells"]["confidence"] == 0.99
+    assert state["score_confidence"]["confidence"] < 1.0
+
+
+def test_recorded_reduced_confidence_roundtrips_below_full_in_unweighted_fallback() -> None:
+    lang = SimpleNamespace(
+        name="python",
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+    _record_detector_coverage(
+        lang,
+        DetectorCoverageStatus(
+            detector="smells",
+            status="reduced",
+            confidence=0.996,
+            summary="ruff partially failed",
+        ),
+    )
+    state: dict = {}
+    persist_scan_coverage(state, lang)
+
+    persisted = state["scan_coverage"]["python"]
+    assert persisted["status"] == "reduced"
+    assert persisted["confidence"] == 0.99
+    assert persisted["detectors"]["smells"]["confidence"] == 0.99
+
+    dimension_scores = {"Legacy": {"detectors": {"smells": {}}}}
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state, dimension_scores=dimension_scores
+    )
+
+    assert state["score_confidence"]["status"] == "reduced"
+    assert state["score_confidence"]["confidence"] == 0.99
+    assert state["score_confidence"]["detectors"][0]["confidence"] == 0.99
+    assert dimension_scores["Legacy"]["coverage_status"] == "reduced"
+    assert dimension_scores["Legacy"]["coverage_confidence"] == 0.99
+
+
+def test_persist_scan_coverage_rounds_and_clamps_reduced_confidence() -> None:
+    near_full = SimpleNamespace(
+        name="python",
+        detector_coverage={
+            "smells": {
+                "detector": "smells",
+                "status": "reduced",
+                "confidence": 0.996,
+                "summary": "partial",
+            }
+        },
+        coverage_warnings=[],
+    )
+    state: dict = {}
+    persist_scan_coverage(state, near_full)
+    coverage = state["scan_coverage"]["python"]
+    assert coverage["status"] == "reduced"
+    assert coverage["confidence"] == 0.99
+
+    legacy_full = SimpleNamespace(
+        name="python",
+        detector_coverage={
+            "smells": {
+                "detector": "smells",
+                "status": "reduced",
+                "confidence": 1.0,
+                "summary": "legacy",
+            }
+        },
+        coverage_warnings=[],
+    )
+    legacy_state: dict = {}
+    persist_scan_coverage(legacy_state, legacy_full)
+    legacy_coverage = legacy_state["scan_coverage"]["python"]
+    assert legacy_coverage["confidence"] == 0.99
+    assert legacy_coverage["detectors"]["smells"]["confidence"] == 0.99
+    assert legacy_coverage["warnings"][0]["confidence"] == 0.99
 
 
 def test_zero_weight_reduced_detectors_publish_full_confidence() -> None:

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_confidence, coerce_mapping
+from amussis.base.rounding import rounded_confidence
 from amussis.engine.contracts.coverage_types import ScanCoverageRecord
 from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.state_types import StateModel
@@ -86,6 +87,8 @@ def _collect_reduced_detectors(
         confidence = coerce_confidence(raw.get("confidence"), default=1.0)
         if status != "reduced" and confidence >= 1.0:
             continue
+        if status == "reduced" and confidence >= 1.0:
+            raw = {**raw, "confidence": 0.99}
         reduced[str(detector)] = dict(raw)
     return reduced
 
@@ -97,9 +100,9 @@ def _score_confidence_detector_entry(
     return {
         "detector": detector,
         "status": str(payload.get("status", "reduced")),
-        "confidence": round(
+        "confidence": _rounded_confidence(
             coerce_confidence(payload.get("confidence"), default=1.0),
-            2,
+            status=str(payload.get("status", "reduced")),
         ),
         "summary": str(payload.get("summary", "") or ""),
         "impact": str(payload.get("impact", "") or ""),
@@ -335,17 +338,12 @@ def scan_coverage_rollup(
     if not reduced:
         return "full", 1.0
     confidence = _aggregate_coverage_confidence(reduced)
-    return "reduced", round(max(0.0, min(1.0, confidence)), 2)
+    return "reduced", _rounded_confidence(confidence, status="reduced")
 
 
-def _rounded_confidence(value: float) -> float:
+def _rounded_confidence(value: float, *, status: str = "full") -> float:
     """Keep the existing precision without rounding a reduced share to 0 or 1."""
-    rounded = round(value, 2)
-    if value > 0 and rounded == 0:
-        return 0.01
-    if 0 < value < 1 and rounded == 1:
-        return 0.99
-    return rounded
+    return rounded_confidence(value, status=status)
 
 
 def _score_confidence_payload(
@@ -367,12 +365,12 @@ def _score_confidence_payload(
             for det, payload in reduced_detectors.items()
         ]
         confidence = min(
-            coerce_confidence(entry.get("confidence"), default=1.0)
-            for entry in entries
+            coerce_confidence(payload.get("confidence"), default=1.0)
+            for payload in reduced_detectors.values()
         )
         return {
             "status": "reduced",
-            "confidence": _rounded_confidence(confidence),
+            "confidence": _rounded_confidence(confidence, status="reduced"),
             "detectors": entries,
             "dimensions": sorted(set(reduced_dimensions)),
         }
@@ -394,7 +392,7 @@ def _score_confidence_payload(
         score_confidence_detectors.append(entry)
     return {
         "status": "reduced",
-        "confidence": _rounded_confidence(confidence),
+        "confidence": _rounded_confidence(confidence, status="reduced"),
         "detectors": score_confidence_detectors,
         "dimensions": sorted(set(reduced_dimensions)),
     }
@@ -444,17 +442,20 @@ def apply_scan_coverage_to_dimension_scores(
                 detector_meta.pop("coverage_confidence", None)
                 detector_meta.pop("coverage_summary", None)
                 continue
-            confidence = coerce_confidence(reduced.get("confidence"), default=1.0)
             status = str(reduced.get("status", "reduced"))
+            confidence = _rounded_confidence(
+                coerce_confidence(reduced.get("confidence"), default=1.0),
+                status=status,
+            )
             summary = str(reduced.get("summary", "") or "")
             detector_meta["coverage_status"] = status
-            detector_meta["coverage_confidence"] = round(confidence, 2)
+            detector_meta["coverage_confidence"] = confidence
             detector_meta["coverage_summary"] = summary
             impacts.append(
                 {
                     "detector": str(detector_name),
                     "status": status,
-                    "confidence": round(confidence, 2),
+                    "confidence": confidence,
                     "summary": summary,
                 }
             )
@@ -467,12 +468,12 @@ def apply_scan_coverage_to_dimension_scores(
 
         reduced_dimensions.append(str(dim_name))
         dim_data["coverage_status"] = "reduced"
-        dim_data["coverage_confidence"] = round(
+        dim_data["coverage_confidence"] = _rounded_confidence(
             min(
                 coerce_confidence(item.get("confidence"), default=1.0)
                 for item in impacts
             ),
-            2,
+            status="reduced",
         )
         dim_data["coverage_impacts"] = impacts
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis import state as state_mod
+from amussis.base.rounding import rounded_confidence
 from amussis.languages.framework import (
     PHASE_FAILURE_REASON,
     DetectorCoverageRecord,
@@ -241,7 +242,7 @@ def persist_scan_coverage(
 
     coverage[lang.name] = {
         "status": status,
-        "confidence": round(max(0.0, min(1.0, confidence)), 2),
+        "confidence": rounded_confidence(confidence, status=status),
         "detectors": detectors,
         "warnings": warnings,
         "external_test_file_count": coerce_int(

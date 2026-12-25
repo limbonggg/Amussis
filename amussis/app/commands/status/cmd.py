@@ -280,8 +280,8 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
         )
 
     aggregate = whole_document_aggregate(state, rows)
+    settings = command_runtime(args, read_only=True, with_state=False).settings
     if getattr(args, "json", False):
-        settings = command_runtime(args, read_only=True).settings
         emit_document(
             _by_language_json_payload(
                 rows,
@@ -313,7 +313,7 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
         print(aggregate_line)
     strict_target = compute_strict_target(
         (aggregate or {}).get("strict_score"),
-        command_runtime(args, read_only=True).settings,
+        settings,
         blocking_open=count_blocking_open(scoped_issues(state)),
     )
     if strict_target.get("blocking_open"):
