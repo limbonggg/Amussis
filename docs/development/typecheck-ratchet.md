@@ -15,7 +15,7 @@ required test gate; an unregistered instrument would never run in CI.
 Measured on the current tree by `tools/arch/test_typecheck_ratchet.py`, which
 expands the `[tool.mypy].files` list:
 
-- 46 allowlist entries expand to 713 package `.py` files; the shrink-only
+- 46 allowlist entries expand to 714 package `.py` files; the shrink-only
   `ALLOWLISTED_FILE_FLOOR` is 611.
 - `python -m mypy --no-error-summary --no-pretty` exits 0 with no errors,
   including `check_untyped_defs` under the scoped overrides.
