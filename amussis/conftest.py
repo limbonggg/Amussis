@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -14,6 +15,7 @@ import pytest
 from amussis.base.config.trust import reset_runtime_trust
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.base.discovery.source import clear_source_file_cache_for_tests
+from amussis.base.sandbox_tree import remove_sandbox_tree
 # ``amussis.tests`` is excluded from the built distribution, but this root
 # conftest is shipped in it. Keep the hermetic state machinery when the
 # helper is importable (every in-repo run) and fall back to the env/operator
@@ -82,60 +84,292 @@ _HOSTILE_ENV = (
     "AMUSSIS_WORKFLOW_MODE",
 )
 
+_USER_ENVIRONMENT_KEYS = (
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR",
+    "RUSTUP_HOME",
+)
+
+_CONFIGURE_ENV_KEYS = tuple(
+    dict.fromkeys(
+        (*_HOSTILE_ENV, "AMUSSIS_OPERATOR_CONFIG", *_USER_ENVIRONMENT_KEYS)
+    )
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+def _is_directory(path: Path) -> bool:
+    """Return whether *path* is a directory; unreadable paths count as absent."""
+    try:
+        return path.is_dir()
+    except OSError as exc:
+        logger.debug("skipping unreadable rustup path %s: %s", path, exc)
+        return False
+
+
+def _discover_rustup_home(env: Mapping[str, str]) -> Path | None:
+    """Return the developer's real rustup home from an unsandboxed *env*."""
+    explicit = env.get("RUSTUP_HOME")
+    if explicit:
+        candidate = Path(explicit)
+        return candidate if _is_directory(candidate) else None
+    home_vars = (
+        ("USERPROFILE", "HOME") if os.name == "nt" else ("HOME", "USERPROFILE")
+    )
+    for name in home_vars:
+        value = env.get(name)
+        if not value:
+            continue
+        candidate = Path(value) / ".rustup"
+        if _is_directory(candidate):
+            return candidate
+    return None
+
+
+def _windows_directory_junction(target: Path, link: Path) -> bool:
+    """Create a privilege-free directory junction on Windows, if possible."""
+    if os.name != "nt":
+        return False
+    try:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    except (ImportError, OSError, AttributeError, NotImplementedError):
+        return False
+    return True
+
+
+def _link_toolchain_entry(link: Path, target: Path) -> None:
+    """Expose *target* at *link*, degrading when the host forbids links.
+
+    Windows without Developer Mode raises ``OSError`` (or
+    ``NotImplementedError``) for ``symlink_to``; a directory junction works
+    without that privilege.  If neither is available, or the entry cannot be
+    inspected, it is skipped instead of aborting pytest collection: the
+    sandboxed ``RUSTUP_HOME`` still exists and no exported path points at the
+    real tree.
+    """
+    try:
+        is_directory = target.is_dir()
+    except OSError as exc:
+        logger.debug("skipping unreadable rustup toolchain %s: %s", target, exc)
+        return
+    try:
+        link.symlink_to(target, target_is_directory=is_directory)
+        return
+    except (OSError, NotImplementedError):
+        pass
+    if is_directory:
+        _windows_directory_junction(target, link)
+
+
+def _sandbox_rustup_home(home: Path, real_rustup_home: Path | None) -> Path:
+    """Create a sandbox ``RUSTUP_HOME`` that discovers real toolchains.
+
+    Rustup proxies resolve installed toolchains through ``RUSTUP_HOME``.
+    Exporting the developer's real directory there would let a test carrying a
+    ``rust-toolchain.toml`` write into the developer's rustup state.  Instead
+    only the installed ``toolchains/*`` directories are linked into the
+    sandbox (symlinks, or directory junctions when symlinks are unavailable),
+    and ``settings.toml`` is copied so settings writes and new installs or
+    toolchain switches land in the sandbox.  The links redirect discovery; they
+    are not a read-only barrier, so tests must not mutate files inside an
+    installed toolchain.  No exported path names the real tree.
+    """
+    rustup_home = home / ".rustup"
+    rustup_home.mkdir(parents=True, exist_ok=True)
+    if real_rustup_home is None or not _is_directory(real_rustup_home):
+        return rustup_home
+    real_toolchains = real_rustup_home / "toolchains"
+    if _is_directory(real_toolchains):
+        sandbox_toolchains = rustup_home / "toolchains"
+        sandbox_toolchains.mkdir(exist_ok=True)
+        try:
+            toolchains = sorted(real_toolchains.iterdir())
+        except OSError as exc:
+            logger.debug(
+                "skipping unreadable rustup toolchains directory %s: %s",
+                real_toolchains,
+                exc,
+            )
+            toolchains = []
+        for toolchain in toolchains:
+            link = sandbox_toolchains / toolchain.name
+            try:
+                if link.exists() or link.is_symlink():
+                    continue
+                _link_toolchain_entry(link, toolchain.resolve())
+            except OSError as exc:
+                logger.debug(
+                    "skipping unreadable rustup toolchain %s: %s", toolchain, exc
+                )
+    settings = real_rustup_home / "settings.toml"
+    try:
+        if settings.is_file():
+            shutil.copyfile(settings, rustup_home / "settings.toml")
+    except OSError as exc:
+        logger.debug("skipping unreadable rustup settings %s: %s", settings, exc)
+    return rustup_home
+
+
+def _sandbox_user_environment(
+    home: Path, real_rustup_home: Path | None
+) -> dict[str, str]:
+    """Create the sandbox user tree under *home* and return its env vars.
+
+    Shared by ``pytest_configure`` (collection/session sandbox, armed before
+    test modules import) and ``isolated_user_environment`` (per-test tree), so
+    both stages redirect the same platform directories and cannot drift.
+    """
+    home.mkdir(parents=True, exist_ok=True)
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    # Windows resolves Path.home() and the per-user config/data directories
+    # from these, never from HOME: a test that reads them must see the sandbox
+    # too, or it observes (and can write) the developer's real profile.
+    for name, leaf in (
+        ("APPDATA", "AppData/Roaming"),
+        ("LOCALAPPDATA", "AppData/Local"),
+    ):
+        # Created like the XDG dirs: tools that resolve a cache directory
+        # must find an existing one, not just an environment variable.
+        path = home / leaf
+        path.mkdir(parents=True, exist_ok=True)
+        env[name] = str(path)
+    for name, leaf in (
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_RUNTIME_DIR", "runtime"),
+    ):
+        path = home / leaf
+        path.mkdir(mode=0o700, exist_ok=True)
+        env[name] = str(path)
+    # The tree-sitter language pack checks this before its platform cache
+    # lookup (SHGetKnownFolderPath on Windows, where the sandboxed profile is
+    # not a known folder), so the lookup is bypassed on every OS and a failed
+    # probe degrades to the sandbox instead of the developer's real cache.
+    env["TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"] = str(home / "cache")
+    env["RUSTUP_HOME"] = str(_sandbox_rustup_home(home, real_rustup_home))
+    return env
+
+
+def _snapshot_environment() -> dict[str, str | None]:
+    return {name: os.environ.get(name) for name in _CONFIGURE_ENV_KEYS}
+
+
+def _restore_environment(snapshot: Mapping[str, str | None]) -> None:
+    for name, value in snapshot.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 _SESSION_SANDBOX: Path | None = None
+_USER_ENV_SNAPSHOT: dict[str, str | None] | None = None
+_REAL_RUSTUP_HOME: Path | None = _discover_rustup_home(os.environ)
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Isolate state and operator config *before* collection starts.
+    """Isolate state, operator config and user dirs *before* collection starts.
 
     A fixture body is too late.  Collection imports test modules, and several of
     them trigger language discovery at module scope; with
     ``AMUSSIS_TRUST_PLUGINS=1`` exported, a plugin in the developer's real
-    ``.amussis/plugins/`` was executed during ``--collect-only``.  This hook
-    runs before any test module is imported, so the sandbox is already in place.
+    ``.amussis/plugins/`` was executed during ``--collect-only``.  Import-time
+    reads of ``Path.home()``/``XDG_*`` would likewise hit the developer's real
+    profile, so the same throwaway user tree the per-test fixture builds is
+    installed here, before any test module is imported.  The previous
+    environment is restored by ``pytest_unconfigure`` (or rolled back here if
+    setup raises).
     """
-    global _SESSION_SANDBOX
-    for name in _HOSTILE_ENV:
-        os.environ.pop(name, None)
-    reset_runtime_trust()
-    _SESSION_SANDBOX = Path(tempfile.mkdtemp(prefix="amussis-collection-"))
-    os.environ["AMUSSIS_OPERATOR_CONFIG"] = str(
-        _SESSION_SANDBOX / "operator-config.json"
-    )
-    if _hermetic_state is not None:
-        _hermetic_state.install_state_write_guard()
-        _hermetic_state.set_guard_active(True, test_id="<collection>")
-        _hermetic_state.activate_session_sandbox(_SESSION_SANDBOX)
-        # Export the sandbox marker so explicit ``env={**os.environ, ...}``
-        # children inherit a *value* to attest with.  This export alone does
-        # NOT make a child safe: the spawn-time audit check treats implicit
-        # ``env=None`` inheritance as unattested and refuses in-tree Python
-        # children (``-m amussis`` / ``-c`` probes) unless the caller passed
-        # the marker explicitly via ``child_sandbox_env()``.  tmp-rooted
-        # children pass on their root alone.  See ``_hermetic_state``.
-    elif os.environ.get("AMUSSIS_ALLOW_UNGUARDED_TESTS") != "1":
-        # The wheel fallback used to degrade *silently* to a no-op --
-        # plugin execution at collection and real-.amussis writes returned
-        # with no warning.  Fail loudly instead: running this suite against
-        # an installed wheel without the test helper is a broken invocation,
-        # not a supported mode.  ``AMUSSIS_ALLOW_UNGUARDED_TESTS=1`` is the
-        # explicit opt-out for a packager that truly only wants collection.
-        raise RuntimeError(
-            "amussis.tests._hermetic_state is unavailable: this conftest "
-            "shipped in the wheel but the test helper did not. Refusing to "
-            "run the suite unguarded (real .amussis writes would be "
-            "possible). Install from a source checkout, or set "
-            "AMUSSIS_ALLOW_UNGUARDED_TESTS=1 to opt out explicitly."
+    global _SESSION_SANDBOX, _USER_ENV_SNAPSHOT, _REAL_RUSTUP_HOME
+    env_snapshot = _snapshot_environment()
+    previous_session = _SESSION_SANDBOX
+    previous_snapshot = _USER_ENV_SNAPSHOT
+    previous_real_rustup = _REAL_RUSTUP_HOME
+    real_rustup = _discover_rustup_home(os.environ)
+    sandbox: Path | None = None
+    state_armed = False
+    try:
+        for name in _HOSTILE_ENV:
+            os.environ.pop(name, None)
+        reset_runtime_trust()
+        sandbox = Path(tempfile.mkdtemp(prefix="amussis-collection-"))
+        os.environ["AMUSSIS_OPERATOR_CONFIG"] = str(
+            sandbox / "operator-config.json"
         )
+        os.environ.update(
+            _sandbox_user_environment(sandbox / "home", real_rustup)
+        )
+        if _hermetic_state is not None:
+            state_armed = True
+            _hermetic_state.install_state_write_guard()
+            _hermetic_state.set_guard_active(True, test_id="<collection>")
+            _hermetic_state.activate_session_sandbox(sandbox)
+            # Export the sandbox marker so explicit ``env={**os.environ, ...}``
+            # children inherit a *value* to attest with.  This export alone does
+            # NOT make a child safe: the spawn-time audit check treats implicit
+            # ``env=None`` inheritance as unattested and refuses in-tree Python
+            # children (``-m amussis`` / ``-c`` probes) unless the caller passed
+            # the marker explicitly via ``child_sandbox_env()``.  tmp-rooted
+            # children pass on their root alone.  See ``_hermetic_state``.
+        elif os.environ.get("AMUSSIS_ALLOW_UNGUARDED_TESTS") != "1":
+            # The wheel fallback used to degrade *silently* to a no-op --
+            # plugin execution at collection and real-.amussis writes returned
+            # with no warning.  Fail loudly instead: running this suite against
+            # an installed wheel without the test helper is a broken invocation,
+            # not a supported mode.  ``AMUSSIS_ALLOW_UNGUARDED_TESTS=1`` is the
+            # explicit opt-out for a packager that truly only wants collection.
+            raise RuntimeError(
+                "amussis.tests._hermetic_state is unavailable: this conftest "
+                "shipped in the wheel but the test helper did not. Refusing to "
+                "run the suite unguarded (real .amussis writes would be "
+                "possible). Install from a source checkout, or set "
+                "AMUSSIS_ALLOW_UNGUARDED_TESTS=1 to opt out explicitly."
+            )
+        _SESSION_SANDBOX = sandbox
+        _USER_ENV_SNAPSHOT = env_snapshot
+        _REAL_RUSTUP_HOME = real_rustup
+    except BaseException:
+        if state_armed and _hermetic_state is not None:
+            if previous_session is not None:
+                _hermetic_state.activate_session_sandbox(previous_session)
+                _hermetic_state.set_guard_active(True, test_id="<restored>")
+            else:
+                _hermetic_state.set_guard_active(False)
+                _hermetic_state.deactivate_session_sandbox()
+        _restore_environment(env_snapshot)
+        if sandbox is not None:
+            remove_sandbox_tree(sandbox)
+        _SESSION_SANDBOX = previous_session
+        _USER_ENV_SNAPSHOT = previous_snapshot
+        _REAL_RUSTUP_HOME = previous_real_rustup
+        raise
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    """Drop the collection sandbox and disarm the guard."""
-    global _SESSION_SANDBOX
+    """Drop the collection sandbox, restore the user environment, disarm guard."""
+    global _SESSION_SANDBOX, _USER_ENV_SNAPSHOT, _REAL_RUSTUP_HOME
     if _hermetic_state is not None:
         _hermetic_state.set_guard_active(False)
         _hermetic_state.deactivate_session_sandbox()
     if _SESSION_SANDBOX is not None:
-        shutil.rmtree(_SESSION_SANDBOX, ignore_errors=True)
+        remove_sandbox_tree(_SESSION_SANDBOX)
         _SESSION_SANDBOX = None
+    if _USER_ENV_SNAPSHOT is not None:
+        _restore_environment(_USER_ENV_SNAPSHOT)
+        _USER_ENV_SNAPSHOT = None
+    _REAL_RUSTUP_HOME = _discover_rustup_home(os.environ)
 
 
 @pytest.fixture(autouse=True)
@@ -156,6 +390,40 @@ def isolated_operator_config(tmp_path: Path, monkeypatch):
     reset_runtime_trust()
     yield
     reset_runtime_trust()
+
+
+@pytest.fixture(autouse=True)
+def isolated_user_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Keep every test off the developer's real ``HOME``, ``XDG_*`` and ``RUSTUP_HOME``.
+
+    Font lookup walks ``~/.local/share/fonts`` and tool caches/configs resolve
+    through the XDG base directories; without this a test that reads them
+    observes the developer's machine and one that writes them edits it.  Each
+    test gets a throwaway tree instead.  It sits beside ``tmp_path``, not
+    inside it: tests that enumerate ``tmp_path`` to prove which files a
+    command wrote must not see the sandbox as an extra entry.  ``Path.home()``
+    follows ``HOME`` on POSIX, so the probe in ``tests/test_hermetic_state.py``
+    sees the sandbox too.
+
+    ``RUSTUP_HOME`` stays inside the same sandbox.  Installed toolchains are
+    linked into it (symlinks, or directory junctions when symlinks are
+    unavailable) and rustup's ``settings.toml`` is copied, so a test that
+    legitimately probes an installed Rust toolchain still finds it while new
+    installs or toolchain switches land in the sandbox.  The links are not a
+    hard write barrier: tests must not mutate files inside an installed
+    toolchain.
+    """
+    home = tmp_path.parent / f"{tmp_path.name}-home"
+    environment = _sandbox_user_environment(home, _REAL_RUSTUP_HOME)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    original_os_name = os.name
+    try:
+        yield home
+    finally:
+        remove_sandbox_tree(home, restore_os_name=original_os_name)
 
 
 @pytest.fixture(autouse=True)

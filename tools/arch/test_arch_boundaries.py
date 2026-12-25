@@ -33,6 +33,7 @@ Runs in the required check through ``pyproject.toml`` ``testpaths``.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -584,6 +585,35 @@ def test_facade_budgets_match_the_architecture_record() -> None:
     )
 
 
+def test_cli_harness_scrubs_exactly_the_hostile_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The CLI child environment cannot drift from the suite's scrub list.
+
+    ``cli_env`` builds an explicit environment for child processes, so it must
+    remove exactly what ``pytest_configure`` removes from the parent: a
+    hand-copied list silently re-admits a developer's ``AMUSSIS_*`` export
+    (``AMUSSIS_COMPACT_STATE`` was already missing from the copy). Comparing
+    the two tuples alone is true by construction, so the scrub loop is
+    exercised for real: every hostile key is poisoned first and none may
+    survive, apart from the values ``cli_env`` deliberately sets.
+    """
+    from amussis import conftest
+    from amussis.tests import _cli_harness
+
+    assert _cli_harness.SCRUBBED_ENV_KEYS == conftest._HOSTILE_ENV
+    poisoned = "poisoned-by-the-scrub-test"
+    for key in conftest._HOSTILE_ENV:
+        monkeypatch.setenv(key, poisoned)
+    env = _cli_harness.cli_env(tmp_path / "root", tmp_path)
+    survivors = {
+        key: env[key]
+        for key in conftest._HOSTILE_ENV
+        if env.get(key) == poisoned
+    }
+    assert survivors == {}
+
+
 _RATCHET_BOUNDARY_TESTS = frozenset(
     {
         "test_runtime_scope_has_no_cross_layer_import_cycles",
@@ -610,11 +640,19 @@ _RATCHET_BOUNDARY_TESTS = frozenset(
         "test_cycle_budgets_match_the_architecture_record",
         "test_root_edge_budgets_match_the_architecture_record",
         "test_facade_budgets_match_the_architecture_record",
+        "test_cli_harness_scrubs_exactly_the_hostile_env",
+        "test_ratchet_assertions_still_exist",
+        "test_ratchet_census_flags_unlisted_and_missing_guards",
+        "test_ratchet_census_detects_class_and_async_guards",
         "test_ratchet_tests_are_collected_and_executed",
     }
 )
 _RATCHET_STATE_UMBRELLA_TESTS = frozenset(
-    {"test_state_umbrella_surface_is_pinned"}
+    {
+        "test_state_umbrella_surface_is_pinned",
+        "test_state_score_snapshot_has_no_stealth_exception",
+        "test_state_umbrella_ratchet_flags_growth",
+    }
 )
 _RATCHET_FILESIZE_TESTS = frozenset(
     {
@@ -626,10 +664,44 @@ _RATCHET_FILESIZE_TESTS = frozenset(
         "test_filesize_verdict_flags_new_grown_and_stale",
     }
 )
+_RATCHET_FACADE_STATE_SCORING_TESTS = frozenset(
+    {
+        "test_state_scoring_rule_contract_is_pinned",
+        "test_state_scoring_rules_flag_private_package_imports",
+    }
+)
+_RATCHET_LIFECYCLE_SIGNALS_TESTS = frozenset(
+    {
+        "test_signal_fields_match_legacy_keywords",
+        "test_derive_display_phase_is_equivalent_over_full_signal_space",
+        "test_promoted_execution_outranks_every_other_signal",
+        "test_signals_are_immutable",
+    }
+)
+_RATCHET_TYPECHECK_TESTS = frozenset(
+    {
+        "test_allowlist_entries_exist_and_coverage_does_not_shrink",
+        "test_allowlist_is_clean",
+        "test_unlisted_round_budgets_do_not_grow",
+        "test_every_top_level_package_is_allowlisted_or_budgeted",
+    }
+)
 _RATCHET_MODULES = {
     "tools/arch/test_arch_boundaries.py": _RATCHET_BOUNDARY_TESTS,
+    "tools/arch/test_facade_state_scoring.py": _RATCHET_FACADE_STATE_SCORING_TESTS,
+    "tools/arch/test_lifecycle_signals.py": _RATCHET_LIFECYCLE_SIGNALS_TESTS,
     "tools/arch/test_state_umbrella_ratchet.py": _RATCHET_STATE_UMBRELLA_TESTS,
     "tools/arch/test_filesize_ratchet.py": _RATCHET_FILESIZE_TESTS,
+    "tools/arch/test_typecheck_ratchet.py": _RATCHET_TYPECHECK_TESTS,
+}
+# Architecture test modules deliberately outside the ratchet census.  The
+# reason is required and asserted non-empty: an exemption is a reviewed
+# decision, not a place to park a module nobody wants to pin.
+_RATCHET_EXEMPT_MODULES = {
+    "tools/arch/test_arch_timing.py": (
+        "not in testpaths: wall-clock cold-start budgets run in the "
+        "integration job, not the required check (see its module docstring)"
+    ),
 }
 _RATCHET_PARAMETER_COUNTS = {
     "test_plan_rule_revokes_triage_exemptions": len(REVOKED_PLAN_EXEMPTIONS),
@@ -637,39 +709,240 @@ _RATCHET_PARAMETER_COUNTS = {
 RATCHET_TESTS = frozenset().union(*_RATCHET_MODULES.values())
 
 
+def _is_collectable_test_class(node: ast.ClassDef) -> bool:
+    """True when pytest collects methods defined directly in *node*."""
+    if not node.name.startswith("Test"):
+        return False
+    return not any(
+        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and item.name == "__init__"
+        for item in node.body
+    )
+
+
+def _defined_test_names(path: Path) -> set[str]:
+    """Pytest-collectable test ids defined in *path*, qualified by class.
+
+    Only definitions pytest actually collects count: module-level ``test_*``
+    functions and ``test_*`` methods on a ``Test*`` class without
+    ``__init__``.  Class methods are qualified (``TestC::test_method``) so a
+    same-named module function cannot satisfy a pinned guard, and functions
+    nested inside other functions or non-test classes are excluded because
+    pytest never reaches them.  ``async def`` tests are collectable too.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                names.add(node.name)
+        elif isinstance(node, ast.ClassDef) and _is_collectable_test_class(node):
+            for item in node.body:
+                if (
+                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and item.name.startswith("test_")
+                ):
+                    names.add(f"{node.name}::{item.name}")
+    return names
+
+
+def _junit_test_key(module: str, pinned: str) -> tuple[str, str]:
+    """Map a pinned test id to pytest's ``(classname, test name)`` JUnit key."""
+    class_part, _, method = pinned.rpartition("::")
+    if not class_part:
+        return module, pinned
+    return f"{module}.{class_part.replace('::', '.')}", method
+
+
+def _ratchet_module_census(
+    tools: Path = TOOLS, *, root: Path = REPO
+) -> list[str]:
+    """Every problem with the ``tools/arch`` ratchet census, one line each.
+
+    Each ``test_*.py`` module in *tools* must be listed in ``_RATCHET_MODULES``
+    or exempted with a documented reason, and each listed module must exist.
+    Module keys are POSIX paths relative to *root* (the repository root by
+    default), so the census never labels a supplied root with a hardcoded
+    ``tools/arch/`` prefix.  For a listed module the defined tests must equal
+    the pinned set in both directions: deleting a pinned guard and adding an
+    unpinned one are the same defect, because neither is protected from the
+    next deletion.
+    """
+    root = root.resolve()
+    module_paths = {
+        path.resolve().relative_to(root).as_posix(): path
+        for path in sorted(tools.glob("test_*.py"))
+    }
+    present = set(module_paths)
+    problems: list[str] = []
+    problems.extend(
+        f"{relative}: listed in _RATCHET_MODULES but missing"
+        for relative in sorted(set(_RATCHET_MODULES) - present)
+    )
+    problems.extend(
+        f"{relative}: not listed in _RATCHET_MODULES and not exempt"
+        for relative in sorted(
+            present - set(_RATCHET_MODULES) - set(_RATCHET_EXEMPT_MODULES)
+        )
+    )
+    problems.extend(
+        f"{relative}: exempt but missing"
+        for relative in sorted(set(_RATCHET_EXEMPT_MODULES) - present)
+    )
+    for relative, reason in sorted(_RATCHET_EXEMPT_MODULES.items()):
+        if not reason.strip():
+            problems.append(f"{relative}: exempt without a documented reason")
+    for relative, pinned in sorted(_RATCHET_MODULES.items()):
+        path = module_paths.get(relative)
+        if path is None:
+            continue
+        defined = _defined_test_names(path)
+        problems.extend(
+            f"{relative}::{name}: pinned but not defined"
+            for name in sorted(pinned - defined)
+        )
+        problems.extend(
+            f"{relative}::{name}: defined but not pinned"
+            for name in sorted(defined - pinned)
+        )
+    return problems
+
+
 def test_ratchet_assertions_still_exist() -> None:
     """No guard may be deleted silently.
 
-    ``test_arch_timing.py`` is deliberately absent: it is not in ``testpaths``,
-    so a name here could never be observed by the required check.  The state
-    umbrella pin lives in ``test_state_umbrella_ratchet.py`` (also in
-    ``testpaths``) and is checked here by name so deleting it fails too.
-    The module-size pins live in ``test_filesize_ratchet.py`` (also in
-    ``testpaths``) on the same terms.
+    The census is bidirectional and module-complete: every
+    ``tools/arch/test_*.py`` is listed or exempted with a reason, and every
+    test in a listed module is pinned.  ``test_arch_timing.py`` is the only
+    exemption: it is not in ``testpaths``, so its wall-clock budgets run in the
+    integration job and a name there could never be observed by the required
+    check.
     """
-    defined = {name for name in globals() if name.startswith("test_")}
-    umbrella_tests = Path(
-        TOOLS / "test_state_umbrella_ratchet.py"
-    ).read_text(encoding="utf-8")
-    defined |= {
-        name
-        for name in RATCHET_TESTS
-        if f"def {name}(" in umbrella_tests
-    }
-    filesize_tests = Path(
-        TOOLS / "test_filesize_ratchet.py"
-    ).read_text(encoding="utf-8")
-    defined |= {
-        name
-        for name in RATCHET_TESTS
-        if f"def {name}(" in filesize_tests
-    }
-    missing = sorted(RATCHET_TESTS - defined)
-    assert not missing, (
-        f"{len(missing)} architecture guard(s) disappeared: {missing}.  Deleting a "
-        "ratchet is how a ratchet becomes decoration — if the budget genuinely "
-        "went away, remove the name from RATCHET_TESTS in the same commit."
+    problems = _ratchet_module_census()
+    assert not problems, (
+        f"{len(problems)} architecture guard census problem(s):\n  "
+        + "\n  ".join(problems)
+        + "\nDeleting a ratchet is how a ratchet becomes decoration; if a budget "
+        "genuinely went away, remove the name from _RATCHET_MODULES in the same "
+        "commit."
     )
+
+
+def test_ratchet_census_flags_unlisted_and_missing_guards(monkeypatch) -> None:
+    """The census itself is load-bearing, so prove the guard notices removal.
+
+    Monkeypatches the census input rather than the working tree: dropping a
+    module from ``_RATCHET_MODULES`` stands for deleting that file and its
+    ``testpaths`` entry, and adding a phantom guard name stands for deleting
+    one test from a listed module.  The proof goes through
+    ``test_ratchet_assertions_still_exist`` itself, not only its helper.
+    """
+    monkeypatch.delitem(_RATCHET_MODULES, "tools/arch/test_facade_state_scoring.py")
+    monkeypatch.setitem(
+        _RATCHET_MODULES,
+        "tools/arch/test_filesize_ratchet.py",
+        _RATCHET_MODULES["tools/arch/test_filesize_ratchet.py"]
+        | {"test_removed_guard"},
+    )
+    with pytest.raises(AssertionError) as excinfo:
+        test_ratchet_assertions_still_exist()
+    message = str(excinfo.value)
+    assert (
+        "tools/arch/test_facade_state_scoring.py: not listed in "
+        "_RATCHET_MODULES and not exempt"
+    ) in message
+    assert (
+        "tools/arch/test_filesize_ratchet.py::test_removed_guard: "
+        "pinned but not defined"
+    ) in message
+
+
+def test_ratchet_census_detects_class_and_async_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Class/async guards count with qualified ids; uncollectable defs do not.
+
+    A line-anchored ``^def test_...`` regex only saw module-level functions
+    and let a Test-class method or coroutine guard slip past the pinned set.
+    Pytest also cannot collect nested functions, plain classes, or Test classes
+    with ``__init__``, and bare names let a module function satisfy a pinned
+    class method.  The probe exercises each distinction below a
+    ``tools/arch``-shaped root.
+    """
+    probe_root = tmp_path / "tools" / "arch"
+    probe_root.mkdir(parents=True)
+    probe = probe_root / "test_probe_ratchet.py"
+    probe.write_text(
+        "def test_pinned() -> None:\n"
+        "    def test_nested_guard() -> None:\n"
+        "        pass\n"
+        "\n"
+        "def helper() -> None:\n"
+        "    def test_nested_helper_guard() -> None:\n"
+        "        pass\n"
+        "\n"
+        "class NotATestClass:\n"
+        "    def test_plain_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "class TestWithInit:\n"
+        "    def __init__(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "    def test_init_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "class TestCollectable:\n"
+        "    def test_pinned_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "    def test_unpinned_class_guard(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "    def test_shared_name(self) -> None:\n"
+        "        pass\n"
+        "\n"
+        "def test_shared_name() -> None:\n"
+        "    pass\n"
+        "\n"
+        "async def test_unpinned_async_guard() -> None:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    assert _defined_test_names(probe) == {
+        "test_pinned",
+        "test_shared_name",
+        "TestCollectable::test_pinned_class_guard",
+        "TestCollectable::test_unpinned_class_guard",
+        "TestCollectable::test_shared_name",
+        "test_unpinned_async_guard",
+    }
+    module = sys.modules[__name__]
+    monkeypatch.setattr(
+        module,
+        "_RATCHET_MODULES",
+        {
+            "tools/arch/test_probe_ratchet.py": frozenset(
+                {
+                    "test_pinned",
+                    "TestCollectable::test_pinned_class_guard",
+                    "TestCollectable::test_shared_name",
+                }
+            )
+        },
+    )
+    monkeypatch.setattr(module, "_RATCHET_EXEMPT_MODULES", {})
+
+    problems = _ratchet_module_census(tools=probe_root, root=tmp_path)
+
+    assert problems == [
+        "tools/arch/test_probe_ratchet.py::TestCollectable::"
+        "test_unpinned_class_guard: defined but not pinned",
+        "tools/arch/test_probe_ratchet.py::test_shared_name: "
+        "defined but not pinned",
+        "tools/arch/test_probe_ratchet.py::test_unpinned_async_guard: "
+        "defined but not pinned",
+    ]
 
 
 def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
@@ -679,6 +952,11 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
     runs the ratchet modules in a child pytest and reads its JUnit report,
     proving each listed test is collected, executed, and not skipped on this
     tree.  The child excludes this test to avoid recursing into itself.
+
+    The 120 s bound is the pinned probe contract enforced by
+    ``amussis/tests/ci/test_arch_probe_timeouts.py``.  It equals the typecheck
+    guards' own per-mypy allowance, so a hung mypy is cut by whichever bound
+    fires first; either way the failure names the file set and captured output.
     """
     rel_files = list(_RATCHET_MODULES)
     configured = set(
@@ -706,9 +984,17 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         "ratchet guard module map is incomplete: "
         f"{sorted(expected_names - set(expected))}"
     )
+    expected_keys = {
+        _junit_test_key(module, name)
+        for name, module in expected.items()
+    }
+    expected_counts = {
+        _junit_test_key(module, name): _RATCHET_PARAMETER_COUNTS.get(name, 1)
+        for name, module in expected.items()
+    }
 
     junit = tmp_path / "ratchet.xml"
-    selected = RATCHET_TESTS - {"test_ratchet_tests_are_collected_and_executed"}
+    selected = {name.rpartition("::")[2] for name in expected_names}
     k_expr = " or ".join(sorted(selected))
     try:
         proc = subprocess.run(
@@ -749,7 +1035,6 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
             continue
         executed.setdefault(key, set()).add(full_name)
 
-    expected_keys = {(module, name) for name, module in expected.items()}
     problems: list[str] = []
     for module, name in sorted(expected_keys):
         key = (module, name)
@@ -757,7 +1042,7 @@ def test_ratchet_tests_are_collected_and_executed(tmp_path: Path) -> None:
         if skipped_cases:
             problems.append(f"{module}::{name} skipped {skipped_cases}")
             continue
-        expected_count = _RATCHET_PARAMETER_COUNTS.get(name, 1)
+        expected_count = expected_counts[key]
         ran = executed.get(key, set())
         if len(ran) != expected_count:
             problems.append(
