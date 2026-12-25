@@ -35,6 +35,21 @@ from amussis.engine._plan.schema.normalize import (
 )
 
 
+def _sqlite_store_supplies_payload(plan_path: Path) -> bool:
+    """True when *plan_path* resolves to its active SQLite database."""
+    if plan_path.suffix != ".json":
+        return False
+    from amussis.engine.state_api import (
+        state_backend_is_sqlite,
+        state_sqlite_database_present,
+    )
+
+    return (
+        state_backend_is_sqlite(plan_path)
+        and state_sqlite_database_present(plan_path)
+    )
+
+
 def _read_plan_payload(plan_path: Path) -> dict[str, Any]:
     """Read one plan payload, rejecting a root that is not a JSON object.
 
@@ -215,10 +230,16 @@ def _load_validated_plan(
     validate_plan(data)
     if report.changed() and not read_only:
         # A payload read from the SQLite store has no JSON file to preserve:
-        # quarantining a missing path only logged a bogus preservation
-        # failure. The repair is still reported; the store's own backup
-        # rotation owns preserving the database.
-        quarantine = _quarantine_copy(plan_path) if plan_path.exists() else None
+        # the store's own backup rotation owns preserving the database. A stale
+        # JSON mirror is not the source of this payload, so it must not be
+        # quarantined as if it were the corrupt plan; only a JSON source with
+        # an existing file is preserved.
+        quarantine = (
+            _quarantine_copy(plan_path)
+            if plan_path.exists()
+            and not _sqlite_store_supplies_payload(plan_path)
+            else None
+        )
         _report_plan_repair(report, plan_path, quarantine)
     if forward_incompatible:
         data[_FORWARD_INCOMPATIBLE_KEY] = version
@@ -259,4 +280,5 @@ __all__ = [
     "_read_plan_payload",
     "_reconcile_unified_security_ids",
     "_security_plan_rename",
+    "_sqlite_store_supplies_payload",
 ]

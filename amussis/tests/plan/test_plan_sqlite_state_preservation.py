@@ -431,6 +431,78 @@ def test_forced_json_backend_still_recovers_from_json_backup(
     assert status.plan["queue_order"] == ["JSON-BACKUP"]
 
 
+def test_legacy_plan_archive_loads_under_env_sqlite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pre-v7 plan archive is JSON even when SQLite is enabled."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    archive = state_dir / "plan.json.pre-v7"
+    archive.write_text(
+        json.dumps({"version": 8, "queue_order": [_ITEM_ID]}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AMUSSIS_STATE_BACKEND", "sqlite")
+
+    status = resolve_plan_load_status(
+        archive, state_path=state_dir / "state.json"
+    )
+
+    assert status.plan is not None
+    assert status.plan["queue_order"] == [_ITEM_ID]
+    assert not status.degraded
+
+
+def test_legacy_plan_json_backup_recovers_when_sqlite_state_exists(
+    tmp_path: Path,
+) -> None:
+    """A sibling state.db must not suppress a legacy plan's own JSON backup."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    state.pop("plan", None)
+    save_state_sqlite(state_db_path(state_path), state)
+    legacy_plan = state_dir / "plan.json"
+    legacy_plan.write_text("{ not json", encoding="utf-8")
+    backup_path(legacy_plan).write_text(
+        json.dumps({"version": 8, "queue_order": [_ITEM_ID]}) + "\n",
+        encoding="utf-8",
+    )
+
+    status = resolve_plan_load_status(legacy_plan, state_path=state_path)
+
+    assert status.degraded is True
+    assert status.recovery == "backup"
+    assert status.plan is not None
+    assert status.plan["queue_order"] == [_ITEM_ID]
+
+
+def test_sqlite_plan_repair_does_not_quarantine_stale_json_mirror(
+    tmp_path: Path,
+) -> None:
+    """A SQLite payload repair must not preserve an unrelated JSON mirror."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_path = state_dir / "state.json"
+    state = empty_state()
+    state["work_items"] = {_ITEM_ID: _work_item()}
+    state["plan"] = {
+        "version": 8,
+        "queue_order": [],
+        "epic_synthesis_meta": 42,
+    }
+    save_state_sqlite(state_db_path(state_path), state)
+    state_path.write_text(json.dumps({"stale": True}), encoding="utf-8")
+
+    status = resolve_plan_load_status(state_path)
+
+    assert status.plan is not None
+    assert not list(state_dir.glob("state.json.corrupted*"))
+
+
 def test_db_only_state_without_embedded_plan_loads_sibling_legacy_plan(
     tmp_path: Path,
 ) -> None:

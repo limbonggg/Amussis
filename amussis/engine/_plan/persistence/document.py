@@ -17,6 +17,7 @@ from amussis.engine._plan.persistence.document_payload import (
     _raw_cluster_memberships_from_payload,
     _read_plan_payload,
     _reconcile_unified_security_ids,
+    _sqlite_store_supplies_payload,
 )
 from amussis.engine._plan.persistence.document_refs import (
     _is_forward_state_payload,
@@ -67,18 +68,20 @@ def _state_document_present(state_path: Path) -> bool:
 def _read_unified_payload(state_path: Path) -> dict[str, Any]:
     """Read a unified state payload from whichever store is active.
 
-    A standalone legacy plan file is its own JSON document, and the state
-    door's JSON fallback reads it identically. Every state document goes
-    through the same door, which prefers the authoritative SQLite store and
-    falls back to JSON: routing a JSON-looking file around it let a stale
-    hand-restored mirror outrank the database and the next save overwrite the
-    real plan. Storage errors are deliberately not caught here: a corrupt,
-    unowned or forward-incompatible store must fail closed instead of
-    degrading into an empty plan that the next save would write over the
-    database.
+    A non-JSON legacy plan archive is its own JSON document; the state door
+    rejects non-``.json`` paths whenever SQLite is enabled, so it is read
+    directly instead. Every state document goes through the same door, which
+    prefers the authoritative SQLite store and falls back to JSON: routing a
+    JSON-looking file around it let a stale hand-restored mirror outrank the
+    database and the next save overwrite the real plan. Storage errors are
+    deliberately not caught here: a corrupt, unowned or forward-incompatible
+    store must fail closed instead of degrading into an empty plan that the
+    next save would write over the database.
     """
     from amussis.engine.state_api import load_state_raw
 
+    if state_path.suffix != ".json":
+        return _read_plan_payload(state_path)
     return load_state_raw(state_path)
 
 
@@ -200,10 +203,9 @@ def resolve_plan_load_status(
                 plan=None, degraded=False, error_kind=None, recovery=None
             )
     payload: dict[str, Any] | None = None
-    state_document_path = state_path or (
+    origin_state_path = state_path or (
         plan_path if plan_path.name != "plan.json" else None
     )
-    origin_state_path = state_document_path
     try:
         payload = _read_unified_payload(plan_path)
         _reconcile_unified_security_ids(payload)
@@ -247,20 +249,12 @@ def resolve_plan_load_status(
         backup_payload: dict[str, Any] | None = None
         # Under SQLite the JSON backup is a rotated best-effort mirror, not a
         # checkpoint of the authoritative plan; recovering from it would hand
-        # stale entries to a later save_plan. A standalone legacy plan.json
-        # has no state document and keeps its own JSON backup.
-        backend_path = origin_state_path or state_document_path
-        json_backup_recovery_allowed = True
-        if backend_path is not None:
-            from amussis.engine.state_api import (
-                state_backend_is_sqlite,
-                state_sqlite_database_present,
-            )
-
-            json_backup_recovery_allowed = not (
-                state_backend_is_sqlite(backend_path)
-                and state_sqlite_database_present(backend_path)
-            )
+        # stale entries to a later save_plan. Decide by the path that supplied
+        # the payload, not by a supplied sibling state path: a standalone
+        # legacy plan.json keeps its own JSON backup even when state.db exists.
+        json_backup_recovery_allowed = not _sqlite_store_supplies_payload(
+            plan_path
+        )
         if backup.exists() and json_backup_recovery_allowed:
             try:
                 backup_payload = _read_plan_payload(backup)

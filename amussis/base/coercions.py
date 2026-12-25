@@ -109,6 +109,7 @@ def coerce_percent(value: object) -> float | None:
         return None
     return number
 
+
 def json_default(obj: Any) -> Any:
     """JSON serializer fallback for known non-JSON-native values.
 
