@@ -110,16 +110,20 @@ def test_framework_clear_after_resolve_rearms_bootstrap(
         _clear_lang_hooks()
 
 
-def test_framework_clear_before_first_resolve_still_bootstraps() -> None:
-    """Another importer clearing the framework before first resolve leaves no stale state.
+def test_framework_clear_before_first_resolve_resets_stale_bootstrap_state() -> None:
+    """Clearing the framework before first resolve resets stale bootstrap markers.
 
-    The clear epoch is owned by the framework registry and compared on the
-    first resolution, so a framework loaded and cleared without this module
-    participating still boots Python fresh and re-arms on the next clear.
+    A fresh process seeds stale bootstrap state, imports and clears the
+    framework without resolving a hook, then resolves. The clear epoch is
+    owned by the framework registry, so the stale marker is dropped, Python
+    bootstraps, and a later clear re-arms it. Without the epoch check the stale
+    marker survives the pre-resolve clear and the hook is reported absent.
     """
     root = Path(__file__).resolve().parents[3]
     code = (
         "import importlib, json\n"
+        "import amussis.engine.hook_registry as hook_registry\n"
+        "hook_registry._BOOTSTRAPPED_LANGUAGES.add('python')\n"
         "framework = importlib.import_module('amussis.languages.framework')\n"
         "python_lang = importlib.import_module('amussis.languages.python')\n"
         "calls = {'n': 0}\n"
@@ -129,10 +133,9 @@ def test_framework_clear_before_first_resolve_still_bootstraps() -> None:
         "    real()\n"
         "python_lang.register_hooks = counting\n"
         "framework.clear()\n"
-        "from amussis.engine.hook_registry import resolve_lang_hook\n"
-        "first = resolve_lang_hook('python', 'test_coverage')\n"
+        "first = hook_registry.resolve_lang_hook('python', 'test_coverage')\n"
         "framework.clear()\n"
-        "second = resolve_lang_hook('python', 'test_coverage')\n"
+        "second = hook_registry.resolve_lang_hook('python', 'test_coverage')\n"
         "print(json.dumps({\n"
         "    'statuses': [first.status, second.status],\n"
         "    'calls': calls['n'],\n"
