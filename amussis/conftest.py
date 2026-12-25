@@ -419,10 +419,11 @@ def isolated_user_environment(
     environment = _sandbox_user_environment(home, _REAL_RUSTUP_HOME)
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
+    original_os_name = os.name
     try:
         yield home
     finally:
-        remove_sandbox_tree(home)
+        remove_sandbox_tree(home, restore_os_name=original_os_name)
 
 
 @pytest.fixture(autouse=True)

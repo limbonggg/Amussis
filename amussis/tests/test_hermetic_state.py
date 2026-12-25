@@ -1377,6 +1377,24 @@ def test_sandbox_tree_removal_does_not_descend_into_reparse_point(
     assert sentinel.read_text(encoding="utf-8") == "keep\n"
 
 
+def test_sandbox_tree_removal_restores_os_name_before_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fixture teardown must restore a test-patched ``os.name`` before Path use."""
+    from amussis import conftest
+
+    root = tmp_path / "sandbox-home"
+    (root / "toolchains").mkdir(parents=True)
+    (root / "toolchains" / "settings.toml").write_text("settings\n", encoding="utf-8")
+    original_os_name = os.name
+    monkeypatch.setattr(os, "name", "nt" if original_os_name != "nt" else "posix")
+
+    conftest.remove_sandbox_tree(root, restore_os_name=original_os_name)
+
+    assert os.name == original_os_name
+    assert not root.exists()
+
+
 @pytest.mark.skipif(
     os.name != "posix", reason="dir_fd and /proc/self/fd are POSIX-only"
 )
