@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.registry import DETECTORS
 from amussis.engine._state.filtering import (
     merge_group_adjacency,
     merge_group_representative,
