@@ -34,6 +34,8 @@ def text_bbox(draw, xy, text: str, font):
     looking at the font's capabilities. For that legacy bitmap protocol the
     supported extent is the public ``getsize``/textsize rectangle, whose top is
     zero. Modern and FreeType fonts still use Pillow's own textbbox unchanged.
+    The fallback only runs for hosts that manually install a Pillow older than
+    the ``scorecard`` extra's Pillow>=13 floor.
     """
     try:
         return draw.textbbox(xy, text, font=font)

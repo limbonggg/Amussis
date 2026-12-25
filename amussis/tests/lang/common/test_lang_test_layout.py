@@ -103,6 +103,7 @@ def test_pyproject_excludes_tests_from_packages():
     assert "amussis.tests" in excludes
     assert "amussis.tests.*" in excludes
     assert "amussis.languages.*.tests" in excludes
+    assert "amussis.languages.*.tests.*" in excludes
     assert "*.tests" not in excludes
     assert "*.tests.*" not in excludes
 
