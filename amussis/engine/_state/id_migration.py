@@ -13,6 +13,11 @@ from typing import Any
 
 from amussis.base.coercions import coerce_number
 from amussis.engine._state.potential_migration import migrate_v5_to_v6
+from amussis.engine._state.id_migration_base import rekey_state_refs
+from amussis.engine._state.id_migration_security import (
+    reconcile_security_ids,
+    rekey_security_id,
+)
 from amussis.engine._state.versioning import declared_or_legacy_version
 from amussis.engine.contracts.state_types import SCAN_METADATA_RESERVED_KEYS
 from amussis.engine.state_lang import resolve_state_lang
@@ -21,31 +26,6 @@ from amussis.engine.state_lang import resolve_state_lang
 _DIGITS_RE = re.compile(r"^\d+$")
 _OCCURRENCE_RE = re.compile(r"^#\d+$")
 _KTLINT_COORD_RE = re.compile(r"^\d+:\d+$")
-
-
-def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
-    """Re-key one v3 double-path security id from its stored content.
-
-    ``security::<f>::security::<check>::<f>::<line>[::<i>-<slug>]`` becomes
-    ``security::<f>::security::<check>::<sha256(content[:200])[:16]>`` with
-    any occurrence slug preserved verbatim. A record without stored content
-    keeps its old id: it cannot be re-keyed, resolves by absence on the
-    next scan, and the suspect guard still governs that resolution.
-    """
-    rest = parts[2:]
-    if len(rest) < 3 or rest[0] != "security":
-        return ""
-    detail = item.get("detail") if isinstance(item, dict) else None
-    content = detail.get("content") if isinstance(detail, dict) else None
-    if not isinstance(content, str) or not content:
-        return ""
-    digest = hashlib.sha256(
-        content[:200].encode("utf-8")).hexdigest()[:16]
-    tail = rest[3:]
-    if tail and _DIGITS_RE.match(tail[0]):
-        tail = tail[1:]
-    head = [parts[0], parts[1], "security", rest[1], digest]
-    return "::".join(head + tail) if tail else "::".join(head)
 
 
 _LINE_MAX_DIGITS = 6
@@ -72,23 +52,6 @@ def _detail_of(item: dict[str, Any]) -> dict[str, Any]:
     return detail if isinstance(detail, dict) else {}
 
 
-def _cxx_security_rekey(parts: list[str], item: dict[str, Any]) -> str:
-    """Re-key one C++ security-tools id, keeping its dedupe token.
-
-    ``security::<f>::security::<kind>::<rel>::<line>::<token>`` becomes
-    ``security::<f>::security::<kind>::<token>`` — the token is the content
-    key (minted sibling shape), never a digest of ``detail.content``.
-    Discriminator: the C++ detail carries a ``check_id`` key; the generic
-    Python security detail does not (bandit carries ``source`` but no
-    ``check_id`` and follows the digest rule). The 5-segment form is
-    already v4 and passes through unchanged (idempotency).
-    """
-    if len(parts) == 5:
-        return "::".join(parts)
-    if len(parts) >= 6:
-        return "::".join([parts[0], parts[1], "security", parts[3], parts[-1]])
-    return ""
-
 
 def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     """Map one v3 issue id to its v4 (position-free) spelling.
@@ -109,9 +72,7 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     if parts[0] == "security" and len(parts) >= 3 and parts[2] == "security":
         # C++ security-tools records carry detail.check_id and keep their
         # dedupe token; generic/bandit records digest stored content.
-        if "check_id" in _detail_of(record):
-            return _cxx_security_rekey(parts, record) or issue_id
-        rebuilt = _security_rekey(parts, record)
+        rebuilt = rekey_security_id(parts, record)
         return rebuilt or issue_id
     name = "::".join(parts[2:])
     if not name:
@@ -160,37 +121,6 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
             trimmed = trimmed[:-1]
         return "::".join(parts[:2] + trimmed + [segments[-1]])
     return "::".join(parts[:2] + [_strip_trailing_line(name)])
-
-
-def _rekey_state_refs(state: dict[str, Any], rename: dict[str, str]) -> None:
-    """Rewrite state-side id references through a computed rename map."""
-    dismissals = state.get("concern_dismissals")
-    if isinstance(dismissals, dict):
-        for entry in dismissals.values():
-            if isinstance(entry, dict):
-                sources = entry.get("source_issue_ids")
-                if isinstance(sources, list):
-                    entry["source_issue_ids"] = [
-                        rename.get(s, s) if isinstance(s, str) else s
-                        for s in sources]
-    items = state.get("work_items")
-    if not isinstance(items, dict):
-        return
-    for item in items.values():
-        if not isinstance(item, dict):
-            continue
-        detail = item.get("detail")
-        if isinstance(detail, dict):
-            merged = detail.get("merged_from")
-            if isinstance(merged, list):
-                detail["merged_from"] = [
-                    rename.get(m, m) if isinstance(m, str) else m
-                    for m in merged]
-        attestation = item.get("resolution_attestation")
-        if isinstance(attestation, dict):
-            into = attestation.get("merged_into")
-            if isinstance(into, str) and into in rename:
-                attestation["merged_into"] = rename[into]
 
 
 def disambiguate_id(new_id: str, taken: set[str]) -> str:
@@ -284,7 +214,7 @@ def migrate_v3_to_v4(state: dict[str, Any]) -> None:
     state["work_items"] = rekeyed
     if isinstance(state.get("issues"), dict):
         state["issues"] = state["work_items"]
-    _rekey_state_refs(state, rename)
+    rekey_state_refs(state, rename)
 
 
 _SCAN_ENTRY_FIELDS = (
@@ -495,6 +425,7 @@ __all__ = [
     "normalize_lang_scan_entry",
     "normalize_v5_scan_metadata",
     "pre_v4_id_rename_map",
+    "reconcile_security_ids",
     "rekey_v3_id",
     "v3_id_rename_map",
 ]
