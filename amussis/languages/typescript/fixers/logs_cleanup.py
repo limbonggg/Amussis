@@ -9,6 +9,11 @@ from amussis.languages.typescript.fixers.initializer import (
     as_expression_statement,
     classify_initializer,
 )
+from amussis.languages.typescript.fixers.logs_safety import (
+    joins_across_asi,
+    masked_lines as build_masked_lines,
+    remaining_neighbors,
+)
 from amussis.languages.typescript.fixers.syntax_scan import (
     BracelessControlIndex,
     extract_body_between_braces,
@@ -109,6 +114,7 @@ def find_dead_log_variables(
     removed_indices: set[int],
     *,
     control_index: BracelessControlIndex | None = None,
+    masked: list[str] | None = None,
 ) -> set[int]:
     """Find variable declarations that were only used in removed log lines.
 
@@ -124,6 +130,8 @@ def find_dead_log_variables(
     """
     if control_index is None:
         control_index = BracelessControlIndex(lines)
+    if masked is None:
+        masked = build_masked_lines(lines)
 
     referenced_in_logs: set[str] = set()
     for idx in removed_indices:
@@ -171,6 +179,15 @@ def find_dead_log_variables(
             dead.add(decl_idx)
         elif disposition is InitializerDisposition.REWRITE_AS_STATEMENT:
             rewrites[decl_idx] = as_expression_statement(declaration, match.end())
+
+    kept_dead: set[int] = set()
+    for idx in sorted(dead):
+        prospective = set(removed_indices) | kept_dead | {idx}
+        previous, following = remaining_neighbors(masked, prospective, idx, idx)
+        if joins_across_asi(lines, masked, previous, following):
+            continue
+        kept_dead.add(idx)
+    dead = kept_dead
 
     for decl_idx, rewritten in rewrites.items():
         lines[decl_idx] = rewritten

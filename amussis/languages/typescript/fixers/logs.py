@@ -15,106 +15,98 @@ from amussis.languages.typescript.fixers.logs_cleanup import (
     mark_orphaned_comments,
     remove_empty_blocks,
 )
+from amussis.languages.typescript.fixers.logs_safety import (
+    joins_across_asi,
+    masked_lines as build_masked_lines,
+    remaining_neighbors,
+)
 from amussis.languages.typescript.fixers.logs_context import (
     is_logger_wrapper_context,
 )
 from amussis.languages.typescript.fixers.syntax_scan import (
     BracelessControlIndex,
-    LITERAL_SENTINEL,
     collapse_blank_lines,
-    find_balanced_end,
-    mask_code,
 )
 
 
 _ASSIGN_IN_ARGS_RE = re.compile(r"(?<![=!<>])=(?![=>])")
-_ASI_SAFE_SUFFIXES = (";", "{", "}")
-_ASI_HAZARD_PREFIXES = ("(", "[", "`", "+", "-", "/")
+_LOGGER_START_RE = re.compile(r"console\.(?:log|warn|info|debug)\s*\(")
+_CONTINUATION_SUFFIXES = frozenset("=+-*/%&|^!~?<>.,:([")
 
 
-def _masked_lines(lines: list[str]) -> list[str]:
-    """Mask comments/literals once so line classification stays aligned."""
-    return mask_code("".join(lines)).text.splitlines(keepends=True)
+def _line_group_depths(masked_lines: list[str]) -> list[tuple[int, int]]:
+    """Return paren/bracket depths at the start of each masked line."""
+    depths: list[tuple[int, int]] = []
+    parens = 0
+    brackets = 0
+    for line in masked_lines:
+        depths.append((parens, brackets))
+        for char in line:
+            if char == "(":
+                parens += 1
+            elif char == ")":
+                parens = max(0, parens - 1)
+            elif char == "[":
+                brackets += 1
+            elif char == "]":
+                brackets = max(0, brackets - 1)
+    return depths
 
 
-def _strip_masked_comment_tail(masked_line: str) -> str:
-    """Drop stray ``*/`` comment tails left at the start of a masked line."""
-    rest = masked_line.lstrip()
-    while rest.startswith("*") and "*/" in rest:
-        rest = rest[rest.find("*/") + 2 :].lstrip()
-    return rest
+def _line_continues_expression(masked_lines: list[str], start: int) -> bool:
+    """True when the nearest preceding code line ends in a continuation."""
+    index = start - 1
+    while index >= 0 and not masked_lines[index].strip():
+        index -= 1
+    if index < 0:
+        return False
+    previous = masked_lines[index].rstrip()
+    if not previous:
+        return False
+    if previous[-1] == ":" and re.match(
+        r"^\s*(?:case\b.*|default|[A-Za-z_$][\w$]*)\s*:\s*$", previous
+    ):
+        return False
+    return previous[-1] in _CONTINUATION_SUFFIXES
 
 
-def _is_comment_only_line(masked_line: str) -> bool:
-    """True when a masked line has no code (blank or comments only)."""
-    return _strip_masked_comment_tail(masked_line) == ""
-
-
-def _first_code_char(line: str, masked_line: str) -> str | None:
-    """Return the first code character on a line, skipping leading comments."""
-    masked = _strip_masked_comment_tail(masked_line)
-    if not masked:
-        return None
-    if not masked.startswith(LITERAL_SENTINEL):
-        return masked[0]
-    rest = line.lstrip()
-    while rest:
-        if rest.startswith("//"):
-            return None
-        if rest.startswith("/*"):
-            close = rest.find("*/", 2)
-            if close == -1:
-                return None
-            rest = rest[close + 2 :].lstrip()
-            continue
-        if rest.startswith("*"):
-            close = rest.find("*/")
-            if close == -1:
-                return None
-            rest = rest[close + 2 :].lstrip()
-            continue
-        char = rest[0]
-        if char in "'\"`/":
-            return char
-        close = rest.find("*/")
-        if close == -1:
-            return char
-        rest = rest[close + 2 :].lstrip()
-    return None
-
-
-def _remaining_neighbors(
-    masked_lines: list[str], removed: set[int], start: int, end: int
-) -> tuple[int | None, int | None]:
-    """Return nearest remaining previous/next code line indices."""
-    previous: int | None = None
-    for idx in range(start - 1, -1, -1):
-        if idx in removed or _is_comment_only_line(masked_lines[idx]):
-            continue
-        previous = idx
-        break
-    following: int | None = None
-    for idx in range(end + 1, len(masked_lines)):
-        if idx in removed or _is_comment_only_line(masked_lines[idx]):
-            continue
-        following = idx
-        break
-    return previous, following
-
-
-def _joins_across_asi(
-    lines: list[str],
+def _standalone_log_end(
     masked_lines: list[str],
-    previous_idx: int | None,
-    following_idx: int | None,
-) -> bool:
-    """True when removal would join lines that trigger ASI continuation."""
-    if previous_idx is None or following_idx is None:
-        return False
-    if lines[previous_idx].rstrip().endswith(_ASI_SAFE_SUFFIXES):
-        return False
-    first = _first_code_char(lines[following_idx], masked_lines[following_idx])
-    return first is not None and first in _ASI_HAZARD_PREFIXES
+    start: int,
+    depths: list[tuple[int, int]],
+) -> int | None:
+    """Return the closing line when the call is the whole statement."""
+    if start < 0 or start >= len(masked_lines):
+        return None
+    if depths[start] != (0, 0):
+        return None
+    if _line_continues_expression(masked_lines, start):
+        return None
+    masked_start = masked_lines[start]
+    stripped = masked_start.lstrip()
+    match = _LOGGER_START_RE.match(stripped)
+    if match is None:
+        return None
+    open_column = len(masked_start) - len(stripped) + match.end() - 1
+    depth = 0
+    stop = min(start + 80, len(masked_lines))
+    for line_index in range(start, stop):
+        line = masked_lines[line_index]
+        begin = open_column if line_index == start else 0
+        for column in range(begin, len(line)):
+            char = line[column]
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    tail = line[column + 1 :].strip()
+                    if tail in {"", ";"}:
+                        return line_index
+                    return None
+                if depth < 0:
+                    return None
+    return None
 
 
 def fix_debug_logs(
@@ -127,7 +119,8 @@ def fix_debug_logs(
 
     def _transform(lines: list[str], file_entries: list[dict]):
         control_index = BracelessControlIndex(lines)
-        masked_lines = _masked_lines(lines)
+        masked_lines = build_masked_lines(lines)
+        group_depths = _line_group_depths(masked_lines)
         lines_to_remove: set[int] = set()
         for entry in file_entries:
             start = entry["line"] - 1
@@ -150,13 +143,13 @@ def fix_debug_logs(
                     file=sys.stderr,
                 )
                 continue
-            end = find_balanced_end(lines, start, track="parens")
+            end = _standalone_log_end(masked_lines, start, group_depths)
             if end is None:
                 print(
                     colorize(
                         (
                             f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
-                            "— could not find statement end"
+                            "— log call is not a standalone statement"
                         ),
                         "yellow",
                     ),
@@ -181,12 +174,10 @@ def fix_debug_logs(
             prospective = set(lines_to_remove)
             prospective.update(range(start, end + 1))
             mark_orphaned_comments(lines, start, prospective)
-            previous_idx, following_idx = _remaining_neighbors(
+            previous_idx, following_idx = remaining_neighbors(
                 masked_lines, prospective, start, end
             )
-            if _joins_across_asi(
-                lines, masked_lines, previous_idx, following_idx
-            ):
+            if joins_across_asi(lines, masked_lines, previous_idx, following_idx):
                 print(
                     colorize(
                         (
@@ -202,7 +193,10 @@ def fix_debug_logs(
             lines_to_remove = prospective
 
         lines_to_remove |= find_dead_log_variables(
-            lines, lines_to_remove, control_index=control_index
+            lines,
+            lines_to_remove,
+            control_index=control_index,
+            masked=masked_lines,
         )
         new_lines = collapse_blank_lines(lines, lines_to_remove)
         new_lines = remove_empty_blocks(new_lines)

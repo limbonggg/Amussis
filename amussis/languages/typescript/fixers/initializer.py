@@ -103,8 +103,8 @@ def classify_initializer(text: str) -> InitializerDisposition:
     is returned for a call, whose effect must be kept by turning the
     declaration into a bare expression statement.  ``KEEP`` covers
     everything else that cannot be proven safe: member access (a getter may
-    run), ``await``, ``++``/``--``, compound expressions and parenthesized
-    or mixed-operator division.
+    run), ``await``, arrows, ``++``/``--``, compound expressions and
+    parenthesized or mixed-operator division.
     """
     scan = mask_code(text)
     if scan.open_block_comment:
@@ -127,6 +127,9 @@ def classify_initializer(text: str) -> InitializerDisposition:
         # it still reads.
         return InitializerDisposition.KEEP
     if _AWAIT_RE.search(expr) or "++" in expr or "--" in expr:
+        return InitializerDisposition.KEEP
+    if "=>" in expr:
+        # Rewriting an arrow expression as a bare statement is invalid JS.
         return InitializerDisposition.KEEP
     if _has_top_level_comma(expr):
         # Several declarators share the line: rewriting would drop one.

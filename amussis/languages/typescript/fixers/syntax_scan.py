@@ -23,40 +23,81 @@ _CHAR_DEPTH_DELTA: dict[str, tuple[str, int]] = {
 }
 _CONTROL_KEYWORDS = frozenset({"if", "for", "while", "with", "switch", "catch"})
 _MEMBER_PREFIX_TOKENS = frozenset({".", "?.", "#"})
+_DO_PREFIX_TOKENS = frozenset({";", "{", "}", ")", ":", "else"})
 
 
 def _token_texts(tokens: list[CodeToken]) -> list[str]:
     return [token.text for token in tokens]
 
 
-def _is_braceless_do_tail(tokens: Sequence[str], semicolon: int) -> bool:
-    """True when the statement ending at *semicolon* starts with ``do``."""
+def _is_do_keyword(tokens: Sequence[str], index: int) -> bool:
+    """True when ``tokens[index]`` is a ``do`` keyword, not member/JSX text."""
+    if tokens[index] != "do":
+        return False
+    return index == 0 or tokens[index - 1] in _DO_PREFIX_TOKENS
+
+
+def _paren_group_keyword(tokens: Sequence[str], close_index: int) -> str | None:
+    """Return the token immediately before the matching ``(``, if any."""
+    if close_index < 0 or tokens[close_index] != ")":
+        return None
     depth = 0
-    closed_tails = 0
-    for index in range(semicolon - 1, -1, -1):
+    index = close_index
+    while index >= 0:
+        token = tokens[index]
+        if token == ")":
+            depth += 1
+        elif token == "(":
+            depth -= 1
+            if depth == 0:
+                return tokens[index - 1] if index > 0 else None
+        index -= 1
+    return None
+
+
+def _is_braceless_do_tail(tokens: Sequence[str], while_index: int) -> bool:
+    """True when the ``while`` at *while_index* tail-closes a ``do`` body."""
+    if while_index <= 0:
+        return False
+    index = while_index - 1
+    if tokens[index] == "}":
+        depth = 0
+        while index >= 0:
+            token = tokens[index]
+            if token == "}":
+                depth += 1
+            elif token == "{":
+                depth -= 1
+                if depth == 0:
+                    break
+            index -= 1
+        return index > 0 and _is_do_keyword(tokens, index - 1)
+    if tokens[index] == ";":
+        index -= 1
+        if index < 0:
+            return False
+    if tokens[index] == ")" and _paren_group_keyword(tokens, index) == "while":
+        # A terminated while condition belongs to an earlier statement.
+        return False
+    depth = 0
+    while index >= 0:
         token = tokens[index]
         if token in {")", "]", "}"}:
             depth += 1
-            continue
-        if token in {"(", "[", "{"}:
+        elif token in {"(", "[", "{"}:
             if depth == 0:
                 return False
             depth -= 1
-            continue
-        if depth != 0:
-            continue
-        if token == "while":
-            if index > 0 and tokens[index - 1] in {";", "}"}:
-                closed_tails += 1
-            continue
-        if token != "do":
-            continue
-        if index > 0 and tokens[index - 1] in _MEMBER_PREFIX_TOKENS:
-            continue
-        if closed_tails > 0:
-            closed_tails -= 1
-            continue
-        return True
+        elif depth == 0:
+            if token == ";":
+                return False
+            if token == "while" and (
+                index == 0 or tokens[index - 1] not in _MEMBER_PREFIX_TOKENS
+            ):
+                return False
+            if token == "do" and _is_do_keyword(tokens, index):
+                return True
+        index -= 1
     return False
 
 
@@ -94,23 +135,8 @@ def _is_control_header_suffix(
         return False
     if keyword_index > 0 and tokens[keyword_index - 1] in _MEMBER_PREFIX_TOKENS:
         return False
-    if keyword == "while" and keyword_index > 0:
-        before = tokens[keyword_index - 1]
-        if before == "}":
-            brace = keyword_index - 1
-            depth = 0
-            while brace >= 0:
-                token = tokens[brace]
-                depth += (token == "}") - (token == "{")
-                if depth == 0 and token == "{":
-                    break
-                brace -= 1
-            if brace > 0 and tokens[brace - 1] == "do":
-                return False
-        elif before == ";" and _is_braceless_do_tail(
-            tokens, keyword_index - 1
-        ):
-            return False
+    if keyword == "while" and _is_braceless_do_tail(tokens, keyword_index):
+        return False
     return True
 
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 from typing import NamedTuple
 
 LITERAL_SENTINEL = "\x00lit"
+_JS_LINE_TERMINATORS = "\r\n\u2028\u2029"
+_SPLITLINE_CHARS = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 
 _REGEX_PREFIX_TOKENS = frozenset("([{},;:?=!~&|^+-*%<>") | {"=>"}
 _REGEX_PREFIX_KEYWORDS = frozenset(
@@ -33,7 +35,7 @@ _REGEX_PREFIX_KEYWORDS = frozenset(
     }
 )
 _REGEX_FLAGS = frozenset("dgimsuvy")
-_TOKEN_WHITESPACE = " \t\r\n\f\v"
+_TOKEN_WHITESPACE = " \t\r\n\f\v\u2028\u2029"
 _MASK_WHITESPACE = " \t\r\n"
 
 
@@ -87,9 +89,7 @@ def iter_code_chars(
             i += 1
             continue
         if ch == "/" and i + 1 < length and text[i + 1] == "/":
-            i += 2
-            while i < length and text[i] != "\n":
-                i += 1
+            i = _skip_line_comment(text, i + 2)
             continue
         if ch == "/" and i + 1 < length and text[i + 1] == "*":
             i += 2
@@ -111,8 +111,11 @@ def _is_ident_char(ch: str) -> bool:
 
 
 def _skip_line_comment(text: str, start: int) -> int:
-    newline = text.find("\n", start)
-    return len(text) if newline == -1 else newline
+    i = start
+    length = len(text)
+    while i < length and text[i] not in _JS_LINE_TERMINATORS:
+        i += 1
+    return i
 
 
 def _skip_block_comment(text: str, start: int) -> int:
@@ -143,45 +146,89 @@ def _scan_quoted(text: str, quote: str, start: int) -> int | None:
     return None
 
 
-def _scan_template(text: str, start: int) -> int | None:
-    """End index after a template literal's closing backtick."""
-    i = start + 1
+def _scan_template_expression(text: str, start: int) -> int | None:
+    """End index after the ``}`` closing a template substitution."""
+    i = start
     length = len(text)
-    brace_depth = 0
+    depth = 1
+    previous: str | None = None
     while i < length:
         ch = text[i]
-        if brace_depth == 0:
-            if ch == "\\":
-                i += 2
+        if ch in _TOKEN_WHITESPACE:
+            i += 1
+            continue
+        if ch == "/" and i + 1 < length:
+            nxt = text[i + 1]
+            if nxt == "/":
+                i = _skip_line_comment(text, i + 2)
                 continue
-            if ch == "`":
-                return i + 1
-            if ch == "$" and i + 1 < length and text[i + 1] == "{":
-                brace_depth = 1
-                i += 2
+            if nxt == "*":
+                i = _skip_block_comment(text, i + 2)
+                continue
+            if _regex_allowed(previous):
+                end = _scan_regex_literal(text, i)
+                if end is not None:
+                    previous = LITERAL_SENTINEL
+                    i = end
+                    continue
+        if ch in "'\"":
+            end = _scan_quoted(text, ch, i)
+            if end is not None:
+                previous = LITERAL_SENTINEL
+                i = end
                 continue
             i += 1
             continue
-        if ch in "'\"":
-            end = _scan_quoted(text, ch, i)
-            i = end if end is not None else i + 1
-            continue
         if ch == "`":
-            end = _scan_template(text, i)
-            i = end if end is not None else i + 1
-            continue
-        if ch == "/" and i + 1 < length and text[i + 1] in "/*":
-            if text[i + 1] == "/":
-                i = _skip_line_comment(text, i + 2)
-            else:
-                i = _skip_block_comment(text, i + 2)
+            end, _ = _scan_template(text, i)
+            if end is not None:
+                previous = LITERAL_SENTINEL
+                i = end
+                continue
+            i += 1
             continue
         if ch == "{":
-            brace_depth += 1
-        elif ch == "}":
-            brace_depth -= 1
-        i += 1
+            depth += 1
+            previous = ch
+            i += 1
+            continue
+        if ch == "}":
+            depth -= 1
+            i += 1
+            if depth == 0:
+                return i
+            previous = ch
+            continue
+        token, end = _match_ordinary_token(text, i)
+        previous = token
+        i = end
     return None
+
+
+def _scan_template(text: str, start: int) -> tuple[int | None, bool]:
+    """End index after a template literal's closing backtick.
+
+    The second result is true when the template contains a substitution.
+    """
+    i = start + 1
+    length = len(text)
+    interpolation = False
+    while i < length:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "`":
+            return i + 1, interpolation
+        if ch == "$" and i + 1 < length and text[i + 1] == "{":
+            interpolation = True
+            end = _scan_template_expression(text, i + 2)
+            if end is None:
+                return None, interpolation
+            i = end
+            continue
+        i += 1
+    return None, interpolation
 
 
 def _scan_regex(text: str, start: int) -> int | None:
@@ -194,7 +241,7 @@ def _scan_regex(text: str, start: int) -> int | None:
         if ch == "\\":
             i += 2
             continue
-        if ch in "\r\n":
+        if ch in _JS_LINE_TERMINATORS:
             return None
         if in_class:
             in_class = ch != "]"
@@ -257,13 +304,25 @@ def mask_code(text: str) -> CodeMask:
     template_interpolation = False
 
     def _blank(span: str) -> None:
-        out.extend(
-            "\n" if ch == "\n" else ("\r" if ch == "\r" else " ") for ch in span
-        )
+        out.extend(ch if ch in _SPLITLINE_CHARS else " " for ch in span)
 
     def _literal(span: str) -> None:
         out.append(LITERAL_SENTINEL)
-        out.extend(ch for ch in span if ch in "\r\n")
+        index = 0
+        span_length = len(span)
+        while index < span_length:
+            ch = span[index]
+            if ch == "\r" and index + 1 < span_length and span[index + 1] == "\n":
+                out.append("\r\n")
+                index += 2
+            elif ch in _SPLITLINE_CHARS:
+                out.append(ch)
+                index += 1
+            else:
+                index += 1
+                continue
+            if index < span_length:
+                out.append(LITERAL_SENTINEL)
 
     while i < length:
         ch = text[i]
@@ -271,9 +330,7 @@ def mask_code(text: str) -> CodeMask:
             nxt = text[i + 1]
             if nxt == "/":
                 start = i
-                i += 2
-                while i < length and text[i] not in "\r\n":
-                    i += 1
+                i = _skip_line_comment(text, i + 2)
                 _blank(text[start:i])
                 continue
             if nxt == "*":
@@ -302,44 +359,29 @@ def mask_code(text: str) -> CodeMask:
             i += 1
             continue
         if ch in "'\"":
-            start = i
-            i += 1
-            while i < length:
-                if text[i] == "\\":
-                    i += 2
-                    continue
-                if text[i] == ch:
-                    i += 1
-                    break
+            end = _scan_quoted(text, ch, i)
+            if end is not None:
+                _literal(text[i:end])
+                last_code_char = "_"
+                previous = LITERAL_SENTINEL
+                i = end
+            else:
                 i += 1
-            _literal(text[start : min(i, length)])
-            last_code_char = "_"
-            previous = LITERAL_SENTINEL
             continue
         if ch == "`":
             if last_code_char is not None and (
                 last_code_char.isalnum() or last_code_char in "_$)]"
             ):
                 tagged_template = True
-            start = i
-            i += 1
-            while i < length:
-                if text[i] == "\\":
-                    i += 2
-                    continue
-                if (
-                    text[i] == "$"
-                    and i + 1 < length
-                    and text[i + 1] == "{"
-                ):
-                    template_interpolation = True
-                if text[i] == "`":
-                    i += 1
-                    break
+            end, had_interpolation = _scan_template(text, i)
+            if end is None:
                 i += 1
-            _literal(text[start : min(i, length)])
+                continue
+            template_interpolation = template_interpolation or had_interpolation
+            _literal(text[i:end])
             last_code_char = "_"
             previous = LITERAL_SENTINEL
+            i = end
             continue
         token, end = _match_ordinary_token(text, i)
         out.append(token)
@@ -397,7 +439,7 @@ def tokenize_code(text: str) -> list[CodeToken]:
             i += 1
             continue
         if ch == "`":
-            end = _scan_template(text, i)
+            end, _ = _scan_template(text, i)
             if end is not None:
                 tokens.append(CodeToken(LITERAL_SENTINEL, i, end))
                 previous = LITERAL_SENTINEL

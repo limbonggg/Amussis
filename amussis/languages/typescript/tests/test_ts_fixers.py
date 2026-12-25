@@ -35,6 +35,7 @@ from amussis.languages.typescript.fixers.syntax_scan import (
     find_balanced_end,
     is_braceless_control_body,
     mask_code,
+    tokenize_code,
 )
 from amussis.languages.typescript.fixers.useeffect import fix_dead_useeffect
 from amussis.languages.typescript.fixers.vars import fix_unused_vars
@@ -242,6 +243,45 @@ class TestMaskCode:
         assert not LITERAL_SENTINEL.isidentifier()
         assert mask_code("_lit").text == "_lit"
 
+    def test_multiline_literal_keeps_sentinel_on_each_line(self):
+        """Continuation lines of a multiline literal still carry code."""
+        text = "const t = `one\ntwo\nthree`;\nnext();\n"
+        masked_lines = mask_code(text).text.splitlines(keepends=True)
+        assert len(masked_lines) == len(text.splitlines(keepends=True))
+        assert all(LITERAL_SENTINEL in line for line in masked_lines[:3])
+
+    def test_preserves_splitline_separators_for_line_alignment(self):
+        """Masking preserves every separator str.splitlines recognizes."""
+        text = "const a = 'x\vy';\n// note\u2028tail\n"
+        original_lines = text.splitlines(keepends=True)
+        masked_lines = mask_code(text).text.splitlines(keepends=True)
+        assert len(masked_lines) == len(original_lines)
+        assert "\x0b" in masked_lines[0]
+        assert "\u2028" in masked_lines[2]
+        assert masked_lines[3] == "tail\n"
+
+    def test_masks_nested_templates_and_regex_in_interpolation(self):
+        """Nested substitutions and regex literals stay inside one token."""
+        nested = "const a = `outer ${`inner ${value}`}`;\n"
+        assert mask_code(nested).text == f"const a = {LITERAL_SENTINEL};\n"
+        regex = "if (`${/\\{/.test(value)}`)\nnext();\n"
+        masked = mask_code(regex)
+        assert masked.template_interpolation is True
+        assert masked.text == f"if ({LITERAL_SENTINEL})\nnext();\n"
+
+    def test_unclosed_quote_does_not_mask_following_lines(self):
+        """A JSX apostrophe only drops its opener, not later code lines."""
+        text = "const el = <p>Don't</p>\nif (ready)\nnext();\n"
+        masked = mask_code(text).text
+        assert "if (ready)" in masked
+        assert "next();" in masked
+
+    def test_cr_only_line_comment_ends_at_carriage_return(self):
+        """Line comments stop at CR as well as LF."""
+        assert mask_code("// note\rx").text.endswith("x")
+        tokens = tokenize_code("// note\rx")
+        assert [token.text for token in tokens] == ["x"]
+
 
 class TestIsBracelessControlBody:
     """Tests for is_braceless_control_body()."""
@@ -396,6 +436,21 @@ class TestIsBracelessControlBody:
     )
     def test_detects_while_headers_after_earlier_statements(self, lines, index):
         assert is_braceless_control_body(lines, index) is True
+
+    def test_detects_while_body_after_braceless_do_while_tail(self):
+        """A previous do-while tail must not hide the next while's body."""
+        lines = ["do work()\n", "while (a);\n", "while (b)\n", "  log();\n"]
+        assert is_braceless_control_body(lines, 3) is True
+        assert BracelessControlIndex(lines).is_braceless(3) is True
+
+    def test_jsx_do_text_does_not_make_while_header_a_tail(self):
+        """JSX text named do is not a do keyword before a while header."""
+        lines = [
+            "const el = <p>do</p>;\n",
+            "while (ready)\n",
+            "  body();\n",
+        ]
+        assert is_braceless_control_body(lines, 2) is True
 
     def test_index_tokenizes_once_for_non_crossing_queries(self, monkeypatch):
         lines = [
@@ -1046,6 +1101,16 @@ class TestFixUnusedVars:
         fix_unused_vars(entries, dry_run=True)
         assert ts_file.read_text() == original
 
+    def test_keeps_unused_arrow_initializer_with_call(self, tmp_path):
+        """An arrow expression cannot be rewritten into a bare statement."""
+        ts_file = tmp_path / "arrow.ts"
+        original = "const unused = () => track();\nkeep();\n"
+        ts_file.write_text(original)
+        entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
+        result = fix_unused_vars(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.skip_reasons == {"standalone_var_kept": 1}
+
 
 class TestClassifyInitializer:
     """Tests for classify_initializer()."""
@@ -1168,6 +1233,14 @@ class TestClassifyInitializer:
     )
     def test_await_member_and_tagged_template_are_kept(self, initializer):
         """Existing non-removable categories still keep their declarations."""
+        assert classify_initializer(initializer) is InitializerDisposition.KEEP
+
+    @pytest.mark.parametrize(
+        "initializer",
+        [" () => track();", " value => value.read();"],
+    )
+    def test_arrow_initializer_is_kept(self, initializer):
+        """Rewriting an arrow initializer as a statement is invalid syntax."""
         assert classify_initializer(initializer) is InitializerDisposition.KEEP
 
 
@@ -2108,6 +2181,141 @@ class TestFixDebugLogs:
         assert "if (data.debug)" in content
         assert "else if (data.trace)" in content
         assert "else {" in content
+
+    def test_refuses_log_removal_after_object_literal_brace(self, tmp_path, capsys):
+        """A closing object brace does not terminate the statement."""
+        ts_file = tmp_path / "object_brace.ts"
+        original = (
+            "const opts = { retries: 3 }\n"
+            "console.log('[DEBUG]', opts)\n"
+            "[1, 2].forEach(f)\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', opts)",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
+    def test_refuses_log_removal_when_previous_comment_fakes_terminator(
+        self, tmp_path
+    ):
+        """A trailing comment ending in a semicolon is not a terminator."""
+        ts_file = tmp_path / "comment_suffix.ts"
+        original = (
+            "setup() // done;\n"
+            "console.log('[DEBUG]', x);\n"
+            "[1, 2].forEach(f)\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_refuses_embedded_log_statement(self, tmp_path, capsys):
+        """A log call inside a larger statement must not erase that statement."""
+        ts_file = tmp_path / "embedded_log.ts"
+        original = (
+            "function f() { return [console.log('[DEBUG]', x)]; }\n"
+            "keep();\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 1,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x)",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
+    def test_refuses_multiline_log_nested_inside_call(self, tmp_path):
+        """A log argument inside a multiline call is not a standalone statement."""
+        ts_file = tmp_path / "nested_log.ts"
+        original = (
+            "const result = foo(\n"
+            "  console.log('[DEBUG]', x),\n"
+            "  other,\n"
+            ");\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x),",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_refuses_log_that_continues_previous_expression(self, tmp_path):
+        """A log following a continuation operator is not standalone."""
+        ts_file = tmp_path / "continuation_log.ts"
+        original = (
+            "const x = cond &&\n"
+            "  console.log('[DEBUG]', x);\n"
+            "use(x);\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+
+    def test_keeps_dead_log_variable_that_would_join_asi_hazard(self, tmp_path):
+        """Dead declaration removal must not join Map() with a bracket line."""
+        ts_file = tmp_path / "dead_asi.ts"
+        ts_file.write_text(
+            "const cache = new Map()\n"
+            "const dbg = 'x';\n"
+            "[1].forEach((n) => cache.set(n, n));\n"
+            "console.log(dbg);\n"
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 4,
+                "tag": "DEBUG",
+                "content": "console.log(dbg);",
+            }
+        ]
+        fix_debug_logs(entries, dry_run=False)
+        content = ts_file.read_text()
+        assert "console.log" not in content
+        assert content == (
+            "const cache = new Map()\n"
+            "const dbg = 'x';\n"
+            "[1].forEach((n) => cache.set(n, n));\n"
+        )
 
 
 class TestIsParamContext:
