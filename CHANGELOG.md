@@ -24,6 +24,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The installed package omits `py.typed` and the `Typing :: Typed` classifier
   while the mypy gate covers a curated allowlist; wheels exclude nested
   language test packages.
+- The Python layer-violation scan recognises import-linter's
+  `importlinter.toml` configuration file (flat config or `[tool.importlinter]`)
+  and refuses non-builtin contract types in it before running the tool.
 
 ### Changed
 

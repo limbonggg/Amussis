@@ -747,7 +747,9 @@ def _normalize_scan_history(
         state["scan_history"] = clean_history
 
     for entry_index, entry in enumerate(state["scan_history"]):
-        _repair_history_entry_fields(entry, entry_index, report)
+        _repair_history_entry_fields(
+            cast(dict[str, Any], entry), entry_index, report
+        )
 
 
 def ensure_state_defaults(state: StatePayload | StateModel | dict[str, Any], *, report: RepairReport | None = None) -> None:
