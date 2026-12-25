@@ -12,9 +12,10 @@ from amussis.app.output.visualize_data import (
     _build_tree,
     _collect_file_data,
     _issues_by_file,
+    _scan_target_parts,
 )
 from amussis.app.output.tree_text import format_tree_lines
-from amussis.base.discovery.file_paths import rel_to_project, safe_write_text
+from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
@@ -47,7 +48,7 @@ def generate_visualization(
         files = _collect_file_data(path, lang)
         dep_graph = _build_dep_graph_for_path(path, lang)
         issues_by_file = _issues_by_file(state)
-        tree = _build_tree(files, dep_graph, issues_by_file)
+        tree = _build_tree(files, dep_graph, issues_by_file, path)
         tree_json = json.dumps(tree).replace("</", r"<\/")
 
         total_files = len(files)
@@ -116,37 +117,56 @@ def _tree_node_parts(parts: list[str]) -> list[str]:
     return parts[1:] if parts[:1] == ["src"] else parts
 
 
-def _scan_prefix_parts(path: Path) -> list[str]:
-    """Project-relative segments of the scan target, minus the virtual root."""
-    rel = rel_to_project(path)
-    return _tree_node_parts([part for part in rel.split("/") if part not in ("", ".")])
+def _focus_candidates(
+    focus_parts: list[str], scan_prefix: list[str]
+) -> list[list[str]]:
+    """Candidate node paths: scan-target-relative first, project-relative after.
 
+    The tree is rendered relative to the scan target (its root is the scan
+    target), so the raw scan-relative spelling resolves directly -- including a
+    literal ``src`` child of a non-root scan target. The virtual ``src`` root
+    the tree builder strips from keys is only tried when the raw spelling does
+    not match, so a root scan keeps accepting ``src/pkg``. A focus that starts
+    with the scan target's project-relative prefix (``lib/pkg`` while scanning
+    ``lib/``) is also tried with that prefix cut, so the caller who already
+    knows the project-relative spelling is not refused.
 
-def _focus_candidates(focus_parts: list[str], scan_prefix: list[str]) -> list[list[str]]:
-    """Candidate node paths: scan-target-relative first, project-relative after."""
+    An empty candidate would match the tree root, so it is only kept when the
+    focus names the scan target itself: a bare ``--focus src`` on a root scan
+    must not collapse the virtual ``src`` root into the whole project.
+    """
+    keep_root = bool(scan_prefix) and focus_parts == scan_prefix
     candidates: list[list[str]] = []
-    for prefix in (scan_prefix, []):
-        candidate = _tree_node_parts([*prefix, *focus_parts])
+
+    def add(candidate: list[str]) -> None:
+        if not candidate and not keep_root:
+            return
         if candidate not in candidates:
             candidates.append(candidate)
+
+    for spelling in (list(focus_parts), _tree_node_parts(focus_parts)):
+        add(spelling)
+        if scan_prefix and spelling[: len(scan_prefix)] == scan_prefix:
+            add(spelling[len(scan_prefix) :])
     return candidates
 
 
 def _resolve_focus(tree: dict, focus: str, path: Path) -> dict:
     """Resolve ``--focus`` to a tree node.
 
-    The focus is documented relative to the scan target, but the tree keeps its
-    discovery keys project-root-relative, so scanning ``lib/`` renders
-    ``lib/pkg`` while the caller names ``pkg``. The scan target's
-    project-relative prefix is cut before matching; the project-relative
-    spelling (``lib/pkg``) still resolves for the caller that already knows it.
+    The focus is documented relative to the scan target, and the tree is
+    rendered that way: its root is the scan target. A caller that names the
+    project-relative spelling (``lib/pkg`` while scanning ``lib/``) still
+    resolves, because the scan target's prefix is cut from the focus before
+    matching. A literal ``src`` child under a non-root scan target matches by
+    its raw scan-relative path before the virtual ``src`` root is considered.
     """
     focus_parts = [part for part in focus.strip("/").split("/") if part]
     if not focus_parts:
         raise UsageError(
             f"Directory not found: {focus} (use a path relative to {path})"
         )
-    for candidate in _focus_candidates(focus_parts, _scan_prefix_parts(path)):
+    for candidate in _focus_candidates(focus_parts, _scan_target_parts(path)):
         node = tree
         for part in candidate:
             match = next(
@@ -175,7 +195,7 @@ def generate_tree_text(
     resolved_options = options or TreeTextOptions()
     files = _collect_file_data(path, lang)
     dep_graph = _build_dep_graph_for_path(path, lang)
-    tree = _build_tree(files, dep_graph, _issues_by_file(state))
+    tree = _build_tree(files, dep_graph, _issues_by_file(state), path)
 
     root = tree
     if resolved_options.focus:

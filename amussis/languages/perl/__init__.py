@@ -8,7 +8,18 @@ generic_tool_lang(
     tools=[
         {
             "label": "perlcritic",
-            "cmd": "perlcritic --quiet --severity=1 .",
+            # The default format (`%m at line %l, column %c.`) has no file
+            # prefix, so the gnu parser cannot attribute a violation.
+            # Perl::Critic::Violation documents `%g`/`%L` as the physical
+            # filename and line; `%f`/`%l` are logical and honor `#line`
+            # directives, letting a scanned file spoof its path into an
+            # excluded directory. perlcritic's numeric verbosity levels
+            # 1-11 all use `%f`/`%l` (perlcritic docs), so a custom
+            # physical-location format is required.
+            "cmd": (
+                "perlcritic --quiet --severity=1"
+                " --verbose '%g:%L:%c: %m\\n' ."
+            ),
             "fmt": "gnu",
             "id": "perlcritic_violation",
             "tier": 2,

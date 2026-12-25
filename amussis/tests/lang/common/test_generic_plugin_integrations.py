@@ -192,6 +192,25 @@ class TestFixers:
             result = fixer.fix(entries, dry_run=False, path=Path("."))
         assert result.skip_reasons == {"tool_unavailable": 1}
 
+    def test_fixer_fix_handles_unsafe_batch_shim_invocation(self):
+        from amussis.base.exec_resolution import UnsafeToolInvocationError
+
+        tool = {
+            "label": "t", "cmd": "/bin/true", "fmt": "gnu",
+            "id": "test_fixer_unsafe", "tier": 2, "fix_cmd": "/bin/true --fix",
+        }
+
+        def _refuse(*_args, **_kwargs):
+            raise UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            )
+
+        fixer = make_generic_fixer(tool, run_subprocess=_refuse)
+        result = fixer.fix(
+            [{"file": "a.x", "line": 1}], dry_run=False, path=Path(".")
+        )
+        assert result.skip_reasons == {"tool_unavailable": 1}
+
     def test_fixer_dry_run_groups_issues_by_file(self):
         tool = {
             "label": "t", "cmd": "echo", "fmt": "gnu",

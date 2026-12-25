@@ -56,7 +56,7 @@ a ``*_cases.py`` module re-exported by a wrapper runs its tests, so its
 assertions are scanned too.
 
 8. **No zero-assertion tests.**  A test with no ``assert``, no
-   ``pytest.raises``/``warns`` context, no ``assert*`` call and no
+   ``pytest.raises``/``warns`` context, no effective ``assert*`` call and no
    assertion-bearing helper call proves nothing -- ``try: boom() except:
    pass`` passes while checking nothing.  Helpers reached from a test count:
    the assertion lives in the called helper, not the caller.
@@ -815,19 +815,166 @@ def _call_name(node: ast.AST) -> str | None:
     return None
 
 
-def _has_assertion_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """True when *func*'s own body asserts (ast, unittest, or raises/warns)."""
+# unittest assertion methods that only build a context manager unless given a
+# callable.  The value is how many positional arguments precede the optional
+# callable (expected exception/warning, then optional regex).  The
+# context-manager-only methods below have no callable slot at all, so their
+# arguments never make a bare call assert.
+_UNITTEST_CONTEXT_MANAGER_ASSERTS = {
+    "assertRaises": 1,
+    "assertRaisesRegex": 2,
+    "assertWarns": 1,
+    "assertWarnsRegex": 2,
+}
+_UNITTEST_CONTEXT_MANAGER_ONLY = frozenset({"assertLogs", "assertNoLogs"})
+
+
+def _local_tuple_lengths(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> dict[str, int]:
+    """Lengths of unambiguously assigned tuple/list locals in *func*.
+
+    A splatted argument such as ``assertRaisesRegex(*facts)`` is only
+    checkable when ``facts`` has a single literal tuple/list binding in the
+    function.  Rebound or non-literal names stay unknown so the gate does not
+    guess; a known short binding is caught instead of being trusted as an
+    indeterminate splat.
+    """
+    lengths: dict[str, int | None] = {}
+    for node in _own_nodes(func):
+        assignments: list[tuple[ast.Name, ast.expr | None]] = []
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assignments.append((target, node.value))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assignments.append((node.target, node.value))
+        for target, value in assignments:
+            length: int | None = None
+            if isinstance(value, (ast.Tuple, ast.List)) and not any(
+                isinstance(elt, ast.Starred) for elt in value.elts
+            ):
+                length = len(value.elts)
+            if target.id in lengths:
+                lengths[target.id] = None
+            else:
+                lengths[target.id] = length
+    return {
+        name: length
+        for name, length in lengths.items()
+        if length is not None
+    }
+
+
+def _bare_call_asserts(
+    node: ast.Call,
+    local_tuple_lengths: dict[str, int] | None = None,
+) -> bool:
+    """True when an ``assert*`` attribute call asserts without ``with``.
+
+    ``unittest``'s ``assertRaises``/``assertRaisesRegex``/``assertWarns``/
+    ``assertWarnsRegex`` only return a context manager unless a callable is
+    supplied positionally (``callable=`` is rejected by unittest), so a bare
+    ``self.assertRaises(ValueError)`` asserts nothing.  ``assertLogs`` and
+    ``assertNoLogs`` are context-manager-only whatever their arguments, so
+    even ``self.assertLogs("pkg")`` asserts nothing bare.  A splatted
+    argument after the expected exception/warning counts as a callable slot,
+    and a splat covering the expected slots themselves
+    (``assertRaises(*facts)``) is resolved when the local literal tuple length
+    is known; an unknown splat stays indeterminate rather than vacuous.
+    """
+    name = _call_name(node)
+    if name in _UNITTEST_CONTEXT_MANAGER_ONLY:
+        return False
+    expected_args = _UNITTEST_CONTEXT_MANAGER_ASSERTS.get(name or "")
+    if expected_args is None:
+        return True
+    known = local_tuple_lengths or {}
+    supplied = 0
+    for arg in node.args:
+        if isinstance(arg, ast.Starred):
+            value = arg.value
+            if not isinstance(value, ast.Name) or value.id not in known:
+                return True
+            supplied += known[value.id]
+        else:
+            supplied += 1
+        if supplied > expected_args:
+            return True
+    return False
+
+
+def _asserts_directly(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+) -> bool:
+    """True when *func* itself contains an assertion that can fail.
+
+    A name is not an assertion.  ``pytest.raises(...)`` as a bare statement
+    only builds a context manager -- it asserts nothing until ``with`` enters
+    it -- and a call to a no-op helper called ``assert_ok`` proves nothing
+    either.  ``x.assert*()`` methods (unittest, mock, numpy.testing) do raise
+    on failure, except unittest's ``assertRaises``/``assertWarns`` family,
+    which without a callable also only builds a context manager, and
+    ``assertLogs``/``assertNoLogs``, which are context-manager-only however
+    they are called; a bare ``assert*`` helper is trusted only when the
+    transitive resolution below reaches a real assertion in its body.
+    """
+    local_tuple_lengths = _local_tuple_lengths(func)
     for node in _own_nodes(func):
         if isinstance(node, ast.Assert):
             return True
         if isinstance(node, ast.Call):
             name = _call_name(node)
-            if name is not None and (name.startswith("assert") or name in {"raises", "warns", "fail"}):
+            if name == "fail":
                 return True
-        if isinstance(node, ast.With):
+            if (
+                name is not None
+                and name.startswith("assert")
+                and isinstance(node.func, ast.Attribute)
+                and name not in by_name
+                and _bare_call_asserts(node, local_tuple_lengths)
+            ):
+                return True
+        if isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
-                if _call_name(item.context_expr) in {"raises", "warns"}:
+                expr = item.context_expr
+                name = _call_name(expr)
+                if name in {"raises", "warns"}:
                     return True
+                if (
+                    name is not None
+                    and name.startswith("assert")
+                    and isinstance(expr, ast.Call)
+                    and isinstance(expr.func, ast.Attribute)
+                    and name not in by_name
+                ):
+                    return True
+    return False
+
+
+def _asserts_transitively(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]],
+    seen: frozenset[ast.FunctionDef | ast.AsyncFunctionDef],
+) -> bool:
+    """True when *func* or any helper it calls (transitively) asserts."""
+    if func in seen:
+        return False
+    seen = seen | {func}
+    if _asserts_directly(func, by_name):
+        return True
+    for node in _own_nodes(func):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node)
+        if name is None:
+            continue
+        for helper in by_name.get(name, ()):
+            if helper is func:
+                continue
+            if _asserts_transitively(helper, by_name, seen):
+                return True
     return False
 
 
@@ -879,20 +1026,11 @@ def _has_no_assertion(
     all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef],
 ) -> str | None:
     """Rule 8 verdict for one test, or ``None`` when it asserts something."""
-    if _has_assertion_nodes(func):
-        return None
     by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
     for fn in all_funcs:
         by_name.setdefault(fn.name, []).append(fn)
-    for node in _own_nodes(func):
-        name = _call_name(node) if isinstance(node, ast.Call) else None
-        if name is None:
-            continue
-        for helper in by_name.get(name, []):
-            if helper is func:
-                continue
-            if _has_assertion_nodes(helper):
-                return None
+    if _asserts_transitively(func, by_name, frozenset()):
+        return None
     return (
         "test has no assertion (no assert, pytest.raises/warns, assert* call, "
         "or assertion-bearing helper call): it cannot fail when the code "
@@ -1639,7 +1777,11 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "class TestX(unittest.TestCase):\n"
         "    def test_a(self):\n"
         "        self.assertTrue(callable(len))\n"
-        "        self.assertTrue(True)\n",
+        "        self.assertTrue(True)\n"
+        "\n"
+        "    def test_with_assert_raises(self):\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            raise ValueError\n",
         encoding="utf-8",
     )
     (tmp_path / "test_probe_zero.py").write_text(
@@ -1653,6 +1795,32 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "        pass\n",
         encoding="utf-8",
     )
+    # A raises/warns call only asserts as a ``with`` context manager, and an
+    # ``assert*`` name only asserts when its callee does.  Both vacuous
+    # spellings must be flagged while the genuine spellings stay clean.
+    (tmp_path / "test_probe_assert_calls.py").write_text(
+        "import pytest\n"
+        "\n"
+        "def assert_ok(value):\n"
+        "    return value\n"
+        "\n"
+        "def assert_really(value):\n"
+        "    assert value == 1\n"
+        "\n"
+        "def test_bare_raises():\n"
+        "    pytest.raises(ValueError)\n"
+        "\n"
+        "def test_noop_assert_name():\n"
+        "    assert_ok(1)\n"
+        "\n"
+        "def test_with_raises():\n"
+        "    with pytest.raises(ValueError):\n"
+        "        raise ValueError\n"
+        "\n"
+        "def test_real_assert_helper():\n"
+        "    assert_really(1)\n",
+        encoding="utf-8",
+    )
 
     result = scan(tmp_path)
 
@@ -1663,7 +1831,129 @@ def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
         "test_probe_constcmp.test_a",
         "test_probe_unittest.TestX.test_a",
     }
-    assert set(result.no_assertion or {}) == {"test_probe_zero.test_swallows"}
+    assert set(result.no_assertion or {}) == {
+        "test_probe_zero.test_swallows",
+        "test_probe_assert_calls.test_bare_raises",
+        "test_probe_assert_calls.test_noop_assert_name",
+    }
+
+
+def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
+    """Bare assertRaises/Warns/Logs calls only build context managers.
+
+    unittest's assertRaises/assertRaisesRegex/assertWarns/assertWarnsRegex
+    assert only when given a callable positional argument or entered via
+    ``with``; calling one bare is as vacuous as ``pytest.raises(...)``
+    without ``with``.  assertLogs/assertNoLogs are context-manager-only
+    whatever their arguments, while a splatted positional callable (such as
+    ``assertRaises(ValueError, *facts)`` or ``assertRaises(*facts)``) may
+    supply one and stays clean.  The callable, splatted and ``with``
+    spellings stay clean.
+    """
+    probe = tmp_path / "test_probe_unittest_contexts.py"
+    probe.write_text(
+        "import unittest\n"
+        "\n"
+        "def boom():\n"
+        "    raise ValueError('boom')\n"
+        "\n"
+        "class TestContextManagers(unittest.TestCase):\n"
+        "    def test_bare_assert_raises(self):\n"
+        "        self.assertRaises(ValueError)\n"
+        "\n"
+        "    def test_bare_assert_raises_regex(self):\n"
+        "        self.assertRaisesRegex(ValueError, 'boom')\n"
+        "\n"
+        "    def test_bare_assert_warns(self):\n"
+        "        self.assertWarns(UserWarning)\n"
+        "\n"
+        "    def test_bare_assert_warns_regex(self):\n"
+        "        self.assertWarnsRegex(UserWarning, 'boom')\n"
+        "\n"
+        "    def test_bare_assert_logs(self):\n"
+        "        self.assertLogs('pkg')\n"
+        "\n"
+        "    def test_bare_assert_no_logs(self):\n"
+        "        self.assertNoLogs('pkg')\n"
+        "\n"
+        "    def test_callable_assert_raises(self):\n"
+        "        self.assertRaises(ValueError, boom)\n"
+        "\n"
+        "    def test_callable_assert_raises_regex(self):\n"
+        "        self.assertRaisesRegex(ValueError, 'boom', boom)\n"
+        "\n"
+        "    def test_callable_assert_warns(self):\n"
+        "        self.assertWarns(UserWarning, boom)\n"
+        "\n"
+        "    def test_callable_assert_warns_regex(self):\n"
+        "        self.assertWarnsRegex(UserWarning, 'boom', boom)\n"
+        "\n"
+        "    def test_splatted_assert_raises(self):\n"
+        "        facts = (boom,)\n"
+        "        self.assertRaises(ValueError, *facts)\n"
+        "\n"
+        "    def test_splatted_assert_raises_regex(self):\n"
+        "        facts = (boom,)\n"
+        "        self.assertRaisesRegex(ValueError, 'boom', *facts)\n"
+        "\n"
+        "    def test_full_splatted_assert_raises(self):\n"
+        "        facts = (ValueError, boom)\n"
+        "        self.assertRaises(*facts)\n"
+        "\n"
+        "    def test_full_splatted_assert_raises_regex(self):\n"
+        "        facts = (ValueError, 'boom', boom)\n"
+        "        self.assertRaisesRegex(*facts)\n"
+        "\n"
+        "    def test_short_full_splatted_assert_raises(self):\n"
+        "        facts = (ValueError,)\n"
+        "        self.assertRaises(*facts)\n"
+        "\n"
+        "    def test_short_full_splatted_assert_raises_regex(self):\n"
+        "        facts = (ValueError, 'boom')\n"
+        "        self.assertRaisesRegex(*facts)\n"
+        "\n"
+        "    def test_with_assert_raises(self):\n"
+        "        with self.assertRaises(ValueError):\n"
+        "            boom()\n"
+        "\n"
+        "    def test_with_assert_warns(self):\n"
+        "        with self.assertWarns(UserWarning):\n"
+        "            raise UserWarning('boom')\n"
+        "\n"
+        "    def test_with_assert_raises_regex(self):\n"
+        "        with self.assertRaisesRegex(ValueError, 'boom'):\n"
+        "            boom()\n"
+        "\n"
+        "    def test_with_assert_warns_regex(self):\n"
+        "        with self.assertWarnsRegex(UserWarning, 'boom'):\n"
+        "            raise UserWarning('boom')\n"
+        "\n"
+        "    def test_with_assert_logs(self):\n"
+        "        with self.assertLogs('pkg'):\n"
+        "            pass\n"
+        "\n"
+        "    def test_with_assert_no_logs(self):\n"
+        "        with self.assertNoLogs('pkg'):\n"
+        "            pass\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    prefix = "test_probe_unittest_contexts.TestContextManagers."
+    assert set(result.no_assertion or {}) == {
+        f"{prefix}test_bare_assert_raises",
+        f"{prefix}test_bare_assert_raises_regex",
+        f"{prefix}test_bare_assert_warns",
+        f"{prefix}test_bare_assert_warns_regex",
+        f"{prefix}test_bare_assert_logs",
+        f"{prefix}test_bare_assert_no_logs",
+        f"{prefix}test_short_full_splatted_assert_raises",
+        f"{prefix}test_short_full_splatted_assert_raises_regex",
+    }
+    assert result.tautologies == {}
+    assert result.constants == {}
+    assert result.uncollectable == {}
 
 
 def test_the_gate_records_an_unparseable_module_instead_of_crashing(

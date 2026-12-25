@@ -119,6 +119,25 @@ def test_suppressed_issues_excluded():
     assert policy.objective_count == 0
 
 
+def test_suppressed_queue_entry_does_not_hide_open_objective():
+    """A suppressed queue entry is not substantive ownership.
+
+    Suppressed findings stay open and queued, but nothing serves them;
+    counting them gated the open exports objective out and reported no
+    backlog, so triage/subjective could start over real repair work.
+    """
+    state = _state_with_issues(
+        _issue("u1", "unused", suppressed=True),
+        _issue("e1", "exports"),
+    )
+    policy = compute_subjective_visibility(
+        state,
+        plan={"queue_order": ["u1"], "skipped": {}},
+    )
+    assert policy.has_objective_backlog is True
+    assert policy.objective_count == 1
+
+
 def test_closed_issues_excluded():
     state = _state_with_issues(
         _issue("u1", "unused", status="resolved"),

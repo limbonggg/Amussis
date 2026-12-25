@@ -475,7 +475,9 @@ def test_grouped_output_groups_by_item():
 
     queue = build_work_queue(state, count=None, include_subjective=False)
     grouped = queue["grouped"]
-    assert isinstance(grouped, dict)
+    assert list(grouped) == ["items"]
+    assert grouped["items"] == queue["items"]
+    assert [item["id"] for item in grouped["items"]] == ["a", "b"]
 
 
 def test_status_filter_fixed():

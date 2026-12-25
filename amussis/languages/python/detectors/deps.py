@@ -57,7 +57,10 @@ def build_dep_graph(
     Uses ast.parse for reliable import extraction (handles multi-line imports,
     parenthesized imports, aliases, etc.).
 
-    Returns {resolved_path: {"imports": set, "importers": set, "import_count", "importer_count"}}
+    Returns ``{resolved_path: {"imports": set, "importers": set,
+    "deferred_imports": set, "import_count": int, "importer_count": int}}``.
+    ``deferred_imports`` is the subset of ``imports`` that comes from inside
+    a function/class or an ``if TYPE_CHECKING:`` block.
     """
     py_files = find_py_files(path)
 

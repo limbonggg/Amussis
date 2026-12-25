@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     build_child_env,
     prepare_spawn_command,
     resolve_tool_path,
@@ -94,7 +95,7 @@ def git_baseline(
             timeout=_GIT_BASELINE_TIMEOUT_SECONDS,
             env=build_child_env(),
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, UnsafeToolInvocationError):
         return None, None
     if head_proc.returncode != 0 or _output_truncated(head_proc):
         return None, None

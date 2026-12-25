@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
 
-from amussis.app.output.tree_text import _aggregate, _print_tree
+from amussis.app.output.tree_text import _aggregate, _print_tree, format_tree_lines
+from amussis.app.output.visualize import (
+    TreeTextOptions,
+    generate_tree_text,
+    generate_visualization,
+)
 from amussis.app.output.visualize_data import (
     _build_tree,
     _collect_file_data,
 )
+from amussis.base.output.terminal import safe_display
 
 
 class TestJsonEscaping:
@@ -161,10 +168,20 @@ class TestBuildTree:
             self._file("src/dir/b.ts"),
         ]
         tree = _build_tree(files, {}, {})
-        assert isinstance(tree["children"], list)
-        for child in tree["children"]:
-            if "children" in child:
-                assert isinstance(child["children"], list)
+        assert tree["name"] == "src"
+        assert [child["name"] for child in tree["children"]] == ["a.ts", "dir"]
+        assert tree["children"][1]["children"] == [
+            {
+                "name": "b.ts",
+                "path": "src/dir/b.ts",
+                "loc": 100,
+                "fan_in": 0,
+                "fan_out": 0,
+                "issues_total": 0,
+                "issues_open": 0,
+                "issue_summaries": [],
+            }
+        ]
 
     def test_empty_directories_pruned(self):
         """Directories with no files (no loc) and no children should be pruned."""
@@ -186,6 +203,84 @@ class TestBuildTree:
         files = [self._file("lib/helper.ts", loc=25)]
         tree = _build_tree(files, {}, {})
         assert any(c["name"] == "lib" for c in tree["children"])
+
+    def test_scan_path_prefix_is_stripped_from_children(self, tmp_path, monkeypatch):
+        """Scanning a subdirectory must not nest it under its own root."""
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        files = [
+            self._file("pkg/a.py", abs_path=str(tmp_path / "pkg" / "a.py")),
+            self._file("pkg/sub/b.py", abs_path=str(tmp_path / "pkg" / "sub" / "b.py")),
+        ]
+        tree = _build_tree(files, {}, {}, tmp_path / "pkg")
+        assert tree["name"] == "pkg"
+        assert [c["name"] for c in tree["children"]] == ["a.py", "sub"]
+
+    def test_multi_segment_scan_path_prefix_is_stripped(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        files = [
+            self._file(
+                "src/pkg/mod/a.py", abs_path=str(tmp_path / "src/pkg/mod/a.py")
+            )
+        ]
+        tree = _build_tree(files, {}, {}, tmp_path / "src" / "pkg")
+        assert tree["name"] == "pkg"
+        assert [c["name"] for c in tree["children"]] == ["mod"]
+
+    def test_root_scan_keeps_the_virtual_src_root(self, tmp_path, monkeypatch):
+        """A root scan is unchanged: ``src`` is still dropped as the virtual root."""
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        files = [self._file("src/a.py", abs_path=str(tmp_path / "src/a.py"))]
+        tree = _build_tree(files, {}, {}, tmp_path)
+        assert tree["name"] == tmp_path.name
+        assert [c["name"] for c in tree["children"]] == ["a.py"]
+
+    def test_scan_path_matching_the_whole_file_path_does_not_crash(
+        self, tmp_path, monkeypatch
+    ):
+        """A file scan target is its own prefix; stripping it would empty the parts."""
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        files = [self._file("pkg/a.py", abs_path=str(tmp_path / "pkg" / "a.py"))]
+        tree = _build_tree(files, {}, {}, tmp_path / "pkg" / "a.py")
+        assert tree["name"] == "a.py"
+        assert tree["children"][0]["name"] == "pkg"
+
+
+class TestTreeRootRendering:
+    """End-to-end: the rendered root must not repeat the scan directory."""
+
+    def _project(self, tmp_path):
+        pkg = tmp_path / "pkg"
+        (pkg / "sub").mkdir(parents=True)
+        (pkg / "a.py").write_text("x = 1\ny = 2\n")
+        (pkg / "sub" / "b.py").write_text("z = 3\n")
+        return pkg
+
+    def test_tree_text_shows_one_pkg_level(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        pkg = self._project(tmp_path)
+        text = generate_tree_text(pkg, options=TreeTextOptions(max_depth=2))
+        lines = text.splitlines()
+        assert lines[0].startswith("pkg/")
+        assert sum(1 for line in lines if line.strip().startswith("pkg/")) == 1
+
+    def test_tree_text_at_the_root_is_unchanged(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        self._project(tmp_path)
+        text = generate_tree_text(tmp_path, options=TreeTextOptions(max_depth=2))
+        lines = text.splitlines()
+        assert lines[0].startswith(f"{tmp_path.name}/")
+        assert sum(1 for line in lines if line.strip().startswith("pkg/")) == 1
+
+    def test_visualization_shares_the_scan_prefix_strip(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
+        pkg = self._project(tmp_path)
+        html, result = generate_visualization(pkg, state={}, output=None, lang=None)
+        assert result.ok is True
+        match = re.search(r"^const data = (.*);$", html, re.MULTILINE)
+        assert match is not None
+        data = json.loads(match.group(1))
+        assert data["name"] == "pkg"
+        assert sorted(c["name"] for c in data["children"]) == ["a.py", "sub"]
 
 
 class TestAggregate:
@@ -548,5 +643,48 @@ class TestPrintTree:
         lines = []
         _print_tree(tree, 0, 2, 100, "loc", False, lines)
         assert lines == []
+
+
+def test_tree_text_sanitizes_repository_controlled_names_and_summaries() -> None:
+    """A hostile filename or summary cannot inject controls or forged lines."""
+    hostile_dir = "pkg\x1b[2J\x07\u202e"
+    hostile_file = "evil\x1b[1;31m\r\n.py"
+    hostile_summary = (
+        "unused\x1b]0;owned\x07\u202e\n"
+        "  pkg/  (99 files, 1 LOC, 0 issues)"
+    )
+    tree = {
+        "name": "root",
+        "children": [
+            {
+                "name": hostile_dir,
+                "children": [
+                    {
+                        "name": hostile_file,
+                        "loc": 10,
+                        "issues_open": 1,
+                        "fan_in": 0,
+                        "fan_out": 0,
+                        "issue_summaries": [hostile_summary],
+                    }
+                ],
+            }
+        ],
+    }
+
+    lines = format_tree_lines(
+        tree, max_depth=3, min_loc=0, sort_by="loc", detail=True
+    )
+
+    rendered = "\n".join(lines)
+    for control in ("\x1b", "\x07", "\u202e", "\r"):
+        assert control not in rendered
+    assert len(lines) == 4
+    assert lines[0] == "root/  (1 file, 10 LOC, 1 issue)"
+    assert lines[1] == (
+        f"  {safe_display(hostile_dir, limit=0)}/  (1 file, 10 LOC, 1 issue)"
+    )
+    assert lines[2] == f"    {safe_display(hostile_file, limit=0)}  (10 LOC, ⚠1)"
+    assert lines[3] == f"      → {safe_display(hostile_summary, limit=0)}"
 
 

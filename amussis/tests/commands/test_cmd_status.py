@@ -298,6 +298,18 @@ class TestScoreSummaryRounding:
         assert strict_line == "  Strict 90.0 (target: 85.0)"
         assert "reached!" not in strict_line
 
+    def test_open_blockers_suppress_reached(self):
+        lines = score_summary_lines(
+            overall_score=90.0,
+            objective_score=90.0,
+            strict_score=90.0,
+            verified_strict_score=90.0,
+            target_strict=85.0,
+            blocking_open=1,
+        )
+        strict_entry = [entry for entry in lines if "Strict " in entry[0]][0]
+        assert strict_entry == ("  Strict 90.0 (target: 85.0)", "dim")
+
     def test_full_confidence_keeps_reached(self):
         lines = score_summary_lines(
             overall_score=90.0,

@@ -1,5 +1,6 @@
 """Tests for amussis.languages.typescript — TypeScriptConfig instantiation and fields."""
 
+from amussis.languages import auto_detect_lang
 from amussis.languages.typescript import TypeScriptConfig
 
 
@@ -104,3 +105,69 @@ def test_config_extract_and_dep_graph_are_wired_to_the_real_typescript_helpers(
     b_key = str((tmp_path / "b.ts").resolve())
     assert graph[a_key]["imports"] == {b_key}
     assert graph[b_key]["importers"] == {a_key}
+
+
+def test_detect_markers_keep_package_json_and_add_tsconfig():
+    """tsconfig is TypeScript's own marker; package.json stays shared with JS."""
+    cfg = TypeScriptConfig()
+    assert "package.json" in cfg.detect_markers
+    assert "tsconfig.json" in cfg.detect_markers
+
+
+def test_auto_detect_tsconfig_breaks_a_js_ts_tie(tmp_path):
+    """1 .ts + 1 .js: the marker only TypeScript claims decides the tie."""
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "app.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    (tmp_path / "app.js").write_text("const x = 1;\n", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) == "typescript"
+
+
+def test_auto_detect_does_not_pick_tsconfig_without_ts_sources(tmp_path):
+    """2 .js and no .ts: a zero-source TypeScript must lose to JavaScript."""
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "app.js").write_text("const x = 1;\n", encoding="utf-8")
+    (tmp_path / "util.js").write_text("export const y = 2;\n", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) == "javascript"
+
+def test_auto_detect_tsconfig_without_package_json_prefers_js_sources(tmp_path):
+    """tsconfig alone must not select TypeScript over actual JS sources."""
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "app.js").write_text("const x = 1;\n", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) == "javascript"
+
+
+def test_auto_detect_tsconfig_alone_with_no_sources_returns_none(tmp_path):
+    """A compiler config that proves no sources is not a TypeScript project.
+
+    A source-bearing candidate still outranks it
+    (``test_auto_detect_tsconfig_without_package_json_prefers_js_sources``);
+    a source-independent marker alone (pyproject.toml) keeps its language so
+    the scan refusal can name it.
+    """
+    (tmp_path / "tsconfig.json").write_text("{}", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) is None
+
+
+def test_auto_detect_plain_package_json_project_is_javascript(tmp_path):
+    """No tsconfig: a JavaScript package stays JavaScript."""
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "index.js").write_text("module.exports = {};\n", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) == "javascript"
+
+
+def test_auto_detect_marker_rich_language_without_sources_loses(tmp_path):
+    """pyproject.toml is Python-only, but zero .py files must not win the scan."""
+    (tmp_path / "pyproject.toml").write_text(
+        "[project]\nname = 'x'\n", encoding="utf-8"
+    )
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "index.js").write_text("module.exports = {};\n", encoding="utf-8")
+
+    assert auto_detect_lang(tmp_path) == "javascript"

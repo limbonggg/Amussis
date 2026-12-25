@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     build_child_env,
     prepare_spawn_command,
     resolve_tool_path,
@@ -67,6 +68,7 @@ def resolve_project_name(project_root: Path) -> str:
             subprocess.CalledProcessError,
             FileNotFoundError,
             subprocess.TimeoutExpired,
+            UnsafeToolInvocationError,
         ) as exc:
             logger.debug("gh repo view failed, falling back to git remote: %s", exc)
 
@@ -104,6 +106,7 @@ def resolve_project_name(project_root: Path) -> str:
         FileNotFoundError,
         IndexError,
         subprocess.TimeoutExpired,
+        UnsafeToolInvocationError,
     ) as exc:
         logger.debug("git remote lookup failed, falling back to folder name: %s", exc)
         return project_root.name

@@ -31,10 +31,49 @@ naming the file and the keys.
 ## Where the operator configuration lives
 
 The operator configuration lives outside the project — `%APPDATA%\amussis\config.json`
-on Windows, `~/.config/amussis/config.json` elsewhere. `AMUSSIS_OPERATOR_CONFIG`
-overrides the location. The file must stay outside the scanned tree: a file the
-repository can write carries the repository's decisions, so Amussis refuses to
-treat one as authority for code execution, exclusions, or the pass mark.
+on Windows, `$XDG_CONFIG_HOME/amussis/config.json` (default `~/.config`)
+elsewhere. `AMUSSIS_OPERATOR_CONFIG` overrides the location. The file must
+stay outside the scanned tree: a file the repository can write carries the
+repository's decisions, so Amussis refuses to treat one as authority for code
+execution, exclusions, or the pass mark.
+
+## State and detector caches
+
+`.amussis/state.json` and the detector cache beside it (`cache.json`) are
+derived artifacts, not authority. Nothing stops a repository from committing
+`.amussis/`, so a state or cache document can arrive with the clone itself and
+must be treated as input from the repository, exactly like its config.
+
+The gate reads strict and objective scores from the persisted state snapshot.
+A crafted or copied `state.json` can therefore present a passing strict score,
+mark issues resolved, or replay fabricated clean detector payloads. The
+`amussis gate` command warns on stderr when the state records a different or
+missing amussis version than the running one, or when it carries no scan
+history or scan metadata evidence. The warning is advisory only: it does not
+change the pass/fail verdict or the exit code. When gate rules are configured
+and the state has no scan evidence at all (no scan count and no work items), the
+gate fails closed with a `scan_evidence` check. A copied state that carries
+scan-looking evidence such as work items can still pass with only the warning,
+so judge where the state came from, not just what it says.
+
+The detector cache carries a fingerprint computed over its own payload, but
+nothing checks it at load: loading validates only that the file is JSON with the
+expected format version. The fingerprint is compared when the cache is saved, to
+decide whether the write can be skipped. A mismatch is not an error: the stale
+subtree is simply rewritten from the fresh scan. It therefore catches
+accidental corruption, not tampering: anyone who can write the file can rewrite
+the payload and the fingerprint together. Only the detector
+cache carries a format version and payload fingerprints (`cache.json`, format
+version 2). The per-file review cache inside the state document stores review
+timestamps, content hashes, and issue counts; its holistic entry stores review
+timestamps, issue counts, file counts at review, an optional reviewed-file
+count, and an optional full-sweep flag. Staleness decisions use timestamps.
+Neither cache is proof that the cached results came from this checkout.
+
+If you did not produce the `.amussis/` directory in this checkout yourself,
+delete it and rescan, or run `amussis scan` so the state is regenerated from
+the code in front of you. Never commit `.amussis/` as evidence of a passing
+gate, and do not share it between machines or branches as authority.
 
 ## Viewing a repository's attempts
 

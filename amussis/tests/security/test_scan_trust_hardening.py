@@ -15,6 +15,7 @@ import pytest
 from amussis.app.commands.scan import preflight as scan_preflight_mod
 from amussis.base.discovery.paths import is_within
 from amussis.base.discovery.source import _git_ignored_relpaths, find_py_files
+from amussis.base.exec_resolution import cmd_exe_path
 from amussis.base.process_runner import BoundedCompletedProcess
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._state.progression_io import append_progression_event
@@ -155,7 +156,7 @@ def test_shell_arm_rewrites_leading_bare_tool_outside_tree(tmp_path: Path) -> No
     safe = _executable(tools / "dialyzer")
     with patch.dict(os.environ, {"PATH": os.pathsep.join([str(repo), str(tools)])}):
         argv = resolve_command_argv("dialyzer --src -r . 2>&1", scan_root=repo)
-    assert argv[0] in ("/bin/sh", "cmd.exe")
+    assert argv[0] in ("/bin/sh", cmd_exe_path())
     joined = " ".join(argv)
     assert os.path.abspath(safe) in joined
     assert str(repo / "dialyzer") not in joined

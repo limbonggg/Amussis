@@ -706,13 +706,44 @@ import sys
 from pathlib import Path
 
 marker = Path(sys.argv[1])
+managed = (
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR",
+    "RUSTUP_HOME",
+    "AMUSSIS_TRUST_PLUGINS",
+)
 
 # The exact environment the CLI tells operators to set.
 os.environ["AMUSSIS_TRUST_PLUGINS"] = "1"
+before = {name: os.environ.get(name) for name in managed}
 
 import amussis.conftest as conf
 
 conf.pytest_configure(None)
+
+sandbox_home = Path(os.environ["HOME"])
+assert Path.home() == sandbox_home, "Path.home() still reads the real profile"
+assert before["HOME"] != str(sandbox_home)
+for name in managed[:10]:
+    value = os.environ.get(name)
+    assert value is not None, name
+    assert Path(value).is_relative_to(sandbox_home), (name, value)
+rustup_home = Path(os.environ["RUSTUP_HOME"])
+assert rustup_home.is_relative_to(sandbox_home), rustup_home
+assert (
+    rustup_home / "toolchains" / "sentinel-toolchain"
+).exists(), "real toolchain was not linked into the sandbox"
+assert (
+    rustup_home / "settings.toml"
+).read_text(encoding="utf-8") == 'default_toolchain = "sentinel-toolchain"\\n'
 
 import amussis.tests._hermetic_state as hermetic
 
@@ -744,8 +775,34 @@ reset_runtime_state()
 load_all()
 
 assert not marker.exists(), "a plugin executed during the collection phase"
+conf.pytest_unconfigure(None)
+after = {name: os.environ.get(name) for name in managed}
+assert after == before, (before, after)
 print("OK")
 """
+
+def _fake_real_home_env(root: Path) -> dict[str, str]:
+    """Create a fake real profile with ``.rustup`` and return its environment."""
+    real_home = root / "real-home"
+    real_rustup = real_home / ".rustup"
+    (real_rustup / "toolchains" / "sentinel-toolchain").mkdir(parents=True)
+    (real_rustup / "settings.toml").write_text(
+        'default_toolchain = "sentinel-toolchain"\n', encoding="utf-8"
+    )
+    env = {
+        "HOME": str(real_home),
+        "USERPROFILE": str(real_home),
+        "APPDATA": str(real_home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(real_home / "AppData" / "Local"),
+        "XDG_CONFIG_HOME": str(real_home / ".config"),
+        "XDG_CACHE_HOME": str(real_home / ".cache"),
+        "XDG_DATA_HOME": str(real_home / ".local" / "share"),
+        "XDG_STATE_HOME": str(real_home / ".local" / "state"),
+        "XDG_RUNTIME_DIR": str(real_home / "run"),
+        "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR": str(real_home / ".cache" / "ts"),
+    }
+    return env
+
 
 def test_collection_phase_cannot_execute_a_user_plugin(tmp_path: Path) -> None:
     """Plugin discovery runs at *module scope*, i.e. during collection.
@@ -754,25 +811,112 @@ def test_collection_phase_cannot_execute_a_user_plugin(tmp_path: Path) -> None:
     ``AMUSSIS_TRUST_PLUGINS=1`` exported, discovery executed
     ``<project root>/.amussis/plugins/*.py`` -- arbitrary code out of the
     developer's real plugin directory, under ``--collect-only``.  Fixture bodies
-    run too late to stop it, so ``pytest_configure`` arms first.
+    run too late to stop it, so ``pytest_configure`` arms first.  The probe also
+    proves the collection-time home/RUSTUP_HOME override and its restoration
+    on ``pytest_unconfigure``.
     """
     marker = tmp_path / "plugin-executed.marker"
+    fake_home_env = _fake_real_home_env(tmp_path)
+    env = {
+        **os.environ,
+        **_hermetic_state.child_sandbox_env(),
+        **fake_home_env,
+        "AMUSSIS_TRUST_PLUGINS": "1",
+    }
+    env.pop("RUSTUP_HOME", None)
     result = subprocess.run(
         [sys.executable, "-c", _COLLECTION_PLUGIN_PROBE, str(marker)],
         cwd=REPO_ROOT,
+        env=env,
         capture_output=True,
         text=True,
         timeout=180,
         check=False,
-        env={
-            **os.environ,
-            **_hermetic_state.child_sandbox_env(),
-            "AMUSSIS_TRUST_PLUGINS": "1",
-        },
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip().endswith("OK"), result.stdout
     assert not marker.exists()
+
+
+def test_collection_phase_sandboxes_home_before_module_imports(
+    tmp_path: Path,
+) -> None:
+    """Module-scope home reads happen after the collection sandbox is armed.
+
+    ``isolated_user_environment`` is function-scoped, so before this the first
+    import-time read of ``Path.home()``/``XDG_*`` still saw the developer's
+    real profile.  Run a real pytest collection and assert the imported module
+    observed the sandbox, while the driver sees its original environment
+    restored once pytest unconfigures.
+    """
+    fake_home_env = _fake_real_home_env(tmp_path)
+    real_home = Path(fake_home_env["HOME"])
+    probe_root = tmp_path / "probe"
+    probe_root.mkdir()
+    observed = tmp_path / "observed.json"
+    names = (*fake_home_env, "RUSTUP_HOME")
+    probe = probe_root / "test_import_time_home.py"
+    probe.write_text(
+        "import json\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        f"names = {names!r}\n"
+        f"Path({str(observed)!r}).write_text(\n"
+        "    json.dumps({name: os.environ.get(name) for name in names}),\n"
+        "    encoding='utf-8',\n"
+        ")\n"
+        f"real_home = Path({str(real_home)!r})\n"
+        "assert Path.home() != real_home, 'import saw the real HOME'\n"
+        "for name in names[1:-1]:\n"
+        "    value = os.environ.get(name)\n"
+        "    assert value is not None, name\n"
+        "    assert not Path(value).is_relative_to(real_home), (name, value)\n"
+        "assert not Path(os.environ['RUSTUP_HOME']).is_relative_to(real_home)\n"
+        "def test_placeholder() -> None:\n"
+        "    assert 1 + 1 == 2\n",
+        encoding="utf-8",
+    )
+    managed = (*names, "AMUSSIS_TRUST_PLUGINS")
+    driver = (
+        "import os\n"
+        "import pytest\n"
+        f"names = {managed!r}\n"
+        "before = {name: os.environ.get(name) for name in names}\n"
+        "code = pytest.main([\n"
+        "    '-q', '-p', 'no:cacheprovider', '-p', 'amussis.conftest',\n"
+        f"    '--rootdir', {str(probe_root)!r}, {str(probe)!r},\n"
+        "])\n"
+        "assert code == 0, code\n"
+        "after = {name: os.environ.get(name) for name in names}\n"
+        "assert after == before, (before, after)\n"
+        "print('COLLECTION_OK')\n"
+    )
+    env = {
+        **os.environ,
+        **_hermetic_state.child_sandbox_env(),
+        **fake_home_env,
+        "AMUSSIS_TRUST_PLUGINS": "1",
+    }
+    env.pop("RUSTUP_HOME", None)
+    result = subprocess.run(
+        [sys.executable, "-c", driver],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "COLLECTION_OK" in result.stdout
+    snapshot = json.loads(observed.read_text(encoding="utf-8"))
+    sandbox_home = Path(snapshot["HOME"])
+    assert sandbox_home != real_home
+    assert not sandbox_home.is_relative_to(real_home)
+    for name in names:
+        value = snapshot[name]
+        assert value is not None, name
+        assert Path(value).is_relative_to(sandbox_home), name
 
 def test_dynamic_state_anchor_resolves_a_symlink_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -944,6 +1088,312 @@ def test_isolated_operator_config_clears_every_production_environment_variable(
             fixture.close()
     finally:
         monkeypatch.undo()
+
+
+def test_home_and_xdg_directories_are_sandboxed(
+    isolated_user_environment: Path,
+) -> None:
+    """A test that reads Path.home()/XDG_* sees the throwaway tree.
+
+    Font lookup walks ``~/.local/share/fonts`` and tool caches resolve through
+    the XDG base directories; observing the developer's real ones is how a
+    machine-specific outcome sneaks into the suite.  The sandbox path is the
+    fixture's return value, so the fixture and the probe cannot drift.
+    """
+    home = isolated_user_environment
+    assert Path.home() == home
+    for name in (
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR",
+    ):
+        value = os.environ.get(name)
+        assert value is not None, name
+        assert Path(value).is_relative_to(home), name
+
+
+def test_rustup_home_sandbox_links_installed_toolchains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``RUSTUP_HOME`` must stay in the sandbox, not point at the real tree.
+
+    Installed toolchains are linked into the sandbox (symlinks, or directory
+    junctions when symlinks are unavailable) and rustup's settings are copied,
+    so toolchain discovery still works while new installs or toolchain
+    switches stay in the sandbox.  The links are not a hard write barrier:
+    tests must not mutate files inside an installed toolchain.
+    """
+    from amussis import conftest
+
+    real_home = tmp_path / "real-home"
+    real_rustup = real_home / ".rustup"
+    real_toolchain = real_rustup / "toolchains" / "stable-probe"
+    (real_toolchain / "bin").mkdir(parents=True)
+    real_settings = real_rustup / "settings.toml"
+    settings_text = 'version = "12"\ndefault_toolchain = "stable-probe"\n'
+    real_settings.write_text(settings_text, encoding="utf-8")
+
+    monkeypatch.setattr(conftest, "_REAL_RUSTUP_HOME", real_rustup)
+    environment = pytest.MonkeyPatch()
+    try:
+        fixture = conftest.isolated_user_environment.__wrapped__(
+            tmp_path / "fixture-case", environment
+        )
+        home = next(fixture)
+        try:
+            rustup_home = Path(os.environ["RUSTUP_HOME"])
+            assert rustup_home.is_relative_to(home)
+            assert not rustup_home.is_relative_to(real_home)
+            assert Path.home() == home
+            sandbox_toolchain = rustup_home / "toolchains" / "stable-probe"
+            assert sandbox_toolchain.is_dir()
+            assert sandbox_toolchain.resolve() == real_toolchain.resolve()
+            sandbox_settings = rustup_home / "settings.toml"
+            assert sandbox_settings.read_text(encoding="utf-8") == settings_text
+            sandbox_settings.write_text("mutated in sandbox\n", encoding="utf-8")
+            assert real_settings.read_text(encoding="utf-8") == settings_text
+        finally:
+            fixture.close()
+        assert not home.exists()
+        assert (real_toolchain / "bin").is_dir()
+    finally:
+        environment.undo()
+
+
+def test_rustup_sandbox_skips_unreadable_toolchain_and_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One unreadable entry or settings copy must not abort collection.
+
+    ``Path.resolve`` and ``shutil.copyfile`` can raise ``OSError`` on
+    permission failures; those entries are skipped while healthy toolchains
+    remain discoverable through the sandbox.
+    """
+    from amussis import conftest
+
+    real_rustup = tmp_path / "real-home" / ".rustup"
+    healthy = real_rustup / "toolchains" / "stable-healthy"
+    (healthy / "bin").mkdir(parents=True)
+    unreadable = real_rustup / "toolchains" / "unreadable"
+    (unreadable / "bin").mkdir(parents=True)
+    real_settings = real_rustup / "settings.toml"
+    real_settings.write_text(
+        'default_toolchain = "stable-healthy"\n', encoding="utf-8"
+    )
+
+    original_resolve = Path.resolve
+
+    def resolve_or_fail(self: Path, *args, **kwargs):
+        if self == unreadable:
+            raise PermissionError("cannot resolve toolchain")
+        return original_resolve(self, *args, **kwargs)
+
+    def deny_copyfile(src, dst, *args, **kwargs):
+        raise PermissionError("cannot read rustup settings")
+
+    monkeypatch.setattr(Path, "resolve", resolve_or_fail)
+    monkeypatch.setattr(conftest.shutil, "copyfile", deny_copyfile)
+
+    rustup_home = conftest._sandbox_rustup_home(tmp_path / "home", real_rustup)
+
+    sandbox_toolchains = rustup_home / "toolchains"
+    sandbox_toolchain = sandbox_toolchains / "stable-healthy"
+    assert sandbox_toolchain.is_dir()
+    assert sandbox_toolchain.resolve() == healthy.resolve()
+    assert not (sandbox_toolchains / "unreadable").exists()
+    assert not (rustup_home / "settings.toml").exists()
+
+
+def test_rustup_sandbox_skips_unreadable_home_and_toolchains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unreadable rustup directories must not abort collection.
+
+    Python 3.11 propagates ``PermissionError`` from ``Path.is_dir()`` when a
+    parent directory is unreadable, so both the rustup home and its
+    ``toolchains`` directory probe degrade to an empty sandbox.
+    """
+    from amussis import conftest
+
+    real_rustup = tmp_path / "real-home" / ".rustup"
+    (real_rustup / "toolchains" / "stable-probe" / "bin").mkdir(parents=True)
+    real_settings = real_rustup / "settings.toml"
+    settings_text = 'default_toolchain = "stable-probe"\n'
+    real_settings.write_text(settings_text, encoding="utf-8")
+
+    original_is_dir = Path.is_dir
+
+    def unreadable_home(self: Path) -> bool:
+        if self == real_rustup:
+            raise PermissionError("cannot stat rustup home")
+        return original_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", unreadable_home)
+    rustup_home = conftest._sandbox_rustup_home(tmp_path / "home-1", real_rustup)
+    assert rustup_home.is_dir()
+    assert not (rustup_home / "toolchains").exists()
+    assert not (rustup_home / "settings.toml").exists()
+
+    def unreadable_toolchains(self: Path) -> bool:
+        if self == real_rustup / "toolchains":
+            raise PermissionError("cannot stat rustup toolchains")
+        return original_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", unreadable_toolchains)
+    rustup_home = conftest._sandbox_rustup_home(tmp_path / "home-2", real_rustup)
+    assert not (rustup_home / "toolchains").exists()
+    assert (rustup_home / "settings.toml").read_text(
+        encoding="utf-8"
+    ) == settings_text
+
+
+def test_rustup_sandbox_survives_unavailable_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host that forbids directory links must still collect tests.
+
+    Windows without Developer Mode raises ``OSError`` for ``symlink_to``.
+    When the directory-junction fallback is unavailable too, the sandbox keeps
+    an empty ``toolchains`` directory and copied settings instead of aborting
+    ``pytest_configure``; Rust tool tests simply skip on that host.
+    """
+    from amussis import conftest
+
+    real_home = tmp_path / "real-home"
+    real_rustup = real_home / ".rustup"
+    real_toolchain = real_rustup / "toolchains" / "stable-probe"
+    (real_toolchain / "bin").mkdir(parents=True)
+    real_settings = real_rustup / "settings.toml"
+    settings_text = 'default_toolchain = "stable-probe"\n'
+    real_settings.write_text(settings_text, encoding="utf-8")
+
+    def deny_symlink(
+        self: Path, target: Path, *, target_is_directory: bool = False
+    ) -> None:
+        raise OSError("symlink privilege unavailable")
+
+    monkeypatch.setattr(conftest, "_REAL_RUSTUP_HOME", real_rustup)
+    monkeypatch.setattr(Path, "symlink_to", deny_symlink)
+    monkeypatch.setattr(
+        conftest,
+        "_windows_directory_junction",
+        lambda target, link: False,
+    )
+    environment = pytest.MonkeyPatch()
+    try:
+        fixture = conftest.isolated_user_environment.__wrapped__(
+            tmp_path / "fixture-case", environment
+        )
+        home = next(fixture)
+        try:
+            rustup_home = Path(os.environ["RUSTUP_HOME"])
+            assert rustup_home.is_relative_to(home)
+            assert not rustup_home.is_relative_to(real_home)
+            sandbox_toolchains = rustup_home / "toolchains"
+            assert sandbox_toolchains.is_dir()
+            assert not (sandbox_toolchains / "stable-probe").exists()
+            assert (rustup_home / "settings.toml").read_text(
+                encoding="utf-8"
+            ) == settings_text
+            assert real_settings.read_text(encoding="utf-8") == settings_text
+        finally:
+            fixture.close()
+        assert not home.exists()
+        assert real_settings.read_text(encoding="utf-8") == settings_text
+    finally:
+        environment.undo()
+
+
+def test_sandbox_tree_removal_preserves_link_targets(tmp_path: Path) -> None:
+    """Tearing down a sandbox must unlink links, never delete their targets.
+
+    ``shutil.rmtree`` recurses through a Windows directory junction and would
+    wipe the developer's real toolchain; sandbox cleanup removes link-like
+    entries as entries while the target tree survives intact.
+    """
+    from amussis import conftest
+
+    target = tmp_path / "real-toolchain"
+    (target / "bin").mkdir(parents=True)
+    sentinel = target / "bin" / "rustc"
+    sentinel.write_text("real toolchain\n", encoding="utf-8")
+    root = tmp_path / "sandbox-home"
+    (root / "toolchains").mkdir(parents=True)
+    link = root / "toolchains" / "stable"
+    conftest._link_toolchain_entry(link, target)
+    assert link.resolve() == target.resolve()
+
+    conftest.remove_sandbox_tree(root)
+
+    assert not root.exists()
+    assert sentinel.read_text(encoding="utf-8") == "real toolchain\n"
+
+
+def test_sandbox_tree_removal_does_not_descend_into_reparse_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Windows junction is a reparse point; cleanup must not traverse it.
+
+    The POSIX host simulates the Windows reparse attribute on a directory
+    containing a sentinel: cleanup treats it as a link entry and leaves the
+    contents alone, while descending would have deleted the sentinel the way
+    a real junction would wipe the developer's toolchain.
+    """
+    import stat
+    from types import SimpleNamespace
+
+    from amussis import conftest
+
+    root = tmp_path / "sandbox-home"
+    junction_like = root / "toolchains" / "stable"
+    junction_like.mkdir(parents=True)
+    sentinel = junction_like / "rustc"
+    sentinel.write_text("keep\n", encoding="utf-8")
+
+    original_lstat = os.lstat
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+    def lstat_with_reparse(path, *args, **kwargs):
+        result = original_lstat(path, *args, **kwargs)
+        if Path(path) == junction_like:
+            return SimpleNamespace(
+                st_mode=result.st_mode,
+                st_file_attributes=reparse_flag,
+                st_reparse_tag=getattr(result, "st_reparse_tag", 0),
+            )
+        return result
+
+    monkeypatch.setattr(conftest.os, "lstat", lstat_with_reparse)
+
+    conftest.remove_sandbox_tree(root)
+
+    assert sentinel.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_sandbox_tree_removal_restores_os_name_before_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fixture teardown must restore a test-patched ``os.name`` before Path use."""
+    from amussis import conftest
+
+    root = tmp_path / "sandbox-home"
+    (root / "toolchains").mkdir(parents=True)
+    (root / "toolchains" / "settings.toml").write_text("settings\n", encoding="utf-8")
+    original_os_name = os.name
+    monkeypatch.setattr(os, "name", "nt" if original_os_name != "nt" else "posix")
+
+    conftest.remove_sandbox_tree(root, restore_os_name=original_os_name)
+
+    assert os.name == original_os_name
+    assert not root.exists()
+
 
 @pytest.mark.skipif(
     os.name != "posix", reason="dir_fd and /proc/self/fd are POSIX-only"
@@ -1168,9 +1618,21 @@ def test_missing_hermetic_helper_fails_loudly(
     real_helper = suite_conftest._hermetic_state
     monkeypatch.setattr(suite_conftest, "_hermetic_state", None)
     monkeypatch.delenv("AMUSSIS_ALLOW_UNGUARDED_TESTS", raising=False)
+    watched = (
+        *suite_conftest._HOSTILE_ENV,
+        "AMUSSIS_OPERATOR_CONFIG",
+        *suite_conftest._USER_ENVIRONMENT_KEYS,
+    )
+    before = {name: os.environ.get(name) for name in watched}
+    previous_sandbox = suite_conftest._SESSION_SANDBOX
+    previous_snapshot = suite_conftest._USER_ENV_SNAPSHOT
     try:
         with pytest.raises(RuntimeError, match="unavailable"):
             suite_conftest.pytest_configure(None)  # type: ignore[arg-type]
     finally:
         # Restore before the autouse fixture teardown reads the helper.
         suite_conftest._hermetic_state = real_helper
+    after = {name: os.environ.get(name) for name in watched}
+    assert after == before
+    assert suite_conftest._SESSION_SANDBOX is previous_sandbox
+    assert suite_conftest._USER_ENV_SNAPSHOT is previous_snapshot

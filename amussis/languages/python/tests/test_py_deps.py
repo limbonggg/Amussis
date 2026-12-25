@@ -316,7 +316,14 @@ class TestEdgeCases:
         pkg.mkdir()
         (pkg / "__init__.py").write_text("")
         graph = build_dep_graph(pkg)
-        assert isinstance(graph, dict)
+        init = str(pkg / "__init__.py")
+        assert set(graph) == {init}
+        node = graph[init]
+        assert node["imports"] == set()
+        assert node["importers"] == set()
+        assert node["deferred_imports"] == set()
+        assert node["import_count"] == 0
+        assert node["importer_count"] == 0
 
     def test_multi_line_import(self, tmp_path):
         """AST-based parsing handles multi-line imports correctly."""

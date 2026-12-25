@@ -50,7 +50,7 @@ from amussis.languages._framework.base.types import (
     SignatureExtractionUnavailable,
 )
 from amussis.languages._framework.issue_factories import make_dupe_issues
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 from .shared_phases_helpers import (
     _COVERAGE_LOCK,
     _entries_to_issues,

@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import importlib
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from amussis.tests._hermetic_state import child_sandbox_env
 
 import amussis.engine.hook_registry as registry_mod
 from amussis.engine.detectors.test_coverage.mapping.imports import _parse_test_imports
@@ -27,6 +33,124 @@ def _clear_lang_hooks() -> None:
     """
     registry_state.clear_hooks()
     registry_mod._reset_bootstrap_state()
+
+
+def test_importing_a_detector_does_not_load_the_language_framework() -> None:
+    """The hook seam must stay lazy: no language module until a hook resolves.
+
+    ``hook_registry`` imported ``languages.framework`` at module scope, so
+    importing one detector (``test_coverage/_lang_loader``) loaded the
+    framework and its language plugins. The seam exists to keep that crossing
+    rare and budgeted, not to make every detector import pay it.
+    """
+    root = Path(__file__).resolve().parents[3]
+    code = (
+        "import json, sys\n"
+        "import amussis.engine.detectors.test_coverage._lang_loader\n"
+        "before = sorted(\n"
+        "    name for name in sys.modules\n"
+        "    if name == 'amussis.languages' or name.startswith('amussis.languages.')\n"
+        ")\n"
+        "from amussis.engine.hook_registry import resolve_lang_hook\n"
+        "resolve_lang_hook('python', 'test_coverage')\n"
+        "print(json.dumps({\n"
+        "    'before': before,\n"
+        "    'framework': 'amussis.languages.framework' in sys.modules,\n"
+        "}))\n"
+    )
+
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env={**os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    probe = json.loads(completed.stdout)
+    assert probe["before"] == []
+    assert probe["framework"] is True
+
+
+def test_framework_clear_after_resolve_rearms_bootstrap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A framework clear after a resolve re-arms language bootstrap.
+
+    Bootstrap state is keyed to the framework registry's clear epoch, so a
+    clear after any resolution resets the epoch and the next resolve runs
+    ``register_hooks`` again instead of serving a stale pre-clear result.
+    """
+    _clear_lang_hooks()
+    framework = importlib.import_module("amussis.languages.framework")
+    python_lang = importlib.import_module("amussis.languages.python")
+    real_register_hooks = python_lang.register_hooks
+    calls = {"n": 0}
+
+    def counting_register_hooks() -> None:
+        calls["n"] += 1
+        real_register_hooks()
+
+    monkeypatch.setattr(python_lang, "register_hooks", counting_register_hooks)
+    try:
+        first = resolve_lang_hook("python", "test_coverage")
+        assert first.status == "ok"
+        assert first.hook is not None
+        assert calls["n"] == 1
+
+        framework.clear()
+
+        second = resolve_lang_hook("python", "test_coverage")
+        assert second.status == "ok"
+        assert second.hook is not None
+        assert hasattr(second.hook, "parse_test_import_specs")
+        assert calls["n"] == 2, "clear must re-arm the bootstrap epoch"
+    finally:
+        _clear_lang_hooks()
+
+
+def test_framework_clear_before_first_resolve_resets_stale_bootstrap_state() -> None:
+    """Clearing the framework before first resolve resets stale bootstrap markers.
+
+    A fresh process seeds stale bootstrap state, imports and clears the
+    framework without resolving a hook, then resolves. The clear epoch is
+    owned by the framework registry, so the stale marker is dropped, Python
+    bootstraps, and a later clear re-arms it. Without the epoch check the stale
+    marker survives the pre-resolve clear and the hook is reported absent.
+    """
+    root = Path(__file__).resolve().parents[3]
+    code = (
+        "import importlib, json\n"
+        "import amussis.engine.hook_registry as hook_registry\n"
+        "hook_registry._BOOTSTRAPPED_LANGUAGES.add('python')\n"
+        "framework = importlib.import_module('amussis.languages.framework')\n"
+        "python_lang = importlib.import_module('amussis.languages.python')\n"
+        "calls = {'n': 0}\n"
+        "real = python_lang.register_hooks\n"
+        "def counting():\n"
+        "    calls['n'] += 1\n"
+        "    real()\n"
+        "python_lang.register_hooks = counting\n"
+        "framework.clear()\n"
+        "first = hook_registry.resolve_lang_hook('python', 'test_coverage')\n"
+        "framework.clear()\n"
+        "second = hook_registry.resolve_lang_hook('python', 'test_coverage')\n"
+        "print(json.dumps({\n"
+        "    'statuses': [first.status, second.status],\n"
+        "    'calls': calls['n'],\n"
+        "}))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env={**os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"statuses": ["ok", "ok"], "calls": 2}
 
 
 def test_get_lang_hook_lazy_loads_language_hooks() -> None:

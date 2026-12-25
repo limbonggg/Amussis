@@ -56,6 +56,55 @@ def test_typed_fallback_warns_once_per_key_and_value(caplog) -> None:
     assert "many" in caplog.text
 
 
+def test_unknown_config_key_warns_once(caplog) -> None:
+    config_schema._reset_typed_fallback_warnings_for_tests()
+    caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")
+
+    config_schema.ConfigView.from_mapping({"review_max_age_day": 7})
+    config_schema.ConfigView.from_mapping({"review_max_age_day": 8})
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "review_max_age_day" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "unknown config key" in caplog.text.lower()
+
+
+def test_effective_reports_coerced_and_invalid_values(caplog) -> None:
+    config_schema._reset_typed_fallback_warnings_for_tests()
+    caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")
+    view = config_schema.ConfigView.from_mapping(
+        {"review_max_age_days": "banana", "commit_pr": "42"}
+    )
+
+    assert view.effective("review_max_age_days") == (30, False, False)
+    assert view.effective("commit_pr") == (42, True, False)
+    assert "banana" in caplog.text
+
+
+def test_effective_target_strict_score_matches_consumer_coercion() -> None:
+    for stored, expected, usable, clamped in [
+        (92.5, 92.5, True, False),
+        ("90", 90.0, True, False),
+        (85.5, 85.5, True, False),
+        ("85.5", 85.5, True, False),
+        (150, 100.0, False, True),
+        (-5, 0.0, False, True),
+        (float("inf"), 85.0, False, False),
+        ("inf", 100.0, False, True),
+        ("banana", 85.0, False, False),
+    ]:
+        view = config_schema.ConfigView.from_mapping({"target_strict_score": stored})
+        effective = view.effective("target_strict_score")
+        assert effective == (expected, usable, clamped)
+        assert effective[0] == config_schema.coerce_target_score(stored)
+        assert view.target_strict_score == effective[0]
+        assert isinstance(view.target_strict_score, float)
+
+
 def test_typed_wrong_type_warns_and_uses_schema_default(caplog) -> None:
     config_schema._reset_typed_fallback_warnings_for_tests()
     caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")

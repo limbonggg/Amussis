@@ -75,8 +75,8 @@ def _legacy_payload(state: dict) -> dict:
     }
 
 def _gap(text: str) -> str:
-    match = re.search(r"Strict gap: (-?[0-9.]+) pts", text)
-    assert match, f"no strict gap printed in: {text}"
+    match = re.search(r"Strict vs lenient: (-?[0-9.]+) pts", text)
+    assert match, f"no strict vs lenient gap printed in: {text}"
     return match.group(1)
 
 

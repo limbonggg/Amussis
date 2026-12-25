@@ -151,21 +151,25 @@ def test_sync_plan_after_import_no_living_plan(monkeypatch) -> None:
     assert outcome.status == "skipped"
 
 
-def test_protected_review_issue_ids_for_import_reads_living_plan(monkeypatch, tmp_path) -> None:
-    plan_path = tmp_path / "plan.json"
-    monkeypatch.setattr(import_cmd_mod, "plan_path_for_state", lambda _path: plan_path)
-    monkeypatch.setattr(import_cmd_mod, "has_living_plan", lambda _path, **_kw: True)
-    monkeypatch.setattr(
-        import_cmd_mod,
-        "load_plan",
-        lambda _path, **_kw: {
+def test_protected_review_issue_ids_for_import_reads_the_embedded_plan() -> None:
+    document = {
+        "plan": {
             "epic_triage_meta": {"protected_review_issue_ids": ["review::held"]}
         },
-    )
+    }
 
     assert import_cmd_mod._protected_review_issue_ids_for_import(
-        tmp_path / "state.json"
+        document
     ) == {"review::held"}
+
+
+def test_protected_review_issue_ids_for_import_refuses_a_corrupt_record() -> None:
+    from amussis.base.exception_sets import PlanGateBlockedError
+
+    document = {"plan": {"epic_triage_meta": {"protected_review_issue_ids": 5}}}
+
+    with pytest.raises(PlanGateBlockedError):
+        import_cmd_mod._protected_review_issue_ids_for_import(document)
 
 
 def test_sync_plan_after_import_marks_subjective_review_complete_for_current_scan(

@@ -825,6 +825,31 @@ class TestRenderQueueHeaderWorkflow:
         assert "Queue: 1 item" in output
         assert "Queue cleared" not in output
 
+    def test_backlog_header_names_the_backlog(self, capsys):
+        from amussis.app.commands.next.render_support import (
+            render_queue_header,
+        )
+        queue = {
+            "total": 2,
+            "items": [{"id": "f1", "kind": "issue"}],
+        }
+        render_queue_header(queue, explain=False, command_name="backlog")
+        output = capsys.readouterr().out
+        assert "Backlog: 2 items" in output
+        assert "Queue:" not in output
+
+    def test_next_header_keeps_the_queue_name(self, capsys):
+        from amussis.app.commands.next.render_support import (
+            render_queue_header,
+        )
+        queue = {
+            "total": 2,
+            "items": [{"id": "f1", "kind": "issue"}],
+        }
+        render_queue_header(queue, explain=False, command_name="next")
+        output = capsys.readouterr().out
+        assert "Queue: 2 items" in output
+
     def test_header_shows_count_for_real_items(self, capsys):
         from amussis.app.commands.next.render_support import (
             render_queue_header,

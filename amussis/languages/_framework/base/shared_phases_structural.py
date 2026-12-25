@@ -43,7 +43,7 @@ from amussis.languages._framework.issue_factories import (
     make_satd_issues,
     make_single_use_issues,
 )
-from amussis.state_io import Issue
+from amussis.engine.contracts.issues import Issue
 
 StructuralPhaseRunner = Callable[
     [Path, LangRuntimeContract],

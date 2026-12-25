@@ -182,6 +182,9 @@ def _select_variable_weight(font, path: str, *, bold: bool):
     return font
 
 
+# Legacy Pillow fallback: hosts that manually install a Pillow older than the
+# `scorecard` extra's Pillow>=13 floor can still land on the default Latin-1
+# bitmap font, whose text must be normalized before measuring or drawing.
 _BITMAP_ASCII_EQUIVALENTS = {
     "≥": ">=",
     "–": "-",
@@ -191,7 +194,10 @@ _BITMAP_ASCII_EQUIVALENTS = {
 
 
 def _bitmap_latin1_text(text):
-    """Return text the Latin-1 bitmap font can encode, without dropping codepoints."""
+    """Return text the Latin-1 bitmap font can encode, without dropping codepoints.
+
+    Only reached through the legacy bitmap fallback below.
+    """
     if not isinstance(text, str):
         return text
     normalized: list[str] = []
@@ -217,6 +223,9 @@ class _Latin1BitmapFontAdapter:
     older ``getsize``/``getmask`` protocol, while newer Pillow versions may add
     modern metric methods to the same core font. Normalizing inside the adapter
     keeps wrapping, alignment, and rendered glyphs on exactly the same text.
+
+    This path only runs when a host manually installs a Pillow older than the
+    ``scorecard`` extra's Pillow>=13 floor.
     """
 
     def __init__(self, font):
@@ -277,7 +286,11 @@ class _Latin1BitmapFontAdapter:
 
 
 def _is_latin1_only_font(font) -> bool:
-    """Probe public metrics for the bitmap core's Latin-1 encoding failure."""
+    """Probe public metrics for the bitmap core's Latin-1 encoding failure.
+
+    Legacy compatibility for hosts running Pillow older than the declared
+    scorecard floor.
+    """
     for method_name in ("getlength", "getsize", "getbbox"):
         measure = getattr(font, method_name, None)
         if measure is None:
@@ -293,6 +306,7 @@ def _is_latin1_only_font(font) -> bool:
 
 
 def _adapt_default_font(font):
+    """Wrap legacy Latin-1 default fonts; modern fonts pass through unchanged."""
     if _is_latin1_only_font(font):
         return _Latin1BitmapFontAdapter(font)
     return font
@@ -323,7 +337,8 @@ def load_font(
             continue
         return _select_variable_weight(font, resolved, bold=bold)
     # Last resort: Pillow 10.1+ can scale its built-in default font to the
-    # requested size; older Pillow degrades to the fixed-size bitmap font.
+    # requested size; older Pillow (below the scorecard extra's Pillow>=13
+    # floor) degrades to the fixed-size bitmap font adapted below.
     try:
         return image_font_mod.load_default(size=pixel_size)
     except TypeError:

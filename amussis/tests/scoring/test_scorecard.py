@@ -30,6 +30,7 @@ from amussis.app.output.scorecard_parts.meta import (
 )
 from amussis.app.output.scorecard_parts.theme import SURFACE_BORDER, scale
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import BoundedCompletedProcess
 
 
@@ -81,8 +82,9 @@ class TestScaleHelper:
         assert scale(0) == 0
 
     def test_float_truncated_to_int(self):
-        result = scale(5)
-        assert isinstance(result, int)
+        result = scale(5.9)
+        assert result == 11
+        assert type(result) is int
 
     def test_scale_factor_is_2(self):
         """Verify the module-level SCALE constant is 2 for retina."""
@@ -399,6 +401,34 @@ class TestGetProjectName:
         )
         assert resolve_project_name(get_project_root()) == get_project_root().name
 
+    def test_gh_unsafe_shim_falls_back_to_git_remote(self, monkeypatch):
+        meta = self._patch_resolution(
+            monkeypatch, gh="/usr/bin/gh", git="/usr/bin/git"
+        )
+
+        def mock_run_bounded(cmd, **kw):
+            if cmd[0] == "/usr/bin/gh":
+                raise UnsafeToolInvocationError(
+                    "batch shim invocation refused: argv[1] contains '&'"
+                )
+            return BoundedCompletedProcess(
+                cmd, 0, "git@github.com:myuser/myrepo.git\n", ""
+            )
+
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
+        assert resolve_project_name(get_project_root()) == "myuser/myrepo"
+
+    def test_git_unsafe_shim_uses_folder_name(self, monkeypatch):
+        meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
+
+        def mock_run_bounded(cmd, **kw):
+            raise UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            )
+
+        monkeypatch.setattr(meta, "run_bounded", mock_run_bounded)
+        assert resolve_project_name(get_project_root()) == get_project_root().name
+
 class TestGetPackageVersion:
     def test_uses_installed_package_metadata(self):
         from importlib.metadata import PackageNotFoundError
@@ -524,7 +554,11 @@ def _stub_scorecard_metadata(monkeypatch, project_name="owner/demo"):
     )
 
 class _LegacyLatin1Font:
-    """Pillow 9 default-font protocol: Latin-1, no modern metric methods."""
+    """Pillow 9 default-font protocol: Latin-1, no modern metric methods.
+
+    Simulates hosts that run a Pillow older than the ``scorecard`` extra's
+    Pillow>=13 floor, where the production bitmap fallback stays active.
+    """
 
     def __init__(self, delegate):
         self._delegate = delegate
@@ -564,6 +598,7 @@ class _LegacyLatin1Font:
 
 
 def _install_legacy_latin1_default_font(monkeypatch):
+    """Simulate Pillow 9's default font and ImageDraw protocol on modern Pillow."""
     image_font_mod = pytest.importorskip("PIL.ImageFont")
     image_draw_mod = pytest.importorskip("PIL.ImageDraw")
     import amussis.app.output.scorecard_parts.theme as theme_mod

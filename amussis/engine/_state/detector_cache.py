@@ -23,18 +23,63 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.backup_rotation import read_document_text
+from amussis.engine._state.persistence_io import _is_json_backend_forced
 from amussis.engine._state.persistence_paths import detector_cache_path
 from amussis.engine._state.schema_scores import json_default
+from amussis.engine._state.sqlite_support import is_sqlite_eligible, state_db_path
 
 __all__ = ["load_detector_cache", "save_detector_cache"]
 
 _DETECTOR_CACHE_FORMAT_VERSION = 2
+
+logger = logging.getLogger(__name__)
+
+# One caveat per state document per process: every scan loads this cache,
+# and repeating the caveat per language would train operators to ignore it.
+_CACHE_CAVEAT_LOGGED: set[Path] = set()
+
+
+def _log_cache_caveat_beside_state(state_path: Path) -> None:
+    """Log once at INFO that a loaded cache is no more trusted than the checkout.
+
+    The cache fingerprint is computed over the cache's own payload, so it
+    detects corruption but not tampering. A tree that ships both a state
+    document and a cache can fabricate both consistently, so the caveat is
+    attached whenever a non-empty cache loads beside persisted state.
+    """
+    candidates: list[Path] = []
+    json_forced = _is_json_backend_forced()
+    for root in (state_path, state_path.with_name("state.json")):
+        candidates.append(root)
+        if not json_forced and is_sqlite_eligible(root):
+            candidates.append(state_db_path(root))
+    state_document = next(
+        (candidate for candidate in candidates if candidate.is_file()),
+        None,
+    )
+    if state_document is None:
+        return
+    key = state_document.resolve()
+    if key in _CACHE_CAVEAT_LOGGED:
+        return
+    _CACHE_CAVEAT_LOGGED.add(key)
+    logger.info(
+        "Loading detector cache %s beside persisted state %s: .amussis/ artifacts "
+        "are input, not authority. The cache is validated only as JSON with the "
+        "expected format version; its fingerprint is compared at save time to "
+        "skip an unchanged rewrite, so it catches accidental corruption, not "
+        "tampering. Results are only as trustworthy as the checkout that "
+        "produced them.",
+        detector_cache_path(state_path),
+        state_document,
+    )
 
 
 def _lang_key(lang: str | None) -> str:
@@ -135,12 +180,15 @@ def load_detector_cache(
     if wanted is not None:
         subtree = detectors.get(wanted)
         fingerprint = fingerprints.get(wanted, "")
+        if isinstance(subtree, dict) and subtree:
+            _log_cache_caveat_beside_state(state_path)
         return (
             _detector_first({wanted: subtree}) if isinstance(subtree, dict) else {},
             fingerprint if isinstance(fingerprint, str) else "",
         )
     if not detectors:
         return {}, ""
+    _log_cache_caveat_beside_state(state_path)
     return _detector_first(detectors), _envelope_fingerprint(envelope)
 
 

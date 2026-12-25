@@ -26,10 +26,15 @@ def test_dict_key_visitor_handles_basic_writes_and_reads_without_crashing():
 def update():
     state = {}
     state["x"] = 1
-    return state.get("x")
+    state.get("x")
+    return state["y"]
 """
     visitor = DictKeyVisitor("sample.py")
     visitor.visit(ast.parse(source))
 
-    assert isinstance(visitor._issues, list)
-    assert isinstance(visitor._dict_literals, list)
+    # ``x`` was written before both reads, so only the phantom ``y`` is an
+    # issue -- the consistent read stays silent.
+    assert [(i["kind"], i["variable"], i["key"], i["line"]) for i in visitor._issues] == [
+        ("phantom_read", "state", "y", 6)
+    ]
+    assert visitor._dict_literals == []

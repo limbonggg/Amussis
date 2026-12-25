@@ -338,7 +338,11 @@ def test_scan_without_unused_linter_records_gap_and_keeps_open_findings(
     assert "ruff check" in remediation
 
     potentials = payload["potentials"]["python"]
-    assert "unused" not in potentials
+    # The refused run publishes no new measurement, but the prior complete
+    # headline is retained: it stays eligible until a later confirmed full run
+    # replaces it (docs/scoring.md), so scoring keeps the known denominator
+    # instead of synthesizing a pessimistic one from the open finding.
+    assert potential_value(potentials["unused"]) == 1
     assert potential_value(potentials["smells"]) == 1
 
     assert payload["diff"]["auto_resolved"] == 0

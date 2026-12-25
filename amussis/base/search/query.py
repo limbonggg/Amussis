@@ -9,11 +9,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from amussis.base.coercions import json_default
 from amussis.base.config import config_for_query, load_config
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.output.write_result import write_text_result
 from amussis.base.output.contract import OutputResult
-from amussis.state_io import json_default
 
 logger = logging.getLogger(__name__)
 

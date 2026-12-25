@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import adjust_potential
 from amussis.languages._framework.base.smell_contracts import (
     normalize_smell_entries,
@@ -16,7 +16,6 @@ import amussis.languages.typescript.detectors.react.context as react_context_mod
 import amussis.languages.typescript.detectors.react.hook_bloat as react_hook_bloat_mod
 import amussis.languages.typescript.detectors.react.state_sync as react_state_sync_mod
 import amussis.languages.typescript.detectors.smells as smells_detector_mod
-from amussis.state_io import Issue
 
 
 def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:

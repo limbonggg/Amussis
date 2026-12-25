@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     build_child_env,
     prepare_spawn_command,
     resolve_tool_path,
@@ -395,12 +396,10 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
             scan_root=root,
         )
     except subprocess.TimeoutExpired:
-        _warn_gitignore_unavailable(
-            root,
-            f"git ls-files timed out after {_GITIGNORE_TIMEOUT_SECONDS} seconds",
-        )
+        reason = f"git ls-files timed out after {_GITIGNORE_TIMEOUT_SECONDS} seconds"
+        _warn_gitignore_unavailable(root, reason)
         return None
-    except OSError as exc:
+    except (OSError, UnsafeToolInvocationError) as exc:
         _warn_gitignore_unavailable(root, str(exc))
         return None
     if getattr(result, "truncated", False):

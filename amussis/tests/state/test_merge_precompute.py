@@ -340,6 +340,30 @@ def test_ignore_set_prefix_matches_via_metadata_fingerprint():
     assert matcher.match(issue["id"], issue["file"]) is None
 
 
+def test_suppression_fingerprint_ignores_bandit_column():
+    issue = {
+        "id": "security::src/a.py::security::B602::abc",
+        "detector": "security",
+        "file": "src/a.py",
+        "summary": "bandit",
+        "detail": {
+            "kind": "B602",
+            "source": "bandit",
+            "line": 10,
+            "col": 2,
+            "content": "token = 'x'",
+            "severity": "high",
+        },
+    }
+    shifted = {
+        **issue,
+        "detail": {**issue["detail"], "col": 40},
+    }
+    assert issue_suppression_fingerprint(issue) == issue_suppression_fingerprint(
+        shifted
+    )
+
+
 def test_ignore_set_path_pattern_respects_segment_boundary():
     matcher = IgnoreSet(["vendor"])
     assert matcher.match("x", "vendor/lib.py") == "vendor"

@@ -14,9 +14,12 @@ arguments — for a PE executable an ``&`` inside an argument is data.
 The one shell-mediated subcase is a ``.cmd``/``.bat`` shim, which
 :func:`prepare_spawn_command` must route through ``cmd.exe``. No
 literal-argv guarantee exists there, so a shim invocation whose
-arguments carry cmd.exe metacharacters (``& | < > ^ % "`` or CR/LF) is
-refused instead of spawned. ``%`` is included because ``cmd.exe``
-expands ``%VAR%`` even inside double quotes.
+arguments carry cmd.exe syntax is refused instead of spawned: ``% ! "``
+and control characters are hazardous even inside double quotes, while
+``& | < > ^`` are hazardous when unquoted; ``; , =`` batch-parameter
+delimiters and ``( )`` parentheses are double-quoted by the shim builders.
+The rule is shared with :mod:`amussis.base.exec_resolution` through
+:func:`shim_argv_hazard` and :func:`is_batch_shim`.
 
 Before (Windows, hostile filename ``x&calc.exe&.cpp``): the string
 runner produced ``cmd.exe /d /s /c "... 'x&calc.exe&.cpp'"`` — the
@@ -38,7 +41,6 @@ resolving every bare pipeline token belongs to the shared runner.
 from __future__ import annotations
 
 import logging
-import ntpath
 import subprocess  # nosec B404
 from collections.abc import Callable
 from pathlib import Path
@@ -49,13 +51,25 @@ from amussis.base.discovery.file_paths import (
     resolve_scan_file,
 )
 from amussis.base.discovery.source import get_exclusions
-from amussis.base.exec_resolution import build_child_env
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    build_child_env,
+    is_batch_shim,
+    shim_argv_hazard,
+)
+from amussis.base.process_runner import DEFAULT_MAX_OUTPUT_BYTES
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
     tool_execution_refusal,
 )
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
-from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+from amussis.languages._framework.generic_parts.tool_result import (
+    ToolRunResult,
+    output_preview,
+)
+from amussis.languages._framework.generic_parts.tool_runner import (
+    output_truncated_message,
+)
 # Spawn seam is looked up on the shared runner module at call time, so
 # fakes patching ``tool_runner.run_bounded``/``resolve_tool_path`` (the
 # seam ``run_tool_result`` tests use) intercept this argv route too.
@@ -63,20 +77,6 @@ from amussis.languages._framework.generic_parts import tool_runner as _tool_runn
 
 ToolParser = Callable[[str, Path], list[dict] | tuple[list[dict], dict]]
 logger = logging.getLogger(__name__)
-
-
-_CMD_META_CHARS = frozenset('&|<>^%"\r\n')
-
-
-def _is_batch_shim(path: str) -> bool:
-    return ntpath.splitext(path)[1].lower() in {".cmd", ".bat"}
-
-
-def _output_preview(output: str, *, limit: int = 160) -> str:
-    text = " ".join(output.split())
-    if len(text) <= limit:
-        return text
-    return f"{text[:limit].rstrip()}..."
 
 
 def run_tool_argv(
@@ -110,9 +110,7 @@ def run_tool_argv(
             message=f"tool {tool!r} not found outside the scanned tree",
         )
     argv = [resolved, *args]
-    if _is_batch_shim(resolved) and any(
-        char in _CMD_META_CHARS for arg in argv for char in arg
-    ):
+    if is_batch_shim(resolved) and shim_argv_hazard(argv) is not None:
         return ToolRunResult(
             entries=[],
             status="error",
@@ -143,12 +141,23 @@ def run_tool_argv(
         return ToolRunResult(
             entries=[], status="error", error_kind="tool_timeout", message=str(exc)
         )
+    except UnsafeToolInvocationError as exc:
+        return ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind="unsafe_tool_invocation",
+            message=(
+                f"{exc}; use a native executable instead of a .cmd/.bat shim"
+            ),
+        )
     if getattr(result, "truncated", False):
         return ToolRunResult(
             entries=[],
             status="error",
             error_kind="output_truncated",
-            message="tool output exceeded the size cap and was truncated",
+            message=output_truncated_message(
+                tool=tool, max_output_bytes=DEFAULT_MAX_OUTPUT_BYTES
+            ),
             returncode=result.returncode,
         )
     stdout = result.stdout or ""
@@ -169,7 +178,7 @@ def run_tool_argv(
         parsed: object = parser(parse_input, scan_root)
     except ToolParserError as exc:
         logger.debug("Parser decode error for tool output: %s", exc)
-        preview = _output_preview(combined)
+        preview = output_preview(combined)
         return ToolRunResult(
             entries=[],
             status="error",
@@ -179,7 +188,7 @@ def run_tool_argv(
         )
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         logger.debug("Skipping tool output due to parser exception: %s", exc)
-        preview = _output_preview(combined)
+        preview = output_preview(combined)
         return ToolRunResult(
             entries=[],
             status="error",
@@ -212,9 +221,17 @@ def run_tool_argv(
             message="parser returned non-list output",
             returncode=result.returncode,
         )
+    if not all(isinstance(entry, dict) for entry in parsed_entries):
+        return ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind="parser_shape_error",
+            message="parser returned non-object entries",
+            returncode=result.returncode,
+        )
     if not parsed_entries:
         if result.returncode not in (0, None):
-            preview = _output_preview(combined)
+            preview = output_preview(combined)
             return ToolRunResult(
                 entries=[],
                 status="error",

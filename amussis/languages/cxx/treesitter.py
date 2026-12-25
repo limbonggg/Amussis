@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
+from amussis.engine.contracts.issues import Issue
 from amussis.languages._framework import treesitter
 from amussis.languages._framework.base.types import (
     DetectorPhase,
@@ -28,7 +29,6 @@ from amussis.languages.cxx.compile_commands import (
     load_compile_commands,
 )
 from amussis.languages.cxx.extractors import CXX_SOURCE_EXTENSIONS
-from amussis.state_io import Issue
 
 logger = logging.getLogger(__name__)
 

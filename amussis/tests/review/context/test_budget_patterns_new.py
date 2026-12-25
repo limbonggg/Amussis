@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import ast
 
+from amussis.intelligence.review.context_holistic.budget.derivations import (
+    _AbstractionsCollector,
+    _collect_tree_derivations,
+)
 from amussis.intelligence.review.context_holistic.budget.patterns_enums import (
     _census_type_strategies,
     _collect_enum_defs,
@@ -353,6 +357,23 @@ class TestFindEnumBypass:
         results = _find_enum_bypass(trees, defs)
         usage_hits = [r for r in results if "usage" in r["file"]]
         assert usage_hits == []
+
+
+def test_derivation_collection_keeps_only_equality_constant_compares() -> None:
+    content = (
+        "if x == 'active':\n    pass\n"
+        "if x > 'active':\n    pass\n"
+        "if x == y:\n    pass\n"
+        "if y < x < z:\n    pass\n"
+    )
+    col = _AbstractionsCollector()
+
+    _collect_tree_derivations(
+        col, "/fake/usage.py", "fake/usage.py", _parse(content)
+    )
+
+    summary = col.file_derivations["/fake/usage.py"]
+    assert summary.enum_compares == [(("active",), 1)]
 
 
 class TestCensusTypeStrategies:

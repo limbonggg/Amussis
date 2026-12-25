@@ -23,6 +23,9 @@ from amussis.app.commands.scan.plan_reconcile import (
     load_scan_false_positive_skip_ids, peek_scan_deferred,
     reconcile_plan_post_scan as _reconcile_plan_post_scan_impl,
 )
+from amussis.app.commands.scan.state_carry import (
+    _carry_scan_accumulated_state as _carry_scan_accumulated_state,
+)
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, save_config as _save_config, target_strict_score_from_config
 from amussis.base.discovery.file_paths import rel
@@ -83,7 +86,6 @@ def print_scope_narrowing_disclosure(message: str | None) -> None:
     if message:
         print(colorize(f"  ! {message}", "yellow"))
 
-_ISSUE_STATE_KEYS = frozenset({"work_items", "issues"})
 
 class ScanStateContractError(ValueError):
     """Raised when persisted scan state violates required runtime contracts."""
@@ -328,25 +330,6 @@ class ScanNoiseSnapshot:
     budget_warning: str | None
     hidden_by_detector: dict[str, int]
     hidden_total: int
-
-def _carry_scan_accumulated_state(
-    runtime: ScanRuntime,
-    fresh: StateModel,
-) -> None:
-    """Re-apply this invocation's in-memory changes onto the on-disk document.
-
-    The merge reloads state under the lock so a concurrent writer's update is not
-    lost. That reload would also drop what this scan built up in memory before the
-    merge, so every non-issue key that differs from ``state_baseline`` (the
-    document as loaded, before the scan touched it) is copied forward. Issue maps
-    are excluded: ``merge_scan`` merges into the on-disk copy on purpose.
-    """
-    baseline = runtime.state_baseline
-    for key, value in runtime.state.items():
-        if key in _ISSUE_STATE_KEYS or key == "plan":
-            continue
-        if key not in baseline or baseline[key] != value:
-            fresh[key] = value
 
 def _apply_assessment_reset(payload: dict, *, source: str, now: str) -> None:
     """Apply a standard reset mutation to a single subjective assessment payload.

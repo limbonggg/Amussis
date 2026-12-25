@@ -25,10 +25,7 @@ __all__ = [
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
-from amussis.engine.contracts.issues import (
-    Issue,
-    utc_now,
-)
+from amussis.engine.contracts.issues import Issue, utc_now
 from amussis.engine.contracts.state_reads import preserve_integrity_target
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._state.schema import (
@@ -71,6 +68,7 @@ def open_scope_breakdown(
 
 
 _FINGERPRINT_EXCLUDED_DETAIL_KEYS = {
+    "col",
     "column",
     "end_column",
     "end_line",

@@ -36,13 +36,13 @@ class TestIsTsFacade:
         f = tmp_path / "types.ts"
         f.write_text("export type { MyType } from './types';\n")
         result = detect_ts_facade(str(f))
-        assert result is not None
+        assert result == {"imports_from": ["./types"], "loc": 1}
 
     def test_comments_allowed(self, tmp_path):
         f = tmp_path / "index.ts"
         f.write_text("// Re-exports\nexport { foo } from './module';\n")
         result = detect_ts_facade(str(f))
-        assert result is not None
+        assert result == {"imports_from": ["./module"], "loc": 2}
 
     def test_empty_file_not_facade(self, tmp_path):
         f = tmp_path / "empty.ts"

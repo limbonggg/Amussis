@@ -57,13 +57,6 @@ from amussis.languages._framework.tiers import (
     format_tier_summary,
     summarize_tiers,
 )
-from amussis.languages._framework.base.signal_patterns import (
-    AUTH_GUARD_TOKEN_RE,
-    AUTH_LOOKUP_TOKEN_RE,
-    DEPRECATION_MARKER_RE,
-    MIGRATION_TODO_RE,
-    SERVICE_ROLE_TOKEN_RE,
-)
 
 load_all = _discovery_mod.load_all
 
@@ -106,6 +99,11 @@ def register_clear_listener(listener: Callable[[], None]) -> None:
 def clear() -> None:
     """Full registry reset: registrations, load flags, load errors, hooks."""
     _registry_state.clear()
+
+
+def registry_epoch() -> int:
+    """Return the clear epoch; every full :func:`clear` advances it."""
+    return _registry_state.registry_epoch()
 
 
 def shared_phase_labels() -> set[str]:
@@ -344,6 +342,7 @@ __all__ = [
     "all_items",
     "clear",
     "clear_hooks",
+    "registry_epoch",
     "register_clear_listener",
     "get_hook",
     "get_load_errors",

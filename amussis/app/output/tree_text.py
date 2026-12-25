@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.output.pluralize import pluralize
+from amussis.base.output.terminal import safe_display
 
 
 def _aggregate(node: dict) -> dict:
@@ -42,10 +43,12 @@ def _render_leaf_node(
         parts.append(f"⚠{issues}")
     if coupling > 10:
         parts.append(f"c:{coupling}")
-    lines.append(f"{prefix}{node['name']}  ({', '.join(parts)})")
+    name = safe_display(node["name"], limit=0)
+    lines.append(f"{prefix}{name}  ({', '.join(parts)})")
     if detail and node.get("issue_summaries"):
         for summary in node["issue_summaries"]:
-            lines.append(f"{prefix}  → {summary}")
+            cleaned = safe_display(summary, limit=0)
+            lines.append(f"{prefix}  → {cleaned}")
     return True
 
 
@@ -73,7 +76,7 @@ def _render_branch_node(
         return False
 
     lines.append(
-        f"{prefix}{node['name']}/  "
+        f"{prefix}{safe_display(node['name'], limit=0)}/  "
         f"({pluralize(agg['files'], 'file')}, {agg['loc']:,} LOC, "
         f"{pluralize(agg['issues'], 'issue')})"
     )

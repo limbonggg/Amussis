@@ -1075,6 +1075,10 @@ class TestCompletionReplayFidelity:
                 return True
 
         monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.delenv("CLICOLOR", raising=False)
+        # The escape sequences this replays are the premise: state a
+        # colour-capable terminal instead of inheriting the runner's TERM.
+        monkeypatch.setenv("TERM", "xterm-256color")
         tty = _TtyStdout()
         monkeypatch.setattr(sys, "stdout", tty)
         return tty

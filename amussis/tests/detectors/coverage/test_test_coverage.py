@@ -26,6 +26,7 @@ from amussis.engine.detectors.test_coverage.mapping.imports import (
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 from amussis.engine.detectors.test_coverage.io import (
     clear_coverage_read_warning_cache_for_tests,
+    coverage_read_scope,
 )
 from amussis.engine.detectors.test_coverage.metrics import _file_loc
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
@@ -456,6 +457,32 @@ class TestParseTestImports:
         }
         result = _parse_test_imports(tf, prod, prod_by_module)
         assert prod_path in result
+
+    def test_python_resolution_index_built_once_per_scan(self, tmp_path, monkeypatch):
+        """One read pass shares its production index across every test file."""
+        import amussis.languages.python.test_coverage as py_tc
+
+        builds: list[set[str]] = []
+        real = py_tc.build_resolution_index
+
+        def counting(production_files: set[str]):
+            builds.append(production_files)
+            return real(production_files)
+
+        monkeypatch.setattr(py_tc, "build_resolution_index", counting)
+        first = _write_file(tmp_path, "test_a.py", "import alpha\n")
+        second = _write_file(tmp_path, "test_b.py", "import beta\n")
+        alpha = _write_file(tmp_path, "alpha.py", "value = 1\n")
+        beta = _write_file(tmp_path, "beta.py", "value = 2\n")
+        production = {alpha, beta}
+        prod_by_module = {"alpha": alpha, "beta": beta}
+
+        with coverage_read_scope():
+            assert _parse_test_imports(first, production, prod_by_module) == {alpha}
+            assert _parse_test_imports(second, production, prod_by_module) == {beta}
+
+        assert len(builds) == 1
+        assert builds[0] is production
 
 
 class TestGetTestFilesForProd:

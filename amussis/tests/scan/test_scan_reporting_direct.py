@@ -147,11 +147,89 @@ def test_show_score_delta_prints_scores_and_wontfix_gap(monkeypatch, capsys):
         prev_verified=78.0,
     )
     out = capsys.readouterr().out
-    assert "overall 90/100" in out
-    assert "objective 88/100" in out
-    assert "strict 80/100" in out
-    assert "verified 79/100" in out
+    assert "overall 90.0/100" in out
+    assert "objective 88.0/100" in out
+    assert "strict 80.0/100" in out
+    assert "verified 79.0/100" in out
     assert "gap between overall and strict" in out
+
+
+def test_show_score_delta_renders_blocker_warning_beside_target(monkeypatch, capsys):
+    monkeypatch.setattr(
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
+        lambda _state: state_mod.ScoreSnapshot(
+            overall=90.0,
+            objective=88.0,
+            strict=90.0,
+            verified=89.0,
+        ),
+    )
+    state = {
+        "stats": {"open": 1, "total": 5, "wontfix": 0},
+        "scan_count": 5,
+        "work_items": {
+            "security::a.py::sqli": {
+                "status": "open",
+                "detector": "security",
+                "tier": 2,
+                "file": "a.py",
+            },
+        },
+    }
+
+    scan_reporting_summary_mod.show_score_delta(
+        state,
+        prev_overall=89.0,
+        prev_objective=87.0,
+        prev_strict=89.0,
+        prev_verified=88.0,
+        target_strict=85.0,
+    )
+
+    out = capsys.readouterr().out
+    assert "1 blocker still open" in out
+    assert "Strict target: 85.0/100" in out
+    assert "above target" not in out
+    assert "on target" not in out
+
+
+def test_show_score_delta_without_blockers_keeps_the_nudge(monkeypatch, capsys):
+    monkeypatch.setattr(
+        scan_reporting_summary_mod,
+        "measured_score_snapshot",
+        lambda _state: state_mod.ScoreSnapshot(
+            overall=90.0,
+            objective=88.0,
+            strict=90.0,
+            verified=89.0,
+        ),
+    )
+    state = {
+        "stats": {"open": 1, "total": 5, "wontfix": 0},
+        "scan_count": 5,
+        "work_items": {
+            "smells::a.py::style": {
+                "status": "open",
+                "detector": "smells",
+                "tier": 3,
+                "file": "a.py",
+            },
+        },
+    }
+
+    scan_reporting_summary_mod.show_score_delta(
+        state,
+        prev_overall=89.0,
+        prev_objective=87.0,
+        prev_strict=89.0,
+        prev_verified=88.0,
+        target_strict=85.0,
+    )
+
+    out = capsys.readouterr().out
+    assert "Strict 90.0 — target 85.0 reached!" in out
+    assert "blocker" not in out
 
 
 def test_show_score_delta_prints_legend_on_first_scan(monkeypatch, capsys):
@@ -256,7 +334,7 @@ def test_show_score_delta_prints_scores_without_open_breakdown(monkeypatch, caps
         prev_verified=90.0,
     )
     out = capsys.readouterr().out
-    assert "overall 95/100" in out
+    assert "overall 95.0/100" in out
     assert "open (in-scope)" not in out
 
 
@@ -621,6 +699,100 @@ def test_show_score_integrity_surfaces_reduced_score_confidence(capsys):
     assert "bandit is not installed" in out
 
 
+def test_show_score_integrity_names_reduced_detector_and_weight_share(capsys):
+    """The scan text names the reduced detector and its share, not just %."""
+    from amussis.engine._scoring.policy.core import DIMENSIONS
+
+    detectors = {
+        "structural": {"status": "full", "confidence": 1.0},
+        "security": {"status": "full", "confidence": 1.0},
+        "dupes": {"status": "full", "confidence": 1.0},
+        "boilerplate_duplication": {"status": "full", "confidence": 1.0},
+        "cycles": {
+            "status": "reduced",
+            "confidence": 0.4,
+            "summary": "clippy unavailable",
+            "remediation": "Install Clippy",
+        },
+    }
+    code_quality = next(d for d in DIMENSIONS if d.name == "Code quality")
+    for detector in code_quality.detectors:
+        detectors[detector] = {"status": "full", "confidence": 1.0}
+
+    integrity_report_mod.show_score_integrity(
+        state={
+            "stats": {
+                "open": 0,
+                "wontfix": 0,
+                "fixed": 0,
+                "auto_resolved": 0,
+                "false_positive": 0,
+            },
+            "scan_coverage": {"python": {"detectors": detectors}},
+            "score_confidence": {
+                "status": "reduced",
+                "confidence": 0.9,
+                "dimensions": ["Security"],
+                "detectors": [
+                    {
+                        "detector": "cycles",
+                        "status": "reduced",
+                        "confidence": 0.4,
+                        "weight": 0.5,
+                        "weight_share": 0.1,
+                        "summary": "clippy unavailable",
+                        "remediation": "Install Clippy",
+                    }
+                ],
+            },
+        },
+        diff={"ignored": 0, "ignore_patterns": 0},
+    )
+    out = capsys.readouterr().out
+    assert "Score confidence reduced to 90%" in out
+    assert "cycles" in out
+    # One Security detector (0.5 of a 1.0 dimension) against 5.0 total
+    # configured weight: 10.0% of measured weight.
+    assert "10.0% of measured weight" in out
+    assert "clippy unavailable" in out
+
+
+def test_show_score_integrity_uses_persisted_weight_share(capsys):
+    integrity_report_mod.show_score_integrity(
+        state={
+            "stats": {
+                "open": 0,
+                "wontfix": 0,
+                "fixed": 0,
+                "auto_resolved": 0,
+                "false_positive": 0,
+            },
+            "score_confidence": {
+                "status": "reduced",
+                "confidence": 0.88,
+                "dimensions": ["Duplication"],
+                "detectors": [
+                    {
+                        "detector": "boilerplate_duplication",
+                        "status": "reduced",
+                        "confidence": 0.0,
+                        "weight": 0.5,
+                        "weight_share": 0.125,
+                        "summary": "jscpd unavailable",
+                        "remediation": "Install jscpd",
+                    }
+                ],
+            },
+        },
+        diff={"ignored": 0, "ignore_patterns": 0},
+    )
+
+    out = capsys.readouterr().out
+    assert "Score confidence reduced to 88%" in out
+    assert "boilerplate_duplication" in out
+    assert "12.5% of measured weight" in out
+
+
 def test_print_llm_summary_respects_env_and_includes_dimension_table(
     monkeypatch,
     capsys,
@@ -689,10 +861,10 @@ def test_print_llm_summary_respects_env_and_includes_dimension_table(
     out = capsys.readouterr().out
     assert "INSTRUCTIONS FOR AGENTS" in out
     assert "Lifecycle: scan → review → workflow → triage (`amussis plan triage`) → execute via `amussis next`" in out
-    assert "Strict score:    88/100" in out
-    assert "Overall score:   91/100" in out
-    assert "Objective score: 90/100" in out
-    assert "Verified score:  87/100" in out
+    assert "Strict score:    88.0/100" in out
+    assert "Overall score:   91.0/100" in out
+    assert "Objective score: 90.0/100" in out
+    assert "Verified score:  87.0/100" in out
     assert "| Dimension | Health | Strict | Issues | Tier | Action |" in out
     assert "| **Subjective Dimensions** |" in out
     assert "Ignored: 4 (by 2 patterns)" in out

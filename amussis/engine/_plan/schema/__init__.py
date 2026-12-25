@@ -9,7 +9,7 @@ the public `plan_state` facade), never this module directly.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set as AbstractSet
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -121,12 +121,12 @@ def live_planned_queue_ids(plan: Mapping[str, Any] | None) -> set[str]:
 def is_judgment_detector(detector_name: str) -> bool:
     """Return True when *detector_name* findings require human judgment.
 
-    Judgment detectors (``needs_judgment``) and tier-4 detectors
-    (security, test coverage, ...) are never auto-clustered or
-    auto-queued by detector policy, so queue membership must never
-    gate them out of execution. ``auto_queue`` detectors (unused,
-    logs, satd) are excluded: for them queue membership is the
-    execution signal.
+    Judgment means ``needs_judgment`` or ``tier >= 4``, excluding
+    ``auto_queue`` detectors. Those judgment findings are never
+    auto-clustered or auto-queued by detector policy, so queue membership
+    must never gate them out of execution. A tier-4 ``auto_queue``
+    detector such as ``satd`` stays queue-driven: its queue membership is
+    the execution signal, even though its tier would otherwise qualify.
     """
     meta = DETECTORS.get(detector_name)
     if meta is None or meta.auto_queue:
@@ -137,6 +137,9 @@ def is_judgment_detector(detector_name: str) -> bool:
 def executable_objective_ids(
     all_objective_ids: set[str],
     plan: PlanModel | None,
+    *,
+    suppressed_ids: AbstractSet[str] = frozenset(),
+    always_executable_ids: AbstractSet[str] = frozenset(),
 ) -> set[str]:
     """Return objective IDs eligible for execution.
 
@@ -156,9 +159,26 @@ def executable_objective_ids(
     objectives — plus judgment findings — remain eligible for
     ``next``; with no substantive queue work, every non-skipped
     objective is eligible.
+
+    *suppressed_ids* names queue entries the caller knows are suppressed.
+    Suppressed findings stay ``open`` (and therefore in ``queue_order``
+    through reconcile), but nothing serves them, so they are not
+    substantive ownership: counting them gated every objective out of
+    execution and left ``next`` advising a scan that could not repair
+    the queue. They are excluded from every returned set (queued,
+    judgment, always-executable, and the no-queue fallback) so no branch
+    can serve them. Stale or sibling-owned entries stay substantive (the
+    caller cannot prove they are unservable), draining into postflight
+    instead of broadening execution. Callers without state keep the
+    empty default.
+
+    *always_executable_ids* adds blocker findings to the unconditional
+    executable set, just like judgment findings. Only IDs in
+    *all_objective_ids* are eligible, and skipped and suppressed IDs
+    remain excluded.
     """
     if not isinstance(plan, dict):
-        return set(all_objective_ids)
+        return set(all_objective_ids) - suppressed_ids
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     queued_entries = {
         issue_id
@@ -174,19 +194,24 @@ def executable_objective_ids(
     substantive_ids = {
         issue_id
         for issue_id in queued_entries
-        if not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
+        if issue_id not in suppressed_ids
+        and not any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
     }
     judgment = {
         issue_id
         for issue_id in all_objective_ids
         if is_judgment_detector(issue_id.partition("::")[0])
-    } - skipped_ids
-    queued_objective_ids = all_objective_ids & queued_entries
+    } - skipped_ids - suppressed_ids
+    always = (
+        (set(always_executable_ids) & all_objective_ids) - skipped_ids - suppressed_ids
+    )
+    unconditional = judgment | always
+    queued_objective_ids = (all_objective_ids & queued_entries) - suppressed_ids
     if queued_objective_ids:
-        return queued_objective_ids | judgment
+        return queued_objective_ids | unconditional
     if not substantive_ids:
-        return set(all_objective_ids) - skipped_ids
-    return judgment
+        return set(all_objective_ids) - skipped_ids - suppressed_ids
+    return unconditional
 
 
 def validate_plan(plan: Mapping[str, Any]) -> None:

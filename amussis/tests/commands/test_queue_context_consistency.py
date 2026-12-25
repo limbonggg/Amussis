@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.app.commands.next.queue_flow import NextOptions, _resolve_queue_items
+from amussis.app.commands.next.queue_flow import NextOptions
+from amussis.app.commands.next.queue_selection import _resolve_queue_items
 from amussis.app.commands.plan.queue_render import _build_queue_items
 from amussis.app.commands.resolve.plan_load import (
     DegradedPlanWarningState,

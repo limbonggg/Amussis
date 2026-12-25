@@ -11,7 +11,7 @@ from amussis.engine.contracts.state_types import StateModel
 
 from .constants import MIN_FILES_FOR_SMELL_PATTERN, MIN_FILES_FOR_SYSTEMIC
 from .signals import _extract_signals, _has_elevated_signals
-from .state import _group_by_file, _open_issues
+from .state import _actionable_open_issues, _group_by_file, _open_issues
 from .text import _build_evidence, _build_question, _build_summary, _classify
 from .types import Concern
 from .utils import _fingerprint, _is_dismissed
@@ -154,7 +154,7 @@ def _systemic_smell_patterns(
     smell_files: dict[str, list[str]] = defaultdict(list)
     smell_ids_map: dict[str, list[str]] = defaultdict(list)
 
-    for finding in _open_issues(state):
+    for finding in _actionable_open_issues(state):
         if finding.get("detector") != "smells":
             continue
         detail = coerce_mapping(finding.get("detail"))

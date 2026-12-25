@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+from typing import cast
+
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base import config as config_mod
 from amussis.base.coercions import coerce_mapping
+from amussis.base.log_fallbacks import log_best_effort_failure
+from amussis.base.output.fallbacks import warn_best_effort
 from amussis.base.output.terminal import colorize, format_score_delta
 from amussis.base.rounding import display_delta, display_score, display_score_int
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
+
+logger = logging.getLogger(__name__)
 
 
 def is_score_confidence_reduced(state: dict) -> bool:
@@ -55,6 +62,26 @@ def score_evidence_qualifiers(state: dict) -> list[str]:
     return qualifiers
 
 
+def _blocking_open_count(state: dict) -> int | None:
+    """Count open tier-4/security blockers, or None when unavailable.
+
+    ``None`` means the inventory could not be computed; callers must not
+    read that as zero blockers and claim the target is reached.
+    """
+    try:
+        # Lazy: most score displays never touch the narrative package.
+        from amussis.engine.contracts.state_types import StateModel
+        from amussis.intelligence.narrative.signals import (
+            count_blocking_open,
+            scoped_issues,
+        )
+
+        return count_blocking_open(scoped_issues(cast(StateModel, state)))
+    except (ImportError, TypeError, ValueError) as exc:
+        log_best_effort_failure(logger, "count open blockers for score update", exc)
+        return None
+
+
 def print_score_update(
     state: dict,
     prev: ScoreSnapshot,
@@ -97,11 +124,53 @@ def print_score_update(
         config = ConfigView.from_mapping(config_mod.load_config())
 
     target = target_strict_score_from_config(config)
-    print_strict_target_nudge(
-        new.strict,
-        target,
-        score_confidence_reduced=is_score_confidence_reduced(state),
-    )
+    blocking_open = _blocking_open_count(state)
+    if blocking_open is None:
+        warn_best_effort(
+            "Could not determine open blockers; not claiming the target is reached"
+        )
+        print_strict_target_nudge(
+            new.strict,
+            target,
+            score_confidence_reduced=is_score_confidence_reduced(state),
+            blockers_unknown=True,
+        )
+    elif blocking_open:
+        # Lazy: most score displays never touch the narrative package.
+        from amussis.app.commands.helpers.rendering import (
+            format_strict_target_progress,
+        )
+
+        # The documented stop rule is target AND no open blockers: never
+        # print the green "target reached" line while a tier-4 or security
+        # finding is open.
+        if is_score_confidence_reduced(state):
+            lines, _target, _gap = format_strict_target_progress(
+                {"blocking_open": blocking_open}
+            )
+            for message, style in lines:
+                print(colorize(message, style))
+            print_strict_target_nudge(
+                new.strict,
+                target,
+                score_confidence_reduced=True,
+            )
+        else:
+            lines, _target, _gap = format_strict_target_progress(
+                {
+                    "target": target,
+                    "current": new.strict,
+                    "blocking_open": blocking_open,
+                }
+            )
+            for message, style in lines:
+                print(colorize(message, style))
+    else:
+        print_strict_target_nudge(
+            new.strict,
+            target,
+            score_confidence_reduced=is_score_confidence_reduced(state),
+        )
 
 
 def print_strict_target_nudge(
@@ -110,11 +179,16 @@ def print_strict_target_nudge(
     *,
     show_next: bool = True,
     score_confidence_reduced: bool = False,
+    blockers_unknown: bool = False,
 ) -> None:
-    """Print a one-liner with strict→target and optional next-command nudge."""
+    """Print a one-liner with strict→target and optional next-command nudge.
+
+    ``blockers_unknown`` suppresses the green reached line just like reduced
+    confidence: an unknown blocker inventory is not a clear one.
+    """
     strict_shown = display_score(strict)
     gap = round(target - strict_shown, 1)
-    if gap > 0 or score_confidence_reduced:
+    if gap > 0 or score_confidence_reduced or blockers_unknown:
         suffix = (
             " — run `amussis next` to find the next improvement"
             if show_next and gap > 0

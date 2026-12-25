@@ -9,7 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from amussis.base.exec_resolution import shim_command_line
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    cmd_exe_path,
+    shim_command_line,
+)
 from amussis.languages.rust.tests._runner_argv import argv_text
 from amussis.languages.rust.tools import (
     CLIPPY_WARNING_CMD,
@@ -1603,5 +1607,32 @@ def test_cargo_metadata_spawn_wraps_cmd_shim(tmp_path, monkeypatch):
     assert result is not None and result.status == "error"
     spawn = captured["argv"]
     assert isinstance(spawn, str)
-    assert spawn.startswith('cmd.exe /d /s /c "')
+    assert spawn.startswith(f'{cmd_exe_path()} /d /s /c "')
     assert '"C:\\Program Files\\cargo\\cargo.CMD"' in spawn
+
+
+def test_cargo_metadata_unsafe_batch_shim_is_error(tmp_path, monkeypatch):
+    """A refused cmd.exe shim is a tool error on the result channel."""
+    import amussis.languages.rust.tools as rust_tools
+    from amussis.languages.rust.tools import _run_cargo_metadata
+
+    def _refuse(*args, **kwargs):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    monkeypatch.setattr(
+        rust_tools,
+        "resolve_command_argv",
+        lambda *_a, **_k: [r"C:\Program Files\cargo\cargo.CMD", "metadata"],
+    )
+    monkeypatch.setattr(rust_tools, "prepare_spawn_command", _refuse)
+
+    result, packages, members, metadata = _run_cargo_metadata(
+        tmp_path, run_subprocess=lambda argv, **kw: None
+    )
+    assert result is not None
+    assert result.status == "error"
+    assert result.error_kind == "unsafe_tool_invocation"
+    assert "batch shim invocation refused" in (result.message or "")
+    assert packages == [] and members == [] and metadata == {}

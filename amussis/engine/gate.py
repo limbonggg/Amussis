@@ -10,9 +10,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from amussis.base.tooling import current_tool_version
 from amussis.engine.contracts.state_boundary import StateSnapshotView
+from amussis.engine.contracts.state_reads import scan_count_total, scan_metadata_by_lang
 
 MAX_POLICY_BYTES = 1024 * 1024  # 1 MiB
+
+_TOOL_VERSION_ECHO_LIMIT = 80
 
 _ALLOWED_POLICY_KEYS = (
     "min_strict_score",
@@ -201,6 +205,73 @@ def _check_max(
     )
 
 
+def _echo_tool_version(version: str) -> str:
+    """Cap a checkout-supplied version string before echoing it in a warning."""
+    if len(version) <= _TOOL_VERSION_ECHO_LIMIT:
+        return version
+    return version[: _TOOL_VERSION_ECHO_LIMIT - 1].rstrip() + "…"
+
+
+def _has_scan_provenance(state: Mapping[str, Any]) -> bool:
+    """Whether *state* records evidence that a scan produced it.
+
+    Presence-only labels do not count: a copied document can keep a
+    ``source`` field without ever having been scanned here. Real evidence is
+    a scan-history entry, a non-zero scan count, a per-language ``last_scan``
+    or ``last_deferred_scan`` marker, or a measurement-scan timestamp.
+    """
+    history = state.get("scan_history")
+    if isinstance(history, (list, tuple)) and history:
+        return True
+    total = scan_count_total(state)
+    if total is not None and total > 0:
+        return True
+    metadata = state.get("scan_metadata")
+    if isinstance(metadata, Mapping):
+        if metadata.get("last_measurement_scan") or metadata.get("last_deferred_scan"):
+            return True
+        if any(
+            entry.get("last_scan") or entry.get("last_deferred_scan")
+            for entry in scan_metadata_by_lang(state).values()
+        ):
+            return True
+    # Legacy v4 spelling, seen only on documents no loader has normalized.
+    return bool(state.get("last_scan"))
+
+
+def state_provenance_warnings(state: Mapping[str, Any]) -> tuple[str, ...]:
+    """Warnings when persisted state cannot be tied to this checkout.
+
+    ``.amussis/state.json`` can arrive with a clone, so a score it carries is
+    only as trustworthy as the checkout that produced it. The warnings are
+    advisory: callers keep the gate verdict and exit code unchanged.
+    """
+    warnings: list[str] = []
+    stored = str(state.get("tool_version") or "").strip()
+    current = current_tool_version()
+    if current:
+        if not stored:
+            warnings.append(
+                "Persisted state records no amussis version; its gate scores "
+                f"cannot be tied to this checkout (running {current}). "
+                "Run: amussis scan"
+            )
+        elif stored != current:
+            warnings.append(
+                f"Persisted state was written by amussis "
+                f"{_echo_tool_version(stored)}, not the running "
+                f"{current}; gate scores may be stale or from another checkout. "
+                "Run: amussis scan"
+            )
+    if not _has_scan_provenance(state):
+        warnings.append(
+            "Persisted state carries no scan history or scan metadata; gate "
+            "scores may come from a copied or fabricated checkout. "
+            "Run: amussis scan"
+        )
+    return tuple(warnings)
+
+
 def evaluate_gate(
     snapshot: StateSnapshotView, policy: GatePolicy
 ) -> GateEvaluationResult:
@@ -268,4 +339,5 @@ __all__ = [
     "GatePolicy",
     "MAX_POLICY_BYTES",
     "evaluate_gate",
+    "state_provenance_warnings",
 ]

@@ -358,6 +358,30 @@ class TestDismissals:
         assert "stale_fp_abc123" not in state["concern_dismissals"]
         assert fp in state["concern_dismissals"]
 
+    def test_suppressed_source_ids_do_not_clean_dismissal(self):
+        """A suppressed source still exists: its dismissal must survive.
+
+        Suppression is reversible (a later scan corroboration clears
+        it), so cleanup judging "all sources disappeared" must read raw
+        open rows, not the actionable subset concern generation uses.
+        """
+        f = _make_issue(
+            "smells", "app/big.py", "monster",
+            detail={"smell_id": "monster_function", "function": "f", "loc": 200},
+        )
+        f["suppressed"] = True
+        state = _state_with_issues(f)
+        state["concern_dismissals"] = {
+            "suppressed_fp": {
+                "dismissed_at": "2026-01-01T00:00:00+00:00",
+                "reasoning": "Accepted while suppressed",
+                "source_issue_ids": [f["id"]],
+            }
+        }
+        assert cleanup_stale_dismissals(state) == 0
+        assert "suppressed_fp" in state["concern_dismissals"]
+
+
     def test_stale_dismissal_without_source_ids_not_cleaned(self):
         """Dismissals without source_issue_ids are preserved (legacy)."""
         f = _make_issue(
@@ -428,6 +452,21 @@ class TestEdgeCases:
             status="fixed",
         )
         assert generate_concerns(_state_with_issues(f)) == []
+
+    def test_suppressed_findings_generate_no_concern(self):
+        """Suppressed rows stay ``open`` but are silenced everywhere.
+
+        Two suppressed judgment findings used to aggregate into a
+        ``design_concern`` whose source issues were exactly the hidden
+        IDs, feeding a review batch for work the operator already
+        suppressed.
+        """
+        naming = _make_issue("naming", "app/f.py", "n1")
+        patterns = _make_issue("patterns", "app/f.py", "p1")
+        for finding in (naming, patterns):
+            finding["suppressed"] = True
+        assert generate_concerns(_state_with_issues(naming, patterns)) == []
+
 
     def test_holistic_file_ignored(self):
         """File '.' (holistic issues) should not generate concerns."""

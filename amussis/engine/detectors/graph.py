@@ -1,7 +1,10 @@
 """Language-agnostic dependency graph algorithms.
 
-The graph structure is: {resolved_path: {"imports": set, "importers": set, "import_count": int, "importer_count": int}}
-Nodes may also carry is_entry_point=True when a language builder has explicit build/runtime-root evidence.
+The graph structure is: {resolved_path: {"imports": set, "importers": set,
+"import_count": int, "importer_count": int}}
+Nodes may also carry a deferred_imports set (imports skipped by cycle detection
+when skip_deferred=True) and is_entry_point=True when a language builder has
+explicit build/runtime-root evidence.
 Language-specific modules build the graph; this module provides shared algorithms.
 """
 
@@ -25,10 +28,11 @@ from amussis.base.discovery.paths import get_project_root
 
 
 def finalize_graph(graph: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Add counts to a raw graph (imports/importers sets only).
+    """Add ``import_count`` and ``importer_count`` to each graph node.
 
     Also filters out nodes matching global --exclude patterns, and removes
-    references to excluded files from all import/importer sets.
+    references to excluded files from ``imports``/``importers`` sets and from
+    ``deferred_imports`` when present.
     """
     exclusions = get_exclusions()
 
