@@ -49,10 +49,12 @@ A crafted or copied `state.json` can therefore present a passing strict score,
 mark issues resolved, or replay fabricated clean detector payloads. The
 `amussis gate` command warns on stderr when the state records a different or
 missing amussis version than the running one, or when it carries no scan
-history or scan metadata evidence.
-The warning is advisory only: it does not change the pass/fail verdict or the
-exit code. A green gate over a checkout you did not scan is still a green
-gate, so judge where the state came from, not just what it says.
+history or scan metadata evidence. The warning is advisory only: it does not
+change the pass/fail verdict or the exit code. When gate rules are configured
+and the state has no scan evidence at all (no scan count and no work items), the
+gate fails closed with a `scan_evidence` check. A copied state that carries
+scan-looking evidence such as work items can still pass with only the warning,
+so judge where the state came from, not just what it says.
 
 The detector cache carries a fingerprint computed over its own payload, but
 nothing checks it at load: loading validates only that the file is JSON with the
@@ -63,10 +65,11 @@ accidental corruption, not tampering: anyone who can write the file can rewrite
 the payload and the fingerprint together. Loading a cache from a tree that also
 carries a persisted state document logs that caveat once. Only the detector
 cache carries a format version and payload fingerprints (`cache.json`, format
-version 2); the review-phase cache inside the state document stores only
-review timestamps, content hashes, and issue counts, and staleness decisions
-use timestamps. Neither cache is proof that the cached results came from this
-checkout.
+version 2). The per-file review cache inside the state document stores review
+timestamps, content hashes, and issue counts; its holistic entry stores review
+timestamps, issue counts, file counts at review, an optional reviewed-file
+count, and an optional full-sweep flag. Staleness decisions use timestamps.
+Neither cache is proof that the cached results came from this checkout.
 
 If you did not produce the `.amussis/` directory in this checkout yourself,
 delete it and rescan, or run `amussis scan` so the state is regenerated from
