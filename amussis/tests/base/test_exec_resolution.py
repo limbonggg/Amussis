@@ -362,9 +362,9 @@ class TestWindowsSpellingOrder:
         _executable(tools / "npx")
         shim = _executable(tools / "npx.CMD")
         monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
-        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "nt")
-
-        assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(shim)
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            resolved = resolve_tool_path("npx", repo, path=str(tools))
+        assert resolved == os.path.abspath(shim)
 
     def test_extensionless_still_wins_off_windows(
         self, tmp_path: Path, monkeypatch
@@ -377,9 +377,9 @@ class TestWindowsSpellingOrder:
         bare = _executable(tools / "npx")
         _executable(tools / "npx.CMD")
         monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
-        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "posix")
-
-        assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(bare)
+        with patch("amussis.base.exec_resolution.os.name", "posix"):
+            resolved = resolve_tool_path("npx", repo, path=str(tools))
+        assert resolved == os.path.abspath(bare)
 
 
 class TestPrepareSpawnCommand:

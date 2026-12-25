@@ -1326,9 +1326,11 @@ def test_sandbox_tree_removal_preserves_link_targets(tmp_path: Path) -> None:
     sentinel.write_text("real toolchain\n", encoding="utf-8")
     root = tmp_path / "sandbox-home"
     (root / "toolchains").mkdir(parents=True)
-    (root / "toolchains" / "stable").symlink_to(target, target_is_directory=True)
+    link = root / "toolchains" / "stable"
+    conftest._link_toolchain_entry(link, target)
+    assert link.resolve() == target.resolve()
 
-    conftest._remove_sandbox_tree(root)
+    conftest.remove_sandbox_tree(root)
 
     assert not root.exists()
     assert sentinel.read_text(encoding="utf-8") == "real toolchain\n"
@@ -1370,7 +1372,7 @@ def test_sandbox_tree_removal_does_not_descend_into_reparse_point(
 
     monkeypatch.setattr(conftest.os, "lstat", lstat_with_reparse)
 
-    conftest._remove_sandbox_tree(root)
+    conftest.remove_sandbox_tree(root)
 
     assert sentinel.read_text(encoding="utf-8") == "keep\n"
 
