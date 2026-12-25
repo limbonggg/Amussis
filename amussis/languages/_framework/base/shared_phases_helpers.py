@@ -14,7 +14,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.output.terminal import log
 from amussis.base.rounding import rounded_confidence
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
 from amussis.languages._framework.base.types import (
     DetectorCoverageRecord,
@@ -26,7 +26,6 @@ from amussis.languages._framework.base.types_shared import (
     CoverageStatus,
     PHASE_FAILURE_REASON,
 )
-from amussis.engine.contracts.issues import Issue
 
 
 def _boilerplate_zone_key(filepath: object, scan_root: Path | None) -> str:
