@@ -403,8 +403,9 @@ class TestZoneEnumAndConstants:
         assert Zone.VENDOR.value == "vendor"
 
     def test_zone_is_str(self):
-        """Zone is a str enum."""
-        assert isinstance(Zone.PRODUCTION, str)
+        """Zone is a str enum: it compares and hashes as its string value."""
+        assert Zone.PRODUCTION == "production"
+        assert {Zone.PRODUCTION: "zone"}["production"] == "zone"
 
     def test_excluded_zones(self):
         """EXCLUDED_ZONES contains the correct zones."""

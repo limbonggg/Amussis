@@ -96,7 +96,7 @@ class TestStateBoundaryContracts(unittest.TestCase):
         }
         count = StateSnapshotView.from_state(hybrid).scan_count
         self.assertEqual(count, 7)
-        self.assertIsInstance(count, int)
+        self.assertIs(type(count), int)
 
     def test_extract_scan_count_falls_back_on_invalid_or_bool_value(self) -> None:
         state_meta: dict[str, Any] = {
@@ -128,7 +128,7 @@ class TestStateBoundaryContracts(unittest.TestCase):
         }
         legacy_count = StateSnapshotView.from_state(state_legacy_negative).scan_count
         self.assertEqual(legacy_count, 0)
-        self.assertIsInstance(legacy_count, int)
+        self.assertIs(type(legacy_count), int)
 
     def test_extract_coverage_deduplicates_shared_detectors_and_skips_empty_detectors(self) -> None:
         state: dict[str, Any] = {

@@ -206,12 +206,21 @@ class TestQueueContextIntegration:
             QueueBuildOptions,
             build_work_queue,
         )
+        from amussis.engine._work_queue.inputs import resolve_queue_inputs
 
         state = _minimal_state()
         ctx = queue_context(state, plan=None)
 
-        result = build_work_queue(
-            state,
-            options=QueueBuildOptions(context=ctx),
+        # Explicit options that disagree with the snapshot: the context wins.
+        opts = QueueBuildOptions(
+            context=ctx,
+            plan={"queue_order": ["explicit-plan-id"]},
+            subjective_threshold=1.0,
         )
-        assert isinstance(result["items"], list)
+        plan, _scan_path, _status, threshold = resolve_queue_inputs(opts, state)
+        assert plan is None
+        assert threshold == ctx.target_strict
+
+        result = build_work_queue(state, options=opts)
+        assert result["items"] == []
+        assert result["total"] == 0

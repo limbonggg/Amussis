@@ -89,7 +89,11 @@ class TestComputeStrategy:
 class TestComputeStrategyHint:
     def test_empty(self):
         result = _compute_strategy_hint({}, {}, [], "first_scan")
-        assert isinstance(result, str)
+        assert result == (
+            "Work through actions in priority order. Scan anytime mid-queue — "
+            "findings refresh without breaking your queue; the cycle boundary "
+            "fires when the queue drains."
+        )
 
 
 class TestComputeLanes:
@@ -107,7 +111,22 @@ class TestComputeLanes:
             "structural": {"c.ts"},
         }
         result = _compute_lanes(actions, files_by_det)
-        assert isinstance(result, dict)
+        assert result == {
+            "cleanup": {
+                "actions": [1],
+                "file_count": 2,
+                "total_impact": 0,
+                "automation": "full",
+                "run_first": False,
+            },
+            "restructure": {
+                "actions": [2],
+                "file_count": 1,
+                "total_impact": 0,
+                "automation": "manual",
+                "run_first": False,
+            },
+        }
 
 
 class TestAnalyzeDimensions:
@@ -133,7 +152,21 @@ class TestAnalyzeDimensions:
             },
         }
         result = _analyze_dimensions(dim_scores, [], empty_state)
-        assert isinstance(result, dict)
+        assert result == {
+            "lowest_dimensions": [
+                {"name": "Code quality", "strict": 75.0, "failing": 20, "impact": 0.0}
+            ],
+            "biggest_gap_dimensions": [
+                {
+                    "name": "Code quality",
+                    "lenient": 80.0,
+                    "strict": 75.0,
+                    "gap": 5.0,
+                    "wontfix_count": 0,
+                }
+            ],
+            "stagnant_dimensions": [],
+        }
 
 
 class TestAnalyzeDebt:
@@ -152,7 +185,13 @@ class TestAnalyzeDebt:
             },
         }
         result = _analyze_debt({}, issues, [])
-        assert isinstance(result["overall_gap"], int | float)
+        assert result == {
+            "overall_gap": 0.0,
+            "wontfix_count": 1,
+            "worst_dimension": None,
+            "worst_gap": 0.0,
+            "trend": "stable",
+        }
 
 
 class TestDetectPhase:

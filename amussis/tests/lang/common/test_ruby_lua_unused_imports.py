@@ -577,13 +577,17 @@ def test_every_import_query_captures_the_import_node():
 
 def test_ruby_and_lua_declare_import_bindings():
     """Both load modules into a name the path heuristic cannot derive."""
+    from amussis.languages._framework.treesitter.analysis.import_bindings import (
+        lua_import_binding,
+        ruby_import_binding,
+    )
     from amussis.languages._framework.treesitter.specs.scripting import (
         LUA_SPEC,
         RUBY_SPEC,
     )
 
-    assert RUBY_SPEC.import_binding is not None
-    assert LUA_SPEC.import_binding is not None
+    assert RUBY_SPEC.import_binding is ruby_import_binding
+    assert LUA_SPEC.import_binding is lua_import_binding
 
 
 def test_import_name_variants_hook_is_opt_in_per_spec():
