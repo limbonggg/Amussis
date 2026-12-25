@@ -10,6 +10,7 @@ import pytest
 
 from amussis.engine.detectors.graph import detect_cycles
 from amussis.languages.csharp.detectors.deps import (
+    ROSLYN_EDGE_LIMIT_REASON,
     _build_roslyn_command,
     build_dep_graph,
     resolve_roslyn_cmd_from_args,
@@ -619,9 +620,10 @@ def test_untrusted_roslyn_cli_refused_before_spawn(tmp_path, monkeypatch, allowe
         allowed_tool_capabilities=allowed,
     )
     with runtime_scope(runtime):
-        graph = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+        graph, reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
 
     assert graph is None
+    assert reason is None
     assert calls == []
 
 
@@ -654,7 +656,7 @@ def test_untrusted_roslyn_allowed_invokes_existing_runner(tmp_path, monkeypatch)
         allowed_tool_capabilities=frozenset({"cli"}),
     )
     with runtime_scope(runtime):
-        graph = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
+        graph, _reason = _build_dep_graph_roslyn(tmp_path, "fake-roslyn --json")
 
     assert len(calls) == 1
     assert graph is not None
@@ -712,6 +714,277 @@ def test_untrusted_env_only_roslyn_records_coupling_coverage(tmp_path, monkeypat
     assert record["status"] == "reduced"
     assert record["reason"] == "tool_execution_refused"
     assert "--allow-tool-execution cli" in record["remediation"]
+
+
+def test_failed_roslyn_analysis_records_coupling_coverage(tmp_path, monkeypatch):
+    """A configured Roslyn run that fails must not read as a clean configured run."""
+    from types import SimpleNamespace
+
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    monkeypatch.setattr(
+        csharp_deps,
+        "_build_dep_graph_roslyn",
+        lambda *a, **k: (None, "the Roslyn command exited with status 1"),
+    )
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    issues, potentials = csharp_phases.phase_coupling(tmp_path, lang)
+
+    assert issues == [] and potentials == {}
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["status"] == "reduced"
+        assert record["reason"] == "roslyn_analysis_failed"
+        assert record["confidence"] == 0.5
+        assert "status 1" in record["summary"]
+        assert record["remediation"]
+    warned = {warning["detector"] for warning in lang.coverage_warnings}
+    assert warned == {"single_use", "cycles", "orphaned"}
+    assert all(
+        warning["reason"] == "roslyn_analysis_failed"
+        for warning in lang.coverage_warnings
+    )
+
+
+def test_unsafe_roslyn_invocation_records_coupling_coverage(tmp_path, monkeypatch):
+    """An unsafe shim argv is a Roslyn failure: static fallback + coverage."""
+    from amussis.base.exec_resolution import UnsafeToolInvocationError
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+
+    def _refuse(*args, **kwargs):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    monkeypatch.setattr(csharp_deps, "run_bounded", _refuse)
+
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    issues, potentials = csharp_phases.phase_coupling(tmp_path, lang)
+
+    assert issues == [] and potentials == {}
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["status"] == "reduced"
+        assert record["reason"] == "roslyn_analysis_failed"
+        assert "batch shim invocation refused" in record["summary"]
+        assert record["remediation"]
+    warned = {warning["detector"] for warning in lang.coverage_warnings}
+    assert warned == {"single_use", "cycles", "orphaned"}
+
+
+def test_edge_limit_roslyn_analysis_records_coupling_coverage(tmp_path, monkeypatch):
+    """Over-budget Roslyn output points at the edge cap, not a bad command."""
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_MAX_EDGES", "1")
+    source = (tmp_path / "Program.cs").resolve()
+    payload = json.dumps(
+        {
+            "files": [
+                {
+                    "file": str(source),
+                    "imports": [
+                        str((tmp_path / "A.cs").resolve()),
+                        str((tmp_path / "B.cs").resolve()),
+                    ],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    class _Proc:
+        returncode = 0
+        stdout = payload
+        stderr = b""
+
+    monkeypatch.setattr(csharp_deps, "run_bounded", lambda *a, **k: _Proc())
+
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    issues, potentials = csharp_phases.phase_coupling(tmp_path, lang)
+
+    assert issues == [] and potentials == {}
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["status"] == "reduced"
+        assert record["reason"] == ROSLYN_EDGE_LIMIT_REASON
+        assert record["confidence"] == 0.5
+        assert "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES" in record["remediation"]
+        assert "narrow" in record["remediation"]
+        assert "edge cap" in record["summary"]
+        assert "edge budget" in record["summary"]
+    warned = {warning["detector"] for warning in lang.coverage_warnings}
+    assert warned == {"single_use", "cycles", "orphaned"}
+    assert all(
+        warning["reason"] == ROSLYN_EDGE_LIMIT_REASON
+        for warning in lang.coverage_warnings
+    )
+
+
+def test_output_budget_failure_is_not_misclassified_as_edge_limit(tmp_path, monkeypatch):
+    """Output-cap fallback keeps the generic Roslyn failure reason."""
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    monkeypatch.setattr(
+        csharp_deps,
+        "_build_dep_graph_roslyn",
+        lambda *a, **k: (None, "the Roslyn report exceeded the output budget"),
+    )
+
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    csharp_phases.phase_coupling(tmp_path, lang)
+
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["reason"] == "roslyn_analysis_failed"
+        assert "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES" not in record["remediation"]
+        assert "output budget" in record["summary"]
+
+
+def test_empty_roslyn_report_records_no_coupling_coverage(tmp_path, monkeypatch):
+    """A valid empty Roslyn report is a clean analysis, not a fallback."""
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    (tmp_path / "Program.cs").write_text("class Program {}\n", encoding="utf-8")
+
+    class _Proc:
+        returncode = 0
+        stdout = b'{"files": []}'
+        stderr = b""
+
+    monkeypatch.setattr(csharp_deps, "run_bounded", lambda *a, **k: _Proc())
+
+    graphs: list = []
+
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        graphs.append(build_dep_graph_fn(path))
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    issues, potentials = csharp_phases.phase_coupling(tmp_path, lang)
+
+    assert issues == [] and potentials == {}
+    assert graphs == [{}]
+    assert lang.detector_coverage == {}
+    assert lang.coverage_warnings == []
+
+
+def test_successful_roslyn_analysis_records_no_coupling_coverage(
+    tmp_path, monkeypatch
+):
+    """The positive control: a working configured analysis stays fully covered."""
+    from types import SimpleNamespace
+
+    from amussis.languages.csharp import phases as csharp_phases
+    from amussis.languages.csharp.detectors import deps as csharp_deps
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    monkeypatch.setattr(
+        csharp_deps,
+        "_build_dep_graph_roslyn",
+        lambda *a, **k: ({"a": {"imports": set(), "importers": set()}}, None),
+    )
+
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+
+    csharp_phases.phase_coupling(tmp_path, lang)
+
+    assert lang.detector_coverage == {}
+    assert lang.coverage_warnings == []
+
+
+def test_refused_roslyn_records_only_the_refusal(tmp_path, monkeypatch):
+    """Consent refusal already records a loss; the failure record must not add one."""
+    from types import SimpleNamespace
+
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.languages.csharp import phases as csharp_phases
+
+    monkeypatch.setenv("AMUSSIS_CSHARP_ROSLYN_CMD", "fake-roslyn --json")
+    def _fake_run(path, lang, *, build_dep_graph_fn, **_kwargs):
+        build_dep_graph_fn(path)
+        return [], {}
+
+    monkeypatch.setattr(csharp_phases, "run_coupling_phase", _fake_run)
+    lang = SimpleNamespace(
+        runtime_option=lambda _key, default=None: default,
+        detector_coverage={},
+        coverage_warnings=[],
+    )
+    runtime = RuntimeContext(project_root=tmp_path, untrusted_project=True)
+
+    with runtime_scope(runtime):
+        csharp_phases.phase_coupling(tmp_path, lang)
+
+    for detector in ("single_use", "cycles", "orphaned"):
+        record = lang.detector_coverage[detector]
+        assert record["reason"] == "tool_execution_refused"
+        assert "roslyn_analysis_failed" not in str(record)
 
 
 def test_build_dep_graph_heuristic_matches_roslyn_multi_project(monkeypatch):

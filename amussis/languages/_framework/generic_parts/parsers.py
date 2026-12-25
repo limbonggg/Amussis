@@ -113,6 +113,99 @@ def parse_json(output: str, scan_path: Path) -> list[dict]:
     return entries
 
 
+def _diagnostic_entry(
+    filename: object,
+    line: object,
+    message: object,
+    *,
+    detail: dict | None = None,
+) -> dict | None:
+    """Shape one parsed diagnostic; an incomplete row returns ``None``."""
+    number = _coerce_line(line)
+    if not (
+        isinstance(filename, str)
+        and filename
+        and number is not None
+        and isinstance(message, str)
+        and message
+    ):
+        return None
+    entry: dict = {"file": filename, "line": number, "message": message}
+    if detail:
+        entry["detail"] = detail
+    return entry
+
+
+def parse_hlint(output: str, scan_path: Path) -> list[dict]:
+    """Parse HLint JSON ideas (``startLine``/``hint``, not parse_json aliases)."""
+    del scan_path
+    data = _load_json_output(output, parser_name="hlint")
+    if not isinstance(data, list):
+        raise ToolParserError("hlint output must be a JSON array of ideas")
+    entries: list[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            raise ToolParserError("hlint idea must be a JSON object")
+        entry = _diagnostic_entry(
+            item.get("file"),
+            item.get("startLine"),
+            item.get("hint"),
+        )
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def parse_clj_kondo(output: str, scan_path: Path) -> list[dict]:
+    """Parse clj-kondo's one JSON object (``findings`` array, not a root list)."""
+    del scan_path
+    data = _load_json_output(output, parser_name="clj_kondo")
+    if not isinstance(data, dict):
+        raise ToolParserError("clj-kondo output must be a JSON object")
+    findings = data.get("findings")
+    if not isinstance(findings, list):
+        raise ToolParserError("clj-kondo output is missing its findings array")
+    entries: list[dict] = []
+    for finding in findings:
+        if not isinstance(finding, dict):
+            raise ToolParserError("clj-kondo finding must be a JSON object")
+        entry = _diagnostic_entry(
+            finding.get("filename"),
+            finding.get("row"),
+            finding.get("message"),
+        )
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def parse_psscriptanalyzer(output: str, scan_path: Path) -> list[dict]:
+    """Parse PSScriptAnalyzer diagnostics serialized by ``ConvertTo-Json``.
+
+    Only ``ScriptPath`` identifies the source file: ``ScriptName`` is a
+    basename and would collapse findings from different directories onto one
+    file, so a row without ``ScriptPath`` (or any incomplete row) is skipped.
+    """
+    del scan_path
+    data = _load_json_output(output, parser_name="psscriptanalyzer")
+    if not isinstance(data, list):
+        raise ToolParserError("PSScriptAnalyzer output must be a JSON array")
+    entries: list[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            raise ToolParserError("PSScriptAnalyzer diagnostic must be a JSON object")
+        rule = item.get("RuleName")
+        entry = _diagnostic_entry(
+            item.get("ScriptPath"),
+            item.get("Line"),
+            item.get("Message"),
+            detail={"rule": rule} if isinstance(rule, str) and rule else None,
+        )
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
 def parse_ktlint(output: str, scan_path: Path) -> list[dict]:
     """Parse ktlint's per-file JSON objects containing nested errors."""
     del scan_path
@@ -359,6 +452,9 @@ PARSERS: dict[str, ToolParser] = {
     "gnu": parse_gnu,
     "golangci": parse_golangci,
     "json": parse_json,
+    "hlint": parse_hlint,
+    "clj_kondo": parse_clj_kondo,
+    "psscriptanalyzer": parse_psscriptanalyzer,
     "ktlint": parse_ktlint,
     "credo": parse_credo,
     "phpstan": parse_phpstan,
@@ -378,13 +474,16 @@ __all__ = [
     "ToolParser",
     "parse_air",
     "parse_cargo",
+    "parse_clj_kondo",
     "parse_credo",
     "parse_eslint",
     "parse_gnu",
     "parse_golangci",
+    "parse_hlint",
     "parse_json",
     "parse_ktlint",
     "parse_phpstan",
     "parse_next_lint",
+    "parse_psscriptanalyzer",
     "parse_rubocop",
 ]

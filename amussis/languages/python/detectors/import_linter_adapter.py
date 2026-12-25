@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.paths import is_within
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import UnsafeToolInvocationError, run_bounded
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.base.output.terminal import safe_block, safe_display, strip_terminal_controls
 from amussis.languages._framework.base.types import DetectorCoverageStatus
@@ -874,7 +874,7 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
                 "import-linter: timed out after %ss", _IMPORT_LINTER_TIMEOUT_SECONDS
             )
             return _empty_result("timeout", residual_risks=_RESIDUAL_RISKS)
-        except OSError as exc:
+        except (OSError, UnsafeToolInvocationError) as exc:
             logger.debug("import-linter: execution failed — %s", exc)
             return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
 

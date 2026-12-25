@@ -426,6 +426,41 @@ def test_git_timeout_warns_visibly_and_scans_unfiltered(
     assert "gitignore" in warnings[0].getMessage().lower()
 
 
+def test_git_unsafe_shim_warns_visibly_and_scans_unfiltered(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write(git_repo, ".gitignore", "ignored.py\n")
+    _write(git_repo, "ignored.py")
+    _write(git_repo, "kept.py")
+
+    import amussis.base.discovery.source as source_mod
+    from amussis.base.exec_resolution import UnsafeToolInvocationError
+
+    real_run = source_mod.run_bounded
+
+    def unsafe_run(argv, **kwargs):  # type: ignore[no-untyped-def]
+        if isinstance(argv, (list, tuple)) and "ls-files" in argv:
+            raise UnsafeToolInvocationError(
+                "batch shim invocation refused: argv[1] contains '&'"
+            )
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(source_mod, "run_bounded", unsafe_run)
+
+    with caplog.at_level(logging.WARNING, logger="amussis.base.discovery.source"):
+        found = find_py_files(git_repo)
+
+    assert found == ["ignored.py", "kept.py"]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.name == "amussis.base.discovery.source"
+    ]
+    assert warnings, "git unsafe shim degraded silently (no WARNING record)"
+    assert "gitignore" in warnings[0].getMessage().lower()
+
+
 def test_git_truncated_listing_warns_and_scans_unfiltered(
     git_repo: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

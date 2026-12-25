@@ -8,7 +8,11 @@ import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 
-from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    prepare_spawn_command,
+    resolve_tool_path,
+)
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES, run_bounded
 
 logger = logging.getLogger(__name__)
@@ -220,7 +224,12 @@ def detect_git_context() -> GitContext:
             has_uncommitted=None,
             root=root,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+    except (
+        FileNotFoundError,
+        subprocess.TimeoutExpired,
+        OSError,
+        UnsafeToolInvocationError,
+    ) as exc:
         logger.debug("git context unavailable: %s", exc)
         return GitContext(available=False)
 
@@ -284,7 +293,12 @@ def update_pr_body(pr_number: int, body: str) -> bool:
             logger.warning("gh pr edit failed: %s", (result.stderr or "").strip())
             return False
         return True
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+    except (
+        FileNotFoundError,
+        subprocess.TimeoutExpired,
+        OSError,
+        UnsafeToolInvocationError,
+    ) as exc:
         logger.warning("gh pr edit unavailable: %s", exc)
         return False
 
@@ -375,7 +389,7 @@ def list_changed_files_since(
         raise GitChangedFilesError(
             f"git diff timed out after {_GIT_TIMEOUT * 3} seconds"
         ) from exc
-    except OSError as exc:
+    except (OSError, UnsafeToolInvocationError) as exc:
         raise GitChangedFilesError(f"failed to run git diff: {exc}") from exc
     if getattr(result, "truncated", False):
         raise GitChangedFilesError("git diff output exceeded size cap")

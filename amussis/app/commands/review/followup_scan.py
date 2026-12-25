@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import build_child_env
+from amussis.base.exec_resolution import UnsafeToolInvocationError, build_child_env
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.base.runtime_state import current_runtime_context
 
@@ -81,7 +81,7 @@ def run_followup_scan(
             file=sys.stderr,
         )
         return 124
-    except OSError as exc:
+    except (OSError, UnsafeToolInvocationError) as exc:
         print(
             deps.colorize_fn(f"  Follow-up scan failed: {exc}", "red"),
             file=sys.stderr,

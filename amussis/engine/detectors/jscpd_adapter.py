@@ -35,7 +35,7 @@ from amussis.base.discovery.source import (
     get_gitignore_exclude_relpaths,
 
 )
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import UnsafeToolInvocationError, resolve_tool_path
 from amussis.base.process_runner import LARGE_MAX_OUTPUT_BYTES
 from amussis.base.output.fallbacks import warn_best_effort
 from amussis.base.tool_execution_policy import tool_execution_refusal
@@ -404,6 +404,13 @@ def detect_with_jscpd_result(path: Path) -> JscpdResult:
                 exc.returncode,
                 (exc.stderr or "").strip()[:500],
             )
+            return JscpdResult(entries=None)
+        except UnsafeToolInvocationError as exc:
+            warn_best_effort(
+                "Boilerplate duplication detection skipped: jscpd batch-shim "
+                f"invocation refused ({exc})."
+            )
+            logger.debug("jscpd: batch shim invocation refused: %s", exc)
             return JscpdResult(entries=None)
         except OSError as exc:
             warn_best_effort(

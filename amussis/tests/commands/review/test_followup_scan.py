@@ -12,6 +12,7 @@ import pytest
 
 from amussis.app.commands.review.followup_scan import FollowupScanDeps
 from amussis.app.commands.review.followup_scan import run_followup_scan
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import run_bounded
 from amussis.engine.contracts.state_reads import scan_metadata_by_lang
 from amussis.engine._plan.persistence import save_plan
@@ -86,6 +87,32 @@ def test_followup_scan_runs_and_refreshes_with_queued_work_remaining(
     )
     # Findings refreshed (the review record survived the merge untouched).
     assert after["work_items"][review_id]["status"] == "open"
+
+
+def test_followup_scan_unsafe_shim_fails_cleanly(set_project_root, capsys) -> None:
+    project_root = set_project_root
+
+    def _refuse(*_args, **_kwargs):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    code = run_followup_scan(
+        lang_name="python",
+        scan_path=".",
+        deps=FollowupScanDeps(
+            project_root=project_root,
+            timeout_seconds=60,
+            python_executable=sys.executable,
+            subprocess_run=_refuse,
+            timeout_error=subprocess.TimeoutExpired,
+            colorize_fn=lambda text, _tone: text,
+        ),
+    )
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "batch shim invocation refused" in err
 
 
 def test_followup_scan_ignores_planted_amussis_package_in_project_root(

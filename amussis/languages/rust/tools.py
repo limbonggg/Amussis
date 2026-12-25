@@ -13,7 +13,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from amussis.base.exec_resolution import build_child_env, prepare_spawn_command
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    build_child_env,
+    prepare_spawn_command,
+)
 from amussis.base.process_runner import run_bounded
 from amussis.base.runtime_state import (
     ChildProcessDeadlineExceeded,
@@ -26,6 +30,7 @@ from amussis.base.tool_execution_policy import (
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolRunResult,
+    output_truncated_message,
     is_unresolvable_argv,
     resolve_command_argv,
     run_tool_result,
@@ -340,29 +345,22 @@ def _run_cargo_metadata(
             timeout=timeout_seconds,
             env=build_child_env(),
         )
-    except FileNotFoundError as exc:
+    except (
+        FileNotFoundError,
+        subprocess.TimeoutExpired,
+        UnsafeToolInvocationError,
+    ) as exc:
+        if isinstance(exc, UnsafeToolInvocationError):
+            error_kind = "unsafe_tool_invocation"
+        elif isinstance(exc, FileNotFoundError):
+            error_kind = "tool_not_found"
+        else:
+            error_kind = "tool_timeout"
         return (
             ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_not_found",
-                message=str(exc),
+                entries=[], status="error", error_kind=error_kind, message=str(exc),
             ),
-            [],
-            [],
-            {},
-        )
-    except subprocess.TimeoutExpired as exc:
-        return (
-            ToolRunResult(
-                entries=[],
-                status="error",
-                error_kind="tool_timeout",
-                message=str(exc),
-            ),
-            [],
-            [],
-            {},
+            [], [], {},
         )
 
     if getattr(result, "truncated", False):
@@ -371,7 +369,7 @@ def _run_cargo_metadata(
                 entries=[],
                 status="error",
                 error_kind="output_truncated",
-                message="cargo metadata output exceeded the size cap and was truncated",
+                message=output_truncated_message(tool="cargo metadata"),
                 returncode=result.returncode,
             ),
             [],

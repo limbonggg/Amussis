@@ -188,6 +188,89 @@ def test_batch_shim_with_shell_metacharacters_is_refused_without_spawn(
     assert result.error_kind == "unsafe_tool_invocation"
 
 
+def test_batch_shim_with_delayed_expansion_metacharacter_is_refused(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        _tool_runner,
+        "resolve_tool_path",
+        lambda tool, root, **_k: r"C:\tools\cppcheck.cmd",
+    )
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("shim invocation must not spawn")
+
+    monkeypatch.setattr(_tool_runner, "run_bounded", boom)
+
+    result = tool_argv.run_tool_argv(
+        "cppcheck",
+        ["x!delayed!.cpp"],
+        tmp_path,
+        lambda _out, _p: [],
+        capabilities=(),
+    )
+
+    assert result.status == "error"
+    assert result.error_kind == "unsafe_tool_invocation"
+
+
+def test_unsafe_invocation_error_from_spawn_preparation_is_mapped(
+    tmp_path, monkeypatch
+):
+    from amussis.base.exec_resolution import UnsafeToolInvocationError
+
+    monkeypatch.setattr(
+        _tool_runner,
+        "resolve_tool_path",
+        lambda tool, root, **_k: r"C:\tools\cppcheck.cmd",
+    )
+
+    def refuse(_argv):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("shim invocation must not spawn")
+
+    monkeypatch.setattr(_tool_runner, "prepare_spawn_command", refuse)
+    monkeypatch.setattr(_tool_runner, "run_bounded", boom)
+
+    result = tool_argv.run_tool_argv(
+        "cppcheck", ["a.cpp"], tmp_path, lambda _out, _p: [], capabilities=()
+    )
+
+    assert result.status == "error"
+    assert result.error_kind == "unsafe_tool_invocation"
+    assert "batch shim invocation refused" in result.message
+
+
+def test_batch_shim_allows_spaced_ampersand_argument(tmp_path, monkeypatch):
+    captured: dict = {}
+
+    def fake_run_bounded(spawn, **_kwargs):
+        captured["spawn"] = spawn
+        return _completed("")
+
+    monkeypatch.setattr(
+        _tool_runner,
+        "resolve_tool_path",
+        lambda tool, root, **_k: r"C:\tools\cppcheck.cmd",
+    )
+    monkeypatch.setattr(_tool_runner, "run_bounded", fake_run_bounded)
+
+    result = tool_argv.run_tool_argv(
+        "cppcheck",
+        [r"C:\Users\John & Jane\a.cpp"],
+        tmp_path,
+        lambda _out, _p: [],
+        capabilities=(),
+    )
+
+    assert result.status == "empty"
+    assert r"C:\Users\John & Jane\a.cpp" in captured["spawn"]
+
+
 def test_unresolvable_tool_is_refused_without_spawn(tmp_path, monkeypatch):
     # Only a repo-planted binary exists; nothing outside the tree may
     # be selected silently, and a bare name must never reach the spawn.

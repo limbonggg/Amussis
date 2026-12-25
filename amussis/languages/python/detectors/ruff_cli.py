@@ -62,6 +62,7 @@ from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.source import collect_gitignore_exclude_paths
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.base.process_runner import run_bounded
 from amussis.base.tool_execution_policy import (
     TOOL_EXECUTION_REFUSED_KIND,
@@ -208,6 +209,8 @@ def run_check(
         report = RuffReport("missing_tool", detail=str(cmd[0]))
     except subprocess.TimeoutExpired:
         report = RuffReport("timeout", detail=f"after {timeout:g}s")
+    except UnsafeToolInvocationError as exc:
+        report = RuffReport("execution_error", detail=str(exc))
     except OSError as exc:
         report = RuffReport("execution_error", detail=f"{type(exc).__name__}: {exc}")
     else:

@@ -9,7 +9,7 @@ generic_tool_lang(
         {
             "label": "hlint",
             "cmd": "hlint --json .",
-            "fmt": "json",
+            "fmt": "hlint",
             "id": "hlint_suggestion",
             "tier": 2,
             "capabilities": ["reads_project_config"],

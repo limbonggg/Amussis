@@ -17,13 +17,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from amussis.base.discovery.file_paths import rel, resolve_path
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
+    resolve_tool_path,
+)
 from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, print_table
-from amussis.base.process_runner import run_bounded
+from amussis.base.process_runner import DEFAULT_MAX_OUTPUT_BYTES, run_bounded
 from amussis.base.tool_execution_policy import tool_execution_refusal
+from amussis.languages._framework.generic_parts.tool_runner import (
+    output_truncated_message,
+)
 from amussis.languages.typescript.detectors.unused_config import (
     declares_root_files,
     ensure_external_temp_base,
@@ -239,7 +245,7 @@ def _show_config(
             timeout=120,
             scan_root=project_root,
         )
-    except (subprocess.SubprocessError, OSError):
+    except (subprocess.SubprocessError, OSError, UnsafeToolInvocationError):
         return None
     # A truncated config is not a resolved config: best effort already
     # degrades a failed --showConfig to no references, so a cut stream
@@ -282,7 +288,7 @@ def _project_diagnostics(
             result = _run_tsc_unused_check(
                 config.parent, config, allowed_root=allowed_root
             )
-        except (subprocess.SubprocessError, OSError) as exc:
+        except (subprocess.SubprocessError, OSError, UnsafeToolInvocationError) as exc:
             raise CommandError(
                 f"Cannot check unused declarations in TypeScript project {config}: {exc}"
             ) from exc
@@ -299,7 +305,7 @@ def _project_diagnostics(
             )
         except CommandError:
             raise
-        except (subprocess.SubprocessError, OSError) as exc:
+        except (subprocess.SubprocessError, OSError, UnsafeToolInvocationError) as exc:
             raise CommandError(
                 f"Cannot check unused declarations in TypeScript project {config}: {exc}"
             ) from exc
@@ -309,8 +315,10 @@ def _project_diagnostics(
     # as an invocation failure instead of extracting partial findings.
     if getattr(result, "truncated", False):
         raise CommandError(
-            f"TypeScript unused check failed for {config}: tsc output "
-            f"exceeded the size cap and was truncated\n{result.stdout}{result.stderr}".strip()
+            f"TypeScript unused check failed for {config}: "
+            + output_truncated_message(
+                tool="tsc", max_output_bytes=DEFAULT_MAX_OUTPUT_BYTES
+            )
         )
     lines = result.stdout.splitlines() + result.stderr.splitlines()
     located = [

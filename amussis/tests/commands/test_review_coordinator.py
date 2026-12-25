@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from amussis.base.exec_resolution import UnsafeToolInvocationError
 from amussis.intelligence.review import coordinator as mod
 
 
@@ -28,6 +29,17 @@ def test_git_baseline_returns_none_tuple_when_head_raises_oserror(
 
     assert mod.git_baseline(Path("/tmp/project"), subprocess_run=_run) == (None, None)
     assert len(calls) == 1
+
+
+def test_git_baseline_unsafe_shim_degrades_to_none_tuple(monkeypatch) -> None:
+    _resolve_git(monkeypatch)
+
+    def _run(command, **_kwargs):
+        raise UnsafeToolInvocationError(
+            "batch shim invocation refused: argv[1] contains '&'"
+        )
+
+    assert mod.git_baseline(Path("/tmp/project"), subprocess_run=_run) == (None, None)
 
 
 def test_git_baseline_returns_head_with_unmeasured_status(

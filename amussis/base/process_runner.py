@@ -15,6 +15,7 @@ import time
 from typing import Any, Literal, TypedDict, TypeVar, Unpack, overload
 
 from amussis.base.exec_resolution import (
+    UnsafeToolInvocationError,
     build_child_env,
     prepare_spawn_command,
     resolve_tool_path,
@@ -39,6 +40,7 @@ __all__ = [
     "DEFAULT_MAX_OUTPUT_BYTES",
     "LARGE_MAX_OUTPUT_BYTES",
     "ProcessCancelError",
+    "UnsafeToolInvocationError",
     "run_bounded",
     "terminate_process_tree",
 ]
@@ -196,8 +198,11 @@ def run_bounded(
 ) -> BoundedCompletedProcess[Any]:
     """Run *cmd* synchronously under a timeout and per-stream output caps.
 
-    *cmd* goes through :func:`prepare_spawn_command`; *env* is an overlay
-    via :func:`build_child_env` (scrubbed last); ``shell=True`` refused.
+    *cmd* goes through :func:`prepare_spawn_command`, so a ``.cmd``/``.bat``
+    shim argv carrying cmd.exe metacharacters raises
+    :class:`UnsafeToolInvocationError` before any process is created;
+    *env* is an overlay via :func:`build_child_env` (scrubbed last);
+    ``shell=True`` refused.
     Modes mirror ``subprocess.run``: text decodes universal-newline,
     binary retains raw capped bytes, ``capture_output=False`` inherits
     live streams (result ``None``). Streams drain concurrently keeping
