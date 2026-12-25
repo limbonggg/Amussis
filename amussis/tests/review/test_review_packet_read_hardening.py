@@ -106,7 +106,8 @@ def test_prune_review_packets_skips_dangling_symlink_candidate(
     dangling_mtime = runtime_paths.datetime(2025, 12, 24, tzinfo=runtime_paths.UTC).timestamp()
     os.utime(old, (old_mtime, old_mtime))
     os.utime(new, (new_mtime, new_mtime))
-    os.utime(dangling, (dangling_mtime, dangling_mtime), follow_symlinks=False)
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(dangling, (dangling_mtime, dangling_mtime), follow_symlinks=False)
 
     pruned = runtime_paths.prune_review_packets(
         packet_dir,
