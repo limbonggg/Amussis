@@ -5,13 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
+from amussis.engine.contracts.issues import Issue, make_issue
+from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.engine.detectors import complexity as complexity_detector_mod
 from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import large as large_detector_mod
 from amussis.engine.detectors import satd as satd_detector_mod
-from amussis.engine.contracts.issues import Issue, make_issue
-from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
     merge_structural_signals,

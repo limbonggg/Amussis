@@ -54,7 +54,7 @@ def _candidate_matches(candidate: Path, production_files: set[str]) -> str | Non
         if probe_str in production_files:
             return probe_str
         try:
-            rel_probe = str(probe.relative_to(get_project_root()))
+            rel_probe = probe.relative_to(get_project_root()).as_posix()
         except ValueError:
             rel_probe = None
         if rel_probe and rel_probe in production_files:
