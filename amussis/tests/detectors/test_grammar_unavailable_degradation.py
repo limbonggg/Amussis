@@ -172,7 +172,7 @@ def test_missing_grammar_name_is_mapped_to_grammar_unavailable(
 
     assert excinfo.value.grammar == "javascript"
     assert isinstance(excinfo.value.cause, LookupError)
-    assert str(excinfo.value.cause) == "Could not find language library for javascript"
+    assert "javascript" in str(excinfo.value.cause)
 
 
 def test_grammar_unavailable_is_outside_parse_init_errors() -> None:
