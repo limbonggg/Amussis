@@ -62,8 +62,7 @@ expected format version. The fingerprint is compared when the cache is saved, to
 decide whether the write can be skipped. A mismatch is not an error: the stale
 subtree is simply rewritten from the fresh scan. It therefore catches
 accidental corruption, not tampering: anyone who can write the file can rewrite
-the payload and the fingerprint together. Loading a cache from a tree that also
-carries a persisted state document logs that caveat once. Only the detector
+the payload and the fingerprint together. Only the detector
 cache carries a format version and payload fingerprints (`cache.json`, format
 version 2). The per-file review cache inside the state document stores review
 timestamps, content hashes, and issue counts; its holistic entry stores review

@@ -248,7 +248,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   coerces a boolean confidence to its documented 0.0/1.0 meaning.
 - SQLite-only checkouts no longer recurse infinitely or let a stray
   legacy-looking `state.json` shadow the database, so plan loads and saves
-  stay on the active store; the detector cache caveat is logged there too.
+  stay on the active store.
 - Trend history treats an identical timestamp as the already-recorded scan, so
   a between-scan edit (including after the 20-row history cap) no longer
   appends a duplicate point; when timestamps are missing, the scan number is

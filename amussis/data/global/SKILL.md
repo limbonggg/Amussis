@@ -201,7 +201,7 @@ fully guarded. Use focus when you intend to work that cluster to completion.
 the plan's priority itself was wrong, since it rewrites the queue for everyone.
 If triage is stale and a gate refuses with exit 3, the one bypass spelling
 everywhere is `amussis plan resolve <pat> --force-resolve --note "Resolved after fixing the parser and rescanning" --confirm`
-— `--confirm` records your own substantive note (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); a substantive `--attest` also stands in for `--note` when the note is omitted, and the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.)
+— `--confirm` records your own substantive `--note` (at least 10 characters, not a placeholder) as the attestation audit record (or an explicit substantive `--attest` if supplied); a substantive `--attest` can stand in for `--note` on a non-forced resolve, but `--force-resolve` always requires `--note`, and the tool never fabricates attestation prose. (The note/attestation is an audit record, not verified proof — genuine completion still requires the real fix plus a rescan.)
 
 **When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
 
