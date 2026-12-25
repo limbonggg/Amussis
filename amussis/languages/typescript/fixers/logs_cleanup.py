@@ -10,7 +10,7 @@ from amussis.languages.typescript.fixers.initializer import (
     classify_initializer,
 )
 from amussis.languages.typescript.fixers.logs_safety import (
-    joins_across_asi,
+    AsiJoinGuard,
     masked_lines as build_masked_lines,
     remaining_neighbors,
 )
@@ -115,6 +115,7 @@ def find_dead_log_variables(
     *,
     control_index: BracelessControlIndex | None = None,
     masked: list[str] | None = None,
+    asi_guard: AsiJoinGuard | None = None,
 ) -> set[int]:
     """Find variable declarations that were only used in removed log lines.
 
@@ -132,6 +133,8 @@ def find_dead_log_variables(
         control_index = BracelessControlIndex(lines)
     if masked is None:
         masked = build_masked_lines(lines)
+    if asi_guard is None:
+        asi_guard = AsiJoinGuard(lines, masked)
 
     referenced_in_logs: set[str] = set()
     for idx in removed_indices:
@@ -184,7 +187,7 @@ def find_dead_log_variables(
     for idx in sorted(dead):
         prospective = set(removed_indices) | kept_dead | {idx}
         previous, following = remaining_neighbors(masked, prospective, idx, idx)
-        if joins_across_asi(lines, masked, previous, following):
+        if asi_guard.joins_across_asi(previous, following):
             continue
         kept_dead.add(idx)
     dead = kept_dead

@@ -16,7 +16,7 @@ from amussis.languages.typescript.fixers.logs_cleanup import (
     remove_empty_blocks,
 )
 from amussis.languages.typescript.fixers.logs_safety import (
-    joins_across_asi,
+    AsiJoinGuard,
     masked_lines as build_masked_lines,
     remaining_neighbors,
 )
@@ -121,6 +121,7 @@ def fix_debug_logs(
         control_index = BracelessControlIndex(lines)
         masked_lines = build_masked_lines(lines)
         group_depths = _line_group_depths(masked_lines)
+        asi_guard = AsiJoinGuard(lines, masked_lines)
         lines_to_remove: set[int] = set()
         for entry in file_entries:
             start = entry["line"] - 1
@@ -177,7 +178,7 @@ def fix_debug_logs(
             previous_idx, following_idx = remaining_neighbors(
                 masked_lines, prospective, start, end
             )
-            if joins_across_asi(lines, masked_lines, previous_idx, following_idx):
+            if asi_guard.joins_across_asi(previous_idx, following_idx):
                 print(
                     colorize(
                         (
@@ -197,6 +198,7 @@ def fix_debug_logs(
             lines_to_remove,
             control_index=control_index,
             masked=masked_lines,
+            asi_guard=asi_guard,
         )
         new_lines = collapse_blank_lines(lines, lines_to_remove)
         new_lines = remove_empty_blocks(new_lines)

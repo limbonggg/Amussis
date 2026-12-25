@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
+
 from amussis.languages.typescript.fixers.syntax_scan import (
     LITERAL_SENTINEL,
     mask_code,
@@ -191,45 +193,73 @@ def _brace_closes_statement(tokens: list[str], open_index: int) -> bool:
     return _class_declaration_at(tokens, open_index)
 
 
-def _ends_with_statement_block(lines: list[str], index: int) -> bool:
-    """True when the last token through *index* closes a statement block."""
-    tokens = [token.text for token in tokenize_code("".join(lines[: index + 1]))]
-    if not tokens or tokens[-1] != "}":
-        return False
-    depth = 0
-    open_index = None
-    for token_index in range(len(tokens) - 1, -1, -1):
-        token = tokens[token_index]
-        if token == "}":
-            depth += 1
-        elif token == "{":
-            depth -= 1
-            if depth == 0:
-                open_index = token_index
-                break
-    if open_index is None:
-        return False
-    return _brace_closes_statement(tokens, open_index)
+class StatementBlockIndex:
+    """Classify closing statement-block braces once per file."""
+
+    def __init__(self, lines: list[str]) -> None:
+        tokens = tokenize_code("".join(lines))
+        self._token_texts = [token.text for token in tokens]
+        self._token_ends = [token.end for token in tokens]
+        self._line_ends: list[int] = []
+        offset = 0
+        for line in lines:
+            offset += len(line)
+            self._line_ends.append(offset)
+        self._brace_blocks: dict[int, bool] = {}
+        stack: list[int] = []
+        for token_index, token in enumerate(self._token_texts):
+            if token == "{":
+                stack.append(token_index)
+            elif token == "}" and stack:
+                open_index = stack.pop()
+                self._brace_blocks[token_index] = _brace_closes_statement(
+                    self._token_texts, open_index
+                )
+
+    def ends_with_statement_block(self, line_index: int) -> bool:
+        """True when the last token through *line_index* closes a block."""
+        if line_index < 0 or line_index >= len(self._line_ends):
+            return False
+        token_index = bisect_right(
+            self._token_ends, self._line_ends[line_index]
+        ) - 1
+        if token_index < 0 or self._token_texts[token_index] != "}":
+            return False
+        return self._brace_blocks.get(token_index, False)
 
 
-def joins_across_asi(
-    lines: list[str],
-    masked: list[str],
-    previous_idx: int | None,
-    following_idx: int | None,
-) -> bool:
-    """True when removal would join lines that trigger ASI continuation."""
-    if previous_idx is None or following_idx is None:
-        return False
-    first = _first_code_char(lines[following_idx], masked[following_idx])
-    if first is None or first not in _ASI_HAZARD_PREFIXES:
-        return False
-    previous = masked[previous_idx].rstrip()
-    if previous.endswith(_ASI_SAFE_SUFFIXES):
-        return False
-    if previous.endswith("}") and _ends_with_statement_block(lines, previous_idx):
-        return False
-    return True
+class AsiJoinGuard:
+    """Decide whether removing a line range would join across ASI."""
+
+    def __init__(self, lines: list[str], masked: list[str]) -> None:
+        self._lines = lines
+        self._masked = masked
+        self._blocks = StatementBlockIndex(lines)
+
+    def joins_across_asi(
+        self, previous_idx: int | None, following_idx: int | None
+    ) -> bool:
+        """True when removal would join lines that trigger ASI continuation."""
+        if previous_idx is None or following_idx is None:
+            return False
+        first = _first_code_char(
+            self._lines[following_idx], self._masked[following_idx]
+        )
+        if first is None or first not in _ASI_HAZARD_PREFIXES:
+            return False
+        previous = self._masked[previous_idx].rstrip()
+        if previous.endswith(_ASI_SAFE_SUFFIXES):
+            return False
+        if previous.endswith("}") and self._blocks.ends_with_statement_block(
+            previous_idx
+        ):
+            return False
+        return True
 
 
-__all__ = ["joins_across_asi", "masked_lines", "remaining_neighbors"]
+__all__ = [
+    "AsiJoinGuard",
+    "StatementBlockIndex",
+    "masked_lines",
+    "remaining_neighbors",
+]

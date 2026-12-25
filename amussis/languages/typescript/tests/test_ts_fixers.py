@@ -2317,6 +2317,27 @@ class TestFixDebugLogs:
             "[1].forEach((n) => cache.set(n, n));\n"
         )
 
+    def test_refuses_log_removal_as_arrow_concise_body(self, tmp_path, capsys):
+        """An arrow concise body must keep its following log expression."""
+        ts_file = tmp_path / "arrow_body.ts"
+        original = (
+            "const emit = (x: number) =>\n"
+            "console.log('[DEBUG]', x);\n"
+        )
+        ts_file.write_text(original)
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": 2,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', x);",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
 
 class TestIsParamContext:
     """Tests for _is_param_context()."""
