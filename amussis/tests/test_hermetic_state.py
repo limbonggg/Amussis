@@ -1124,10 +1124,11 @@ def test_rustup_home_sandbox_links_installed_toolchains(
 ) -> None:
     """``RUSTUP_HOME`` must stay in the sandbox, not point at the real tree.
 
-    Installed toolchains are linked into sandbox symlinks and rustup's settings
-    are copied, so toolchain discovery still works while new installs or
-    toolchain switches stay in the sandbox.  The links are not a hard write
-    barrier: tests must not mutate files inside an installed toolchain.
+    Installed toolchains are linked into the sandbox (symlinks, or directory
+    junctions when symlinks are unavailable) and rustup's settings are copied,
+    so toolchain discovery still works while new installs or toolchain
+    switches stay in the sandbox.  The links are not a hard write barrier:
+    tests must not mutate files inside an installed toolchain.
     """
     from amussis import conftest
 
@@ -1142,20 +1143,26 @@ def test_rustup_home_sandbox_links_installed_toolchains(
     monkeypatch.setattr(conftest, "_REAL_RUSTUP_HOME", real_rustup)
     environment = pytest.MonkeyPatch()
     try:
-        home = conftest.isolated_user_environment.__wrapped__(
+        fixture = conftest.isolated_user_environment.__wrapped__(
             tmp_path / "fixture-case", environment
         )
-        rustup_home = Path(os.environ["RUSTUP_HOME"])
-        assert rustup_home.is_relative_to(home)
-        assert not rustup_home.is_relative_to(real_home)
-        assert Path.home() == home
-        sandbox_toolchain = rustup_home / "toolchains" / "stable-probe"
-        assert sandbox_toolchain.is_symlink()
-        assert sandbox_toolchain.resolve() == real_toolchain.resolve()
-        sandbox_settings = rustup_home / "settings.toml"
-        assert sandbox_settings.read_text(encoding="utf-8") == settings_text
-        sandbox_settings.write_text("mutated in sandbox\n", encoding="utf-8")
-        assert real_settings.read_text(encoding="utf-8") == settings_text
+        home = next(fixture)
+        try:
+            rustup_home = Path(os.environ["RUSTUP_HOME"])
+            assert rustup_home.is_relative_to(home)
+            assert not rustup_home.is_relative_to(real_home)
+            assert Path.home() == home
+            sandbox_toolchain = rustup_home / "toolchains" / "stable-probe"
+            assert sandbox_toolchain.is_dir()
+            assert sandbox_toolchain.resolve() == real_toolchain.resolve()
+            sandbox_settings = rustup_home / "settings.toml"
+            assert sandbox_settings.read_text(encoding="utf-8") == settings_text
+            sandbox_settings.write_text("mutated in sandbox\n", encoding="utf-8")
+            assert real_settings.read_text(encoding="utf-8") == settings_text
+        finally:
+            fixture.close()
+        assert not home.exists()
+        assert (real_toolchain / "bin").is_dir()
     finally:
         environment.undo()
 
@@ -1197,10 +1204,10 @@ def test_rustup_sandbox_skips_unreadable_toolchain_and_settings(
     rustup_home = conftest._sandbox_rustup_home(tmp_path / "home", real_rustup)
 
     sandbox_toolchains = rustup_home / "toolchains"
-    assert (sandbox_toolchains / "stable-healthy").is_symlink()
-    assert (sandbox_toolchains / "stable-healthy").exists()
+    sandbox_toolchain = sandbox_toolchains / "stable-healthy"
+    assert sandbox_toolchain.is_dir()
+    assert sandbox_toolchain.resolve() == healthy.resolve()
     assert not (sandbox_toolchains / "unreadable").exists()
-    assert not (sandbox_toolchains / "unreadable").is_symlink()
     assert not (rustup_home / "settings.toml").exists()
 
 
@@ -1281,21 +1288,91 @@ def test_rustup_sandbox_survives_unavailable_links(
     )
     environment = pytest.MonkeyPatch()
     try:
-        home = conftest.isolated_user_environment.__wrapped__(
+        fixture = conftest.isolated_user_environment.__wrapped__(
             tmp_path / "fixture-case", environment
         )
-        rustup_home = Path(os.environ["RUSTUP_HOME"])
-        assert rustup_home.is_relative_to(home)
-        assert not rustup_home.is_relative_to(real_home)
-        sandbox_toolchains = rustup_home / "toolchains"
-        assert sandbox_toolchains.is_dir()
-        assert not (sandbox_toolchains / "stable-probe").exists()
-        assert (rustup_home / "settings.toml").read_text(
-            encoding="utf-8"
-        ) == settings_text
+        home = next(fixture)
+        try:
+            rustup_home = Path(os.environ["RUSTUP_HOME"])
+            assert rustup_home.is_relative_to(home)
+            assert not rustup_home.is_relative_to(real_home)
+            sandbox_toolchains = rustup_home / "toolchains"
+            assert sandbox_toolchains.is_dir()
+            assert not (sandbox_toolchains / "stable-probe").exists()
+            assert (rustup_home / "settings.toml").read_text(
+                encoding="utf-8"
+            ) == settings_text
+            assert real_settings.read_text(encoding="utf-8") == settings_text
+        finally:
+            fixture.close()
+        assert not home.exists()
         assert real_settings.read_text(encoding="utf-8") == settings_text
     finally:
         environment.undo()
+
+
+def test_sandbox_tree_removal_preserves_link_targets(tmp_path: Path) -> None:
+    """Tearing down a sandbox must unlink links, never delete their targets.
+
+    ``shutil.rmtree`` recurses through a Windows directory junction and would
+    wipe the developer's real toolchain; sandbox cleanup removes link-like
+    entries as entries while the target tree survives intact.
+    """
+    from amussis import conftest
+
+    target = tmp_path / "real-toolchain"
+    (target / "bin").mkdir(parents=True)
+    sentinel = target / "bin" / "rustc"
+    sentinel.write_text("real toolchain\n", encoding="utf-8")
+    root = tmp_path / "sandbox-home"
+    (root / "toolchains").mkdir(parents=True)
+    (root / "toolchains" / "stable").symlink_to(target, target_is_directory=True)
+
+    conftest._remove_sandbox_tree(root)
+
+    assert not root.exists()
+    assert sentinel.read_text(encoding="utf-8") == "real toolchain\n"
+
+
+def test_sandbox_tree_removal_does_not_descend_into_reparse_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Windows junction is a reparse point; cleanup must not traverse it.
+
+    The POSIX host simulates the Windows reparse attribute on a directory
+    containing a sentinel: cleanup treats it as a link entry and leaves the
+    contents alone, while descending would have deleted the sentinel the way
+    a real junction would wipe the developer's toolchain.
+    """
+    import stat
+    from types import SimpleNamespace
+
+    from amussis import conftest
+
+    root = tmp_path / "sandbox-home"
+    junction_like = root / "toolchains" / "stable"
+    junction_like.mkdir(parents=True)
+    sentinel = junction_like / "rustc"
+    sentinel.write_text("keep\n", encoding="utf-8")
+
+    original_lstat = os.lstat
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+    def lstat_with_reparse(path, *args, **kwargs):
+        result = original_lstat(path, *args, **kwargs)
+        if Path(path) == junction_like:
+            return SimpleNamespace(
+                st_mode=result.st_mode,
+                st_file_attributes=reparse_flag,
+                st_reparse_tag=getattr(result, "st_reparse_tag", 0),
+            )
+        return result
+
+    monkeypatch.setattr(conftest.os, "lstat", lstat_with_reparse)
+
+    conftest._remove_sandbox_tree(root)
+
+    assert sentinel.read_text(encoding="utf-8") == "keep\n"
 
 
 @pytest.mark.skipif(

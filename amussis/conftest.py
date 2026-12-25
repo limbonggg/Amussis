@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -146,6 +147,88 @@ def _windows_directory_junction(target: Path, link: Path) -> bool:
     except (ImportError, OSError, AttributeError, NotImplementedError):
         return False
     return True
+
+
+_REPARSE_POINT_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    """True for a symlink or a Windows reparse point (e.g. directory junction)."""
+    try:
+        if os.path.islink(path):
+            return True
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_POINT_FLAG)
+
+
+def _unlink_entry(path: Path) -> None:
+    """Remove a link, junction or file without descending into its target."""
+    last_error: OSError | None = None
+    for remove in (os.unlink, os.rmdir):
+        try:
+            remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            last_error = exc
+    logger.debug("could not remove sandbox link %s: %s", path, last_error)
+
+
+def _remove_sandbox_tree(root: Path) -> None:
+    """Delete *root* without following symlinks or Windows junctions.
+
+    ``shutil.rmtree`` refuses symlinks, but on Windows a directory junction
+    reports ``is_dir(follow_symlinks=False)`` as true and ``islink()`` as
+    false, so it recurses through the junction and deletes the real toolchain
+    it points at.  Every link or reparse point is removed as an entry before
+    its target can be visited.
+    """
+    if not os.path.lexists(root):
+        return
+    if _is_link_or_junction(root):
+        _unlink_entry(root)
+        return
+    pending: list[tuple[Path, bool]] = [(root, False)]
+    while pending:
+        path, expanded = pending.pop()
+        if not expanded:
+            if _is_link_or_junction(path):
+                _unlink_entry(path)
+                continue
+            try:
+                is_directory = path.is_dir()
+            except OSError as exc:
+                logger.debug("skipping unreadable sandbox path %s: %s", path, exc)
+                continue
+            if not is_directory:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    logger.debug(
+                        "could not remove sandbox file %s: %s", path, exc
+                    )
+                continue
+            pending.append((path, True))
+            try:
+                entries = list(path.iterdir())
+            except OSError as exc:
+                logger.debug(
+                    "could not list sandbox directory %s: %s", path, exc
+                )
+                continue
+            pending.extend((entry, False) for entry in entries)
+            continue
+        try:
+            path.rmdir()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.debug("could not remove sandbox directory %s: %s", path, exc)
 
 
 def _link_toolchain_entry(link: Path, target: Path) -> None:
@@ -350,7 +433,7 @@ def pytest_configure(config: pytest.Config) -> None:
                 _hermetic_state.deactivate_session_sandbox()
         _restore_environment(env_snapshot)
         if sandbox is not None:
-            shutil.rmtree(sandbox, ignore_errors=True)
+            _remove_sandbox_tree(sandbox)
         _SESSION_SANDBOX = previous_session
         _USER_ENV_SNAPSHOT = previous_snapshot
         _REAL_RUSTUP_HOME = previous_real_rustup
@@ -363,7 +446,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         _hermetic_state.set_guard_active(False)
         _hermetic_state.deactivate_session_sandbox()
     if _SESSION_SANDBOX is not None:
-        shutil.rmtree(_SESSION_SANDBOX, ignore_errors=True)
+        _remove_sandbox_tree(_SESSION_SANDBOX)
         _SESSION_SANDBOX = None
     if _USER_ENV_SNAPSHOT is not None:
         _restore_environment(_USER_ENV_SNAPSHOT)
@@ -418,7 +501,10 @@ def isolated_user_environment(
     environment = _sandbox_user_environment(home, _REAL_RUSTUP_HOME)
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    return home
+    try:
+        yield home
+    finally:
+        _remove_sandbox_tree(home)
 
 
 @pytest.fixture(autouse=True)

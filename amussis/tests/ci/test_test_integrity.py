@@ -837,9 +837,10 @@ def _bare_call_asserts(node: ast.Call) -> bool:
     supplied positionally (``callable=`` is rejected by unittest), so a bare
     ``self.assertRaises(ValueError)`` asserts nothing.  ``assertLogs`` and
     ``assertNoLogs`` are context-manager-only whatever their arguments, so
-    even ``self.assertLogs("pkg")`` asserts nothing bare.  A splatted argument
-    after the expected exception/warning counts as a callable slot (the call
-    is not vacuous), so only the positional count is compared.
+    even ``self.assertLogs("pkg")`` asserts nothing bare.  A splatted
+    argument after the expected exception/warning counts as a callable slot,
+    and a splat covering the expected slots themselves
+    (``assertRaises(*facts)``) is treated as indeterminate rather than vacuous.
     """
     name = _call_name(node)
     if name in _UNITTEST_CONTEXT_MANAGER_ONLY:
@@ -847,7 +848,9 @@ def _bare_call_asserts(node: ast.Call) -> bool:
     expected_args = _UNITTEST_CONTEXT_MANAGER_ASSERTS.get(name or "")
     if expected_args is None:
         return True
-    return len(node.args) > expected_args
+    if len(node.args) > expected_args:
+        return True
+    return any(isinstance(arg, ast.Starred) for arg in node.args[:expected_args])
 
 
 def _asserts_directly(
@@ -1791,8 +1794,9 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
     ``with``; calling one bare is as vacuous as ``pytest.raises(...)``
     without ``with``.  assertLogs/assertNoLogs are context-manager-only
     whatever their arguments, while a splatted positional callable (such as
-    ``assertRaises(ValueError, *facts)``) is still an assertion.  The
-    callable, splatted and ``with`` spellings stay clean.
+    ``assertRaises(ValueError, *facts)`` or ``assertRaises(*facts)``) may
+    supply one and stays clean.  The callable, splatted and ``with``
+    spellings stay clean.
     """
     probe = tmp_path / "test_probe_unittest_contexts.py"
     probe.write_text(
@@ -1839,6 +1843,14 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         "    def test_splatted_assert_raises_regex(self):\n"
         "        facts = (boom,)\n"
         "        self.assertRaisesRegex(ValueError, 'boom', *facts)\n"
+        "\n"
+        "    def test_full_splatted_assert_raises(self):\n"
+        "        facts = (ValueError, boom)\n"
+        "        self.assertRaises(*facts)\n"
+        "\n"
+        "    def test_full_splatted_assert_raises_regex(self):\n"
+        "        facts = (ValueError, 'boom', boom)\n"
+        "        self.assertRaisesRegex(*facts)\n"
         "\n"
         "    def test_with_assert_raises(self):\n"
         "        with self.assertRaises(ValueError):\n"
