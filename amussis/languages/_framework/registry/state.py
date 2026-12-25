@@ -21,6 +21,7 @@ __all__ = [
     "is_registered",
     "remove",
     "clear",
+    "registry_epoch",
     "set_load_attempted",
     "was_load_attempted",
     "record_load_error",
@@ -31,6 +32,7 @@ __all__ = [
 
 
 _CLEAR_LISTENERS: list[Callable[[], None]] = []
+_CLEAR_EPOCH = 0
 
 
 def register_clear_listener(listener: Callable[[], None]) -> None:
@@ -43,6 +45,11 @@ def register_clear_listener(listener: Callable[[], None]) -> None:
     """
     if listener not in _CLEAR_LISTENERS:
         _CLEAR_LISTENERS.append(listener)
+
+
+def registry_epoch() -> int:
+    """Return the clear epoch; every full registry :func:`clear` advances it."""
+    return _CLEAR_EPOCH
 
 
 @dataclass
@@ -123,12 +130,16 @@ def clear() -> None:
     no-ops and resurrect only the plugins exposing a ``register()``
     entrypoint.  Registered listeners fix that up -- discovery marks the
     cached plugin modules stale so the next load re-executes their bodies.
-    Listeners run last, after the state containers are already empty.
+    The clear epoch advances as part of the reset so per-epoch bootstrap state
+    elsewhere can detect it without registering a listener. Listeners run last,
+    after the state containers are already empty.
     """
+    global _CLEAR_EPOCH
     _STATE.registry.clear()
     _STATE.hooks.clear()
     _STATE.load_attempted = False
     _STATE.load_errors.clear()
+    _CLEAR_EPOCH += 1
     for listener in list(_CLEAR_LISTENERS):
         listener()
 

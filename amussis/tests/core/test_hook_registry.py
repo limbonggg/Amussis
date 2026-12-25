@@ -78,10 +78,9 @@ def test_framework_clear_after_resolve_rearms_bootstrap(
 ) -> None:
     """A framework clear after a resolve re-arms language bootstrap.
 
-    ``hook_registry`` attaches its clear listener lazily when the framework is
-    first loaded. Once bootstrap state exists, ``clear()`` must reset that
-    epoch so the next resolve runs ``register_hooks`` again instead of serving
-    a stale pre-clear result.
+    Bootstrap state is keyed to the framework registry's clear epoch, so a
+    clear after any resolution resets the epoch and the next resolve runs
+    ``register_hooks`` again instead of serving a stale pre-clear result.
     """
     _clear_lang_hooks()
     framework = importlib.import_module("amussis.languages.framework")
@@ -109,6 +108,46 @@ def test_framework_clear_after_resolve_rearms_bootstrap(
         assert calls["n"] == 2, "clear must re-arm the bootstrap epoch"
     finally:
         _clear_lang_hooks()
+
+
+def test_framework_clear_before_first_resolve_still_bootstraps() -> None:
+    """Another importer clearing the framework before first resolve leaves no stale state.
+
+    The clear epoch is owned by the framework registry and compared on the
+    first resolution, so a framework loaded and cleared without this module
+    participating still boots Python fresh and re-arms on the next clear.
+    """
+    root = Path(__file__).resolve().parents[3]
+    code = (
+        "import importlib, json\n"
+        "framework = importlib.import_module('amussis.languages.framework')\n"
+        "python_lang = importlib.import_module('amussis.languages.python')\n"
+        "calls = {'n': 0}\n"
+        "real = python_lang.register_hooks\n"
+        "def counting():\n"
+        "    calls['n'] += 1\n"
+        "    real()\n"
+        "python_lang.register_hooks = counting\n"
+        "framework.clear()\n"
+        "from amussis.engine.hook_registry import resolve_lang_hook\n"
+        "first = resolve_lang_hook('python', 'test_coverage')\n"
+        "framework.clear()\n"
+        "second = resolve_lang_hook('python', 'test_coverage')\n"
+        "print(json.dumps({\n"
+        "    'statuses': [first.status, second.status],\n"
+        "    'calls': calls['n'],\n"
+        "}))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env={**os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"statuses": ["ok", "ok"], "calls": 2}
 
 
 def test_get_lang_hook_lazy_loads_language_hooks() -> None:

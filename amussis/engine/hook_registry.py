@@ -55,23 +55,30 @@ from typing import Literal
 logger = logging.getLogger(__name__)
 
 _framework: ModuleType | None = None
+_bootstrap_epoch: int | None = None
 
 
 def _framework_module() -> ModuleType:
     """Import the language framework on first hook resolution.
 
     Importing it at module scope made one detector import load the framework
-    and every language plugin it discovers. The clear listener is registered
-    with the same lazy load, so bootstrap state still re-arms on ``clear()``
-    once this module has actually participated in hook resolution.
+    and every language plugin it discovers. Bootstrap bookkeeping is keyed to
+    the framework registry's clear epoch rather than a listener registered from
+    here, so a ``clear()`` run by any importer advances the epoch and the next
+    resolution resets stale bootstrap state even if this module did not observe
+    the clear directly.
     """
-    global _framework
+    global _framework, _bootstrap_epoch
     if _framework is None:
         from amussis.languages import framework
 
-        framework.register_clear_listener(_reset_bootstrap_state)
         _framework = framework
+    epoch = _framework.registry_epoch()
+    if _bootstrap_epoch != epoch:
+        _reset_bootstrap_state()
+        _bootstrap_epoch = epoch
     return _framework
+
 
 HookResolutionStatus = Literal["ok", "absent", "unavailable", "no_language"]
 
@@ -150,7 +157,7 @@ def _bootstrap_language_hooks(lang_name: str) -> str | None:
     that defines the module entrypoint but not the requested hook would
     otherwise re-run ``register_hooks()``/``register()`` on every resolve miss
     (once per file). Success and failure both mark the language; a registry
-    ``clear()`` re-arms it via ``_reset_bootstrap_state``.
+    ``clear()`` advances the clear epoch so the next resolution re-arms it.
     """
     if lang_name in _BOOTSTRAPPED_LANGUAGES:
         # A failed attempt replays its original message so callers still see
