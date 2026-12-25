@@ -2338,6 +2338,48 @@ class TestFixDebugLogs:
         assert result.entries == []
         assert "Warn" in capsys.readouterr().err
 
+    @pytest.mark.parametrize(
+        "original",
+        [
+            (
+                "const obj = {\n"
+                "  key:\n"
+                "  console.log('[DEBUG]', value)\n"
+                "};\n"
+            ),
+            (
+                "const x = cond ?\n"
+                "  a :\n"
+                "  console.log('[DEBUG]', a);\n"
+            ),
+            (
+                "outer:\n"
+                "console.log('[DEBUG]', x);\n"
+            ),
+        ],
+    )
+    def test_refuses_log_after_trailing_colon(self, tmp_path, capsys, original):
+        """A log after a colon continuation is not a standalone statement."""
+        ts_file = tmp_path / "colon_log.ts"
+        ts_file.write_text(original)
+        line = next(
+            number
+            for number, text in enumerate(original.splitlines(), start=1)
+            if "console.log" in text
+        )
+        entries = [
+            {
+                "file": str(ts_file),
+                "line": line,
+                "tag": "DEBUG",
+                "content": "console.log('[DEBUG]', value)",
+            }
+        ]
+        result = fix_debug_logs(entries, dry_run=False)
+        assert ts_file.read_text() == original
+        assert result.entries == []
+        assert "Warn" in capsys.readouterr().err
+
 
 class TestIsParamContext:
     """Tests for _is_param_context()."""

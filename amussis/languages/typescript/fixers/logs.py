@@ -63,10 +63,6 @@ def _line_continues_expression(masked_lines: list[str], start: int) -> bool:
     previous = masked_lines[index].rstrip()
     if not previous:
         return False
-    if previous[-1] == ":" and re.match(
-        r"^\s*(?:case\b.*|default|[A-Za-z_$][\w$]*)\s*:\s*$", previous
-    ):
-        return False
     return previous[-1] in _CONTINUATION_SUFFIXES
 
 
