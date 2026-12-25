@@ -404,7 +404,7 @@ def test_plan_queue_summary_renders_canonical_text_identically() -> None:
     summary = "Review naming_quality in src/app.py"
     rows = queue_render_mod._build_rows([_queue_item(summary)])
 
-    assert rows == [["1", "high", "smells", summary, ""]]
+    assert rows == [["1", "high", "smells", summary, "", "smells::src/x.py::fn"]]
 
 
 def test_plan_queue_summary_truncation_never_cuts_an_escape() -> None:

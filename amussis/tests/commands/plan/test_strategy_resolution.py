@@ -158,8 +158,9 @@ def test_virtual_strategy_resolution_does_not_create_state_record(persisted_stra
 @pytest.mark.parametrize(
     "invalid",
     [
-        {"note": None},
-        {"note": "   "},  # blank note: presence violation (a short note is valid now)
+        {"note": None, "attest": None},
+        # blank inputs: presence violation (a short note is valid now)
+        {"note": "   ", "attest": "   "},
         {"attest": None},
         {"attest": "   "},
     ],

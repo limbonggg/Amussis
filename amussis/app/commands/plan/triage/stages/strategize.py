@@ -357,6 +357,33 @@ def cmd_stage_strategize(
 
     with plan_lock_scope(resolved_services):
         plan = resolved_services.load_plan()
+
+        meta = coerce_mapping(plan.get("epic_triage_meta"))
+        stages = coerce_mapping(meta.get("triage_stages"))
+        existing_stage = coerce_mapping(stages.get("strategize"))
+
+        report, is_reuse = resolve_reusable_report(report, existing_stage)
+        if not report:
+            raise refuse_usage(
+                "--report is required for --stage strategize.\n"
+                "  Provide the strategist JSON briefing payload."
+            )
+
+        progression_events = load_progression()
+        strategist_input = collect_strategist_input(
+            state, plan, progression_events=progression_events
+        )
+        briefing = _parse_briefing(report)
+        # Refuse invented focus-dimension names before they propagate
+        # into every downstream prompt; valid keys are listed in the refusal.
+        _validate_focus_dimensions(
+            briefing,
+            coerce_mapping(getattr(strategist_input, "current_dimension_scores", None))
+            or coerce_mapping(state.get("dimension_scores")),
+        )
+
+        # Start only after the briefing is known good: a refused report must
+        # not leave seven triage stages queued and the plan rewritten.
         if not has_triage_in_queue(plan):
             start_outcome, blocked_reason = captured_stdout(
                 ensure_triage_started,
@@ -373,28 +400,6 @@ def cmd_stage_strategize(
                 raise refuse_blocked(blocked_reason or "Triage cannot start yet.")
             if start_outcome.status == "started":
                 print(colorize("  Planning mode auto-started (7 stages queued).", "cyan"))
-
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
-    stages = coerce_mapping(meta.get("triage_stages"))
-    existing_stage = coerce_mapping(stages.get("strategize"))
-
-    report, is_reuse = resolve_reusable_report(report, existing_stage)
-    if not report:
-        raise refuse_usage(
-            "--report is required for --stage strategize.\n"
-            "  Provide the strategist JSON briefing payload."
-        )
-
-    progression_events = load_progression()
-    strategist_input = collect_strategist_input(state, plan, progression_events=progression_events)
-    briefing = _parse_briefing(report)
-    # Refuse invented focus-dimension names before they propagate
-    # into every downstream prompt; valid keys are listed in the refusal.
-    _validate_focus_dimensions(
-        briefing,
-        coerce_mapping(getattr(strategist_input, "current_dimension_scores", None))
-        or coerce_mapping(state.get("dimension_scores")),
-    )
 
     # A replaced trend must be visible in the permanent summary, not
     # only a yellow warning line an agent parser skips.

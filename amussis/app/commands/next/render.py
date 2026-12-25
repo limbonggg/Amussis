@@ -308,14 +308,16 @@ def _render_item(
         _render_item_explain(item, detail, confidence, dim_scores)
 
 
-def _item_label(item: dict, idx: int, total: int) -> str:
+def _item_label(item: dict, idx: int, total: int, command_name: str = "next") -> str:
     queue_pos = item.get("queue_position")
     if queue_pos and total > 1:
         return f"  [#{queue_pos}]"
     if total > 1:
         return f"  [{idx + 1}/{total}]"
-    pos_str = f"  (#{ queue_pos} in queue)" if queue_pos else ""
-    return f"  Next item{pos_str}"
+    location = "queue" if command_name == "next" else command_name
+    pos_str = f"  (#{ queue_pos} in {location})" if queue_pos else ""
+    noun = "Next item" if command_name == "next" else f"{command_name.capitalize()} item"
+    return f"  {noun}{pos_str}"
 
 
 def _render_cluster_drill_header(
@@ -369,6 +371,7 @@ def render_terminal_items(
     plan: dict | None = None,
     cluster_filter: str | None = None,
     drill_total: int | None = None,
+    command_name: str = "next",
 ) -> None:
     # ``cluster_filter`` is the resolved selection, threaded in by the
     # command (``--cluster`` or the plan's active cluster for plain ``next``;
@@ -398,7 +401,7 @@ def render_terminal_items(
         if is_cluster_drill and idx > 0:
             _render_compact_item(item, idx, len(items))
             continue
-        label = _item_label(item, idx, len(items))
+        label = _item_label(item, idx, len(items), command_name)
         print(colorize(label, "bold"))
         _render_item(
             item, dim_scores, issues_scoped, explain=explain, potentials=potentials,

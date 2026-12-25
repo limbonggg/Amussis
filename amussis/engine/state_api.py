@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.registry import DETECTORS
 from amussis.engine._state.filtering import (
     merge_group_adjacency,
     merge_group_representative,
@@ -124,10 +125,30 @@ def blocking_open_ids(issues: Mapping[str, Issue]) -> set[str]:
     Tier-4 and security findings block unless they are assessment requests,
     synthetic task items, or detectors whose zero scoring weight makes them
     unable to lower the target score. The stop gate and status surfaces
-    share this blocker predicate.
+    share this blocker predicate; the execution queue uses
+    :func:`executable_blocker_ids`, which excludes auto-queue detectors.
     """
     return {
         issue_id for issue_id, issue in issues.items() if _is_open_blocker(issue)
+    }
+
+
+def executable_blocker_ids(issues: Mapping[str, Issue]) -> set[str]:
+    """Blocker IDs the execution queue must serve even when they are unqueued.
+
+    Same inventory as :func:`blocking_open_ids` minus auto-queue detectors:
+    a detector with ``auto_queue`` (e.g. ``satd``, tier 4) owns its own
+    queue membership, so the stop gate may warn about it while ``next``
+    stays queue-driven. A queued auto-queue item is still served normally.
+    """
+    return {
+        issue_id
+        for issue_id, issue in issues.items()
+        if _is_open_blocker(issue)
+        and not (
+            (meta := DETECTORS.get(str(issue.get("detector")))) is not None
+            and meta.auto_queue
+        )
     }
 
 
@@ -361,6 +382,7 @@ __all__ = [
     "drain_pending_rotations",
     "current_state_version",
     "empty_state",
+    "executable_blocker_ids",
     "get_state_file",
     "has_sibling_state_files",
     "legacy_plan_source",
