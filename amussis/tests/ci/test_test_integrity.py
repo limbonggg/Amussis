@@ -829,7 +829,47 @@ _UNITTEST_CONTEXT_MANAGER_ASSERTS = {
 _UNITTEST_CONTEXT_MANAGER_ONLY = frozenset({"assertLogs", "assertNoLogs"})
 
 
-def _bare_call_asserts(node: ast.Call) -> bool:
+def _local_tuple_lengths(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> dict[str, int]:
+    """Lengths of unambiguously assigned tuple/list locals in *func*.
+
+    A splatted argument such as ``assertRaisesRegex(*facts)`` is only
+    checkable when ``facts`` has a single literal tuple/list binding in the
+    function.  Rebound or non-literal names stay unknown so the gate does not
+    guess; a known short binding is caught instead of being trusted as an
+    indeterminate splat.
+    """
+    lengths: dict[str, int | None] = {}
+    for node in _own_nodes(func):
+        assignments: list[tuple[ast.Name, ast.expr | None]] = []
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assignments.append((target, node.value))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assignments.append((node.target, node.value))
+        for target, value in assignments:
+            length: int | None = None
+            if isinstance(value, (ast.Tuple, ast.List)) and not any(
+                isinstance(elt, ast.Starred) for elt in value.elts
+            ):
+                length = len(value.elts)
+            if target.id in lengths:
+                lengths[target.id] = None
+            else:
+                lengths[target.id] = length
+    return {
+        name: length
+        for name, length in lengths.items()
+        if length is not None
+    }
+
+
+def _bare_call_asserts(
+    node: ast.Call,
+    local_tuple_lengths: dict[str, int] | None = None,
+) -> bool:
     """True when an ``assert*`` attribute call asserts without ``with``.
 
     ``unittest``'s ``assertRaises``/``assertRaisesRegex``/``assertWarns``/
@@ -840,7 +880,8 @@ def _bare_call_asserts(node: ast.Call) -> bool:
     even ``self.assertLogs("pkg")`` asserts nothing bare.  A splatted
     argument after the expected exception/warning counts as a callable slot,
     and a splat covering the expected slots themselves
-    (``assertRaises(*facts)``) is treated as indeterminate rather than vacuous.
+    (``assertRaises(*facts)``) is resolved when the local literal tuple length
+    is known; an unknown splat stays indeterminate rather than vacuous.
     """
     name = _call_name(node)
     if name in _UNITTEST_CONTEXT_MANAGER_ONLY:
@@ -848,9 +889,19 @@ def _bare_call_asserts(node: ast.Call) -> bool:
     expected_args = _UNITTEST_CONTEXT_MANAGER_ASSERTS.get(name or "")
     if expected_args is None:
         return True
-    if len(node.args) > expected_args:
-        return True
-    return any(isinstance(arg, ast.Starred) for arg in node.args[:expected_args])
+    known = local_tuple_lengths or {}
+    supplied = 0
+    for arg in node.args:
+        if isinstance(arg, ast.Starred):
+            value = arg.value
+            if not isinstance(value, ast.Name) or value.id not in known:
+                return True
+            supplied += known[value.id]
+        else:
+            supplied += 1
+        if supplied > expected_args:
+            return True
+    return False
 
 
 def _asserts_directly(
@@ -869,6 +920,7 @@ def _asserts_directly(
     they are called; a bare ``assert*`` helper is trusted only when the
     transitive resolution below reaches a real assertion in its body.
     """
+    local_tuple_lengths = _local_tuple_lengths(func)
     for node in _own_nodes(func):
         if isinstance(node, ast.Assert):
             return True
@@ -881,7 +933,7 @@ def _asserts_directly(
                 and name.startswith("assert")
                 and isinstance(node.func, ast.Attribute)
                 and name not in by_name
-                and _bare_call_asserts(node)
+                and _bare_call_asserts(node, local_tuple_lengths)
             ):
                 return True
         if isinstance(node, (ast.With, ast.AsyncWith)):
@@ -1852,6 +1904,14 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         "        facts = (ValueError, 'boom', boom)\n"
         "        self.assertRaisesRegex(*facts)\n"
         "\n"
+        "    def test_short_full_splatted_assert_raises(self):\n"
+        "        facts = (ValueError,)\n"
+        "        self.assertRaises(*facts)\n"
+        "\n"
+        "    def test_short_full_splatted_assert_raises_regex(self):\n"
+        "        facts = (ValueError, 'boom')\n"
+        "        self.assertRaisesRegex(*facts)\n"
+        "\n"
         "    def test_with_assert_raises(self):\n"
         "        with self.assertRaises(ValueError):\n"
         "            boom()\n"
@@ -1888,6 +1948,8 @@ def test_the_gate_flags_bare_unittest_context_managers(tmp_path: Path) -> None:
         f"{prefix}test_bare_assert_warns_regex",
         f"{prefix}test_bare_assert_logs",
         f"{prefix}test_bare_assert_no_logs",
+        f"{prefix}test_short_full_splatted_assert_raises",
+        f"{prefix}test_short_full_splatted_assert_raises_regex",
     }
     assert result.tautologies == {}
     assert result.constants == {}
