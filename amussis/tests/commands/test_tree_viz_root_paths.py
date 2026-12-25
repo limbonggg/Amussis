@@ -325,6 +325,27 @@ def test_tree_focus_on_the_scan_target_itself_keeps_the_root(
     assert "test_a.py" not in out
 
 
+def test_tree_focus_accepts_the_scan_target_path_on_a_non_src_scan(
+    tmp_path, monkeypatch, capsys
+):
+    """``--path lib/pkg --focus lib/pkg`` resolves to the rendered scan root."""
+    project, cwd = _make_lib_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "lib/pkg", "--focus", "lib/pkg", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    lines = [line for line in out.splitlines() if line.strip()]
+    assert lines[0].startswith("pkg/")
+    assert "lib/" not in out
+    assert "a.py" in out
+
+
 def _make_lib_layout_project(tmp_path: Path) -> tuple[Path, Path]:
     project = tmp_path / "project"
     (project / "lib" / "pkg").mkdir(parents=True)
