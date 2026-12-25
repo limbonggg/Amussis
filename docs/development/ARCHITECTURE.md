@@ -157,7 +157,7 @@ root-edge ceiling did not move.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 0 | 0 | 0 | 7 | 15 | 171 | 7 |
+| measured now | 0 | 0 | 0 | 7 | 15 | 174 | 7 |
 
 The name-level surface behind those edges is pinned separately:
 `tools/arch/test_state_umbrella_ratchet.py` freezes every shim's `__all__`
@@ -176,7 +176,7 @@ Cycles, measured on this tree (`arch_graph.py --show-sccs`): **runtime**
 scope holds 1 SCC of 3 modules (the `_framework` frameworks trio) against
 the budget of 3 (`MAX_RUNTIME_MODULES_IN_CYCLES` / `MAX_RUNTIME_LARGEST_SCC`),
 with **0** cross-layer modules. The **all** scope (annotations included)
-holds 8 intra-layer SCCs totalling 47 modules (largest 26, engine state/plan boundary cluster),
+holds 9 intra-layer SCCs totalling 49 modules (largest 26, engine state/plan boundary cluster),
 still **0 cross-layer**. The former large annotation-only cross-layer
 cycle — it ran through `TYPE_CHECKING` imports of the scan-coverage record
 from the language framework, which is persisted data, not framework
@@ -187,8 +187,8 @@ cross-layer cycle budget is therefore **0**
 runtime or type-only, fails `test_all_scope_cycle_ratchet`. The remaining
 intra-layer cycles are layer-local, but the all-scope cycle set did change
 with this refactor: the pre-refactor base measured 7 SCCs totalling 42 modules
-(largest 23), while HEAD measures 8 SCCs totalling 47 modules (largest 26).
-`module+tc` scope shows 5 intra-layer SCCs totalling 11 modules
+(largest 23), while HEAD measures 9 SCCs totalling 49 modules (largest 26).
+`module+tc` scope shows 6 intra-layer SCCs totalling 13 modules
 (largest 3) with no engine (`_state`/`_plan`/`_scoring`) participation.
 
 ---
