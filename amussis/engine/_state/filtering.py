@@ -71,6 +71,7 @@ def open_scope_breakdown(
 
 
 _FINGERPRINT_EXCLUDED_DETAIL_KEYS = {
+    "col",
     "column",
     "end_column",
     "end_line",

@@ -162,6 +162,7 @@ def _line_fully_stored(content: str, line: int) -> bool:
     complete_tail = content.endswith(("\n", "\r"))
     numbered: list[tuple[int, int]] = []
     tolerated_tail = False
+    unnumbered = False
     for index, raw in enumerate(lines):
         if not raw:
             continue
@@ -171,11 +172,11 @@ def _line_fully_stored(content: str, line: int) -> bool:
             if capped and index == len(lines) - 1:
                 tolerated_tail = True
                 continue
-            if not numbered and not capped:
-                # Complete unnumbered content is already its own line text.
-                return True
-            return False
+            unnumbered = True
+            continue
         numbered.append((parsed[0], index))
+    if unnumbered and numbered:
+        return False
     if not numbered and not capped:
         return True
     if (
@@ -358,15 +359,17 @@ def _security_id_alias_map(items: Mapping[object, Any]) -> dict[str, str]:
 
 def _security_id_final_ids(
     items: Mapping[object, Any], rename: Mapping[str, str]
-) -> dict[Any, str]:
-    """Resolve every live key through *rename*, dosing collisions in order."""
-    final: dict[Any, str] = {}
-    taken: set[Any] = set()
+) -> dict[str, str]:
+    """Resolve every live string key through *rename*, dosing collisions."""
+    final: dict[str, str] = {}
+    taken: set[str] = set()
     for old_id in items:
-        if not isinstance(old_id, str) or old_id not in rename:
+        if not isinstance(old_id, str):
+            continue
+        if old_id not in rename:
             final[old_id] = old_id
             taken.add(old_id)
-    pending_old = [
+    pending_old: list[tuple[tuple[int, int], int, str]] = [
         (
             _occurrence_sort_key(
                 items[old_id] if isinstance(items[old_id], dict) else {}
@@ -375,7 +378,9 @@ def _security_id_final_ids(
             old_id,
         )
         for index, old_id in enumerate(items)
-        if old_id not in final
+        if isinstance(old_id, str)
+        and old_id in rename
+        and old_id not in final
     ]
     for _position, _index, old_id in sorted(pending_old):
         candidate = rename[old_id]
@@ -404,7 +409,7 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
     return {
         old_id: new_id
         for old_id, new_id in resolved.items()
-        if isinstance(old_id, str) and old_id != new_id
+        if old_id != new_id
     }
 
 
@@ -439,10 +444,10 @@ def reconcile_security_ids(
     if not rename:
         return
     final = _security_id_final_ids(items, rename)
-    rekeyed: dict[str, Any] = {}
+    rekeyed: dict[Any, Any] = {}
     changed = 0
     for old_id, item in items.items():
-        new_id = final[old_id]
+        new_id = final[old_id] if isinstance(old_id, str) else old_id
         if new_id != old_id:
             if isinstance(item, dict):
                 item = dict(item)

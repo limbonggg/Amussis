@@ -440,6 +440,13 @@ class TestPlanRewrite:
                            "source": "bandit"}}
         assert rekey_v3_id(old, item) == old
 
+    def test_bandit_rekey_rejects_mixed_bare_and_numbered_block(self):
+        content = "first = 0\n2 token = 'x'\n3 after = 2\n"
+        old = "security::src/app.py::security::B602::src/app.py::2"
+        item = {"detail": {"kind": "B602", "line": 2, "content": content,
+                           "source": "bandit"}}
+        assert rekey_v3_id(old, item) == old
+
     def test_generic_security_content_keeps_raw_digest(self):
         # Generic security entries are minted from the raw source line; a line
         # that happens to start with digits must not be stripped at re-key.
