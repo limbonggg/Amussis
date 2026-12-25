@@ -156,22 +156,39 @@ def _select_phases(
 _DEFAULT_MAX_SCAN_WORKERS = 4
 
 
+def _gil_enabled() -> bool:
+    """Whether this interpreter currently serializes bytecode with the GIL.
+
+    Free-threaded builds can report ``False`` through
+    ``sys._is_gil_enabled``; interpreters without that probe (Python < 3.13)
+    always hold the GIL.
+    """
+    probe = getattr(sys, "_is_gil_enabled", None)
+    return True if probe is None else bool(probe())
+
+
 def _resolve_scan_workers() -> int:
     """Return max worker threads for parallel-safe detector waves.
 
     Controlled by ``AMUSSIS_SCAN_WORKERS`` (set to ``1`` to force sequential
-    execution). Unset or non-integer values default to
-    ``min(4, max(1, os.cpu_count() or 1))``.
+    execution). Unset or non-integer values default to one worker while the
+    interpreter holds the GIL: detector phases are CPU-bound, so threads only
+    add contention and memory. A free-threaded interpreter defaults to
+    ``min(4, max(1, os.cpu_count() or 1))``, and setting
+    ``AMUSSIS_SCAN_WORKERS`` above one still overlaps phases that wait on
+    external subprocesses under the GIL.
     """
-    default_workers = min(_DEFAULT_MAX_SCAN_WORKERS, max(1, os.cpu_count() or 1))
     raw = os.environ.get("AMUSSIS_SCAN_WORKERS", "").strip()
-    if not raw:
-        return default_workers
-    try:
-        parsed = int(raw)
-    except ValueError:
-        return default_workers
-    return max(1, parsed)
+    if raw:
+        try:
+            parsed = int(raw)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            return max(1, parsed)
+    if _gil_enabled():
+        return 1
+    return min(_DEFAULT_MAX_SCAN_WORKERS, max(1, os.cpu_count() or 1))
 
 
 def _partition_phase_waves(

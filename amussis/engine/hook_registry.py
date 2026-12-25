@@ -49,11 +49,36 @@ import importlib
 import logging
 import sys
 from dataclasses import dataclass
+from types import ModuleType
 from typing import Literal
 
-from amussis.languages import framework as _framework
-
 logger = logging.getLogger(__name__)
+
+_framework: ModuleType | None = None
+_bootstrap_epoch: int | None = None
+
+
+def _framework_module() -> ModuleType:
+    """Import the language framework on first hook resolution.
+
+    Importing it at module scope made one detector import load the framework
+    and every language plugin it discovers. Bootstrap bookkeeping is keyed to
+    the framework registry's clear epoch rather than a listener registered from
+    here, so a ``clear()`` run by any importer advances the epoch and the next
+    resolution resets stale bootstrap state even if this module did not observe
+    the clear directly.
+    """
+    global _framework, _bootstrap_epoch
+    if _framework is None:
+        from amussis.languages import framework
+
+        _framework = framework
+    epoch = _framework.registry_epoch()
+    if _bootstrap_epoch != epoch:
+        _reset_bootstrap_state()
+        _bootstrap_epoch = epoch
+    return _framework
+
 
 HookResolutionStatus = Literal["ok", "absent", "unavailable", "no_language"]
 
@@ -99,9 +124,6 @@ def _reset_bootstrap_state() -> None:
     _BOOTSTRAPPED_LANGUAGES.clear()
 
 
-_framework.register_clear_listener(_reset_bootstrap_state)
-
-
 def _bootstrap_language_module(module: object) -> None:
     """Run optional language-module bootstrap hook(s)."""
     register_hooks_fn = getattr(module, "register_hooks", None)
@@ -135,7 +157,7 @@ def _bootstrap_language_hooks(lang_name: str) -> str | None:
     that defines the module entrypoint but not the requested hook would
     otherwise re-run ``register_hooks()``/``register()`` on every resolve miss
     (once per file). Success and failure both mark the language; a registry
-    ``clear()`` re-arms it via ``_reset_bootstrap_state``.
+    ``clear()`` advances the clear epoch so the next resolution re-arms it.
     """
     if lang_name in _BOOTSTRAPPED_LANGUAGES:
         # A failed attempt replays its original message so callers still see
@@ -171,7 +193,8 @@ def resolve_lang_hook(
     if not lang_name:
         return HookResolution(None, "no_language", lang_name, hook_name)
 
-    hook = _framework.get_hook(lang_name, hook_name)
+    framework = _framework_module()
+    hook = framework.get_hook(lang_name, hook_name)
     if hook is not None:
         return HookResolution(hook, "ok", lang_name, hook_name)
 
@@ -179,7 +202,7 @@ def resolve_lang_hook(
     if error is not None:
         return HookResolution(None, "unavailable", lang_name, hook_name, error=error)
 
-    hook = _framework.get_hook(lang_name, hook_name)
+    hook = framework.get_hook(lang_name, hook_name)
     if hook is None:
         return HookResolution(None, "absent", lang_name, hook_name)
     return HookResolution(hook, "ok", lang_name, hook_name)

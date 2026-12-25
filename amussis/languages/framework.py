@@ -101,6 +101,11 @@ def clear() -> None:
     _registry_state.clear()
 
 
+def registry_epoch() -> int:
+    """Return the clear epoch; every full :func:`clear` advances it."""
+    return _registry_state.registry_epoch()
+
+
 def shared_phase_labels() -> set[str]:
     """Return generic shared phase labels lazily to avoid import cycles."""
     from amussis.languages._framework.generic_support.capabilities import (
@@ -337,6 +342,7 @@ __all__ = [
     "all_items",
     "clear",
     "clear_hooks",
+    "registry_epoch",
     "register_clear_listener",
     "get_hook",
     "get_load_errors",

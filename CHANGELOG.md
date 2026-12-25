@@ -55,6 +55,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   entry points, and `skill install` places `scoring.md` beside it, reporting
   that write in its JSON document; README's scan exit-code claim and the
   scoring notes were corrected.
+- Detector phases run sequentially by default when the interpreter holds the
+  GIL, use up to `min(4, max(1, cpu_count))` workers on free-threaded Python,
+  and honor `AMUSSIS_SCAN_WORKERS` overrides (`1` forces sequential
+  execution).
 
 ### Removed
 
