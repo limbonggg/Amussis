@@ -201,6 +201,7 @@ end
 class TestFsharpExtraction:
     @pytest.fixture
     def fsharp_file(self, tmp_path):
+        # Bodies shorter than three normalized lines are filtered out.
         code = """\
 open System
 
@@ -229,6 +230,29 @@ let add a b =
             ("greet", 3, 6, 4),
             ("add", 8, 11, 4),
         ]
+
+    def test_short_body_functions_are_filtered(self, tmp_path):
+        """Two-line bodies fall below the extractor's minimum body length."""
+        from amussis.languages._framework.treesitter.analysis.extractors import (
+            ts_extract_functions,
+        )
+        from amussis.languages._framework.treesitter.specs.functional import FSHARP_SPEC
+
+        short_file = tmp_path / "Short.fs"
+        short_file.write_text(
+            """\
+open System
+
+let greet name =
+    printfn "Hello %s" name
+    "Hello " + name
+
+let add a b =
+    a + b
+"""
+        )
+        functions = ts_extract_functions(tmp_path, FSHARP_SPEC, [str(short_file)])
+        assert functions == []
 
 
 class TestNewLanguageIntegration:
