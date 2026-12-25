@@ -249,3 +249,17 @@ def test_print_fix_retro_renders_skip_reason_labels(capsys) -> None:
     out = capsys.readouterr().out
     assert "Skip reasons (2 total)" in out
     assert "has ...rest" in out
+
+
+def test_print_fix_retro_renders_neutral_standalone_var_label(capsys) -> None:
+    assert "standalone_var_with_call" not in retro_mod._SKIP_REASON_LABELS
+    retro_mod._print_fix_retro(
+        fixer_name="unused-vars",
+        detected=2,
+        fixed=1,
+        resolved=0,
+        skip_reasons={"standalone_var_kept": 1},
+    )
+    out = capsys.readouterr().out
+    assert "standalone variable kept" in out
+    assert "standalone_var_kept" not in out

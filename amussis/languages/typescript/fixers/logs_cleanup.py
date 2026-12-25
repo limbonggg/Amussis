@@ -4,7 +4,18 @@ from __future__ import annotations
 
 import re
 
+from amussis.languages.typescript.fixers.initializer import (
+    InitializerDisposition,
+    as_expression_statement,
+    classify_initializer,
+)
+from amussis.languages.typescript.fixers.logs_safety import (
+    AsiJoinGuard,
+    masked_lines as build_masked_lines,
+    remaining_neighbors,
+)
 from amussis.languages.typescript.fixers.syntax_scan import (
+    BracelessControlIndex,
     extract_body_between_braces,
     find_balanced_end,
 )
@@ -98,8 +109,33 @@ def mark_orphaned_comments(lines: list[str], log_start: int, lines_to_remove: se
             lines_to_remove.add(idx)
 
 
-def find_dead_log_variables(lines: list[str], removed_indices: set[int]) -> set[int]:
-    """Find variable declarations that were only used in removed log lines."""
+def find_dead_log_variables(
+    lines: list[str],
+    removed_indices: set[int],
+    *,
+    control_index: BracelessControlIndex | None = None,
+    masked: list[str] | None = None,
+    asi_guard: AsiJoinGuard | None = None,
+) -> set[int]:
+    """Find variable declarations that were only used in removed log lines.
+
+    Only declarations whose initializer is a provably side-effect free
+    literal are returned for removal.  A declaration whose initializer is a
+    call is rewritten in place to a bare expression statement so the call
+    survives; any other initializer (member access that may hit a getter,
+    ``await``, ``++``/``--``, compound expressions) keeps its declaration.  A
+    declaration that is the whole body of a braceless control header is
+    also left untouched: removing or rewriting it would detach the guarded
+    statement.  *control_index* may be a snapshot built from *lines* before
+    any mutation; when omitted, one is built once here.
+    """
+    if control_index is None:
+        control_index = BracelessControlIndex(lines)
+    if masked is None:
+        masked = build_masked_lines(lines)
+    if asi_guard is None:
+        asi_guard = AsiJoinGuard(lines, masked)
+
     referenced_in_logs: set[str] = set()
     for idx in removed_indices:
         if idx < len(lines):
@@ -123,6 +159,7 @@ def find_dead_log_variables(lines: list[str], removed_indices: set[int]) -> set[
         return set()
 
     dead: set[int] = set()
+    rewrites: dict[int, str] = {}
     for ident, decl_idx in decl_lines.items():
         used_elsewhere = False
         pattern = re.compile(r"\b" + re.escape(ident) + r"\b")
@@ -132,9 +169,31 @@ def find_dead_log_variables(lines: list[str], removed_indices: set[int]) -> set[
             if pattern.search(line):
                 used_elsewhere = True
                 break
-        if not used_elsewhere:
+        if used_elsewhere:
+            continue
+        if control_index.is_braceless(decl_idx):
+            continue
+        declaration = lines[decl_idx]
+        match = _VAR_DECL_RE.match(declaration)
+        if match is None:
+            continue
+        disposition = classify_initializer(declaration[match.end() :])
+        if disposition is InitializerDisposition.REMOVABLE:
             dead.add(decl_idx)
+        elif disposition is InitializerDisposition.REWRITE_AS_STATEMENT:
+            rewrites[decl_idx] = as_expression_statement(declaration, match.end())
 
+    kept_dead: set[int] = set()
+    for idx in sorted(dead):
+        prospective = set(removed_indices) | kept_dead | {idx}
+        previous, following = remaining_neighbors(masked, prospective, idx, idx)
+        if asi_guard.joins_across_asi(previous, following):
+            continue
+        kept_dead.add(idx)
+    dead = kept_dead
+
+    for decl_idx, rewritten in rewrites.items():
+        lines[decl_idx] = rewritten
     return dead
 
 

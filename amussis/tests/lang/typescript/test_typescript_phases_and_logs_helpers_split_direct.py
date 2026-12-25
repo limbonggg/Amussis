@@ -5,8 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import amussis.languages.typescript.fixers.initializer as initializer_mod
 import amussis.languages.typescript.fixers.logs_cleanup as logs_cleanup_mod
 import amussis.languages.typescript.fixers.logs_context as logs_context_mod
+import amussis.languages.typescript.fixers.syntax_scan as syntax_scan_mod
 import amussis.languages.typescript.phases_basic as phases_basic_mod
 import amussis.languages.typescript.phases_config as phases_config_mod
 import amussis.languages.typescript.phases_coupling as phases_coupling_mod
@@ -27,7 +29,7 @@ def test_logs_cleanup_helpers_cover_comment_marking_dead_vars_and_block_cleanup(
 
     dead_lines = logs_cleanup_mod.find_dead_log_variables(
         [
-            "const dbg = token;\n",
+            "const dbg = 42;\n",
             "console.log(dbg);\n",
             "const keep = token;\n",
             "doSomething(keep);\n",
@@ -49,6 +51,62 @@ def test_logs_cleanup_helpers_cover_comment_marking_dead_vars_and_block_cleanup(
     )
     assert "keep();\n" in cleaned
     assert cleaned.count("\n") <= 1
+
+
+def test_initializer_public_api_classifies_and_rewrites_statement() -> None:
+    assert set(initializer_mod.__all__) == {
+        "InitializerDisposition",
+        "as_expression_statement",
+        "classify_initializer",
+    }
+    assert (
+        initializer_mod.classify_initializer(" 42;")
+        is initializer_mod.InitializerDisposition.REMOVABLE
+    )
+    assert (
+        initializer_mod.classify_initializer(" _lit;")
+        is initializer_mod.InitializerDisposition.KEEP
+    )
+    line = "  const unused = track();\r\n"
+    assert (
+        initializer_mod.as_expression_statement(line, line.index("=") + 1)
+        == "  ;track();\r\n"
+    )
+
+
+def test_scan_and_logs_cleanup_public_exports() -> None:
+    expected_scan_exports = {
+        "BracelessControlIndex",
+        "CodeMask",
+        "CodeToken",
+        "LITERAL_SENTINEL",
+        "collapse_blank_lines",
+        "extract_body_between_braces",
+        "find_balanced_end",
+        "is_braceless_control_body",
+        "iter_code_chars",
+        "mask_code",
+        "tokenize_code",
+    }
+    assert set(syntax_scan_mod.__all__) == expected_scan_exports
+    for name in expected_scan_exports:
+        assert hasattr(syntax_scan_mod, name)
+    assert set(logs_cleanup_mod.__all__) == {
+        "find_dead_log_variables",
+        "mark_orphaned_comments",
+        "remove_empty_blocks",
+    }
+
+
+def test_mask_code_masks_regex_and_preserves_division() -> None:
+    masked = syntax_scan_mod.mask_code(
+        "const re = /a+/gi; const ratio = a / b;"
+    )
+    assert isinstance(masked, syntax_scan_mod.CodeMask)
+    assert syntax_scan_mod.LITERAL_SENTINEL in masked.text
+    assert "/a+/gi" not in masked.text
+    assert "gi" not in masked.text
+    assert "a / b" in masked.text
 
 
 def test_logs_context_helpers_cover_inline_and_previous_line_detection() -> None:

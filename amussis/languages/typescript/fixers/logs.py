@@ -15,16 +15,97 @@ from amussis.languages.typescript.fixers.logs_cleanup import (
     mark_orphaned_comments,
     remove_empty_blocks,
 )
+from amussis.languages.typescript.fixers.logs_safety import (
+    AsiJoinGuard,
+    masked_lines as build_masked_lines,
+    remaining_neighbors,
+)
 from amussis.languages.typescript.fixers.logs_context import (
     is_logger_wrapper_context,
 )
 from amussis.languages.typescript.fixers.syntax_scan import (
+    BracelessControlIndex,
     collapse_blank_lines,
-    find_balanced_end,
 )
 
 
 _ASSIGN_IN_ARGS_RE = re.compile(r"(?<![=!<>])=(?![=>])")
+_LOGGER_START_RE = re.compile(r"console\.(?:log|warn|info|debug)\s*\(")
+# `:` stays unconditional: object properties, ternary arms and statement
+# labels all put a continuation on the next line. Carving out switch labels
+# without structural context would misread object keys such as `default:`.
+_CONTINUATION_SUFFIXES = frozenset("=+-*/%&|^!~?<>.,:([")
+
+
+def _line_group_depths(masked_lines: list[str]) -> list[tuple[int, int]]:
+    """Return paren/bracket depths at the start of each masked line."""
+    depths: list[tuple[int, int]] = []
+    parens = 0
+    brackets = 0
+    for line in masked_lines:
+        depths.append((parens, brackets))
+        for char in line:
+            if char == "(":
+                parens += 1
+            elif char == ")":
+                parens = max(0, parens - 1)
+            elif char == "[":
+                brackets += 1
+            elif char == "]":
+                brackets = max(0, brackets - 1)
+    return depths
+
+
+def _line_continues_expression(masked_lines: list[str], start: int) -> bool:
+    """True when the nearest preceding code line ends in a continuation."""
+    index = start - 1
+    while index >= 0 and not masked_lines[index].strip():
+        index -= 1
+    if index < 0:
+        return False
+    previous = masked_lines[index].rstrip()
+    if not previous:
+        return False
+    return previous[-1] in _CONTINUATION_SUFFIXES
+
+
+def _standalone_log_end(
+    masked_lines: list[str],
+    start: int,
+    depths: list[tuple[int, int]],
+) -> int | None:
+    """Return the closing line when the call is the whole statement."""
+    if start < 0 or start >= len(masked_lines):
+        return None
+    if depths[start] != (0, 0):
+        return None
+    if _line_continues_expression(masked_lines, start):
+        return None
+    masked_start = masked_lines[start]
+    stripped = masked_start.lstrip()
+    match = _LOGGER_START_RE.match(stripped)
+    if match is None:
+        return None
+    open_column = len(masked_start) - len(stripped) + match.end() - 1
+    depth = 0
+    stop = min(start + 80, len(masked_lines))
+    for line_index in range(start, stop):
+        line = masked_lines[line_index]
+        begin = open_column if line_index == start else 0
+        for column in range(begin, len(line)):
+            char = line[column]
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    tail = line[column + 1 :].strip()
+                    if tail in {"", ";"}:
+                        return line_index
+                    return None
+                if depth < 0:
+                    return None
+    return None
 
 
 def fix_debug_logs(
@@ -36,6 +117,10 @@ def fix_debug_logs(
         entries_by_file.setdefault(entry["file"], []).append(entry)
 
     def _transform(lines: list[str], file_entries: list[dict]):
+        control_index = BracelessControlIndex(lines)
+        masked_lines = build_masked_lines(lines)
+        group_depths = _line_group_depths(masked_lines)
+        asi_guard = AsiJoinGuard(lines, masked_lines)
         lines_to_remove: set[int] = set()
         for entry in file_entries:
             start = entry["line"] - 1
@@ -46,21 +131,7 @@ def fix_debug_logs(
             # Guard: a log that is the whole body of a braceless
             # control header must not be deleted — the next statement
             # would silently fall under the header.
-            prev = next(
-                (
-                    lines[idx].rstrip()
-                    for idx in range(start - 1, -1, -1)
-                    if lines[idx].strip()
-                ),
-                None,
-            )
-            if prev is not None and (
-                (
-                    prev.endswith(")")
-                    and not prev.endswith((";", "{", "}"))
-                )
-                or re.fullmatch(r"(?:else|do)\s*", prev)
-            ):
+            if control_index.is_braceless(start):
                 print(
                     colorize(
                         (
@@ -72,13 +143,13 @@ def fix_debug_logs(
                     file=sys.stderr,
                 )
                 continue
-            end = find_balanced_end(lines, start, track="parens")
+            end = _standalone_log_end(masked_lines, start, group_depths)
             if end is None:
                 print(
                     colorize(
                         (
                             f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
-                            "— could not find statement end"
+                            "— log call is not a standalone statement"
                         ),
                         "yellow",
                     ),
@@ -100,11 +171,34 @@ def fix_debug_logs(
                     file=sys.stderr,
                 )
                 continue
-            for idx in range(start, end + 1):
-                lines_to_remove.add(idx)
-            mark_orphaned_comments(lines, start, lines_to_remove)
+            prospective = set(lines_to_remove)
+            prospective.update(range(start, end + 1))
+            mark_orphaned_comments(lines, start, prospective)
+            previous_idx, following_idx = remaining_neighbors(
+                masked_lines, prospective, start, end
+            )
+            if asi_guard.joins_across_asi(previous_idx, following_idx):
+                print(
+                    colorize(
+                        (
+                            f"  Warn: skipping {rel(entry['file'])}:{entry['line']} "
+                            "— removing it would join lines and trigger "
+                            "automatic semicolon insertion (ASI)"
+                        ),
+                        "yellow",
+                    ),
+                    file=sys.stderr,
+                )
+                continue
+            lines_to_remove = prospective
 
-        lines_to_remove |= find_dead_log_variables(lines, lines_to_remove)
+        lines_to_remove |= find_dead_log_variables(
+            lines,
+            lines_to_remove,
+            control_index=control_index,
+            masked=masked_lines,
+            asi_guard=asi_guard,
+        )
         new_lines = collapse_blank_lines(lines, lines_to_remove)
         new_lines = remove_empty_blocks(new_lines)
         tags = sorted(set(entry.get("tag", "") for entry in file_entries))

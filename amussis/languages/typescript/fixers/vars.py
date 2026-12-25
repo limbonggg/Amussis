@@ -9,9 +9,18 @@ from typing import NamedTuple
 
 from amussis.languages._framework.base.types import FixResult
 from amussis.languages.typescript.fixers.fixer_io import apply_fixer
-from amussis.languages.typescript.fixers.syntax_scan import collapse_blank_lines
+from amussis.languages.typescript.fixers.initializer import (
+    InitializerDisposition,
+    as_expression_statement,
+    classify_initializer,
+)
+from amussis.languages.typescript.fixers.syntax_scan import (
+    BracelessControlIndex,
+    collapse_blank_lines,
+)
 
 _REST_ELEMENT_RE = re.compile(r"\.\.\.\w+")
+_DIRECT_VAR_RE = re.compile(r"\s*(?:const|let|var)\s+(\w+)\s*=")
 
 
 class _EntryAction(NamedTuple):
@@ -21,29 +30,52 @@ class _EntryAction(NamedTuple):
     inline_removals: dict[int, set[str]]
     removed_name: str | None
     skip_reason: str | None
+    rewrite: tuple[int, int] | None = None
 
 
 def _try_direct_var_removal(
-    stripped: str,
     line_idx: int,
     name: str,
+    *,
+    lines: list[str],
+    control_index: BracelessControlIndex,
 ) -> _EntryAction | None:
     """Try to remove a standalone variable declaration. Returns None if not applicable."""
-    if not re.match(r"\s*(?:const|let|var)\s+\w+\s*=", stripped):
+    original = lines[line_idx]
+    match = _DIRECT_VAR_RE.match(original)
+    if match is None:
         return None
-    rhs = stripped.split("=", 1)[1] if "=" in stripped else ""
-    if stripped.rstrip().endswith(";") and "(" not in rhs:
+    if match.group(1) != name:
+        return _EntryAction(frozenset(), {}, None, "other")
+    if control_index.is_braceless(line_idx):
+        return _EntryAction(
+            lines_to_remove=frozenset(),
+            inline_removals={},
+            removed_name=None,
+            skip_reason="standalone_var_kept",
+        )
+    rhs = original[match.end() :]
+    disposition = classify_initializer(rhs)
+    if disposition is InitializerDisposition.REMOVABLE:
         return _EntryAction(
             lines_to_remove=frozenset({line_idx}),
             inline_removals={},
             removed_name=name,
             skip_reason=None,
         )
+    if disposition is InitializerDisposition.REWRITE_AS_STATEMENT:
+        return _EntryAction(
+            lines_to_remove=frozenset(),
+            inline_removals={},
+            removed_name=name,
+            skip_reason=None,
+            rewrite=(line_idx, match.end()),
+        )
     return _EntryAction(
         lines_to_remove=frozenset(),
         inline_removals={},
         removed_name=None,
-        skip_reason="standalone_var_with_call",
+        skip_reason="standalone_var_kept",
     )
 
 
@@ -51,6 +83,7 @@ def _handle_unused_entry(
     entry: dict,
     *,
     lines: list[str],
+    control_index: BracelessControlIndex,
 ) -> _EntryAction:
     """Analyse a single unused-var entry and return the action to take."""
     name = entry["name"]
@@ -80,11 +113,19 @@ def _handle_unused_entry(
     if re.search(r"(?:function|=>)\s*\(", stripped) or re.match(r"\s*\(", stripped):
         return _EntryAction(frozenset(), {}, None, "function_param")
 
-    direct = _try_direct_var_removal(stripped, line_idx, name)
+    direct = _try_direct_var_removal(
+        line_idx, name, lines=lines, control_index=control_index
+    )
     if direct is not None:
         return direct
 
     return _EntryAction(frozenset(), {}, None, "other")
+
+
+def _apply_rewrites(lines: list[str], rewrites: dict[int, int]) -> None:
+    """Replace declaration lines with bare expression statements."""
+    for line_idx, prefix_end in rewrites.items():
+        lines[line_idx] = as_expression_statement(lines[line_idx], prefix_end)
 
 
 def _apply_inline_removals(
@@ -107,18 +148,26 @@ def fix_unused_vars(
     skip_reasons: dict[str, int] = defaultdict(int)
 
     def _transform(lines: list[str], file_entries: list[dict]):
+        control_index = BracelessControlIndex(lines)
         all_lines_to_remove: set[int] = set()
         merged_inline: dict[int, set[str]] = defaultdict(set)
+        rewrites: dict[int, int] = {}
         removed_names: list[str] = []
         for entry in file_entries:
-            action = _handle_unused_entry(entry, lines=lines)
+            action = _handle_unused_entry(
+                entry, lines=lines, control_index=control_index
+            )
             all_lines_to_remove |= action.lines_to_remove
             for line_idx, names in action.inline_removals.items():
                 merged_inline[line_idx] |= names
+            if action.rewrite is not None:
+                rewrite_line, prefix_end = action.rewrite
+                rewrites[rewrite_line] = prefix_end
             if action.removed_name is not None:
                 removed_names.append(action.removed_name)
             if action.skip_reason is not None:
                 skip_reasons[action.skip_reason] += 1
+        _apply_rewrites(lines, rewrites)
         _apply_inline_removals(lines, merged_inline)
         new_lines = collapse_blank_lines(lines, all_lines_to_remove)
         return new_lines, removed_names
