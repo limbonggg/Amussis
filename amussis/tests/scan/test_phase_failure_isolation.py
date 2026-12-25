@@ -290,7 +290,9 @@ def test_by_language_sweep_still_scans_every_language(tmp_path, monkeypatch):
             raise _DegradedScanError(f"Scan degraded: {failing}")
 
     monkeypatch.setattr(
-        scan_cmd_mod, "detect_present_languages", lambda _path: ["first", "second"]
+        scan_cmd_mod,
+        "detect_present_languages_detailed",
+        lambda _path: (["first", "second"], {}),
     )
     monkeypatch.setattr(scan_cmd_mod, "cmd_scan", _fake_cmd_scan)
 

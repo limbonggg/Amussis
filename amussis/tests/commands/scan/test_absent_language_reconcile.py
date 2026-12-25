@@ -632,7 +632,7 @@ def test_by_language_all_absent_sweeps_before_refusing(
     state_path = _write_state(
         root, "python", [_open_issue("smells::gone.py::dead", "gone.py")]
     )
-    monkeypatch.setattr(scan_cmd, "detect_present_languages", lambda _path: [])
+    monkeypatch.setattr(scan_cmd, "detect_present_languages_detailed", lambda _path: ([], {}))
     args = SimpleNamespace(
         path=str(root), state=None, _by_language_child=False
     )
