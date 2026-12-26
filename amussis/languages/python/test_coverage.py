@@ -19,6 +19,13 @@ from amussis.languages.python._test_coverage_paths import (
     _normalized_path,
     _ProductionPathIndex,
 )
+from amussis.languages.python.test_coverage_parametrize import (
+    _PATH_TRACE_DEPTH_LIMIT,
+    _emit_parametrize_call_specs,
+    _is_proven_dead_branch,
+    _parametrize_rows_by_name,
+    _string_constant,
+)
 
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+", re.MULTILINE)
 
@@ -298,62 +305,6 @@ def _path_literal_parts(node: ast.AST) -> list[str]:
 _PY_DYNAMIC_LOAD_CALLS = frozenset({"import_module", "__import__"})
 _PY_PATH_LOAD_CALLS = frozenset({"spec_from_file_location"})
 
-_PATH_TRACE_DEPTH_LIMIT = 8
-
-
-def _table_rows(
-    node: ast.AST | None, assigned: dict[str, list[ast.expr]], depth: int = 0
-) -> ast.List | ast.Tuple | None:
-    """Resolve a table expression to its list/tuple of rows.
-
-    Follows same-file name bindings and ``+`` concatenations of table
-    literals, so ``ROWS = A + B`` decorating a parametrize stays visible.
-    Everything beyond that (computed rows) stays blind.
-    """
-    if depth > _PATH_TRACE_DEPTH_LIMIT:
-        return None
-    if isinstance(node, (ast.List, ast.Tuple)):
-        return node
-    if isinstance(node, ast.Name):
-        return _sole_table_binding(assigned, node.id, depth + 1)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = _table_rows(node.left, assigned, depth + 1)
-        right = _table_rows(node.right, assigned, depth + 1)
-        if left is None:
-            return right
-        if right is None:
-            return left
-        return ast.Tuple(elts=list(left.elts) + list(right.elts), ctx=ast.Load())
-    return None
-
-
-def _sole_table_binding(
-    assigned: dict[str, list[ast.expr]], name: str, depth: int
-) -> ast.List | ast.Tuple | None:
-    """The one table every binding of a name resolves to, else None.
-
-    Unanimous-literal semantics for parametrize tables: a name bound
-    anywhere to a non-table (or to differing tables) stays blind, so a
-    decorator can never credit rows from a binding it did not run with.
-    """
-    values = assigned.get(name)
-    if not values:
-        return None
-    tables: list[ast.List | ast.Tuple] = []
-    for value in values:
-        table = _table_rows(value, assigned, depth)
-        if table is None:
-            return None
-        tables.append(table)
-    if len({ast.dump(table) for table in tables}) != 1:
-        return None
-    return tables[0]
-
-def _string_constant(node: ast.AST | None) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
-
 
 def _assignments(tree: ast.AST) -> dict[str, list[ast.expr]]:
     """All simple ``name = <expr>`` bindings in one file, in walk order."""
@@ -368,19 +319,6 @@ def _assignments(tree: ast.AST) -> dict[str, list[ast.expr]]:
                 assignments.setdefault(node.target.id, []).append(node.value)
     return assignments
 
-
-def _sole_expr_binding(values: list[ast.expr] | None) -> ast.expr | None:
-    """The row value every binding of a name shares, else None.
-
-    Unanimous-literal semantics for parametrize rows: a name rebound to a
-    different row (or partly bound to computed values) has no single
-    meaning, so the row stays blind instead of crediting a later binding.
-    """
-    if not values:
-        return None
-    if len({ast.dump(value) for value in values}) != 1:
-        return None
-    return values[0]
 
 def _sole_path_parts(
     assigned: dict[str, list[ast.expr]], name: str, depth: int
@@ -453,33 +391,6 @@ def _traced_path_literal_parts(
     return None
 
 
-def _literal_truth(node: ast.AST) -> bool | None:
-    """Return truth for a constant or its direct negation, otherwise None."""
-    if isinstance(node, ast.Constant):
-        return bool(node.value)
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        if isinstance(node.operand, ast.Constant):
-            return not bool(node.operand.value)
-    return None
-
-
-def _is_proven_dead_branch(
-    node: ast.AST, parents: dict[ast.AST, ast.AST]
-) -> bool:
-    """Whether a literal ``if`` condition makes this AST node unreachable."""
-    parent = parents.get(node)
-    while parent is not None:
-        if isinstance(parent, ast.If):
-            truth = _literal_truth(parent.test)
-            if (truth is False and node in parent.body) or (
-                truth is True and node in parent.orelse
-            ):
-                return True
-        node = parent
-        parent = parents.get(node)
-    return False
-
-
 def _emit_parametrize_dynamic_specs(
     tree: ast.AST,
     call_names: frozenset[str],
@@ -499,56 +410,10 @@ def _emit_parametrize_dynamic_specs(
             node, parents
         ):
             continue
-        rows_by_name: dict[str, list[str]] = {}
-        for deco in node.decorator_list:
-            if not isinstance(deco, ast.Call):
-                continue
-            dfunc = deco.func
-            dname = (
-                dfunc.attr if isinstance(dfunc, ast.Attribute) else getattr(dfunc, "id", None)
-            )
-            if dname != "parametrize" or len(deco.args) < 2:
-                continue
-            argnames = _string_constant(deco.args[0])
-            if not argnames:
-                continue
-            values = _table_rows(deco.args[1], assigned)
-            if values is None:
-                continue
-            names = [name.strip() for name in argnames.split(",")]
-            for raw_row in values.elts:
-                row: ast.expr | None = raw_row
-                if isinstance(row, ast.Name):
-                    # Rows may be grouped through same-file constants.
-                    row = _sole_expr_binding(assigned.get(row.id))
-                    if row is None:
-                        continue
-                if len(names) == 1:
-                    value = _string_constant(row)
-                    if value is None and isinstance(row, (ast.Tuple, ast.List)) and row.elts:
-                        value = _string_constant(row.elts[0])
-                    if value is not None:
-                        rows_by_name.setdefault(names[0], []).append(value)
-                elif isinstance(row, (ast.Tuple, ast.List)):
-                    for name, elt in zip(names, row.elts):
-                        value = _string_constant(elt)
-                        if value is not None:
-                            rows_by_name.setdefault(name, []).append(value)
+        rows_by_name = _parametrize_rows_by_name(node, assigned)
         if not rows_by_name:
             continue
-        for call in ast.walk(node):
-            if not isinstance(call, ast.Call) or _is_proven_dead_branch(call, parents):
-                continue
-            cfunc = call.func
-            cname = (
-                cfunc.attr if isinstance(cfunc, ast.Attribute) else getattr(cfunc, "id", None)
-            )
-            if cname not in call_names or not call.args:
-                continue
-            arg = call.args[0]
-            if isinstance(arg, ast.Name) and arg.id in rows_by_name:
-                for spec in rows_by_name[arg.id]:
-                    emit(spec)
+        _emit_parametrize_call_specs(node, rows_by_name, call_names, emit, parents)
 
 
 def extract_dynamic_import_specs(content: str) -> list[str]:

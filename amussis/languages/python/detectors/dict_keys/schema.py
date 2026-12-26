@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import ast
-import heapq
 import logging
-import math
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
@@ -14,6 +12,12 @@ from amussis.base.discovery.source import find_py_files
 
 from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
+from .clustering import (
+    _PrefixIndex,
+    _cluster_literals,
+    _jaccard_alpha_parts,
+    _prefix_length,
+)
 from .shared import _is_singular_plural, _levenshtein
 
 logger = logging.getLogger(__name__)
@@ -125,135 +129,6 @@ def _collect_schema_literals(files: list[str]) -> list[dict]:
     return literals
 
 
-def _jaccard_alpha_parts(threshold: float) -> tuple[int, int]:
-    """Return a safe ``alpha = t / (1 + t)`` as an exact fraction.
-
-    ``_jaccard`` compares a rounded quotient against the float ``threshold``,
-    so a ratio slightly below it can still be accepted.  Stepping one ulp down
-    before taking the exact ratio keeps ``alpha`` below the rounding boundary,
-    and ``as_integer_ratio`` then makes the overlap bound immune to
-    multiplication rounding: at ``t=0.8``, ``size=9`` the float product
-    ``0.8/1.8*9`` is ``4.000000000000001`` and ``ceil`` returns 5 although the
-    overlap bound is 4, which would shorten the prefix by one token and let a
-    boundary pair slip through disjoint prefixes.
-    """
-    numerator, denominator = math.nextafter(threshold, -math.inf).as_integer_ratio()
-    return numerator, numerator + denominator
-
-
-def _prefix_length(size: int, alpha_numerator: int, alpha_denominator: int) -> int:
-    """Return the prefix length that any similar pair must overlap within.
-
-    Two sets with Jaccard similarity ``>= t`` share at least
-    ``alpha * (|a| + |b|)`` keys, where ``alpha = t / (1 + t)``.  When both
-    prefixes are disjoint every shared key would live in the suffixes, whose
-    combined length is strictly below that overlap bound, so the pair could
-    not have been similar after all.
-    """
-    overlap = -(-alpha_numerator * size // alpha_denominator)  # exact ceil
-    return max(1, size - overlap + 1)
-
-
-class _PrefixIndex:
-    """Inverted index over rare-first token prefixes.
-
-    Ordering tokens by ascending document frequency keeps the posting lists
-    of prefix tokens short, so only literals that could possibly clear the
-    Jaccard threshold are ever compared.
-    """
-
-    def __init__(self, literals: list[dict], threshold: float) -> None:
-        alpha_numerator, alpha_denominator = _jaccard_alpha_parts(threshold)
-        frequency: Counter[str] = Counter()
-        for literal in literals:
-            frequency.update(literal["keys"])
-        order = {
-            key: rank
-            for rank, key in enumerate(
-                sorted(frequency, key=lambda key: (frequency[key], key))
-            )
-        }
-        self.prefixes: list[tuple[str | None, ...]] = []
-        self.postings: dict[str | None, list[int]] = defaultdict(list)
-        for index, literal in enumerate(literals):
-            keys = literal["keys"]
-            if keys:
-                ranked = sorted(keys, key=order.__getitem__)
-                prefix: tuple[str | None, ...] = tuple(
-                    ranked[
-                        : _prefix_length(
-                            len(ranked), alpha_numerator, alpha_denominator
-                        )
-                    ]
-                )
-            else:
-                # Empty key sets are similar only to each other (Jaccard 1.0);
-                # ``None`` cannot collide with a real string key.
-                prefix = (None,)
-            self.prefixes.append(prefix)
-            for token in prefix:
-                self.postings[token].append(index)
-
-
-def _index_member(
-    index: _PrefixIndex,
-    member_idx: int,
-    member_tokens: dict[str | None, list[int]],
-    pointers: dict[str | None, int],
-    queued: set[int],
-    heap: list[int],
-    assigned: list[bool],
-) -> None:
-    """Register a cluster member and queue the candidates its tokens enable."""
-    for token in index.prefixes[member_idx]:
-        member_tokens[token].append(member_idx)
-        postings = index.postings[token]
-        position = pointers.get(token, 0)
-        while position < len(postings) and postings[position] <= member_idx:
-            position += 1
-        for offset in range(position, len(postings)):
-            candidate_idx = postings[offset]
-            if assigned[candidate_idx] or candidate_idx in queued:
-                continue
-            queued.add(candidate_idx)
-            heapq.heappush(heap, candidate_idx)
-        # Every posting past ``position`` is now queued; a later member with
-        # the same token must not walk the tail again.
-        pointers[token] = len(postings)
-
-
-def _shares_similar_member(
-    candidate_idx: int,
-    literals: list[dict],
-    sizes: list[int],
-    index: _PrefixIndex,
-    member_tokens: dict[str | None, list[int]],
-    threshold: float,
-) -> bool:
-    """Whether the candidate clears the threshold against any cluster member."""
-    candidate_keys = literals[candidate_idx]["keys"]
-    candidate_size = sizes[candidate_idx]
-    seen: set[int] = set()
-    seen_add = seen.add
-    for token in index.prefixes[candidate_idx]:
-        members = member_tokens.get(token)
-        if not members:
-            continue
-        for member_idx in reversed(members):
-            if member_idx in seen:
-                continue
-            seen_add(member_idx)
-            member_size = sizes[member_idx]
-            # Jaccard >= t requires max(|a|, |b|) <= min(|a|, |b|) / t.
-            larger = member_size if member_size > candidate_size else candidate_size
-            smaller = candidate_size if member_size > candidate_size else member_size
-            if larger * threshold > smaller + 1e-9:
-                continue
-            if _jaccard(literals[member_idx]["keys"], candidate_keys) >= threshold:
-                return True
-    return False
-
-
 def _cluster_by_jaccard(
     literals: list[dict],
     *,
@@ -269,71 +144,13 @@ def _cluster_by_jaccard(
     assignment of the exhaustive scan. A non-positive threshold or a prefix
     that covers every key set falls back to the plain all-pairs scan.
     """
-    if len(literals) < 2:
-        return [[literal] for literal in literals]
-    if threshold > 0:
-        alpha_num, alpha_den = _jaccard_alpha_parts(threshold)
-        compare_all = all(
-            _prefix_length(len(lit["keys"]), alpha_num, alpha_den) >= len(lit["keys"])
-            for lit in literals
-        )
-    else:
-        compare_all = True
-    index = None if compare_all else _PrefixIndex(literals, threshold)
-    sizes = [len(literal["keys"]) for literal in literals]
-    clusters: list[list[dict]] = []
-    assigned = [False] * len(literals)
-
-    for root_idx in range(len(literals)):
-        if assigned[root_idx]:
-            continue
-        root_scope = literals[root_idx].get("comparison_scope", "generic")
-        member_indices = [root_idx]
-        assigned[root_idx] = True
-        if compare_all:
-            for probe_idx in range(root_idx + 1, len(literals)):
-                if assigned[probe_idx]:
-                    continue
-                if respect_comparison_scope and literals[probe_idx].get(
-                    "comparison_scope", "generic"
-                ) != root_scope:
-                    continue
-                if any(
-                    _jaccard(literals[m]["keys"], literals[probe_idx]["keys"])
-                    >= threshold
-                    for m in member_indices
-                ):
-                    member_indices.append(probe_idx)
-                    assigned[probe_idx] = True
-            clusters.append([literals[i] for i in member_indices])
-            continue
-        member_tokens: dict[str | None, list[int]] = defaultdict(list)
-        pointers: dict[str | None, int] = {}
-        queued = {root_idx}
-        heap: list[int] = []
-        _index_member(
-            index, root_idx, member_tokens, pointers, queued, heap, assigned
-        )
-        while heap:
-            probe_idx = heapq.heappop(heap)
-            if assigned[probe_idx] or probe_idx <= member_indices[-1]:
-                continue
-            if respect_comparison_scope and literals[probe_idx].get(
-                "comparison_scope", "generic"
-            ) != root_scope:
-                continue
-            if not _shares_similar_member(
-                probe_idx, literals, sizes, index, member_tokens, threshold
-            ):
-                continue
-            member_indices.append(probe_idx)
-            assigned[probe_idx] = True
-            _index_member(
-                index, probe_idx, member_tokens, pointers, queued, heap, assigned
-            )
-        clusters.append([literals[member_idx] for member_idx in member_indices])
-
-    return clusters
+    return _cluster_literals(
+        literals,
+        threshold=threshold,
+        respect_comparison_scope=respect_comparison_scope,
+        jaccard=_jaccard,
+        prefix_index=_PrefixIndex,
+    )
 
 
 def _cluster_key_frequency(cluster: list[dict]) -> dict[str, int]:
