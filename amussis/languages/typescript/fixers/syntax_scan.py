@@ -37,48 +37,63 @@ def _is_do_keyword(tokens: Sequence[str], index: int) -> bool:
     return index == 0 or tokens[index - 1] in _DO_PREFIX_TOKENS
 
 
+def _is_unprefixed_keyword(tokens: Sequence[str], index: int) -> bool:
+    """True when *tokens[index]* is not preceded by member-access tokens."""
+    return index == 0 or tokens[index - 1] not in _MEMBER_PREFIX_TOKENS
+
+
+def _matching_open_paren(tokens: Sequence[str], close_index: int) -> int:
+    """Return the index of the ``(`` matching the ``)`` at *close_index*, or -1."""
+    depth = 0
+    index = close_index
+    while index >= 0:
+        depth += (tokens[index] == ")") - (tokens[index] == "(")
+        if depth == 0 and tokens[index] == "(":
+            return index
+        index -= 1
+    return -1
+
+
 def _paren_group_keyword(tokens: Sequence[str], close_index: int) -> str | None:
     """Return the token immediately before the matching ``(``, if any."""
     if close_index < 0 or tokens[close_index] != ")":
         return None
+    open_index = _matching_open_paren(tokens, close_index)
+    return tokens[open_index - 1] if open_index > 0 else None
+
+
+def _brace_block_follows_do(tokens: Sequence[str], close_index: int) -> bool:
+    """True when the brace block ending at *close_index* follows a ``do``."""
     depth = 0
     index = close_index
     while index >= 0:
         token = tokens[index]
-        if token == ")":
+        if token == "}":
             depth += 1
-        elif token == "(":
+        elif token == "{":
             depth -= 1
             if depth == 0:
-                return tokens[index - 1] if index > 0 else None
+                return index > 0 and _is_do_keyword(tokens, index - 1)
         index -= 1
+    return False
+
+
+def _statement_keyword_verdict(
+    tokens: Sequence[str], index: int
+) -> bool | None:
+    """Return the do-tail verdict for *tokens[index]*, or None to keep scanning."""
+    token = tokens[index]
+    if token == ";":
+        return False
+    if token == "while" and _is_unprefixed_keyword(tokens, index):
+        return False
+    if token == "do" and _is_do_keyword(tokens, index):
+        return True
     return None
 
 
-def _is_braceless_do_tail(tokens: Sequence[str], while_index: int) -> bool:
-    """True when the ``while`` at *while_index* tail-closes a ``do`` body."""
-    if while_index <= 0:
-        return False
-    index = while_index - 1
-    if tokens[index] == "}":
-        depth = 0
-        while index >= 0:
-            token = tokens[index]
-            if token == "}":
-                depth += 1
-            elif token == "{":
-                depth -= 1
-                if depth == 0:
-                    break
-            index -= 1
-        return index > 0 and _is_do_keyword(tokens, index - 1)
-    if tokens[index] == ";":
-        index -= 1
-        if index < 0:
-            return False
-    if tokens[index] == ")" and _paren_group_keyword(tokens, index) == "while":
-        # A terminated while condition belongs to an earlier statement.
-        return False
+def _scan_preceding_statement(tokens: Sequence[str], index: int) -> bool:
+    """Scan backwards from *index* for a depth-zero ``do`` keyword."""
     depth = 0
     while index >= 0:
         token = tokens[index]
@@ -89,16 +104,54 @@ def _is_braceless_do_tail(tokens: Sequence[str], while_index: int) -> bool:
                 return False
             depth -= 1
         elif depth == 0:
-            if token == ";":
-                return False
-            if token == "while" and (
-                index == 0 or tokens[index - 1] not in _MEMBER_PREFIX_TOKENS
-            ):
-                return False
-            if token == "do" and _is_do_keyword(tokens, index):
-                return True
+            verdict = _statement_keyword_verdict(tokens, index)
+            if verdict is not None:
+                return verdict
         index -= 1
     return False
+
+
+def _is_braceless_do_tail(tokens: Sequence[str], while_index: int) -> bool:
+    """True when the ``while`` at *while_index* tail-closes a ``do`` body."""
+    if while_index <= 0:
+        return False
+    index = while_index - 1
+    if tokens[index] == "}":
+        return _brace_block_follows_do(tokens, index)
+    if tokens[index] == ";":
+        index -= 1
+        if index < 0:
+            return False
+    if tokens[index] == ")" and _paren_group_keyword(tokens, index) == "while":
+        # A terminated while condition belongs to an earlier statement.
+        return False
+    return _scan_preceding_statement(tokens, index)
+
+
+def _control_keyword_index(tokens: Sequence[str], index: int) -> int | None:
+    """Return the control-keyword index before *index*, normalizing ``for await``."""
+    keyword = tokens[index]
+    if keyword == "await" and index > 0 and tokens[index - 1] == "for":
+        index -= 1
+        keyword = "for"
+    return index if keyword in _CONTROL_KEYWORDS else None
+
+
+def _is_control_paren_header(tokens: Sequence[str], close_index: int) -> bool:
+    """True when the parenthesized group ending at *close_index* is a header."""
+    open_index = _matching_open_paren(tokens, close_index)
+    if open_index <= 0:
+        return False
+    keyword_index = _control_keyword_index(tokens, open_index - 1)
+    if keyword_index is None:
+        return False
+    if not _is_unprefixed_keyword(tokens, keyword_index):
+        return False
+    if tokens[keyword_index] == "while" and _is_braceless_do_tail(
+        tokens, keyword_index
+    ):
+        return False
+    return True
 
 
 def _is_control_header_suffix(
@@ -110,34 +163,10 @@ def _is_control_header_suffix(
         return False
     last = tokens[count - 1]
     if last in {"else", "do"}:
-        return count == 1 or tokens[count - 2] not in _MEMBER_PREFIX_TOKENS
+        return _is_unprefixed_keyword(tokens, count - 1)
     if last != ")":
         return False
-    depth = 0
-    index = count - 1
-    while index >= 0:
-        depth += (tokens[index] == ")") - (tokens[index] == "(")
-        if depth == 0 and tokens[index] == "(":
-            break
-        index -= 1
-    if depth != 0 or index <= 0:
-        return False
-    keyword_index = index - 1
-    keyword = tokens[keyword_index]
-    if (
-        keyword == "await"
-        and keyword_index > 0
-        and tokens[keyword_index - 1] == "for"
-    ):
-        keyword_index -= 1
-        keyword = "for"
-    if keyword not in _CONTROL_KEYWORDS:
-        return False
-    if keyword_index > 0 and tokens[keyword_index - 1] in _MEMBER_PREFIX_TOKENS:
-        return False
-    if keyword == "while" and _is_braceless_do_tail(tokens, keyword_index):
-        return False
-    return True
+    return _is_control_paren_header(tokens, count - 1)
 
 
 class BracelessControlIndex:

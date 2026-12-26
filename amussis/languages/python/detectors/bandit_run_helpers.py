@@ -1,0 +1,224 @@
+"""Helpers for the Bandit adapter's command, report parsing and cleanup.
+
+Split out of :mod:`amussis.languages.python.detectors.bandit_adapter` to keep
+the adapter's run flow readable and the module under the size ratchet.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from amussis.base.discovery.paths import get_project_root
+from amussis.engine.contracts.zones import FileZoneMap
+from amussis.languages._framework.generic_parts.tool_runner import python_module_launcher
+from amussis.languages.python.detectors.bandit_identity import assign_occurrence_suffixes
+from amussis.languages.python.detectors.bandit_noqa import NoqaIndex
+
+BanditRunState = Literal["ok", "missing_tool", "timeout", "error", "parse_error", "refused"]
+
+
+def build_bandit_command(
+    targets: list[Path],
+    owned_ini: Path,
+    *,
+    exclude_dirs: list[str] | None,
+    skip_tests: list[str] | None,
+    recursive: bool,
+    render_exclude: Callable[[list[str]], list[str]],
+) -> list[str]:
+    """Build the bandit argv for *targets* against the owned ini stub."""
+    cmd = [
+        *python_module_launcher("bandit"),
+        "--ini",
+        str(owned_ini),
+        "-f",
+        "json",
+        "--quiet",
+    ]
+    if exclude_dirs:
+        cmd.extend(["--exclude", ",".join(render_exclude(exclude_dirs))])
+    if skip_tests:
+        cmd.extend(["--skip", ",".join(skip_tests)])
+    if recursive:
+        cmd.extend(["-r", str(targets[0])])
+    else:
+        cmd.extend(str(target) for target in targets)
+    return cmd
+
+
+@dataclass(frozen=True)
+class ParsedBanditReport:
+    """Bandit JSON report fields after container-shape validation."""
+
+    results: list[object]
+    metrics: dict[str, object]
+    errors: object
+    files_scanned: int
+
+
+def parse_bandit_report(stdout: str) -> tuple[ParsedBanditReport | None, str]:
+    """Parse bandit JSON stdout; return ``(None, error)`` on decode failure."""
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        return None, str(exc)
+
+    raw_results = data.get("results", [])
+    metrics = data.get("metrics", {})
+    errors = data.get("errors", [])
+    if not isinstance(raw_results, list):
+        raw_results = []
+    if not isinstance(metrics, dict):
+        metrics = {}
+
+    files_scanned = sum(
+        1
+        for key in metrics
+        if key != "_totals" and not key.endswith("_totals")
+    )
+    return (
+        ParsedBanditReport(
+            results=raw_results,
+            metrics=metrics,
+            errors=errors,
+            files_scanned=files_scanned,
+        ),
+        "",
+    )
+
+
+def collect_bandit_entries(
+    raw_results: list[object],
+    zone_map: FileZoneMap | None,
+    noqa_index: NoqaIndex,
+    entry_builder: Callable[[dict, FileZoneMap | None, NoqaIndex], dict | None],
+) -> list[dict]:
+    """Build, position-dedupe and occurrence-suffix bandit security entries."""
+    entries: list[dict] = []
+    seen_positions: set[tuple[str, str, int, int]] = set()
+
+    for res in raw_results:
+        if not isinstance(res, dict):
+            continue
+        entry = entry_builder(res, zone_map, noqa_index)
+        if entry is None:
+            continue
+        raw_detail = entry.get("detail")
+        detail = raw_detail if isinstance(raw_detail, dict) else {}
+        # Column is part of the position: one line can hold two findings of
+        # the same test (``exec(a); exec(b)`` -> two B102) and they must both
+        # reach state. Same test, line and column is a duplicate.
+        position = (
+            str(entry.get("file", "")),
+            str(entry.get("name", "")),
+            int(detail.get("line") or 0),
+            int(detail.get("col") or 0),
+        )
+        if position in seen_positions:
+            continue
+        seen_positions.add(position)
+        entries.append(entry)
+    assign_occurrence_suffixes(entries)
+    return entries
+
+
+def pack_target_batches(
+    targets: list[str], *, target_bytes_per_batch: int
+) -> list[list[str]]:
+    """Pack target paths into byte-bounded batches without splitting order."""
+    batches: list[list[str]] = []
+    batch: list[str] = []
+    size = 0
+    for filename in targets:
+        length = len(filename.encode()) + 1
+        if batch and size + length > target_bytes_per_batch:
+            batches.append(batch)
+            batch, size = [], 0
+        batch.append(filename)
+        size += length
+    if batch:
+        batches.append(batch)
+    return batches
+
+
+def output_was_truncated(result: object) -> bool:
+    """Whether the bounded runner capped any bandit output stream."""
+    return (
+        getattr(result, "output_truncated", False) is True
+        or getattr(result, "stderr_truncated", False) is True
+        or getattr(result, "truncated", False) is True
+    )
+
+
+def discard_owned_ini(path: Path) -> None:
+    """Remove the per-run ini stub, suppressing only unlink OSErrors."""
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def empty_output_status(
+    *,
+    returncode: object,
+    fatal_returncode: bool,
+    require_target_metrics: bool,
+    target_count: int,
+) -> tuple[BanditRunState, str]:
+    """Classify a run that produced no stdout."""
+    if fatal_returncode or returncode != 0:
+        return "error", f"bandit exited with status {returncode}"
+    if require_target_metrics:
+        return "error", f"bandit produced no output for {target_count} target(s)"
+    return "ok", ""
+
+
+def resolve_bandit_status(
+    *,
+    returncode: object,
+    fatal_returncode: bool,
+    errors: object,
+    metrics: dict[str, object],
+    targets: list[Path],
+    require_target_metrics: bool,
+    get_root: Callable[[], Path] = get_project_root,
+) -> tuple[BanditRunState, str, bool]:
+    """Classify a parsed bandit report as ok, fatal or partial."""
+    if fatal_returncode:
+        return "error", f"bandit exited with status {returncode}", True
+    if errors:
+        error_count = len(errors) if isinstance(errors, list) else 1
+        return "error", f"bandit reported {error_count} file error(s)", True
+    if require_target_metrics:
+        project_root = get_root()
+        metric_paths = {
+            (Path(path) if Path(path).is_absolute() else project_root / path).resolve()
+            for path in metrics
+            if path != "_totals" and not path.endswith("_totals")
+        }
+        missing_targets = [target for target in targets if target.resolve() not in metric_paths]
+        if missing_targets:
+            return (
+                "error",
+                f"bandit omitted metrics for {len(missing_targets)} target(s)",
+                True,
+            )
+    return "ok", "", False
+
+
+__all__ = [
+    "BanditRunState",
+    "ParsedBanditReport",
+    "build_bandit_command",
+    "collect_bandit_entries",
+    "discard_owned_ini",
+    "empty_output_status",
+    "output_was_truncated",
+    "pack_target_batches",
+    "parse_bandit_report",
+    "resolve_bandit_status",
+]

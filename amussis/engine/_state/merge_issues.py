@@ -6,19 +6,14 @@ import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from amussis.base.coercions import coerce_mapping, coerce_text
+from amussis.base.coercions import coerce_text
 from amussis.base.enums import Status
 from amussis.engine._state.filtering import (
     IgnoreSet,
     _reconcile_occurrences,
     issue_suppression_fingerprint,
-    merge_group_representative,
 )
-import amussis.engine._state.filtering as _state_filtering
-from amussis.engine.contracts.issues import (
-    is_assessment_request,
-    is_import_only_work_item,
-)
+from amussis.engine.contracts.issues import is_import_only_work_item
 from amussis.engine.contracts.zones import should_skip_issue
 from amussis.engine._state.merge_disappear import (
     _ExclusionSet,
@@ -30,6 +25,14 @@ from amussis.engine._state.merge_disappear import (
     _stamp_file_deleted,
     _stamp_scan_absent,
     _stamp_zone_policy,
+)
+from amussis.engine._state.merge_upsert import (
+    _apply_issue_outcome,
+    _insert_new_issue,
+    _normalise_current_issue,
+    _reopen_deferred_merges,
+    _snapshot_legacy_primary_claims,
+    _update_existing_issue,
 )
 
 
@@ -175,6 +178,71 @@ def _suspect_wall_blocks(
     )
 
 
+def _outside_narrowed_scope(previous_file: str, scan_path: str | None) -> bool:
+    """True when a narrowed scan path excludes the issue's file."""
+    if not scan_path or scan_path == ".":
+        return False
+    return (
+        previous_file != "."
+        and previous_file != scan_path
+        and not previous_file.startswith(scan_path.rstrip("/") + "/")
+    )
+
+
+def _zone_policy_skips(
+    zone_map: Any,
+    previous: dict,
+    previous_file: str,
+    detector_text: str,
+) -> bool:
+    """True when zone policy now skips this detector for the file."""
+    return bool(
+        zone_map
+        and previous_file
+        and not previous.get("suppressed")
+        and should_skip_issue(zone_map, previous_file, detector_text)
+    )
+
+
+def _detector_confirmed(
+    detector_key: str,
+    confirmed_detectors: set[str] | None,
+) -> bool:
+    """True when the confirmed-detector set names this detector."""
+    return confirmed_detectors is not None and detector_key in confirmed_detectors
+
+
+def _confirmed_scan_absence(
+    previous: dict,
+    detector_text: str,
+    confirmed_detectors: set[str] | None,
+) -> bool:
+    """True when a confirmed detector's empty output may resolve the row."""
+    return bool(
+        detector_text
+        and not previous.get("suppressed")
+        and _detector_confirmed(detector_text, confirmed_detectors)
+    )
+
+
+def _resolves_by_deletion(
+    previous: dict,
+    previous_file: str,
+    project_root: str | None,
+    file_still_exists: Callable[[str], bool],
+    *,
+    import_merge: bool,
+) -> bool:
+    """True when tree evidence proves the issue's source file is gone."""
+    if not project_root or (import_merge and is_import_only_work_item(previous)):
+        return False
+    return bool(
+        previous_file
+        and previous_file != "."
+        and not file_still_exists(previous_file)
+    )
+
+
 def _resolve_stranded_scan_excluded(
     previous: dict,
     now: str,
@@ -196,21 +264,16 @@ def _resolve_stranded_scan_excluded(
     # evidence and outranks scope/wall; the zone flip stays uncounted.
     if is_import_only_work_item(previous) or exclusions.matches(previous_file):
         return 0, False
-    if (
-        project_root
-        and previous_file
-        and previous_file != "."
-        and not file_still_exists(previous_file)
+    if _resolves_by_deletion(
+        previous,
+        previous_file,
+        project_root,
+        file_still_exists,
+        import_merge=import_merge,
     ):
         _stamp_file_deleted(previous, now)
         return 1, True
-    if (
-        scan_path
-        and scan_path != "."
-        and previous_file != "."
-        and previous_file != scan_path
-        and not previous_file.startswith(scan_path.rstrip("/") + "/")
-    ):
+    if _outside_narrowed_scope(previous_file, scan_path):
         return 0, False
     if _suspect_wall_blocks(
         previous,
@@ -220,24 +283,51 @@ def _resolve_stranded_scan_excluded(
         confirmed_detectors=confirmed_detectors,
     ):
         return 0, False
-    if (
-        zone_map
-        and previous_file
-        and not previous.get("suppressed")
-        and should_skip_issue(zone_map, previous_file, detector_text)
-    ):
+    if _zone_policy_skips(zone_map, previous, previous_file, detector_text):
         _stamp_zone_policy(previous, detector_text, now, close=False)
         return 0, False
-    if (
-        not import_merge
-        and detector_text
-        and not previous.get("suppressed")
-        and confirmed_detectors is not None
-        and detector_text in confirmed_detectors
+    if not import_merge and _confirmed_scan_absence(
+        previous, detector_text, confirmed_detectors
     ):
         _stamp_scan_absent(previous, now)
         return 1, True
     return 0, False
+
+
+def _resolve_open_exclusion(
+    previous: dict,
+    previous_file: str,
+    *,
+    import_only: bool,
+    exclusions: _ExclusionSet,
+    attested_exclusions: _ExclusionSet,
+    now: str,
+) -> tuple[int, bool] | None:
+    """Stamp an exclusion resolution before tree evidence for an OPEN row."""
+    if import_only or not exclusions.matches(previous_file):
+        return None
+    attested = attested_exclusions.matches(previous_file)
+    _stamp_excluded_resolution(previous, attested=attested, now=now)
+    return 1, True
+
+
+def _resolve_open_by_inference(
+    previous: dict,
+    now: str,
+    *,
+    previous_file: str,
+    detector_text: str,
+    confirmed_detectors: set[str] | None,
+    zone_map: Any,
+) -> tuple[int, bool] | None:
+    """Apply zone-policy then confirmed-absence inference to an OPEN row."""
+    if _zone_policy_skips(zone_map, previous, previous_file, detector_text):
+        _stamp_zone_policy(previous, detector_text, now, close=True)
+        return 1, True
+    if _confirmed_scan_absence(previous, detector_text, confirmed_detectors):
+        _stamp_scan_absent(previous, now)
+        return 1, True
+    return None
 
 
 def _resolve_open_disappeared(
@@ -260,22 +350,26 @@ def _resolve_open_disappeared(
     """Return (resolved_delta, detector_added) for an OPEN absent row."""
     # Operator disposition outranks tree evidence: exclusion stamps first,
     # then deletion, then the suspect wall and narrowed scope.
-    open_mechanical = not is_import_only_work_item(previous)
-    excluded = exclusions.matches(previous_file) if open_mechanical else None
-    if open_mechanical and excluded:
-        attested = attested_exclusions.matches(previous_file)
-        _stamp_excluded_resolution(previous, attested=attested, now=now)
-        return 1, True
-    if project_root and not (
-        import_merge and is_import_only_work_item(previous)
+    import_only = is_import_only_work_item(previous)
+    exclusion = _resolve_open_exclusion(
+        previous,
+        previous_file,
+        import_only=import_only,
+        exclusions=exclusions,
+        attested_exclusions=attested_exclusions,
+        now=now,
+    )
+    if exclusion is not None:
+        return exclusion
+    if _resolves_by_deletion(
+        previous,
+        previous_file,
+        project_root,
+        file_still_exists,
+        import_merge=import_merge,
     ):
-        if (
-            previous_file
-            and previous_file != "."
-            and not file_still_exists(previous_file)
-        ):
-            _stamp_file_deleted(previous, now)
-            return 1, True
+        _stamp_file_deleted(previous, now)
+        return 1, True
     if _suspect_wall_blocks(
         previous,
         detector_key,
@@ -284,39 +378,41 @@ def _resolve_open_disappeared(
         confirmed_detectors=confirmed_detectors,
     ):
         return 0, False
-    if scan_path and scan_path != ".":
-        prefix = scan_path.rstrip("/") + "/"
-        if (
-            previous_file != "."
-            and not previous_file.startswith(prefix)
-            and previous_file != scan_path
-        ):
-            return 0, False
-    if excluded is None:
-        excluded = exclusions.matches(previous_file)
-    if excluded:
-        if is_import_only_work_item(previous):
-            return 0, False
-        attested = attested_exclusions.matches(previous_file)
-        _stamp_excluded_resolution(previous, attested=attested, now=now)
-        return 1, True
-    if (
-        zone_map
-        and previous_file
-        and not previous.get("suppressed")
-        and should_skip_issue(zone_map, previous_file, detector_text)
-    ):
-        _stamp_zone_policy(previous, detector_text, now, close=True)
-        return 1, True
-    if (
-        detector_text
-        and not previous.get("suppressed")
-        and confirmed_detectors is not None
-        and detector_text in confirmed_detectors
-    ):
-        _stamp_scan_absent(previous, now)
-        return 1, True
+    if _outside_narrowed_scope(previous_file, scan_path):
+        return 0, False
+    # Import-origin OPEN rows stay open at the second exclusion guard.
+    if import_only and exclusions.matches(previous_file):
+        return 0, False
+    inferred = _resolve_open_by_inference(
+        previous,
+        now,
+        previous_file=previous_file,
+        detector_text=detector_text,
+        confirmed_detectors=confirmed_detectors,
+        zone_map=zone_map,
+    )
+    if inferred is not None:
+        return inferred
     return 0, False
+
+
+def _mark_narrowed_out_of_scope(
+    previous: dict,
+    previous_status: object,
+    now: str,
+    *,
+    scan_path: str | None,
+) -> bool:
+    """Record out-of-scope absence for a narrowed scan on a non-open row."""
+    if previous_status == Status.OPEN or scan_path is None:
+        return False
+    scope_note = f"Still absent in current scan scope ({scan_path})"
+    return _mark_out_of_scope_absence(
+        previous,
+        now,
+        note=scope_note,
+        scan_path=scan_path,
+    )
 
 
 def _resolve_non_open_disappeared(
@@ -343,25 +439,14 @@ def _resolve_non_open_disappeared(
         confirmed_detectors=confirmed_detectors,
     ):
         return 0, 0, False
-    if confirmed_detectors is None or detector_key not in confirmed_detectors:
+    if not _detector_confirmed(detector_key, confirmed_detectors):
         return 0, 0, False
-    if scan_path and scan_path != ".":
-        prefix = scan_path.rstrip("/") + "/"
-        if (
-            previous_file != "."
-            and not previous_file.startswith(prefix)
-            and previous_file != scan_path
+    if _outside_narrowed_scope(previous_file, scan_path):
+        if _mark_narrowed_out_of_scope(
+            previous, previous_status, now, scan_path=scan_path
         ):
-            if previous_status != Status.OPEN:
-                scope_note = f"Still absent in current scan scope ({scan_path})"
-                if _mark_out_of_scope_absence(
-                    previous,
-                    now,
-                    note=scope_note,
-                    scan_path=scan_path,
-                ):
-                    return 0, 1, True
-            return 0, 0, False
+            return 0, 1, True
+        return 0, 0, False
     if exclusions.matches(previous_file):
         return 0, 0, False
     verification_note = (
@@ -520,29 +605,6 @@ def verify_disappeared(
     return resolved, skipped_other_lang, resolved_out_of_scope, resolved_detectors
 
 
-def _merged_duplicate_primary_id(
-    previous: dict, legacy_primary_by_duplicate: Mapping[str, str]
-) -> str:
-    """Return the primary id an ``issue_merge`` resolution points at.
-
-    Rows resolved by the current merge carry it in
-    ``resolution_attestation.merged_into``. Legacy rows recorded the link
-    only in the surviving primary's ``detail.merged_from``; resolve it
-    from the pre-batch claim map so old state keeps honoring its merges.
-    Empty when this is not an ``issue_merge`` resolution or no primary is
-    recorded.
-    """
-    attestation = coerce_mapping(previous.get("resolution_attestation"))
-    if attestation.get("kind") != "issue_merge":
-        return ""
-    primary_id = str(attestation.get("merged_into") or "").strip()
-    if primary_id:
-        return primary_id
-    duplicate_id = str(previous.get("id", "")).strip()
-    if not duplicate_id:
-        return ""
-    return str(legacy_primary_by_duplicate.get(duplicate_id) or "")
-
 def upsert_issues(
     existing: dict,
     current_issues: list[dict],
@@ -566,54 +628,18 @@ def upsert_issues(
     # key maps by record id, so a re-keyed survivor must use its new id.
     _reconcile_occurrences(existing, (str(issue.get("id")) for issue in current_issues))
     effective_ignore_metadata, suppression_fingerprints = (
-        _suppression_metadata_from_state(
-            existing,
-            ignore_metadata,
-        )
+        _suppression_metadata_from_state(existing, ignore_metadata)
+    )
+    legacy_primary_by_duplicate = _snapshot_legacy_primary_claims(existing)
+    ignore_set = IgnoreSet(
+        ignore, effective_ignore_metadata, fingerprints=suppression_fingerprints
     )
 
-    # Legacy rows recorded the merge link only in the primary's
-    # ``detail.merged_from``. Snapshot the claims before the pass runs:
-    # the loop below replaces primary details (withdrawing their claims)
-    # as it merges, but a duplicate's merge target was fixed when the
-    # merge happened, so legacy links must resolve against the claims this
-    # batch started with, not the mid-pass residue. First claimant wins,
-    # mirroring the merge that wrote the claims.
-    legacy_primary_by_duplicate: dict[str, str] = {}
-    for primary_id, primary in existing.items():
-        if not isinstance(primary, dict):
-            continue
-        detail = primary.get("detail")
-        merged_from = detail.get("merged_from") if isinstance(detail, dict) else None
-        if not isinstance(merged_from, list):
-            continue
-        for duplicate_id in merged_from:
-            if (
-                isinstance(duplicate_id, str)
-                and duplicate_id
-                and duplicate_id not in legacy_primary_by_duplicate
-            ):
-                legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
-    ignore_set = IgnoreSet(ignore, effective_ignore_metadata, fingerprints=suppression_fingerprints)
-
     for caller_issue in current_issues:
-        # Normalise on a copy: filling in detector/file/note/lang must not
-        # leak into dicts the caller may reuse after the merge.
-        issue = dict(caller_issue)
-        issue_id = issue["id"]
-        detector = coerce_text(issue.get("detector")) or "unknown"
-        issue["detector"] = detector
-        if not isinstance(issue.get("file"), str):
-            issue["file"] = ""
-        if issue.get("note") is not None and not isinstance(issue["note"], str):
-            issue["note"] = None
+        issue, issue_id, detector = _normalise_current_issue(caller_issue)
         current_ids.add(issue_id)
         by_detector[detector] = by_detector.get(detector, 0) + 1
-        matched_ignore = ignore_set.match(
-            issue_id,
-            issue["file"],
-            issue=issue,
-        )
+        matched_ignore = ignore_set.match(issue_id, issue["file"], issue=issue)
         if matched_ignore:
             ignored_count += 1
 
@@ -621,170 +647,32 @@ def upsert_issues(
             issue["lang"] = lang
 
         if issue_id not in existing:
-            existing[issue_id] = dict(issue)
-            if matched_ignore:
-                existing[issue_id]["suppressed"] = True
-                existing[issue_id]["suppressed_at"] = now
-                existing[issue_id]["suppression_pattern"] = matched_ignore
-                continue
-            new_count += 1
-            changed_detectors.add(detector)
-            continue
-
-        previous = existing[issue_id]
-        previous_detail = previous.get("detail")
-        previous.update(
-            last_seen=now,
-            tier=issue["tier"],
-            confidence=issue["confidence"],
-            summary=issue["summary"],
-            detail=issue.get("detail", {}),
-        )
-        # Merge metadata in detail is state-owned (written by
-        # ``review --merge``), never by the reporting payload, so
-        # it survives refreshes: carry merged_from/merged_at forward
-        # when the incoming detail lacks them (and the previous
-        # value has the right shape). A refresh replacing detail
-        # wholesale must not erase a primary's merged_from member
-        # list, or the group registry is lost for later passes once
-        # a reopened stand-in's own attestation has been popped.
-        if isinstance(previous_detail, Mapping):
-            current_detail = previous.get("detail")
-            if isinstance(current_detail, Mapping):
-                merged_detail = dict(current_detail)
-                carried_any = False
-                if "merged_from" not in merged_detail:
-                    members = previous_detail.get("merged_from")
-                    if isinstance(members, list) and all(
-                        isinstance(member, str) for member in members
-                    ):
-                        merged_detail["merged_from"] = list(members)
-                        carried_any = True
-                if "merged_at" not in merged_detail:
-                    merged_at = previous_detail.get("merged_at")
-                    if isinstance(merged_at, str):
-                        merged_detail["merged_at"] = merged_at
-                        carried_any = True
-                if carried_any:
-                    previous["detail"] = merged_detail
-        if "zone" in issue:
-            previous["zone"] = issue["zone"]
-        if lang and not previous.get("lang"):
-            previous["lang"] = lang
-
-        attestation = previous.get("resolution_attestation")
-        if (
-            previous["status"] == Status.WONTFIX
-            and isinstance(attestation, dict)
-            and attestation.get("scan_verified")
-        ):
-            attestation["scan_verified"] = False
-            attestation.pop("scan_verified_at", None)
-            attestation.pop("scan_verification_text", None)
-
-        if matched_ignore:
-            previous["suppressed"] = True
-            previous["suppressed_at"] = now
-            previous["suppression_pattern"] = matched_ignore
-            continue
-
-        previous["suppressed"] = False
-        previous["suppressed_at"] = None
-        previous["suppression_pattern"] = None
-
-        if previous["status"] == Status.WONTFIX:
-            attestation = previous.get("resolution_attestation")
-            if isinstance(attestation, dict):
-                attestation["scan_verified"] = False
-
-        if previous["status"] in (Status.FIXED, Status.AUTO_RESOLVED, Status.FALSE_POSITIVE):
-            if (
-                is_assessment_request(previous)
-                and previous["status"] in {Status.FIXED, Status.AUTO_RESOLVED}
-                and (coerce_mapping(previous.get("resolution_attestation"))).get("kind") == "agent_import"
+            if _insert_new_issue(
+                existing, issue_id, issue, matched_ignore=matched_ignore, now=now
             ):
-                continue
-            # A merged duplicate stays closed only while its chain still
-            # has an open, unsuppressed representative. The chain can
-            # change under this same batch (a later entry reopens the
-            # primary, an ignore suppresses it), so the decision is
-            # deferred to the post-batch pass below instead of being read
-            # mid-pass; rows without a merge link keep the inline reopen.
-            if previous["status"] == Status.AUTO_RESOLVED:
-                primary_id = _merged_duplicate_primary_id(previous, legacy_primary_by_duplicate)
-                if primary_id and primary_id != issue_id:
-                    deferred_merges.append((issue_id, detector))
-                    continue
-            previous_status = previous["status"]
-            previous["reopen_count"] = previous.get("reopen_count", 0) + 1
-            previous["last_reopened_at"] = now
-            reopened_count += 1
-            if previous_status == Status.FALSE_POSITIVE and issue_id in canonical_false_positive_ids:
-                # Canonical FP keeps status; re-detection revokes verification.
-                attestation = previous.get("resolution_attestation")
-                if isinstance(attestation, dict) and attestation.get("scan_verified"):
-                    attestation["scan_verified"] = False
-                    attestation.pop("scan_verified_at", None)
-                    attestation.pop("scan_verification_text", None)
-                continue
-            previous.pop("resolution_attestation", None)
-            previous.update(
-                status=Status.OPEN, resolved_at=None, resolution_kind=None,
-                note=f"Reopened (×{previous['reopen_count']}) "
-                f"— reappeared in scan (was {previous_status})",
-            )
-            changed_detectors.add(detector)
+                new_count += 1
+                changed_detectors.add(detector)
+            continue
+
+        outcome = _update_existing_issue(
+            existing[issue_id], issue, issue_id, now,
+            lang=lang,
+            matched_ignore=matched_ignore,
+            canonical_false_positive_ids=canonical_false_positive_ids,
+            legacy_primary_by_duplicate=legacy_primary_by_duplicate,
+        )
+        reopened_count += _apply_issue_outcome(
+            outcome, issue_id, detector,
+            deferred_merges=deferred_merges,
+            changed_detectors=changed_detectors,
+        )
 
     if deferred_merges:
-        # Every payload entry has landed, so each deferred duplicate's
-        # chain now reflects this batch's status and suppression changes.
-        # Reopen only the ones whose whole merge group is closed: an
-        # earlier reopened sibling already represents the group for the
-        # later entries, and a payload that repeats a row re-decides it
-        # against its own reopened state, so one merged concept can never
-        # come back as two open rows.
-        # Decide against a snapshot taken before any reopening:
-        # reopening pops the attestation connecting the stand-in to
-        # its group, so later entries decided against live state
-        # could no longer reach it once a refreshed primary's member
-        # list is gone too. The snapshot keeps those edges; its
-        # status advances as each stand-in reopens, while live rows
-        # keep the attestation-pop behaviour.
-        representative_state = {
-            issue_id: dict(row) if isinstance(row, dict) else row
-            for issue_id, row in existing.items()
-        }
-        # The snapshot only advances status on reopens, so one adjacency
-        # serves the whole pass.
-        adjacency = _state_filtering.merge_group_adjacency(
-            representative_state, legacy_primary_by_duplicate.get
+        deferred_reopened, deferred_detectors = _reopen_deferred_merges(
+            existing, deferred_merges, legacy_primary_by_duplicate, now
         )
-        for issue_id, detector in deferred_merges:
-            if merge_group_representative(
-                issue_id,
-                representative_state,
-                legacy_primary_of=legacy_primary_by_duplicate.get,
-                adjacency=adjacency,
-            ):
-                continue
-            duplicate = existing[issue_id]
-            duplicate.pop("resolution_attestation", None)
-            duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
-            duplicate["last_reopened_at"] = now
-            duplicate.update(
-                status="open",
-                resolved_at=None,
-                resolution_kind=None,
-                note=(
-                    f"Reopened (×{duplicate['reopen_count']}) "
-                    "— reappeared in scan (was auto_resolved)"
-                ),
-            )
-            snapshot_duplicate = representative_state.get(issue_id)
-            if isinstance(snapshot_duplicate, dict):
-                snapshot_duplicate["status"] = "open"
-            reopened_count += 1
-            changed_detectors.add(detector)
+        reopened_count += deferred_reopened
+        changed_detectors.update(deferred_detectors)
 
     return current_ids, new_count, reopened_count, by_detector, ignored_count, changed_detectors
 

@@ -40,6 +40,65 @@ _DIGITS_RE = re.compile(r"^\d+$")
 _LINE_OCCURRENCE_RE = re.compile(r"^(?:\d+)?#(\d+)$")
 
 
+def _security_rekey_rest(parts: list[str]) -> list[str] | None:
+    """The v3 payload segments of a security id, or ``None`` if malformed."""
+    rest = parts[2:]
+    if len(rest) < 3 or rest[0] != "security":
+        return None
+    return rest
+
+
+def _security_record_content(
+    item: dict[str, Any],
+) -> tuple[dict[str, Any], str] | None:
+    """The record's ``detail`` mapping and non-empty stored content, if any."""
+    detail = item.get("detail") if isinstance(item, dict) else None
+    record_detail = detail if isinstance(detail, dict) else {}
+    content = record_detail.get("content")
+    if not isinstance(content, str) or not content:
+        return None
+    return record_detail, content
+
+
+def _security_digest_source(
+    record_detail: dict[str, Any], content: str
+) -> str | None:
+    """Text to digest for one security id, or ``None`` when unrecoverable.
+
+    Non-bandit records digest their raw stored content, matching their mint;
+    bandit records digest ``identity_content`` of the finding line and are
+    refused when that line is not fully recoverable from the stored block.
+    """
+    if not _bandit_provenance(record_detail):
+        return content
+    line_number = _record_line(record_detail)
+    if line_number is None or not _line_fully_stored(content, line_number):
+        # Old records stored ``raw_code[:200]``: when the cut lands inside the
+        # finding line, or the finding line is missing, the full text is gone
+        # and no digest derived from the remainder matches a fresh scan. Keep
+        # the old id rather than minting a second wrong one.
+        return None
+    return identity_content(content, line_number)
+
+
+def _security_occurrence_tail(rest: list[str]) -> tuple[list[str], str]:
+    """Split the legacy line number and occurrence suffix off an id payload.
+
+    Returns the remaining tail (preserved verbatim after the digest) and the
+    ``#<n>`` occurrence suffix folded into the digest, or ``""`` if absent.
+    """
+    tail = rest[3:]
+    occurrence = ""
+    if tail and _DIGITS_RE.match(tail[0]):
+        tail = tail[1:]
+    if tail:
+        match = _LINE_OCCURRENCE_RE.match(tail[0])
+        if match is not None:
+            occurrence = f"#{match.group(1)}"
+            tail = tail[1:]
+    return tail, occurrence
+
+
 def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
     """Re-key one v3 double-path security id from its stored content.
 
@@ -53,39 +112,22 @@ def _security_rekey(parts: list[str], item: dict[str, Any]) -> str:
     content keeps its old id: it cannot be re-keyed, resolves by absence on
     the next scan, and the suspect guard still governs that resolution.
     """
-    rest = parts[2:]
-    if len(rest) < 3 or rest[0] != "security":
+    rest = _security_rekey_rest(parts)
+    if rest is None:
         return ""
     if len(rest) == 3:
         # Already v4: security::<f>::security::<check>::<digest>[#N].
         # Passing it through keeps a trailing occurrence suffix.
         return "::".join(parts)
-    detail = item.get("detail") if isinstance(item, dict) else None
-    record_detail = detail if isinstance(detail, dict) else {}
-    content = record_detail.get("content")
-    if not isinstance(content, str) or not content:
+    payload = _security_record_content(item)
+    if payload is None:
         return ""
-    digest_source = content
-    if _bandit_provenance(record_detail):
-        line_number = _record_line(record_detail)
-        if line_number is None or not _line_fully_stored(content, line_number):
-            # Old records stored ``raw_code[:200]``: when the cut lands
-            # inside the finding line, or the finding line is missing, the
-            # full text is gone and no digest derived from the remainder
-            # matches a fresh scan. Keep the old id rather than minting a
-            # second wrong one.
-            return ""
-        digest_source = identity_content(content, line_number)
+    record_detail, content = payload
+    digest_source = _security_digest_source(record_detail, content)
+    if digest_source is None:
+        return ""
     digest = hashlib.sha256(digest_source[:200].encode("utf-8")).hexdigest()[:16]
-    tail = rest[3:]
-    occurrence = ""
-    if tail and _DIGITS_RE.match(tail[0]):
-        tail = tail[1:]
-    if tail:
-        match = _LINE_OCCURRENCE_RE.match(tail[0])
-        if match is not None:
-            occurrence = f"#{match.group(1)}"
-            tail = tail[1:]
+    tail, occurrence = _security_occurrence_tail(rest)
     head = [parts[0], parts[1], "security", rest[1], digest + occurrence]
     return "::".join(head + tail) if tail else "::".join(head)
 
@@ -247,6 +289,81 @@ def security_id_rename_map(items: Mapping[object, Any]) -> dict[str, str]:
     }
 
 
+def _record_security_rekey(
+    report: RepairReport | None, old_id: object, new_id: object
+) -> None:
+    """Record one work-item rekey in *report* when both ids are strings."""
+    if (
+        report is not None
+        and isinstance(old_id, str)
+        and isinstance(new_id, str)
+    ):
+        report.rekeyed[old_id] = new_id
+
+
+def _rekey_security_work_items(
+    state: dict[str, Any],
+    items: Mapping[object, Any],
+    final: Mapping[str, str],
+    report: RepairReport | None,
+) -> int:
+    """Rebuild and install work items under their final ids."""
+    rekeyed: dict[Any, Any] = {}
+    changed = 0
+    for old_id, item in items.items():
+        new_id = final[old_id] if isinstance(old_id, str) else old_id
+        if new_id != old_id:
+            if isinstance(item, dict):
+                item = dict(item)
+                item["id"] = new_id
+            changed += 1
+            _record_security_rekey(report, old_id, new_id)
+        rekeyed[new_id] = item
+    state["work_items"] = rekeyed
+    if isinstance(state.get("issues"), dict):
+        state["issues"] = state["work_items"]
+    return changed
+
+
+def _rekey_security_state_refs(
+    state: dict[str, Any],
+    resolved: dict[str, str],
+    report: RepairReport | None,
+) -> int:
+    """Rewrite state-side references through *resolved* and record them."""
+    changed_refs = rekey_state_refs(state, resolved)
+    if report is not None:
+        for old_ref in changed_refs:
+            new_ref = resolved.get(old_ref)
+            if isinstance(new_ref, str):
+                report.rekeyed.setdefault(old_ref, new_ref)
+    return len(changed_refs)
+
+
+def _rekey_security_plan_refs(
+    plan: dict[str, Any],
+    resolved: Mapping[str, str],
+    report: RepairReport | None,
+) -> int:
+    """Rewrite plan-side references through *resolved*; return changes count."""
+    from amussis.engine.plan_state import rewrite_plan_refs
+
+    changed = 0
+
+    def tracked(value: str) -> str:
+        nonlocal changed
+        new = resolved.get(value)
+        if new is None or new == value:
+            return value
+        changed += 1
+        if report is not None:
+            report.rekeyed.setdefault(value, new)
+        return new
+
+    rewrite_plan_refs(plan, tracked)
+    return changed
+
+
 def reconcile_security_ids(
     state: StateModel | dict[str, Any],
     report: RepairReport | None = None,
@@ -278,51 +395,15 @@ def reconcile_security_ids(
     if not rename:
         return
     final = _security_id_final_ids(items, rename)
-    rekeyed: dict[Any, Any] = {}
-    changed = 0
-    for old_id, item in items.items():
-        new_id = final[old_id] if isinstance(old_id, str) else old_id
-        if new_id != old_id:
-            if isinstance(item, dict):
-                item = dict(item)
-                item["id"] = new_id
-            changed += 1
-            if (
-                report is not None
-                and isinstance(old_id, str)
-                and isinstance(new_id, str)
-            ):
-                report.rekeyed[old_id] = new_id
-        rekeyed[new_id] = item
-    state["work_items"] = rekeyed
-    if isinstance(state.get("issues"), dict):
-        state["issues"] = state["work_items"]
+    changed = _rekey_security_work_items(state, items, final, report)
     # A ref that names a live record follows that record's final id (a dosed
     # duplicate moves with its disposition); dead refs fall back to the raw
     # old->new map.
     resolved = {**rename, **final}
-    changed_refs = rekey_state_refs(state, resolved)
-    changed += len(changed_refs)
-    if report is not None:
-        for old_ref in changed_refs:
-            new_ref = resolved.get(old_ref)
-            if isinstance(new_ref, str):
-                report.rekeyed.setdefault(old_ref, new_ref)
+    changed += _rekey_security_state_refs(state, resolved, report)
     plan = state.get("plan")
     if isinstance(plan, dict):
-        from amussis.engine.plan_state import rewrite_plan_refs
-
-        def tracked(value: str) -> str:
-            nonlocal changed
-            new = resolved.get(value)
-            if new is None or new == value:
-                return value
-            changed += 1
-            if report is not None:
-                report.rekeyed.setdefault(value, new)
-            return new
-
-        rewrite_plan_refs(plan, tracked)
+        changed += _rekey_security_plan_refs(plan, resolved, report)
     if changed:
         logger.warning(
             "Re-keyed %d security reference(s) persisted under the "

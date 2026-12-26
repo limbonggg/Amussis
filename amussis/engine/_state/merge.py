@@ -4,50 +4,46 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any, cast
-from amussis.base.enums import Status
+
+from amussis.base.registry import DETECTORS, get_detector_meta
 
 __all__ = [
     "MergeScanOptions",
     "merge_scan",
 ]
 
-from amussis.base.registry import DETECTORS, get_detector_meta
 from amussis.engine._scoring.attribution import (
     compute_score_attribution,
     scoring_item_snapshot,
 )
 from amussis.engine._state import recompute_stats
-from amussis.engine.contracts.issues import (
-    ensure_work_item_semantics,
-    is_scoring_excluded_detector,
-)
-from amussis.engine._state.merge_history import (
-    _append_scan_history,
-    _build_merge_diff,
-    _compute_suppression,
-    _merge_scan_inputs,
-    _record_scan_metadata,
-)
+from amussis.engine._state.merge_history import _append_scan_history
 from amussis.engine._state.merge_issues import (
-    apply_semantic_corrections,
-    verify_disappeared,
     find_suspect_detectors,
     upsert_issues,
-    verify_disappeared,
 )
+from amussis.engine._state.merge_options import MergeScanOptions
+from amussis.engine._state.merge_scan_flow import (
+    apply_scan_dispositions,
+    derive_detector_coverage,
+    finalize_merge_scan,
+    prepare_merge_inputs,
+    upsert_scan_issues,
+)
+from amussis.engine._state.schema import ensure_state_defaults
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine.contracts.state_reads import last_scan_for_lang, scan_count_for_lang
-from amussis.engine.contracts.state_reads import lang_scan_metadata
-from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.issues import (
+    ensure_work_item_semantics,
+    utc_now,
+)
+from amussis.engine.contracts.state_reads import (
+    last_scan_for_lang,
+    scan_count_for_lang,
+)
 from amussis.engine.contracts.state_types import (
     ScanDiff,
     StateModel,
-)
-from amussis.engine._state.schema import (
-    ensure_state_defaults,
-    validate_state_invariants,
 )
 
 
@@ -177,46 +173,6 @@ def _snapshot_potentials(state: StateModel) -> dict[str, Any]:
     }
 
 
-@dataclass
-class MergeScanOptions:
-    """Configuration bundle for merging a scan into persisted state."""
-
-    lang: str | None = None
-    scan_path: str | None = None
-    force_resolve: bool = False
-    canonical_false_positive_ids: frozenset[str] = frozenset()
-    exclude: tuple[str, ...] = ()
-    attested_excludes: tuple[str, ...] = ()
-    potentials: dict[str, int] | None = None
-    merge_potentials: bool = False
-    codebase_metrics: dict[str, Any] | None = None
-    include_slow: bool = True
-    ignore: list[str] | None = None
-    ignore_metadata: dict[str, Any] | None = None
-    subjective_integrity_target: float | None = None
-    project_root: str | None = None
-    zone_map: Any | None = None
-    semantic_corrections: dict[str, dict[str, str]] | None = None
-    unconfirmed_detectors: frozenset[str] = frozenset()
-    #: Detector ids this scan's selected phase set declares. Clean-zero
-    #: carryover is intersected with it, so a detector deselected between
-    #: scans is not confirmed from last scan's inventory. ``None`` falls
-    #: back to the last recorded boundary set; an explicit empty set
-    #: disables carryover.
-    declared_detectors: frozenset[str] | None = None
-    #: Detector ids a crashed phase could not confirm this scan, by real
-    #: id (never phase label). Carryover excludes them even when the
-    #: declared set includes them: declaring a phase's ids does not prove
-    #: a crashed run executed.
-    unexecuted_detectors: frozenset[str] = frozenset()
-    record_scan: bool = True
-    import_merge: bool = False
-    deferred: bool = False
-    scan_profile: str | None = None
-    scoped_files: frozenset[str] | None = None
-    partial_scope_label: str | None = None
-
-
 def merge_scan(
     state: StateModel,
     current_issues: list[dict],
@@ -251,181 +207,25 @@ def merge_scan(
         state.get("objective_score") if resolved_options.record_scan else None
     )
     now = utc_now()
-    # Confirmed-vs-ineligible is decided from this scan's options before any
-    # record is written: a detector the scan could not confirm (reduced
-    # coverage or a crashed phase) may only land scoped evidence, never a
-    # complete headline, and its previous headline stays when it published
-    # nothing (see ``_merge_scan_inputs``). The disposition machinery below
-    # recomputes its own confirmed set from the merged inventory; this set
-    # gates only the potential records.
-    _record_ineligible = frozenset(
-        resolved_options.unconfirmed_detectors
-    ) | frozenset(resolved_options.unexecuted_detectors)
-    if resolved_options.record_scan:
-        _record_scan_metadata(
-            state,
-            now,
-            lang=resolved_options.lang,
-            include_slow=resolved_options.include_slow,
-            scan_path=resolved_options.scan_path,
-            deferred=resolved_options.deferred,
-            scan_profile=resolved_options.scan_profile,
-            declared_detectors=resolved_options.declared_detectors,
-        )
-    _new_scope = resolved_options.scan_path
-    _is_file_scoped = resolved_options.scoped_files is not None
-    _is_partial_scan = _is_file_scoped or (isinstance(_new_scope, str) and _new_scope not in ("", "."))
-    _merge_scan_inputs(
+
+    prepare_merge_inputs(state, resolved_options, now=now)
+    upserted = upsert_scan_issues(state, current_issues, resolved_options, now=now)
+    coverage = derive_detector_coverage(
         state,
-        lang=resolved_options.lang,
-        potentials=resolved_options.potentials,
-        merge_potentials=resolved_options.merge_potentials,
-        codebase_metrics=resolved_options.codebase_metrics,
-        partial_scan=_is_partial_scan,
-        ineligible_detectors=_record_ineligible,
-        scan_time=now,
-        scope=(resolved_options.partial_scope_label or "changed-since") if _is_file_scoped else (_new_scope if _is_partial_scan else "project"),
+        resolved_options,
+        existing=upserted.existing,
+        current_by_detector=upserted.current_by_detector,
+        previous_potentials=previous_potentials,
+    )
+    dispositions = apply_scan_dispositions(
+        resolved_options,
+        coverage,
+        existing=upserted.existing,
+        current_ids=upserted.current_ids,
+        now=now,
     )
 
-    existing = state["work_items"]
-    ignore_patterns = list(resolved_options.ignore or [])
-    ignore_metadata = dict(resolved_options.ignore_metadata or {})
-    current_ids, new_count, reopened_count, current_by_detector, ignored_count, upsert_changed = (
-        upsert_issues(
-            existing,
-            current_issues,
-            ignore_patterns,
-            now,
-            lang=resolved_options.lang,
-            ignore_metadata=ignore_metadata,
-            canonical_false_positive_ids=resolved_options.canonical_false_positive_ids,
-        )
-    )
-
-    raw_issues = len(current_issues)
-    suppressed_pct = _compute_suppression(raw_issues, ignored_count)
-
-    unconfirmed_detectors = frozenset(resolved_options.unconfirmed_detectors)
-    ran_detectors = (
-        set(resolved_options.potentials.keys()) - unconfirmed_detectors
-        if resolved_options.potentials is not None
-        else None
-    )
-    confirmed_detectors = set(current_by_detector) - unconfirmed_detectors
-    if ran_detectors is not None:
-        confirmed_detectors.update(ran_detectors)
-    if (
-        ran_detectors is not None
-        and resolved_options.include_slow
-        and not resolved_options.import_merge
-        and resolved_options.lang
-    ):
-        # Clean-zero runs: some phases publish no potentials entry when they
-        # find nothing, so a successful zero is indistinguishable from
-        # "never ran" in this scan's inventory alone. The previous scan's
-        # inventory for this language is the phase-set evidence: with slow
-        # phases included, a detector that ran last scan and has no reduced
-        # coverage this scan ran clean. Genuine failures record reduced
-        # coverage (``unconfirmed_detectors``) and stay suspect.
-        #
-        # Carryover is evidence-bounded: it only confirms ids
-        # still registered globally (``DetectorMeta`` has no lang, so the
-        # registry cannot prove this language's phase set — ids deregistered
-        # everywhere drop here), only ids in the declared phase set, and
-        # never ids a crashed phase left unexecuted
-        # (``unexecuted_detectors``, by real id). The scan workflow
-        # supplies both sets from its selected phases, so the label
-        # fallback (a crashed phase recorded under its label) cannot
-        # confirm: undeclared ids intersect out, declared-but-crashed
-        # ids are unexecuted. A caller that omits the set falls back to
-        # the last boundary scan's recorded phase set; with no recorded
-        # set there is no carryover at all (a clean zero cannot be told
-        # from a crashed phase).
-        declared = resolved_options.declared_detectors
-        if declared is None:
-            recorded = lang_scan_metadata(
-                state, resolved_options.lang
-            ).get("declared_detectors")
-            if isinstance(recorded, (list, tuple, set, frozenset)):
-                declared = frozenset(
-                    item for item in recorded
-                    if isinstance(item, str) and item.strip()
-                ) or None
-        if declared is not None:
-            unexecuted = frozenset(resolved_options.unexecuted_detectors)
-            for detector in previous_potentials.get(resolved_options.lang, {}):
-                if detector in unconfirmed_detectors or detector in unexecuted:
-                    continue
-                if is_scoring_excluded_detector(detector):
-                    continue
-                if detector not in DETECTORS:
-                    continue
-                if detector not in declared:
-                    continue
-                ran_detectors.add(detector)
-        confirmed_detectors.update(ran_detectors)
-    deregistered_detectors: set[str] = set()
-    if resolved_options.potentials is not None and not resolved_options.import_merge:
-        deregistered_detectors = {
-            detector
-            for issue in existing.values()
-            if isinstance(issue, dict)
-            for detector in [str(issue.get("detector") or "").strip()]
-            if detector
-            and detector != "unknown"
-            and detector not in DETECTORS
-        }
-    if deregistered_detectors:
-        confirmed_detectors.update(deregistered_detectors)
-    transient_suspect_detectors = find_suspect_detectors(
-        existing,
-        current_by_detector,
-        resolved_options.force_resolve,
-        ran_detectors,
-    ) - deregistered_detectors
-    suspect_detectors = transient_suspect_detectors | unconfirmed_detectors
-    diff_suspect_detectors = transient_suspect_detectors - unconfirmed_detectors
-    semantic_correction_ids = apply_semantic_corrections(
-        existing,
-        current_ids,
-        resolved_options.semantic_corrections,
-        now,
-        lang=resolved_options.lang,
-        scan_path=resolved_options.scan_path,
-        confirmed_detectors=confirmed_detectors,
-        suspect_detectors=suspect_detectors,
-    )
-    auto_resolved, skipped_other_lang, resolved_out_of_scope, resolve_changed = verify_disappeared(
-        existing,
-        current_ids,
-        diff_suspect_detectors,
-        now,
-        lang=resolved_options.lang,
-        scan_path=resolved_options.scan_path,
-        exclude=resolved_options.exclude,
-        attested_excludes=resolved_options.attested_excludes,
-        project_root=resolved_options.project_root,
-        zone_map=resolved_options.zone_map,
-        confirmed_detectors=confirmed_detectors,
-        semantic_correction_ids=semantic_correction_ids,
-        import_merge=resolved_options.import_merge,
-        scoped_files=resolved_options.scoped_files,
-    )
-    if deregistered_detectors:
-        for issue in existing.values():
-            if (
-                isinstance(issue, dict)
-                and issue.get("status") == Status.AUTO_RESOLVED
-                and issue.get("resolution_kind") == "scan_absent"
-                and str(issue.get("detector") or "").strip()
-                in deregistered_detectors
-            ):
-                issue["note"] = (
-                    "Auto-resolved: detector "
-                    f"{issue.get('detector')} is no longer registered"
-                )
-
-    changed_detectors = upsert_changed | resolve_changed
+    changed_detectors = upserted.upsert_changed | dispositions.resolve_changed
     if changed_detectors:
         _mark_stale_on_mechanical_change(
             state,
@@ -461,33 +261,27 @@ def merge_scan(
             state,
             now=now,
             lang=resolved_options.lang,
-            new_count=new_count,
-            auto_resolved=auto_resolved,
-            ignored_count=ignored_count,
-            raw_issues=raw_issues,
-            suppressed_pct=suppressed_pct,
-            ignore_pattern_count=len(ignore_patterns),
+            new_count=upserted.new_count,
+            auto_resolved=dispositions.auto_resolved,
+            ignored_count=upserted.ignored_count,
+            raw_issues=upserted.raw_issues,
+            suppressed_pct=upserted.suppressed_pct,
+            ignore_pattern_count=len(upserted.ignore_patterns),
             score_attribution=score_attribution,
         )
 
-    chronic_reopeners = [
-        issue
-        for issue in existing.values()
-        if issue.get("reopen_count", 0) >= 2 and issue["status"] == Status.OPEN
-    ]
-
-    validate_state_invariants(state)
-    return _build_merge_diff(
-        new_count=new_count,
-        auto_resolved=auto_resolved,
-        reopened_count=reopened_count,
-        current_ids=current_ids,
-        suspect_detectors=diff_suspect_detectors,
-        chronic_reopeners=chronic_reopeners,
-        skipped_other_lang=skipped_other_lang,
-        resolved_out_of_scope=resolved_out_of_scope,
-        ignored_count=ignored_count,
-        ignore_pattern_count=len(ignore_patterns),
-        raw_issues=raw_issues,
-        suppressed_pct=suppressed_pct,
+    return finalize_merge_scan(
+        state,
+        existing=upserted.existing,
+        current_ids=upserted.current_ids,
+        new_count=upserted.new_count,
+        reopened_count=upserted.reopened_count,
+        auto_resolved=dispositions.auto_resolved,
+        suspect_detectors=coverage.diff_suspect,
+        skipped_other_lang=dispositions.skipped_other_lang,
+        resolved_out_of_scope=dispositions.resolved_out_of_scope,
+        ignored_count=upserted.ignored_count,
+        ignore_pattern_count=len(upserted.ignore_patterns),
+        raw_issues=upserted.raw_issues,
+        suppressed_pct=upserted.suppressed_pct,
     )
