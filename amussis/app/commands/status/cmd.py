@@ -9,7 +9,6 @@ from amussis.state_io import StateModel
 from amussis.app.commands.helpers.by_language import (
     language_score_rows,
     languages_in_state,
-    reduced_coverage_message,
     scan_totals,
     scope_qualification,
     whole_document_aggregate,
@@ -27,10 +26,8 @@ from amussis.app.commands.helpers.state import (
     state_path,
 )
 from amussis.base.coercions import (
-    coerce_count,
     coerce_mapping,
     coerce_optional_mapping,
-    coerce_percent,
 )
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
@@ -41,8 +38,7 @@ from amussis.intelligence.narrative.signals import (
     scoped_issues,
 )
 from amussis.base.output.emit import emit_document
-from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.rounding import display_score
+from amussis.base.output.terminal import colorize
 from amussis.state_ops import open_scope_breakdown
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_io import work_items_of
@@ -57,6 +53,11 @@ from amussis.engine.contracts.state_reads import (
     scan_path_of,
 )
 
+from .by_language import (
+    by_language_strict_target,
+    format_score as _fmt,
+    render_by_language_status,
+)
 from .flow import render_terminal_status
 
 
@@ -244,30 +245,6 @@ def _status_error_payload(exc: CommandError) -> dict[str, object]:
     }
 
 
-def _fmt(value: object) -> str:
-    """One decimal for a measured score, ``n/a`` for a language never scored.
-
-    A language state can exist with no score at all (its scan was interrupted
-    before scoring, or it has never been scored since the last reset). Printing
-    ``0.0`` there claims the language scored zero; printing ``n/a`` says what is
-    true, and matches the ``n/a`` the single-language dashboard shows.
-
-    ``display_score`` is idempotent on the already-rounded aggregate path and
-    keeps a legacy per-language ``99.96`` from printing ``100.0`` — the single
-    number an agent scanning this row would never question.
-    """
-    number = coerce_percent(value)
-    return "n/a" if number is None else f"{display_score(number):.1f}"
-
-def _fmt_count(value: object) -> str:
-    """A persisted count as text, or ``n/a`` when it is unreadable.
-
-    ``row["open"]`` and ``row["scan_count"]`` arrive through ``coerce_count``;
-    printing the raw value rendered ``None``/``abc`` mid-sentence.
-    """
-    count = coerce_count(value)
-    return "n/a" if count is None else str(count)
-
 def _cmd_status_by_language(args: argparse.Namespace) -> None:
     state_file = state_path(args)
     state = load_state_read_only(state_file)
@@ -286,61 +263,11 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
             _by_language_json_payload(
                 rows,
                 aggregate,
-                strict_target=compute_strict_target(
-                    (aggregate or {}).get("strict_score"),
-                    settings,
-                    blocking_open=count_blocking_open(scoped_issues(state)),
-                ),
+                strict_target=by_language_strict_target(state, aggregate, settings),
             )
         )
         return
-
-    print(colorize("\nAmussis Status by Language\n", "bold"))
-    print(colorize("  Aggregate: whole-document score over the one project state", "dim"))
-    if aggregate:
-        aggregate_line = (
-            f"  Overall {_fmt(aggregate['overall_score'])} | "
-            f"Strict {_fmt(aggregate['strict_score'])} | "
-            f"Open {_fmt_count(aggregate['open'])}"
-        )
-        if aggregate.get("partial_scope"):
-            aggregate_qual = aggregate.get("scope_qualification")
-            aggregate_line += (
-                f" | partial scope ({safe_display(str(aggregate_qual), limit=0)})"
-                if aggregate_qual
-                else " | partial scope"
-            )
-        print(aggregate_line)
-    strict_target = compute_strict_target(
-        (aggregate or {}).get("strict_score"),
-        settings,
-        blocking_open=count_blocking_open(scoped_issues(state)),
-    )
-    if strict_target.get("blocking_open"):
-        lines, _target, _gap = format_strict_target_progress(strict_target)
-        for message, style in lines:
-            print(colorize(message, style))
-    coverage: dict[str, object] = {}
-    for row in rows:
-        coverage.update(coerce_mapping(row.get("scan_coverage")))
-    reduced_message = reduced_coverage_message(coverage)
-    if reduced_message:
-        print(colorize(f"  * {safe_display(reduced_message, limit=0)}", "yellow"))
-    print()
-    for row in rows:
-        row_line = (
-            f"  {row['language']}: overall {_fmt(row['overall_score'])}, "
-            f"strict {_fmt(row['strict_score'])}, open {_fmt_count(row['open'])}, "
-            f"scans {_fmt_count(row['scan_count'])}"
-        )
-        if row.get("partial_scope"):
-            row_qual = row.get("scope_qualification")
-            row_line += (
-                f", partial scope ({safe_display(str(row_qual), limit=0)})"
-                if row_qual
-                else ", partial scope"
-            )
-        print(row_line)
+    render_by_language_status(rows, aggregate, state=state, settings=settings)
 
 
 def _status_envelope(**values: object) -> dict[str, object]:
