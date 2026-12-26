@@ -291,12 +291,16 @@ def pytest_configure(config: pytest.Config) -> None:
     profile, so the same throwaway user tree the per-test fixture builds is
     installed here, before any test module is imported.  The previous
     environment is restored by ``pytest_unconfigure`` (or rolled back here if
-    setup raises).
+    setup raises).  Only one session may be configured at a time; a re-entrant
+    call fails before touching state or the environment.
     """
     global _SESSION_SANDBOX, _USER_ENV_SNAPSHOT, _REAL_RUSTUP_HOME
+    if _SESSION_SANDBOX is not None or _USER_ENV_SNAPSHOT is not None:
+        raise RuntimeError(
+            "amussis test session is already configured; "
+            "pytest_configure is not reentrant"
+        )
     env_snapshot = _snapshot_environment()
-    previous_session = _SESSION_SANDBOX
-    previous_snapshot = _USER_ENV_SNAPSHOT
     previous_real_rustup = _REAL_RUSTUP_HOME
     real_rustup = _discover_rustup_home(os.environ)
     sandbox: Path | None = None
@@ -343,17 +347,13 @@ def pytest_configure(config: pytest.Config) -> None:
         _REAL_RUSTUP_HOME = real_rustup
     except BaseException:
         if state_armed and _hermetic_state is not None:
-            if previous_session is not None:
-                _hermetic_state.activate_session_sandbox(previous_session)
-                _hermetic_state.set_guard_active(True, test_id="<restored>")
-            else:
-                _hermetic_state.set_guard_active(False)
-                _hermetic_state.deactivate_session_sandbox()
+            _hermetic_state.set_guard_active(False)
+            _hermetic_state.deactivate_session_sandbox()
         _restore_environment(env_snapshot)
         if sandbox is not None:
             remove_sandbox_tree(sandbox)
-        _SESSION_SANDBOX = previous_session
-        _USER_ENV_SNAPSHOT = previous_snapshot
+        _SESSION_SANDBOX = None
+        _USER_ENV_SNAPSHOT = None
         _REAL_RUSTUP_HOME = previous_real_rustup
         raise
 
@@ -423,7 +423,10 @@ def isolated_user_environment(
     try:
         yield home
     finally:
-        remove_sandbox_tree(home, restore_os_name=original_os_name)
+        # A test may have patched os.name; restore the host value before
+        # Path-based cleanup so pathlib keeps the real path flavour.
+        os.name = original_os_name
+        remove_sandbox_tree(home)
 
 
 @pytest.fixture(autouse=True)

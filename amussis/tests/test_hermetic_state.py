@@ -1377,22 +1377,24 @@ def test_sandbox_tree_removal_does_not_descend_into_reparse_point(
     assert sentinel.read_text(encoding="utf-8") == "keep\n"
 
 
-def test_sandbox_tree_removal_restores_os_name_before_cleanup(
+def test_user_environment_fixture_restores_os_name_before_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fixture teardown must restore a test-patched ``os.name`` before Path use."""
+    """Fixture teardown restores a test-patched ``os.name`` before Path cleanup."""
     from amussis import conftest
 
-    root = tmp_path / "sandbox-home"
-    (root / "toolchains").mkdir(parents=True)
-    (root / "toolchains" / "settings.toml").write_text("settings\n", encoding="utf-8")
+    monkeypatch.setattr(conftest, "_REAL_RUSTUP_HOME", None)
+    generator = conftest.isolated_user_environment.__wrapped__(tmp_path, monkeypatch)
+    home = next(generator)
+    probe = home / "cleanup-probe.txt"
+    probe.write_text("cleanup\n", encoding="utf-8")
     original_os_name = os.name
     monkeypatch.setattr(os, "name", "nt" if original_os_name != "nt" else "posix")
 
-    conftest.remove_sandbox_tree(root, restore_os_name=original_os_name)
+    generator.close()
 
     assert os.name == original_os_name
-    assert not root.exists()
+    assert not home.exists()
 
 
 @pytest.mark.skipif(
@@ -1617,6 +1619,8 @@ def test_missing_hermetic_helper_fails_loudly(
 
     real_helper = suite_conftest._hermetic_state
     monkeypatch.setattr(suite_conftest, "_hermetic_state", None)
+    monkeypatch.setattr(suite_conftest, "_SESSION_SANDBOX", None)
+    monkeypatch.setattr(suite_conftest, "_USER_ENV_SNAPSHOT", None)
     monkeypatch.delenv("AMUSSIS_ALLOW_UNGUARDED_TESTS", raising=False)
     watched = (
         *suite_conftest._HOSTILE_ENV,
@@ -1624,8 +1628,6 @@ def test_missing_hermetic_helper_fails_loudly(
         *suite_conftest._USER_ENVIRONMENT_KEYS,
     )
     before = {name: os.environ.get(name) for name in watched}
-    previous_sandbox = suite_conftest._SESSION_SANDBOX
-    previous_snapshot = suite_conftest._USER_ENV_SNAPSHOT
     try:
         with pytest.raises(RuntimeError, match="unavailable"):
             suite_conftest.pytest_configure(None)  # type: ignore[arg-type]
@@ -1634,5 +1636,28 @@ def test_missing_hermetic_helper_fails_loudly(
         suite_conftest._hermetic_state = real_helper
     after = {name: os.environ.get(name) for name in watched}
     assert after == before
-    assert suite_conftest._SESSION_SANDBOX is previous_sandbox
-    assert suite_conftest._USER_ENV_SNAPSHOT is previous_snapshot
+    assert suite_conftest._SESSION_SANDBOX is None
+    assert suite_conftest._USER_ENV_SNAPSHOT is None
+
+
+def test_pytest_configure_rejects_reentrant_session() -> None:
+    """A second configure must fail before touching the active session."""
+    from amussis import conftest as suite_conftest
+
+    assert suite_conftest._SESSION_SANDBOX is not None
+    session_sandbox = suite_conftest._SESSION_SANDBOX
+    snapshot = suite_conftest._USER_ENV_SNAPSHOT
+    watched = (
+        *suite_conftest._HOSTILE_ENV,
+        "AMUSSIS_OPERATOR_CONFIG",
+        *suite_conftest._USER_ENVIRONMENT_KEYS,
+    )
+    before = {name: os.environ.get(name) for name in watched}
+
+    with pytest.raises(RuntimeError, match="not reentrant"):
+        suite_conftest.pytest_configure(None)  # type: ignore[arg-type]
+
+    after = {name: os.environ.get(name) for name in watched}
+    assert after == before
+    assert suite_conftest._SESSION_SANDBOX is session_sandbox
+    assert suite_conftest._USER_ENV_SNAPSHOT is snapshot

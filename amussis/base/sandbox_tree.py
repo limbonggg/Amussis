@@ -44,14 +44,12 @@ def _unlink_entry(path: Path) -> None:
     logger.debug("could not remove sandbox link %s: %s", path, last_error)
 
 
-def remove_sandbox_tree(root: Path, *, restore_os_name: str | None = None) -> None:
+def remove_sandbox_tree(root: Path) -> None:
     """Delete *root* without following symlinks or Windows junctions.
 
     Every link or reparse point is removed as an entry before its target can
     be visited.  Unreadable entries are skipped rather than aborting teardown.
     """
-    if restore_os_name is not None:
-        os.name = restore_os_name
     if not os.path.lexists(root):
         return
     if _is_link_or_junction(root):
