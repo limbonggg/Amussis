@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.coercions import coerce_mapping
 
 # (mapping, field) pairs rewritten in place, after the mapping itself is
 # re-keyed. ``cluster`` pointers only move when the stored value is itself
@@ -54,6 +54,17 @@ def _rekey_list(values: Any, rename: Callable[[str], str]) -> list[Any] | None:
     if not isinstance(values, list):
         return None
     return [rename(v) if isinstance(v, str) else v for v in values]
+
+
+def _rewrite_list_field(
+    container: dict[str, Any],
+    field: str,
+    rename: Callable[[str], str],
+) -> None:
+    """Rewrite one id-list field in place when it holds a list."""
+    rewritten = _rekey_list(container.get(field), rename)
+    if rewritten is not None:
+        container[field] = rewritten
 
 
 def _rewrite_id_map(
@@ -141,6 +152,55 @@ def rewrite_meta_refs(meta: dict[str, Any],
                 defer_state[key] = rewritten
 
 
+def _rewrite_plan_id_lists(plan: dict[str, Any],
+                           rename: Callable[[str], str]) -> None:
+    """Rewrite the top-level id lists in ``plan``."""
+    for key in _ID_LISTS:
+        _rewrite_list_field(plan, key, rename)
+
+
+def _rewrite_plan_entry_maps(plan: dict[str, Any],
+                             rename: Callable[[str], str]) -> None:
+    """Re-key and rewrite the top-level id-keyed entry maps."""
+    for container_key, fields in _ENTRY_FIELDS:
+        container = plan.get(container_key)
+        if isinstance(container, dict):
+            _rewrite_id_map(container, fields, rename)
+    for container_key, fields in _ENTRY_LIST_FIELDS:
+        container = plan.get(container_key)
+        if isinstance(container, dict):
+            _rewrite_entry_list_fields(container, fields, rename)
+
+
+def _rewrite_plan_cluster(cluster: dict[str, Any],
+                          rename: Callable[[str], str]) -> None:
+    """Rewrite issue references inside one cluster and its action steps."""
+    _rewrite_list_field(cluster, "issue_ids", rename)
+    steps = cluster.get("action_steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict):
+                _rewrite_list_field(step, "issue_refs", rename)
+
+
+def _rewrite_plan_clusters(plan: dict[str, Any],
+                           rename: Callable[[str], str]) -> None:
+    """Rewrite issue references across every cluster in ``plan``."""
+    clusters = coerce_mapping(plan.get("clusters"))
+    for cluster in clusters.values():
+        if isinstance(cluster, dict):
+            _rewrite_plan_cluster(cluster, rename)
+
+
+def _rewrite_plan_meta(plan: dict[str, Any],
+                       rename: Callable[[str], str]) -> None:
+    """Rewrite every non-empty epic-triage meta block in ``plan``."""
+    for key in _META_CONTAINERS:
+        meta = coerce_mapping(plan.get(key))
+        if meta:
+            rewrite_meta_refs(meta, rename)
+
+
 def rewrite_plan_refs(plan: dict[str, Any],
                       rename: Callable[[str], str]) -> None:
     """Apply ``rename`` to every live issue-id reference in ``plan``.
@@ -157,37 +217,10 @@ def rewrite_plan_refs(plan: dict[str, Any],
     Called inside a state+plan transaction next to the state re-key, so a
     failed write rolls BOTH documents back.
     """
-    view = plan
-    for key in _ID_LISTS:
-        rewritten = _rekey_list(view.get(key), rename)
-        if rewritten is not None:
-            view[key] = rewritten
-    for container_key, fields in _ENTRY_FIELDS:
-        container = view.get(container_key)
-        if isinstance(container, dict):
-            _rewrite_id_map(container, fields, rename)
-    for container_key, fields in _ENTRY_LIST_FIELDS:
-        container = view.get(container_key)
-        if isinstance(container, dict):
-            _rewrite_entry_list_fields(container, fields, rename)
-    clusters = coerce_mapping(view.get("clusters"))
-    for cluster in clusters.values():
-        if not isinstance(cluster, dict):
-            continue
-        ids = _rekey_list(cluster.get("issue_ids"), rename)
-        if ids is not None:
-            cluster["issue_ids"] = ids
-        steps = cluster.get("action_steps")
-        if isinstance(steps, list):
-            for step in steps:
-                if isinstance(step, dict):
-                    refs = _rekey_list(step.get("issue_refs"), rename)
-                    if refs is not None:
-                        step["issue_refs"] = refs
-    for key in _META_CONTAINERS:
-        meta = coerce_mapping(view.get(key))
-        if meta:
-            rewrite_meta_refs(meta, rename)
+    _rewrite_plan_id_lists(plan, rename)
+    _rewrite_plan_entry_maps(plan, rename)
+    _rewrite_plan_clusters(plan, rename)
+    _rewrite_plan_meta(plan, rename)
 
 
 __all__ = [

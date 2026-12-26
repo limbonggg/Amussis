@@ -19,6 +19,10 @@ from amussis.engine._plan.persistence.document_payload import (
     _reconcile_unified_security_ids,
     _sqlite_store_supplies_payload,
 )
+from amussis.engine._plan.persistence.document_preload import (
+    _preload_decision,
+    _read_unified_payload,
+)
 from amussis.engine._plan.persistence.document_refs import (
     _is_forward_state_payload,
     _legacy_plan_fallback,
@@ -51,38 +55,6 @@ class PlanLoadStatus:
     error_kind: str | None = None
     recovery: str | None = None
     raw_members: dict[str, list[str]] | None = None
-
-
-def _state_document_present(state_path: Path) -> bool:
-    """True when *state_path* or its active SQLite companion exists.
-
-    ``state.json`` is only a best-effort mirror under the SQLite backend, so a
-    plan load deciding whether there is a document to read must ask the state
-    door, never ``state_path.exists()``.
-    """
-    from amussis.engine.state_api import state_document_exists
-
-    return state_document_exists(state_path)
-
-
-def _read_unified_payload(state_path: Path) -> dict[str, Any]:
-    """Read a unified state payload from whichever store is active.
-
-    A non-JSON legacy plan archive is its own JSON document; the state door
-    rejects non-``.json`` paths whenever SQLite is enabled, so it is read
-    directly instead. Every state document goes through the same door, which
-    prefers the authoritative SQLite store and falls back to JSON: routing a
-    JSON-looking file around it let a stale hand-restored mirror outrank the
-    database and the next save overwrite the real plan. Storage errors are
-    deliberately not caught here: a corrupt, unowned or forward-incompatible
-    store must fail closed instead of degrading into an empty plan that the
-    next save would write over the database.
-    """
-    from amussis.engine.state_api import load_state_raw
-
-    if state_path.suffix != ".json":
-        return _read_plan_payload(state_path)
-    return load_state_raw(state_path)
 
 
 def _salvaged_protected_ids(payload: object) -> list[str]:
@@ -162,38 +134,16 @@ def _preload_plan_status(
     plan_path: Path, *, state_path: Path | None, read_only: bool
 ) -> PlanLoadStatus | None:
     """Resolve sibling state or legacy redirects before loading *plan_path*."""
-    if plan_path.name == "plan.json":
-        unified = plan_path.parent / "state.json"
-        if unified != plan_path and _state_document_present(unified):
-            try:
-                unified_payload = _read_unified_payload(unified)
-                _reconcile_unified_security_ids(unified_payload)
-                unified_plan = _extract_plan_payload(unified_payload)
-            except PLAN_LOAD_EXCEPTIONS:
-                unified_plan = None
-            if unified_plan is not None and (
-                _plan_payload_has_content(unified_plan)
-                or not _is_forward_state_payload(unified_payload)
-            ):
-                return resolve_plan_load_status(
-                    unified, state_path=state_path or unified, read_only=read_only
-                )
-    if not plan_path.exists():
-        if plan_path.name == "plan.json":
-            unified = plan_path.parent / "state.json"
-            if _state_document_present(unified):
-                return resolve_plan_load_status(
-                    unified, state_path=state_path or unified, read_only=read_only
-                )
-        if not _state_document_present(plan_path):
-            legacy = plan_path.parent / "plan.json"
-            if legacy != plan_path and legacy.exists():
-                return resolve_plan_load_status(
-                    legacy, state_path=state_path or plan_path, read_only=read_only
-                )
-            return PlanLoadStatus(
-                plan=None, degraded=False, error_kind=None, recovery=None
-            )
+    decision = _preload_decision(plan_path)
+    if decision.redirect is not None:
+        target, default_state = decision.redirect
+        return resolve_plan_load_status(
+            target, state_path=state_path or default_state, read_only=read_only
+        )
+    if decision.absent:
+        return PlanLoadStatus(
+            plan=None, degraded=False, error_kind=None, recovery=None
+        )
     return None
 
 
