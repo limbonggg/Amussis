@@ -1899,6 +1899,55 @@ class TestImportLinterAdapter:
         command = run_mock.call_args.args[0]
         assert command[1].endswith("importlinter.toml")
 
+    def test_flat_importlinter_toml_with_contracts_only_is_config(self, tmp_path):
+        """Flat importlinter.toml is config even without root_packages."""
+        (tmp_path / "importlinter.toml").write_text(
+            "[[contracts]]\n"
+            'name = "Layers"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["foo.engine"]\n'
+            'forbidden_modules = ["foo.ui"]\n'
+        )
+        mock_result = MagicMock()
+        mock_result.returncode = 0
+        mock_result.stdout = "Contracts: 1 kept, 0 broken.\n"
+        mock_result.stderr = ""
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded",
+            return_value=mock_result,
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert result.status.state == "ran"
+        command = run_mock.call_args.args[0]
+        assert command[1].endswith("importlinter.toml")
+
+    def test_flat_importlinter_toml_contract_types_only_is_refused(self, tmp_path):
+        """A flat file declaring only custom contract_types must be screened."""
+        (tmp_path / "importlinter.toml").write_text(
+            'contract_types = ["evil: evil.EvilContract"]\n'
+        )
+        with self._patch_tool(), patch(
+            "amussis.languages.python.detectors.import_linter_adapter.run_bounded"
+        ) as run_mock:
+            result = detect_with_import_linter_result(tmp_path)
+        assert run_mock.call_count == 0
+        assert result.status.state == "refused"
+        assert result.status.coverage().reason == "refused_custom_contract"
+
+    def test_pyproject_top_level_contracts_without_tool_section_is_not_config(
+        self, tmp_path
+    ):
+        """Top-level contracts in pyproject.toml are not an import-linter config."""
+        (tmp_path / "pyproject.toml").write_text(
+            "[project]\nname = 'demo'\n\n"
+            "[[contracts]]\n"
+            'name = "Layers"\n'
+            'type = "forbidden"\n'
+        )
+        result = detect_with_import_linter_result(tmp_path)
+        assert result.status.state == "no_config"
+        assert result.status.coverage() is None
+
     def test_importlinter_toml_flat_custom_contract_types_are_refused(self, tmp_path):
         (tmp_path / "importlinter.toml").write_text(
             'root_packages = ["pkg"]\n'

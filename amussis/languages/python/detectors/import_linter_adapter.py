@@ -51,7 +51,7 @@ import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from amussis.base.discovery.paths import is_within
 from amussis.base.process_runner import UnsafeToolInvocationError, run_bounded
@@ -59,8 +59,8 @@ from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool
 from amussis.base.output.terminal import safe_block, safe_display, strip_terminal_controls
 from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages.python.detectors.import_linter_toml import (
+    toml_config_section,
     toml_has_importlinter_section,
-    toml_session_section,
 )
 
 logger = logging.getLogger(__name__)
@@ -393,7 +393,7 @@ def _toml_config_hazard(text: str, filename: str) -> tuple[str, str] | None:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         return ("refused_unparseable_config", f"{filename} is not parseable as TOML")
-    section = toml_session_section(data, filename)
+    section = toml_config_section(data, filename)
     if section is None:
         return None
     if section.get("contract_types"):
