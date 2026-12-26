@@ -129,47 +129,96 @@ def find_dead_log_variables(
     statement.  *control_index* may be a snapshot built from *lines* before
     any mutation; when omitted, one is built once here.
     """
+    control_index, masked, asi_guard = _resolve_analysis_guards(
+        lines, control_index, masked, asi_guard
+    )
+
+    referenced_in_logs = _referenced_identifiers(lines, removed_indices)
+    if not referenced_in_logs:
+        return set()
+
+    decl_lines = _candidate_declarations(lines, removed_indices, referenced_in_logs)
+    if not decl_lines:
+        return set()
+
+    dead, rewrites = _collect_dead_and_rewrites(
+        lines, removed_indices, decl_lines, control_index
+    )
+    dead = _asi_safe_dead_declarations(dead, removed_indices, masked, asi_guard)
+
+    for decl_idx, rewritten in rewrites.items():
+        lines[decl_idx] = rewritten
+    return dead
+
+
+def _resolve_analysis_guards(
+    lines: list[str],
+    control_index: BracelessControlIndex | None,
+    masked: list[str] | None,
+    asi_guard: AsiJoinGuard | None,
+) -> tuple[BracelessControlIndex, list[str], AsiJoinGuard]:
+    """Build any analysis inputs that callers did not supply."""
     if control_index is None:
         control_index = BracelessControlIndex(lines)
     if masked is None:
         masked = build_masked_lines(lines)
     if asi_guard is None:
         asi_guard = AsiJoinGuard(lines, masked)
+    return control_index, masked, asi_guard
 
-    referenced_in_logs: set[str] = set()
+
+def _referenced_identifiers(
+    lines: list[str], removed_indices: set[int]
+) -> set[str]:
+    """Collect non-ignored identifiers mentioned on removed lines."""
+    referenced: set[str] = set()
     for idx in removed_indices:
         if idx < len(lines):
             for match in _IDENT_RE.finditer(lines[idx]):
                 ident = match.group(1)
                 if ident not in _IGNORE_IDENTS:
-                    referenced_in_logs.add(ident)
+                    referenced.add(ident)
+    return referenced
 
-    if not referenced_in_logs:
-        return set()
 
+def _candidate_declarations(
+    lines: list[str], removed_indices: set[int], referenced: set[str]
+) -> dict[str, int]:
+    """Map referenced variable names to their last surviving declaration line."""
     decl_lines: dict[str, int] = {}
     for idx, line in enumerate(lines):
         if idx in removed_indices:
             continue
         match = _VAR_DECL_RE.match(line)
-        if match and match.group(1) in referenced_in_logs:
+        if match and match.group(1) in referenced:
             decl_lines[match.group(1)] = idx
+    return decl_lines
 
-    if not decl_lines:
-        return set()
 
+def _identifier_used_elsewhere(
+    lines: list[str], removed_indices: set[int], decl_idx: int, ident: str
+) -> bool:
+    """True when *ident* still appears on a line that will remain."""
+    pattern = re.compile(r"\b" + re.escape(ident) + r"\b")
+    for idx, line in enumerate(lines):
+        if idx == decl_idx or idx in removed_indices:
+            continue
+        if pattern.search(line):
+            return True
+    return False
+
+
+def _collect_dead_and_rewrites(
+    lines: list[str],
+    removed_indices: set[int],
+    decl_lines: dict[str, int],
+    control_index: BracelessControlIndex,
+) -> tuple[set[int], dict[int, str]]:
+    """Classify dead candidate declarations and plan initializer rewrites."""
     dead: set[int] = set()
     rewrites: dict[int, str] = {}
     for ident, decl_idx in decl_lines.items():
-        used_elsewhere = False
-        pattern = re.compile(r"\b" + re.escape(ident) + r"\b")
-        for idx, line in enumerate(lines):
-            if idx == decl_idx or idx in removed_indices:
-                continue
-            if pattern.search(line):
-                used_elsewhere = True
-                break
-        if used_elsewhere:
+        if _identifier_used_elsewhere(lines, removed_indices, decl_idx, ident):
             continue
         if control_index.is_braceless(decl_idx):
             continue
@@ -182,7 +231,16 @@ def find_dead_log_variables(
             dead.add(decl_idx)
         elif disposition is InitializerDisposition.REWRITE_AS_STATEMENT:
             rewrites[decl_idx] = as_expression_statement(declaration, match.end())
+    return dead, rewrites
 
+
+def _asi_safe_dead_declarations(
+    dead: set[int],
+    removed_indices: set[int],
+    masked: list[str],
+    asi_guard: AsiJoinGuard,
+) -> set[int]:
+    """Keep only dead declarations whose removal cannot trigger ASI joining."""
     kept_dead: set[int] = set()
     for idx in sorted(dead):
         prospective = set(removed_indices) | kept_dead | {idx}
@@ -190,11 +248,7 @@ def find_dead_log_variables(
         if asi_guard.joins_across_asi(previous, following):
             continue
         kept_dead.add(idx)
-    dead = kept_dead
-
-    for decl_idx, rewritten in rewrites.items():
-        lines[decl_idx] = rewritten
-    return dead
+    return kept_dead
 
 
 def _try_remove_empty_use_effect(
