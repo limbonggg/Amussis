@@ -180,6 +180,159 @@ def require_protected_review_issue_ids(
     return set(state.ids)
 
 
+def _clear_disposition_entries(
+    dispositions: object,
+    protected_ids: set[str],
+) -> tuple[set[str], set[str]]:
+    """Clear protected findings from a dispositions mapping, keeping provenance."""
+    acted: set[str] = set()
+    automated: set[str] = set()
+    if not isinstance(dispositions, MutableMapping):
+        return acted, automated
+    for issue_id in protected_ids:
+        entry = dispositions.get(issue_id)
+        if (
+            isinstance(entry, Mapping)
+            and entry.get("decision_source") == "observe_auto"
+        ):
+            automated.add(issue_id)
+        if issue_id in dispositions:
+            acted.add(issue_id)
+        dispositions.pop(issue_id, None)
+    return acted, automated
+
+
+def _clear_meta_id_lists(
+    meta: MutableMapping[str, object],
+    protected_ids: set[str],
+) -> set[str]:
+    """Filter protected IDs out of the meta-owned issue id lists."""
+    acted: set[str] = set()
+    for key in (
+        "active_triage_issue_ids",
+        "undispositioned_issue_ids",
+        "dismissed_ids",
+    ):
+        issue_ids = meta.get(key)
+        if isinstance(issue_ids, list):
+            acted.update(i for i in issue_ids if i in protected_ids)
+            meta[key] = [
+                issue_id
+                for issue_id in issue_ids
+                if issue_id not in protected_ids
+            ]
+    return acted
+
+
+def _clear_skipped_entries(
+    skipped: object,
+    protected_ids: set[str],
+) -> tuple[set[str], set[str]]:
+    """Remove protected skip entries and report which ones were automated."""
+    acted: set[str] = set()
+    automated: set[str] = set()
+    if not isinstance(skipped, MutableMapping):
+        return acted, automated
+    for issue_id in protected_ids:
+        entry = skipped.get(issue_id)
+        if isinstance(entry, Mapping) and entry.get("kind") in SYSTEM_SKIP_KINDS:
+            automated.add(issue_id)
+        if issue_id in skipped:
+            acted.add(issue_id)
+        skipped.pop(issue_id, None)
+    return acted, automated
+
+
+def _strip_protected_id_lists(
+    plan: MutableMapping[str, object],
+    protected_ids: set[str],
+) -> set[str]:
+    """Remove protected IDs from queue/promoted placement in place."""
+    acted: set[str] = set()
+    for key in ("queue_order", "promoted_ids"):
+        issue_ids = plan.get(key)
+        if not isinstance(issue_ids, list):
+            continue
+        acted.update(i for i in issue_ids if i in protected_ids)
+        issue_ids[:] = [
+            issue_id
+            for issue_id in issue_ids
+            if issue_id not in protected_ids
+        ]
+    return acted
+
+
+def _clear_override_cluster_refs(
+    overrides: object,
+    protected_ids: set[str],
+) -> set[str]:
+    """Clear override cluster pointers while preserving user prose."""
+    acted: set[str] = set()
+    if not isinstance(overrides, MutableMapping):
+        return acted
+    for issue_id in protected_ids:
+        override = overrides.get(issue_id)
+        if isinstance(override, MutableMapping):
+            if override.get("cluster") is not None:
+                acted.add(issue_id)
+            override["cluster"] = None
+    return acted
+
+
+def _clear_auto_cluster_refs(
+    plan: MutableMapping[str, object],
+    protected_ids: set[str],
+) -> set[str]:
+    """Remove protected IDs from automated clusters and reset an empty active one."""
+    acted: set[str] = set()
+    clusters = plan.get("clusters")
+    if not isinstance(clusters, Mapping):
+        return acted
+    for cluster in clusters.values():
+        if not isinstance(cluster, MutableMapping) or not cluster.get("auto"):
+            continue
+        issue_ids = cluster.get("issue_ids")
+        if not isinstance(issue_ids, list):
+            continue
+        acted.update(i for i in issue_ids if i in protected_ids)
+        cluster["issue_ids"] = [
+            issue_id
+            for issue_id in issue_ids
+            if issue_id not in protected_ids
+        ]
+
+    active_cluster = plan.get("active_cluster")
+    active = clusters.get(active_cluster) if isinstance(active_cluster, str) else None
+    if isinstance(active, Mapping) and active.get("auto") and not active.get("issue_ids"):
+        plan["active_cluster"] = None
+    return acted
+
+
+def _reopen_protected_state_issues(
+    state: Mapping[str, object] | None,
+    protected_ids: set[str],
+    automated_ids: set[str],
+) -> set[str]:
+    """Reopen protected state issues that were closed by automation."""
+    acted: set[str] = set()
+    if state is None:
+        return acted
+    for issue_map in (state.get("work_items"), state.get("issues")):
+        if not isinstance(issue_map, MutableMapping):
+            continue
+        for issue_id in protected_ids:
+            issue = issue_map.get(issue_id)
+            if not isinstance(issue, MutableMapping):
+                continue
+            status = issue.get("status")
+            if status == Status.TRIAGED_OUT or (
+                issue_id in automated_ids and status == Status.FALSE_POSITIVE
+            ):
+                acted.add(issue_id)
+                issue["status"] = Status.OPEN
+    return acted
+
+
 def clear_protected_triage_artifacts(
     plan: Mapping[str, object],
     state: Mapping[str, object] | None = None,
@@ -220,105 +373,37 @@ def clear_protected_triage_artifacts(
     automated_ids: set[str] = set()
     meta = plan.get("epic_triage_meta")
     if isinstance(meta, MutableMapping):
-        dispositions = meta.get("issue_dispositions")
-        if isinstance(dispositions, MutableMapping):
-            for issue_id in protected_ids:
-                entry = dispositions.get(issue_id)
-                if isinstance(entry, Mapping) and entry.get("decision_source") == "observe_auto":
-                    automated_ids.add(issue_id)
-                if issue_id in dispositions:
-                    acted.add(issue_id)
-                dispositions.pop(issue_id, None)
-        for key in ("active_triage_issue_ids", "undispositioned_issue_ids", "dismissed_ids"):
-            issue_ids = meta.get(key)
-            if isinstance(issue_ids, list):
-                acted.update(i for i in issue_ids if i in protected_ids)
-                meta[key] = [
-                    issue_id
-                    for issue_id in issue_ids
-                    if issue_id not in protected_ids
-                ]
+        meta_acted, meta_automated = _clear_disposition_entries(
+            meta.get("issue_dispositions"),
+            protected_ids,
+        )
+        acted.update(meta_acted)
+        automated_ids.update(meta_automated)
+        acted.update(_clear_meta_id_lists(meta, protected_ids))
 
-    root_dispositions = plan.get("issue_dispositions")
-    if isinstance(root_dispositions, MutableMapping):
-        for issue_id in protected_ids:
-            entry = root_dispositions.get(issue_id)
-            if isinstance(entry, Mapping) and entry.get("decision_source") == "observe_auto":
-                automated_ids.add(issue_id)
-            if issue_id in root_dispositions:
-                acted.add(issue_id)
-            root_dispositions.pop(issue_id, None)
+    root_acted, root_automated = _clear_disposition_entries(
+        plan.get("issue_dispositions"),
+        protected_ids,
+    )
+    acted.update(root_acted)
+    automated_ids.update(root_automated)
 
-    skipped = plan.get("skipped")
-    if isinstance(skipped, MutableMapping):
-        for issue_id in protected_ids:
-            entry = skipped.get(issue_id)
-            if isinstance(entry, Mapping) and entry.get("kind") in SYSTEM_SKIP_KINDS:
-                automated_ids.add(issue_id)
-            if issue_id in skipped:
-                acted.add(issue_id)
-            skipped.pop(issue_id, None)
+    skipped_acted, skipped_automated = _clear_skipped_entries(
+        plan.get("skipped"),
+        protected_ids,
+    )
+    acted.update(skipped_acted)
+    automated_ids.update(skipped_automated)
 
-    queue_order = plan.get("queue_order")
-    if isinstance(queue_order, list):
-        acted.update(i for i in queue_order if i in protected_ids)
-        queue_order[:] = [
-            issue_id for issue_id in queue_order if issue_id not in protected_ids
-        ]
+    acted.update(_strip_protected_id_lists(plan, protected_ids))
+    acted.update(
+        _clear_override_cluster_refs(plan.get("overrides"), protected_ids)
+    )
+    acted.update(_clear_auto_cluster_refs(plan, protected_ids))
 
-    promoted_ids = plan.get("promoted_ids")
-    if isinstance(promoted_ids, list):
-        acted.update(i for i in promoted_ids if i in protected_ids)
-        promoted_ids[:] = [
-            issue_id for issue_id in promoted_ids if issue_id not in protected_ids
-        ]
-
-    # Overrides carry cluster pointers (automation-owned) plus user
-    # descriptions/notes (user-owned). Clear only the cluster pointer;
-    # never pop user prose.
-    overrides = plan.get("overrides")
-    if isinstance(overrides, MutableMapping):
-        for issue_id in protected_ids:
-            override = overrides.get(issue_id)
-            if isinstance(override, MutableMapping):
-                if override.get("cluster") is not None:
-                    acted.add(issue_id)
-                override["cluster"] = None
-
-    clusters = plan.get("clusters")
-    if isinstance(clusters, Mapping):
-        for cluster in clusters.values():
-            if not isinstance(cluster, MutableMapping) or not cluster.get("auto"):
-                continue
-            issue_ids = cluster.get("issue_ids")
-            if not isinstance(issue_ids, list):
-                continue
-            acted.update(i for i in issue_ids if i in protected_ids)
-            cluster["issue_ids"] = [
-                issue_id for issue_id in issue_ids if issue_id not in protected_ids
-            ]
-
-        active_cluster = plan.get("active_cluster")
-        active = clusters.get(active_cluster) if isinstance(active_cluster, str) else None
-        if isinstance(active, Mapping) and active.get("auto") and not active.get("issue_ids"):
-            plan["active_cluster"] = None
-
-    if state is None:
-        return sorted(acted)
-    for issue_map in (state.get("work_items"), state.get("issues")):
-        if not isinstance(issue_map, MutableMapping):
-            continue
-        for issue_id in protected_ids:
-            issue = issue_map.get(issue_id)
-            if not isinstance(issue, MutableMapping):
-                continue
-            status = issue.get("status")
-            if status == Status.TRIAGED_OUT or (
-                issue_id in automated_ids and status == Status.FALSE_POSITIVE
-            ):
-                acted.add(issue_id)
-                issue["status"] = Status.OPEN
-
+    acted.update(
+        _reopen_protected_state_issues(state, protected_ids, automated_ids)
+    )
     return sorted(acted)
 
 

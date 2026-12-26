@@ -206,6 +206,99 @@ def test_clear_returns_ids_whose_status_it_flipped_open() -> None:
     assert state["issues"]["review::a"]["status"] == Status.OPEN
 
 
+def test_clear_reopens_false_positive_only_for_automated_provenance() -> None:
+    plan = {
+        "epic_triage_meta": {
+            "protected_review_issue_ids": [
+                "review::meta",
+                "review::root",
+                "review::skip",
+                "review::user",
+            ],
+            "issue_dispositions": {
+                "review::meta": {"decision_source": "observe_auto"},
+            },
+        },
+        "issue_dispositions": {
+            "review::root": {"decision_source": "observe_auto"},
+        },
+        "skipped": {
+            "review::skip": {"kind": "triage_observe_auto"},
+            "review::user": {"kind": "temporary"},
+        },
+    }
+    state = {
+        "work_items": {
+            issue_id: {"status": Status.FALSE_POSITIVE}
+            for issue_id in (
+                "review::meta",
+                "review::root",
+                "review::skip",
+                "review::user",
+            )
+        }
+    }
+    assert clear_protected_triage_artifacts(plan, state) == [
+        "review::meta",
+        "review::root",
+        "review::skip",
+        "review::user",
+    ]
+    assert state["work_items"]["review::meta"]["status"] == Status.OPEN
+    assert state["work_items"]["review::root"]["status"] == Status.OPEN
+    assert state["work_items"]["review::skip"]["status"] == Status.OPEN
+    assert state["work_items"]["review::user"]["status"] == Status.FALSE_POSITIVE
+    assert plan["epic_triage_meta"]["issue_dispositions"] == {}
+    assert plan["issue_dispositions"] == {}
+    assert plan["skipped"] == {}
+
+
+def test_clear_filters_meta_id_lists_and_resets_active_auto_cluster() -> None:
+    plan = {
+        "epic_triage_meta": {
+            "protected_review_issue_ids": ["review::a"],
+            "dismissed_ids": ["review::a", "obj::keep"],
+            "undispositioned_issue_ids": ["review::a"],
+        },
+        "overrides": {"review::a": {"description": "keep me"}},
+        "clusters": {
+            "auto/x": {"auto": True, "issue_ids": ["review::a"]},
+        },
+        "active_cluster": "auto/x",
+    }
+    assert clear_protected_triage_artifacts(plan) == ["review::a"]
+    assert plan["epic_triage_meta"]["dismissed_ids"] == ["obj::keep"]
+    assert plan["epic_triage_meta"]["undispositioned_issue_ids"] == []
+    assert plan["overrides"]["review::a"] == {
+        "description": "keep me",
+        "cluster": None,
+    }
+    assert plan["clusters"]["auto/x"]["issue_ids"] == []
+    assert plan["active_cluster"] is None
+
+
+def test_clear_adds_missing_override_cluster_without_reporting_an_action() -> None:
+    plan = {
+        "epic_triage_meta": {"protected_review_issue_ids": ["review::a"]},
+        "overrides": {"review::a": {"note": "keep"}},
+    }
+    assert clear_protected_triage_artifacts(plan) == []
+    assert plan["overrides"]["review::a"] == {"note": "keep", "cluster": None}
+
+
+def test_clear_ignores_corrupt_mixed_protection_record() -> None:
+    plan = {
+        "epic_triage_meta": {"protected_review_issue_ids": ["review::a", 5]},
+        "queue_order": ["review::a"],
+        "skipped": {"review::a": {"kind": "triaged_out"}},
+    }
+    state = {"issues": {"review::a": {"status": Status.TRIAGED_OUT}}}
+    assert clear_protected_triage_artifacts(plan, state) == []
+    assert plan["queue_order"] == ["review::a"]
+    assert plan["skipped"] == {"review::a": {"kind": "triaged_out"}}
+    assert state["issues"]["review::a"]["status"] == Status.TRIAGED_OUT
+
+
 def test_clear_reports_override_cluster_clear_and_keeps_user_prose() -> None:
     plan = {
         "epic_triage_meta": {"protected_review_issue_ids": ["review::a"]},
