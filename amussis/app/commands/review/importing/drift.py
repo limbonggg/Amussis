@@ -21,6 +21,70 @@ from amussis.intelligence.review.runtime.paths import (
 _BLIND_PACKET_GLOB = "review_packet_blind_*.json"
 
 
+def _load_import_payload(import_file) -> dict | None:
+    """Parse an import payload as a JSON object, degrading to None."""
+    try:
+        raw = json.loads(Path(import_file).read_text(encoding="utf-8"))
+    except JSON_PARSE_EXCEPTIONS:
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _declared_packet_sha(raw: dict) -> str:
+    """Return the normalized packet SHA declared by the payload, if any."""
+    for section in ("provenance", "reviewed_packet"):
+        block = raw.get(section)
+        if isinstance(block, dict):
+            candidate = block.get("packet_sha256")
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip().lower()
+    return ""
+
+
+def _blind_packet_stamp(
+    packet_dir: Path, supplied_sha: str, limit: int
+) -> str:
+    """Return the run stamp of the retained blind packet matching its SHA."""
+    try:
+        candidates = sorted(
+            packet_dir.glob(_BLIND_PACKET_GLOB), reverse=True
+        )
+    except OSError:
+        return ""
+    for candidate_file in candidates:
+        try:
+            candidate_bytes = read_document_bytes(
+                candidate_file, max_bytes=limit
+            )
+            if hashlib.sha256(candidate_bytes).hexdigest() == supplied_sha:
+                return candidate_file.stem.removeprefix(
+                    "review_packet_blind_"
+                )
+        except JSON_PARSE_EXCEPTIONS:
+            continue
+    return ""
+
+
+def _verified_full_packet(
+    packet_dir: Path, stamp: str, blind_packet: dict, limit: int
+) -> dict | None:
+    """Return the sibling full packet whose blind transform matches *blind_packet*."""
+    sibling = packet_dir / f"holistic_packet_{stamp}.json"
+    try:
+        if not sibling.is_file():
+            return None
+        full = parse_retained_packet(
+            read_document_bytes(sibling, max_bytes=limit)
+        )
+        if full is not None and (
+            build_blind_packet(dict(full)) == blind_packet
+        ):
+            return full
+    except JSON_PARSE_EXCEPTIONS:
+        return None
+    return None
+
+
 def drift_packet_for_import(import_file) -> dict | None:
     """Return the retained full packet for the payload's blind SHA, or None.
 
@@ -37,20 +101,10 @@ def drift_packet_for_import(import_file) -> dict | None:
     is returned. Falls back to the blind packet when no sibling exists.
     Any miss degrades to None (no drift check).
     """
-    try:
-        raw = json.loads(Path(import_file).read_text(encoding="utf-8"))
-    except JSON_PARSE_EXCEPTIONS:
+    raw = _load_import_payload(import_file)
+    if raw is None:
         return None
-    if not isinstance(raw, dict):
-        return None
-    supplied_sha = ""
-    for section in ("provenance", "reviewed_packet"):
-        block = raw.get(section)
-        if isinstance(block, dict):
-            candidate = block.get("packet_sha256")
-            if isinstance(candidate, str) and candidate.strip():
-                supplied_sha = candidate.strip().lower()
-                break
+    supplied_sha = _declared_packet_sha(raw)
     if not supplied_sha:
         return None
     packet_dir = review_packet_dir()
@@ -61,37 +115,11 @@ def drift_packet_for_import(import_file) -> dict | None:
     if blind_packet is None:
         return None
     limit = review_packet_read_limit()
-    stamp = ""
-    try:
-        for candidate_file in sorted(
-            packet_dir.glob(_BLIND_PACKET_GLOB), reverse=True
-        ):
-            try:
-                candidate_bytes = read_document_bytes(
-                    candidate_file, max_bytes=limit
-                )
-                if hashlib.sha256(candidate_bytes).hexdigest() == supplied_sha:
-                    stamp = candidate_file.stem.removeprefix(
-                        "review_packet_blind_"
-                    )
-                    break
-            except JSON_PARSE_EXCEPTIONS:
-                continue
-    except OSError:
-        stamp = ""
+    stamp = _blind_packet_stamp(packet_dir, supplied_sha, limit)
     if stamp:
-        sibling = packet_dir / f"holistic_packet_{stamp}.json"
-        try:
-            if sibling.is_file():
-                full = parse_retained_packet(
-                    read_document_bytes(sibling, max_bytes=limit)
-                )
-                if full is not None and (
-                    build_blind_packet(dict(full)) == blind_packet
-                ):
-                    return full
-        except JSON_PARSE_EXCEPTIONS:
-            pass
+        full = _verified_full_packet(packet_dir, stamp, blind_packet, limit)
+        if full is not None:
+            return full
     return blind_packet
 
 

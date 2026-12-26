@@ -292,63 +292,80 @@ def _print_ignore_integrity(*, ignored: int, ignore_patterns: int) -> None:
         )
 
 
-def _print_confidence_integrity(score_confidence: dict[str, Any]) -> None:
-    """Print reduced score-confidence integrity details."""
+def _confidence_dimension_preview(impacted_dimensions: object) -> str:
+    if not isinstance(impacted_dimensions, list) or not impacted_dimensions:
+        return ""
+    preview = ", ".join(
+        safe_display(item, limit=0) for item in impacted_dimensions[:3]
+    )
+    if len(impacted_dimensions) > 3:
+        preview += f", +{len(impacted_dimensions) - 3} more"
+    return f" (dimensions: {preview})"
+
+
+def _confidence_percent_text(confidence: float) -> str:
+    text = f"{confidence * 100:.0f}"
+    if confidence > 0 and float(text) == 0:
+        return "<1"
+    return text
+
+
+def _weight_share_percent_text(share_value: float) -> str:
+    text = f"{share_value * 100:.1f}"
+    if share_value > 0 and float(text) == 0:
+        return "<0.1"
+    return text
+
+
+def _confidence_reduction_headline(score_confidence: dict[str, Any]) -> str:
     impacted_dimensions = score_confidence.get("dimensions", [])
-    detectors = score_confidence.get("detectors", [])
     confidence = coerce_confidence(
         score_confidence.get("confidence"),
         default=1.0,
     )
-    dim_text = ""
-    if isinstance(impacted_dimensions, list) and impacted_dimensions:
-        preview = ", ".join(
-            safe_display(item, limit=0) for item in impacted_dimensions[:3]
-        )
-        if len(impacted_dimensions) > 3:
-            preview += f", +{len(impacted_dimensions) - 3} more"
-        dim_text = f" (dimensions: {preview})"
-    confidence_text = f"{confidence * 100:.0f}"
-    if confidence > 0 and float(confidence_text) == 0:
-        confidence_text = "<1"
-    print(
-        colorize(
-            f"  ⚠ Score confidence reduced to {confidence_text}%{dim_text}",
-            "yellow",
-        )
+    dim_text = _confidence_dimension_preview(impacted_dimensions)
+    confidence_text = _confidence_percent_text(confidence)
+    return f"  ⚠ Score confidence reduced to {confidence_text}%{dim_text}"
+
+
+def _confidence_detector_detail(detector: dict[str, Any]) -> str:
+    if "weight_share" not in detector:
+        return ""
+    share_value = coerce_confidence(detector.get("weight_share"), default=0.0)
+    name = str(detector.get("detector", "") or "detector").strip() or "detector"
+    detector_confidence = coerce_confidence(
+        detector.get("confidence"), default=1.0
     )
+    share_text = _weight_share_percent_text(share_value)
+    return (
+        f"    - {safe_display(name, limit=0)}: "
+        f"{detector_confidence * 100:.0f}% detector confidence"
+        f" — {share_text}% of measured weight"
+    )
+
+
+def _print_confidence_detector(detector: dict[str, Any]) -> None:
+    summary = str(detector.get("summary", "")).strip()
+    remediation = str(detector.get("remediation", "")).strip()
+    detail = _confidence_detector_detail(detector)
+    if detail:
+        print(colorize(detail, "dim"))
+    if summary:
+        prefix = "      " if detail else "    - "
+        print(colorize(f"{prefix}{safe_display(summary, limit=0)}", "dim"))
+    if remediation:
+        print(colorize(f"      Fix: {safe_display(remediation, limit=0)}", "dim"))
+
+
+def _print_confidence_integrity(score_confidence: dict[str, Any]) -> None:
+    """Print reduced score-confidence integrity details."""
+    detectors = score_confidence.get("detectors", [])
+    print(colorize(_confidence_reduction_headline(score_confidence), "yellow"))
     if not isinstance(detectors, list):
         return
     for detector in detectors[:3]:
-        if not isinstance(detector, dict):
-            continue
-        summary = str(detector.get("summary", "")).strip()
-        remediation = str(detector.get("remediation", "")).strip()
-        share_value = (
-            coerce_confidence(detector.get("weight_share"), default=0.0)
-            if "weight_share" in detector
-            else None
-        )
-        detail = ""
-        if share_value is not None:
-            name = str(detector.get("detector", "") or "detector").strip() or "detector"
-            detector_confidence = coerce_confidence(
-                detector.get("confidence"), default=1.0
-            )
-            share_text = f"{share_value * 100:.1f}"
-            if share_value > 0 and float(share_text) == 0:
-                share_text = "<0.1"
-            detail = (
-                f"    - {safe_display(name, limit=0)}: "
-                f"{detector_confidence * 100:.0f}% detector confidence"
-                f" — {share_text}% of measured weight"
-            )
-            print(colorize(detail, "dim"))
-        if summary:
-            prefix = "      " if detail else "    - "
-            print(colorize(f"{prefix}{safe_display(summary, limit=0)}", "dim"))
-        if remediation:
-            print(colorize(f"      Fix: {safe_display(remediation, limit=0)}", "dim"))
+        if isinstance(detector, dict):
+            _print_confidence_detector(detector)
 
 
 def _print_scoring_integrity(scoring_integrity: object) -> None:

@@ -9,7 +9,7 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.rendering import print_agent_plan
 from amussis.app.commands.helpers.state import ScanRequiredError, state_path
-from amussis.base.config.zone_scope import canonical_project_key
+from amussis.base.config.zone_scope import ZoneOverrideView, canonical_project_key
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.zones import FileZoneMap, Zone
@@ -24,19 +24,10 @@ from .common import (
 )
 
 
-def zone_show(args: argparse.Namespace) -> None:
-    """Show zone classifications for all scanned files."""
-    state_file = state_path(args)
-    if state_file is None or not state_file.exists():
-        raise ScanRequiredError("No state file found — run a scan first.")
-    lang = resolve_lang(args)
-    if not lang or not lang.file_finder:
-        raise ScanRequiredError("No language detected — run a scan first.")
-
-    path = Path(args.path)
-    config = command_runtime(args).settings
-    overrides = _zone_overrides(config)
-    view = _operator_zone_view()
+def _report_override_warnings(
+    view: ZoneOverrideView, overrides: dict[str, str]
+) -> dict[str, str]:
+    """Report unusable stored overrides and return the applicable subset."""
     ignored_values = _ignored_zone_entries(view, overrides)
     if ignored_values:
         overrides = {
@@ -100,12 +91,16 @@ def zone_show(args: argparse.Namespace) -> None:
                 "yellow",
             )
         )
+    return overrides
 
-    files = lang.file_finder(path)
-    zone_map = FileZoneMap(
-        files, lang.zone_rules, rel_fn=rel_to_project, overrides=overrides or None
-    )
 
+def _print_zone_classifications(
+    files: list[str],
+    zone_map: FileZoneMap,
+    overrides: dict[str, str],
+    view: ZoneOverrideView,
+) -> None:
+    """Print each non-empty zone with its files and override sources."""
     by_zone: dict[str, list[str]] = {}
     for f in sorted(files, key=rel_to_project):
         zone = zone_map.get(f)
@@ -133,6 +128,11 @@ def zone_show(args: argparse.Namespace) -> None:
             print(f"    {rp}{suffix}")
         print()
 
+
+def _print_override_summary(
+    view: ZoneOverrideView, overrides: dict[str, str]
+) -> None:
+    """Print stored and active override counts, warnings, and follow-up hints."""
     active_count = len(overrides)
     stored_project_keys = set(view.project)
     stored_global_keys = set(view.global_) | set(view.legacy)
@@ -178,6 +178,29 @@ def zone_show(args: argparse.Namespace) -> None:
         ["Fix misclassified files, then re-scan."],
         next_command="amussis scan",
     )
+
+
+def zone_show(args: argparse.Namespace) -> None:
+    """Show zone classifications for all scanned files."""
+    state_file = state_path(args)
+    if state_file is None or not state_file.exists():
+        raise ScanRequiredError("No state file found — run a scan first.")
+    lang = resolve_lang(args)
+    if not lang or not lang.file_finder:
+        raise ScanRequiredError("No language detected — run a scan first.")
+
+    path = Path(args.path)
+    config = command_runtime(args).settings
+    overrides = _zone_overrides(config)
+    view = _operator_zone_view()
+    overrides = _report_override_warnings(view, overrides)
+
+    files = lang.file_finder(path)
+    zone_map = FileZoneMap(
+        files, lang.zone_rules, rel_fn=rel_to_project, overrides=overrides or None
+    )
+    _print_zone_classifications(files, zone_map, overrides, view)
+    _print_override_summary(view, overrides)
 
 
 __all__ = ["zone_show"]

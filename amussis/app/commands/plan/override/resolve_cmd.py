@@ -11,7 +11,6 @@ import sys
 from amussis.app.commands.helpers.query import load_query_result
 from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.output.emit import emit_document
-from amussis.engine.plan_state import PlanModel
 from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
     validate_attestation,
@@ -37,7 +36,8 @@ from .resolve_helpers import (
     refuse_protected_resolution,
 )
 
-from .resolve_workflow import resolve_workflow_patterns
+from .resolve_workflow import WorkflowResolveOutcome, resolve_workflow_patterns
+from amussis.state_io import StateModel
 
 from amussis.engine.state_api import (
     FORBIDDEN_CALLER_EVIDENCE_FIELDS,
@@ -158,26 +158,46 @@ def _cmd_plan_resolve_json(args: argparse.Namespace) -> None:
     _replay_prose_best_effort(buffer.getvalue())
 
 
-def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
-    """Run the prose resolve flow; return its actual outcome.
+def _confirm_note_as_attestation(
+    args: argparse.Namespace,
+    note: str | None,
+    attestation: str | None,
+) -> str | None:
+    """Validate ``--confirm`` and record the operator's note as attestation."""
+    if not note or not note.strip():
+        raise UsageError(
+            "  --confirm requires --note to describe what you did."
+        )
+    # The operator's own --note is the attestation record when no
+    # explicit --attest was supplied. The tool must not fabricate a
+    # statement ("I have actually ... not gaming ...") and then
+    # validate its own fabrication.
+    if not validate_attestation(attestation):
+        candidate = note.strip()
+        if not validate_attestation(candidate):
+            raise UsageError(
+                "  --confirm requires a substantive --note: describe what you did "
+                "(at least 10 characters, not a placeholder), or pass a "
+                "substantive --attest."
+            )
+        attestation = candidate
+        args.attest = attestation
+    return attestation
 
-    ``resolved`` holds the ids this invocation changed (synthetic ids on
-    the workflow-handled path, real ids on the fall-through path);
-    ``next`` is the successor hint the flow computed, read from the query
-    entry ``cmd_resolve`` just wrote *for this invocation* (the entry
-    carries the flow's own next-command derivation). The workflow path
-    writes no entry, so ``next`` defaults to ``amussis next`` there.
+
+def _prepare_note_and_attestation(
+    args: argparse.Namespace,
+    note: str | None,
+    attestation: str | None,
+) -> tuple[str | None, str | None]:
+    """Apply attestation/note policy and reject incomplete confirmations.
+
+    --attest is the documented alternative to --note on the normal path: a
+    substantive attestation already states what was done, so record it as
+    the note instead of refusing an invocation the help advertises. Force
+    resolution must still supply its own --note: an attestation alone cannot
+    stand in for the explanation required to override a gate.
     """
-    patterns: list[str] = getattr(args, "patterns", [])
-    attestation: str | None = getattr(args, "attest", None)
-    note: str | None = getattr(args, "note", None)
-    verdict, verdict_reason = _validate_typed_verdict(args)
-
-    # --attest is the documented alternative to --note on the normal path: a
-    # substantive attestation already states what was done, so record it as
-    # the note instead of refusing an invocation the help advertises. Force
-    # resolution must still supply its own --note: an attestation alone cannot
-    # stand in for the explanation required to override a gate.
     if (
         not getattr(args, "force_resolve", False)
         and (not note or not note.strip())
@@ -186,35 +206,28 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         note = attestation
 
     if getattr(args, "confirm", False):
-        if not note or not note.strip():
-            raise UsageError(
-                "  --confirm requires --note to describe what you did."
-            )
-        # The operator's own --note is the attestation record when no
-        # explicit --attest was supplied. The tool must not fabricate a
-        # statement ("I have actually ... not gaming ...") and then
-        # validate its own fabrication.
-        if not validate_attestation(attestation):
-            candidate = note.strip()
-            if not validate_attestation(candidate):
-                raise UsageError(
-                    "  --confirm requires a substantive --note: describe what you did "
-                    "(at least 10 characters, not a placeholder), or pass a "
-                    "substantive --attest."
-                )
-            attestation = candidate
-            args.attest = attestation
+        attestation = _confirm_note_as_attestation(args, note, attestation)
 
     if getattr(args, "force_resolve", False) and (not note or not note.strip()):
         raise UsageError(
             "  --note is required to describe what you did, "
             "including with --force-resolve."
         )
+    return note, attestation
 
-    strategy_state = None
+
+def _classify_resolve_patterns(
+    args: argparse.Namespace,
+    patterns: list[str],
+    verdict: str | None,
+) -> tuple[list[str], list[str], StateModel | None]:
+    """Split synthetic workflow ids from real patterns and refuse bad targets."""
+    strategy_state: StateModel | None = None
     if any(pattern.startswith(STRATEGY_PREFIX) for pattern in patterns):
         strategy_state = command_runtime(args).state
-    synthetic_ids, real_patterns = split_synthetic_patterns(patterns, state=strategy_state)
+    synthetic_ids, real_patterns = split_synthetic_patterns(
+        patterns, state=strategy_state
+    )
     _refuse_retired_subjective_ids(real_patterns)
 
     if verdict == "false_positive" and synthetic_ids:
@@ -223,41 +236,59 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             "synthetic workflow items. Resolve the finding id, or use "
             "`plan skip --false-positive` for a durable skip."
         )
+    return synthetic_ids, real_patterns, strategy_state
 
-    if real_patterns or not synthetic_ids:
-        if not note or not note.strip():
-            raise UsageError("  --note is required to describe what you did.")
-        if not validate_attestation(attestation):
-            show_attestation_requirement("Plan resolve")
-            raise UsageError(
-                "  --attest is required to resolve as "
-                + (verdict or "fixed")
-                + " (or pass --confirm to record --note as the attestation)."
-            )
 
-    save_once = None
-    if synthetic_ids:
-        workflow_state = strategy_state
-        if real_patterns and workflow_state is None:
-            workflow_state = command_runtime(args).state
-        workflow_outcome = resolve_workflow_patterns(
-            args,
-            synthetic_ids=synthetic_ids,
-            real_patterns=real_patterns,
-            note=note,
-            state=workflow_state,
+def _require_real_path_attestation(
+    *,
+    real_patterns: list[str],
+    synthetic_ids: list[str],
+    note: str | None,
+    attestation: str | None,
+    verdict: str | None,
+) -> None:
+    """Require note and attestation whenever the real resolution path runs."""
+    if not (real_patterns or not synthetic_ids):
+        return
+    if not note or not note.strip():
+        raise UsageError("  --note is required to describe what you did.")
+    if not validate_attestation(attestation):
+        show_attestation_requirement("Plan resolve")
+        raise UsageError(
+            "  --attest is required to resolve as "
+            + (verdict or "fixed")
+            + " (or pass --confirm to record --note as the attestation)."
         )
-        if workflow_outcome.status == "blocked":
-            raise PlanGateBlockedError(
-                "Workflow resolution was blocked; nothing was resolved."
-            )
-        if workflow_outcome.status == "handled":
-            return {"resolved": list(synthetic_ids), "next": "amussis next"}
-        patterns = workflow_outcome.remaining_patterns
-        save_once = workflow_outcome.save_transaction
-        args.patterns = patterns
 
-    plan: PlanModel | None = None
+
+def _run_synthetic_workflow(
+    args: argparse.Namespace,
+    *,
+    synthetic_ids: list[str],
+    real_patterns: list[str],
+    note: str | None,
+    strategy_state: StateModel | None,
+) -> WorkflowResolveOutcome:
+    """Run the synthetic half of ``plan resolve`` and return its outcome."""
+    workflow_state = strategy_state
+    if real_patterns and workflow_state is None:
+        workflow_state = command_runtime(args).state
+    workflow_outcome = resolve_workflow_patterns(
+        args,
+        synthetic_ids=synthetic_ids,
+        real_patterns=real_patterns,
+        note=note,
+        state=workflow_state,
+    )
+    if workflow_outcome.status == "blocked":
+        raise PlanGateBlockedError(
+            "Workflow resolution was blocked; nothing was resolved."
+        )
+    return workflow_outcome
+
+
+def _check_plan_guards(args: argparse.Namespace, patterns: list[str]) -> None:
+    """Refuse empty-cluster and protected-id resolutions before delegating."""
     try:
         runtime = command_runtime(args)
         state = runtime.state
@@ -275,8 +306,19 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
             "continuing without plan guards",
             exc_info=True,
         )
-        plan = None
 
+
+def _build_resolve_args(
+    args: argparse.Namespace,
+    *,
+    patterns: list[str],
+    note: str | None,
+    verdict: str | None,
+    verdict_reason: str | None,
+    attestation: str | None,
+    save_once: object | None,
+) -> argparse.Namespace:
+    """Build the ``cmd_resolve`` namespace for this invocation."""
     resolve_args = argparse.Namespace(
         status=verdict or "fixed",
         verdict=verdict,
@@ -290,16 +332,74 @@ def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
         path=getattr(args, "path", None),
         exclude=getattr(args, "exclude", None),
     )
-
     if save_once is not None:
         resolve_args.plan_save_transaction = save_once
-    cmd_resolve(resolve_args)
+    return resolve_args
+
+
+def _resolve_outcome_from_query() -> dict[str, object]:
+    """Read the outcome ``cmd_resolve`` just wrote for this invocation."""
     payload = load_query_result().payload or {}
     resolved = payload.get("resolved")
     return {
         "resolved": list(resolved) if isinstance(resolved, list) else [],
         "next": str(payload.get("next_command") or "amussis next"),
     }
+
+
+def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
+    """Run the prose resolve flow; return its actual outcome.
+
+    ``resolved`` holds the ids this invocation changed (synthetic ids on
+    the workflow-handled path, real ids on the fall-through path);
+    ``next`` is the successor hint the flow computed, read from the query
+    entry ``cmd_resolve`` just wrote *for this invocation* (the entry
+    carries the flow's own next-command derivation). The workflow path
+    writes no entry, so ``next`` defaults to ``amussis next`` there.
+    """
+    patterns: list[str] = getattr(args, "patterns", [])
+    attestation: str | None = getattr(args, "attest", None)
+    note: str | None = getattr(args, "note", None)
+    verdict, verdict_reason = _validate_typed_verdict(args)
+    note, attestation = _prepare_note_and_attestation(args, note, attestation)
+    synthetic_ids, real_patterns, strategy_state = _classify_resolve_patterns(
+        args, patterns, verdict
+    )
+    _require_real_path_attestation(
+        real_patterns=real_patterns,
+        synthetic_ids=synthetic_ids,
+        note=note,
+        attestation=attestation,
+        verdict=verdict,
+    )
+
+    save_once = None
+    if synthetic_ids:
+        workflow_outcome = _run_synthetic_workflow(
+            args,
+            synthetic_ids=synthetic_ids,
+            real_patterns=real_patterns,
+            note=note,
+            strategy_state=strategy_state,
+        )
+        if workflow_outcome.status == "handled":
+            return {"resolved": list(synthetic_ids), "next": "amussis next"}
+        patterns = workflow_outcome.remaining_patterns
+        save_once = workflow_outcome.save_transaction
+        args.patterns = patterns
+
+    _check_plan_guards(args, patterns)
+    resolve_args = _build_resolve_args(
+        args,
+        patterns=patterns,
+        note=note,
+        verdict=verdict,
+        verdict_reason=verdict_reason,
+        attestation=attestation,
+        save_once=save_once,
+    )
+    cmd_resolve(resolve_args)
+    return _resolve_outcome_from_query()
 
 
 __all__ = ["cmd_plan_resolve"]
