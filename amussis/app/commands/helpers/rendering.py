@@ -131,25 +131,31 @@ def print_ranked_actions(
     return True
 
 
-def format_strict_target_progress(
-    strict_target: dict | None,
-) -> tuple[list[tuple[str, str]], float | None, float | None]:
-    """Return display lines and numeric values for strict target progress."""
-    lines: list[tuple[str, str]] = []
-    if not isinstance(strict_target, dict):
-        return lines, None, None
-
+def _strict_warning_text(strict_target: dict) -> str:
     warning = strict_target.get("warning")
-    warning_text = warning.strip() if isinstance(warning, str) else ""
+    return warning.strip() if isinstance(warning, str) else ""
+
+
+def _strict_blocking_count(strict_target: dict) -> int:
+    blocking = strict_target.get("blocking_open")
+    if isinstance(blocking, int) and not isinstance(blocking, bool) and blocking > 0:
+        return blocking
+    return 0
+
+
+def _strict_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _strict_prefix_lines(strict_target: dict) -> tuple[list[tuple[str, str]], int]:
+    warning_text = _strict_warning_text(strict_target)
+    lines: list[tuple[str, str]] = []
     if warning_text:
         lines.append((f"  * {warning_text}", "yellow"))
 
-    blocking = strict_target.get("blocking_open")
-    blocking_count = (
-        blocking
-        if isinstance(blocking, int) and not isinstance(blocking, bool) and blocking > 0
-        else 0
-    )
+    blocking_count = _strict_blocking_count(strict_target)
     warning_mentions_blockers = "blocker" in warning_text.lower()
     if blocking_count and not warning_mentions_blockers:
         lines.append(
@@ -159,14 +165,50 @@ def format_strict_target_progress(
                 "yellow",
             )
         )
+    return lines, blocking_count
 
-    target = strict_target.get("target")
-    current = strict_target.get("current")
-    if not isinstance(target, int | float) or isinstance(target, bool):
+
+def _strict_target_line(
+    target_f: float,
+    current_f: float,
+    gap_f: float,
+    blocking_count: int,
+) -> tuple[str, str]:
+    if gap_f > 0:
+        return (
+            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 "
+            f"({gap_f:.1f} below target)",
+            "yellow",
+        )
+    if blocking_count:
+        return (
+            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100",
+            "yellow",
+        )
+    if gap_f < 0:
+        return (
+            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 "
+            f"({abs(gap_f):.1f} above target)",
+            "green",
+        )
+    return (f"  Strict target: {target_f:.1f}/100 · on target", "green")
+
+
+def format_strict_target_progress(
+    strict_target: dict | None,
+) -> tuple[list[tuple[str, str]], float | None, float | None]:
+    """Return display lines and numeric values for strict target progress."""
+    if not isinstance(strict_target, dict):
+        return [], None, None
+
+    lines, blocking_count = _strict_prefix_lines(strict_target)
+
+    target_f = _strict_number(strict_target.get("target"))
+    if target_f is None:
         return lines, None, None
-    target_f = float(target)
 
-    if not isinstance(current, int | float) or isinstance(current, bool):
+    current_f = _strict_number(strict_target.get("current"))
+    if current_f is None:
         lines.append(
             (
                 f"  Strict target: {target_f:.1f}/100 · current strict score unavailable",
@@ -175,26 +217,11 @@ def format_strict_target_progress(
         )
         return lines, target_f, None
 
-    current_f = display_score(float(current))
-    gap_f = round(target_f - current_f, 1)
-    if gap_f > 0:
-        lines.append((
-            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 ({gap_f:.1f} below target)",
-            "yellow",
-        ))
-    elif blocking_count:
-        lines.append((
-            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100",
-            "yellow",
-        ))
-    elif gap_f < 0:
-        lines.append((
-            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 ({abs(gap_f):.1f} above target)",
-            "green",
-        ))
-    else:
-        lines.append((f"  Strict target: {target_f:.1f}/100 · on target", "green"))
-
+    displayed_current = display_score(current_f)
+    gap_f = round(target_f - displayed_current, 1)
+    lines.append(
+        _strict_target_line(target_f, displayed_current, gap_f, blocking_count)
+    )
     return lines, target_f, gap_f
 
 
