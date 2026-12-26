@@ -76,7 +76,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/engine/_state/persistence.py": 928,
     "amussis/engine/_state/schema.py": 917,
     "amussis/engine/detectors/dupes.py": 793,
-    "amussis/intelligence/review/importing/contracts_validation.py": 513,
+    "amussis/intelligence/review/importing/contracts_validation.py": 504,
     "amussis/intelligence/review/importing/coverage.py": 625,
     "amussis/intelligence/review/importing/parse.py": 1140,
     "amussis/intelligence/review/importing/policy.py": 533,
@@ -92,7 +92,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/languages/rust/review.py": 647,
     "amussis/languages/rust/tools.py": 680,
     "amussis/languages/rust/tools_cfg_parser.py": 501,
-    "amussis/languages/rust/tools_messages.py": 667,
+    "amussis/languages/rust/tools_messages.py": 532,
 }
 
 
