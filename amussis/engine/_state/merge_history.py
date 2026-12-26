@@ -139,6 +139,92 @@ def _record_scan_metadata(
     state["scan_metadata"] = cast(ScanMetadataModel, metadata)
 
 
+def _build_updated_potentials(
+    previous_map: dict[str, object],
+    potentials: dict[str, int],
+    *,
+    merge_potentials: bool,
+    partial_scan: bool,
+    ineligible_detectors: frozenset[str],
+    scope: str | None,
+    scan_time: str | None,
+) -> dict[str, Any]:
+    """Compute one language's next potential records in scan order."""
+    replace_mode = not merge_potentials and not partial_scan
+    # Replace mode drops detectors this scan did not report; merge and
+    # partial modes keep their records untouched. A partial scan
+    # refreshed only its scope, but the headline scores the full
+    # known-open inventory, so its writes are scoped evidence only and
+    # the widest known headline denominators stand until a full-scope
+    # scan re-measures them (the scope-washing inflation guard). An
+    # unconfirmed detector's write is scoped evidence for the same
+    # reason, whatever the scan's scope.
+    updated: dict[str, Any] = {} if replace_mode else dict(previous_map)
+    effective_scope = scope or ("partial" if partial_scan else "project")
+    for detector, raw_count in potentials.items():
+        updated[detector] = updated_potential_record(
+            previous_map.get(detector),
+            raw_count,
+            detector=detector,
+            eligible=(
+                detector not in ineligible_detectors and not partial_scan
+            ),
+            scope=effective_scope,
+            scan=scan_time,
+        )
+    if replace_mode:
+        _retain_unreported_ineligible(
+            updated,
+            previous_map,
+            ineligible_detectors,
+        )
+    return updated
+
+
+def _retain_unreported_ineligible(
+    updated: dict[str, Any],
+    previous_map: dict[str, object],
+    ineligible_detectors: frozenset[str],
+) -> None:
+    # An unconfirmed/unexecuted detector may publish no potential at
+    # all (a crashed phase). Its persisted headline is still the last
+    # real measurement: dropping it would let denominator synthesis
+    # replace it with a pessimistic guess derived from open findings.
+    for detector, record in previous_map.items():
+        if detector not in updated and detector in ineligible_detectors:
+            updated[detector] = record
+
+
+def _merge_scan_potentials(
+    state: StateModel,
+    *,
+    lang: str | None,
+    potentials: dict[str, int] | None,
+    merge_potentials: bool,
+    partial_scan: bool,
+    ineligible_detectors: frozenset[str],
+    scan_time: str | None,
+    scope: str | None,
+) -> None:
+    """Replace or merge one language's potential map from scan input."""
+    if potentials is None or not lang:
+        return
+    all_potentials = state.setdefault("potentials", {})
+    previous = all_potentials.get(lang)
+    previous_map: dict[str, object] = (
+        dict(previous) if isinstance(previous, dict) else {}
+    )
+    all_potentials[lang] = _build_updated_potentials(
+        previous_map,
+        potentials,
+        merge_potentials=merge_potentials,
+        partial_scan=partial_scan,
+        ineligible_detectors=ineligible_detectors,
+        scope=scope,
+        scan_time=scan_time,
+    )
+
+
 def _merge_scan_inputs(
     state: StateModel,
     *,
@@ -151,44 +237,16 @@ def _merge_scan_inputs(
     scan_time: str | None = None,
     scope: str | None = None,
 ) -> None:
-    if potentials is not None and lang:
-        all_potentials = state.setdefault("potentials", {})
-        previous = all_potentials.get(lang)
-        previous_map: dict[str, object] = (
-            dict(previous) if isinstance(previous, dict) else {}
-        )
-        # Replace mode drops detectors this scan did not report; merge and
-        # partial modes keep their records untouched. A partial scan
-        # refreshed only its scope, but the headline scores the full
-        # known-open inventory, so its writes are scoped evidence only and
-        # the widest known headline denominators stand until a full-scope
-        # scan re-measures them (the scope-washing inflation guard). An
-        # unconfirmed detector's write is scoped evidence for the same
-        # reason, whatever the scan's scope.
-        updated: dict[str, Any] = (
-            {} if not merge_potentials and not partial_scan else dict(previous_map)
-        )
-        effective_scope = scope or ("partial" if partial_scan else "project")
-        for detector, raw_count in potentials.items():
-            updated[detector] = updated_potential_record(
-                previous_map.get(detector),
-                raw_count,
-                detector=detector,
-                eligible=(
-                    detector not in ineligible_detectors and not partial_scan
-                ),
-                scope=effective_scope,
-                scan=scan_time,
-            )
-        if not merge_potentials and not partial_scan:
-            # An unconfirmed/unexecuted detector may publish no potential at
-            # all (a crashed phase). Its persisted headline is still the last
-            # real measurement: dropping it would let denominator synthesis
-            # replace it with a pessimistic guess derived from open findings.
-            for detector, record in previous_map.items():
-                if detector not in updated and detector in ineligible_detectors:
-                    updated[detector] = record
-        all_potentials[lang] = updated
+    _merge_scan_potentials(
+        state,
+        lang=lang,
+        potentials=potentials,
+        merge_potentials=merge_potentials,
+        partial_scan=partial_scan,
+        ineligible_detectors=ineligible_detectors,
+        scan_time=scan_time,
+        scope=scope,
+    )
 
     if codebase_metrics is not None and lang:
         state.setdefault("codebase_metrics", {})[lang] = dict(codebase_metrics)

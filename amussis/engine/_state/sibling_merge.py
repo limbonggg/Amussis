@@ -15,6 +15,7 @@ import copy
 import json
 import logging
 import math
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -132,6 +133,228 @@ def _fill_config_key(target_config: dict[str, Any], key: str, value: Any) -> Non
             _fill_config_key(target_config[key], nested_key, nested_value)
 
 
+@dataclass
+class _MergeState:
+    """Mutable merge bookkeeping shared by the stage helpers."""
+
+    target: dict[str, Any]
+    sources: list[tuple[Path, dict[str, Any]]]
+    collisions: int = 0
+    blocked: dict[Path, list[str]] = field(default_factory=dict)
+
+    def collide(self, path: Path, label: str) -> None:
+        self.collisions += 1
+        self.blocked.setdefault(path, []).append(label)
+
+    def collide_once(self, path: Path, label: str) -> None:
+        if label not in self.blocked.get(path, []):
+            self.collide(path, label)
+
+
+def _merge_work_items(state: _MergeState) -> None:
+    target = state.target
+    items = target.get("work_items")
+    if not isinstance(items, dict):
+        items = {}
+        target["work_items"] = items
+    for path, document in state.sources:
+        raw_items = document.get("work_items") or document.get("issues")
+        if not isinstance(raw_items, dict):
+            continue
+        for issue_id, record in raw_items.items():
+            if issue_id not in items:
+                items[issue_id] = record
+            elif items[issue_id] != record:
+                state.collide(path, str(issue_id))
+    target["issues"] = items
+
+
+def _merge_per_lang_maps(state: _MergeState) -> None:
+    target = state.target
+    for key in _PER_LANG_MAP_KEYS:
+        target_map = target.get(key)
+        if not isinstance(target_map, dict):
+            target_map = {}
+            target[key] = target_map
+        for path, document in state.sources:
+            source_map = document.get(key)
+            if not isinstance(source_map, dict):
+                continue
+            for lang, value in source_map.items():
+                if lang not in target_map:
+                    target_map[lang] = value
+                elif target_map[lang] != value:
+                    state.collide(path, f"{key}:{lang}")
+
+
+def _merge_audit_lists(state: _MergeState) -> None:
+    target = state.target
+    for key in _AUDIT_LIST_KEYS:
+        audit_rows = target.get(key)
+        if not isinstance(audit_rows, list):
+            audit_rows = []
+        audit_seen = {json.dumps(row, sort_keys=True, default=str) for row in audit_rows}
+        for _path, document in state.sources:
+            source_rows = document.get(key)
+            if not isinstance(source_rows, list):
+                continue
+            for row in source_rows:
+                identity = json.dumps(row, sort_keys=True, default=str)
+                if identity not in audit_seen:
+                    audit_seen.add(identity)
+                    audit_rows.append(row)
+        if audit_rows or key in target:
+            target[key] = audit_rows
+
+
+def _merge_fill_missing_maps(state: _MergeState) -> None:
+    target = state.target
+    # reminder_history counters take the max per key: neither file's
+    # cadence state may regress to the staler value.
+    for key in (*_FILL_MISSING_MAP_KEYS, "reminder_history"):
+        filled = target.get(key)
+        if not isinstance(filled, dict):
+            filled = {}
+        for _path, document in state.sources:
+            source_map = document.get(key)
+            if not isinstance(source_map, dict):
+                continue
+            for entry_key, value in source_map.items():
+                current = filled.get(entry_key)
+                if key == "reminder_history" and type(current) is int and type(value) is int:
+                    filled[entry_key] = max(current, value)
+                else:
+                    filled.setdefault(entry_key, value)
+        if filled or key in target:
+            target[key] = filled
+
+
+def _merge_score_scalars(state: _MergeState) -> None:
+    target = state.target
+    for key in _SCORE_SCALAR_KEYS:
+        if target.get(key):
+            continue
+        for _path, document in state.sources:
+            value = document.get(key)
+            finite = isinstance(value, int) or isinstance(value, float) and math.isfinite(value)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value and finite:
+                target[key] = value
+                break
+
+
+def _comparable_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value for key, value in plan.items() if key not in ("created", "updated")
+    }
+
+
+def _merge_plans(state: _MergeState) -> None:
+    from amussis.engine._state.plan_fold import _plan_has_content
+
+    target = state.target
+    target_plan = target.get("plan")
+    if not isinstance(target_plan, dict):
+        target_plan = {}
+        target["plan"] = target_plan
+    target_has_plan = _plan_has_content(target_plan)
+    if target_plan.get("_forward_incompatible"):
+        target["_forward_incompatible"] = True
+    for path, document in state.sources:
+        source_plan = document.get("plan")
+        if document.get("_forward_incompatible"):
+            target["_forward_incompatible"] = True
+        if not isinstance(source_plan, dict) or not _plan_has_content(source_plan):
+            continue
+        if source_plan.get("_forward_incompatible"):
+            target["_forward_incompatible"] = True
+        if not target_has_plan:
+            target_plan = copy.deepcopy(source_plan)
+            target["plan"] = target_plan
+            target_has_plan = True
+        elif _comparable_plan(target_plan) != _comparable_plan(source_plan):
+            state.collide(path, "plan")
+
+
+def _merge_explicit_scan_metadata(
+    state: _MergeState,
+    path: Path,
+    metadata: dict[str, Any],
+    source_metadata: dict[str, Any],
+) -> bool:
+    absorbed = False
+    for entry_lang, raw_entry in source_metadata.items():
+        if entry_lang in SCAN_METADATA_RESERVED_KEYS or not isinstance(raw_entry, dict):
+            continue
+        normalized = normalize_lang_scan_entry(raw_entry)
+        existing = metadata.get(entry_lang)
+        if existing is None:
+            metadata[entry_lang] = normalized
+            absorbed = True
+        elif normalize_lang_scan_entry(existing) != normalized:
+            state.collide(path, f"scan_metadata:{entry_lang}")
+    return absorbed
+
+
+def _merge_fallback_scan_metadata(
+    state: _MergeState,
+    path: Path,
+    document: dict[str, Any],
+    metadata: dict[str, Any],
+) -> None:
+    lang = _source_lang(document, path)
+    entry = _source_entry(document, lang)
+    if entry is None:
+        return
+    existing = metadata.get(lang)
+    if existing is None:
+        metadata[lang] = entry
+    elif normalize_lang_scan_entry(existing) != entry:
+        state.collide_once(path, f"scan_metadata:{lang}")
+
+
+def _merge_scan_metadata(state: _MergeState) -> None:
+    metadata = state.target.get("scan_metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+        state.target["scan_metadata"] = metadata
+    for path, document in state.sources:
+        absorbed = False
+        source_metadata = document.get("scan_metadata")
+        if isinstance(source_metadata, dict):
+            absorbed = _merge_explicit_scan_metadata(
+                state, path, metadata, source_metadata
+            )
+        if absorbed:
+            continue
+        _merge_fallback_scan_metadata(state, path, document, metadata)
+
+
+def _merge_scan_history(state: _MergeState) -> None:
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    history_sources = [state.target.get("scan_history")]
+    history_sources.extend(
+        document.get("scan_history") for _path, document in state.sources
+    )
+    for history in history_sources:
+        if not isinstance(history, list):
+            continue
+        for row in history:
+            if not isinstance(row, dict):
+                continue
+            identity = json.dumps(row, sort_keys=True, default=str)
+            if identity not in seen:
+                seen.add(identity)
+                rows.append(row)
+    rows.sort(
+        key=lambda row: (
+            str(row.get("timestamp") or ""),
+            str(row.get("lang") or ""),
+        )
+    )
+    state.target["scan_history"] = rows[-_HISTORY_CAP:]
+
+
 def merge_sibling_documents(
     target: dict[str, Any], sources: list[tuple[Path, dict[str, Any]]]
 ) -> MergeOutcome:
@@ -146,175 +369,21 @@ def merge_sibling_documents(
     silently discard a disposition. Deep-equal records are not
     collisions (crash-retry re-merge rotates normally).
     """
-    items = target.get("work_items")
-    if not isinstance(items, dict):
-        items = {}
-        target["work_items"] = items
-    collisions = 0
-    blocked: dict[Path, list[str]] = {}
-    for path, document in sources:
-        raw_items = document.get("work_items") or document.get("issues")
-        if not isinstance(raw_items, dict):
-            continue
-        for issue_id, record in raw_items.items():
-            if issue_id in items:
-                if items[issue_id] != record:
-                    collisions += 1
-                    blocked.setdefault(path, []).append(str(issue_id))
-            else:
-                items[issue_id] = record
-    target["issues"] = items
-
-    for key in _PER_LANG_MAP_KEYS:
-        target_map = target.get(key)
-        if not isinstance(target_map, dict):
-            target_map = {}
-            target[key] = target_map
-        for path, document in sources:
-            source_map = document.get(key)
-            if isinstance(source_map, dict):
-                for lang, value in source_map.items():
-                    if lang not in target_map:
-                        target_map[lang] = value
-                    elif target_map[lang] != value:
-                        collisions += 1
-                        blocked.setdefault(path, []).append(f"{key}:{lang}")
-
-    for key in _AUDIT_LIST_KEYS:
-        audit_rows = target.get(key)
-        if not isinstance(audit_rows, list):
-            audit_rows = []
-        audit_seen = {json.dumps(row, sort_keys=True, default=str) for row in audit_rows}
-        for _path, document in sources:
-            source_rows = document.get(key)
-            if isinstance(source_rows, list):
-                for row in source_rows:
-                    identity = json.dumps(row, sort_keys=True, default=str)
-                    if identity not in audit_seen:
-                        audit_seen.add(identity)
-                        audit_rows.append(row)
-        if audit_rows or key in target:
-            target[key] = audit_rows
-    # reminder_history counters take the max per key: neither file's
-    # cadence state may regress to the staler value.
-    for key in (*_FILL_MISSING_MAP_KEYS, "reminder_history"):
-        filled = target.get(key)
-        if not isinstance(filled, dict):
-            filled = {}
-        for _path, document in sources:
-            source_map = document.get(key)
-            if isinstance(source_map, dict):
-                for entry_key, value in source_map.items():
-                    current = filled.get(entry_key)
-                    if key == "reminder_history" and type(current) is int and type(value) is int:
-                        filled[entry_key] = max(current, value)
-                    else:
-                        filled.setdefault(entry_key, value)
-        if filled or key in target:
-            target[key] = filled
-    for key in _SCORE_SCALAR_KEYS:
-        if not target.get(key):
-            for _path, document in sources:
-                value = document.get(key)
-                finite = isinstance(value, int) or isinstance(value, float) and math.isfinite(value)
-                if isinstance(value, (int, float)) and not isinstance(value, bool) and value and finite:
-                    target[key] = value
-                    break
-
+    state = _MergeState(target, sources)
+    _merge_work_items(state)
+    _merge_per_lang_maps(state)
+    _merge_audit_lists(state)
+    _merge_fill_missing_maps(state)
+    _merge_score_scalars(state)
     for _path, document in sources:
         _absorb_source_config(target, document)
-
-    from amussis.engine._state.plan_fold import _plan_has_content
-
-    def _comparable(plan: dict[str, Any]) -> dict[str, Any]:
-        return {
-            key: value
-            for key, value in plan.items()
-            if key not in ("created", "updated")
-        }
-
-    target_plan = target.get("plan")
-    if not isinstance(target_plan, dict):
-        target_plan = {}
-        target["plan"] = target_plan
-    target_has_plan = _plan_has_content(target_plan)
-    if target_plan.get("_forward_incompatible"):
-        target["_forward_incompatible"] = True
-    for path, document in sources:
-        source_plan = document.get("plan")
-        if document.get("_forward_incompatible"):
-            target["_forward_incompatible"] = True
-        if not isinstance(source_plan, dict) or not _plan_has_content(source_plan):
-            continue
-        if source_plan.get("_forward_incompatible"):
-            target["_forward_incompatible"] = True
-        if not target_has_plan:
-            target_plan = copy.deepcopy(source_plan)
-            target["plan"] = target_plan
-            target_has_plan = True
-        elif _comparable(target_plan) != _comparable(source_plan):
-            collisions += 1
-            blocked.setdefault(path, []).append("plan")
-
-    metadata = target.get("scan_metadata")
-    if not isinstance(metadata, dict):
-        metadata = {}
-        target["scan_metadata"] = metadata
-    for path, document in sources:
-        absorbed = False
-        source_metadata = document.get("scan_metadata")
-        if isinstance(source_metadata, dict):
-            for entry_lang, raw_entry in source_metadata.items():
-                if entry_lang in SCAN_METADATA_RESERVED_KEYS or not isinstance(
-                    raw_entry, dict
-                ):
-                    continue
-                normalized = normalize_lang_scan_entry(raw_entry)
-                existing = metadata.get(entry_lang)
-                if existing is None:
-                    metadata[entry_lang] = normalized
-                    absorbed = True
-                elif normalize_lang_scan_entry(existing) != normalized:
-                    collisions += 1
-                    blocked.setdefault(path, []).append(
-                        f"scan_metadata:{entry_lang}"
-                    )
-        if absorbed:
-            continue
-        lang = _source_lang(document, path)
-        entry = _source_entry(document, lang)
-        if entry is None:
-            continue
-        existing = metadata.get(lang)
-        if existing is None:
-            metadata[lang] = entry
-        elif normalize_lang_scan_entry(existing) != entry:
-            label = f"scan_metadata:{lang}"
-            if label not in blocked.get(path, []):
-                collisions += 1
-                blocked.setdefault(path, []).append(label)
-
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    history_sources = [target.get("scan_history")]
-    history_sources.extend(document.get("scan_history") for _p, document in sources)
-    for history in history_sources:
-        if not isinstance(history, list):
-            continue
-        for row in history:
-            if not isinstance(row, dict):
-                continue
-            identity = json.dumps(row, sort_keys=True, default=str)
-            if identity not in seen:
-                seen.add(identity)
-                rows.append(row)
-    rows.sort(
-        key=lambda row: (str(row.get("timestamp") or ""), str(row.get("lang") or ""))
-    )
-    target["scan_history"] = rows[-_HISTORY_CAP:]
+    _merge_plans(state)
+    _merge_scan_metadata(state)
+    _merge_scan_history(state)
     return MergeOutcome(
-        differing=collisions,
+        differing=state.collisions,
         blocked={
-            path: tuple(dict.fromkeys(labels)) for path, labels in blocked.items()
+            path: tuple(dict.fromkeys(labels))
+            for path, labels in state.blocked.items()
         },
     )
