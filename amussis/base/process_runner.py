@@ -6,12 +6,10 @@ output caps, timeout/interrupt tree-kill, truncation flags, deadline.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import math
 import os
 import signal
 import subprocess  # nosec B404
 import threading
-import time
 from typing import Any, Literal, TypedDict, TypeVar, Unpack, overload
 
 from amussis.base.exec_resolution import (
@@ -22,15 +20,28 @@ from amussis.base.exec_resolution import (
 )
 from amussis.base.process_cancel import (
     ProcessCancelError,
+    ProcessCancelToken,
     current_process_cancel_token,
 )
 from amussis.base.process_result import (
-    _capped_stream_value,
     _close_stream,
     _drain_stream,
-    _sigterm_exit,
-    _universal_newlines,
     _write_stdin,
+)
+from amussis.base.process_runner_steps import (
+    _cap_communicated_outputs,
+    _close_streams,
+    _decode_drained_outputs,
+    _expired_error,
+    _install_sigterm_handler,
+    _needs_stdin_writer,
+    _normalize_input,
+    _popen_platform_kwargs,
+    _raise_for_check,
+    _resolve_effective_timeout,
+    _restore_sigterm_handler,
+    _start_threads,
+    _validate_run_limits,
 )
 from amussis.base.runtime_state import current_runtime_context
 
@@ -148,6 +159,126 @@ def terminate_process_tree(
         pass
 
 
+def _wait_with_termination(
+    proc: Any,
+    effective_timeout: float | None,
+    cancel_event: threading.Event,
+    kill_root: str | os.PathLike[str] | None,
+) -> bool:
+    """Wait for *proc*; on timeout kill the tree and grace-wait, report expiry."""
+    try:
+        proc.wait(timeout=effective_timeout)
+    except subprocess.TimeoutExpired:
+        expired = not cancel_event.is_set()
+        terminate_process_tree(proc, scan_root=kill_root)
+        try:
+            proc.wait(timeout=_DRAIN_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        return expired
+    return False
+
+
+def _register_cancel(
+    cancel_token: ProcessCancelToken,
+    cancel_event: threading.Event,
+    proc: Any,
+    kill_root: str | os.PathLike[str] | None,
+) -> Callable[[], None]:
+    """Register the cancellation callback that kills *proc* unless exited."""
+
+    def _cancel_child() -> None:
+        cancel_event.set()
+        poll = getattr(proc, "poll", None)
+        try:
+            if callable(poll) and poll() is not None:
+                return
+            terminate_process_tree(proc, scan_root=kill_root)
+        except Exception:
+            pass
+
+    return cancel_token.register(_cancel_child)
+
+
+def _communicate_with_caps(
+    proc: Any,
+    input_bytes: bytes | None,
+    effective_timeout: float | None,
+    result_args: list[str] | str,
+    *,
+    capture_output: bool,
+    max_output_bytes: int,
+    encoding: str,
+    errors: str,
+    text: bool,
+    cancel_event: threading.Event,
+    kill_root: str | os.PathLike[str] | None,
+) -> tuple[Any, Any, bool, bool]:
+    """Communicate seam for injected Popen doubles without pipes, capped."""
+    try:
+        if input_bytes is not None:
+            raw_out, raw_err = proc.communicate(
+                input=input_bytes, timeout=effective_timeout
+            )
+        else:
+            raw_out, raw_err = proc.communicate(timeout=effective_timeout)
+    except subprocess.TimeoutExpired as exc:
+        terminate_process_tree(proc, scan_root=kill_root)
+        raw_out, raw_err = proc.communicate()
+        if not cancel_event.is_set():
+            if capture_output:
+                stdout_value, stderr_value, out_truncated, err_truncated = (
+                    _cap_communicated_outputs(
+                        raw_out, raw_err,
+                        max_output_bytes=max_output_bytes,
+                        encoding=encoding, errors=errors, text=text,
+                    )
+                )
+            else:
+                stdout_value, stderr_value = None, None
+                out_truncated = err_truncated = False
+            expired_exc = _expired_error(
+                result_args, effective_timeout or 0,
+                stdout_value, stderr_value, out_truncated, err_truncated,
+            )
+            raise expired_exc from exc
+    if capture_output:
+        return _cap_communicated_outputs(
+            raw_out, raw_err,
+            max_output_bytes=max_output_bytes,
+            encoding=encoding, errors=errors, text=text,
+        )
+    return None, None, False, False
+
+
+def _cleanup_after_interrupt(
+    proc: Any,
+    kill_root: str | os.PathLike[str] | None,
+    threads: list[threading.Thread],
+    out_stream: Any,
+    err_stream: Any,
+    in_stream: Any,
+    writer: threading.Thread | None,
+) -> None:
+    """Best-effort cleanup after an interrupt; never masks the original error."""
+    if proc is not None:
+        try:
+            terminate_process_tree(proc, scan_root=kill_root)
+        except BaseException:
+            pass
+        try:
+            proc.wait(timeout=_DRAIN_GRACE_SECONDS)
+        except BaseException:
+            pass
+    try:
+        if threads:
+            _join_drains([out_stream, err_stream], threads)
+        if writer is not None:
+            _join_writer(writer, in_stream)
+    except BaseException:
+        pass
+
+
 class _RunBoundedKwargs(TypedDict, total=False):
     """Shared keyword options for the ``run_bounded`` overloads."""
 
@@ -219,63 +350,20 @@ def run_bounded(
     through the same cleanup (threaded/Windows boundary: trust doc).
     Windows taskkill root: *scan_root*, else child *cwd*, else cwd.
     """
-    if isinstance(max_output_bytes, bool) or not isinstance(max_output_bytes, int):
-        raise TypeError("max_output_bytes must be an int")
-    if max_output_bytes < 0:
-        raise ValueError("max_output_bytes must be >= 0")
-    if isinstance(max_input_bytes, bool) or not isinstance(max_input_bytes, int):
-        raise TypeError("max_input_bytes must be an int")
-    if max_input_bytes < 0:
-        raise ValueError("max_input_bytes must be >= 0")
-    if timeout is not None:
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
-            raise TypeError("timeout must be a finite number or None")
-        if not math.isfinite(timeout):
-            raise ValueError("timeout must be finite")
-    input_bytes: bytes | None = None
-    if input is not None:
-        if isinstance(input, bytes):
-            if len(input) > max_input_bytes:
-                raise ValueError(
-                    f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
-                )
-            input_bytes = input
-        elif isinstance(input, str):
-            # Gate on encoded length pre-Popen (char count understates it).
-            if len(input) > max_input_bytes:
-                raise ValueError(
-                    f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
-                )
-            input_bytes = input.encode(encoding, errors)
-            if len(input_bytes) > max_input_bytes:
-                raise ValueError(
-                    f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
-                )
-        else:
-            raise TypeError("run_bounded input must be str, bytes, or None")
+    _validate_run_limits(max_output_bytes, max_input_bytes, timeout)
+    input_bytes = _normalize_input(input, max_input_bytes, encoding, errors)
     if shell:
         raise ValueError("run_bounded does not support shell=True")
     cancel_token = current_process_cancel_token()
     if cancel_token is not None:
         cancel_token.raise_if_cancelled()
     result_args: list[str] | str = cmd if isinstance(cmd, str) else list(cmd)
-    effective_timeout = timeout
     deadline = current_runtime_context().child_process_deadline
-    if deadline is not None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(result_args, timeout or 0)
-        effective_timeout = (
-            remaining if timeout is None else min(timeout, remaining)
-        )
+    effective_timeout = _resolve_effective_timeout(result_args, timeout, deadline)
     spawn_cmd = cmd if isinstance(cmd, str) else prepare_spawn_command(list(cmd))
     child_env = build_child_env(env)
     kill_root = scan_root if scan_root is not None else cwd
-    popen_kwargs: dict[str, Any] = (
-        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
+    popen_kwargs = _popen_platform_kwargs()
     proc: Any = None
     stdout_value: Any = None
     stderr_value: Any = None
@@ -292,9 +380,7 @@ def run_bounded(
     cancel_event = threading.Event()
     cancel_unregister: Callable[[], None] | None = None
     # POSIX main-thread SIGTERM handler (raises; cleanup below kills tree).
-    prev_sigterm: Any = None
-    if os.name != "nt" and threading.current_thread() is threading.main_thread():
-        prev_sigterm = signal.signal(signal.SIGTERM, _sigterm_exit)
+    prev_sigterm = _install_sigterm_handler()
     try:
         proc = subprocess.Popen(
             spawn_cmd,
@@ -306,19 +392,9 @@ def run_bounded(
             **popen_kwargs,
         )
         if cancel_token is not None:
-            active_proc = proc
-
-            def _cancel_child() -> None:
-                cancel_event.set()
-                poll = getattr(active_proc, "poll", None)
-                try:
-                    if callable(poll) and poll() is not None:
-                        return
-                    terminate_process_tree(active_proc, scan_root=kill_root)
-                except Exception:
-                    pass
-
-            cancel_unregister = cancel_token.register(_cancel_child)
+            cancel_unregister = _register_cancel(
+                cancel_token, cancel_event, proc, kill_root
+            )
         out_stream = getattr(proc, "stdout", None)
         err_stream = getattr(proc, "stderr", None)
         in_stream = getattr(proc, "stdin", None)
@@ -327,9 +403,8 @@ def run_bounded(
             capture_output and out_stream is not None
             and err_stream is not None and use_wait
         )
-        if (
-            use_wait and (drain_mode or not capture_output)
-            and input_bytes is not None and in_stream is not None
+        if _needs_stdin_writer(
+            use_wait, drain_mode, capture_output, input_bytes, in_stream
         ):
             writer = threading.Thread(
                 target=_write_stdin, daemon=True,
@@ -343,115 +418,67 @@ def run_bounded(
                 threading.Thread(target=_drain_stream, daemon=True,
                                  args=(err_stream, max_output_bytes, stderr_state)),
             ]
-            for thread in threads:
-                thread.start()
-            try:
-                proc.wait(timeout=effective_timeout)
-            except subprocess.TimeoutExpired:
-                if not cancel_event.is_set():
-                    expired = True
-                terminate_process_tree(proc, scan_root=kill_root)
-                try: proc.wait(timeout=_DRAIN_GRACE_SECONDS)
-                except subprocess.TimeoutExpired: pass
+            _start_threads(threads)
+            expired = _wait_with_termination(
+                proc, effective_timeout, cancel_event, kill_root
+            )
             unfinished = _join_drains([out_stream, err_stream], threads)
             if writer is not None:
                 _join_writer(writer, in_stream)
-            if text:
-                stdout_value = _universal_newlines(
-                    bytes(stdout_state.get("data", b"")).decode(encoding, errors)
+            stdout_value, stderr_value, out_truncated, err_truncated = (
+                _decode_drained_outputs(
+                    stdout_state, stderr_state, unfinished,
+                    text=text, encoding=encoding, errors=errors,
                 )
-                stderr_value = _universal_newlines(
-                    bytes(stderr_state.get("data", b"")).decode(encoding, errors)
-                )
-            else:
-                stdout_value = bytes(stdout_state.get("data", b""))
-                stderr_value = bytes(stderr_state.get("data", b""))
-            out_truncated = bool(stdout_state.get("truncated", False)) or unfinished[0]
-            err_truncated = bool(stderr_state.get("truncated", False)) or unfinished[1]
+            )
         elif use_wait and not capture_output:
             # Inherited live streams: wait only; values stay None.
-            try:
-                proc.wait(timeout=effective_timeout)
-            except subprocess.TimeoutExpired:
-                if not cancel_event.is_set():
-                    expired = True
-                terminate_process_tree(proc, scan_root=kill_root)
-                try: proc.wait(timeout=_DRAIN_GRACE_SECONDS)
-                except subprocess.TimeoutExpired: pass
+            expired = _wait_with_termination(
+                proc, effective_timeout, cancel_event, kill_root
+            )
             if writer is not None:
                 _join_writer(writer, in_stream)
         else:
             # Injected Popen doubles without pipes: communicate seam, capped.
-            try:
-                if input_bytes is not None:
-                    raw_out, raw_err = proc.communicate(
-                        input=input_bytes, timeout=effective_timeout
-                    )
-                else:
-                    raw_out, raw_err = proc.communicate(timeout=effective_timeout)
-            except subprocess.TimeoutExpired as exc:
-                terminate_process_tree(proc, scan_root=kill_root)
-                raw_out, raw_err = proc.communicate()
-                if not cancel_event.is_set():
-                    if capture_output:
-                        stdout_value, out_truncated = _capped_stream_value(raw_out, max_output_bytes, encoding, errors, text)
-                        stderr_value, err_truncated = _capped_stream_value(raw_err, max_output_bytes, encoding, errors, text)
-                    expired_exc = subprocess.TimeoutExpired(
-                        result_args, effective_timeout or 0,
-                        output=stdout_value, stderr=stderr_value
-                    )
-                    setattr(expired_exc, "output_truncated", out_truncated)
-                    setattr(expired_exc, "stderr_truncated", err_truncated)
-                    raise expired_exc from exc
-            if capture_output:
-                stdout_value, out_truncated = _capped_stream_value(raw_out, max_output_bytes, encoding, errors, text)
-                stderr_value, err_truncated = _capped_stream_value(raw_err, max_output_bytes, encoding, errors, text)
+            stdout_value, stderr_value, out_truncated, err_truncated = (
+                _communicate_with_caps(
+                    proc, input_bytes, effective_timeout, result_args,
+                    capture_output=capture_output,
+                    max_output_bytes=max_output_bytes,
+                    encoding=encoding, errors=errors, text=text,
+                    cancel_event=cancel_event, kill_root=kill_root,
+                )
+            )
     except subprocess.TimeoutExpired:
         raise
     except BaseException:
         # Cleanup must never mask the original interrupt: suppress each
         # step's failure, then re-raise the original error unchanged.
-        if proc is not None:
-            try: terminate_process_tree(proc, scan_root=kill_root)
-            except BaseException: pass
-            try: proc.wait(timeout=_DRAIN_GRACE_SECONDS)
-            except BaseException: pass
-        try:
-            if threads: _join_drains([out_stream, err_stream], threads)
-            if writer is not None: _join_writer(writer, in_stream)
-        except BaseException: pass
+        _cleanup_after_interrupt(
+            proc, kill_root, threads, out_stream, err_stream, in_stream, writer
+        )
         raise
     finally:
         if cancel_unregister is not None:
             cancel_unregister()
-        for stream in (out_stream, err_stream, in_stream):
-            _close_stream(stream)
-        try:
-            if prev_sigterm is not None: signal.signal(signal.SIGTERM, prev_sigterm)
-        except (OSError, ValueError):
-            pass
+        _close_streams(out_stream, err_stream, in_stream)
+        _restore_sigterm_handler(prev_sigterm)
     if cancel_event.is_set():
         raise ProcessCancelError("child process cancelled")
     if expired:
-        expired_exc = subprocess.TimeoutExpired(
+        raise _expired_error(
             result_args, effective_timeout or 0,
-            output=stdout_value, stderr=stderr_value
+            stdout_value, stderr_value, out_truncated, err_truncated
         )
-        setattr(expired_exc, "output_truncated", out_truncated)
-        setattr(expired_exc, "stderr_truncated", err_truncated)
-        raise expired_exc
     if stdin_state.get("overflow"):
         raise ValueError(
             f"run_bounded input exceeds max_input_bytes ({max_input_bytes})"
         )
     returncode = proc.returncode if proc.returncode is not None else -1
-    if check and returncode:
-        check_exc = subprocess.CalledProcessError(
-            returncode, result_args, output=stdout_value, stderr=stderr_value
-        )
-        setattr(check_exc, "output_truncated", out_truncated)
-        setattr(check_exc, "stderr_truncated", err_truncated)
-        raise check_exc
+    _raise_for_check(
+        check, returncode, result_args,
+        stdout_value, stderr_value, out_truncated, err_truncated,
+    )
     return BoundedCompletedProcess(
         result_args, returncode, stdout_value, stderr_value,
         output_truncated=out_truncated, stderr_truncated=err_truncated,
