@@ -65,4 +65,7 @@ local/
 
 # Internal research and report artifacts
 /reports/
-/AUDIT-2026-12-14.md
+
+# Repowise local index (decisions.yaml is the one file meant to be committed)
+/.repowise/*
+!/.repowise/decisions.yaml
