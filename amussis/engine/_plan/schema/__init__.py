@@ -161,8 +161,8 @@ def executable_objective_ids(
     objective is eligible.
 
     *suppressed_ids* names queue entries the caller knows are suppressed.
-    Suppressed findings stay ``open`` (and therefore in ``queue_order``
-    through reconcile), but nothing serves them, so they are not
+    Suppressed findings stay ``open`` (and stay in ``queue_order`` only
+    until a reconcile detaches them), but nothing serves them, so they are not
     substantive ownership: counting them gated every objective out of
     execution and left ``next`` advising a scan that could not repair
     the queue. They are excluded from every returned set (queued,

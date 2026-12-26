@@ -210,9 +210,9 @@ def test_executable_objective_ids_queued_synthetic_prefixed_objective_counts() -
 def test_executable_objective_ids_unservable_queued_id_is_not_ownership() -> None:
     """A queued id the caller knows is suppressed must not gate objectives.
 
-    Suppressed findings stay ``open`` and stay in ``queue_order``
-    (reconcile treats open as alive), but ``build_issue_items`` skips
-    them. Counting that entry as substantive ownership flipped the gate
+    Suppressed findings stay ``open`` until a reconcile detaches them
+    from ``queue_order``, and ``build_issue_items`` skips them. Counting
+    that entry as substantive ownership flipped the gate
     to queue-only mode with an empty executable set: phase scan,
     ``workflow::run-scan`` as the only execution item, and the open
     exports finding hidden in backlog; ``next`` then advised a scan
