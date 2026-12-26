@@ -24,54 +24,60 @@ from .common import (
 )
 
 
-def _report_override_warnings(
-    view: ZoneOverrideView, overrides: dict[str, str]
+def _report_ignored_override_warnings(
+    view: ZoneOverrideView,
+    overrides: dict[str, str],
+    ignored_values: list[tuple[str, object, str | None]],
 ) -> dict[str, str]:
-    """Report unusable stored overrides and return the applicable subset."""
-    ignored_values = _ignored_zone_entries(view, overrides)
-    if ignored_values:
-        overrides = {
-            key: value
-            for key, value in overrides.items()
-            if isinstance(key, str) and _is_valid_zone_value(value)
+    """Report ignored overrides and return the filtered applicable subset."""
+    overrides = {
+        key: value
+        for key, value in overrides.items()
+        if isinstance(key, str) and _is_valid_zone_value(value)
+    }
+    count = len(ignored_values)
+    noun = "entry" if count == 1 else "entries"
+    verb = "is" if count == 1 else "are"
+    pronoun = "it" if count == 1 else "they"
+    detail = ", ".join(
+        f"{key}={value!r}"
+        + (f" ({scope}, ignored)" if scope else " (ignored)")
+        for key, value, scope in ignored_values[:3]
+    )
+    print(
+        colorize(
+            f"  Warning: {count} zone override {noun} {verb} ignored "
+            f"because {pronoun} cannot apply: {detail}.",
+            "yellow",
+        )
+    )
+    ignored_global_keys = sorted(
+        {
+            key
+            for mapping in (view.global_, view.legacy)
+            for key, value in mapping.items()
+            if not _is_valid_zone_value(value)
         }
-        count = len(ignored_values)
-        noun = "entry" if count == 1 else "entries"
-        verb = "is" if count == 1 else "are"
-        pronoun = "it" if count == 1 else "they"
-        detail = ", ".join(
-            f"{key}={value!r}"
-            + (f" ({scope}, ignored)" if scope else " (ignored)")
-            for key, value, scope in ignored_values[:3]
+    )
+    if ignored_global_keys:
+        target = (
+            ignored_global_keys[0] if len(ignored_global_keys) == 1 else "<file>"
         )
         print(
             colorize(
-                f"  Warning: {count} zone override {noun} {verb} ignored "
-                f"because {pronoun} cannot apply: {detail}.",
+                "  Remove ignored global entries with: "
+                f"amussis zone clear --global {target}.",
                 "yellow",
             )
         )
-        ignored_global_keys = sorted(
-            {
-                key
-                for mapping in (view.global_, view.legacy)
-                for key, value in mapping.items()
-                if not _is_valid_zone_value(value)
-            }
-        )
-        if ignored_global_keys:
-            target = (
-                ignored_global_keys[0]
-                if len(ignored_global_keys) == 1
-                else "<file>"
-            )
-            print(
-                colorize(
-                    "  Remove ignored global entries with: "
-                    f"amussis zone clear --global {target}.",
-                    "yellow",
-                )
-            )
+    return overrides
+
+
+def _report_shadowed_project_overrides(
+    view: ZoneOverrideView,
+    overrides: dict[str, str],
+) -> None:
+    """Report project overrides shadowing otherwise valid global overrides."""
     for key in sorted(view.project):
         project_value = view.project[key]
         if _is_valid_zone_value(project_value):
@@ -91,6 +97,18 @@ def _report_override_warnings(
                 "yellow",
             )
         )
+
+
+def _report_override_warnings(
+    view: ZoneOverrideView, overrides: dict[str, str]
+) -> dict[str, str]:
+    """Report unusable stored overrides and return the applicable subset."""
+    ignored_values = _ignored_zone_entries(view, overrides)
+    if ignored_values:
+        overrides = _report_ignored_override_warnings(
+            view, overrides, ignored_values
+        )
+    _report_shadowed_project_overrides(view, overrides)
     return overrides
 
 
