@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import fnmatch
 import os
-from collections.abc import Mapping
-from pathlib import Path
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_text
-from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.base.enums import Status
 from amussis.engine._state.filtering import (
     IgnoreSet,
@@ -23,61 +20,17 @@ from amussis.engine.contracts.issues import (
     is_import_only_work_item,
 )
 from amussis.engine.contracts.zones import should_skip_issue
-
-_SCAN_CORROBORATED_KIND = "scan_corroborated"
-_SCAN_OUT_OF_SCOPE_KIND = "scan_out_of_scope"
-_SCAN_ABSENT_KIND = "scan_absent"
-_ATTESTED_STATUSES = (Status.FIXED, Status.FALSE_POSITIVE)
-_LEGACY_OUT_OF_SCOPE_TEXT = "Still absent in current scan scope"
-
-class _ExclusionSet:
-    """Exclusion patterns compiled once per pass (lazily, so invalid
-    patterns fail at the same first-match point as ``matches_exclusion``,
-    whose branches this mirrors)."""
-
-    __slots__ = ("_raw", "_compiled")
-
-    def __init__(self, patterns: tuple[str, ...] | list[str]) -> None:
-        self._raw = tuple(patterns)
-        self._compiled: tuple[tuple[str, bool, bool], ...] | None = None
-
-    def _patterns(self) -> tuple[tuple[str, bool, bool], ...]:
-        if self._compiled is None:
-            compiled = []
-            for exclusion in self._raw:
-                pattern = _normalize_exclusion(exclusion)
-                if pattern:
-                    compiled.append((pattern, "*" in pattern, "/" in pattern))
-            self._compiled = tuple(compiled)
-        return self._compiled
-
-    def matches(self, rel_path: str) -> bool:
-        patterns = self._patterns()
-        if not patterns:
-            return False
-        parts = Path(rel_path).parts
-        normalized_path: str | None = None
-        for pattern, has_star, has_slash in patterns:
-            if pattern in parts:
-                return True
-            if has_star:
-                if any(fnmatch.fnmatch(part, pattern) for part in parts):
-                    return True
-                if has_slash:
-                    if normalized_path is None:
-                        normalized_path = rel_path.removeprefix("./")
-                    if fnmatch.fnmatch(normalized_path, pattern):
-                        return True
-            if has_slash:
-                if normalized_path is None:
-                    normalized_path = rel_path.removeprefix("./")
-                if (
-                    normalized_path == pattern
-                    or normalized_path.startswith(pattern + "/")
-                ):
-                    return True
-        return False
-
+from amussis.engine._state.merge_disappear import (
+    _ExclusionSet,
+    _attest_stranded_scan_exclusions,
+    _backfill_resolution_kinds,
+    _mark_out_of_scope_absence,
+    _mark_scan_verified,
+    _stamp_excluded_resolution,
+    _stamp_file_deleted,
+    _stamp_scan_absent,
+    _stamp_zone_policy,
+)
 
 
 def find_suspect_detectors(
@@ -122,66 +75,6 @@ def find_suspect_detectors(
             suspect.add(detector)
 
     return suspect
-
-
-def _mark_scan_verified(
-    issue: dict,
-    now: str,
-    *,
-    note: str,
-    attestation_text: str,
-) -> bool:
-    """Record corroboration; return whether it is new evidence. A wontfix
-    keeps its operator ``note`` (evidence lands on the attestation) and
-    earns no ``resolution_kind`` -- scoring charges it in every mode."""
-    issue["suppressed"] = False
-    issue["suppressed_at"] = None
-    issue["suppression_pattern"] = None
-    if issue.get("status") != Status.WONTFIX:
-        issue["note"] = note
-    existing = issue.get("resolution_attestation")
-    if not isinstance(existing, dict):
-        existing = {}
-        issue["resolution_attestation"] = existing
-    new_evidence = (
-        not existing.get("scan_verified")
-        or existing.get("scan_verification_text") != attestation_text
-    )
-    existing["scan_verified"] = True
-    existing["scan_verified_at"] = now
-    existing["scan_verification_text"] = attestation_text
-    if issue.get("status") in _ATTESTED_STATUSES:
-        issue["resolution_kind"] = _SCAN_CORROBORATED_KIND
-    return new_evidence
-
-
-def _mark_out_of_scope_absence(
-    issue: dict,
-    now: str,
-    *,
-    note: str,
-    scan_path: str,
-) -> bool:
-    """Record a narrowed scan's non-coverage without verifying: absence
-    from a scan that never read the file proves nothing. Memoised on the
-    attestation so repeating the scan stays idempotent."""
-    issue["suppressed"] = False
-    issue["suppressed_at"] = None
-    issue["suppression_pattern"] = None
-    issue["note"] = note
-    existing = issue.get("resolution_attestation")
-    if not isinstance(existing, dict):
-        existing = {}
-        issue["resolution_attestation"] = existing
-    new_evidence = existing.get("out_of_scope_scan_path") != scan_path
-    existing["out_of_scope_scan_path"] = scan_path
-    existing["out_of_scope_at"] = now
-    if (
-        issue.get("status") in _ATTESTED_STATUSES
-        and existing.get("scan_verified") is not True
-    ):
-        issue["resolution_kind"] = _SCAN_OUT_OF_SCOPE_KIND
-    return new_evidence
 
 
 def apply_semantic_corrections(
@@ -264,131 +157,226 @@ def apply_semantic_corrections(
     return corrected_issue_ids
 
 
-_RESOLUTION_KIND_BY_NOTE = (
-    ("source file no longer exists", "file_deleted"),
-    ("zone policy now skips", "zone_policy"),
-    ("absent from latest detector output", _SCAN_ABSENT_KIND),
-)
-
-# Exact merge-written boilerplate prefixes. A legacy note matching one of
-# these verbatim is merge output, not operator prose.
-_NOTE_PREFIX_BY_KIND = {
-    "file_deleted": "Auto-resolved: source file no longer exists",
-    "zone_policy": "Auto-resolved: zone policy now skips",
-    _SCAN_ABSENT_KIND: "Auto-resolved: absent from latest detector output",
-}
-
-
-def _backfill_resolution_kinds(existing: dict) -> None:
-    """Stamp the current `resolution_kind` vocabulary on records from before it.
-
-    Two legacy shapes predate the vocabulary's current meaning:
-
-    * an ``auto_resolved`` record written before ``resolution_kind`` existed
-      gets the kind its note describes;
-    * a ``fixed``/``false_positive`` record stamped by a narrowed scan carries
-      ``scan_verified`` even though that scan never covered its file. Older
-      versions wrote the scope note as the verification text, so the shape is
-      recognizable: keep the status and note, clear the verification claim,
-      and record the observation as ``scan_out_of_scope``. Without this repair
-      the inversion fix would inherit records that read as verified precisely
-      because they were never checked.
-    """
-    for previous in existing.values():
-        if previous.get("status") == Status.AUTO_RESOLVED:
-            _backfill_auto_resolution_kind(previous)
-            continue
-        _repair_legacy_out_of_scope_stamp(previous)
-
-
-def _backfill_auto_resolution_kind(previous: dict) -> None:
-    """Recover a legacy kind only with corroborating evidence.
-
-    Free-text notes alone must not manufacture a VERIFIED kind: an operator
-    note merely containing a fragment exempted the record forever. A record
-    earns its kind back only when the attestation already carries scan
-    verification evidence (``scan_verified`` with its timestamp/text), or
-    when the note is the exact boilerplate the merge itself wrote.
-    """
-    if previous.get("resolution_kind") is not None:
-        return
-    attestation = previous.get("resolution_attestation")
-    has_evidence = (
-        isinstance(attestation, dict)
-        and attestation.get("scan_verified") is True
-        and bool(attestation.get("scan_verified_at"))
-        and bool(attestation.get("scan_verification_text"))
-    )
-    note = coerce_text(previous.get("note"))
-    for fragment, kind in _RESOLUTION_KIND_BY_NOTE:
-        boilerplate = note.startswith(_NOTE_PREFIX_BY_KIND[kind])
-        if fragment in note and (has_evidence or boilerplate):
-            previous["resolution_kind"] = kind
-            break
-
-
-def _repair_legacy_out_of_scope_stamp(previous: dict) -> None:
-    if previous.get("status") not in _ATTESTED_STATUSES:
-        return
-    if previous.get("resolution_kind") is not None:
-        return
-    attestation = previous.get("resolution_attestation")
-    if not isinstance(attestation, dict):
-        return
-    if attestation.get("scan_verified") is not True:
-        return
-    text = attestation.get("scan_verification_text")
-    if not isinstance(text, str) or not text.startswith(_LEGACY_OUT_OF_SCOPE_TEXT):
-        return
-    attestation["scan_verified"] = False
-    attestation.pop("scan_verified_at", None)
-    attestation.pop("scan_verification_text", None)
-    previous["resolution_kind"] = _SCAN_OUT_OF_SCOPE_KIND
-
-
-def _exclusion_resolution_note(attested: bool) -> str:
-    """Operator-facing note for an exclusion resolution."""
-    if attested:
-        return "Auto-resolved: file excluded from scan scope"
-    return (
-        "Auto-resolved: file excluded from scan scope "
-        "(scan-time exclude, not attested)"
+def _suspect_wall_blocks(
+    previous: dict,
+    detector_key: str,
+    suspect_detectors: set[str],
+    *,
+    import_merge: bool,
+    confirmed_detectors: set[str] | None,
+) -> bool:
+    if detector_key not in suspect_detectors:
+        return False
+    return not (
+        not import_merge
+        and not is_import_only_work_item(previous)
+        and confirmed_detectors is not None
+        and detector_key in confirmed_detectors
     )
 
 
-def _stamp_excluded_resolution(previous: dict, *, attested: bool, now: str) -> None:
-    """Stamp ``excluded`` when attested, else ``scan_excluded`` (which a
-    later attestation can still promote)."""
-    previous["status"] = Status.AUTO_RESOLVED
-    previous["resolved_at"] = now
-    previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
-    previous["note"] = _exclusion_resolution_note(attested)
-    previous["suppressed"] = False
-    previous["suppressed_at"] = None
-    previous["suppression_pattern"] = None
+def _resolve_stranded_scan_excluded(
+    previous: dict,
+    now: str,
+    *,
+    previous_file: str,
+    detector_text: str,
+    detector_key: str,
+    exclusions: _ExclusionSet,
+    project_root: str | None,
+    scan_path: str | None,
+    suspect_detectors: set[str],
+    import_merge: bool,
+    confirmed_detectors: set[str] | None,
+    zone_map: Any,
+    file_still_exists: Callable[[str], bool],
+) -> tuple[int, bool]:
+    """Return (resolved_delta, detector_added) for a stranded scan_excluded row."""
+    # Import-only or still-excluded rows stay stranded; deletion is tree
+    # evidence and outranks scope/wall; the zone flip stays uncounted.
+    if is_import_only_work_item(previous) or exclusions.matches(previous_file):
+        return 0, False
+    if (
+        project_root
+        and previous_file
+        and previous_file != "."
+        and not file_still_exists(previous_file)
+    ):
+        _stamp_file_deleted(previous, now)
+        return 1, True
+    if (
+        scan_path
+        and scan_path != "."
+        and previous_file != "."
+        and previous_file != scan_path
+        and not previous_file.startswith(scan_path.rstrip("/") + "/")
+    ):
+        return 0, False
+    if _suspect_wall_blocks(
+        previous,
+        detector_key,
+        suspect_detectors,
+        import_merge=import_merge,
+        confirmed_detectors=confirmed_detectors,
+    ):
+        return 0, False
+    if (
+        zone_map
+        and previous_file
+        and not previous.get("suppressed")
+        and should_skip_issue(zone_map, previous_file, detector_text)
+    ):
+        _stamp_zone_policy(previous, detector_text, now, close=False)
+        return 0, False
+    if (
+        not import_merge
+        and detector_text
+        and not previous.get("suppressed")
+        and confirmed_detectors is not None
+        and detector_text in confirmed_detectors
+    ):
+        _stamp_scan_absent(previous, now)
+        return 1, True
+    return 0, False
 
 
-def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[str, ...]) -> int:
-    """Flip kind/note on stranded ``scan_excluded`` records an attested
-    pattern now covers: stays ``auto_resolved``, uncounted, strict-exempt."""
-    if not attested_excludes:
-        return 0
-    attested_matcher = _ExclusionSet(attested_excludes)
-    promoted = 0
-    for previous in existing.values():
-        if previous.get("status") != Status.AUTO_RESOLVED:
-            continue
-        if previous.get("resolution_kind") != "scan_excluded":
-            continue
-        if not attested_matcher.matches(coerce_text(previous.get("file"))):
-            continue
-        previous["resolution_kind"] = "excluded"
-        previous["note"] = _exclusion_resolution_note(True)
-        previous["suppressed"] = False
-        previous["suppressed_at"] = None
-        previous["suppression_pattern"] = None
-        promoted += 1
-    return promoted
+def _resolve_open_disappeared(
+    previous: dict,
+    now: str,
+    *,
+    previous_file: str,
+    detector_text: str,
+    detector_key: str,
+    exclusions: _ExclusionSet,
+    attested_exclusions: _ExclusionSet,
+    project_root: str | None,
+    scan_path: str | None,
+    suspect_detectors: set[str],
+    import_merge: bool,
+    confirmed_detectors: set[str] | None,
+    zone_map: Any,
+    file_still_exists: Callable[[str], bool],
+) -> tuple[int, bool]:
+    """Return (resolved_delta, detector_added) for an OPEN absent row."""
+    # Operator disposition outranks tree evidence: exclusion stamps first,
+    # then deletion, then the suspect wall and narrowed scope.
+    open_mechanical = not is_import_only_work_item(previous)
+    excluded = exclusions.matches(previous_file) if open_mechanical else None
+    if open_mechanical and excluded:
+        attested = attested_exclusions.matches(previous_file)
+        _stamp_excluded_resolution(previous, attested=attested, now=now)
+        return 1, True
+    if project_root and not (
+        import_merge and is_import_only_work_item(previous)
+    ):
+        if (
+            previous_file
+            and previous_file != "."
+            and not file_still_exists(previous_file)
+        ):
+            _stamp_file_deleted(previous, now)
+            return 1, True
+    if _suspect_wall_blocks(
+        previous,
+        detector_key,
+        suspect_detectors,
+        import_merge=import_merge,
+        confirmed_detectors=confirmed_detectors,
+    ):
+        return 0, False
+    if scan_path and scan_path != ".":
+        prefix = scan_path.rstrip("/") + "/"
+        if (
+            previous_file != "."
+            and not previous_file.startswith(prefix)
+            and previous_file != scan_path
+        ):
+            return 0, False
+    if excluded is None:
+        excluded = exclusions.matches(previous_file)
+    if excluded:
+        if is_import_only_work_item(previous):
+            return 0, False
+        attested = attested_exclusions.matches(previous_file)
+        _stamp_excluded_resolution(previous, attested=attested, now=now)
+        return 1, True
+    if (
+        zone_map
+        and previous_file
+        and not previous.get("suppressed")
+        and should_skip_issue(zone_map, previous_file, detector_text)
+    ):
+        _stamp_zone_policy(previous, detector_text, now, close=True)
+        return 1, True
+    if (
+        detector_text
+        and not previous.get("suppressed")
+        and confirmed_detectors is not None
+        and detector_text in confirmed_detectors
+    ):
+        _stamp_scan_absent(previous, now)
+        return 1, True
+    return 0, False
+
+
+def _resolve_non_open_disappeared(
+    previous: dict,
+    previous_status: object,
+    now: str,
+    *,
+    previous_file: str,
+    detector_key: str,
+    exclusions: _ExclusionSet,
+    scan_path: str | None,
+    suspect_detectors: set[str],
+    import_merge: bool,
+    confirmed_detectors: set[str] | None,
+) -> tuple[int, int, bool]:
+    """Return (resolved_delta, out_of_scope_delta, detector_added)."""
+    # Narrowed scope records out-of-scope before the second exclusion guard;
+    # excluded files never collect scan-verified evidence.
+    if _suspect_wall_blocks(
+        previous,
+        detector_key,
+        suspect_detectors,
+        import_merge=import_merge,
+        confirmed_detectors=confirmed_detectors,
+    ):
+        return 0, 0, False
+    if confirmed_detectors is None or detector_key not in confirmed_detectors:
+        return 0, 0, False
+    if scan_path and scan_path != ".":
+        prefix = scan_path.rstrip("/") + "/"
+        if (
+            previous_file != "."
+            and not previous_file.startswith(prefix)
+            and previous_file != scan_path
+        ):
+            if previous_status != Status.OPEN:
+                scope_note = f"Still absent in current scan scope ({scan_path})"
+                if _mark_out_of_scope_absence(
+                    previous,
+                    now,
+                    note=scope_note,
+                    scan_path=scan_path,
+                ):
+                    return 0, 1, True
+            return 0, 0, False
+    if exclusions.matches(previous_file):
+        return 0, 0, False
+    verification_note = (
+        "Still absent from scan after manual wontfix"
+        if previous_status == Status.WONTFIX
+        else "Still absent from scan after manual resolution"
+    )
+    if _mark_scan_verified(
+        previous,
+        now,
+        note=verification_note,
+        attestation_text="Absent from detector output in latest scan",
+    ):
+        return 1, 0, True
+    return 0, 0, False
 
 
 def verify_disappeared(
@@ -455,221 +443,79 @@ def verify_disappeared(
             and not stranded_scan_excluded
         ):
             continue
-
-        # Lang scoping is total: another language's -- or a lang-less --
-        # record is not this scan's to disappearance-process (DetectorMeta
-        # carries no lang to derive an owner from).
         if lang and previous.get("lang") != lang:
             skipped_other_lang += 1
             continue
-
         previous_file = coerce_text(previous.get("file"))
-        if scoped_files is not None and previous_file.replace("\\", "/").removeprefix("./") not in scoped_files:
+        if (
+            scoped_files is not None
+            and previous_file.replace("\\", "/").removeprefix("./") not in scoped_files
+        ):
             continue
         detector_text = coerce_text(previous.get("detector"))
         detector_key = detector_text or "unknown"
-        # Stranded ``scan_excluded`` recovery, after the lang gate: direct
-        # evidence only, in OPEN order (deletion, scope, wall, zone,
-        # absence). Import-only or still-excluded records stay stranded;
-        # like OPEN, the deletion probe still runs on an import merge,
-        # while scan absence remains scan-door evidence only.
+
         if stranded_scan_excluded:
-            if (
-                is_import_only_work_item(previous)
-                or exclusions.matches(previous_file)
-            ):
-                continue
-            if (
-                project_root
-                and previous_file
-                and previous_file != "."
-                and not file_still_exists(previous_file)
-            ):
-                previous["status"] = Status.AUTO_RESOLVED
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = "file_deleted"
-                previous["note"] = "Auto-resolved: source file no longer exists"
+            resolved_delta, detector_added = _resolve_stranded_scan_excluded(
+                previous,
+                now,
+                previous_file=previous_file,
+                detector_text=detector_text,
+                detector_key=detector_key,
+                exclusions=exclusions,
+                project_root=project_root,
+                scan_path=scan_path,
+                suspect_detectors=suspect_detectors,
+                import_merge=import_merge,
+                confirmed_detectors=confirmed_detectors,
+                zone_map=zone_map,
+                file_still_exists=file_still_exists,
+            )
+            resolved += resolved_delta
+            if detector_added:
                 resolved_detectors.add(detector_key)
-                resolved += 1
-                continue
-            if (
-                scan_path
-                and scan_path != "."
-                and previous_file != "."
-                and previous_file != scan_path
-                and not previous_file.startswith(scan_path.rstrip("/") + "/")
-            ):
-                continue
-            if detector_key in suspect_detectors and not (
-                not import_merge
-                and not is_import_only_work_item(previous)
-                and confirmed_detectors is not None
-                and detector_key in confirmed_detectors
-            ):
-                continue
-            if (
-                zone_map
-                and previous_file
-                and not previous.get("suppressed")
-                and should_skip_issue(zone_map, previous_file, detector_text)
-            ):
-                previous["resolution_kind"] = "zone_policy"
-                previous["note"] = f"Auto-resolved: zone policy now skips {detector_text} for this file"
-                previous["suppressed"] = False
-                previous["suppressed_at"] = None
-                previous["suppression_pattern"] = None
-                continue
-            if (
-                not import_merge
-                and detector_text
-                and not previous.get("suppressed")
-                and confirmed_detectors is not None
-                and detector_text in confirmed_detectors
-            ):
-                previous["status"] = Status.AUTO_RESOLVED
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = _SCAN_ABSENT_KIND
-                previous["note"] = "Auto-resolved: absent from latest detector output"
-                previous["suppressed"] = False
-                previous["suppressed_at"] = None
-                previous["suppression_pattern"] = None
-                resolved_detectors.add(detector_key)
-                resolved += 1
-            continue
-
-        # Operator disposition outranks everything for mechanical records:
-        # an excluded file stamps ``scan_excluded`` (strict still charges)
-        # until an attested ``amussis exclude`` promotes it to ``excluded``;
-        # claiming it ``file_deleted`` would break that chain. Import-origin
-        # records are exempt and fall through to the deletion probe/wall.
-        open_mechanical = previous_status == Status.OPEN and not is_import_only_work_item(previous)
-        excluded = exclusions.matches(previous_file) if open_mechanical else None
-        if open_mechanical and excluded:
-            attested = attested_exclusions.matches(previous_file)
-            _stamp_excluded_resolution(previous, attested=attested, now=now)
-            resolved_detectors.add(detector_key)
-            resolved += 1
-            continue
-
-        # Deletion precedes the suspect wall: the wall blocks *absence
-        # inference* (a detector that did not run proves nothing), but an
-        # existence probe is a tree fact -- a gone file cannot yield its
-        # finding again, and skipped/crashed phases must not strand it.
-        # Deletion also outranks scope/zone dispositions; exclusion runs
-        # first (its own promotion chain). Import merges leave review
-        # records to the import door; a scan probes every origin.
-        if (
-            previous_status == Status.OPEN
-            and project_root
-            and not (import_merge and is_import_only_work_item(previous))
-        ):
-            early_file_path = previous_file
-            if (
-                early_file_path
-                and early_file_path != "."
-                and not file_still_exists(early_file_path)
-            ):
-                previous["status"] = Status.AUTO_RESOLVED
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = "file_deleted"
-                previous["note"] = "Auto-resolved: source file no longer exists"
-                resolved_detectors.add(detector_key)
-                resolved += 1
-                continue
-
-        # Suspect exemptions are record-granular: a mixed-origin detector
-        # seeded suspect by import records lifts per record when this
-        # record is not import-only and its detector confirmed -- never on
-        # an import merge (absence evidence is the scan door's to give).
-        if detector_key in suspect_detectors and not (
-            not import_merge
-            and not is_import_only_work_item(previous)
-            and confirmed_detectors is not None
-            and detector_key in confirmed_detectors
-        ):
-            continue
-
-        if previous_status != Status.OPEN and (
-            confirmed_detectors is None
-            or detector_key not in confirmed_detectors
-        ):
-            continue
-
-        if scan_path and scan_path != ".":
-            prefix = scan_path.rstrip("/") + "/"
-            # ``file == "."`` is in-scope, as in scoring's scope predicate.
-            if (
-                previous_file != "."
-                and not previous_file.startswith(prefix)
-                and previous_file != scan_path
-            ):
-                if previous_status != Status.OPEN:
-                    scope_note = f"Still absent in current scan scope ({scan_path})"
-                    if _mark_out_of_scope_absence(
-                        previous,
-                        now,
-                        note=scope_note,
-                        scan_path=scan_path,
-                    ):
-                        resolved_detectors.add(detector_key)
-                        resolved_out_of_scope += 1
-                continue
-        # Non-open records still reach the exclusion guard, after scope:
-        # an excluded file never collects scan-verified evidence.
-        if excluded is None:
-            excluded = exclusions.matches(previous_file)
-        # Import-only OPEN stays held open here (early-guard exemption),
-        # even under --force-resolve.
-        if excluded:
-            if previous_status == Status.OPEN and is_import_only_work_item(previous):
-                continue
-            if previous_status == Status.OPEN:
-                attested = attested_exclusions.matches(previous_file)
-                _stamp_excluded_resolution(previous, attested=attested, now=now)
-                resolved_detectors.add(detector_key)
-                resolved += 1
             continue
 
         if previous_status == Status.OPEN:
-            file_path = previous_file
-            detector = detector_text
-            if zone_map and file_path and not previous.get("suppressed") and should_skip_issue(zone_map, file_path, detector):
-                previous["status"] = Status.AUTO_RESOLVED
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = "zone_policy"
-                previous["note"] = f"Auto-resolved: zone policy now skips {detector} for this file"
-                previous["suppressed"] = False
-                previous["suppressed_at"] = None
-                previous["suppression_pattern"] = None
-                resolved_detectors.add(detector or "unknown")
-                resolved += 1
-                continue
-            if detector and not previous.get("suppressed") and confirmed_detectors is not None and detector in confirmed_detectors:
-                previous["status"] = Status.AUTO_RESOLVED
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = _SCAN_ABSENT_KIND
-                previous["note"] = "Auto-resolved: absent from latest detector output"
-                previous["suppressed"] = False
-                previous["suppressed_at"] = None
-                previous["suppression_pattern"] = None
-                resolved_detectors.add(detector)
-                resolved += 1
-                continue
+            resolved_delta, detector_added = _resolve_open_disappeared(
+                previous,
+                now,
+                previous_file=previous_file,
+                detector_text=detector_text,
+                detector_key=detector_key,
+                exclusions=exclusions,
+                attested_exclusions=attested_exclusions,
+                project_root=project_root,
+                scan_path=scan_path,
+                suspect_detectors=suspect_detectors,
+                import_merge=import_merge,
+                confirmed_detectors=confirmed_detectors,
+                zone_map=zone_map,
+                file_still_exists=file_still_exists,
+            )
+            resolved += resolved_delta
+            if detector_added:
+                resolved_detectors.add(detector_key)
             continue
 
-        verification_note = (
-            "Still absent from scan after manual wontfix"
-            if previous_status == Status.WONTFIX
-            else "Still absent from scan after manual resolution"
+        resolved_delta, out_of_scope_delta, detector_added = (
+            _resolve_non_open_disappeared(
+                previous,
+                previous_status,
+                now,
+                previous_file=previous_file,
+                detector_key=detector_key,
+                exclusions=exclusions,
+                scan_path=scan_path,
+                suspect_detectors=suspect_detectors,
+                import_merge=import_merge,
+                confirmed_detectors=confirmed_detectors,
+            )
         )
-        if _mark_scan_verified(
-            previous,
-            now,
-            note=verification_note,
-            attestation_text="Absent from detector output in latest scan",
-        ):
+        resolved += resolved_delta
+        resolved_out_of_scope += out_of_scope_delta
+        if detector_added:
             resolved_detectors.add(detector_key)
-            resolved += 1
 
     return resolved, skipped_other_lang, resolved_out_of_scope, resolved_detectors
 

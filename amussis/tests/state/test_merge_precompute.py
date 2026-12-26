@@ -215,6 +215,91 @@ def test_existence_probe_is_repeated_for_the_next_pass(tmp_path):
     assert existing["i1"]["resolution_kind"] == "file_deleted"
 
 
+def test_verify_disappeared_exclusion_precedes_narrowed_scope_for_open_issue():
+    existing = {"i1": _mechanical("i1", "vendor/lib.py")}
+    resolved, _, out_of_scope, changed = verify_disappeared(
+        existing,
+        set(),
+        set(),
+        NOW,
+        lang=None,
+        scan_path="src",
+        exclude=("vendor",),
+    )
+    record = existing["i1"]
+    assert resolved == 1
+    assert out_of_scope == 0
+    assert changed == {"ruff"}
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "scan_excluded"
+
+
+def test_verify_disappeared_scoped_files_gate_precedes_every_branch(tmp_path):
+    existing = {
+        "i1": _mechanical("i1", "vendor/lib.py"),
+        "i2": _mechanical("i2", "gone.py"),
+        "i3": _mechanical("i3", "src/a.py", status="fixed"),
+    }
+    original = {key: dict(record) for key, record in existing.items()}
+    resolved, skipped, out_of_scope, changed = verify_disappeared(
+        existing,
+        set(),
+        set(),
+        NOW,
+        lang=None,
+        scan_path=".",
+        exclude=("vendor",),
+        project_root=str(tmp_path),
+        confirmed_detectors={"ruff"},
+        scoped_files=frozenset({"other.py"}),
+    )
+    assert (resolved, skipped, out_of_scope, changed) == (0, 0, 0, set())
+    assert existing == original
+
+
+def test_verify_disappeared_keeps_blank_detector_out_of_scan_absent():
+    blank_open = {"i1": _mechanical("i1", "src/a.py", detector="")}
+    resolved, _, _, changed = verify_disappeared(
+        blank_open,
+        set(),
+        set(),
+        NOW,
+        lang=None,
+        scan_path=".",
+        confirmed_detectors={"unknown"},
+    )
+    assert (resolved, changed) == (0, set())
+    assert blank_open["i1"]["status"] == "open"
+
+    blank_fixed = {"i2": _mechanical("i2", "src/a.py", detector="", status="fixed")}
+    resolved, _, _, changed = verify_disappeared(
+        blank_fixed,
+        set(),
+        set(),
+        NOW,
+        lang=None,
+        scan_path=".",
+        confirmed_detectors={"unknown"},
+    )
+    assert (resolved, changed) == (1, {"unknown"})
+    assert blank_fixed["i2"]["resolution_kind"] == "scan_corroborated"
+
+    literal_unknown = {
+        "i3": _mechanical("i3", "src/a.py", detector="unknown"),
+    }
+    resolved, _, _, changed = verify_disappeared(
+        literal_unknown,
+        set(),
+        set(),
+        NOW,
+        lang=None,
+        scan_path=".",
+        confirmed_detectors={"unknown"},
+    )
+    assert (resolved, changed) == (1, {"unknown"})
+    assert literal_unknown["i3"]["resolution_kind"] == "scan_absent"
+
+
 def test_upsert_honours_legacy_merged_from_link():
     existing = {
         "dup1": _mechanical(

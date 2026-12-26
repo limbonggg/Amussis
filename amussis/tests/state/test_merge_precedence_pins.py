@@ -812,6 +812,20 @@ def _verify_stranded(existing, tmp_path, **overrides):
     return verify_disappeared(existing, set(), set(suspects), NOW, **kwargs)
 
 
+def test_stranded_attested_promotion_is_uncounted_and_filter_free(tmp_path):
+    existing = _stranded()
+    resolved, skipped, out_of_scope, changed = _verify_stranded(
+        existing,
+        tmp_path,
+        attested_excludes=("src/*",),
+        scoped_files=frozenset({"other.py"}),
+    )
+    record = existing["i1"]
+    assert (resolved, skipped, out_of_scope, changed) == (0, 0, 0, set())
+    assert record["resolution_kind"] == "excluded"
+    assert record["note"] == "Auto-resolved: file excluded from scan scope"
+
+
 def test_stranded_promotes_scan_absent_when_unexcluded_and_confirmed(tmp_path):
     """Kills: AUTO_RESOLVED excluded forever even after the fix lands and a
     confirmed detector observes the absence on the now-included file."""
