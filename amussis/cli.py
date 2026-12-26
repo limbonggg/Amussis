@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from amussis.base.discovery.paths import is_within
 from amussis.app.cli_support.attempt_finalization import run_with_attempt_finalization
 from amussis.app.cli_support.lang_manifest import LANG_NAMES
 from amussis.app.cli_support.output_options import normalize_output_options
@@ -23,7 +21,6 @@ from amussis.app.commands.helpers.state import (
     refuse_empty_output_arg, refuse_empty_target_args, state_path,
 )
 from amussis.app.commands.helpers.state_tree_containment import (
-    _refuse_state_entry,
     refuse_nested_state_entries,
     refuse_untrusted_state_top_level,
 )
@@ -33,7 +30,6 @@ from amussis.base.config.trust import set_runtime_trust_all
 from amussis.base.discovery.paths import get_default_scan_path, get_project_root
 from amussis.base.discovery.source import set_exclusions, set_respect_gitignore
 from amussis.base.exception_sets import (
-    EXIT_FAILURE,
     EXIT_INTERRUPTED,
     EXIT_USAGE,
     CommandError,
@@ -43,19 +39,26 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.logging_setup import configure_logging
 from amussis.base.output.pipe_guard import (
     BROKEN_PIPE_EXIT,
-    silence_stderr_after_dead_channel,
     silence_stdout_after_broken_pipe,
-    write_error_message,
 )
 from amussis.base.output.terminal import colorize
 from amussis.base.registry import detector_names, on_detector_registered
 from amussis.base.runtime_state import runtime_scope
-from amussis.base.tooling import tool_hash_memo_scope
 from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine.plan_state import plan_path_for_state
 from amussis import state_scoring as _state_scoring  # noqa: F401  (bootstrap: subscribes policy registration sync)
 from amussis.engine.state_api import load_state_read_only
 from amussis.state_io import get_state_dir, load_state, resolve_state_path, state_dir_anchor
+from amussis.app.cli_support.dispatch import (  # noqa: F401  (re-exported: attempt telemetry)
+    _attempt_outcome,
+    _attempt_subcommand,
+    _flush_stderr_quietly,
+    _invoke_handler,
+    _reconfigure_standard_streams,
+    _record_attempt,
+    _record_parse_usage_attempt,
+    _resolve_explicit_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -135,33 +138,6 @@ def _project_root_from_state_path(state_path_value: str | Path | None) -> Path |
     if state_path_value in (None, ""):
         return None
     return state_dir_anchor(state_path_value)
-
-
-def _explicit_state_escapes_pre_anchor(
-    *, root: Path, selected: Path, resolved: Path
-) -> bool:
-    """Whether a spelling inside the scanned tree resolves outside it.
-
-    ``selected`` is lexically absolute but unresolved, so a symlink inside the
-    scanned tree cannot move the containment question into the target tree.
-    Dot segments are normalized without resolving symlinks: ``other/..`` must
-    not hide a spelling that really enters the scanned tree.
-
-    The anchor is the scanned *root*, not ``<root>/.amussis``: every
-    component of a spelling that enters the root is repository-shippable, and
-    an alias prefix (``scan-alias -> .``) enters the root through a component
-    that is not ``.amussis``, so a ``.amussis``-only anchor let
-    ``--state scan-alias/.amussis/rust/state.json`` re-anchor the run to the
-    link target and write every state artifact there.  A spelling that stays
-    outside the root (an absolute cross-tree ``--state
-    /projB/.amussis/state.json``) is the supported re-anchor, never an
-    escape.  The question is escape, not mere symlink presence: an in-project
-    link is a legitimate operator layout and remains allowed.  The directory
-    and entry checks in :func:`_refuse_untrusted_state_dir` remain the second
-    layer for the tree that is finally written to.
-    """
-    lexical_selected = Path(os.path.normpath(str(selected)))
-    return is_within(lexical_selected, root) and not is_within(resolved, root)
 
 
 def _refuse_untrusted_state_dir(project_root: Path | None = None) -> None:
@@ -402,170 +378,10 @@ def _resolve_handler(command: str) -> CommandHandler:
     return get_command_handlers()[command]
 
 
-_ATTEMPT_SUBCOMMAND_DESTS = (
-    "plan_action",
-    "cluster_action",
-    "commit_log_action",
-    "policy_action",
-    "zone_action",
-    "config_action",
-    "plugins_action",
-    "dev_action",
-    "skill_action",
-    "state_action",
-)
-
-_TRIAGE_STAGE_DESTS = ("stage", "confirm", "stage_prompt", "stage_prompt_preview")
-
-
-def _attempt_outcome(exit_code: int) -> str:
-    """Map a process exit code to its friction-outcome class."""
-    return {
-        0: "success",
-        2: "usage_error",
-        3: "blocked_gate",
-        EXIT_INTERRUPTED: "interrupted",
-    }.get(exit_code, "failure")
-
-
-def _attempt_subcommand(args: argparse.Namespace) -> str | None:
-    """Derive the subcommand path from argparse dests — never raw argv.
-
-    Only dest *values* are read, so free-form arguments (patterns,
-    attestations, notes) cannot reach the envelope. The triage stage
-    dests are ``choices``-constrained enums, so appending the stage name
-    keeps attempts attributable per stage without recording argument
-    content.
-    """
-    segments: list[str] = []
-    for dest in _ATTEMPT_SUBCOMMAND_DESTS:
-        value = getattr(args, dest, None)
-        if isinstance(value, str) and value:
-            segments.append(value)
-    if segments == ["triage"]:
-        for dest in _TRIAGE_STAGE_DESTS:
-            value = getattr(args, dest, None)
-            if isinstance(value, str) and value:
-                segments.append(value)
-                break
-    return "/".join(segments) if segments else None
-
-
-def _record_attempt(
-    args: argparse.Namespace,
-    *,
-    exit_code: int,
-    error_code: str | None = None,
-    state_dir: Path | None = None,
-) -> None:
-    """Best-effort ``command_attempt`` append; never raises, never exits.
-
-    ``state_dir`` is captured by ``main`` only after the state-trust gates
-    pass, so a refusal raised *by* those gates records nothing — writing
-    through an untrusted state tree for observability would reopen the
-    hole the gates exist to close. The recorder behind
-    ``amussis.state_ops`` re-checks existence and symlinks and swallows
-    its own failures; this wrapper additionally absorbs import and
-    extraction failures so the funnel's exit code and output cannot move.
-    """
-    try:
-        if state_dir is None:
-            return
-        command = getattr(args, "command", None)
-        if not isinstance(command, str) or not command:
-            return
-        from amussis.state_ops import record_command_attempt
-
-        record_command_attempt(
-            command=command,
-            subcommand=_attempt_subcommand(args),
-            outcome=_attempt_outcome(exit_code),
-            exit_code=exit_code,
-            error_code=error_code,
-            state_dir=state_dir,
-        )
-    except Exception as exc:  # observability never breaks the product
-        logger.debug("command_attempt funnel capture failed: %s", exc)
-
-
-_GLOBAL_VALUE_OPTIONS = frozenset({"--lang", "--exclude", "--log-level", "--allow-tool-execution"})
-
-
-def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object]) -> str | None:
-    """Return the command name at the positional slot, or ``None``.
-
-    argparse's grammar is ``amussis [global options] command ...``: the
-    first non-option token that is not an option's value is the command
-    slot. Any other token matching a command name (an option value, a
-    pattern, a neighbouring word) is not the invoked command — recording
-    it would fabricate a phantom attempt. When the slot is occupied by
-    something that is not a known command, nothing is recorded: honest
-    under-recording beats a fabricated event.
-    """
-    skip_next = False
-    for token in argv:
-        if skip_next:
-            skip_next = False
-            continue
-        if token.startswith("-"):
-            skip_next = token in _GLOBAL_VALUE_OPTIONS
-            continue
-        return token if token in handlers else None
-    return None
-
-
-def _record_parse_usage_attempt() -> None:
-    """Record an argparse usage error (exit 2) when identifiable.
-
-    ``parse_args`` fails before any dest exists, so the command is
-    recovered read-only from the positional slot (see
-    :func:`_first_positional_command`). Argv itself is never stored or
-    logged — the token only selects the command name. The same read-only
-    trust refusals every other write path runs are applied before the
-    state directory is resolved, so an untrusted state tree is never
-    written through; the recorder's own guards still apply on top.
-    Silent on every failure; the caller re-raises the original
-    ``SystemExit`` so stderr and exit code stay byte-identical.
-    """
-    try:
-        command = _first_positional_command(sys.argv[1:], get_command_handlers())
-        if command is None:
-            return
-        refuse_untrusted_state_top_level()
-        refuse_nested_state_entries()
-        from amussis.state_ops import record_command_attempt
-
-        record_command_attempt(
-            command=command,
-            subcommand=None,
-            outcome="usage_error",
-            exit_code=EXIT_USAGE,
-            error_code="usage",
-            state_dir=get_state_dir(),
-        )
-    except Exception as exc:  # observability never breaks the product
-        logger.debug("command_attempt parse capture failed: %s", exc)
-
-
-def main() -> None:
-    """Run the CLI with pipe and shutdown handling."""
-    run_with_attempt_finalization(_main, _record_attempt)
-
-
-def _main() -> tuple[argparse.Namespace, Path | None] | None:
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            try:
-                stream.reconfigure(encoding="utf-8", errors="replace")
-            except (AttributeError, OSError):
-                logger.debug(
-                    "Skipping stream reconfigure for %s (not supported)",
-                    getattr(stream, "name", "<stream>"),
-                )
-
+def _parse_invocation() -> argparse.Namespace | None:
     if len(sys.argv) == 2 and sys.argv[1] in {"--version", "-V"}:
         print(cli_version_string())
-        return
+        return None
 
     parser = create_parser()
     try:
@@ -585,6 +401,71 @@ def _main() -> tuple[argparse.Namespace, Path | None] | None:
         # still exits 0 on stdout via argparse before this point.
         parser.print_help(sys.stderr)
         sys.exit(EXIT_USAGE)
+    return args
+
+
+def _apply_state_trust_gates(args: argparse.Namespace, runtime: Any) -> None:
+    pre_anchor_root = get_project_root()
+    refuse_untrusted_state_top_level(pre_anchor_root)
+    explicit_state_file = _resolve_explicit_state(
+        args,
+        pre_anchor_root,
+        runtime,
+        resolve_state_path=resolve_state_path,
+        plan_path_for_state=plan_path_for_state,
+    )
+    refuse_nested_state_entries(pre_anchor_root)
+    inferred = _project_root_from_state_path(explicit_state_file)
+    if inferred is not None:
+        runtime.project_root = inferred
+    _warn_if_running_installed_package_from_checkout()
+    if inferred is not None and inferred != pre_anchor_root:
+        _refuse_untrusted_state_dir(inferred)
+
+
+def _handle_command_error(
+    args: argparse.Namespace,
+    exc: CommandError,
+    *,
+    handler_started: bool,
+    state_dir: Path | None,
+) -> None:
+    _record_attempt(
+        args,
+        exit_code=exc.exit_code,
+        error_code=exc.code,
+        state_dir=state_dir,
+    )
+    try:
+        if _wants_error_document(
+            args,
+            handler_started=handler_started,
+            document_emitted=exc.document_emitted,
+        ):
+            emit_document(_command_error_document(exc))
+    except BrokenPipeError:
+        # The original command failure owns its exit code. Suppress only
+        # the failed payload write; the command's own error remains loud.
+        silence_stdout_after_broken_pipe()
+    except OSError as write_exc:
+        # A genuine refusal-document write failure (for example ENOSPC)
+        # keeps the existing diagnostic and taxonomy exit code.
+        silence_stdout_after_broken_pipe()
+        emit_error(f"Could not write output: {write_exc}")
+    emit_error(exc.message)
+    sys.exit(exc.exit_code)
+
+
+def main() -> None:
+    """Run the CLI with pipe and shutdown handling."""
+    run_with_attempt_finalization(_main, _record_attempt)
+
+
+def _main() -> tuple[argparse.Namespace, Path | None] | None:
+    _reconfigure_standard_streams()
+    args = _parse_invocation()
+    if args is None:
+        return None
 
     handler_started = False
     # Captured only after the state-trust gates pass (below); ``None``
@@ -594,91 +475,21 @@ def _main() -> tuple[argparse.Namespace, Path | None] | None:
         refuse_empty_target_args(args)
         refuse_empty_output_arg(args)
         with runtime_scope() as runtime:
-            explicit_state = getattr(args, "state", None)
-            pre_anchor_root = get_project_root()
-            refuse_untrusted_state_top_level(pre_anchor_root)
-            explicit_state_file: Path | None = None
-            if explicit_state:
-                explicit_state_file = resolve_state_path(explicit_state)
-                if explicit_state_file is None:
-                    _refuse_state_entry(
-                        root=pre_anchor_root,
-                        link=Path(explicit_state),
-                        target=None,
-                        reason="the --state path is a symlink loop or cannot be resolved",
-                    )
-                else:
-                    selected_state_file = Path(explicit_state).absolute()
-                    if _explicit_state_escapes_pre_anchor(
-                        root=pre_anchor_root,
-                        selected=selected_state_file,
-                        resolved=explicit_state_file,
-                    ):
-                        _refuse_state_entry(
-                            root=pre_anchor_root,
-                            link=selected_state_file,
-                            target=explicit_state_file,
-                            reason="the --state path leads outside the project through .amussis",
-                        )
-                    runtime.plan_file = plan_path_for_state(selected_state_file)
-            refuse_nested_state_entries(pre_anchor_root)
-            inferred = _project_root_from_state_path(explicit_state_file)
-            if inferred is not None:
-                runtime.project_root = inferred
-            _warn_if_running_installed_package_from_checkout()
-
-            if inferred is not None and inferred != pre_anchor_root:
-                _refuse_untrusted_state_dir(inferred)
+            _apply_state_trust_gates(args, runtime)
             attempt_state_dir = get_state_dir()
             _resolve_default_path(args)
-            if args.command != "state": _load_shared_runtime(args)
+            if args.command != "state":
+                _load_shared_runtime(args)
             handler = _resolve_handler(args.command)
             handler_started = True
-            try:
-                if args.command == "scan":
-                    with tool_hash_memo_scope():
-                        handler(args)
-                else:
-                    handler(args)
-            except BrokenPipeError:
-                # The entrypoint wrapper owns closed-pipe termination. Keep
-                # this exception distinct from genuine output write failures.
-                raise
-            except OSError as exc:
-                # A full device or another genuine write error must remain
-                # visible; only a closed pipe is quiet. ``CommandError``
-                # subclasses that are also ``OSError`` (``LockTimeoutError``)
-                # keep the taxonomy path below and are re-raised untouched.
-                if isinstance(exc, CommandError):
-                    raise
-                silence_stdout_after_broken_pipe()
-                emit_error(write_error_message(exc))
-                sys.exit(EXIT_FAILURE)
+            _invoke_handler(args, handler, emit_error=emit_error)
     except CommandError as exc:
-        _record_attempt(
+        _handle_command_error(
             args,
-            exit_code=exc.exit_code,
-            error_code=exc.code,
+            exc,
+            handler_started=handler_started,
             state_dir=attempt_state_dir,
         )
-        try:
-            if _wants_error_document(
-                args,
-                handler_started=handler_started,
-                document_emitted=exc.document_emitted,
-            ):
-                emit_document(_command_error_document(exc))
-        except BrokenPipeError:
-            # The original command failure owns its exit code. Suppress only
-            # the failed payload write; the command's own error remains loud.
-            silence_stdout_after_broken_pipe()
-        except OSError as write_exc:
-            # A genuine refusal-document write failure (for example ENOSPC)
-            # keeps the existing diagnostic and taxonomy exit code.
-            silence_stdout_after_broken_pipe()
-            emit_error(f"Could not write output: {write_exc}")
-        emit_error(exc.message)
-        sys.exit(exc.exit_code)
     except BrokenPipeError:
         _record_attempt(
             args,
@@ -706,12 +517,7 @@ def _main() -> tuple[argparse.Namespace, Path | None] | None:
         # completed command into interpreter-shutdown rc 120: flush
         # best-effort, and on failure point the fd at devnull so the
         # shutdown flush is a no-op (mirrors the stdout broken-pipe guard).
-        try:
-            sys.stderr.flush()
-        except (OSError, ValueError):
-            # A dead stderr must not replace an in-flight exit (for example a
-            # CommandError taxonomy exit) raised from a finally block.
-            silence_stderr_after_dead_channel()
+        _flush_stderr_quietly()
     return args, attempt_state_dir
 
 
