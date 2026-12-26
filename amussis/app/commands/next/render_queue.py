@@ -84,6 +84,153 @@ def _open_blocker_count(state: dict | None) -> int:
     return len(blocking_open_ids(issues_scoped))
 
 
+def _filter_label(
+    scope: str | None,
+    cluster: str | None,
+) -> tuple[str | None, str | None]:
+    if scope:
+        return f"scope '{scope}'", "scope"
+    if cluster:
+        return f"cluster '{cluster}'", "cluster"
+    return None, None
+
+
+def _strict_suffix(strict: float | None) -> str:
+    return (
+        f" Strict score: {display_score_int(float(strict))}/100"
+        if strict is not None
+        else ""
+    )
+
+
+def _print_status_filter_empty(
+    status: str,
+    filter_label: str | None,
+    filter_name: str | None,
+    cluster_reason: str | None,
+) -> None:
+    if filter_label:
+        print(colorize(
+            f"\n  No items match {filter_label} with status '{status}'.",
+            "green",
+        ))
+        if filter_name == "cluster" and cluster_reason:
+            print(colorize(f"  {cluster_reason}", "dim"))
+    else:
+        print(colorize(f"\n  No items match status '{status}'.", "green"))
+
+
+def _print_filtered_empty(
+    filter_label: str,
+    filter_name: str | None,
+    *,
+    cluster_reason: str | None,
+    cluster_from_arg: bool,
+    full_queue_total: int | None,
+    command_name: str,
+) -> None:
+    item_word = "item" if full_queue_total == 1 else "items"
+    print(colorize(f"\n  No items match {filter_label}.", "green"))
+    if cluster_reason:
+        print(colorize(f"  {cluster_reason}", "dim"))
+    if not full_queue_total:
+        return
+    surface = "backlog" if command_name == "backlog" else "queue"
+    command = "amussis backlog" if command_name == "backlog" else "amussis next"
+    if filter_name == "cluster":
+        continuation = (
+            f"run `{command}` without --cluster to continue."
+            if cluster_from_arg
+            else f"run `amussis plan focus --clear`, then `{command}` to continue."
+        )
+    else:
+        continuation = f"run `{command}` without this scope to continue."
+    print(colorize(
+        f"  The full {surface} still has {full_queue_total} {item_word}; "
+        f"{continuation}",
+        "dim",
+    ))
+
+
+def _print_page_empty(view_total: int, command_name: str) -> None:
+    surface = "backlog" if command_name == "backlog" else "queue"
+    item_word = "item" if view_total == 1 else "items"
+    print(colorize(
+        f"\n  Nothing shown: this page is empty, but the {surface} still has "
+        f"{view_total} {item_word}.",
+        "yellow",
+    ))
+    print(colorize(
+        "  Pass a positive --count, or omit it, to see them.",
+        "dim",
+    ))
+
+
+def _empty_blocker_message(
+    blockers: str,
+    strict: float | None,
+    target_strict: float | None,
+) -> str:
+    shown = display_score(float(strict)) if strict is not None else None
+    if shown is not None and target_strict is not None:
+        gap = round(float(target_strict) - shown, 1)
+        if gap > 0:
+            return (
+                f"{blockers} — the queue is empty, but blocking findings "
+                f"must be resolved before target {float(target_strict):.1f} is met. "
+                f"Strict score: {display_score_int(shown)}/100"
+            )
+        return (
+            f"Strict score: {display_score_int(shown)}/100 meets "
+            f"target {float(target_strict):.1f}, but {blockers} — "
+            "the queue is empty."
+        )
+    if shown is not None:
+        return (
+            f"{blockers} — the queue is empty, but blocking findings remain. "
+            f"Strict score: {display_score_int(shown)}/100"
+        )
+    return f"{blockers} — the queue is empty, but blocking findings remain."
+
+
+def _print_empty_blocker_banner(
+    open_blockers: int,
+    strict: float | None,
+    target_strict: float | None,
+) -> None:
+    verb = "remains" if open_blockers == 1 else "remain"
+    blockers = f"{pluralize(open_blockers, 'open blocker')} {verb}"
+    message = _empty_blocker_message(blockers, strict, target_strict)
+    print(colorize(f"\n  {message}", "yellow"))
+
+
+def _print_plan_cleared(
+    strict: float,
+    plan_start_strict: float,
+    plan_start_qualification: str | None,
+) -> bool:
+    frozen_shown = display_score(float(plan_start_strict))
+    live_shown = display_score(float(strict))
+    delta = format_plan_delta(live_shown, frozen_shown)
+    if not delta:
+        return False
+    print(colorize("\n  Queue cleared!", "green"))
+    print(colorize(
+        f"  Frozen plan-start: strict {display_score_int(frozen_shown)} → Live estimate: strict {display_score_int(live_shown)} ({delta})",
+        "cyan",
+    ))
+    if plan_start_qualification:
+        print(colorize(
+            format_partial_baseline_note(plan_start_qualification),
+            "yellow",
+        ))
+    print(colorize(
+        "  Run `amussis scan` now to finalize and reveal your updated score.",
+        "dim",
+    ))
+    return True
+
+
 def show_empty_queue(
     queue: dict,
     strict: float | None,
@@ -103,127 +250,42 @@ def show_empty_queue(
     if queue.get("items"):
         return False
 
-    filter_label = None
-    filter_name = None
-    if scope:
-        filter_label = f"scope '{scope}'"
-        filter_name = "scope"
-    elif cluster:
-        filter_label = f"cluster '{cluster}'"
-        filter_name = "cluster"
+    filter_label, filter_name = _filter_label(scope, cluster)
 
     if status != Status.OPEN:
-        if filter_label:
-            print(colorize(
-                f"\n  No items match {filter_label} with status '{status}'.",
-                "green",
-            ))
-            if filter_name == "cluster" and cluster_reason:
-                print(colorize(f"  {cluster_reason}", "dim"))
-        else:
-            print(colorize(f"\n  No items match status '{status}'.", "green"))
+        _print_status_filter_empty(status, filter_label, filter_name, cluster_reason)
         return True
 
     if filter_label:
-        item_word = "item" if full_queue_total == 1 else "items"
-        print(colorize(f"\n  No items match {filter_label}.", "green"))
-        if cluster_reason:
-            print(colorize(f"  {cluster_reason}", "dim"))
-        if not full_queue_total:
-            return True
-        surface = "backlog" if command_name == "backlog" else "queue"
-        command = "amussis backlog" if command_name == "backlog" else "amussis next"
-        if filter_name == "cluster":
-            continuation = (
-                f"run `{command}` without --cluster to continue."
-                if cluster_from_arg
-                else f"run `amussis plan focus --clear`, then `{command}` to continue."
-            )
-        else:
-            continuation = f"run `{command}` without this scope to continue."
-        print(colorize(
-            f"  The full {surface} still has {full_queue_total} {item_word}; "
-            f"{continuation}",
-            "dim",
-        ))
+        _print_filtered_empty(
+            filter_label,
+            filter_name,
+            cluster_reason=cluster_reason,
+            cluster_from_arg=cluster_from_arg,
+            full_queue_total=full_queue_total,
+            command_name=command_name,
+        )
         return True
+
     view_total = queue.get("total") or 0
     if view_total:
-        surface = "backlog" if command_name == "backlog" else "queue"
-        item_word = "item" if view_total == 1 else "items"
-        print(colorize(
-            f"\n  Nothing shown: this page is empty, but the {surface} still has "
-            f"{view_total} {item_word}.",
-            "yellow",
-        ))
-        print(colorize(
-            "  Pass a positive --count, or omit it, to see them.",
-            "dim",
-        ))
+        _print_page_empty(view_total, command_name)
         return True
+
     open_blockers = _open_blocker_count(state) if command_name != "backlog" else 0
     if open_blockers > 0:
-        verb = "remains" if open_blockers == 1 else "remain"
-        blockers = f"{pluralize(open_blockers, 'open blocker')} {verb}"
-        shown = display_score(float(strict)) if strict is not None else None
-        if shown is not None and target_strict is not None:
-            gap = round(float(target_strict) - shown, 1)
-            if gap > 0:
-                message = (
-                    f"{blockers} — the queue is empty, but blocking findings "
-                    f"must be resolved before target {float(target_strict):.1f} is met. "
-                    f"Strict score: {display_score_int(shown)}/100"
-                )
-            else:
-                message = (
-                    f"Strict score: {display_score_int(shown)}/100 meets "
-                    f"target {float(target_strict):.1f}, but {blockers} — "
-                    "the queue is empty."
-                )
-        elif shown is not None:
-            message = (
-                f"{blockers} — the queue is empty, but blocking findings remain. "
-                f"Strict score: {display_score_int(shown)}/100"
-            )
-        else:
-            message = f"{blockers} — the queue is empty, but blocking findings remain."
-        print(colorize(f"\n  {message}", "yellow"))
+        _print_empty_blocker_banner(open_blockers, strict, target_strict)
         return True
+
     if command_name == "backlog":
-        suffix = (
-            f" Strict score: {display_score_int(float(strict))}/100"
-            if strict is not None
-            else ""
-        )
-        print(colorize(f"\n  No backlog items.{suffix}", "green"))
+        print(colorize(f"\n  No backlog items.{_strict_suffix(strict)}", "green"))
         return True
+
     if plan_start_strict is not None and strict is not None:
-        frozen_shown = display_score(float(plan_start_strict))
-        live_shown = display_score(float(strict))
-        delta = format_plan_delta(live_shown, frozen_shown)
-        if delta:
-            print(colorize("\n  Queue cleared!", "green"))
-            print(colorize(
-                f"  Frozen plan-start: strict {display_score_int(frozen_shown)} → Live estimate: strict {display_score_int(live_shown)} ({delta})",
-                "cyan",
-            ))
-            if plan_start_qualification:
-                print(colorize(
-                    format_partial_baseline_note(plan_start_qualification),
-                    "yellow",
-                ))
-            print(colorize(
-                "  Run `amussis scan` now to finalize and reveal your updated score.",
-                "dim",
-            ))
+        if _print_plan_cleared(strict, plan_start_strict, plan_start_qualification):
             return True
 
-    suffix = (
-        f" Strict score: {display_score_int(float(strict))}/100"
-        if strict is not None
-        else ""
-    )
-    print(colorize(f"\n  Nothing to do!{suffix}", "green"))
+    print(colorize(f"\n  Nothing to do!{_strict_suffix(strict)}", "green"))
     return True
 
 
