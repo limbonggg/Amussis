@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -17,9 +16,18 @@ from amussis.languages.rust.support_modules import build_workspace_package_index
 from amussis.languages.rust.tools_cfg_parser import (
     _inline_cfg_test_module_line_ranges,
 )
-
-_CLIPPY_PREFIX = "clippy::"
-_RUSTDOC_PREFIX = "rustdoc::"
+from amussis.languages.rust.tools_messages_parse import (
+    _CLIPPY_PREFIX,
+    _RUSTDOC_PREFIX,
+    _diagnostic_dedup_key,
+    _diagnostic_entry_id,
+    _diagnostic_summary,
+    _iter_cargo_diagnostics,
+    _parse_json_object_line,
+    _pick_primary_span,
+    _resolve_diagnostic_location,
+    _spanless_pseudo_entry,
+)
 
 # Restriction lints whose presence in test code is the test contract
 # (panic-on-failure), not a defect. They never produce findings in
@@ -121,20 +129,6 @@ def _is_non_production_zone_file(filename: str) -> bool:
     """Restriction lints are production-only: exempt in every non-production
     zone (test, script/benches/examples/fuzz, config, generated, vendor)."""
     return _rust_zone(filename) is not Zone.PRODUCTION
-
-
-def _diagnostic_code(message: dict[str, Any]) -> str:
-    """Lint/error code string, tolerating a bare-string ``code`` field.
-
-    Cargo's stable shape is ``{"code": "..."}`` but a third-party or
-    future emitter may send a bare string; the old ``.get`` access
-    raised ``AttributeError`` and nuked the whole phase (§5).
-    """
-    raw = message.get("code")
-    if isinstance(raw, dict):
-        value = raw.get("code")
-        return value if isinstance(value, str) else ""
-    return raw if isinstance(raw, str) else ""
 
 
 def _span_text(span: dict[str, Any]) -> str:
@@ -282,71 +276,6 @@ def _workspace_lint_file(
     return None
 
 
-def _pick_primary_span(spans: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Span to file on: usable primary preferred (§5.5 merged rule).
-
-    First span with a usable file+line, primary preferred. A primary
-    marked but unusable (empty ``file_name``) rescues to the first
-    usable span; a diagnostic with no primary marked at all is dropped
-    rather than filed in its first secondary's file (§5.4).
-    """
-    dicts = [s for s in spans if isinstance(s, dict)]
-    usable = [
-        span
-        for span in dicts
-        if isinstance(span.get("file_name"), str)
-        and bool(str(span.get("file_name") or "").strip())
-        and isinstance(span.get("line_start"), int)
-    ]
-    for span in usable:
-        if span.get("is_primary"):
-            return span
-    if any(span.get("is_primary") for span in dicts):
-        return usable[0] if usable else None
-    return None
-
-
-def _spanless_pseudo_entry(
-    message: dict[str, Any],
-    data: dict[str, Any],
-    code: str,
-    scan_root: Path,
-    workspace_root: Path,
-) -> dict[str, Any] | None:
-    """Manifest-attributed pseudo-entry for a spanless error (§5.3).
-
-    Spanless crate-level errors (manifest/linker/build-script) carry no
-    file; filing the first such error on the owning manifest makes the
-    reduced-coverage reason actionable instead of a generic failure.
-    Only error-level diagnostics mint a pseudo-entry.
-    """
-    manifest_path = data.get("manifest_path")
-    if isinstance(manifest_path, str) and manifest_path.strip():
-        manifest = Path(manifest_path).resolve()
-    else:
-        manifest = (workspace_root / "Cargo.toml").resolve()
-        if not manifest.is_file():
-            return None
-    if not manifest.is_relative_to(scan_root):
-        return None
-    rendered = str(message.get("rendered") or message.get("message") or "").strip()
-    summary = rendered.splitlines()[0].strip() if rendered else "spanless diagnostic"
-    if code and code not in summary:
-        summary = f"[{code}] {summary}"
-    digest = hashlib.sha1(summary.encode("utf-8")).hexdigest()[:10]
-    detail: dict[str, Any] = {"line": 1, "spanless": True}
-    if code:
-        detail["code"] = code
-        detail["kind"] = code
-    return {
-        "file": manifest.relative_to(scan_root).as_posix(),
-        "line": 1,
-        "message": summary,
-        "detail": detail,
-        "id": f"{code or 'spanless'}@{digest}",
-    }
-
-
 def _parse_cargo_messages(
     output: str,
     scan_path: Path,
@@ -367,7 +296,7 @@ def _parse_cargo_messages(
     """
     entries: list[dict[str, Any]] = []
     seen: set[tuple[str, int, int, str, str]] = set()
-    seen_workspace: set[tuple[str, str]] = set()
+    seen_workspace: set[tuple[str, str, str]] = set()
     scan_root = scan_path.resolve()
     workspace_root = find_workspace_root(scan_root)
     inline_test_cache: dict[str, tuple[tuple[int, int], ...]] = {}
@@ -375,37 +304,11 @@ def _parse_cargo_messages(
     package_index: dict[str, Path] | None = None
     spanless_seen: set[str] = set()
     spanless_emitted = False
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        data = _parse_json_object_line(line)
-        if data is None:
-            continue
-        if data.get("reason") != "compiler-message":
-            continue
-        message = data.get("message") or {}
-        if not isinstance(message, dict):
-            continue
-        level = str(message.get("level") or "").lower()
-        if level not in allowed_levels:
-            continue
-        code = _diagnostic_code(message)
-        # Namespace partition (§2) — checked before span handling so a
-        # rustdoc-phase compiler error drives failure attribution via
-        # ``parse_rustdoc_messages_with_failures`` without minting an item.
-        # Codeless diagnostics (``code: null``) have no clippy/rustdoc
-        # namespace, so they drop here; the rustc parser is their single
-        # home. Rustdoc tool_failed needs no codeless item — failure
-        # attribution is computed independently from package_id.
-        if code_filter == "clippy" and not code.startswith(_CLIPPY_PREFIX):
-            continue
-        if code_filter == "rustdoc" and not code.startswith(_RUSTDOC_PREFIX):
-            continue
-        if code_filter == "rustc" and (
-            code.startswith(_CLIPPY_PREFIX) or code.startswith(_RUSTDOC_PREFIX)
-        ):
-            continue
+    for data, message, level, code in _iter_cargo_diagnostics(
+        output,
+        allowed_levels=allowed_levels,
+        code_filter=code_filter,
+    ):
         # Backlog routing is by run, not by lint name (see docstring):
         # the forced command already limited output to the forced groups.
         # Scored clippy likewise drops no lint by name — project config
@@ -426,17 +329,10 @@ def _parse_cargo_messages(
                     spanless_emitted = True
                     entries.append(pseudo)
             continue
-        filename = str(span.get("file_name") or "").strip()
-        line_no = span.get("line_start")
-        if not filename or not isinstance(line_no, int):
+        location = _resolve_diagnostic_location(span, workspace_root, scan_root)
+        if location is None:
             continue
-        source_path = Path(filename)
-        if not source_path.is_absolute():
-            source_path = workspace_root / source_path
-        source_path = source_path.resolve()
-        if not source_path.is_relative_to(scan_root):
-            continue
-        filename = source_path.relative_to(scan_root).as_posix()
+        filename, line_no = location
         if skip_inline_cfg_test_modules and _should_skip_inline_cfg_test_module_diagnostic(
             scan_path,
             filename,
@@ -482,20 +378,13 @@ def _parse_cargo_messages(
                 filename = attributed.relative_to(scan_root).as_posix()
                 line_no = 1
         raw_col = span.get("column_start")
-        structured_message = str(message.get("message") or "").strip()
-        diag_key = (
-            filename,
-            line_no,
-            raw_col if isinstance(raw_col, int) else 0,
-            code,
-            structured_message or rendered,
+        diag_key = _diagnostic_dedup_key(
+            filename, line_no, raw_col, code, message, rendered
         )
         if diag_key in seen:
             continue
         seen.add(diag_key)
-        summary = rendered.splitlines()[0].strip()
-        if code and code not in summary:
-            summary = f"[{code}] {summary}"
+        summary = _diagnostic_summary(rendered, code)
         detail = _diagnostic_detail(message, span, code, line_no)
         entry: dict[str, Any] = {
             "file": filename,
@@ -507,28 +396,9 @@ def _parse_cargo_messages(
             detail["fact"] = fact_slug
             entry["id"] = f"{code}::{fact_slug}"
         else:
-            # Stable per-diagnostic identity (§1): {code}@{line}:{column}
-            # (+ message digest when column absent) so two diagnostics
-            # on one line never collapse onto one work item.
-            col_value = raw_col if isinstance(raw_col, int) and raw_col > 0 else None
-            if col_value is not None:
-                entry["id"] = f"{code or 'diagnostic'}@{line_no}:{col_value}"
-            else:
-                digest = hashlib.sha1(summary.encode("utf-8")).hexdigest()[:8]
-                entry["id"] = f"{code or 'diagnostic'}@{line_no}:{digest}"
+            entry["id"] = _diagnostic_entry_id(code, line_no, raw_col, summary)
         entries.append(entry)
     return entries
-
-
-def _parse_json_object_line(line: str) -> dict[str, Any] | None:
-    """Parse one cargo JSON line, ignoring human-readable noise."""
-    if not line.startswith("{"):
-        return None
-    try:
-        data = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def parse_clippy_messages(output: str, scan_path: Path) -> list[dict[str, Any]]:
