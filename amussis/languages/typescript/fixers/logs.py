@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel
@@ -35,6 +36,7 @@ _LOGGER_START_RE = re.compile(r"console\.(?:log|warn|info|debug)\s*\(")
 # labels all put a continuation on the next line. Carving out switch labels
 # without structural context would misread object keys such as `default:`.
 _CONTINUATION_SUFFIXES = frozenset("=+-*/%&|^!~?<>.,:([")
+_MAX_LOG_CALL_SCAN_LINES = 80
 
 
 def _line_group_depths(masked_lines: list[str]) -> list[tuple[int, int]]:
@@ -69,42 +71,75 @@ def _line_continues_expression(masked_lines: list[str], start: int) -> bool:
     return previous[-1] in _CONTINUATION_SUFFIXES
 
 
+def _starts_standalone_statement(
+    masked_lines: list[str],
+    start: int,
+    depths: list[tuple[int, int]],
+) -> bool:
+    """True when *start* is an in-range top-level statement start."""
+    if start < 0 or start >= len(masked_lines):
+        return False
+    if depths[start] != (0, 0):
+        return False
+    return not _line_continues_expression(masked_lines, start)
+
+
+def _logger_open_column(masked_line: str) -> int | None:
+    """Return the column of the ``(`` opening a console log call, if any."""
+    stripped = masked_line.lstrip()
+    match = _LOGGER_START_RE.match(stripped)
+    if match is None:
+        return None
+    return len(masked_line) - len(stripped) + match.end() - 1
+
+
+def _iter_log_call_parens(
+    masked_lines: list[str],
+    start: int,
+    open_column: int,
+) -> Iterator[tuple[int, str, int]]:
+    """Yield ``(line, char, column)`` for parentheses in the bounded call span."""
+    stop = min(start + _MAX_LOG_CALL_SCAN_LINES, len(masked_lines))
+    for line_index in range(start, stop):
+        line = masked_lines[line_index]
+        begin = open_column if line_index == start else 0
+        for column in range(begin, len(line)):
+            char = line[column]
+            if char in "()":
+                yield line_index, char, column
+
+
+def _accepts_statement_tail(line: str, column: int) -> bool:
+    """True when only whitespace or a semicolon follows the closing ``)``."""
+    return line[column + 1 :].strip() in {"", ";"}
+
+
 def _standalone_log_end(
     masked_lines: list[str],
     start: int,
     depths: list[tuple[int, int]],
 ) -> int | None:
     """Return the closing line when the call is the whole statement."""
-    if start < 0 or start >= len(masked_lines):
+    if not _starts_standalone_statement(masked_lines, start, depths):
         return None
-    if depths[start] != (0, 0):
+    open_column = _logger_open_column(masked_lines[start])
+    if open_column is None:
         return None
-    if _line_continues_expression(masked_lines, start):
-        return None
-    masked_start = masked_lines[start]
-    stripped = masked_start.lstrip()
-    match = _LOGGER_START_RE.match(stripped)
-    if match is None:
-        return None
-    open_column = len(masked_start) - len(stripped) + match.end() - 1
     depth = 0
-    stop = min(start + 80, len(masked_lines))
-    for line_index in range(start, stop):
-        line = masked_lines[line_index]
-        begin = open_column if line_index == start else 0
-        for column in range(begin, len(line)):
-            char = line[column]
-            if char == "(":
-                depth += 1
-            elif char == ")":
-                depth -= 1
-                if depth == 0:
-                    tail = line[column + 1 :].strip()
-                    if tail in {"", ";"}:
-                        return line_index
-                    return None
-                if depth < 0:
-                    return None
+    for line_index, char, column in _iter_log_call_parens(
+        masked_lines, start, open_column
+    ):
+        if char == "(":
+            depth += 1
+            continue
+        depth -= 1
+        if depth < 0:
+            return None
+        if depth == 0:
+            accepts_tail = _accepts_statement_tail(
+                masked_lines[line_index], column
+            )
+            return line_index if accepts_tail else None
     return None
 
 

@@ -16,6 +16,12 @@ from amussis.base.output.terminal import log
 from amussis.base.rounding import rounded_confidence
 from amussis.engine.contracts.issues import Issue, make_issue
 from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
+from amussis.languages._framework.base.shared_phases_coverage import (
+    _coverage_payload_dict,
+    _coverage_record_fields,
+    _coverage_text_field,
+    _normalize_coverage_status,
+)
 from amussis.languages._framework.base.types import (
     DetectorCoverageRecord,
     DetectorCoverageStatus,
@@ -23,7 +29,6 @@ from amussis.languages._framework.base.types import (
     LangRuntimeContract,
 )
 from amussis.languages._framework.base.types_shared import (
-    CoverageStatus,
     PHASE_FAILURE_REASON,
 )
 
@@ -284,21 +289,6 @@ def _coverage_to_dict(coverage: DetectorCoverageStatus) -> dict[str, Any]:
     }
 
 
-def _coverage_payload_dict(raw: object) -> dict[str, Any] | None:
-    """Return a plain mapping for a typed or legacy coverage payload."""
-    if raw is None:
-        return None
-    if hasattr(raw, "__dataclass_fields__"):
-        return {
-            key: getattr(raw, key)
-            for key in getattr(raw, "__dataclass_fields__", {})
-            if hasattr(raw, key)
-        }
-    if isinstance(raw, Mapping):
-        return dict(raw)
-    return None
-
-
 def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
     """Normalize one coverage payload onto the canonical record shape.
 
@@ -313,25 +303,12 @@ def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
     if payload is None:
         return None
 
-    detector = str(payload.get("detector") or "").strip()
+    detector = _coverage_text_field(payload, "detector")
     if not detector:
         return None
 
-    status = str(payload.get("status") or "full").strip().lower() or "full"
-    confidence = coerce_confidence(payload.get("confidence"))
-    normalized_status: CoverageStatus = "reduced" if status == "reduced" or confidence < 1.0 else "full"
-    if normalized_status == "reduced" and confidence >= 1.0:
-        confidence = 0.99
-    return {
-        "detector": detector,
-        "status": normalized_status,
-        "confidence": confidence,
-        "summary": str(payload.get("summary") or "").strip(),
-        "impact": str(payload.get("impact") or "").strip(),
-        "remediation": str(payload.get("remediation") or "").strip(),
-        "tool": str(payload.get("tool") or "").strip(),
-        "reason": str(payload.get("reason") or "").strip(),
-    }
+    status, confidence = _normalize_coverage_status(payload)
+    return _coverage_record_fields(payload, detector, status, confidence)
 
 
 def _coverage_is_reduced(payload: Mapping[str, Any]) -> bool:

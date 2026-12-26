@@ -42,6 +42,30 @@ def _parse_json_object_line(line: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _parse_compiler_message_line(
+    line: str,
+) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+    """Extract ``(data, message, level)`` from one ``compiler-message`` line."""
+    data = _parse_json_object_line(line)
+    if data is None or data.get("reason") != "compiler-message":
+        return None
+    message = data.get("message") or {}
+    if not isinstance(message, dict):
+        return None
+    return data, message, str(message.get("level") or "").lower()
+
+
+def _code_allowed(code: str, code_filter: str) -> bool:
+    """Whether ``code`` belongs to the namespace selected by ``code_filter``."""
+    if code_filter == "clippy":
+        return code.startswith(_CLIPPY_PREFIX)
+    if code_filter == "rustdoc":
+        return code.startswith(_RUSTDOC_PREFIX)
+    if code_filter == "rustc":
+        return not code.startswith((_CLIPPY_PREFIX, _RUSTDOC_PREFIX))
+    return True
+
+
 def _iter_cargo_diagnostics(
     output: str,
     *,
@@ -68,15 +92,10 @@ def _iter_cargo_diagnostics(
         line = raw_line.strip()
         if not line:
             continue
-        data = _parse_json_object_line(line)
-        if data is None:
+        parsed = _parse_compiler_message_line(line)
+        if parsed is None:
             continue
-        if data.get("reason") != "compiler-message":
-            continue
-        message = data.get("message") or {}
-        if not isinstance(message, dict):
-            continue
-        level = str(message.get("level") or "").lower()
+        data, message, level = parsed
         if level not in allowed_levels:
             continue
         code = _diagnostic_code(message)
@@ -87,13 +106,7 @@ def _iter_cargo_diagnostics(
         # namespace, so they drop here; the rustc parser is their single
         # home. Rustdoc tool_failed needs no codeless item — failure
         # attribution is computed independently from package_id.
-        if code_filter == "clippy" and not code.startswith(_CLIPPY_PREFIX):
-            continue
-        if code_filter == "rustdoc" and not code.startswith(_RUSTDOC_PREFIX):
-            continue
-        if code_filter == "rustc" and (
-            code.startswith(_CLIPPY_PREFIX) or code.startswith(_RUSTDOC_PREFIX)
-        ):
+        if not _code_allowed(code, code_filter):
             continue
         yield data, message, level, code
 
