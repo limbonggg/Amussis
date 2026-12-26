@@ -12,25 +12,16 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
-from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
-from amussis.engine._plan.schema import empty_plan
-from amussis.engine.plan_state import plan_has_content
 from amussis.engine.state_api import save_state
 from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.persistence import plan_lock, resolve_plan_load_status
-from amussis.engine._plan.lifecycle.mode import (
-    carry_forward_subjective_review,
-    current_lifecycle_phase,
-)
-from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
+from amussis.engine._plan.lifecycle.mode import current_lifecycle_phase
 from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine.contracts.plan_types import PlanModel
-from amussis.engine.contracts.state_reads import scan_path_of
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     reconcile_plan,
@@ -38,13 +29,21 @@ from amussis.engine._plan.sync.pipeline import (
 from amussis.engine._plan.sync.post_scan_restore import (
     restore_persisted_state as _restore_persisted_state,
 )
+from amussis.engine._plan.sync.post_scan_steps import (
+    apply_force_rescan_prelude,
+    compute_boundary_crossed,
+    load_reconciliation_plan,
+    persist_reconciled_plan,
+    refresh_statistics_on_status_change,
+    run_boundary_pipeline,
+    snapshot_issue_statuses,
+)
 from amussis.engine._plan.sync.workflow import (
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
 )
 from amussis.engine._plan.operations.state_surface import (
     recompute_stats,
-    refresh_scan_history_scores,
     work_items_of,
 )
 
@@ -300,18 +299,16 @@ def _reconcile_plan_post_scan_locked(
     on_boundary_verdict: Callable[[bool], None],
 ) -> PostScanOutcome | None:
     """Body of :func:`reconcile_plan_post_scan`; the state lock is held."""
-    embedded = state.get("plan")
-    plan = cast(PlanModel, embedded) if isinstance(embedded, dict) else empty_plan()
-    candidate = plan_path or state_path
-    try:
-        status = resolve_plan_load_status(candidate)
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        logger.warning("Plan reconciliation skipped (load failed): %s", exc)
+    loaded = load_reconciliation_plan(
+        state,
+        plan_path=plan_path,
+        state_path=state_path,
+        resolve_status=resolve_plan_load_status,
+        logger=logger,
+    )
+    if loaded is None:
         return None
-    if not plan_has_content(plan) and status.plan is not None:
-        plan = status.plan
-    state["plan"] = plan
-    raw_members = status.raw_members
+    plan, raw_members = loaded
 
     phase_before = current_lifecycle_phase(plan)
 
@@ -321,32 +318,15 @@ def _reconcile_plan_post_scan_locked(
     # verdict is known upfront here, so announce it before the
     # carry-forward below reads the folded lifecycle count; the
     # post-structural announcement further down is skipped on this path.
-    boundary_announced = False
-    if force_rescan:
-        on_boundary_verdict(True)
-        boundary_announced = True
-    rescan_reset_count = reset_cycle_for_force_rescan(plan) if force_rescan else 0
-    dirty = rescan_reset_count > 0
-    if force_rescan and phase_before == "plan":
-        old_postflight_scan_count = None
-        refresh_state = plan.get("refresh_state")
-        if isinstance(refresh_state, dict):
-            old_postflight_scan_count = refresh_state.get(
-                "postflight_scan_completed_at_scan_count"
-            )
-        if carry_forward_subjective_review(
-            plan,
-            old_postflight_scan_count=old_postflight_scan_count,
-            # Folded dialect: deferred scans never enter lifecycle markers.
-            new_scan_count=lifecycle_scan_count(state),
-        ):
-            dirty = True
-    statuses_before = {
-        fid: issue.get("status")
-        for fid, issue in (
-            work_items_of(state) or coerce_mapping(state.get("issues"))
-        ).items()
-    }
+    boundary_announced, rescan_reset_count, dirty = apply_force_rescan_prelude(
+        plan,
+        state,
+        phase_before=phase_before,
+        force_rescan=force_rescan,
+        on_boundary_verdict=on_boundary_verdict,
+        reset_cycle=reset_cycle_for_force_rescan,
+    )
+    statuses_before = snapshot_issue_statuses(state)
     known_ids, has_unreadable_sibling = collect_known_issue_ids(state_path, state)
     post_scan_changed, resurfaced_count = apply_plan_reconciliation(
         plan=plan,
@@ -362,38 +342,24 @@ def _reconcile_plan_post_scan_locked(
     # flips that prediction, ``on_boundary_verdict`` corrects the stamps
     # the merge wrote here, before the boundary pipeline or any tick
     # reads the folded lifecycle count.
-    from amussis.engine.work_queue import queue_boundary_ready
-
-    boundary_crossed = (
-        queue_boundary_ready(
-            state,
-            plan,
-            other_state_ids=known_ids,
-            has_unreadable_sibling=has_unreadable_sibling,
-        )
-        or force_rescan
+    boundary_crossed = compute_boundary_crossed(
+        state,
+        plan,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        force_rescan=force_rescan,
     )
     if not boundary_announced:
         on_boundary_verdict(boundary_crossed)
-    statuses_after = {
-        fid: issue.get("status")
-        for fid, issue in (
-            work_items_of(state) or coerce_mapping(state.get("issues"))
-        ).items()
-    }
-    if statuses_after != statuses_before:
-        recompute_stats(
-            state,
-            scan_path=scan_path_of(state),
-            subjective_integrity_target=target_strict_score_from_config(config),
-        )
-        refresh_scan_history_scores(state)
-        # Persist the status sync before the plan is written: a failed plan save
-        # must not leave a plan that describes a state the file does not hold.
-        # No status change means nothing changed since the scan's own save, so
-        # there is nothing to write here.
-        if persist_state is not None:
-            persist_state()
+    statuses_after = snapshot_issue_statuses(state)
+    refresh_statistics_on_status_change(
+        state,
+        statuses_before=statuses_before,
+        statuses_after=statuses_after,
+        config=config,
+        persist_state=persist_state,
+        recompute=recompute_stats,
+    )
 
     # ``reconcile_plan`` is the boundary pipeline: it injects synthetic
     # workflow items and rewrites the persisted lifecycle phase. A plain
@@ -401,80 +367,62 @@ def _reconcile_plan_post_scan_locked(
     # keeps mechanical ids honest; subjective pruning waits for the
     # boundary scan. ``sync_cycle_meta`` receives the same verdict so
     # every lifecycle tick keys on the boundary, not the scan.
-    result: ReconcileResult | None = None
-    if boundary_crossed:
-        result = reconcile_plan(
-            plan,
-            state,
-            target_strict=target_strict_score_from_config(config),
-            force_rescan=force_rescan,
-            defer_if_subjective_queued=True,
-            known_ids=known_ids,
-            has_unreadable_sibling=has_unreadable_sibling,
-        )
-        dirty = result.dirty or dirty
+    boundary = run_boundary_pipeline(
+        plan,
+        state,
+        boundary_crossed=boundary_crossed,
+        force_rescan=force_rescan,
+        config=config,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+        reconcile=reconcile_plan,
+        sync_cycle_meta=sync_cycle_meta,
+    )
+    result = boundary.result
+    postflight_changed = boundary.postflight_changed
+    dirty = boundary.dirty or dirty
 
-    meta_changed, postflight_changed = sync_cycle_meta(plan, state, boundary_crossed)
-    dirty = meta_changed or postflight_changed or dirty
-
-    statuses_final = {
-        fid: issue.get("status")
-        for fid, issue in (
-            work_items_of(state) or coerce_mapping(state.get("issues"))
-        ).items()
-    }
-    if statuses_final != statuses_after:
+    statuses_final = snapshot_issue_statuses(state)
+    if refresh_statistics_on_status_change(
+        state,
+        statuses_before=statuses_after,
+        statuses_after=statuses_final,
+        config=config,
+        persist_state=None,
+        recompute=recompute_stats,
+    ):
         # The boundary pipeline can reopen protected triage artifacts after
         # the status sync above; saving with stats_fresh would then persist
         # scores that still describe the closed state.
-        recompute_stats(
-            state,
-            scan_path=scan_path_of(state),
-            subjective_integrity_target=target_strict_score_from_config(config),
-        )
-        refresh_scan_history_scores(state)
         dirty = True
 
-    save_succeeded = False
-    rolled_back = False
-    if dirty:
-        target_path = state_path or plan_path
-        try:
-            if target_path is not None:
-                save_state(
-                    state,
-                    target_path,
-                    rotate_backup=False,
-                    stats_fresh=True,
-                )
-            save_succeeded = True
-        except (*PLAN_LOAD_EXCEPTIONS, TypeError) as exc:
-            logger.warning("Plan reconciliation save failed: %s", exc)
-            if not isinstance(exc, OSError):
-                emit_warning(f"Plan reconciliation could not be saved: {exc}")
-            if not _restore_persisted_state(state, target_path):
-                # Only an enclosing scan transaction can leak the undo.
-                if persist_state is not None:
-                    raise
-            else:
-                restored_plan = state.get("plan")
-                plan = cast(PlanModel, restored_plan) if isinstance(restored_plan, dict) else empty_plan()
-                result = None
-                resurfaced_count = rescan_reset_count = 0
-                postflight_changed = dirty = False
-                rolled_back = True
-
-    return PostScanOutcome(
+    persisted = persist_reconciled_plan(
+        state=state,
         plan=plan,
-        phase_before=phase_before,
-        phase_after=current_lifecycle_phase(plan),
+        plan_path=plan_path,
+        state_path=state_path,
+        persist_state=persist_state,
         result=result,
         resurfaced_count=resurfaced_count,
         rescan_reset_count=rescan_reset_count,
         postflight_changed=postflight_changed,
         dirty=dirty,
-        save_succeeded=save_succeeded,
-        rolled_back=rolled_back,
+        save_state_fn=save_state,
+        restore_state_fn=_restore_persisted_state,
+        emit_warning_fn=emit_warning,
+        logger=logger,
+    )
+    return PostScanOutcome(
+        plan=persisted.plan,
+        phase_before=phase_before,
+        phase_after=current_lifecycle_phase(persisted.plan),
+        result=persisted.result,
+        resurfaced_count=persisted.resurfaced_count,
+        rescan_reset_count=persisted.rescan_reset_count,
+        postflight_changed=persisted.postflight_changed,
+        dirty=persisted.dirty,
+        save_succeeded=persisted.save_succeeded,
+        rolled_back=persisted.rolled_back,
     )
 
 
