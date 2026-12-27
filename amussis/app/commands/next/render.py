@@ -101,6 +101,45 @@ def _normalize_issue_detail(raw_detail: object) -> dict:
     return detail
 
 
+def _plan_step_matches_item(step: object, item_id: str, item_hash: str) -> bool:
+    if not isinstance(step, dict):
+        return False
+    refs = coerce_sequence(step.get("issue_refs"))
+    return item_id in refs or any(
+        item_hash and ref.endswith(item_hash) for ref in refs
+    )
+
+
+def _relevant_plan_steps(item: dict, steps: list) -> list[tuple[int, dict]]:
+    item_id = item.get("id", "")
+    item_hash = item_id.rsplit("::", 1)[-1] if item_id else ""
+    return [
+        (idx, step)
+        for idx, step in enumerate(steps, 1)
+        if _plan_step_matches_item(step, item_id, item_hash)
+    ]
+
+
+def _render_plan_cluster_steps(
+    item: dict,
+    steps: list,
+    *,
+    single_item: bool,
+    header_showed_plan: bool,
+) -> None:
+    relevant = _relevant_plan_steps(item, steps)
+    if relevant:
+        print(colorize("\n  Your step(s):", "bold"))
+        for _idx, step in relevant:
+            for line in step_full(step, indent="    "):
+                print(colorize(line, "dim"))
+        return
+    if single_item and not header_showed_plan:
+        print(colorize("\n  Steps:", "dim"))
+        for idx, step in enumerate(steps, 1):
+            print(colorize(f"    {idx}. {step_text(step)}", "dim"))
+
+
 def _render_plan_cluster_detail(
     item: dict,
     *,
@@ -118,26 +157,12 @@ def _render_plan_cluster_detail(
     steps = coerce_sequence(plan_cluster.get("action_steps"))
     if not steps:
         return
-
-    item_id = item.get("id", "")
-    item_hash = item_id.rsplit("::", 1)[-1] if item_id else ""
-    relevant = [
-        (idx, step) for idx, step in enumerate(steps, 1)
-        if isinstance(step, dict) and (
-            item_id in coerce_sequence(step.get("issue_refs"))
-            or any(item_hash and ref.endswith(item_hash) for ref in coerce_sequence(step.get("issue_refs")))
-        )
-    ]
-
-    if relevant:
-        print(colorize("\n  Your step(s):", "bold"))
-        for _idx, step in relevant:
-            for line in step_full(step, indent="    "):
-                print(colorize(line, "dim"))
-    elif single_item and not header_showed_plan:
-        print(colorize("\n  Steps:", "dim"))
-        for idx, step in enumerate(steps, 1):
-            print(colorize(f"    {idx}. {step_text(step)}", "dim"))
+    _render_plan_cluster_steps(
+        item,
+        steps,
+        single_item=single_item,
+        header_showed_plan=header_showed_plan,
+    )
 
 
 def _render_issue_metadata(item: dict, detail: dict) -> None:

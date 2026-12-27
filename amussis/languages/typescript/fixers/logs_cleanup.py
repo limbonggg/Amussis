@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from amussis.languages.typescript.fixers.initializer import (
     InitializerDisposition,
@@ -167,6 +168,16 @@ def _resolve_analysis_guards(
     return control_index, masked, asi_guard
 
 
+def _line_identifiers(line: str) -> set[str]:
+    """Return non-ignored identifiers mentioned on one line."""
+    identifiers: set[str] = set()
+    for match in _IDENT_RE.finditer(line):
+        ident = match.group(1)
+        if ident not in _IGNORE_IDENTS:
+            identifiers.add(ident)
+    return identifiers
+
+
 def _referenced_identifiers(
     lines: list[str], removed_indices: set[int]
 ) -> set[str]:
@@ -174,10 +185,7 @@ def _referenced_identifiers(
     referenced: set[str] = set()
     for idx in removed_indices:
         if idx < len(lines):
-            for match in _IDENT_RE.finditer(lines[idx]):
-                ident = match.group(1)
-                if ident not in _IGNORE_IDENTS:
-                    referenced.add(ident)
+            referenced.update(_line_identifiers(lines[idx]))
     return referenced
 
 
@@ -251,6 +259,14 @@ def _asi_safe_dead_declarations(
     return kept_dead
 
 
+def _next_nonblank_index(lines: list[str], start: int) -> int:
+    """Return the first index at or after *start* with a non-blank line."""
+    index = start
+    while index < len(lines) and lines[index].strip() == "":
+        index += 1
+    return index
+
+
 def _try_remove_empty_use_effect(
     lines: list[str], i: int, new_lines: list[str]
 ) -> int | None:
@@ -284,12 +300,29 @@ def _try_remove_multiline_callback(lines: list[str], i: int) -> int | None:
         return None
     if not re.search(r"\(\s*(?:\([^)]*\))?\s*=>\s*\{\s*$", stripped):
         return None
-    j = i + 1
-    while j < len(lines) and lines[j].strip() == "":
-        j += 1
+    j = _next_nonblank_index(lines, i + 1)
     if j < len(lines) and lines[j].strip() in ("});", "},"):
         return j + 1
     return None
+
+
+def _empty_block_closer_index(lines: list[str], i: int, stripped: str) -> int | None:
+    """Return the closing-brace line index for an empty multi-line block."""
+    if not stripped.endswith("{"):
+        return None
+    j = _next_nonblank_index(lines, i + 1)
+    if j >= len(lines) or lines[j].strip() not in ("}", "});"):
+        return None
+    return j
+
+
+def _followed_by_else(lines: list[str], start: int) -> bool:
+    """True when the next non-blank line at or after *start* starts with else."""
+    next_line_idx = _next_nonblank_index(lines, start)
+    return (
+        next_line_idx < len(lines)
+        and lines[next_line_idx].strip().startswith("else")
+    )
 
 
 def _try_remove_multiline_block(
@@ -298,12 +331,8 @@ def _try_remove_multiline_block(
     """Remove multi-line empty if/else/else-if blocks."""
     line = lines[i]
     stripped = line.strip()
-    if not stripped.endswith("{"):
-        return None
-    j = i + 1
-    while j < len(lines) and lines[j].strip() == "":
-        j += 1
-    if j >= len(lines) or lines[j].strip() not in ("}", "});"):
+    j = _empty_block_closer_index(lines, i, stripped)
+    if j is None:
         return None
 
     if re.match(r"\s*else\s*\{", stripped):
@@ -313,12 +342,7 @@ def _try_remove_multiline_block(
         new_lines.append(f"{indent}}}\n")
         return j + 1
     if re.match(r"\s*(?:if|else\s+if)\s*\(", stripped):
-        next_line_idx = j + 1
-        while next_line_idx < len(lines) and lines[next_line_idx].strip() == "":
-            next_line_idx += 1
-        if next_line_idx < len(lines) and lines[next_line_idx].strip().startswith("else"):
-            return None
-        return j + 1
+        return None if _followed_by_else(lines, j + 1) else j + 1
     return None
 
 
@@ -329,35 +353,55 @@ def _try_remove_single_empty_block(lines: list[str], i: int) -> int | None:
     return None
 
 
-def remove_empty_blocks(lines: list[str]) -> list[str]:
-    """Remove empty blocks left behind after log removal."""
-    handlers = [
+_BlockHandler = Callable[[list[str], int, list[str]], int | None]
+
+
+def _empty_block_handlers() -> list[_BlockHandler]:
+    """Build the ordered single-line empty-block removal handlers."""
+    return [
         lambda src, idx, out: _try_remove_empty_use_effect(src, idx, out),
         lambda src, idx, _out: _try_remove_empty_callback(src, idx),
         lambda src, idx, _out: _try_remove_multiline_callback(src, idx),
         lambda src, idx, out: _try_remove_multiline_block(src, idx, out),
         lambda src, idx, _out: _try_remove_single_empty_block(src, idx),
     ]
-    changed = True
-    while changed:
-        changed = False
-        new_lines: list[str] = []
-        i = 0
-        while i < len(lines):
-            new_i = None
-            for handler in handlers:
-                new_i = handler(lines, i, new_lines)
-                if new_i is not None:
-                    break
-            if new_i is not None:
-                changed = True
-                i = new_i
-            else:
-                new_lines.append(lines[i])
-                i += 1
-        lines = new_lines
 
-    result = []
+
+def _first_block_removal(
+    lines: list[str],
+    i: int,
+    new_lines: list[str],
+    handlers: list[_BlockHandler],
+) -> int | None:
+    """Apply the first handler that removes a block at line *i*."""
+    for handler in handlers:
+        new_i = handler(lines, i, new_lines)
+        if new_i is not None:
+            return new_i
+    return None
+
+
+def _apply_empty_block_pass(
+    lines: list[str], handlers: list[_BlockHandler]
+) -> tuple[list[str], bool]:
+    """Run one left-to-right empty-block removal pass."""
+    changed = False
+    new_lines: list[str] = []
+    i = 0
+    while i < len(lines):
+        new_i = _first_block_removal(lines, i, new_lines, handlers)
+        if new_i is None:
+            new_lines.append(lines[i])
+            i += 1
+            continue
+        changed = True
+        i = new_i
+    return new_lines, changed
+
+
+def _collapse_consecutive_blank_lines(lines: list[str]) -> list[str]:
+    """Drop repeated blank lines, keeping at most one in a row."""
+    result: list[str] = []
     prev_blank = False
     for line in lines:
         is_blank = line.strip() == ""
@@ -366,6 +410,15 @@ def remove_empty_blocks(lines: list[str]) -> list[str]:
         result.append(line)
         prev_blank = is_blank
     return result
+
+
+def remove_empty_blocks(lines: list[str]) -> list[str]:
+    """Remove empty blocks left behind after log removal."""
+    handlers = _empty_block_handlers()
+    changed = True
+    while changed:
+        lines, changed = _apply_empty_block_pass(lines, handlers)
+    return _collapse_consecutive_blank_lines(lines)
 
 
 __all__ = ["find_dead_log_variables", "mark_orphaned_comments", "remove_empty_blocks"]

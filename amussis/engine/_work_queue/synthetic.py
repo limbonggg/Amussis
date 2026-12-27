@@ -7,10 +7,8 @@ queue rows: they surface as canonical assessment requests in state.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
-from amussis.base.enums import Status
 from amussis.engine.plan_state import PlanModel
 
 if TYPE_CHECKING:
@@ -21,24 +19,17 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
-from amussis.base.registry import DETECTORS
 from amussis.base.text_utils import slugify
-from amussis.engine._work_queue.helpers import (
-    is_review_issue,
-    is_subjective_issue,
-    primary_command_for_issue,
-    review_issue_weight,
-    supported_fixers_for_item,
-)
-from amussis.engine.plan_triage import (
-    build_triage_snapshot,
-    confirmed_triage_stage_names,
-    recorded_unconfirmed_triage_stage_names,
-)
 from amussis.engine._work_queue.assessment_refresh import (
     same_cycle_assessment_coverage,
 )
-from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
+from amussis.engine._work_queue.synthetic_subjective import (
+    _collect_persisted_requests,
+    _enriched_persisted_request,
+    _has_open_persisted_request,
+    _suppressed_same_cycle_refresh,
+    _synthesized_subjective_items,
+)
 from amussis.engine._work_queue.synthetic_workflow import (
     build_communicate_score_item,
     build_create_plan_item,
@@ -54,9 +45,13 @@ from amussis.engine.plan_triage import (
     TRIAGE_STAGE_DEPENDENCIES,
     TRIAGE_STAGE_LABELS,
     TRIAGE_STAGE_SPECS,
+    build_triage_snapshot,
+    confirmed_triage_stage_names,
+    recorded_unconfirmed_triage_stage_names,
     triage_manual_stage_command,
     triage_stage_prompt_command,
 )
+from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine.scorecard.projection import (
     all_subjective_entries,
 )
@@ -86,6 +81,31 @@ def _subjective_dimension_aliases(display_name: str) -> set[str]:
     }
 
 
+def _strict_score_aliases(entry: dict[str, Any], name: str) -> set[str]:
+    dim_key = _canonical_subjective_dimension_key(name)
+    aliases = _subjective_dimension_aliases(name)
+    for cli_key in entry.get("cli_keys", []):
+        key = str(cli_key).strip().lower()
+        if not key:
+            continue
+        aliases.add(key)
+        aliases.add(slugify(key))
+    aliases.add(dim_key.lower())
+    aliases.add(slugify(dim_key))
+    return aliases
+
+
+def _resolve_strict_score(entry: dict[str, Any]) -> tuple[float, set[str]] | None:
+    name = str(entry.get("name", "")).strip()
+    if not name:
+        return None
+    strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
+    strict_val = coerce_percent(strict_raw)
+    if strict_val is None:
+        return None
+    return strict_val, _strict_score_aliases(entry, name)
+
+
 def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, float]:
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     if not dim_scores:
@@ -94,36 +114,20 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
     entries = all_subjective_entries(cast(dict[str, Any], state), dim_scores=dim_scores)
     scores: dict[str, float] = {}
     for entry in entries:
-        name = str(entry.get("name", "")).strip()
-        if not name:
+        resolved = _resolve_strict_score(entry)
+        if resolved is None:
             continue
-        strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
-        strict_val = coerce_percent(strict_raw)
-        if strict_val is None:
-            continue
-        dim_key = _canonical_subjective_dimension_key(name)
-        aliases = _subjective_dimension_aliases(name)
-        for cli_key in entry.get("cli_keys", []):
-            key = str(cli_key).strip().lower()
-            if not key:
-                continue
-            aliases.add(key)
-            aliases.add(slugify(key))
-        aliases.add(dim_key.lower())
-        aliases.add(slugify(dim_key))
+        strict_val, aliases = resolved
         for alias in aliases:
             scores[alias] = strict_val
     return scores
 
 
-def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQueueItem]:
-    """Build synthetic work items for each ``triage::*`` stage ID in the queue.
-
-    Returns an empty list when no triage stages are pending.
-    """
+def _triage_stage_presence(
+    plan: PlanModel, state: StateModel
+) -> tuple[set[str], set[str], int]:
     order = coerce_sequence(plan.get("queue_order"))
-    order_set = set(order)
-    present_ids = order_set & TRIAGE_IDS
+    present_ids = set(order) & TRIAGE_IDS
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     confirmed = confirmed_triage_stage_names(meta)
     recorded_unconfirmed = recorded_unconfirmed_triage_stage_names(meta)
@@ -134,161 +138,149 @@ def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQue
     }
     present_names.update(recorded_unconfirmed)
     triage_snapshot = build_triage_snapshot(plan, state)
-    recovery_needed = (
+    if (
         not present_names
-        and bool(triage_snapshot.live_open_ids)
+        and triage_snapshot.live_open_ids
         and triage_snapshot.triage_has_run
         and triage_snapshot.is_triage_stale
-    )
-    if recovery_needed:
+    ):
         present_names = {name for name, _sid in TRIAGE_STAGE_SPECS}
         confirmed = set()
+    return present_names, confirmed, len(triage_snapshot.live_open_ids)
+
+
+def _triage_stage_blocked_by(
+    name: str, present_names: set[str], confirmed: set[str]
+) -> list[str]:
+    deps = TRIAGE_STAGE_DEPENDENCIES.get(name, set())
+    return sorted(
+        f"triage::{dep}" for dep in deps if dep in present_names and dep not in confirmed
+    )
+
+
+def _triage_stage_item(
+    name: str,
+    sid: str,
+    *,
+    present_names: set[str],
+    confirmed: set[str],
+    open_review_count: int,
+    label_map: dict[str, str],
+) -> WorkflowStageItem:
+    blocked_by = _triage_stage_blocked_by(name, present_names, confirmed)
+    prompt_stage = None if name == "commit" else name
+    cmd = (
+        triage_manual_stage_command(name)
+        if prompt_stage is None
+        else triage_stage_prompt_command(name)
+    )
+    label = label_map.get(name, name)
+    item: WorkflowStageItem = {
+        "id": sid,
+        "tier": 1,
+        "confidence": "high",
+        "detector": "triage",
+        "file": ".",
+        "kind": "workflow_stage",
+        "summary": f"Triage: {label}",
+        "detail": {
+            "total_review_issues": open_review_count,
+            "stage": name,
+            "stage_label": label,
+            "stage_prompt": (
+                triage_stage_prompt_command(name)
+                if prompt_stage is not None
+                else ""
+            ),
+            "manual_fallback": triage_manual_stage_command(name),
+        },
+        "blocked_by": blocked_by,
+        "is_blocked": bool(blocked_by),
+    }
+    item["primary_command"] = cmd
+    return item
+
+
+def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQueueItem]:
+    """Build synthetic work items for each ``triage::*`` stage ID in the queue.
+
+    Returns an empty list when no triage stages are pending.
+    """
+    present_names, confirmed, open_review_count = _triage_stage_presence(plan, state)
     if not present_names:
         return []
-
-    open_review_count = len(triage_snapshot.live_open_ids)
-
     label_map = dict(TRIAGE_STAGE_LABELS)
-    items: list[WorkQueueItem] = []
-    for name, sid in TRIAGE_STAGE_SPECS:
-        if name not in present_names:
-            continue
-        if name in confirmed:
-            continue
-
-        deps = TRIAGE_STAGE_DEPENDENCIES.get(name, set())
-        blocked_by = sorted(
-            f"triage::{dep}" for dep in deps if dep in present_names and dep not in confirmed
+    return [
+        _triage_stage_item(
+            name,
+            sid,
+            present_names=present_names,
+            confirmed=confirmed,
+            open_review_count=open_review_count,
+            label_map=label_map,
         )
-
-        prompt_stage = None if name == "commit" else name
-        cmd = (
-            triage_manual_stage_command(name)
-            if prompt_stage is None
-            else triage_stage_prompt_command(name)
-        )
-
-        item: WorkflowStageItem = {
-            "id": sid,
-            "tier": 1,
-            "confidence": "high",
-            "detector": "triage",
-            "file": ".",
-            "kind": "workflow_stage",
-            "summary": f"Triage: {label_map.get(name, name)}",
-            "detail": {
-                "total_review_issues": open_review_count,
-                "stage": name,
-                "stage_label": label_map.get(name, name),
-                "stage_prompt": (
-                    triage_stage_prompt_command(name)
-                    if prompt_stage is not None
-                    else ""
-                ),
-                "manual_fallback": triage_manual_stage_command(name),
-            },
-            "blocked_by": blocked_by,
-            "is_blocked": bool(blocked_by),
-        }
-        item["primary_command"] = cmd
-        items.append(item)
-    return items
+        for name, sid in TRIAGE_STAGE_SPECS
+        if name in present_names and name not in confirmed
+    ]
 
 
-def _suppressed_same_cycle_refresh(
-    *,
-    state: dict[str, Any],
-    dimension_key: str,
-    stale: bool,
-    current_phase: str | None,
-    covered_revisions: dict[str, set[str]],
-    legacy_latest_audit_ts: str,
-) -> bool:
-    """True when this cycle's trusted refresh already covers a stale dimension."""
-    if not stale:
-        return False
-    if current_phase != "plan":
-        return False
-    assessments = coerce_mapping(state.get("subjective_assessments")) or {}
-    payload = assessments.get(dimension_key)
-    if not isinstance(payload, dict):
-        return False
-    if payload.get("placeholder") or payload.get("provisional_override"):
-        return False
-    refresh_reason = str(payload.get("refresh_reason", "")).strip()
-    if not refresh_reason.startswith("review_issue_"):
-        return False
-    assessed_at = str(payload.get("assessed_at", "")).strip()
-    if assessed_at == "":
-        return False
-    if refresh_reason == "review_issue_fixed":
-        try:
-            assessed_time, imported_time, stale_time = (
-                datetime.fromisoformat(timestamp)
-                for timestamp in (
-                    assessed_at,
-                    legacy_latest_audit_ts,
-                    str(payload.get("stale_since", "")).strip(),
-                )
-            )
-        except (TypeError, ValueError):
-            return False
-        if any(
-            timestamp.utcoffset() is None
-            for timestamp in (assessed_time, imported_time, stale_time)
-        ):
-            return False
-        return stale_time < assessed_time and assessed_time >= imported_time
-    return assessed_at in covered_revisions.get(dimension_key, set()) or (
-        bool(legacy_latest_audit_ts) and assessed_at >= legacy_latest_audit_ts
+def _subjective_ids_to_dims(issue_ids: set[str]) -> set[str]:
+    return {
+        issue_id.removeprefix("subjective::")
+        for issue_id in issue_ids
+        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
+    }
+
+
+def _subjective_dimension_sets(
+    state: StateModel, threshold: float
+) -> tuple[set[str], set[str], set[str]]:
+    from amussis.engine.plan_triage import (
+        current_stale_ids,
+        current_under_target_ids,
+        current_unscored_ids,
     )
 
-
-def _enriched_persisted_request(
-    state: StateModel, issue_id: object, issue: dict[str, Any],
-    unscored_dims: set[str], subjective_scores: dict[str, float],
-) -> WorkQueueItem:
-    """Return a persisted request with queue metadata; stored fields win.
-
-    Missing fields are enriched; unscored keeps ``subjective_score=None``.
-    """
-    item = cast(WorkQueueItem, dict(issue))
-    item.setdefault("id", str(issue_id))
-    item.setdefault("kind", "issue")
-    detail = coerce_mapping(issue.get("detail"))
-    dimension = str(detail.get("dimension", "")).strip().lower()
-    reason = str(detail.get("reason", "")).strip().lower()
-    item.setdefault(
-        "initial_review", reason == "unassessed" or dimension in unscored_dims
+    unscored_dims = _subjective_ids_to_dims(current_unscored_ids(state))
+    stale_dims_all = _subjective_ids_to_dims(current_stale_ids(state))
+    under_target_dims = _subjective_ids_to_dims(
+        current_under_target_ids(state, target_strict=threshold)
     )
-    meta = DETECTORS.get(str(item.get("detector", "")))
-    item.setdefault("action_type", meta.action_type if meta else "manual_fix")
-    item["is_review"] = is_review_issue(item)
-    item["is_subjective"] = is_subjective_issue(item)
-    item.setdefault(
-        "review_weight", review_issue_weight(item) if item["is_review"] else None
-    )
-    stored_score = coerce_percent(item.get("subjective_score"))
-    if stored_score is not None:
-        item["subjective_score"] = stored_score
-    elif item["is_subjective"]:
-        dim_name = str(detail.get("dimension_name", ""))
-        dim_key = str(detail.get("dimension", "")) or slugify(dim_name)
-        item["subjective_score"] = subjective_scores.get(
-            dim_key, subjective_scores.get(dim_name.lower())
-        )
-    else:
-        item["subjective_score"] = None
-    if not item.get("primary_command"):
-        item["primary_command"] = primary_command_for_issue(
-            item, supported_fixers=supported_fixers_for_item(state, item)
-        )
-    if (
-        item["action_type"] == "auto_fix"
-        and not str(item["primary_command"]).startswith("amussis autofix ")
+    # Stale re-surfaces only when below target (or scoreless); that
+    # check runs on projected entries (under-target ids exclude stale).
+    wanted_dims = unscored_dims | under_target_dims
+    for entry in all_subjective_entries(
+        cast(dict[str, Any], state),
+        dim_scores=coerce_mapping(state.get("dimension_scores")) or {},
     ):
-        item["action_type"] = "manual_fix"
-    return item
+        key = _canonical_subjective_dimension_key(str(entry.get("name", "")))
+        if key not in stale_dims_all:
+            continue
+        strict_val = coerce_percent(
+            entry["strict"] if "strict" in entry else entry.get("score")
+        )
+        if strict_val is None or strict_val < threshold:
+            wanted_dims.add(key)
+    return unscored_dims, stale_dims_all, wanted_dims
+
+
+def _subjective_display_by_dim(state: StateModel) -> dict[str, str]:
+    dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
+    entries = all_subjective_entries(
+        cast(dict[str, Any], state), dim_scores=dim_scores
+    )
+    display_by_dim: dict[str, str] = {}
+    for entry in entries:
+        name = str(entry.get("name", "")).strip()
+        if not name:
+            continue
+        dim_key = _canonical_subjective_dimension_key(name)
+        display_by_dim.setdefault(dim_key, name)
+        for cli_key in entry.get("cli_keys", []):
+            key = str(cli_key).strip().lower()
+            if key:
+                display_by_dim.setdefault(key, name)
+    return display_by_dim
 
 
 def build_subjective_items(
@@ -311,101 +303,37 @@ def build_subjective_items(
     # caller gets no placeholders; persisted requests stay unpresented.
     if subjective_synthesis_suppressed(state):
         return []
-    from amussis.engine.plan_triage import (
-        current_stale_ids,
-        current_under_target_ids,
-        current_unscored_ids,
+    from amussis.engine.plan_ops import (
+        lifecycle_scan_count,
+        subjective_review_completed_for_scan,
     )
-    from amussis.engine.plan_ops import lifecycle_scan_count, subjective_review_completed_for_scan
-    from amussis.engine.state_api import is_assessment_request
 
     # A trusted import marks review complete for this scan; honor the
     # marker for synthesis, while persisted requests stay authoritative.
-    review_completed = plan is not None and subjective_review_completed_for_scan(plan, scan_count=lifecycle_scan_count(state))
+    review_completed = plan is not None and subjective_review_completed_for_scan(
+        plan, scan_count=lifecycle_scan_count(state)
+    )
 
-    unscored_ids = current_unscored_ids(state)
-    stale_ids = current_stale_ids(state)
-    under_target_ids = current_under_target_ids(state, target_strict=threshold)
-    unscored_dims = {
-        issue_id.removeprefix("subjective::")
-        for issue_id in unscored_ids
-        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
-    }
-    # Stale re-surfaces only when below target (or scoreless); that
-    # check runs on projected entries (under-target ids exclude stale).
-    stale_dims_all = {
-        issue_id.removeprefix("subjective::")
-        for issue_id in stale_ids
-        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
-    }
-    under_target_dims = {
-        issue_id.removeprefix("subjective::")
-        for issue_id in under_target_ids
-        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
-    }
-    wanted_dims = unscored_dims | under_target_dims
-
-    for entry in all_subjective_entries(
-        cast(dict[str, Any], state),
-        dim_scores=coerce_mapping(state.get("dimension_scores")) or {},
-    ):
-        key = _canonical_subjective_dimension_key(str(entry.get("name", "")))
-        if key not in stale_dims_all:
-            continue
-        strict_val = coerce_percent(
-            entry["strict"] if "strict" in entry else entry.get("score")
-        )
-        if strict_val is None or strict_val < threshold:
-            wanted_dims.add(key)
+    unscored_dims, stale_dims_all, wanted_dims = _subjective_dimension_sets(
+        state, threshold
+    )
     skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
     # Persisted open requests pass through below even when no dimension
     # is currently wanted (their persisted reason splits the lanes);
     # only synthesis is gated by ``wanted_dims``. With neither wanted
     # dimensions nor a presented persisted request, skip the rest.
-    if not wanted_dims and not any(
-        isinstance(issue, dict)
-        and is_assessment_request(issue)
-        and issue.get("status") in {None, Status.OPEN}
-        and str(issue_id) not in skipped_ids
-        for issue_id, issue in (issues or {}).items()
-    ):
+    if not wanted_dims and not _has_open_persisted_request(issues, skipped_ids):
         return []
 
-    dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
-    entries = all_subjective_entries(
-        cast(dict[str, Any], state), dim_scores=dim_scores
-    )
-    display_by_dim: dict[str, str] = {}
-    for entry in entries:
-        name = str(entry.get("name", "")).strip()
-        if not name:
-            continue
-        dim_key = _canonical_subjective_dimension_key(name)
-        display_by_dim.setdefault(dim_key, name)
-        for cli_key in entry.get("cli_keys", []):
-            key = str(cli_key).strip().lower()
-            if key:
-                display_by_dim.setdefault(key, name)
-
-    existing_dims: set[str] = set()
-    items: list[WorkQueueItem] = []
+    display_by_dim = _subjective_display_by_dim(state)
     subjective_scores = subjective_strict_scores(state)
-    for issue_id, issue in (issues or {}).items():
-        if not isinstance(issue, dict) or not is_assessment_request(issue):
-            continue
-        if issue.get("status") not in {None, Status.OPEN}:
-            continue
-        if str(issue_id) in skipped_ids:
-            continue
-        detail = coerce_mapping(issue.get("detail"))
-        dimension = str(detail.get("dimension", "")).strip().lower()
-        if dimension:
-            existing_dims.add(dimension)
-        items.append(
-            _enriched_persisted_request(
-                state, issue_id, issue, unscored_dims, subjective_scores
-            )
-        )
+    items, existing_dims = _collect_persisted_requests(
+        state,
+        issues,
+        skipped_ids=skipped_ids,
+        unscored_dims=unscored_dims,
+        subjective_scores=subjective_scores,
+    )
 
     covered_revisions, legacy_latest_audit_ts = same_cycle_assessment_coverage(
         cast(dict[str, Any], state),
@@ -421,58 +349,21 @@ def build_subjective_items(
     # Synthesis runs even past the completion marker: same-cycle
     # coverage decides per dimension, so a marker covering only some
     # dimensions must not hide still-owed ones.
-    for dim_key in sorted(wanted_dims - existing_dims):
-        if review_completed:
-            # Past the marker, synthesize only a proven-owed stale dim;
-            # without exact coverage the completed review stands.
-            payload = coerce_mapping(
-                coerce_mapping(state.get("subjective_assessments")).get(dim_key)
-            )
-            assessed_at = str(payload.get("assessed_at", "")).strip()
-            refresh_reason = str(payload.get("refresh_reason", "")).strip()
-            proven_owed = dim_key in stale_dims_all and (
-                payload.get("placeholder")
-                or payload.get("provisional_override")
-                or not refresh_reason.startswith("review_issue_")
-                or (
-                    bool(covered_revisions)
-                    and assessed_at not in covered_revisions.get(dim_key, set())
-                )
-            )
-            if not proven_owed and dim_key not in unscored_dims:
-                continue
-        if _suppressed_same_cycle_refresh(
-            state=cast(dict[str, Any], state),
-            dimension_key=dim_key,
-            stale=dim_key in stale_dims_all,
-            current_phase=current_phase,
+    items.extend(
+        _synthesized_subjective_items(
+            state,
+            wanted_dims=wanted_dims,
+            existing_dims=existing_dims,
+            unscored_dims=unscored_dims,
+            stale_dims_all=stale_dims_all,
+            review_completed=review_completed,
             covered_revisions=covered_revisions,
             legacy_latest_audit_ts=legacy_latest_audit_ts,
-        ):
-            continue
-        request_id = f"subjective_review::.::{dim_key}"
-        if request_id in skipped_ids:
-            continue
-        display = display_by_dim.get(dim_key, dim_key)
-        is_initial = dim_key in unscored_dims
-        reason = "unassessed" if is_initial else "stale"
-        item: WorkQueueItem = {
-            "id": request_id,
-            "detector": "subjective_review",
-            "file": ".",
-            "tier": 4,
-            "confidence": "low",
-            "status": Status.OPEN,
-            "kind": "issue",
-            "summary": (
-                f"{display} — no assessment on record, run `amussis review --prepare`"
-                if is_initial
-                else f"{display} — re-review recommended"
-            ),
-            "detail": {"dimension": dim_key, "reason": reason},
-            "initial_review": is_initial,
-        }
-        items.append(item)
+            current_phase=current_phase,
+            display_by_dim=display_by_dim,
+            skipped_ids=skipped_ids,
+        )
+    )
     return items
 
 

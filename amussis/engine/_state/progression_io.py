@@ -8,6 +8,7 @@ serializes on.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -99,61 +100,57 @@ def append_progression_event(
     line = json.dumps(event, separators=(",", ":"), default=str) + "\n"
     _refuse_symlinked_progression_path(target)
 
-    lock_fd: int | None = None
     lock_path = target.with_suffix(".jsonl.lock")
+    lock_fd = _try_acquire_progression_lock(
+        lock_path, event, quiet_lock_warning
+    )
     try:
-        lock_fd = _open_lock_file(lock_path)
-        _acquire_lock(lock_fd)
-    except Exception:
-        if lock_fd is not None:
-            _safe_close(lock_fd)
-            lock_fd = None
-        if lock_path.is_symlink():
-            raise OSError(
-                f"Refusing to follow symlinked progression lock: {lock_path}"
-            ) from None
-        log_lock = logger.debug if quiet_lock_warning else logger.warning
-        log_lock(
-            "Could not acquire progression lock for %s — appending without lock",
-            event.get("event_type", "unknown"),
-        )
-
-    try:
-        _refuse_symlinked_progression_path(target)
-        flags = os.O_CREAT | os.O_APPEND | os.O_RDWR
-        nofollow = getattr(os, "O_NOFOLLOW", 0)
-        if nofollow:
-            flags |= nofollow
-        fd = os.open(str(target), flags, 0o600)
-        try:
-            size = os.fstat(fd).st_size
-            if size > 0:
-                os.lseek(fd, size - 1, os.SEEK_SET)
-                if os.read(fd, 1) != b"\n":
-                    os.lseek(fd, 0, os.SEEK_END)
-                    os.write(fd, b"\n")
-            os.lseek(fd, 0, os.SEEK_END)
-            os.write(fd, line.encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        _append_progression_line(target, line)
     finally:
         if lock_fd is not None:
             _release_lock(lock_fd)
             _safe_close(lock_fd)
 
+    _maybe_trim_progression(target, event)
+
+
+def _append_progression_line(target: Path, line: str) -> None:
+    """Append one complete line with O_APPEND semantics and an fsync."""
+    _refuse_symlinked_progression_path(target)
+    flags = os.O_CREAT | os.O_APPEND | os.O_RDWR
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        flags |= nofollow
+    fd = os.open(str(target), flags, 0o600)
+    try:
+        size = os.fstat(fd).st_size
+        if size > 0:
+            os.lseek(fd, size - 1, os.SEEK_SET)
+            if os.read(fd, 1) != b"\n":
+                os.lseek(fd, 0, os.SEEK_END)
+                os.write(fd, b"\n")
+        os.lseek(fd, 0, os.SEEK_END)
+        os.write(fd, line.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _maybe_trim_progression(target: Path, event: dict[str, Any]) -> None:
+    """Trim on every 50th scan, warning instead of failing the append."""
     scan_count = event.get("scan_count")
-    if isinstance(scan_count, int) and scan_count > 0 and scan_count % 50 == 0:
-        try:
-            _trim_if_needed(target)
-        except OSError as exc:
-            # The event is already durably appended; a failed trim is log
-            # maintenance degrading, not an append failure.  Propagating it
-            # would let callers mislabel it as a lost event (or swallow it in
-            # their best-effort except), so it surfaces here as its own warning.
-            logger.warning(
-                "Progression trim failed after a successful append: %s", exc
-            )
+    if not (isinstance(scan_count, int) and scan_count > 0 and scan_count % 50 == 0):
+        return
+    try:
+        _trim_if_needed(target)
+    except OSError as exc:
+        # The event is already durably appended; a failed trim is log
+        # maintenance degrading, not an append failure.  Propagating it
+        # would let callers mislabel it as a lost event (or swallow it in
+        # their best-effort except), so it surfaces here as its own warning.
+        logger.warning(
+            "Progression trim failed after a successful append: %s", exc
+        )
 
 
 def _refuse_symlinked_progression_path(target: Path) -> None:
@@ -212,11 +209,7 @@ def _trim_if_needed(path: Path, max_lines: int = _MAX_LINES) -> None:
     lock_fd = _open_lock_file(path.with_suffix(".jsonl.lock"))
     try:
         _acquire_lock(lock_fd)
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.readlines()
-        if len(lines) <= max_lines:
-            return
-        safe_write_text(path, "".join(lines[-max_lines:]))
+        _trim_locked(path, max_lines)
     except OSError as exc:
         logger.warning("Progression trim failed: %s", exc)
         raise
@@ -225,7 +218,19 @@ def _trim_if_needed(path: Path, max_lines: int = _MAX_LINES) -> None:
         _safe_close(lock_fd)
 
 
+def _trim_locked(path: Path, max_lines: int) -> None:
+    """Keep the last *max_lines* while the advisory lock is held."""
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.readlines()
+    if len(lines) > max_lines:
+        safe_write_text(path, "".join(lines[-max_lines:]))
+
+
 _LOCK_TIMEOUT = 2.0
+
+_LOCK_FALLBACK_MESSAGE = (
+    "Could not acquire progression lock for %s — appending without lock"
+)
 
 
 _LOCK_RETRY_ERRNOS = frozenset({
@@ -233,6 +238,33 @@ _LOCK_RETRY_ERRNOS = frozenset({
     getattr(__import__("errno"), "EAGAIN", 11),
     getattr(__import__("errno"), "EDEADLK", 35),
 })
+
+
+def _try_acquire_progression_lock(
+    lock_path: Path,
+    event: dict[str, Any],
+    quiet_lock_warning: bool,
+) -> int | None:
+    """Open and lock the sidecar; degrade to an unlocked append if refused."""
+    lock_fd: int | None = None
+    try:
+        lock_fd = _open_lock_file(lock_path)
+        _acquire_lock(lock_fd)
+    except Exception:
+        if lock_fd is not None:
+            _safe_close(lock_fd)
+            lock_fd = None
+        if lock_path.is_symlink():
+            raise OSError(
+                f"Refusing to follow symlinked progression lock: {lock_path}"
+            ) from None
+        event_type = event.get("event_type", "unknown")
+        if quiet_lock_warning:
+            logger.debug(_LOCK_FALLBACK_MESSAGE, event_type)
+            return None
+        logger.warning(_LOCK_FALLBACK_MESSAGE, event_type)
+        return None
+    return lock_fd
 
 
 def _acquire_lock(lock_fd: int) -> None:
@@ -257,22 +289,31 @@ def _acquire_lock(lock_fd: int) -> None:
 
 
 def _release_lock(lock_fd: int) -> None:
-    try:
+    with contextlib.suppress(OSError):
         if sys.platform == "win32":
             import msvcrt
             msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
-    except OSError:
-        pass
 
 
 def _safe_close(fd: int) -> None:
-    try:
+    with contextlib.suppress(OSError):
         os.close(fd)
-    except OSError:
-        pass
+
+
+def _recordable_command_attempt_target(state_dir: Path | None) -> Path | None:
+    """Return the progression path only when its state dir is safe to write."""
+    target_dir = Path(state_dir) if state_dir is not None else progression_path().parent
+    if not target_dir.is_dir() or target_dir.is_symlink():
+        return None
+    target = target_dir / "progression.jsonl"
+    if target.is_symlink():
+        return None
+    if target.with_suffix(".jsonl.lock").is_symlink():
+        return None
+    return target
 
 
 def record_command_attempt(
@@ -305,13 +346,8 @@ def record_command_attempt(
     try:
         if not isinstance(command, str) or not command:
             return
-        target_dir = Path(state_dir) if state_dir is not None else progression_path().parent
-        if not target_dir.is_dir() or target_dir.is_symlink():
-            return
-        target = target_dir / "progression.jsonl"
-        if target.is_symlink():
-            return
-        if target.with_suffix(".jsonl.lock").is_symlink():
+        target = _recordable_command_attempt_target(state_dir)
+        if target is None:
             return
         append_progression_event(
             build_command_attempt_event(
@@ -327,6 +363,15 @@ def record_command_attempt(
         )
     except Exception as exc:  # observability never breaks the product
         logger.debug("command_attempt observability write failed: %s", exc)
+        return
+
+
+def _execution_entry_since(entry: dict[str, Any], since: str | None) -> bool:
+    """Return whether *entry* falls at or after *since* (or no cutoff is set)."""
+    if not since:
+        return True
+    timestamp = entry.get("timestamp", "")
+    return not (isinstance(timestamp, str) and timestamp < since)
 
 
 def execution_log_ids_since(
@@ -339,14 +384,15 @@ def execution_log_ids_since(
     for entry in coerce_sequence(plan.get("execution_log")):
         if not isinstance(entry, dict):
             continue
-        ts = entry.get("timestamp", "")
-        if since and isinstance(ts, str) and ts < since:
+        if not _execution_entry_since(entry, since):
             continue
         action = entry.get("action", "")
         ids = coerce_sequence(entry.get("issue_ids"))
-        if action in ("resolve", "done") and ids:
+        if not ids:
+            continue
+        if action in ("resolve", "done"):
             resolved.extend(ids)
-        elif action == "skip" and ids:
+        elif action == "skip":
             skipped.extend(ids)
     return resolved, skipped
 

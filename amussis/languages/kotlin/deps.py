@@ -37,6 +37,7 @@ _DECLARATION_RE = re.compile(r"\b(class|interface|object|fun|val|var|typealias)\
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
 _PRIVATE_RE = re.compile(r"\bprivate\b")
 _DECLARATION_NOISE = frozenset({"class", "interface", "object", "fun", "val", "var"})
+_TYPE_DECLARATION_KEYWORDS = frozenset({"class", "interface", "object", "typealias"})
 
 _MANIFEST_NAME = "AndroidManifest.xml"
 _MANIFEST_SKIP_DIRS = frozenset({"build", ".gradle", ".git", ".idea", "node_modules"})
@@ -100,6 +101,47 @@ def _keep_newlines(chunk: str) -> str:
     return "".join("\n" if ch == "\n" else " " for ch in chunk)
 
 
+def _template_expression_end(text: str, start: int) -> int:
+    depth = 1
+    index = start
+    length = len(text)
+    while index < length and depth:
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+        index += 1
+    return index
+
+
+def _append_string_template(text: str, start: int, out: list[str]) -> int | None:
+    """Blank one string template at ``start`` and return the next index."""
+    if start + 1 >= len(text):
+        return None
+    if text[start + 1] == "{":
+        end = _template_expression_end(text, start + 2)
+        out.append(" " + strip_comments_and_strings(text[start + 2 : end - 1]) + " ")
+        return end
+    match = _IDENTIFIER_RE.match(text, start + 1)
+    if match:
+        out.append(" " + match.group(0) + " ")
+        return match.end()
+    return None
+
+
+def _skip_string_char(text: str, index: int, raw: bool, out: list[str]) -> int:
+    """Blank one non-closing character of a string literal."""
+    c = text[index]
+    if c == "\\" and not raw:
+        return index + 2
+    if c == "$":
+        advanced = _append_string_template(text, index, out)
+        if advanced is not None:
+            return advanced
+    out.append("\n" if c == "\n" else "")
+    return index + 1
+
+
 def _skip_string(text: str, start: int, out: list[str]) -> int:
     """Copy a string literal as blanks plus its template expressions."""
     n = len(text)
@@ -110,30 +152,7 @@ def _skip_string(text: str, start: int, out: list[str]) -> int:
     while i < n:
         if text.startswith(quote, i):
             return i + len(quote)
-        c = text[i]
-        if c == "\\" and not raw:
-            i += 2
-            continue
-        if c == "$" and i + 1 < n:
-            if text[i + 1] == "{":
-                depth = 1
-                j = i + 2
-                while j < n and depth:
-                    if text[j] == "{":
-                        depth += 1
-                    elif text[j] == "}":
-                        depth -= 1
-                    j += 1
-                out.append(" " + strip_comments_and_strings(text[i + 2 : j - 1]) + " ")
-                i = j
-                continue
-            match = _IDENTIFIER_RE.match(text, i + 1)
-            if match:
-                out.append(" " + match.group(0) + " ")
-                i = match.end()
-                continue
-        out.append("\n" if c == "\n" else "")
-        i += 1
+        i = _skip_string_char(text, i, raw, out)
     return n
 
 
@@ -141,24 +160,34 @@ def _unquote(name: str) -> str:
     return name.replace("`", "")
 
 
-def _declared_name(rest: str, keyword: str) -> str | None:
-    """Return the name declared by a top-level line after its keyword."""
-    if keyword in {"class", "interface", "object", "typealias"}:
-        for word in _IDENTIFIER_RE.findall(rest):
-            if word not in _DECLARATION_NOISE:
-                return word
-        return None
-    head = rest
-    if head.lstrip().startswith("<"):
-        depth = 0
-        for idx, ch in enumerate(head):
-            if ch == "<":
-                depth += 1
-            elif ch == ">":
-                depth -= 1
-                if depth == 0:
-                    head = head[idx + 1 :]
-                    break
+def _type_parameter_end(head: str) -> int:
+    depth = 0
+    for index, ch in enumerate(head):
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return 0
+
+
+def _strip_type_parameters(head: str) -> str:
+    if not head.lstrip().startswith("<"):
+        return head
+    end = _type_parameter_end(head)
+    return head[end:] if end else head
+
+
+def _declared_type_name(rest: str) -> str | None:
+    for word in _IDENTIFIER_RE.findall(rest):
+        if word not in _DECLARATION_NOISE:
+            return word
+    return None
+
+
+def _declared_value_name(rest: str) -> str | None:
+    head = _strip_type_parameters(rest)
     cut = len(head)
     for stop in "(:={":
         pos = head.find(stop)
@@ -167,6 +196,24 @@ def _declared_name(rest: str, keyword: str) -> str | None:
     words = _IDENTIFIER_RE.findall(head[:cut])
     words = [w for w in words if w not in _DECLARATION_NOISE]
     return words[-1] if words else None
+
+
+def _declared_name(rest: str, keyword: str) -> str | None:
+    """Return the name declared by a top-level line after its keyword."""
+    if keyword in _TYPE_DECLARATION_KEYWORDS:
+        return _declared_type_name(rest)
+    return _declared_value_name(rest)
+
+
+def _top_level_declaration_name(line: str) -> str | None:
+    match = _DECLARATION_RE.search(line)
+    if match is None:
+        return None
+    if line.lstrip().startswith(("import ", "package ")):
+        return None
+    if _PRIVATE_RE.search(line, 0, match.start()):
+        return None
+    return _declared_name(line[match.end() :], match.group(1))
 
 
 def top_level_names(code: str) -> set[str]:
@@ -179,15 +226,9 @@ def top_level_names(code: str) -> set[str]:
     depth = 0
     for line in code.splitlines():
         if depth == 0:
-            match = _DECLARATION_RE.search(line)
-            if (
-                match
-                and not line.lstrip().startswith(("import ", "package "))
-                and not _PRIVATE_RE.search(line, 0, match.start())
-            ):
-                name = _declared_name(line[match.end() :], match.group(1))
-                if name:
-                    names.add(name)
+            name = _top_level_declaration_name(line)
+            if name:
+                names.add(name)
         depth += line.count("{") + line.count("(") - line.count("}") - line.count(")")
         depth = max(depth, 0)
     return names
@@ -258,65 +299,105 @@ def _find_android_files(root: Path) -> tuple[list[Path], list[Path]]:
     return manifests, build_files
 
 
+def _manifest_namespaces(build_files: list[Path]) -> set[str]:
+    namespaces: set[str] = set()
+    for build_file in build_files:
+        namespaces.update(_GRADLE_NAMESPACE_RE.findall(read_file_text(str(build_file)) or ""))
+    return namespaces
+
+
+def _manifest_bases(text: str, namespaces: set[str]) -> set[str]:
+    bases = set(namespaces)
+    package = _MANIFEST_PACKAGE_RE.search(text)
+    if package:
+        bases.add(package.group(1))
+    return bases
+
+
+def _component_candidates(name: str, bases: set[str]) -> set[str]:
+    if name.startswith("."):
+        return {base + name for base in bases}
+    if "." not in name:
+        return {f"{base}.{name}" for base in bases}
+    return {name}
+
+
+def _component_entry_files(name: str, bases: set[str], index: _SymbolIndex) -> set[str]:
+    found: set[str] = set()
+    for candidate in _component_candidates(name, bases):
+        found |= index.by_fqn.get(candidate, set())
+    return found
+
+
 def manifest_entrypoints(root: Path, index: _SymbolIndex) -> set[str]:
     """Files declaring classes that an Android manifest registers."""
     manifests, build_files = _find_android_files(root)
     if not manifests:
         return set()
-    namespaces: set[str] = set()
-    for build_file in build_files:
-        namespaces.update(_GRADLE_NAMESPACE_RE.findall(read_file_text(str(build_file)) or ""))
+    namespaces = _manifest_namespaces(build_files)
     entry_files: set[str] = set()
     for manifest in manifests:
         text = read_file_text(str(manifest)) or ""
-        bases = set(namespaces)
-        package = _MANIFEST_PACKAGE_RE.search(text)
-        if package:
-            bases.add(package.group(1))
+        bases = _manifest_bases(text, namespaces)
         for name in _MANIFEST_COMPONENT_RE.findall(text):
-            if name.startswith("."):
-                candidates = {base + name for base in bases}
-            elif "." not in name:
-                candidates = {f"{base}.{name}" for base in bases}
-            else:
-                candidates = {name}
-            for candidate in candidates:
-                entry_files |= index.by_fqn.get(candidate, set())
+            entry_files |= _component_entry_files(name, bases, index)
     return entry_files
+
+
+def _load_kotlin_files(file_list: list[str]) -> list[_KotlinFile]:
+    files: list[_KotlinFile] = []
+    for filepath in file_list:
+        text = read_file_text(filepath)
+        if text is not None:
+            files.append(_KotlinFile(filepath, text))
+    return files
+
+
+def _file_targets(kf: _KotlinFile, index: _SymbolIndex) -> set[str]:
+    targets: set[str] = set()
+    for qualified in kf.imports:
+        targets |= index.resolve(qualified)
+    for package in [kf.package, *kf.star_imports]:
+        targets |= index.used_from_package(package, kf.identifiers)
+    for star in kf.star_imports:
+        if star in index.by_fqn:
+            targets |= index.by_fqn[star]
+    targets.discard(kf.path)
+    return targets
+
+
+def _link_import_edges(
+    kf: _KotlinFile, targets: set[str], graph: dict[str, dict[str, Any]]
+) -> None:
+    for target in targets:
+        if target in graph:
+            graph[kf.path]["imports"].add(target)
+            graph[target]["importers"].add(kf.path)
+
+
+def _mark_entrypoints(
+    root: Path, index: _SymbolIndex, graph: dict[str, dict[str, Any]]
+) -> None:
+    for entry_file in manifest_entrypoints(root, index):
+        if entry_file in graph:
+            graph[entry_file]["importers"].add(ENTRYPOINT_IMPORTER)
+
+
+def _finalize_graph(graph: dict[str, dict[str, Any]]) -> None:
+    for data in graph.values():
+        data["import_count"] = len(data["imports"])
+        data["importer_count"] = len(data["importers"])
 
 
 def build_kotlin_dep_graph(path: Path, file_list: list[str]) -> dict[str, dict[str, Any]]:
     """Build ``{file: {imports, importers, import_count, importer_count}}``."""
     graph: dict[str, dict[str, Any]] = {f: {"imports": set(), "importers": set()} for f in file_list}
-    files = []
-    for filepath in file_list:
-        text = read_file_text(filepath)
-        if text is not None:
-            files.append(_KotlinFile(filepath, text))
+    files = _load_kotlin_files(file_list)
     index = _SymbolIndex(files)
-
     for kf in files:
-        targets: set[str] = set()
-        for qualified in kf.imports:
-            targets |= index.resolve(qualified)
-        for package in [kf.package, *kf.star_imports]:
-            targets |= index.used_from_package(package, kf.identifiers)
-        for star in kf.star_imports:
-            if star in index.by_fqn:
-                targets |= index.by_fqn[star]
-        targets.discard(kf.path)
-        for target in targets:
-            if target in graph:
-                graph[kf.path]["imports"].add(target)
-                graph[target]["importers"].add(kf.path)
-
-    for entry_file in manifest_entrypoints(Path(path), index):
-        if entry_file in graph:
-            graph[entry_file]["importers"].add(ENTRYPOINT_IMPORTER)
-
-    for data in graph.values():
-        data["import_count"] = len(data["imports"])
-        data["importer_count"] = len(data["importers"])
+        _link_import_edges(kf, _file_targets(kf, index), graph)
+    _mark_entrypoints(Path(path), index, graph)
+    _finalize_graph(graph)
     return graph
 
 

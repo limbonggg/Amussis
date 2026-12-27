@@ -13,6 +13,33 @@ from amussis.base.discovery.file_paths import rel_to_project
 _VIOLATION_METHODS = frozenset({"get", "setdefault", "pop"})
 _GENERIC_INT_VALUES: frozenset[object] = frozenset({0, 1, 2, 3, -1})
 _EQUALITY_OPS: tuple[type[ast.AST], ...] = (ast.Eq, ast.NotEq)
+_ENUM_BASES = frozenset({"StrEnum", "IntEnum", "Enum"})
+_TYPED_DICT_BASES = frozenset({"TypedDict"})
+_NAMED_TUPLE_BASES = frozenset({"NamedTuple"})
+
+
+def _is_named(expr: ast.expr, name: str) -> bool:
+    return isinstance(expr, ast.Name) and expr.id == name
+
+
+def _base_matches(base: ast.expr, names: frozenset[str]) -> bool:
+    if isinstance(base, ast.Name):
+        return base.id in names
+    if isinstance(base, ast.Attribute):
+        return base.attr in names
+    return False
+
+
+def _class_has_base(node: ast.ClassDef, names: frozenset[str]) -> bool:
+    return any(_base_matches(base, names) for base in node.bases)
+
+
+def _typed_dict_fields(node: ast.ClassDef) -> set[str]:
+    fields: set[str] = set()
+    for child in node.body:
+        if isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name):
+            fields.add(child.target.id)
+    return fields
 
 
 def _collect_typed_dict_defs(
@@ -22,50 +49,89 @@ def _collect_typed_dict_defs(
     for node in ast.walk(tree):
         if not isinstance(node, ast.ClassDef):
             continue
-        is_typed_dict = any(
-            (isinstance(base, ast.Name) and base.id == "TypedDict")
-            or (isinstance(base, ast.Attribute) and base.attr == "TypedDict")
-            for base in node.bases
-        )
-        if not is_typed_dict:
+        if not _class_has_base(node, _TYPED_DICT_BASES):
             continue
-        fields: set[str] = set()
-        for child in node.body:
-            if isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name):
-                fields.add(child.target.id)
+        fields = _typed_dict_fields(node)
         if fields:
             accumulator[node.name] = fields
+
+
+def _enum_members(node: ast.ClassDef) -> dict[str, object]:
+    members: dict[str, object] = {}
+    for child in node.body:
+        if not isinstance(child, ast.Assign):
+            continue
+        if not isinstance(child.value, ast.Constant):
+            continue
+        for target in child.targets:
+            if isinstance(target, ast.Name):
+                members[target.id] = child.value.value
+    return members
 
 
 def _collect_enum_defs(
     parsed_trees: dict[str, ast.Module],
 ) -> dict[tuple[str, str], dict]:
     """Find StrEnum/IntEnum/Enum class defs."""
-    enum_bases = {"StrEnum", "IntEnum", "Enum"}
     result: dict[tuple[str, str], dict] = {}
     for filepath, tree in parsed_trees.items():
         rpath = rel_to_project(filepath)
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
-            is_enum = any(
-                (isinstance(base, ast.Name) and base.id in enum_bases)
-                or (isinstance(base, ast.Attribute) and base.attr in enum_bases)
-                for base in node.bases
-            )
-            if not is_enum:
+            if not _class_has_base(node, _ENUM_BASES):
                 continue
-            members: dict[str, object] = {}
-            for child in node.body:
-                if isinstance(child, ast.Assign):
-                    for target in child.targets:
-                        if isinstance(target, ast.Name) and isinstance(
-                            child.value, ast.Constant
-                        ):
-                            members[target.id] = child.value.value
+            members = _enum_members(node)
             if members:
                 result[(rpath, node.name)] = {"file": rpath, "members": members}
     return result
+
+
+def _class_field_count(node: ast.ClassDef) -> int:
+    return sum(1 for child in node.body if isinstance(child, ast.AnnAssign))
+
+
+def _has_frozen_keyword(call: ast.Call) -> bool:
+    for kw in call.keywords:
+        if (
+            kw.arg == "frozen"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is True
+        ):
+            return True
+    return False
+
+
+def _is_dataclass_ref(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Name):
+        return expr.id == "dataclass"
+    if isinstance(expr, ast.Attribute):
+        return expr.attr == "dataclass"
+    return False
+
+
+def _dataclass_decorator_flags(decorators: list[ast.expr]) -> tuple[bool, bool]:
+    for decorator in decorators:
+        if isinstance(decorator, ast.Call):
+            target = decorator.func
+            is_frozen = _has_frozen_keyword(decorator)
+        else:
+            target = decorator
+            is_frozen = False
+        if _is_dataclass_ref(target):
+            return True, is_frozen
+    return False, False
+
+
+def _type_strategy(node: ast.ClassDef) -> str | None:
+    if _class_has_base(node, _TYPED_DICT_BASES):
+        return "TypedDict"
+    if _class_has_base(node, _NAMED_TUPLE_BASES):
+        return "NamedTuple"
+    is_dataclass, is_frozen = _dataclass_decorator_flags(node.decorator_list)
+    if not is_dataclass:
+        return None
+    return "frozen_dataclass" if is_frozen else "dataclass"
 
 
 def _census_type_strategies(
@@ -83,50 +149,16 @@ def _census_type_strategies(
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
-            field_count = sum(1 for child in node.body if isinstance(child, ast.AnnAssign))
-            entry = {"name": node.name, "file": rpath, "field_count": field_count}
-
-            if any(
-                (isinstance(base, ast.Name) and base.id == "TypedDict")
-                or (isinstance(base, ast.Attribute) and base.attr == "TypedDict")
-                for base in node.bases
-            ):
-                strategies["TypedDict"].append(entry)
+            strategy = _type_strategy(node)
+            if strategy is None:
                 continue
-
-            if any(
-                (isinstance(base, ast.Name) and base.id == "NamedTuple")
-                or (isinstance(base, ast.Attribute) and base.attr == "NamedTuple")
-                for base in node.bases
-            ):
-                strategies["NamedTuple"].append(entry)
-                continue
-
-            for decorator in node.decorator_list:
-                is_dataclass = False
-                is_frozen = False
-                if isinstance(decorator, ast.Name) and decorator.id == "dataclass":
-                    is_dataclass = True
-                elif isinstance(decorator, ast.Attribute) and decorator.attr == "dataclass":
-                    is_dataclass = True
-                elif isinstance(decorator, ast.Call):
-                    func = decorator.func
-                    if (isinstance(func, ast.Name) and func.id == "dataclass") or (
-                        isinstance(func, ast.Attribute) and func.attr == "dataclass"
-                    ):
-                        is_dataclass = True
-                        for kw in decorator.keywords:
-                            if (
-                                kw.arg == "frozen"
-                                and isinstance(kw.value, ast.Constant)
-                                and kw.value.value is True
-                            ):
-                                is_frozen = True
-                if is_dataclass:
-                    key = "frozen_dataclass" if is_frozen else "dataclass"
-                    strategies[key].append(entry)
-                    break
-
+            strategies[strategy].append(
+                {
+                    "name": node.name,
+                    "file": rpath,
+                    "field_count": _class_field_count(node),
+                }
+            )
     return {name: items for name, items in strategies.items() if items}
 
 
@@ -151,15 +183,13 @@ def _is_dict_str_any(annotation: ast.expr) -> bool:
     """Check if annotation is ``dict[str, Any]``."""
     if not isinstance(annotation, ast.Subscript):
         return False
-    if not (isinstance(annotation.value, ast.Name) and annotation.value.id == "dict"):
+    if not _is_named(annotation.value, "dict"):
         return False
     sl = annotation.slice
-    if isinstance(sl, ast.Tuple) and len(sl.elts) == 2:
-        first, second = sl.elts
-        if isinstance(first, ast.Name) and first.id == "str":
-            if isinstance(second, ast.Name) and second.id == "Any":
-                return True
-    return False
+    if not isinstance(sl, ast.Tuple) or len(sl.elts) != 2:
+        return False
+    first, second = sl.elts
+    return _is_named(first, "str") and _is_named(second, "Any")
 
 
 def _guess_alternative(param_name: str, typed_dict_names: set[str]) -> str | None:

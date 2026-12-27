@@ -10,13 +10,14 @@ from amussis.engine.plan_triage import (
 )
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.coercions import coerce_mapping
+from .primitives import unclustered_issue_ids
 
 
 def _print_progress(plan: dict, open_issues: dict) -> None:
     """Show cluster state and unclustered issues."""
     clusters = coerce_mapping(plan.get("clusters"))
     _print_active_clusters(clusters)
-    unclustered = _collect_unclustered_issues(
+    unclustered = unclustered_issue_ids(
         clusters, open_issues, dispositioned_skip_ids(plan)
     )
     _print_unclustered_issues(plan, open_issues, unclustered)
@@ -50,20 +51,6 @@ def _cluster_tag_summary(cluster: dict) -> str:
     elif not auto:
         tags.append("no steps")
     return f" [{', '.join(tags)}]"
-
-
-def _collect_unclustered_issues(
-    clusters: dict[str, dict], open_issues: dict, skipped_ids: set[str]
-) -> list[str]:
-    """Return issue IDs neither attached to any cluster nor finally skipped."""
-    all_clustered: set[str] = set()
-    for cluster in clusters.values():
-        all_clustered.update(cluster_issue_ids(cluster))
-    return [
-        issue_id
-        for issue_id in open_issues
-        if issue_id not in all_clustered and issue_id not in skipped_ids
-    ]
 
 
 def _print_unclustered_issues(

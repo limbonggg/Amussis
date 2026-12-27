@@ -8,6 +8,7 @@ import logging
 import os
 from importlib import metadata as importlib_metadata
 from pathlib import Path
+from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView
@@ -143,6 +144,59 @@ def _refuse_symlinked_badge_path(output_path: Path) -> None:
     )
 
 
+def _badge_generation_disabled(args, config: ConfigView | None) -> bool:
+    """Return whether CLI, config, or environment disables badge generation."""
+    if getattr(args, "no_badge", False):
+        return True
+    if config is not None and not config.get("generate_scorecard", True):
+        # Raw read, not typed: the schema fallback would turn malformed falsy
+        # values (None/0) back into the default True and wrongly enable.
+        return True
+    return os.environ.get("AMUSSIS_NO_BADGE", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _configured_badge_path(config: ConfigView | None) -> Any:
+    # Raw read, not typed: the schema fallback would mask a malformed persisted
+    # path (e.g. numeric) that must fail resolution as a TypeError below.
+    return config.get("badge_path") if config is not None else None
+
+
+def _explicit_configured_badge_path(
+    configured_badge_path: Any, default_badge_path: Any,
+) -> Any:
+    if configured_badge_path and configured_badge_path != default_badge_path:
+        return configured_badge_path
+    return None
+
+
+def _select_badge_path_str(
+    args, config: ConfigView | None, default_badge_path: Any,
+) -> Any:
+    configured_badge_path = _configured_badge_path(config)
+    explicit_config_path = _explicit_configured_badge_path(
+        configured_badge_path, default_badge_path
+    )
+    return (
+        getattr(args, "badge_path", None)
+        or explicit_config_path
+        or os.environ.get("AMUSSIS_BADGE_PATH")
+        or configured_badge_path
+        or default_badge_path
+    )
+
+
+def _resolve_badge_path(path_str: Any) -> Path:
+    path = Path(path_str)
+    is_root_anchored = bool(path.root)
+    if not path.is_absolute() and not is_root_anchored:
+        path = get_project_root() / path
+    return path
+
+
 def get_badge_config(args, config: ConfigView | None = None) -> tuple[Path | None, bool]:
     """Resolve badge output path and whether badge generation is disabled.
 
@@ -153,41 +207,12 @@ def get_badge_config(args, config: ConfigView | None = None) -> tuple[Path | Non
     "unset", not an operator choice: ranking it above the env var made the env
     var unable to move the output.
     """
-    disabled = getattr(args, "no_badge", False)
-    if not disabled and config is not None:
-        # Raw read, not typed: the schema fallback would turn malformed falsy
-        # values (None/0) back into the default True and wrongly enable.
-        disabled = not config.get("generate_scorecard", True)
-    if not disabled:
-        disabled = os.environ.get("AMUSSIS_NO_BADGE", "").lower() in (
-            "1",
-            "true",
-            "yes",
-        )
-    if disabled:
+    if _badge_generation_disabled(args, config):
         return None, True
 
     default_badge_path = CONFIG_SCHEMA["badge_path"].default
-    # Raw read, not typed: the schema fallback would mask a malformed persisted
-    # path (e.g. numeric) that must fail resolution as a TypeError below.
-    configured_badge_path = config.get("badge_path") if config is not None else None
-    explicit_config_path = (
-        configured_badge_path
-        if configured_badge_path and configured_badge_path != default_badge_path
-        else None
-    )
-    path_str = (
-        getattr(args, "badge_path", None)
-        or explicit_config_path
-        or os.environ.get("AMUSSIS_BADGE_PATH")
-        or configured_badge_path
-        or default_badge_path
-    )
-    path = Path(path_str)
-    is_root_anchored = bool(path.root)
-    if not path.is_absolute() and not is_root_anchored:
-        path = get_project_root() / path
-    return path, False
+    path_str = _select_badge_path_str(args, config, default_badge_path)
+    return _resolve_badge_path(path_str), False
 
 
 def _scorecard_scope_warning(state: dict) -> str | None:

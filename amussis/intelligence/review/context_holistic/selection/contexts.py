@@ -80,6 +80,15 @@ def _canonical_directory(filepath: str) -> str | None:
     return f"{parent.as_posix()}/"
 
 
+def _record_function_style(counter: Counter, name: str) -> None:
+    if "_" in name and name.islower():
+        counter["snake_case"] += 1
+    elif name[0].islower() and any(ch.isupper() for ch in name):
+        counter["camelCase"] += 1
+    elif name[0].isupper():
+        counter["PascalCase"] += 1
+
+
 def naming_conventions_context(file_contents: dict[str, str]) -> dict[str, Any]:
     dir_styles: dict[str, Counter] = {}
     for filepath, content in file_contents.items():
@@ -88,16 +97,91 @@ def naming_conventions_context(file_contents: dict[str, str]) -> dict[str, Any]:
             continue
         counter = dir_styles.setdefault(dir_name, Counter())
         for name in _FUNC_NAME_RE.findall(content):
-            if "_" in name and name.islower():
-                counter["snake_case"] += 1
-            elif name[0].islower() and any(ch.isupper() for ch in name):
-                counter["camelCase"] += 1
-            elif name[0].isupper():
-                counter["PascalCase"] += 1
+            _record_function_style(counter, name)
     return {
         name: dict(counter.most_common(3))
         for name, counter in dir_styles.items()
         if sum(counter.values()) >= 3
+    }
+
+
+_BOILERPLATE_NAMES = frozenset({"__init__.py", "conftest.py", "setup.py", "__main__.py"})
+
+
+def _hook_imports(file_contents: dict[str, str], hook: Any) -> dict[str, set[str]]:
+    hook_imports: dict[str, set[str]] = {}
+    if not callable(hook):
+        return hook_imports
+    computed = hook(file_contents)
+    if not isinstance(computed, dict):
+        return hook_imports
+    for path, names in computed.items():
+        if isinstance(names, (list, tuple, set, frozenset)):
+            hook_imports[str(path)] = {str(name) for name in names}
+    return hook_imports
+
+
+def _collect_directory_imports(
+    file_contents: dict[str, str],
+    hook_imports: dict[str, set[str]],
+) -> dict[str, dict[str, set[str]]]:
+    dir_imports: dict[str, dict[str, set[str]]] = {}
+    for filepath, content in file_contents.items():
+        file_rel = rel_to_project(filepath)
+        canonical = PurePosixPath(file_rel)
+        if canonical.name in _BOILERPLATE_NAMES:
+            continue
+        if canonical.parent.as_posix() == ".":
+            continue
+        dir_name = f"{canonical.parent.as_posix()}/"
+        dir_imports.setdefault(dir_name, {})[file_rel] = _extract_imported_names(content)
+        if hook_imports:
+            dir_imports[dir_name][file_rel] |= hook_imports.get(
+                filepath, set()
+            ) | hook_imports.get(file_rel, set())
+    return dir_imports
+
+
+def _shared_import_patterns(
+    file_names_map: dict[str, set[str]],
+    total: int,
+) -> dict[str, int]:
+    name_counts: Counter = Counter()
+    for names in file_names_map.values():
+        for name in names:
+            name_counts[name] += 1
+    threshold = total * 0.6
+    return {name: count for name, count in name_counts.items() if count >= threshold}
+
+
+def _sibling_outliers(
+    file_names_map: dict[str, set[str]],
+    shared: dict[str, int],
+) -> list[dict[str, Any]]:
+    outliers: list[dict[str, Any]] = []
+    for file_rel, names in file_names_map.items():
+        missing = [name for name in shared if name not in names]
+        if missing:
+            outliers.append({"file": file_rel, "missing": sorted(missing)})
+    return outliers
+
+
+def _sibling_behavior_entry(file_names_map: dict[str, set[str]]) -> dict[str, Any] | None:
+    total = len(file_names_map)
+    if total < 3:
+        return None
+    shared = _shared_import_patterns(file_names_map, total)
+    if not shared:
+        return None
+    outliers = _sibling_outliers(file_names_map, shared)
+    if not outliers:
+        return None
+    return {
+        "shared_patterns": {
+            name: {"count": count, "total": total}
+            for name, count in sorted(shared.items(), key=lambda item: -item[1])
+        },
+        "outliers": sorted(outliers, key=lambda item: len(item["missing"]), reverse=True),
     }
 
 
@@ -108,56 +192,13 @@ def sibling_behavior_context(file_contents: dict[str, str], hook=None) -> dict[s
     the language (e.g. Rust ``crate::``/``super::`` uses); its names union
     with the generic python-shaped extraction per file.
     """
-    hook_imports: dict[str, set[str]] = {}
-    if callable(hook):
-        computed = hook(file_contents)
-        if isinstance(computed, dict):
-            for path, names in computed.items():
-                if isinstance(names, (list, tuple, set, frozenset)):
-                    hook_imports[str(path)] = {str(name) for name in names}
-    boilerplate_names = frozenset({"__init__.py", "conftest.py", "setup.py", "__main__.py"})
-    dir_imports: dict[str, dict[str, set[str]]] = {}
-    for filepath, content in file_contents.items():
-        file_rel = rel_to_project(filepath)
-        canonical = PurePosixPath(file_rel)
-        if canonical.name in boilerplate_names:
-            continue
-        if canonical.parent.as_posix() == ".":
-            continue
-        dir_name = f"{canonical.parent.as_posix()}/"
-        dir_imports.setdefault(dir_name, {})[file_rel] = _extract_imported_names(content)
-        if hook_imports:
-            dir_imports[dir_name][file_rel] |= hook_imports.get(
-                filepath, set()
-            ) | hook_imports.get(file_rel, set())
-
+    hook_imports = _hook_imports(file_contents, hook)
+    dir_imports = _collect_directory_imports(file_contents, hook_imports)
     sibling_behavior: dict[str, Any] = {}
     for dir_name, file_names_map in dir_imports.items():
-        total = len(file_names_map)
-        if total < 3:
-            continue
-        name_counts: Counter = Counter()
-        for names in file_names_map.values():
-            for name in names:
-                name_counts[name] += 1
-        threshold = total * 0.6
-        shared = {name: count for name, count in name_counts.items() if count >= threshold}
-        if not shared:
-            continue
-        outliers = []
-        for file_rel, names in file_names_map.items():
-            missing = [name for name in shared if name not in names]
-            if missing:
-                outliers.append({"file": file_rel, "missing": sorted(missing)})
-        if not outliers:
-            continue
-        sibling_behavior[dir_name] = {
-            "shared_patterns": {
-                name: {"count": count, "total": total}
-                for name, count in sorted(shared.items(), key=lambda item: -item[1])
-            },
-            "outliers": sorted(outliers, key=lambda item: len(item["missing"]), reverse=True),
-        }
+        entry = _sibling_behavior_entry(file_names_map)
+        if entry is not None:
+            sibling_behavior[dir_name] = entry
     return sibling_behavior
 
 
@@ -185,22 +226,36 @@ def in_allowed_files(filepath: str, allowed_files: set[str] | None) -> bool:
     return rel_to_project(filepath) in allowed_files
 
 
-def dependencies_context(
+def _is_open_cycle_issue(
+    issue: dict[str, Any],
+    allowed_files: set[str] | None,
+) -> bool:
+    if issue.get("detector") != "cycles" or issue.get("status") != "open":
+        return False
+    return in_allowed_files(issue.get("file", ""), allowed_files)
+
+
+def _open_cycle_issues(
     state: StateModel,
-    *,
-    allowed_files: set[str] | None = None,
-) -> dict[str, Any]:
-    cycle_issues = []
+    allowed_files: set[str] | None,
+) -> list[dict[str, Any]]:
+    cycle_issues: list[dict[str, Any]] = []
     raw_issues: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     issues = raw_issues if isinstance(raw_issues, dict) else {}
     for issue in issues.values():
         if not isinstance(issue, dict):
             continue
-        if issue.get("detector") != "cycles" or issue.get("status") != "open":
-            continue
-        if not in_allowed_files(issue.get("file", ""), allowed_files):
-            continue
-        cycle_issues.append(issue)
+        if _is_open_cycle_issue(issue, allowed_files):
+            cycle_issues.append(issue)
+    return cycle_issues
+
+
+def dependencies_context(
+    state: StateModel,
+    *,
+    allowed_files: set[str] | None = None,
+) -> dict[str, Any]:
+    cycle_issues = _open_cycle_issues(state, allowed_files)
     if not cycle_issues:
         return {}
     return {
@@ -210,6 +265,35 @@ def dependencies_context(
 
 
 _TEST_FILES_LIMIT = 20
+
+
+def _zone_map_pairs(zone_map: Any) -> list[tuple[Any, Any]] | None:
+    items_fn = getattr(zone_map, "items", None)
+    if callable(items_fn):
+        return list(items_fn())
+    all_files_fn = getattr(zone_map, "all_files", None)
+    get_fn = getattr(zone_map, "get", None)
+    if not callable(all_files_fn) or not callable(get_fn):
+        return None
+    return [(filepath, get_fn(filepath)) for filepath in all_files_fn()]
+
+
+def _test_zone_rel_path(filepath: str, zone: Any) -> str | None:
+    if getattr(zone, "value", zone) != "test":
+        return None
+    rel_path = rel_to_project(filepath)
+    if not rel_path or rel_path == "." or rel_path.startswith(".."):
+        return None
+    return rel_path
+
+
+def _stat_test_file_size(rel_path: str) -> int | None:
+    try:
+        return Path(resolve_path(rel_path)).stat().st_size
+    except OSError:
+        # A zone entry with no file on disk is phantom evidence: the
+        # reviewer would burn a reading slot on a guaranteed failure.
+        return None
 
 
 def _representative_test_files(lang: LangRuntimeContract) -> list[str]:
@@ -226,36 +310,58 @@ def _representative_test_files(lang: LangRuntimeContract) -> list[str]:
     zone_map = getattr(lang, "zone_map", None)
     if zone_map is None:
         return []
-    items_fn = getattr(zone_map, "items", None)
-    if callable(items_fn):
-        pairs = list(items_fn())
-    else:
-        all_files_fn = getattr(zone_map, "all_files", None)
-        get_fn = getattr(zone_map, "get", None)
-        if not callable(all_files_fn) or not callable(get_fn):
-            return []
-        pairs = [(filepath, get_fn(filepath)) for filepath in all_files_fn()]
+    pairs = _zone_map_pairs(zone_map)
+    if pairs is None:
+        return []
 
     ranked: list[tuple[int, str]] = []
     seen: set[str] = set()
     for filepath, zone in pairs:
-        if getattr(zone, "value", zone) != "test":
-            continue
-        rel_path = rel_to_project(filepath)
-        if not rel_path or rel_path == "." or rel_path.startswith(".."):
-            continue
-        if rel_path in seen:
+        rel_path = _test_zone_rel_path(filepath, zone)
+        if rel_path is None or rel_path in seen:
             continue
         seen.add(rel_path)
-        try:
-            size = Path(resolve_path(rel_path)).stat().st_size
-        except OSError:
-            # A zone entry with no file on disk is phantom evidence: the
-            # reviewer would burn a reading slot on a guaranteed failure.
+        size = _stat_test_file_size(rel_path)
+        if size is None:
             continue
         ranked.append((-size, rel_path))
     ranked.sort()
     return [rel_path for _, rel_path in ranked[:_TEST_FILES_LIMIT]]
+
+
+def _open_test_coverage_files(
+    state: StateModel,
+    allowed_files: set[str] | None,
+) -> set[str]:
+    return {
+        rel_to_project(issue["file"])
+        for issue in (work_items_of(state) or coerce_mapping(state.get("issues"))).values()
+        if issue.get("detector") == "test_coverage"
+        and issue.get("status") == "open"
+        and in_allowed_files(issue.get("file", ""), allowed_files)
+    }
+
+
+def _critical_untested_files(
+    dep_graph: dict[str, dict[str, Any]],
+    tc_issues: set[str],
+) -> list[dict[str, Any]]:
+    critical_untested: list[dict[str, Any]] = []
+    for filepath in tc_issues:
+        entry = dep_graph_lookup(dep_graph, filepath)
+        entry_importer_count = importer_count(entry)
+        if entry_importer_count >= 3:
+            critical_untested.append(
+                {"file": filepath, "importers": entry_importer_count}
+            )
+    # ``tc_issues`` is a set: its iteration order changes with the process hash
+    # seed, so the sort must decide every tie on its own or the ten-file cutoff
+    # keeps different files in different processes.  The path is already the
+    # canonical project-relative spelling, which makes the tiebreak total.
+    return sorted(
+        critical_untested,
+        key=lambda item: (-item["importers"], item["file"]),
+    )[:10]
 
 
 def testing_context(
@@ -269,35 +375,15 @@ def testing_context(
     test_files = _representative_test_files(lang)
     if test_files:
         testing["test_files"] = test_files
-    if not lang.dep_graph:
+    dep_graph = lang.dep_graph
+    if not dep_graph:
         return testing
 
-    tc_issues = {
-        rel_to_project(issue["file"])
-        for issue in (work_items_of(state) or coerce_mapping(state.get("issues"))).values()
-        if issue.get("detector") == "test_coverage"
-        and issue.get("status") == "open"
-        and in_allowed_files(issue.get("file", ""), allowed_files)
-    }
+    tc_issues = _open_test_coverage_files(state, allowed_files)
     if not tc_issues:
         return testing
 
-    critical_untested: list[dict[str, Any]] = []
-    for filepath in tc_issues:
-        entry = dep_graph_lookup(lang.dep_graph, filepath)
-        entry_importer_count = importer_count(entry)
-        if entry_importer_count >= 3:
-            critical_untested.append(
-                {"file": filepath, "importers": entry_importer_count}
-            )
-    # ``tc_issues`` is a set: its iteration order changes with the process hash
-    # seed, so the sort must decide every tie on its own or the ten-file cutoff
-    # keeps different files in different processes.  The path is already the
-    # canonical project-relative spelling, which makes the tiebreak total.
-    testing["critical_untested"] = sorted(
-        critical_untested,
-        key=lambda item: (-item["importers"], item["file"]),
-    )[:10]
+    testing["critical_untested"] = _critical_untested_files(dep_graph, tc_issues)
     return testing
 
 

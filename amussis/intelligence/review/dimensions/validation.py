@@ -211,10 +211,12 @@ def parse_dimensions_payload(
         context=f"{context_prefix}.system_prompt",
     )
 
+    dims_seen = set(dims)
     for dim_name, entry in prompts.items():
         meta = entry.get("meta")
         if isinstance(meta, dict) and meta.get("enabled_by_default") is True:
-            if dim_name not in dims:
+            if dim_name not in dims_seen:
+                dims_seen.add(dim_name)
                 dims.append(dim_name)
 
     if not dims:

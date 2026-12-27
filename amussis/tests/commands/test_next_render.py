@@ -327,7 +327,7 @@ def test_render_cluster_item_output(monkeypatch, capsys) -> None:
         [item], {}, {}, group="item", explain=False,
     )
     out = capsys.readouterr().out
-    commands = _commands_in_output(out)
+    commands = set(_commands_in_output(out))
     expected = support_mod.cluster_action_commands(item["id"])
     assert "Auto-fixable batch" in out
     assert "2 issues" in out

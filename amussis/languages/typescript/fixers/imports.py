@@ -28,9 +28,11 @@ def fix_unused_imports(
 
         new_lines, removed_symbols = process_unused_import_lines(lines, unused_symbols, unused_by_line)
         removed: list[str] = []
+        removed_seen: set[str] = set()
         for entry in file_entries:
             name = str(entry.get("name", ""))
-            if name in removed_symbols and name not in removed:
+            if name in removed_symbols and name not in removed_seen:
+                removed_seen.add(name)
                 removed.append(name)
         return new_lines, removed
 

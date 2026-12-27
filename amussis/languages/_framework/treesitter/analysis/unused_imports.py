@@ -173,11 +173,13 @@ def detect_unused_imports(
                 continue
 
             candidates = [name]
+            candidate_set = {name}
             if binding_name is None and alias_name is None:
                 variants = getattr(spec, "import_name_variants", None)
                 if variants is not None:
                     for variant in variants(name):
-                        if variant and variant not in candidates:
+                        if variant and variant not in candidate_set:
+                            candidate_set.add(variant)
                             candidates.append(variant)
 
             if spec.grammar == "bash":

@@ -86,6 +86,7 @@ def _step_ref_sets(
 def _cluster_history_members(plan: dict) -> dict[str, list[str]]:
     """Return each cluster's historical members from the execution log."""
     members: dict[str, list[str]] = {}
+    member_sets: dict[str, set[str]] = {}
     removed: dict[str, set[str]] = {}
     for entry in coerce_sequence(plan.get("execution_log")) or []:
         if not isinstance(entry, dict):
@@ -101,8 +102,10 @@ def _cluster_history_members(plan: dict) -> dict[str, list[str]]:
             continue
         if action in {"cluster_create", "cluster_add", "cluster_update"}:
             bucket = members.setdefault(name, [])
+            seen_members = member_sets.setdefault(name, set())
             for issue_id in issue_ids:
-                if issue_id not in bucket:
+                if issue_id not in seen_members:
+                    seen_members.add(issue_id)
                     bucket.append(issue_id)
             removed.get(name, set()).difference_update(issue_ids)
         elif action == "cluster_remove" and entry.get("actor") == "user":
@@ -119,13 +122,14 @@ def _restore_resolved_cluster_members(
 ) -> list[str]:
     """Re-add resolved members so normalization keeps the packet's history."""
     history = _cluster_history_members(plan)
+    resolved_set = set(resolved_ids)
     targeted = (
         list(cluster_names)
         if cluster_names is not None
         else [
             name
             for name, members in history.items()
-            if any(issue_id in members for issue_id in resolved_ids)
+            if any(issue_id in resolved_set for issue_id in members)
         ]
     )
     restored: dict[str, list[str]] = {}
@@ -134,16 +138,13 @@ def _restore_resolved_cluster_members(
         if not isinstance(cluster, dict):
             continue
         existing = list(coerce_sequence(cluster.get("issue_ids")))
+        existing_set = set(existing)
         candidates = [
             issue_id
             for issue_id in [*(history.get(name, [])), *resolved_ids]
-            if issue_id not in existing
+            if issue_id not in existing_set
         ]
-        missing: list[str] = []
-        for issue_id in candidates:
-            if issue_id in missing:
-                continue
-            missing.append(issue_id)
+        missing = list(dict.fromkeys(candidates))
         if not missing:
             continue
         cluster["issue_ids"] = existing + missing
@@ -293,6 +294,49 @@ def _cluster_has_open_member(
     return False
 
 
+def _complete_clusters(
+    plan: dict,
+    state: dict | None,
+    completed_clusters: list[str],
+    all_resolved: list[str],
+) -> None:
+    if state is not None:
+        # Canonical completion via the shared sync, scoped to the
+        # clusters this resolve actually completed per the
+        # pre-purge snapshot (manual + epic completion; epic
+        # reactivation excluded). Only those transitions happen
+        # here — an unrelated historical cluster sharing a
+        # resolved member, or a stale cluster elsewhere, waits
+        # for its own write door or the scan reconcile. The sync
+        # logs full member lists (scan-consistent); the resolve
+        # entry above already records the resolved ids. Without
+        # state (direct-helper tests) keep the legacy transition.
+        if completed_clusters:
+            synced_completed, _ = sync_manual_cluster_statuses(
+                plan,
+                state,
+                actor="user",
+                include_epic=True,
+                only_names=set(completed_clusters),
+            )
+            if plan.get("active_cluster") in set(synced_completed):
+                plan["active_cluster"] = None
+    elif completed_clusters:
+        for cluster_name in completed_clusters:
+            append_log_entry(
+                plan,
+                "cluster_done",
+                issue_ids=all_resolved,
+                cluster_name=cluster_name,
+                actor="user",
+            )
+            plan["clusters"][cluster_name]["execution_status"] = (
+                EXECUTION_STATUS_DONE
+            )
+        if plan.get("active_cluster") in set(completed_clusters):
+            plan["active_cluster"] = None
+
+
 def update_living_plan_after_resolve(
     *,
     args: argparse.Namespace,
@@ -356,41 +400,7 @@ def update_living_plan_after_resolve(
                 )
                 for msg in step_messages:
                     print(colorize(msg, "green"))
-            if state is not None:
-                # Canonical completion via the shared sync, scoped to the
-                # clusters this resolve actually completed per the
-                # pre-purge snapshot (manual + epic completion; epic
-                # reactivation excluded). Only those transitions happen
-                # here — an unrelated historical cluster sharing a
-                # resolved member, or a stale cluster elsewhere, waits
-                # for its own write door or the scan reconcile. The sync
-                # logs full member lists (scan-consistent); the resolve
-                # entry above already records the resolved ids. Without
-                # state (direct-helper tests) keep the legacy transition.
-                if completed_clusters:
-                    synced_completed, _ = sync_manual_cluster_statuses(
-                        plan,
-                        state,
-                        actor="user",
-                        include_epic=True,
-                        only_names=set(completed_clusters),
-                    )
-                    if plan.get("active_cluster") in set(synced_completed):
-                        plan["active_cluster"] = None
-            elif completed_clusters:
-                for cluster_name in completed_clusters:
-                    append_log_entry(
-                        plan,
-                        "cluster_done",
-                        issue_ids=all_resolved,
-                        cluster_name=cluster_name,
-                        actor="user",
-                    )
-                    plan["clusters"][cluster_name]["execution_status"] = (
-                        EXECUTION_STATUS_DONE
-                    )
-                if plan.get("active_cluster") in set(completed_clusters):
-                    plan["active_cluster"] = None
+            _complete_clusters(plan, state, completed_clusters, all_resolved)
             # Focus returns to the ctx cluster whenever it survives with open
             # members — including when this resolve completed a *sibling*
             # cluster. Only the ctx cluster's own completion suppresses the

@@ -28,41 +28,50 @@ from amussis.engine.work_queue import queue_boundary_ready
 logger = logging.getLogger(__name__)
 
 
-def _display_reconcile_results(
-    result: ReconcileResult,
-    plan: dict,
-    *,
-    mid_cycle: bool,
-) -> None:
-    if result.communicate_score and result.communicate_score.auto_resolved:
-        strict = coerce_mapping(result.checkpoint_plan_start).get("strict")
-        if isinstance(strict, (int, float)):
-            message = f"  Plan: score checkpoint saved (strict: {strict:.1f})."
-        else:
-            message = "  Plan: score checkpoint saved."
-        print(colorize(message, "dim"))
+def _print_score_checkpoint(result: ReconcileResult) -> None:
+    if not (result.communicate_score and result.communicate_score.auto_resolved):
+        return
+    strict = coerce_mapping(result.checkpoint_plan_start).get("strict")
+    if isinstance(strict, (int, float)):
+        message = f"  Plan: score checkpoint saved (strict: {strict:.1f})."
+    else:
+        message = "  Plan: score checkpoint saved."
+    print(colorize(message, "dim"))
+
+
+def _print_subjective_reconcile(result: ReconcileResult) -> None:
     subjective = result.subjective
-    if subjective and subjective.resurfaced:
+    if not subjective:
+        return
+    if subjective.resurfaced:
         print(
             colorize(
                 f"  Plan: {len(subjective.resurfaced)} skipped subjective dimension(s) resurfaced — never reviewed.",
                 "yellow",
             )
         )
-    if subjective and subjective.pruned:
+    if subjective.pruned:
         print(
             colorize(
                 f"  Plan: {len(subjective.pruned)} refreshed subjective dimension(s) removed from queue.",
                 "cyan",
             )
         )
-    if subjective and subjective.injected:
+    if subjective.injected:
         print(
             colorize(
                 f"  Plan: {len(subjective.injected)} subjective dimension(s) queued for review.",
                 "cyan",
             )
         )
+
+
+def _print_plan_reconcile_messages(
+    result: ReconcileResult,
+    plan: dict,
+    *,
+    mid_cycle: bool,
+) -> None:
     if mid_cycle and not result.auto_cluster_changes:
         print(
             colorize(
@@ -95,6 +104,9 @@ def _display_reconcile_results(
                 "cyan",
             )
         )
+
+
+def _reconcile_effect_summaries(result: ReconcileResult) -> list[str]:
     effects: list[str] = []
     if result.auto_cluster_changes:
         effects.append(f"auto-cluster changes: {result.auto_cluster_changes}")
@@ -114,8 +126,25 @@ def _display_reconcile_results(
         effects.append(
             f"protected triage items flipped: {len(result.protected_triage_flipped)}"
         )
+    return effects
+
+
+def _print_reconcile_effects(result: ReconcileResult) -> None:
+    effects = _reconcile_effect_summaries(result)
     if effects:
         print(colorize(f"  Plan: reconcile — {', '.join(effects)}.", "cyan"))
+
+
+def _display_reconcile_results(
+    result: ReconcileResult,
+    plan: dict,
+    *,
+    mid_cycle: bool,
+) -> None:
+    _print_score_checkpoint(result)
+    _print_subjective_reconcile(result)
+    _print_plan_reconcile_messages(result, plan, mid_cycle=mid_cycle)
+    _print_reconcile_effects(result)
 
 
 def _append_postflight_scan_progression(

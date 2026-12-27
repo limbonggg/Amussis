@@ -21,13 +21,13 @@ from amussis.base.exec_resolution import (
 from amussis.base.process_cancel import (
     ProcessCancelError,
     ProcessCancelToken,
-    current_process_cancel_token,
 )
 from amussis.base.process_result import (
     _close_stream,
     _drain_stream,
     _write_stdin,
 )
+from amussis.base.process_runner_prep import _prepare_run_bounded
 from amussis.base.process_runner_steps import (
     _cap_communicated_outputs,
     _close_streams,
@@ -35,13 +35,11 @@ from amussis.base.process_runner_steps import (
     _expired_error,
     _install_sigterm_handler,
     _needs_stdin_writer,
-    _normalize_input,
     _popen_platform_kwargs,
     _raise_for_check,
     _resolve_effective_timeout,
     _restore_sigterm_handler,
     _start_threads,
-    _validate_run_limits,
 )
 from amussis.base.runtime_state import current_runtime_context
 
@@ -119,6 +117,33 @@ def _join_writer(writer: threading.Thread, stream: Any) -> None:
         writer.join(timeout=_DRAIN_GRACE_SECONDS)
 
 
+def _terminate_windows_tree(
+    proc: subprocess.Popen[Any], scan_root: str | os.PathLike[str] | None
+) -> None:
+    """Windows ``taskkill /T`` outside *scan_root*, else direct child kill."""
+    root = scan_root if scan_root is not None else os.getcwd()
+    taskkill = resolve_tool_path("taskkill", root)
+    if taskkill is not None:
+        try:
+            killer = subprocess.Popen(
+                [taskkill, "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=build_child_env(),
+            )
+            try:
+                killer.communicate(timeout=_TASKKILL_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                killer.kill()
+                killer.wait(timeout=_DRAIN_GRACE_SECONDS)
+        except (AttributeError, OSError, subprocess.TimeoutExpired, TypeError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def terminate_process_tree(
     proc: subprocess.Popen[Any], *, scan_root: str | os.PathLike[str] | None = None
 ) -> None:
@@ -126,27 +151,7 @@ def terminate_process_tree(
     session group; Windows ``taskkill /T`` outside *scan_root*, else direct child.
     """
     if os.name == "nt":
-        root = scan_root if scan_root is not None else os.getcwd()
-        taskkill = resolve_tool_path("taskkill", root)
-        if taskkill is not None:
-            try:
-                killer = subprocess.Popen(
-                    [taskkill, "/PID", str(proc.pid), "/T", "/F"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=build_child_env(),
-                )
-                try:
-                    killer.communicate(timeout=_TASKKILL_TIMEOUT_SECONDS)
-                except subprocess.TimeoutExpired:
-                    killer.kill()
-                    killer.wait(timeout=_DRAIN_GRACE_SECONDS)
-            except (AttributeError, OSError, subprocess.TimeoutExpired, TypeError):
-                pass
-        try:
-            proc.kill()
-        except OSError:
-            pass
+        _terminate_windows_tree(proc, scan_root)
         return
     try:
         os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -350,14 +355,10 @@ def run_bounded(
     through the same cleanup (threaded/Windows boundary: trust doc).
     Windows taskkill root: *scan_root*, else child *cwd*, else cwd.
     """
-    _validate_run_limits(max_output_bytes, max_input_bytes, timeout)
-    input_bytes = _normalize_input(input, max_input_bytes, encoding, errors)
-    if shell:
-        raise ValueError("run_bounded does not support shell=True")
-    cancel_token = current_process_cancel_token()
-    if cancel_token is not None:
-        cancel_token.raise_if_cancelled()
-    result_args: list[str] | str = cmd if isinstance(cmd, str) else list(cmd)
+    input_bytes, cancel_token, result_args = _prepare_run_bounded(
+        cmd, shell, timeout, max_output_bytes, max_input_bytes,
+        input, encoding, errors,
+    )
     deadline = current_runtime_context().child_process_deadline
     effective_timeout = _resolve_effective_timeout(result_args, timeout, deadline)
     spawn_cmd = cmd if isinstance(cmd, str) else prepare_spawn_command(list(cmd))

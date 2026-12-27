@@ -34,34 +34,63 @@ from .prepare_batches_ranking_helpers import (
     _signal_density,
 )
 
+def _add_file_entry_scores(
+    score: float,
+    section: Mapping[str, Any],
+    key: str,
+    path: str,
+    base: float,
+    field: str | None = None,
+    scale: float = 1.0,
+) -> float:
+    for entry in _items(section, key):
+        if entry.get("file") == path:
+            award = base
+            if field is not None:
+                award += _num(entry.get(field)) * scale
+            score += award
+    return score
+
+
+def _add_one_impl_interface_score(
+    score: float, section: Mapping[str, Any], path: str
+) -> float:
+    for entry in _items(section, "one_impl_interfaces"):
+        if path in (entry.get("declared_in") or []) or path in (
+            entry.get("implemented_in") or []
+        ):
+            score += 9.0
+    return score
+
+
 def _score_abstraction_fitness(path: str, ctx: HolisticContext) -> float:
     """Rubric: pass-through wrappers, one-impl interfaces, util dumping
     grounds, wide option bags, delegation-heavy classes, facades."""
     abstractions = ctx.abstractions
     score = 0.0
-    for entry in _items(abstractions, "pass_through_wrappers"):
-        if entry.get("file") == path:
-            score += 10.0 + _num(entry.get("count"))
-    for entry in _items(abstractions, "one_impl_interfaces"):
-        if path in (entry.get("declared_in") or []) or path in (
-            entry.get("implemented_in") or []
-        ):
-            score += 9.0
-    for entry in _items(abstractions, "util_files"):
-        if entry.get("file") == path:
-            score += 8.0
-    for entry in _items(abstractions, "wide_param_bags"):
-        if entry.get("file") == path:
-            score += 8.0 + _num(entry.get("wide_functions"))
-    for entry in _items(abstractions, "delegation_heavy_classes"):
-        if entry.get("file") == path:
-            score += 8.0 + _num(entry.get("delegation_ratio")) * 10.0
-    for entry in _items(abstractions, "facade_modules"):
-        if entry.get("file") == path:
-            score += 8.0 + _num(entry.get("re_export_ratio")) * 10.0
-    for entry in _items(abstractions, "indirection_hotspots"):
-        if entry.get("file") == path:
-            score += 4.0 + _num(entry.get("max_chain_depth"))
+    score = _add_file_entry_scores(
+        score, abstractions, "pass_through_wrappers", path, 10.0, "count"
+    )
+    score = _add_one_impl_interface_score(score, abstractions, path)
+    score = _add_file_entry_scores(score, abstractions, "util_files", path, 8.0)
+    score = _add_file_entry_scores(
+        score, abstractions, "wide_param_bags", path, 8.0, "wide_functions"
+    )
+    score = _add_file_entry_scores(
+        score,
+        abstractions,
+        "delegation_heavy_classes",
+        path,
+        8.0,
+        "delegation_ratio",
+        10.0,
+    )
+    score = _add_file_entry_scores(
+        score, abstractions, "facade_modules", path, 8.0, "re_export_ratio", 10.0
+    )
+    score = _add_file_entry_scores(
+        score, abstractions, "indirection_hotspots", path, 4.0, "max_chain_depth"
+    )
     return score
 
 
@@ -161,36 +190,73 @@ def _score_low_level_elegance(path: str, ctx: HolisticContext) -> float:
     return complexity * 0.1 + _signal_density(ctx).get(path, 0.0) * 0.5
 
 
+def _sibling_outlier_award(outlier: object, path: str) -> float:
+    if not isinstance(outlier, Mapping) or outlier.get("file") != path:
+        return 0.0
+    return 10.0 + len(outlier.get("missing", []) or [])
+
+
+def _add_sibling_outlier_scores(
+    score: float, ctx: HolisticContext, path: str
+) -> float:
+    sibling = ctx.conventions.get("sibling_behavior", {})
+    if not isinstance(sibling, Mapping):
+        return score
+    for dim_info in sibling.values():
+        if not isinstance(dim_info, Mapping):
+            continue
+        for outlier in dim_info.get("outliers", []) or []:
+            score += _sibling_outlier_award(outlier, path)
+    return score
+
+
+def _naming_drift_profile_names(
+    ctx: HolisticContext, directory: str
+) -> list[Any] | None:
+    profiles = ctx.structure.get("directory_profiles", {})
+    if not isinstance(profiles, Mapping):
+        return None
+    profile = profiles.get(directory)
+    if not isinstance(profile, Mapping):
+        return None
+    names = profile.get("files", [])
+    return names if isinstance(names, list) else None
+
+
+def _add_naming_drift_entry_scores(
+    score: float, ctx: HolisticContext, entry: object, path: str
+) -> float:
+    if not isinstance(entry, Mapping):
+        return score
+    directory = str(entry.get("directory", ""))
+    names = _naming_drift_profile_names(ctx, directory)
+    if names is None:
+        return score
+    base = directory.rstrip("/")
+    for fname in names:
+        if isinstance(fname, str) and (
+            f"{base}/{fname}" == path or fname == path.rsplit("/", 1)[-1]
+        ):
+            score += 8.0
+    return score
+
+
+def _add_naming_drift_scores(
+    score: float, ctx: HolisticContext, path: str
+) -> float:
+    files = ctx.conventions.get("naming_drift", [])
+    if isinstance(files, list):
+        for entry in files:
+            score = _add_naming_drift_entry_scores(score, ctx, entry, path)
+    return score
+
+
 def _score_naming_quality(path: str, ctx: HolisticContext) -> float:
     """Rubric: vocabulary divergence from codebase norms, name/behaviour
     mismatch. Naming-drift directories and sibling outliers are the signal;
     a drift-directory representative outranks a duplicate-cluster file."""
-    score = 0.0
-    sibling = ctx.conventions.get("sibling_behavior", {})
-    if isinstance(sibling, Mapping):
-        for dim_info in sibling.values():
-            if not isinstance(dim_info, Mapping):
-                continue
-            for outlier in dim_info.get("outliers", []) or []:
-                if isinstance(outlier, Mapping) and outlier.get("file") == path:
-                    score += 10.0 + len(outlier.get("missing", []) or [])
-    profiles = ctx.structure.get("directory_profiles", {})
-    files = ctx.conventions.get("naming_drift", [])
-    if isinstance(files, list):
-        for entry in files:
-            if not isinstance(entry, Mapping):
-                continue
-            directory = str(entry.get("directory", ""))
-            if isinstance(profiles, Mapping) and isinstance(profiles.get(directory), Mapping):
-                names = profiles[directory].get("files", [])
-                if isinstance(names, list):
-                    base = directory.rstrip("/")
-                    for fname in names:
-                        if isinstance(fname, str) and (
-                            f"{base}/{fname}" == path or fname == path.rsplit("/", 1)[-1]
-                        ):
-                            score += 8.0
-    return score
+    score = _add_sibling_outlier_scores(0.0, ctx, path)
+    return _add_naming_drift_scores(score, ctx, path)
 
 
 def _score_error_consistency(path: str, ctx: HolisticContext) -> float:
@@ -244,22 +310,41 @@ def _score_ai_generated_debt(path: str, ctx: HolisticContext) -> float:
     return score
 
 
-def _score_incomplete_migration(path: str, ctx: HolisticContext) -> float:
-    """Rubric: deprecated-but-called symbols, stale migration TODOs, old/new
-    coexistence. Deprecated markers outrank TODO references."""
-    score = 0.0
+def _add_deprecated_marker_score(
+    score: float, ctx: HolisticContext, path: str
+) -> float:
     deprecated = ctx.migration_signals.get("deprecated_markers", {})
     if isinstance(deprecated, Mapping):
         files = deprecated.get("files", {})
         if isinstance(files, Mapping) and path in files:
             score += 12.0 + _num(files.get(path))
+    return score
+
+
+def _add_migration_todo_scores(
+    score: float, ctx: HolisticContext, path: str
+) -> float:
     for entry in ctx.migration_signals.get("migration_todos", []) or []:
         if isinstance(entry, Mapping) and entry.get("file") == path:
             score += 8.0
+    return score
+
+
+def _add_ai_debt_presence_score(
+    score: float, ctx: HolisticContext, path: str
+) -> float:
     signals = ctx.ai_debt_signals.get("file_signals", {})
     if isinstance(signals, Mapping) and path in signals:
         score += 2.0
     return score
+
+
+def _score_incomplete_migration(path: str, ctx: HolisticContext) -> float:
+    """Rubric: deprecated-but-called symbols, stale migration TODOs, old/new
+    coexistence. Deprecated markers outrank TODO references."""
+    score = _add_deprecated_marker_score(0.0, ctx, path)
+    score = _add_migration_todo_scores(score, ctx, path)
+    return _add_ai_debt_presence_score(score, ctx, path)
 
 
 
@@ -335,6 +420,41 @@ def rank_evidence_for_dimension(
     return _spread_equal_scores(scored)
 
 
+def _path_parent(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else "."
+
+
+def _equal_score_run_end(
+    scored: list[tuple[float, int, str]], start: int
+) -> int:
+    end = start + 1
+    total = len(scored)
+    while end < total and scored[end][0] == scored[start][0]:
+        end += 1
+    return end
+
+
+def _interleave_run_by_directory(
+    run: list[tuple[float, int, str]]
+) -> list[str]:
+    by_dir: dict[str, list[str]] = {}
+    for _neg, _pos, path in run:
+        by_dir.setdefault(_path_parent(path), []).append(path)
+    ordered: list[str] = []
+    depth = 0
+    while len(ordered) < len(run):
+        progressed = False
+        for parent in sorted(by_dir):
+            files = by_dir[parent]
+            if depth < len(files):
+                ordered.append(files[depth])
+                progressed = True
+        if not progressed:
+            break
+        depth += 1
+    return ordered
+
+
 def _spread_equal_scores(scored: list[tuple[float, int, str]]) -> list[str]:
     """Interleave directories within each equal-score run only.
 
@@ -354,30 +474,14 @@ def _spread_equal_scores(scored: list[tuple[float, int, str]]) -> list[str]:
     index = 0
     total = len(scored)
     while index < total:
-        end = index + 1
-        while end < total and scored[end][0] == scored[index][0]:
-            end += 1
+        end = _equal_score_run_end(scored, index)
         run = scored[index:end]
-        if len(run) < 3 or len({p.rsplit("/", 1)[0] if "/" in p else "." for _n, _i, p in run}) < 2:
+        if len(run) < 3 or len(
+            {_path_parent(p) for _n, _i, p in run}
+        ) < 2:
             out.extend(path for _neg, _pos, path in run)
         else:
-            by_dir: dict[str, list[str]] = {}
-            for _neg, _pos, path in run:
-                parent = path.rsplit("/", 1)[0] if "/" in path else "."
-                by_dir.setdefault(parent, []).append(path)
-            depth = 0
-            emitted = 0
-            while emitted < len(run):
-                progressed = False
-                for parent in sorted(by_dir):
-                    files = by_dir[parent]
-                    if depth < len(files):
-                        out.append(files[depth])
-                        emitted += 1
-                        progressed = True
-                if not progressed:
-                    break
-                depth += 1
+            out.extend(_interleave_run_by_directory(run))
         index = end
     return out
 

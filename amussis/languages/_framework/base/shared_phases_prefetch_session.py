@@ -10,9 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import contextvars
-from dataclasses import dataclass, field
 import logging
-import os
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -30,42 +28,29 @@ from amussis.languages._framework.base.shared_phases_prefetch_cargo import (
     CargoPrefetchOutcome,
     _CARGO_LABELS,
 )
+from amussis.languages._framework.base.shared_phases_prefetch_session_helpers import (
+    _NO_PREFETCH,
+    _PREFETCH_CONTEXT_VERSION,
+    _UNSET,
+    _PrefetchContext,
+    _PrefetchSession,
+    _cancel_prefetch_work,
+    _cargo_context_mismatch,
+    _context_inputs_match,
+    _context_location_matches,
+    _deliver_cargo_outcome,
+    _detector_entry_matches,
+    _drain_prefetch_session,
+    _drop_lang_attr,
+    _has_prefetch_expectation,
+    _root_key,
+    _shutdown_prefetch_executor,
+)
 
 logger = logging.getLogger(__name__)
 
 _PREFETCH_SESSION_ATTR = "_shared_review_prefetch_session"
 _PREFETCH_LOCK = threading.RLock()
-_PREFETCH_CONTEXT_VERSION = 1
-_NO_PREFETCH = object()
-_UNSET = object()
-
-
-@dataclass(frozen=True)
-class _PrefetchContext:
-    version: int
-    key: str
-    scan_root: str
-    zone_map: object
-    files: tuple[str, ...]
-    fingerprint: str
-
-
-@dataclass
-class _PrefetchSession:
-    futures: dict[str, concurrent.futures.Future[Any]] = field(default_factory=dict)
-    inputs: dict[str, _PrefetchContext] = field(default_factory=dict)
-    contexts: dict[str, _PrefetchContext] = field(default_factory=dict)
-    key_tokens: dict[str, ProcessCancelToken] = field(default_factory=dict)
-    token: ProcessCancelToken | None = None
-    executor: concurrent.futures.Executor | None = None
-    injected_executor: concurrent.futures.Executor | None = None
-    cargo_root: str | None = None
-    cargo_labels: tuple[str, ...] = ()
-    cargo_outcomes: dict[str, Any] = field(default_factory=dict)
-
-
-def _root_key(scan_root: Path | str) -> str:
-    return os.path.normcase(str(Path(scan_root).resolve()))
 
 
 def _get_session(lang: object) -> _PrefetchSession | None:
@@ -233,15 +218,13 @@ def _context_matches(
 ) -> bool:
     if context.version != _PREFETCH_CONTEXT_VERSION:
         return False
-    if scan_root is not None and context.scan_root != _root_key(scan_root):
+    if not _context_location_matches(
+        context, scan_root=scan_root, zone_map=zone_map
+    ):
         return False
-    if zone_map is not _UNSET and context.zone_map is not zone_map:
-        return False
-    if fingerprint is not None and context.fingerprint != fingerprint:
-        return False
-    if files is not None and context.files != tuple(files):
-        return False
-    return True
+    return _context_inputs_match(
+        context, files=files, fingerprint=fingerprint
+    )
 
 
 def _discard_key_locked(
@@ -271,9 +254,6 @@ def _consume_detector_inputs(
     scan_root: Path,
     zone_map: object,
 ) -> tuple[list[str], str] | None:
-    discard_future: concurrent.futures.Future[Any] | None = None
-    discard_token: ProcessCancelToken | None = None
-    result: tuple[list[str], str] | None = None
     with _PREFETCH_LOCK:
         session = _get_session(lang)
         if session is None:
@@ -281,68 +261,39 @@ def _consume_detector_inputs(
         entry = session.inputs.pop(detector, None)
         if entry is None:
             return None
-        context = session.contexts.get(detector)
-        valid = (
-            entry.version == _PREFETCH_CONTEXT_VERSION
-            and entry.key == detector
-            and entry.scan_root == _root_key(scan_root)
-            and entry.zone_map is zone_map
-            and isinstance(context, _PrefetchContext)
-            and context == entry
-        )
-        if valid:
-            result = (list(entry.files), entry.fingerprint)
-        else:
-            discard_future, discard_token = _discard_key_locked(session, detector)
-    if result is None:
-        _cancel_parts(discard_future, discard_token)
-    return result
-
-
-def _consume_prefetch_result(
-    lang: object,
-    key: str,
-    *,
-    scan_root: Path | None = None,
-    zone_map: object = _UNSET,
-    files: Sequence[str] | None = None,
-    fingerprint: str | None = None,
-) -> object:
-    expectation_given = (
-        scan_root is not None
-        or zone_map is not _UNSET
-        or files is not None
-        or fingerprint is not None
-    )
-    discard_future: concurrent.futures.Future[Any] | None = None
-    discard_token: ProcessCancelToken | None = None
-    future: concurrent.futures.Future[Any] | None = None
-    with _PREFETCH_LOCK:
-        session = _get_session(lang)
-        if session is None:
-            return _NO_PREFETCH
-        candidate = session.futures.get(key)
-        if not isinstance(candidate, concurrent.futures.Future):
-            return _NO_PREFETCH
-        context = session.contexts.get(key)
-        if expectation_given and (
-            not isinstance(context, _PrefetchContext)
-            or not _context_matches(
-                context,
-                scan_root=scan_root,
-                zone_map=zone_map,
-                files=files,
-                fingerprint=fingerprint,
-            )
+        if _detector_entry_matches(
+            entry,
+            detector=detector,
+            scan_root=scan_root,
+            zone_map=zone_map,
+            context=session.contexts.get(detector),
         ):
-            discard_future, discard_token = _discard_key_locked(session, key)
-        else:
-            session.futures.pop(key, None)
-            session.contexts.pop(key, None)
-            future = candidate
-    if future is None:
-        _cancel_parts(discard_future, discard_token)
-        return _NO_PREFETCH
+            return list(entry.files), entry.fingerprint
+        discard_future, discard_token = _discard_key_locked(session, detector)
+    _cancel_parts(discard_future, discard_token)
+    return None
+
+
+def _prefetch_context_matches(
+    context: object,
+    *,
+    scan_root: Path | None,
+    zone_map: object,
+    files: Sequence[str] | None,
+    fingerprint: str | None,
+) -> bool:
+    return isinstance(context, _PrefetchContext) and _context_matches(
+        context,
+        scan_root=scan_root,
+        zone_map=zone_map,
+        files=files,
+        fingerprint=fingerprint,
+    )
+
+
+def _resolve_prefetch_future(
+    future: concurrent.futures.Future[Any], key: str
+) -> object:
     try:
         return future.result()
     except ProcessCancelError:
@@ -355,15 +306,93 @@ def _consume_prefetch_result(
         return _NO_PREFETCH
 
 
+def _consume_prefetch_result(
+    lang: object,
+    key: str,
+    *,
+    scan_root: Path | None = None,
+    zone_map: object = _UNSET,
+    files: Sequence[str] | None = None,
+    fingerprint: str | None = None,
+) -> object:
+    expectation_given = _has_prefetch_expectation(
+        scan_root=scan_root,
+        zone_map=zone_map,
+        files=files,
+        fingerprint=fingerprint,
+    )
+    discard_future: concurrent.futures.Future[Any] | None = None
+    discard_token: ProcessCancelToken | None = None
+    future: concurrent.futures.Future[Any] | None = None
+    with _PREFETCH_LOCK:
+        session = _get_session(lang)
+        if session is None:
+            return _NO_PREFETCH
+        candidate = session.futures.get(key)
+        if not isinstance(candidate, concurrent.futures.Future):
+            return _NO_PREFETCH
+        if expectation_given and not _prefetch_context_matches(
+            session.contexts.get(key),
+            scan_root=scan_root,
+            zone_map=zone_map,
+            files=files,
+            fingerprint=fingerprint,
+        ):
+            discard_future, discard_token = _discard_key_locked(session, key)
+        else:
+            session.futures.pop(key, None)
+            session.contexts.pop(key, None)
+            future = candidate
+    if future is None:
+        _cancel_parts(discard_future, discard_token)
+        return _NO_PREFETCH
+    return _resolve_prefetch_future(future, key)
+
+
+def _reset_cargo_state_locked(
+    session: _PrefetchSession,
+) -> tuple[concurrent.futures.Future[Any] | None, ProcessCancelToken | None]:
+    discard = _discard_key_locked(session, "cargo_trio")
+    session.cargo_root = None
+    session.cargo_labels = ()
+    session.cargo_outcomes.clear()
+    return discard
+
+
+def _consume_cargo_future_outcome(
+    lang: LangRuntimeContract | None,
+    session: _PrefetchSession,
+    *,
+    normalized: str,
+    scan_root: Path,
+    labels: tuple[str, ...],
+) -> CargoPrefetchOutcome | None:
+    prefetched = _consume_prefetch_result(
+        lang,
+        "cargo_trio",
+        scan_root=scan_root,
+        files=labels,
+        fingerprint=_cargo_fingerprint(labels),
+    )
+    if prefetched is _NO_PREFETCH:
+        return None
+    outcomes = prefetched if isinstance(prefetched, list) else []
+    with _PREFETCH_LOCK:
+        current = _get_session(lang)
+        if current is not session:
+            return None
+        for outcome_item in outcomes:
+            if isinstance(outcome_item, CargoPrefetchOutcome):
+                session.cargo_outcomes[outcome_item.label] = outcome_item
+        outcome = session.cargo_outcomes.pop(normalized, None)
+    return outcome if isinstance(outcome, CargoPrefetchOutcome) else None
+
+
 def _consume_cargo_prefetch_outcome(
     lang: LangRuntimeContract | None,
     phase_label: str,
     scan_root: Path | None = None,
 ) -> CargoPrefetchOutcome | None:
-    from amussis.languages._framework.base.shared_phases_helpers import (
-        _record_detector_coverage,
-    )
-
     normalized = phase_label.strip().lower()
     if normalized not in _CARGO_LABELS or scan_root is None:
         return None
@@ -371,95 +400,49 @@ def _consume_cargo_prefetch_outcome(
     outcome: CargoPrefetchOutcome | None = None
     labels: tuple[str, ...] = ()
     need_future = False
-    discard_future: concurrent.futures.Future[Any] | None = None
-    discard_token: ProcessCancelToken | None = None
-    mismatch = False
+    discard: tuple[
+        concurrent.futures.Future[Any] | None, ProcessCancelToken | None
+    ] | None = None
     with _PREFETCH_LOCK:
         session = _get_session(lang)
         if session is None:
             return None
-        if (
-            session.cargo_root != requested_root
-            or normalized not in session.cargo_labels
+        if _cargo_context_mismatch(
+            session, requested_root=requested_root, normalized=normalized
         ):
-            discard_future, discard_token = _discard_key_locked(
-                session, "cargo_trio"
-            )
-            session.cargo_root = None
-            session.cargo_labels = ()
-            session.cargo_outcomes.clear()
-            mismatch = True
+            discard = _reset_cargo_state_locked(session)
         elif normalized in session.cargo_outcomes:
             outcome = session.cargo_outcomes.pop(normalized)
         else:
             labels = session.cargo_labels
             need_future = True
-    if mismatch:
-        _cancel_parts(discard_future, discard_token)
+    if discard is not None:
+        _cancel_parts(*discard)
         return None
     if need_future:
-        prefetched = _consume_prefetch_result(
+        outcome = _consume_cargo_future_outcome(
             lang,
-            "cargo_trio",
+            session,
+            normalized=normalized,
             scan_root=scan_root,
-            files=labels,
-            fingerprint=_cargo_fingerprint(labels),
+            labels=labels,
         )
-        if prefetched is _NO_PREFETCH:
-            return None
-        outcomes = prefetched if isinstance(prefetched, list) else []
-        with _PREFETCH_LOCK:
-            current = _get_session(lang)
-            if current is not session:
-                return None
-            for outcome_item in outcomes:
-                if isinstance(outcome_item, CargoPrefetchOutcome):
-                    session.cargo_outcomes[outcome_item.label] = outcome_item
-            outcome = session.cargo_outcomes.pop(normalized, None)
-    if not isinstance(outcome, CargoPrefetchOutcome):
-        return None
-    for record in outcome.coverage_records:
-        _record_detector_coverage(lang, record)
-    if outcome.error is not None:
-        raise outcome.error
-    return outcome
+    return _deliver_cargo_outcome(lang, outcome)
 
 
-def clear_review_phase_prefetch(lang: object) -> None:
-    session: _PrefetchSession | None = None
+def _detach_prefetch_session(lang: object) -> _PrefetchSession | None:
     with _PREFETCH_LOCK:
         session = _get_session(lang)
         if session is not None:
-            try:
-                delattr(lang, _PREFETCH_SESSION_ATTR)
-            except AttributeError:
-                pass
-        if hasattr(lang, _FUNCTION_CACHE_ATTR):
-            try:
-                delattr(lang, _FUNCTION_CACHE_ATTR)
-            except AttributeError:
-                pass
+            _drop_lang_attr(lang, _PREFETCH_SESSION_ATTR)
+        _drop_lang_attr(lang, _FUNCTION_CACHE_ATTR)
+    return session
+
+
+def clear_review_phase_prefetch(lang: object) -> None:
+    session = _detach_prefetch_session(lang)
     if session is None:
         return
-    futures = list(session.futures.values())
-    tokens = list(session.key_tokens.values())
-    root_token = session.token
-    executor = session.executor or session.injected_executor
-    session.futures.clear()
-    session.inputs.clear()
-    session.contexts.clear()
-    session.key_tokens.clear()
-    session.cargo_outcomes.clear()
-    session.cargo_root = None
-    session.cargo_labels = ()
-    for token in tokens:
-        token.cancel()
-    if root_token is not None:
-        root_token.cancel()
-    for future in futures:
-        if isinstance(future, concurrent.futures.Future) and not future.done():
-            future.cancel()
-    if executor is not None:
-        shutdown = getattr(executor, "shutdown", None)
-        if callable(shutdown):
-            shutdown(wait=False, cancel_futures=True)
+    futures, tokens, root_token, executor = _drain_prefetch_session(session)
+    _cancel_prefetch_work(futures, tokens, root_token)
+    _shutdown_prefetch_executor(executor)

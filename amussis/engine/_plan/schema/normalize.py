@@ -11,6 +11,10 @@ from amussis.engine._plan.triage.protection import (
     EPIC_TRIAGE_META_CORRUPT_KEY,
     PROTECTED_REVIEW_ISSUE_IDS_KEY,
 )
+from amussis.engine._plan.schema.normalize_helpers import (
+    _cluster_issue_excluded,
+    _repair_cluster_issue_ids,
+)
 from amussis.base.output.terminal import safe_display
 from amussis.base.repair import RepairReport, discarded_shape
 
@@ -75,6 +79,47 @@ _LEGACY_DICT_CONTAINERS = ("epics", "epic_synthesis_meta")
 _RETIRED_SUBJECTIVE_PREFIX = "subjective::"
 
 
+def _is_retired_subjective(value: object) -> bool:
+    return isinstance(value, str) and value.startswith(_RETIRED_SUBJECTIVE_PREFIX)
+
+
+def _drop_retired_subjective_list(container: dict[str, Any], key: str) -> int:
+    entries = container.get(key)
+    if not isinstance(entries, list):
+        return 0
+    kept = [entry for entry in entries if not _is_retired_subjective(entry)]
+    dropped = len(entries) - len(kept)
+    if dropped:
+        container[key] = kept
+    return dropped
+
+
+def _drop_retired_subjective_skips(plan: dict[str, Any]) -> None:
+    skipped = plan.get("skipped")
+    if not isinstance(skipped, dict):
+        return
+    stale_keys = [key for key in skipped if _is_retired_subjective(key)]
+    for key in stale_keys:
+        skipped.pop(key, None)
+
+
+def _drop_retired_subjective_members(plan: dict[str, Any]) -> None:
+    clusters = plan.get("clusters")
+    if not isinstance(clusters, dict):
+        return
+    for cluster in clusters.values():
+        if not isinstance(cluster, dict):
+            continue
+        issue_ids = cluster.get("issue_ids")
+        if not isinstance(issue_ids, list):
+            continue
+        cluster["issue_ids"] = [
+            issue_id
+            for issue_id in issue_ids
+            if not _is_retired_subjective(issue_id)
+        ]
+
+
 def _drop_retired_subjective_ids(
     plan: dict[str, Any], report: RepairReport | None
 ) -> None:
@@ -85,55 +130,16 @@ def _drop_retired_subjective_ids(
     recorded; the dimension itself survives in state as a canonical
     ``subjective_review::`` assessment request.
     """
-    order = plan.get("queue_order")
-    if isinstance(order, list):
-        kept = [
-            item
-            for item in order
-            if not (isinstance(item, str) and item.startswith(_RETIRED_SUBJECTIVE_PREFIX))
-        ]
-        dropped = len(order) - len(kept)
-        if dropped:
-            plan["queue_order"] = kept
-            _record_dropped(
-                report,
-                "queue_order",
-                f"{dropped} retired subjective dimension entr{'y' if dropped == 1 else 'ies'}",
-            )
-    promoted = plan.get("promoted_ids")
-    if isinstance(promoted, list):
-        kept = [
-            item
-            for item in promoted
-            if not (isinstance(item, str) and item.startswith(_RETIRED_SUBJECTIVE_PREFIX))
-        ]
-        if len(kept) != len(promoted):
-            plan["promoted_ids"] = kept
-    skipped = plan.get("skipped")
-    if isinstance(skipped, dict):
-        stale_keys = [
-            key
-            for key in skipped
-            if isinstance(key, str) and key.startswith(_RETIRED_SUBJECTIVE_PREFIX)
-        ]
-        for key in stale_keys:
-            skipped.pop(key, None)
-    clusters = plan.get("clusters")
-    if isinstance(clusters, dict):
-        for cluster in clusters.values():
-            if not isinstance(cluster, dict):
-                continue
-            issue_ids = cluster.get("issue_ids")
-            if not isinstance(issue_ids, list):
-                continue
-            cluster["issue_ids"] = [
-                issue_id
-                for issue_id in issue_ids
-                if not (
-                    isinstance(issue_id, str)
-                    and issue_id.startswith(_RETIRED_SUBJECTIVE_PREFIX)
-                )
-            ]
+    dropped = _drop_retired_subjective_list(plan, "queue_order")
+    if dropped:
+        _record_dropped(
+            report,
+            "queue_order",
+            f"{dropped} retired subjective dimension entr{'y' if dropped == 1 else 'ies'}",
+        )
+    _drop_retired_subjective_list(plan, "promoted_ids")
+    _drop_retired_subjective_skips(plan)
+    _drop_retired_subjective_members(plan)
 
 
 
@@ -163,6 +169,21 @@ def _clear_reestablished_protection_marker(plan: dict[str, Any]) -> None:
         plan.pop(EPIC_TRIAGE_META_CORRUPT_KEY, None)
 
 
+def _repair_legacy_dict_container(
+    plan: dict[str, Any], key: str, report: RepairReport | None
+) -> bool:
+    """Repair a present non-dict container; return True only if it was a dict."""
+    if key not in plan:
+        return False
+    value = plan[key]
+    if not isinstance(value, dict):
+        plan[key] = {}
+        if report is not None:
+            report.replaced[key] = discarded_shape(value)
+        return False
+    return True
+
+
 def _ensure_legacy_dict_containers(
     plan: dict[str, Any], report: RepairReport | None
 ) -> None:
@@ -179,32 +200,57 @@ def _ensure_legacy_dict_containers(
     not a loss.
     """
     for key in _LEGACY_DICT_CONTAINERS:
-        if key not in plan:
+        if not _repair_legacy_dict_container(plan, key, report):
             continue
-        value = plan[key]
-        if not isinstance(value, dict):
-            plan[key] = {}
-            if report is not None:
-                report.replaced[key] = discarded_shape(value)
-            continue
-        if key != "epics":
-            continue
-        kept = {name: epic for name, epic in value.items() if isinstance(epic, dict)}
-        dropped = len(value) - len(kept)
-        if not dropped:
-            continue
-        plan[key] = kept
-        _record_dropped(
-            report,
-            key,
-            f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
-        )
+        if key == "epics":
+            _filter_object_value_map(plan, key, report=report, report_key=key)
 
 
 def _record_dropped(report: RepairReport | None, key: str, reason: str) -> None:
     """Append a drop reason without discarding one another repair recorded."""
     if report is not None:
         report.dropped.setdefault(key, []).append(reason)
+
+
+def _filter_object_entry_list(
+    container: dict[str, Any],
+    key: str,
+    *,
+    report: RepairReport | None,
+) -> None:
+    """Keep only ``dict`` members of a list container and report the drops."""
+    entries = container.get(key)
+    if not isinstance(entries, list):
+        return
+    kept = [entry for entry in entries if isinstance(entry, dict)]
+    dropped = len(entries) - len(kept)
+    if not dropped:
+        return
+    container[key] = kept
+    _record_dropped(
+        report, key, f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}"
+    )
+
+
+def _filter_object_value_map(
+    container: dict[str, Any],
+    key: str,
+    *,
+    report: RepairReport | None,
+    report_key: str,
+) -> None:
+    """Keep only ``dict`` values of a mapping container and report the drops."""
+    entries = container.get(key)
+    if not isinstance(entries, dict):
+        return
+    kept = {name: value for name, value in entries.items() if isinstance(value, dict)}
+    dropped = len(entries) - len(kept)
+    if not dropped:
+        return
+    container[key] = kept
+    _record_dropped(
+        report, report_key, f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}"
+    )
 
 
 def _drop_non_object_entries(plan: dict[str, Any], report: RepairReport | None) -> None:
@@ -216,35 +262,9 @@ def _drop_non_object_entries(plan: dict[str, Any], report: RepairReport | None) 
     ``skipped``, ``overrides``) drop non-object values by name.
     """
     for key in _OBJECT_ENTRY_LOGS:
-        entries = plan.get(key)
-        if not isinstance(entries, list):
-            continue
-        kept = [entry for entry in entries if isinstance(entry, dict)]
-        dropped = len(entries) - len(kept)
-        if not dropped:
-            continue
-        plan[key] = kept
-        _record_dropped(
-            report,
-            key,
-            f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
-        )
+        _filter_object_entry_list(plan, key, report=report)
     for key in _OBJECT_VALUE_MAPS:
-        entries = plan.get(key)
-        if not isinstance(entries, dict):
-            continue
-        kept_values = {
-            name: value for name, value in entries.items() if isinstance(value, dict)
-        }
-        dropped = len(entries) - len(kept_values)
-        if not dropped:
-            continue
-        plan[key] = kept_values
-        _record_dropped(
-            report,
-            key,
-            f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
-        )
+        _filter_object_value_map(plan, key, report=report, report_key=key)
 
 
 def _filter_string_entries(
@@ -368,24 +388,15 @@ def _filter_meta_entries(
             continue
         for key in _META_ID_LISTS:
             _filter_string_entries(
+                meta, key, report=report, report_key=f"{container}[{key}]"
+            )
+        for key in _META_OBJECT_VALUE_MAPS:
+            _filter_object_value_map(
                 meta,
                 key,
                 report=report,
                 report_key=f"{container}[{key}]",
             )
-        for key in _META_OBJECT_VALUE_MAPS:
-            entries = meta.get(key)
-            if not isinstance(entries, dict):
-                continue
-            kept = {name: v for name, v in entries.items() if isinstance(v, dict)}
-            dropped = len(entries) - len(kept)
-            if dropped:
-                meta[key] = kept
-                _record_dropped(
-                    report,
-                    f"{container}[{key}]",
-                    f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
-                )
 
 
 def ensure_container_types(
@@ -623,17 +634,7 @@ def normalize_cluster_defaults(
         if not isinstance(cluster, dict):
             continue
         _drop_non_object_action_steps(cluster, name, report)
-        if not isinstance(cluster.get("issue_ids"), list):
-            if "issue_ids" in cluster:
-                if report is not None:
-                    report.replaced[f"clusters[{safe_display(name, limit=0)}].issue_ids"] = discarded_shape(
-                        cluster.get("issue_ids")
-                    )
-                if cluster.get("user_modified"):
-                    cluster["issue_ids_corrupt"] = type(cluster.get("issue_ids")).__name__
-            cluster["issue_ids"] = []
-        elif cluster["issue_ids"]:
-            cluster.pop("issue_ids_corrupt", None)
+        _repair_cluster_issue_ids(cluster, name, report)
         cluster_name = cluster.get("name")
         removed_issue_ids = (
             removed_members.get(cluster_name, set())
@@ -665,18 +666,14 @@ def _append_normalized_issue_id(
     excluded_issue_ids: set[str] | None = None,
 ) -> None:
     issue_id = _normalize_cluster_issue_id(raw_id)
-    if (
-        issue_id is None
-        and isinstance(raw_id, str)
-        and _HEX_SUFFIX_RE.fullmatch(raw_id)
-    ):
-        issue_id = hash_lookup.get(raw_id)
-    if (
-        issue_id is None
-        or issue_id in removed_issue_ids
-        or (excluded_issue_ids is not None and issue_id in excluded_issue_ids)
-        or issue_id in seen
-    ):
+    if issue_id is None and isinstance(raw_id, str):
+        if _HEX_SUFFIX_RE.fullmatch(raw_id):
+            issue_id = hash_lookup.get(raw_id)
+    if issue_id is None:
+        return
+    if _cluster_issue_excluded(issue_id, removed_issue_ids, excluded_issue_ids):
+        return
+    if issue_id in seen:
         return
     seen.add(issue_id)
     normalized_issue_ids.append(issue_id)

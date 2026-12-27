@@ -12,6 +12,7 @@ import argparse
 
 from amussis import state as state_mod  # noqa: F401
 from amussis.app.commands.helpers.attestation import (
+    matching_open_issue_count,
     record_attested_lever,
     show_attestation_requirement,
     validate_attestation,
@@ -29,24 +30,9 @@ from amussis.base.config.operator import (
     OPERATOR_CONFIG_ENV,
     operator_config_in_project,
 )
-from amussis.base.discovery.file_paths import matches_exclusion
-from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
-from amussis.state_io import work_items_of
-
-
-def _matching_open_issue_count(state, pattern: str) -> int:
-    """Count the open issues a pattern covers (read-only)."""
-    issues = work_items_of(state)
-    return sum(
-        1
-        for issue in issues.values()
-        if isinstance(issue, dict)
-        and issue.get("status") == Status.OPEN
-        and matches_exclusion(str(issue.get("file", "")), pattern)
-    )
 
 
 def cmd_exclude(args: argparse.Namespace) -> None:
@@ -73,7 +59,7 @@ def cmd_exclude(args: argparse.Namespace) -> None:
             f"or unset it to use the user-level config."
         )
 
-    affected = _matching_open_issue_count(runtime.state, args.pattern)
+    affected = matching_open_issue_count(runtime.state, args.pattern)
 
     record_attested_lever(
         runtime.state_path,

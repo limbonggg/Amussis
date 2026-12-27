@@ -11,16 +11,20 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from amussis.base.coercions import coerce_number
 from amussis.engine._state.potential_migration import migrate_v5_to_v6
 from amussis.engine._state.id_migration_base import rekey_state_refs
+from amussis.engine._state.id_migration_scan import (
+    fold_v4_scan_scalars,
+    migrate_v4_to_v5,
+    normalize_lang_scan_entry,
+    normalize_v5_scan_metadata,
+    validate_lang_scan_entries,
+)
 from amussis.engine._state.id_migration_security import (
     reconcile_security_ids,
     rekey_security_id,
 )
 from amussis.engine._state.versioning import declared_or_legacy_version
-from amussis.engine.contracts.state_types import SCAN_METADATA_RESERVED_KEYS
-from amussis.engine.state_lang import resolve_state_lang
 
 
 _DIGITS_RE = re.compile(r"^\d+$")
@@ -52,6 +56,81 @@ def _detail_of(item: dict[str, Any]) -> dict[str, Any]:
     return detail if isinstance(detail, dict) else {}
 
 
+def _rekey_structured_family(prefix: list[str], segments: list[str]) -> str | None:
+    head = segments[0]
+    if head == "cohesion" and len(segments) == 2:
+        return "::".join(prefix + ["cohesion"])
+    if (
+        head == "unused_import"
+        and len(segments) >= 2
+        and _DIGITS_RE.match(segments[1])
+    ):
+        return "::".join(prefix + ["unused_import"] + segments[2:])
+    if (
+        head in ("empty_catch", "unreachable_code")
+        and len(segments) == 2
+        and _DIGITS_RE.match(segments[1])
+    ):
+        return "::".join(prefix + [head])
+    return None
+
+
+def _ktlint_message(record: dict[str, Any]) -> str | None:
+    # Real ktlint parser detail is {rule, column} only — the message
+    # survives on the record summary (tool phase sets summary=message).
+    # Use detail.message when present, else the stored summary.
+    detail = _detail_of(record)
+    message = detail.get("message")
+    if isinstance(message, str) and message:
+        return message
+    summary = record.get("summary")
+    return summary if isinstance(summary, str) and summary else None
+
+
+def _rekey_ktlint(
+    prefix: list[str], segments: list[str], record: dict[str, Any]
+) -> str | None:
+    if not (
+        segments[0] == "ktlint_violation"
+        and len(segments) >= 3
+        and _KTLINT_COORD_RE.match(segments[-1])
+    ):
+        return None
+    message = _ktlint_message(record)
+    if message:
+        digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:8]
+        return "::".join(prefix + segments[:-1] + [digest])
+    return "::".join(prefix + segments[:-1])
+
+
+def _rekey_occurrence(
+    issue_id: str, prefix: list[str], segments: list[str], last: str
+) -> str:
+    if not segments[:-1]:
+        return issue_id
+    head = "::".join(prefix + segments[:-1])
+    return _strip_trailing_line(head) + "::" + last
+
+
+def _rekey_tool_smell(prefix: list[str], segments: list[str]) -> str | None:
+    # tool smells ``{smell}::{line}::{col}?::{sha1(msg)[:8]}?``: the trailing
+    # digest (when present) is already the content key — drop the numeric
+    # line/col segments ahead of it, keep everything else.
+    if not (
+        len(segments) >= 3
+        and _DIGITS_RE.match(segments[-2])
+        and not _DIGITS_RE.match(segments[-1])
+        and not _KTLINT_COORD_RE.match(segments[-1])
+    ):
+        return None
+    # Covers tool smells ({smell}::{line}::[{col}::]{digest}) and the
+    # 3-segment cppcheck form ({smell}::{line}::{md5[:8]}): the trailing
+    # digest already IS the content key — drop the numeric segments.
+    trimmed = segments[:-1]
+    while len(trimmed) >= 2 and _DIGITS_RE.match(trimmed[-1]):
+        trimmed = trimmed[:-1]
+    return "::".join(prefix + trimmed + [segments[-1]])
+
 
 def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     """Map one v3 issue id to its v4 (position-free) spelling.
@@ -66,8 +145,6 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     if not isinstance(issue_id, str) or "::" not in issue_id:
         return issue_id
     parts = issue_id.split("::")
-    if len(parts) < 2:
-        return issue_id
     record = item if isinstance(item, dict) else {}
     if parts[0] == "security" and len(parts) >= 3 and parts[2] == "security":
         # C++ security-tools records carry detail.check_id and keep their
@@ -78,49 +155,20 @@ def rekey_v3_id(issue_id: str, item: dict[str, Any] | None = None) -> str:
     if not name:
         return issue_id
     segments = name.split("::")
+    prefix = parts[:2]
+    rekeyed = _rekey_structured_family(prefix, segments)
+    if rekeyed is not None:
+        return rekeyed
+    rekeyed = _rekey_ktlint(prefix, segments, record)
+    if rekeyed is not None:
+        return rekeyed
     last = segments[-1]
-    if segments[0] == "cohesion" and len(segments) == 2:
-        return "::".join(parts[:2] + ["cohesion"])
-    if segments[0] == "unused_import" and len(segments) >= 2 \
-            and _DIGITS_RE.match(segments[1]):
-        if len(segments) == 2:
-            return "::".join(parts[:2] + ["unused_import"])
-        return "::".join(parts[:2] + ["unused_import"] + segments[2:])
-    if segments[0] in ("empty_catch", "unreachable_code") \
-            and len(segments) == 2 and _DIGITS_RE.match(segments[1]):
-        return "::".join(parts[:2] + [segments[0]])
-    if segments[0] == "ktlint_violation" and len(segments) >= 3 \
-            and _KTLINT_COORD_RE.match(segments[-1]):
-        # Real ktlint parser detail is {rule, column} only — the message
-        # survives on the record summary (tool phase sets summary=message).
-        # Use detail.message when present, else the stored summary.
-        detail = _detail_of(record)
-        message = detail.get("message")
-        if not (isinstance(message, str) and message):
-            summary = record.get("summary") if isinstance(record, dict) else None
-            message = summary if isinstance(summary, str) and summary else None
-        if message:
-            digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:8]
-            kept = segments[:-1] + [digest]
-            return "::".join(parts[:2] + kept)
-        return "::".join(parts[:2] + segments[:-1])
     if _OCCURRENCE_RE.match(last):
-        head = "::".join(parts[:2] + segments[:-1])
-        return _strip_trailing_line(head) + "::" + last if segments[:-1] else issue_id
-    # tool smells ``{smell}::{line}::{col}?::{sha1(msg)[:8]}?``: the trailing
-    # digest (when present) is already the content key — drop the numeric
-    # line/col segments ahead of it, keep everything else.
-    if len(segments) >= 3 and _DIGITS_RE.match(segments[-2]) \
-            and not _DIGITS_RE.match(segments[-1]) \
-            and not _KTLINT_COORD_RE.match(segments[-1]):
-        # Covers tool smells ({smell}::{line}::[{col}::]{digest}) and the
-        # 3-segment cppcheck form ({smell}::{line}::{md5[:8]}): the trailing
-        # digest already IS the content key — drop the numeric segments.
-        trimmed = segments[:-1]
-        while len(trimmed) >= 2 and _DIGITS_RE.match(trimmed[-1]):
-            trimmed = trimmed[:-1]
-        return "::".join(parts[:2] + trimmed + [segments[-1]])
-    return "::".join(parts[:2] + [_strip_trailing_line(name)])
+        return _rekey_occurrence(issue_id, prefix, segments, last)
+    rekeyed = _rekey_tool_smell(prefix, segments)
+    if rekeyed is not None:
+        return rekeyed
+    return "::".join(prefix + [_strip_trailing_line(name)])
 
 
 def disambiguate_id(new_id: str, taken: set[str]) -> str:
@@ -215,204 +263,6 @@ def migrate_v3_to_v4(state: dict[str, Any]) -> None:
     if isinstance(state.get("issues"), dict):
         state["issues"] = state["work_items"]
     rekey_state_refs(state, rename)
-
-
-_SCAN_ENTRY_FIELDS = (
-    "scan_path",
-    "last_scan",
-    "scan_count",
-    "deferred_scans_since_boundary",
-    "last_deferred_scan",
-    "scan_profile",
-    "profile",
-    "declared_detectors",
-)
-
-
-def _entry_text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _entry_count(value: object) -> int:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return max(0, value)
-    number = coerce_number(value)
-    return max(0, int(number)) if number is not None else 0
-
-
-def normalize_lang_scan_entry(raw: object) -> dict[str, Any]:
-    """Coerce one per-language scan-metadata mapping to the v5 entry shape."""
-    source = raw if isinstance(raw, dict) else {}
-    entry: dict[str, Any] = {
-        "scan_path": _entry_text(source.get("scan_path")),
-        "last_scan": _entry_text(source.get("last_scan")),
-        "scan_count": _entry_count(source.get("scan_count")),
-        "deferred_scans_since_boundary": _entry_count(
-            source.get("deferred_scans_since_boundary")
-        ),
-        "last_deferred_scan": _entry_text(source.get("last_deferred_scan")),
-    }
-    # The scan profile is presentation state recorded by boundary scans.
-    # Preserve a readable value under either spelling; absent or unreadable
-    # stays absent so legacy entries keep their exact shape.
-    scan_profile = _entry_text(source.get("scan_profile")) or _entry_text(
-        source.get("profile")
-    )
-    if scan_profile is not None and scan_profile.strip().lower() in {
-        "objective",
-        "full",
-        "ci",
-    }:
-        entry["scan_profile" if "scan_profile" in source else "profile"] = (
-            scan_profile.strip().lower()
-        )
-    # Declared detectors: present lists normalize sorted-unique; an absent
-    # key stays absent (no coverage denominator may be fabricated).
-    raw_declared = source.get("declared_detectors")
-    if isinstance(raw_declared, (list, tuple, set, frozenset)):
-        entry["declared_detectors"] = sorted(
-            {
-                item.strip()
-                for item in raw_declared
-                if isinstance(item, str) and item.strip()
-            }
-        )
-    return entry
-
-
-def _entry_is_default(entry: dict[str, Any]) -> bool:
-    return entry == {
-        "scan_path": None,
-        "last_scan": None,
-        "scan_count": 0,
-        "deferred_scans_since_boundary": 0,
-        "last_deferred_scan": None,
-    }
-
-
-def fold_v4_scan_scalars(state: dict[str, Any]) -> None:
-    """Fold v4 scalar scan fields into ``scan_metadata[lang]`` in place.
-
-    The v4 document carried the scan fields at the top level; v5 keys them
-    per language (the document's own language, then ``"unknown"``).
-    Idempotent: a v5 document passes through unchanged and an all-default
-    fold creates no entry.
-    """
-    metadata = state.get("scan_metadata")
-    has_scalars = any(
-        key in state for key in ("last_scan", "scan_count", "scan_path")
-    ) or (
-        isinstance(metadata, dict)
-        and ("last_deferred_scan" in metadata or "deferred_scans_since_boundary" in metadata)
-    )
-    if not has_scalars:
-        return
-    working: dict[str, Any] = metadata if isinstance(metadata, dict) else {}
-    missing = object()
-    raw_scalars = {
-        "scan_path": state.pop("scan_path", missing),
-        "last_scan": state.pop("last_scan", missing),
-        "scan_count": state.pop("scan_count", missing),
-        "deferred_scans_since_boundary": working.pop(
-            "deferred_scans_since_boundary", missing
-        ),
-        "last_deferred_scan": working.pop("last_deferred_scan", missing),
-    }
-    # A present top-level key is the old writer's latest word for that field
-    # (even when it carries the default); an absent key only fills gaps.
-    present_fields = {
-        name for name, value in raw_scalars.items() if value is not missing
-    }
-    scalars = {
-        name: (None if value is missing else value)
-        for name, value in raw_scalars.items()
-    }
-    stamped = state.get("lang")
-    lang = (
-        resolve_state_lang(state)
-        or (stamped.strip().lower() if isinstance(stamped, str) and stamped.strip() else None)
-        or "unknown"
-    )
-    if lang in SCAN_METADATA_RESERVED_KEYS:
-        lang = "unknown"
-    folded = normalize_lang_scan_entry(scalars)
-    existing = working.get(lang)
-    if isinstance(existing, dict):
-        entry = normalize_lang_scan_entry(existing)
-        for field_name in _SCAN_ENTRY_FIELDS:
-            if field_name in present_fields:
-                if field_name in folded:
-                    entry[field_name] = folded[field_name]
-                else:
-                    entry.pop(field_name, None)
-            elif field_name not in existing and field_name in folded:
-                entry[field_name] = folded[field_name]
-    else:
-        entry = folded
-        if _entry_is_default(entry):
-            state["scan_metadata"] = working
-            return
-    working[lang] = entry
-    state["scan_metadata"] = working
-
-
-def validate_lang_scan_entries(metadata: object) -> None:
-    """Refuse malformed per-language scan entries (post-normalize shape).
-
-    Loaders normalize before validating, but ``save_state`` validates a
-    mutator's in-memory document directly — a negative count or a
-    non-normalized language key set there must fail the write, not drift
-    into the file. Reserved (project-level) keys are not entries.
-    """
-    if not isinstance(metadata, dict):
-        return
-    for key, entry in metadata.items():
-        if key in SCAN_METADATA_RESERVED_KEYS or not isinstance(entry, dict):
-            continue
-        if not isinstance(key, str) or not key.strip() or key != key.strip().lower():
-            raise ValueError(f"state.scan_metadata language key {key!r} is not normalized")
-        for field_name in ("scan_count", "deferred_scans_since_boundary"):
-            if field_name in entry:
-                value = entry[field_name]
-                if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                    raise ValueError(
-                        f"state.scan_metadata[{key}].{field_name} must be a non-negative int"
-                    )
-        for field_name in (
-            "scan_path",
-            "last_scan",
-            "last_deferred_scan",
-            "scan_profile",
-            "profile",
-        ):
-            if field_name in entry and entry[field_name] is not None and not isinstance(entry[field_name], str):
-                raise ValueError(f"state.scan_metadata[{key}].{field_name} must be a string or null")
-        if "declared_detectors" in entry:
-            declared = entry["declared_detectors"]
-            if not isinstance(declared, list) or not all(
-                isinstance(item, str) for item in declared
-            ):
-                raise ValueError(f"state.scan_metadata[{key}].declared_detectors must be a list of strings")
-
-
-def normalize_v5_scan_metadata(state: dict[str, Any]) -> None:
-    """Fold v4 scalars, then normalize every per-language entry in place."""
-    fold_v4_scan_scalars(state)
-    metadata = state.get("scan_metadata")
-    if not isinstance(metadata, dict):
-        return
-    for key in list(metadata):
-        if key not in SCAN_METADATA_RESERVED_KEYS and isinstance(metadata[key], dict):
-            metadata[key] = normalize_lang_scan_entry(metadata[key])
-
-
-def migrate_v4_to_v5(state: dict[str, Any]) -> None:
-    """Reshape a v4 document to v5: scalar scan fields become per-language.
-
-    Records, history rows, and scores are untouched — only the scan ledger
-    moves. The version stamp itself is the ladder's job.
-    """
-    fold_v4_scan_scalars(state)
 
 
 __all__ = [

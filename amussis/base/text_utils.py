@@ -45,13 +45,28 @@ def read_code_snippet(
     end = min(len(lines), line + context)
     parts = []
     for i in range(start, end):
-        ln = i + 1
-        marker = "→" if ln == line else " "
-        text = lines[i]
-        if len(text) > 120:
-            text = text[:117] + "..."
-        parts.append(f"    {marker} {ln:>4} │ {text}")
+        parts.append(_format_code_line(i + 1, line, lines[i]))
     return "\n".join(parts)
+
+
+def _format_code_line(lineno: int, line: int, text: str) -> str:
+    marker = "→" if lineno == line else " "
+    if len(text) > 120:
+        text = text[:117] + "..."
+    return f"    {marker} {lineno:>4} │ {text}"
+
+
+def _raw_delimiter_end(text: str, quote_index: int) -> tuple[int, str] | None:
+    """Return ``(cursor, delimiter)`` for a ``R"delim(`` prefix, else None."""
+    cursor = quote_index + 1
+    delim_start = cursor
+    while cursor < len(text) and text[cursor] not in "()":
+        if text[cursor] in " \\\t\n" or cursor - delim_start >= 16:
+            return None
+        cursor += 1
+    if cursor >= len(text) or text[cursor] != "(":
+        return None
+    return cursor, text[delim_start:cursor]
 
 
 def _raw_string_end(text: str, quote_index: int) -> int | None:
@@ -64,20 +79,27 @@ def _raw_string_end(text: str, quote_index: int) -> int | None:
     """
     if quote_index == 0 or text[quote_index - 1] != "R":
         return None
-    cursor = quote_index + 1
-    delim_start = cursor
-    while cursor < len(text) and text[cursor] not in "()":
-        if text[cursor] in " \\\t\n" or cursor - delim_start >= 16:
-            return None
-        cursor += 1
-    if cursor >= len(text) or text[cursor] != "(":
+    parsed = _raw_delimiter_end(text, quote_index)
+    if parsed is None:
         return None
-    delimiter = text[delim_start:cursor]
+    cursor, delimiter = parsed
     terminator = f"){delimiter}\""
     end = text.find(terminator, cursor + 1)
     if end == -1:
         return None
     return end + len(terminator)
+
+def _verbatim_prefix_start(text: str, quote_index: int) -> int | None:
+    """Return the ``@`` index of a verbatim string prefix, else None."""
+    prefix_start = quote_index - 1
+    if prefix_start < 0:
+        return None
+    if text[prefix_start] == "@":
+        return prefix_start
+    if prefix_start >= 1 and text[prefix_start - 1 : prefix_start + 1] == "@$":
+        return prefix_start - 1
+    return None
+
 
 def _verbatim_string_end(text: str, quote_index: int) -> int | None:
     """Return end-exclusive index of a C# verbatim/interpolated string.
@@ -87,23 +109,16 @@ def _verbatim_string_end(text: str, quote_index: int) -> int | None:
     and backslashes carry no special meaning. Returns ``None`` when the shape
     does not hold so the caller can fall through to ordinary string handling.
     """
-    prefix_start = quote_index - 1
-    if prefix_start < 0:
-        return None
-    if text[prefix_start] == "@":
-        pass
-    elif text[prefix_start] == "$" and prefix_start >= 1 and text[prefix_start - 1] == "@":
-        prefix_start -= 1
-    else:
+    if _verbatim_prefix_start(text, quote_index) is None:
         return None
     cursor = quote_index + 1
     while cursor < len(text):
-        if text[cursor] == '"':
-            if cursor + 1 < len(text) and text[cursor + 1] == '"':
-                cursor += 2
-                continue
+        if text[cursor] != '"':
+            cursor += 1
+            continue
+        if cursor + 1 >= len(text) or text[cursor + 1] != '"':
             return cursor + 1
-        cursor += 1
+        cursor += 2
     return None
 
 def _skip_comment(text: str, index: int) -> int | None:
@@ -144,47 +159,47 @@ def _strip_cache_entry_size(digest: bytes, result: str) -> int:
     return sys.getsizeof(digest) + sys.getsizeof(result) + _STRIP_CACHE_ENTRY_OVERHEAD
 
 
+def _string_literal_end(text: str, quote_index: int) -> int:
+    """Return the first index after the quoted literal starting at ``quote_index``."""
+    quote = text[quote_index]
+    if quote == '"':
+        raw_end = _raw_string_end(text, quote_index)
+        if raw_end is not None:
+            return raw_end
+        verbatim_end = _verbatim_string_end(text, quote_index)
+        if verbatim_end is not None:
+            return verbatim_end
+    cursor = quote_index + 1
+    length = len(text)
+    while cursor < length:
+        char = text[cursor]
+        if char == "\\" and cursor + 1 < length:
+            cursor += 2
+            continue
+        if char == quote:
+            return cursor + 1
+        cursor += 1
+    return length
+
+
 def _strip_c_style_comments_uncached(text: str) -> str:
     """Strip comments from one text; see :func:`strip_c_style_comments`."""
     chars = list(text)
     i = 0
     length = len(text)
-    in_str = None
     while i < length:
-        ch = text[i]
-        if in_str:
-            if ch == "\\" and i + 1 < length:
-                i += 2
-                continue
-            if ch == in_str:
-                in_str = None
-            i += 1
+        if text[i] in ('"', "'", "`"):
+            i = _string_literal_end(text, i)
             continue
-
-        if ch in ('"', "'", "`"):
-            if ch == '"':
-                raw_end = _raw_string_end(text, i)
-                if raw_end is not None:
-                    i = raw_end
-                    continue
-                verbatim_end = _verbatim_string_end(text, i)
-                if verbatim_end is not None:
-                    i = verbatim_end
-                    continue
-            in_str = ch
-            i += 1
-            continue
-
         skipped_to = _skip_comment(text, i)
-        if skipped_to is not None:
-            if skipped_to == -1:
-                _mask_range(chars, i, length)
-                break
-            _mask_range(chars, i, skipped_to)
-            i = skipped_to
+        if skipped_to is None:
+            i += 1
             continue
-
-        i += 1
+        if skipped_to == -1:
+            _mask_range(chars, i, length)
+            break
+        _mask_range(chars, i, skipped_to)
+        i = skipped_to
     return "".join(chars)
 
 
@@ -274,6 +289,18 @@ def _literal_prefix(text: str, quote_index: int) -> str:
     return text[prefix_start + 1 : quote_index].lower()
 
 
+def _interpolation_end(source: str, cursor: int, end: int) -> int:
+    """Return the index after the matching ``}``, or -1 when unbalanced."""
+    depth = 1
+    while cursor < end and depth:
+        if source[cursor] == "{" and not source.startswith("{{", cursor):
+            depth += 1
+        elif source[cursor] == "}" and not source.startswith("}}", cursor):
+            depth -= 1
+        cursor += 1
+    return cursor if depth == 0 else -1
+
+
 def _restore_interpolations_span(
     source: str,
     masked: list[str],
@@ -284,20 +311,106 @@ def _restore_interpolations_span(
     end = len(source)
     index = source.find(opener)
     while index != -1:
-        depth = 1
-        cursor = index + opener_len
-        while cursor < end and depth:
-            if source[cursor] == "{" and not source.startswith("{{", cursor):
-                depth += 1
-            elif source[cursor] == "}" and not source.startswith("}}", cursor):
-                depth -= 1
-            cursor += 1
-        if depth == 0:
-            for position in range(index, cursor):
-                masked[position] = source[position]
-            index = source.find(opener, cursor)
-        else:
+        cursor = _interpolation_end(source, index + opener_len, end)
+        if cursor == -1:
             index = source.find(opener, index + opener_len)
+            continue
+        for position in range(index, cursor):
+            masked[position] = source[position]
+        index = source.find(opener, cursor)
+
+def _should_restore_interpolations(
+    quote: str, prefix: str, *, verbatim: bool = False
+) -> bool:
+    """Return True when a literal's executable interpolation expressions stay visible."""
+    if quote == "`" or prefix in {"f", "fr", "rf", "$", "$@", "@$"}:
+        return True
+    return verbatim and prefix.rstrip("@") in {"f", "fr", "rf"}
+
+
+def _special_literal_span(
+    text: str, index: int, quote: str
+) -> tuple[int, str] | None:
+    """Return ``(end, masked)`` for a raw or verbatim literal, else None."""
+    if quote != '"':
+        return None
+    raw_end = _raw_string_end(text, index)
+    if raw_end is not None:
+        return raw_end, _mask_span(text[index:raw_end])
+    end = _verbatim_string_end(text, index)
+    if end is None:
+        return None
+    span = text[index:end]
+    masked = _mask_span_chars(span)
+    prefix = _literal_prefix(text, index)
+    if _should_restore_interpolations(quote, prefix, verbatim=True):
+        _restore_interpolations_span(span, masked, "{")
+    return end, "".join(masked)
+
+
+def _literal_line_limit(
+    text: str, index: int, delimiter_len: int, triple: bool
+) -> tuple[int, int]:
+    """Return (newline boundary, scan limit) for a quoted literal."""
+    length = len(text)
+    if triple:
+        return -1, length
+    boundary = text.find("\n", index + delimiter_len)
+    if boundary == -1:
+        return -1, length
+    limit = boundary
+    while limit != -1:
+        scan = limit - 1
+        while scan >= index + delimiter_len and text[scan] == "\\":
+            scan -= 1
+        if (limit - 1 - scan) % 2 == 0:
+            break
+        limit = text.find("\n", limit + 1)
+    return boundary, length if limit == -1 else limit
+
+
+def _scan_literal_end(
+    text: str, cursor: int, limit: int, delimiter: str
+) -> int | None:
+    """Return the index after a closing delimiter, or None when unmatched."""
+    delimiter_len = len(delimiter)
+    while cursor < limit:
+        close = text.find(delimiter, cursor, limit)
+        backslash = text.find("\\", cursor, limit if close == -1 else close)
+        if backslash == -1:
+            if close == -1:
+                return None
+            return close + delimiter_len
+        cursor = backslash + 2
+    return None
+
+
+def _quoted_literal_bounds(text: str, index: int, quote: str) -> tuple[int | None, int]:
+    """Return (end, next_search) for a quoted literal at ``index``.
+
+    ``end`` is None when the quote is unmatched; ``next_search`` then points
+    at the line after the unmatched quote (or ``len(text)``).
+    """
+    triple = text.startswith(quote * 3, index)
+    delimiter = quote * 3 if triple else quote
+    delimiter_len = len(delimiter)
+    boundary, limit = _literal_line_limit(text, index, delimiter_len, triple)
+    end = _scan_literal_end(text, index + delimiter_len, limit, delimiter)
+    if end is None:
+        return None, boundary + 1 if boundary != -1 else len(text)
+    return end, end
+
+
+def _mask_quoted_span(text: str, index: int, end: int, quote: str) -> str:
+    """Mask one ordinary quoted literal, restoring executable interpolations."""
+    span = text[index:end]
+    prefix = _literal_prefix(text, index)
+    if not _should_restore_interpolations(quote, prefix):
+        return _mask_span(span)
+    masked = _mask_span_chars(span)
+    _restore_interpolations_span(span, masked, "${" if quote == "`" else "{")
+    return "".join(masked)
+
 
 def mask_string_literals(text: str) -> str:
     """Blank string-literal contents, preserving offsets and newlines.
@@ -315,103 +428,32 @@ def mask_string_literals(text: str) -> str:
     already skips comment-only lines, and masking ``//``/``#`` here would
     misparse floor division and private fields.
     """
-    length = len(text)
     matches = _QUOTE_RE.finditer(text)
     index = _advance_quotes(matches, 0)
     if index < 0:
         return text
 
-    # Assemble untouched and masked spans instead of materialising the whole
-    # file as a list of characters: the old loop paid one Python iteration per
-    # character even for prose and whitespace. Only literal spans are rewritten.
     parts: list[str] = []
     last = 0
     while index >= 0:
         quote = text[index]
-
-        if quote == '"':
-            raw_end = _raw_string_end(text, index)
-            if raw_end is not None:
-                parts.append(text[last:index])
-                parts.append(_mask_span(text[index:raw_end]))
-                last = raw_end
-                index = _advance_quotes(matches, raw_end)
-                continue
-            verbatim_end = _verbatim_string_end(text, index)
-            if verbatim_end is not None:
-                span = text[index:verbatim_end]
-                masked_span = _mask_span_chars(span)
-                prefix = _literal_prefix(text, index)
-                if prefix in {"$", "$@", "@$"} or prefix.rstrip("@") in {
-                    "f",
-                    "fr",
-                    "rf",
-                }:
-                    _restore_interpolations_span(span, masked_span, "{")
-                parts.append(text[last:index])
-                parts.append("".join(masked_span))
-                last = verbatim_end
-                index = _advance_quotes(matches, verbatim_end)
-                continue
-
-        triple = text.startswith(quote * 3, index)
-        delimiter = quote * 3 if triple else quote
-        cursor = index + len(delimiter)
-        boundary = text.find("\n", cursor) if not triple else -1
-        if boundary != -1:
-            # A newline preceded by an odd number of backslashes is escaped:
-            # the literal continues on the next line, so keep looking.
-            limit = boundary
-            while limit != -1:
-                run = 0
-                scan = limit - 1
-                while scan >= index + len(delimiter) and text[scan] == "\\":
-                    run += 1
-                    scan -= 1
-                if run % 2 == 1:
-                    limit = text.find("\n", limit + 1)
-                else:
-                    break
-            if limit == -1:
-                limit = length
-        else:
-            limit = length
-        while cursor < limit:
-            close = text.find(delimiter, cursor, limit)
-            backslash = text.find(
-                "\\", cursor, limit if close == -1 else close
-            )
-            if backslash == -1:
-                if close == -1:
-                    cursor = limit
-                    continue  # loop exits; the while-else marks it unmatched
-                cursor = close + len(delimiter)
-                break
-            cursor = backslash + 1
-            if cursor < length and text[cursor] == "\n":
-                cursor += 1  # escaped newline: the literal continues
-                continue
-            cursor += 1
-        else:
-            # An unmatched quote (common in prose comments such as ``don't``)
-            # is not a string: leave the whole line untouched instead of
-            # letting it swallow code further down the file.
-            index = _advance_quotes(matches, boundary + 1 if boundary != -1 else length)
+        special = _special_literal_span(text, index, quote)
+        if special is not None:
+            special_end, masked = special
+            parts.append(text[last:index])
+            parts.append(masked)
+            last = special_end
+            index = _advance_quotes(matches, special_end)
             continue
 
-        span = text[index:cursor]
-        prefix = _literal_prefix(text, index)
+        literal_end, next_search = _quoted_literal_bounds(text, index, quote)
+        if literal_end is None:
+            index = _advance_quotes(matches, next_search)
+            continue
         parts.append(text[last:index])
-        if quote == "`" or prefix in {"f", "fr", "rf", "$", "$@", "@$"}:
-            masked_span = _mask_span_chars(span)
-            _restore_interpolations_span(
-                span, masked_span, "${" if quote == "`" else "{"
-            )
-            parts.append("".join(masked_span))
-        else:
-            parts.append(_mask_span(span))
-        last = cursor
-        index = _advance_quotes(matches, cursor)
+        parts.append(_mask_quoted_span(text, index, literal_end, quote))
+        last = literal_end
+        index = _advance_quotes(matches, literal_end)
 
     parts.append(text[last:])
     return "".join(parts)

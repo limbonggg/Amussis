@@ -105,30 +105,68 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
     """
     state_dir = get_state_dir()
     state_path = state_dir / "state.json"
+    document = _prepare_state_document(state_dir, state_path)
+    if document is None:
+        return []
+    present_list, finder_errors = detect_present_languages_detailed(path)
+    absent_langs, errored_langs = _classify_languages(
+        document, frozenset(present_list), finder_errors
+    )
+    if not absent_langs and not errored_langs:
+        return []
+    try:
+        swept, held_open = mutate_state(
+            lambda state: _sweep_state(
+                state,
+                state_path,
+                scan_path_rel,
+                absent_langs,
+                errored_langs,
+                finder_errors,
+            ),
+            state_path,
+            rotate_backup=False,
+        )
+    except (OSError, TimeoutError, ValueError) as exc:
+        logger.warning(
+            "Absent-language reconcile could not sweep %s: %s",
+            state_path.name,
+            exc,
+        )
+        return []
+    return _format_summaries(state_path.name, swept, held_open, finder_errors)
+
+def _prepare_state_document(state_dir: Path, state_path: Path) -> dict | None:
+    """Read the sweepable state document, consolidating legacy siblings first."""
     if state_path.is_file():
         # Fail closed before any load door can quarantine the corrupt doc:
         # recovery belongs to the load flows that already ran this scan.
         if _read_state_document(state_path) is None:
-            return []
+            return None
     elif not _consolidate(state_path):
-        return []
+        return None
     if any(state_dir.glob("state-*.json")):
         # Mixed legacy sets consolidate through the load door first, so the
         # sweep's raw read sees every language's records in the one doc.
         # The all-absent refusal path reaches here with no prior load.
         if not _consolidate(state_path):
-            return []
+            return None
     if not state_path.is_file():
-        return []
-    document = _read_state_document(state_path)
-    if document is None:
-        return []
-    present_list, finder_errors = detect_present_languages_detailed(path)
-    present = frozenset(present_list)
+        return None
+    return _read_state_document(state_path)
+
+def _classify_languages(
+    document: dict,
+    present: frozenset[str],
+    finder_errors: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    """Split recorded languages into absent and finder-failed candidates.
+
+    A finder that raised proves nothing: that language is neither present
+    nor absent, so no sweep runs for it. Absence requires a finder that
+    ran and found nothing.
+    """
     state_langs = languages_in_state(document)
-    # A finder that raised proves nothing: that language is neither
-    # present nor absent, so no sweep runs for it. Absence requires
-    # a finder that ran and found nothing.
     errored_langs = [
         lang_name
         for lang_name in state_langs
@@ -141,33 +179,37 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
         and lang_name not in finder_errors
         and _absence_is_provable(lang_name)
     ]
-    if not absent_langs and not errored_langs:
-        return []
+    return absent_langs, errored_langs
 
-    def _sweep(state: StateModel) -> tuple[list[tuple[str, int, int]], dict[str, int]]:
-        swept: list[tuple[str, int, int]] = []
-        for lang_name in absent_langs:
-            deleted, lang_absent = _sweep_lang(state, lang_name, scan_path_rel)
-            if deleted or lang_absent:
-                swept.append((lang_name, deleted, lang_absent))
-        held_open: dict[str, int] = {}
-        for lang_name in errored_langs:
-            _record_finder_failure_coverage(state, lang_name, finder_errors[lang_name])
-            held_open[lang_name] = _open_record_count(state, lang_name)
-        if swept:
-            _supersede_swept_plan(state_path, state)
-        return swept, held_open
+def _sweep_state(
+    state: StateModel,
+    state_path: Path,
+    scan_path_rel: str,
+    absent_langs: list[str],
+    errored_langs: list[str],
+    finder_errors: dict[str, str],
+) -> tuple[list[tuple[str, int, int]], dict[str, int]]:
+    """Apply one sweep pass inside the state door's mutator."""
+    swept: list[tuple[str, int, int]] = []
+    for lang_name in absent_langs:
+        deleted, lang_absent = _sweep_lang(state, lang_name, scan_path_rel)
+        if deleted or lang_absent:
+            swept.append((lang_name, deleted, lang_absent))
+    held_open: dict[str, int] = {}
+    for lang_name in errored_langs:
+        _record_finder_failure_coverage(state, lang_name, finder_errors[lang_name])
+        held_open[lang_name] = _open_record_count(state, lang_name)
+    if swept:
+        _supersede_swept_plan(state_path, state)
+    return swept, held_open
 
-    try:
-        swept, held_open = mutate_state(_sweep, state_path, rotate_backup=False)
-    except (OSError, TimeoutError, ValueError) as exc:
-        logger.warning(
-            "Absent-language reconcile could not sweep %s: %s",
-            state_path.name,
-            exc,
-        )
-        return []
-
+def _format_summaries(
+    state_name: str,
+    swept: list[tuple[str, int, int]],
+    held_open: dict[str, int],
+    finder_errors: dict[str, str],
+) -> list[str]:
+    """Build the one-line-per-language summaries returned to the scan."""
     summaries: list[str] = []
     for lang_name, deleted, lang_absent in swept:
         detail: list[str] = []
@@ -180,14 +222,12 @@ def reconcile_absent_language_states(path: Path, scan_path_rel: str) -> list[str
                 f"language {lang_name} has no sources left: {lang_absent} "
                 f"findings resolved (language absent)"
             )
-        if detail:
-            summaries.append(
-                f"reconciled {state_path.name} [{lang_name}]: "
-                + "; ".join(detail)
-            )
+        summaries.append(
+            f"reconciled {state_name} [{lang_name}]: " + "; ".join(detail)
+        )
     for lang_name, held in held_open.items():
         summaries.append(
-            f"reconciled {state_path.name} [{lang_name}]: file finder failed "
+            f"reconciled {state_name} [{lang_name}]: file finder failed "
             f"({finder_errors[lang_name]}); {held} finding(s) left open -- "
             f"reduced coverage recorded (language absence unproven)"
         )
@@ -288,27 +328,32 @@ def _resolve_lang_absent_records(state: StateModel, lang_name: str) -> int:
     items = work_items_of(state) or coerce_mapping(state.get("issues"))
     project_root = str(get_project_root())
     now = utc_now()
-    resolved = 0
-    for record in items.values():
-        if not isinstance(record, dict) or record.get("status") != Status.OPEN:
-            continue
-        if record.get("lang") != lang_name:
-            continue
-        if record.get("suppressed"):
-            continue
-        record_file = record.get("file")
-        if not record_file or record_file == ".":
-            continue
-        if os.path.exists(os.path.join(project_root, str(record_file))):
-            continue
-        record["status"] = Status.AUTO_RESOLVED
-        record["resolved_at"] = now
-        record["resolution_kind"] = "lang_absent"
-        record["note"] = (
-            f"Auto-resolved: no {lang_name} sources remain under scan path"
-        )
-        resolved += 1
-    return resolved
+    return sum(
+        1
+        for record in items.values()
+        if _resolve_absent_record(record, lang_name, project_root, now)
+    )
+
+def _resolve_absent_record(
+    record: object, lang_name: str, project_root: str, now: str
+) -> bool:
+    """Resolve one OPEN record as ``lang_absent`` when its own file is gone."""
+    if not isinstance(record, dict):
+        return False
+    if record.get("status") != Status.OPEN or record.get("lang") != lang_name:
+        return False
+    if record.get("suppressed"):
+        return False
+    record_file = record.get("file")
+    if not record_file or record_file == ".":
+        return False
+    if os.path.exists(os.path.join(project_root, str(record_file))):
+        return False
+    record["status"] = Status.AUTO_RESOLVED
+    record["resolved_at"] = now
+    record["resolution_kind"] = "lang_absent"
+    record["note"] = f"Auto-resolved: no {lang_name} sources remain under scan path"
+    return True
 
 def _open_record_count(state: StateModel, lang_name: str) -> int:
     """Count OPEN records stamped with *lang_name* (finder-failure report)."""
@@ -335,16 +380,47 @@ def _record_finder_failure_coverage(
     (``reduced_coverage_entries``/``reduced_coverage_message``) surface it
     without a second dialect.
     """
-    coverage: dict[str, Any] = {}
-    raw_coverage = state.get("scan_coverage")
-    if isinstance(raw_coverage, dict):
-        coverage = {str(name): dict(entry) for name, entry in raw_coverage.items() if isinstance(entry, dict)}
+    coverage = _copied_entry_map(state.get("scan_coverage"))
     entry: dict[str, Any] = dict(coverage.get(lang_name) or {})
-    detectors: dict[str, Any] = {}
-    raw_detectors = entry.get("detectors")
-    if isinstance(raw_detectors, dict):
-        detectors = {str(name): dict(record) for name, record in raw_detectors.items() if isinstance(record, dict)}
-    detectors["file_finder"] = {
+    detectors = _copied_entry_map(entry.get("detectors"))
+    detectors["file_finder"] = _file_finder_failure_record(lang_name, error_text)
+    entry["detectors"] = detectors
+    entry["warnings"] = [
+        dict(record)
+        for record in detectors.values()
+        if str(record.get("status") or "").strip().lower() == "reduced"
+    ]
+    entry["status"] = "reduced"
+    entry["confidence"] = 0.0
+    if not isinstance(entry.get("external_test_file_count"), int):
+        entry["external_test_file_count"] = 0
+    entry["coverage_seq"] = _next_coverage_sequence(coverage)
+    entry["updated_at"] = utc_now()
+    coverage[lang_name] = entry
+    state["scan_coverage"] = coverage  # type: ignore[typeddict-item]
+
+def _copied_entry_map(raw: object) -> dict[str, dict[str, Any]]:
+    """Copy a ``str -> dict`` mapping, dropping non-mapping entries."""
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(name): dict(entry)
+        for name, entry in raw.items()
+        if isinstance(entry, dict)
+    }
+
+def _next_coverage_sequence(coverage: dict[str, dict[str, Any]]) -> int:
+    """Next coverage sequence across all languages in *coverage*."""
+    next_sequence = 1
+    for existing in coverage.values():
+        sequence = existing.get("coverage_seq")
+        if isinstance(sequence, int) and not isinstance(sequence, bool):
+            next_sequence = max(next_sequence, sequence + 1)
+    return next_sequence
+
+def _file_finder_failure_record(lang_name: str, error_text: str) -> dict[str, Any]:
+    """Reduced ``file_finder`` detector record for a failed finder."""
+    return {
         "detector": "file_finder",
         "status": "reduced",
         "confidence": 0.0,
@@ -363,25 +439,6 @@ def _record_finder_failure_coverage(
         "tool": "",
         "reason": "file_finder_error",
     }
-    next_sequence = 1
-    for existing in coverage.values():
-        sequence = existing.get("coverage_seq")
-        if isinstance(sequence, int) and not isinstance(sequence, bool):
-            next_sequence = max(next_sequence, sequence + 1)
-    entry["detectors"] = detectors
-    entry["warnings"] = [
-        dict(record)
-        for record in detectors.values()
-        if str(record.get("status") or "").strip().lower() == "reduced"
-    ]
-    entry["status"] = "reduced"
-    entry["confidence"] = 0.0
-    if not isinstance(entry.get("external_test_file_count"), int):
-        entry["external_test_file_count"] = 0
-    entry["coverage_seq"] = next_sequence
-    entry["updated_at"] = utc_now()
-    coverage[lang_name] = entry
-    state["scan_coverage"] = coverage  # type: ignore[typeddict-item]
 
 def _read_state_document(state_path: Path) -> dict | None:
     """Parse the raw document, or ``None`` when it cannot be read as one."""

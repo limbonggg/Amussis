@@ -16,6 +16,12 @@ from amussis.app.commands.helpers.queue_frozen_scores import (
     print_frozen_score_with_queue_context,
     print_objective_drained_banner,
 )
+from amussis.app.commands.helpers.queue_progress_breakdown import (
+    count_queue_categories,
+    count_stale_plan_ordered,
+    focus_cluster_summary,
+    non_queued_objective_backlog,
+)
 from amussis.app.commands.helpers.queue_progress_render import (
     format_partial_baseline_note,
     format_plan_delta,
@@ -23,7 +29,6 @@ from amussis.app.commands.helpers.queue_progress_render import (
     format_queue_headline,
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.enums import Status
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.state_ops import objective_backlog_count, scan_path_of
 from amussis.state_io import work_items_of
@@ -36,7 +41,6 @@ from amussis.engine.work_queue import (
     cluster_exists,
     collapse_clusters,
     filter_cluster_focus,
-    is_subjective_queue_item,
     queue_context,
 )
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
@@ -275,15 +279,7 @@ def plan_aware_queue_breakdown(
         items = collapse_clusters(items, effective_plan)
 
     queue_total = len(items)
-
-    subjective = sum(
-        1 for item in items
-        if is_subjective_queue_item(item)
-    )
-    workflow = sum(
-        1 for item in items
-        if item.get("kind") in ("workflow_stage", "workflow_action")
-    )
+    subjective, workflow = count_queue_categories(items)
 
     plan_ordered = 0
     stale_plan_ordered = 0
@@ -291,21 +287,11 @@ def plan_aware_queue_breakdown(
     if effective_plan:
         skipped = len(coerce_mapping(effective_plan.get("skipped")))
         plan_ordered = plan_ordered_in_queue(items, effective_plan)
-        queue_order = coerce_sequence(effective_plan.get("queue_order"))
-        skipped_ids = set(coerce_mapping(effective_plan.get("skipped")).keys())
-        current_item_ids = _snapshot_item_ids(snapshot)
-        if current_item_ids is not None:
-            stale_plan_ordered = sum(
-                1 for fid in queue_order
-                if fid not in skipped_ids and fid not in current_item_ids
-            )
+        stale_plan_ordered = count_stale_plan_ordered(effective_plan, snapshot)
 
-    focus_queue_total: int | None = None
-    focus_plan_ordered = 0
-    if effective_plan and focus and cluster_exists(effective_plan, focus):
-        focused = filter_cluster_focus(canonical_items, effective_plan, focus)
-        focus_queue_total = len(focused)
-        focus_plan_ordered = plan_ordered_in_queue(focused, effective_plan)
+    focus_queue_total, focus_plan_ordered = _focus_queue_counts(
+        canonical_items, effective_plan, focus
+    )
 
     all_issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     objective_backlog = objective_backlog_count(
@@ -313,37 +299,16 @@ def plan_aware_queue_breakdown(
         scan_path_of(state),
         skipped_ids=set(coerce_mapping((effective_plan or {}).get("skipped")).keys()),
     )
-    canonical_objective = sum(
-        1
-        for item in canonical_items
-        if not is_subjective_queue_item(item)
-        and item.get("kind") not in ("workflow_stage", "workflow_action")
-    )
-    non_queued_objective_backlog = (
-        max(0, objective_backlog - canonical_objective)
-        if lifecycle_phase not in {
-            "scan", "review_initial", "review", "assessment", "workflow", "triage",
-        }
-        else 0
+    non_queued_backlog = non_queued_objective_backlog(
+        objective_backlog, canonical_items, lifecycle_phase
     )
 
-    focus_cluster = None
-    focus_cluster_count = 0
-    focus_cluster_total = 0
-    if effective_plan:
-        active = focus if focus_resolved else (focus or effective_plan.get("active_cluster"))
-        if active:
-            cluster_data = coerce_mapping(coerce_mapping(effective_plan.get("clusters")).get(active))
-            cluster_member_ids = set(coerce_sequence(cluster_data.get("issue_ids")))
-            if cluster_member_ids:
-                focus_cluster = active
-                focus_cluster_total = len(cluster_member_ids)
-                open_issues = {
-                    fid
-                    for fid, f in all_issues.items()
-                    if f.get("status") == Status.OPEN
-                }
-                focus_cluster_count = len(cluster_member_ids & open_issues)
+    focus_cluster, focus_cluster_count, focus_cluster_total = focus_cluster_summary(
+        effective_plan,
+        focus=focus,
+        focus_resolved=focus_resolved,
+        all_issues=all_issues,
+    )
 
     return QueueBreakdown(
         queue_total=queue_total,
@@ -363,42 +328,20 @@ def plan_aware_queue_breakdown(
             and focus_cluster != (effective_plan or {}).get("active_cluster")
         ),
         focus_plan_ordered=focus_plan_ordered,
-        non_queued_objective_backlog=non_queued_objective_backlog,
+        non_queued_objective_backlog=non_queued_backlog,
     )
 
 
-def _snapshot_item_ids(snapshot: object) -> set[str] | None:
-    """Return all live queue item IDs represented by a snapshot.
-
-    When tests stub ``snapshot`` with only a ``phase`` attribute, return
-    ``None``: with no partition evidence, nothing can be called stale.
-    """
-    partition_names = (
-        "execution_items",
-        "backlog_items",
-        "all_objective_items",
-        "all_initial_review_items",
-        "all_postflight_assessment_items",
-        "all_postflight_review_items",
-        "all_scan_items",
-        "all_postflight_workflow_items",
-        "all_postflight_triage_items",
-    )
-    item_ids: set[str] = set()
-    saw_partition = False
-    for name in partition_names:
-        items = getattr(snapshot, name, None)
-        if items is None:
-            continue
-        saw_partition = True
-        for item in items:
-            if isinstance(item, dict):
-                item_id = item.get("id")
-                if isinstance(item_id, str) and item_id:
-                    item_ids.add(item_id)
-    if not saw_partition:
-        return None
-    return item_ids
+def _focus_queue_counts(
+    canonical_items: Sequence[Mapping[str, Any]],
+    effective_plan: PlanModel | None,
+    focus: str | None,
+) -> tuple[int | None, int]:
+    """Return the focused queue size and planned count, or ``(None, 0)``."""
+    if effective_plan and focus and cluster_exists(effective_plan, focus):
+        focused = filter_cluster_focus(canonical_items, effective_plan, focus)
+        return len(focused), plan_ordered_in_queue(focused, effective_plan)
+    return None, 0
 
 
 def print_execution_or_reveal(

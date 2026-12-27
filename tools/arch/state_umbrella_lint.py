@@ -28,6 +28,7 @@ import argparse
 import ast
 import json
 from pathlib import Path
+from typing import cast
 
 from repo_root import repo_root
 
@@ -103,6 +104,31 @@ def _absolute_base(node: ast.ImportFrom, me: str, is_package: bool) -> str:
     return f"{base}.{node.module}" if node.module else base
 
 
+def _all_assignment_names(node: ast.stmt) -> list[str] | None:
+    if not (
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
+        )
+    ):
+        return None
+    return [
+        elt.value
+        for elt in cast(ast.List | ast.Tuple, node.value).elts
+        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+    ]
+
+
+def _bound_import_names(node: ast.ImportFrom) -> list[str]:
+    # The bound name (asname when present, else the imported name) is the
+    # surface: a public name bound under a private alias is implementation
+    # detail, while a private name bound under a public alias is flagged
+    # unless declared in __all__.
+    return [
+        alias.asname or alias.name for alias in node.names if alias.name != "*"
+    ]
+
+
 def parse_shim(path: Path) -> tuple[list[str], list[str]]:
     """(``__all__`` names, public names bound from other amussis modules)."""
     tree = _parse_file(path)
@@ -111,25 +137,13 @@ def parse_shim(path: Path) -> tuple[list[str], list[str]]:
     declared: list[str] = []
     imported: list[str] = []
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
-        ):
-            declared = [
-                elt.value
-                for elt in node.value.elts
-                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
-            ]
+        all_names = _all_assignment_names(node)
+        if all_names is not None:
+            declared = all_names
         elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
             "amussis."
         ):
-            for alias in node.names:
-                if alias.name == "*":
-                    continue
-                # The bound name (asname when present, else the imported
-                # name) is the surface: a public name bound under a private
-                # alias is implementation detail, while a private name bound
-                # under a public alias is flagged unless declared in __all__.
-                imported.append(alias.asname or alias.name)
+            imported.extend(_bound_import_names(node))
     return declared, imported
 
 
@@ -165,52 +179,109 @@ def shim_consistency_failures(root: Path = PKG) -> list[str]:
     return failures
 
 
-def _umbrella_pairs(tree: ast.Module, me: str, is_package: bool) -> set[str]:
+def _is_umbrella_string(node: ast.expr) -> bool:
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value == UMBRELLA
+    )
+
+
+def _is_dynamic_import(func: ast.expr) -> bool:
+    return (isinstance(func, ast.Name) and func.id == "__import__") or (
+        isinstance(func, ast.Attribute) and func.attr == "import_module"
+    )
+
+
+def _record_import_from(
+    node: ast.ImportFrom,
+    me: str,
+    is_package: bool,
+    pairs: set[str],
+    aliases: dict[str, str],
+) -> None:
+    base = _absolute_base(node, me, is_package)
+    if base == UMBRELLA:
+        for alias in node.names:
+            pairs.add(f"{me} -> {UMBRELLA}.{alias.name}")
+    elif base == "amussis":
+        for alias in node.names:
+            if alias.name == "state":
+                aliases[alias.asname or alias.name] = UMBRELLA
+
+
+def _record_import(node: ast.Import, aliases: dict[str, str]) -> None:
+    for alias in node.names:
+        if alias.name == UMBRELLA:
+            aliases[alias.asname or "amussis"] = UMBRELLA
+
+
+def _record_dynamic_import(node: ast.Call, me: str, pairs: set[str]) -> None:
+    if not node.args:
+        return
+    if _is_dynamic_import(node.func) and _is_umbrella_string(node.args[0]):
+        pairs.add(f"{me} -> {UMBRELLA}.*")
+
+
+def _import_pairs_and_aliases(
+    tree: ast.Module, me: str, is_package: bool
+) -> tuple[set[str], dict[str, str]]:
     pairs: set[str] = set()
     aliases: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            base = _absolute_base(node, me, is_package)
-            if base == UMBRELLA:
-                for alias in node.names:
-                    pairs.add(f"{me} -> {UMBRELLA}.{alias.name}")
-            elif base == "amussis":
-                for alias in node.names:
-                    if alias.name == "state":
-                        aliases[alias.asname or alias.name] = UMBRELLA
+            _record_import_from(node, me, is_package, pairs, aliases)
         elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == UMBRELLA:
-                    aliases[alias.asname or "amussis"] = UMBRELLA
-        elif isinstance(node, ast.Call) and node.args:
-            func = node.func
-            dynamic = (isinstance(func, ast.Name) and func.id == "__import__") or (
-                isinstance(func, ast.Attribute) and func.attr == "import_module"
-            )
-            first = node.args[0]
-            if (
-                dynamic
-                and isinstance(first, ast.Constant)
-                and isinstance(first.value, str)
-                and first.value == UMBRELLA
-            ):
-                pairs.add(f"{me} -> {UMBRELLA}.*")
-    attribute_roots: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            attribute_roots.add(id(node.value))
-            if node.value.id in aliases:
-                pairs.add(f"{me} -> {UMBRELLA}.{node.attr}")
-        elif (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Attribute)
-            and isinstance(node.value.value, ast.Name)
-            and node.value.value.id == "amussis"
-            and node.value.attr == "state"
-            and aliases.get("amussis") == UMBRELLA
-        ):
-            attribute_roots.add(id(node.value.value))
+            _record_import(node, aliases)
+        elif isinstance(node, ast.Call):
+            _record_dynamic_import(node, me, pairs)
+    return pairs, aliases
+
+
+def _record_attribute(
+    node: ast.Attribute,
+    me: str,
+    aliases: dict[str, str],
+    pairs: set[str],
+    attribute_roots: set[int],
+) -> None:
+    value = node.value
+    if isinstance(value, ast.Name):
+        attribute_roots.add(id(value))
+        if value.id in aliases:
             pairs.add(f"{me} -> {UMBRELLA}.{node.attr}")
+        return
+    if not isinstance(value, ast.Attribute):
+        return
+    inner = value.value
+    if (
+        isinstance(inner, ast.Name)
+        and inner.id == "amussis"
+        and value.attr == "state"
+        and aliases.get("amussis") == UMBRELLA
+    ):
+        attribute_roots.add(id(inner))
+        pairs.add(f"{me} -> {UMBRELLA}.{node.attr}")
+
+
+def _attribute_pairs(
+    tree: ast.Module, me: str, aliases: dict[str, str]
+) -> tuple[set[int], set[str]]:
+    attribute_roots: set[int] = set()
+    pairs: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            _record_attribute(node, me, aliases, pairs, attribute_roots)
+    return attribute_roots, pairs
+
+
+def _bare_alias_pairs(
+    tree: ast.Module,
+    me: str,
+    aliases: dict[str, str],
+    attribute_roots: set[int],
+) -> set[str]:
+    pairs: set[str] = set()
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Name)
@@ -219,6 +290,14 @@ def _umbrella_pairs(tree: ast.Module, me: str, is_package: bool) -> set[str]:
             and id(node) not in attribute_roots
         ):
             pairs.add(f"{me} -> {UMBRELLA}.*")
+    return pairs
+
+
+def _umbrella_pairs(tree: ast.Module, me: str, is_package: bool) -> set[str]:
+    pairs, aliases = _import_pairs_and_aliases(tree, me, is_package)
+    attribute_roots, attribute_pairs = _attribute_pairs(tree, me, aliases)
+    pairs |= attribute_pairs
+    pairs |= _bare_alias_pairs(tree, me, aliases, attribute_roots)
     return pairs
 
 
@@ -242,16 +321,11 @@ def load_baseline() -> dict[str, object]:
     return json.loads(BASELINE.read_text(encoding="utf-8"))
 
 
-def verdict(
+def _surface_failures(
     surface: dict[str, list[str]],
-    pairs: set[str],
-    baseline: dict[str, object],
-    root: Path = PKG,
+    pinned_surface: dict[str, list[str]],
 ) -> list[str]:
-    """Sorted failure lines; empty means the ratchet holds."""
     failures: list[str] = []
-    pinned_surface = baseline.get("surface") or {}
-    pinned_pairs = set(baseline.get("pairs") or [])
     for module in sorted(set(surface) | set(pinned_surface)):
         now = set(surface.get(module, []))
         pinned = set(pinned_surface.get(module, []))
@@ -264,6 +338,11 @@ def verdict(
                 f"{module} lost exports without a pin update: {removed} "
                 "(update state_umbrella_baseline.json in the same change)"
             )
+    return failures
+
+
+def _pair_failures(pairs: set[str], pinned_pairs: set[str]) -> list[str]:
+    failures: list[str] = []
     new_pairs = sorted(pairs - pinned_pairs)
     if new_pairs:
         failures.append(
@@ -277,26 +356,91 @@ def verdict(
             + ", ".join(lost_pairs)
             + " (update state_umbrella_baseline.json in the same change)"
         )
-    failures.extend(shim_consistency_failures(root))
+    return failures
+
+
+def _orphaned_umbrella_failures(
+    surface: dict[str, list[str]],
+    pinned_surface: dict[str, list[str]],
+) -> list[str]:
     door_names: set[str] = set()
     for door in CANONICAL_DOORS:
         door_names |= set(surface.get(door, []))
     umbrella_now = set(surface.get(UMBRELLA, []))
+    failures: list[str] = []
     for name in sorted(set(pinned_surface.get(UMBRELLA, [])) - umbrella_now):
         if name not in door_names:
             failures.append(
                 f"{name} left the umbrella without a canonical-door home"
             )
+    return failures
+
+
+def _root_state_failures(root: Path) -> list[str]:
     present = {
         path.name for path in root.glob("state*.py") if path.is_file()
     }
     expected = {Path(name).name for name in SHIM_FILES.values()}
     if present != expected:
-        failures.append(
+        return [
             f"root state modules changed: present={sorted(present)} "
             f"expected={sorted(expected)}"
-        )
+        ]
+    return []
+
+
+def verdict(
+    surface: dict[str, list[str]],
+    pairs: set[str],
+    baseline: dict[str, object],
+    root: Path = PKG,
+) -> list[str]:
+    """Sorted failure lines; empty means the ratchet holds."""
+    pinned_surface = cast(
+        dict[str, list[str]], baseline.get("surface") or {}
+    )
+    pinned_pairs = set(cast(list[str], baseline.get("pairs") or []))
+    failures = _surface_failures(surface, pinned_surface)
+    failures.extend(_pair_failures(pairs, pinned_pairs))
+    failures.extend(shim_consistency_failures(root))
+    failures.extend(_orphaned_umbrella_failures(surface, pinned_surface))
+    failures.extend(_root_state_failures(root))
     return failures
+
+
+def _write_baseline(surface: dict[str, list[str]], pairs: set[str]) -> int:
+    data = {"surface": surface, "pairs": sorted(pairs)}
+    BASELINE.write_text(
+        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(f"wrote {BASELINE}")
+    for module, names in sorted(surface.items()):
+        print(f"  {module}: {len(names)} exports")
+    print(f"  umbrella pairs: {len(pairs)}")
+    return 0
+
+
+def _print_report(surface: dict[str, list[str]], pairs: set[str]) -> int:
+    for module, names in sorted(surface.items()):
+        print(f"[{module}] {len(names)} exports: {', '.join(names)}")
+    print(f"umbrella pairs ({len(pairs)}):")
+    for pair in sorted(pairs):
+        print(f"  {pair}")
+    return 0
+
+
+def _run_check(surface: dict[str, list[str]], pairs: set[str]) -> int:
+    failures = verdict(surface, pairs, load_baseline())
+    if failures:
+        print("state umbrella ratchet FAILED:")
+        for failure in failures:
+            print(f"  {failure}")
+        return 1
+    print(
+        f"state umbrella ratchet ok: {len(surface.get(UMBRELLA, []))} umbrella "
+        f"exports, {len(pairs)} umbrella pairs"
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -310,35 +454,10 @@ def main(argv: list[str] | None = None) -> int:
     pairs = collect_pairs()
 
     if args.write_baseline:
-        data = {"surface": surface, "pairs": sorted(pairs)}
-        BASELINE.write_text(
-            json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        print(f"wrote {BASELINE}")
-        for module, names in sorted(surface.items()):
-            print(f"  {module}: {len(names)} exports")
-        print(f"  umbrella pairs: {len(pairs)}")
-        return 0
-
+        return _write_baseline(surface, pairs)
     if args.report or not args.check:
-        for module, names in sorted(surface.items()):
-            print(f"[{module}] {len(names)} exports: {', '.join(names)}")
-        print(f"umbrella pairs ({len(pairs)}):")
-        for pair in sorted(pairs):
-            print(f"  {pair}")
-        return 0
-
-    failures = verdict(surface, pairs, load_baseline())
-    if failures:
-        print("state umbrella ratchet FAILED:")
-        for failure in failures:
-            print(f"  {failure}")
-        return 1
-    print(
-        f"state umbrella ratchet ok: {len(surface.get(UMBRELLA, []))} umbrella "
-        f"exports, {len(pairs)} umbrella pairs"
-    )
-    return 0
+        return _print_report(surface, pairs)
+    return _run_check(surface, pairs)
 
 
 if __name__ == "__main__":

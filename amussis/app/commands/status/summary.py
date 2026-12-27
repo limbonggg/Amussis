@@ -227,8 +227,10 @@ def _partial_scope_line(state: dict) -> str | None:
     if not names:
         qualification = partial_scope_qualification(state)
         return f"Partial scope: {qualification}" if qualification else None
+    seen_names = set(names)
     for name in sorted(partial_scope_dimensions(state)):
-        if name and name not in names:
+        if name and name not in seen_names:
+            seen_names.add(name)
             names.append(name)
     head = f"Partial scope: {', '.join(names)}"
     if scopes:

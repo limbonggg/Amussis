@@ -62,7 +62,11 @@ def strip_embedded_state_config(path: Path) -> None:
 _MISSING = object()
 
 
-def apply_tool_consent(args: argparse.Namespace) -> None:
+def apply_tool_consent(
+    args: argparse.Namespace,
+    *,
+    error_type: type[Exception] = UsageError,
+) -> None:
     """Establish the operator tool-execution consent on the ambient runtime.
 
     Consent comes only from the operator's CLI flags and environment
@@ -71,7 +75,9 @@ def apply_tool_consent(args: argparse.Namespace) -> None:
     runtime's established decision untouched, exactly like the scan
     deadline: ``None`` means "not established yet", so the first child
     establishes it and later ones keep it instead of resetting to the
-    opposite policy.
+    opposite policy. *error_type* wraps an invalid operator value; it
+    is a caller-supplied error class so each command keeps its own
+    failure taxonomy for the same validation message.
     """
     ambient = current_runtime_context()
     if (
@@ -105,7 +111,7 @@ def apply_tool_consent(args: argparse.Namespace) -> None:
             ),
         )
     except ValueError as exc:
-        raise UsageError(str(exc)) from exc
+        raise error_type(str(exc)) from exc
 
 
 def command_runtime(

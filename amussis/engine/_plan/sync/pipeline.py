@@ -8,28 +8,16 @@ from typing import Any, Literal, cast
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
-from amussis.engine.contracts.state_reads import (
-    scan_path_of,
-    subjective_synthesis_suppressed,
-    work_items_of,
-)
+from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
-from amussis.engine.state_api import path_scoped_issues
 from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
-from amussis.engine._plan.schema.constants import (
-    PRE_REVIEW_WORKFLOW_IDS, WORKFLOW_COMMUNICATE_SCORE_ID, WORKFLOW_CREATE_PLAN_ID,
-    WORKFLOW_DEFERRED_DISPOSITION_ID, WORKFLOW_RUN_SCAN_ID,
-    WORKFLOW_SCORE_CHECKPOINT_ID, QueueSyncResult, is_synthetic_id,
-)
-from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
+from amussis.engine._plan.schema.constants import QueueSyncResult, is_synthetic_id
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.queue import remove_queue_entries
 from amussis.engine._plan.policy.stale import (
     id_kept_from_other_language,
     open_review_ids,
-    triage_open_review_ids,
 )
-from amussis.engine._plan.operations.promoted_ids import has_promoted_execution_candidate
 from amussis.engine._plan.policy.subjective import compute_subjective_visibility
 from amussis.engine._plan.lifecycle.mode import (
     has_live_triaged_execution_board,
@@ -39,6 +27,7 @@ from amussis.engine._plan.lifecycle.refresh_markers import _set_lifecycle_phase
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
+from amussis.engine._plan.sync.display_phase import resolve_reconcile_display_phase
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
 from amussis.engine._plan.sync.pipeline_result import ReconcileResult
 from amussis.engine._plan.sync.triage import sync_triage_needed
@@ -47,15 +36,8 @@ from amussis.engine._plan.sync.workflow import (
     sync_create_plan_needed,
 )
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
-from amussis.engine._plan.triage.snapshot import build_triage_snapshot
 from amussis.engine.contracts.issues import is_assessment_request
-from amussis.engine.contracts.issues import is_defect_work_item
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
-
-_SCAN_PHASE_WORKFLOW_IDS = {WORKFLOW_DEFERRED_DISPOSITION_ID, WORKFLOW_RUN_SCAN_ID}
-_POSTFLIGHT_WORKFLOW_IDS = (PRE_REVIEW_WORKFLOW_IDS - _SCAN_PHASE_WORKFLOW_IDS) | {
-    WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_COMMUNICATE_SCORE_ID, WORKFLOW_CREATE_PLAN_ID
-}
 
 
 def _current_scores(state: StateModel) -> ScoreSnapshot:
@@ -90,154 +72,13 @@ def _resolve_reconcile_display_phase(
     Keep this equivalent to ``snapshot._derive_display_phase`` for materialized
     plan states. See ``test_phase_derivation_equivalence_matrix``.
     """
-    order = [
-        item
-        for item in coerce_sequence(plan["queue_order"])
-        if isinstance(item, str) and item
-    ]
-    plan_start_scores = plan["plan_start_scores"]
-    fresh_boundary = not plan_start_scores or (
-        isinstance(plan_start_scores, dict) and bool(plan_start_scores.get("reset"))
-    )
-
-    if policy is None:
-        policy = compute_subjective_visibility(
-            state, target_strict=target_strict, plan=plan
-        )
-    # Objective/CI suppresses subjective lanes outright.
-    suppressed = subjective_synthesis_suppressed(state)
-    # Initial review is the snapshot's initial lane: split shared-builder
-    # items by ``initial_review`` as the snapshot does (file "." in scope).
-    # Persisted requests likewise serve the postflight lane below.
-    from amussis.engine.work_queue import build_subjective_items
-
-    subjective_issues = path_scoped_issues(
-        work_items_of(state) or coerce_mapping(state.get("issues")), scan_path_of(state)
-    )
-    has_initial_review = any(
-        item.get("initial_review")
-        for item in build_subjective_items(
-            state, subjective_issues, threshold=target_strict, plan=plan
-        )
-    )
-    fresh_boundary = fresh_boundary or has_initial_review
-    has_postflight_assessment = (
-        bool(
-            set(getattr(policy, "stale_ids", ()) or ())
-            | set(getattr(policy, "under_target_ids", ()) or ())
-        )
-        or any(
-            is_assessment_request(issue)
-            for issue in subjective_issues.values()
-            if isinstance(issue, dict)
-            and issue.get("status") in (None, Status.OPEN)
-        )
-    ) and not has_initial_review and not suppressed
-    prefer_scan = any(item in _SCAN_PHASE_WORKFLOW_IDS for item in order)
-    has_workflow = bool(result.workflow_injected_ids) or any(
-        item in _POSTFLIGHT_WORKFLOW_IDS for item in order)
-    has_triage = bool(
-        (result.triage and (result.triage.injected or result.triage.deferred))
-        or any(item.startswith("triage::") for item in order)
-    )
-
-    triage_snapshot = build_triage_snapshot(plan, state)
-    triage_gated_review = (
-        triage_snapshot.triage_has_run and not triage_snapshot.has_triage_in_queue
-        and not triage_snapshot.is_triage_stale
-        and bool(triage_snapshot.live_open_ids)
-    )
-
-    execution_ids = {
-        item for item in order
-        if not item.startswith(("subjective::", "workflow::", "triage::"))
-        and item not in (coerce_mapping(plan["skipped"]))
-    }
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    promoted_execution_ids: set[str] = set()
-    for issue_id in execution_ids:
-        issue = issues.get(issue_id) if isinstance(issues, dict) else None
-        if (
-            isinstance(issue, dict)
-            and issue.get("status") == Status.OPEN
-            and not is_assessment_request(issue)
-        ):
-            promoted_execution_ids.add(issue_id)
-    # Queue membership alone is not execution work: a queued id the
-    # snapshot universe cannot serve (closed, suppressed, zone-skipped,
-    # or outside the scan path) must not hold the persisted phase in
-    # execute while the snapshot derives scan. Assessment requests are
-    # review-lane work, never execute-lane work.
-    from amussis.engine.work_queue import served_queued_items
-
-    has_real_work = any(
-        not is_assessment_request(item)
-        for item in served_queued_items(state, plan)
-    )
-    if suppressed and not has_real_work:
-        # Fresh mechanical work is not queued yet; mirror the snapshot,
-        # which serves executable objectives regardless of queue_order.
-        from amussis.engine.work_queue import has_executable_objective_work
-
-        has_real_work = has_executable_objective_work(state, plan)
-    has_review_postflight = triage_gated_review or (
-        not has_real_work and bool(triage_open_review_ids(plan, state))
-    )
-
-    if preserve_triaged_execution or (suppressed and has_real_work):
-        prefer_scan = False
-        has_initial_review = False
-        has_postflight_assessment = False
-        has_workflow = False
-        has_triage = False
-        has_review_postflight = False
-
-    ready_blockers = []
-    triage_meta = coerce_mapping(plan["epic_triage_meta"])
-    if (
-        triage_meta.get("last_completed_at")
-        and triage_snapshot.triage_has_run
-        and not triage_snapshot.has_triage_in_queue
-        and not triage_snapshot.is_triage_stale
-    ):
-        # Deferred through the public queue facade: importing the queue
-        # package at call time keeps the sync -> queue edge out of the module graph.
-        from amussis.engine.work_queue import (
-            build_issue_items,
-            review_blockers,
-            scored_dimensions,
-        )
-
-        items = build_issue_items(
-            state,
-            scan_path=scan_path_of(state),
-            status_filter="open",
-            scope=None,
-            chronic=False,
-            forced_ids=live_planned_queue_ids(plan),
-        )
-        ready_blockers = review_blockers(
-            (item for item in items if is_defect_work_item(item)),
-            blocking_dims=scored_dimensions(state),
-        )
-
-    return derive_display_phase(
-        LifecycleSignals(
-            has_initial_review=has_initial_review,
-            has_postflight_assessment=has_postflight_assessment,
-            has_workflow=has_workflow,
-            has_triage=has_triage,
-            has_review_postflight=has_review_postflight,
-            has_execution=has_real_work,
-            fresh_boundary=fresh_boundary,
-            prefer_scan=prefer_scan,
-            has_reassessment_blockers=bool(ready_blockers)
-            and not (suppressed and has_real_work),
-            has_promoted_execution=has_promoted_execution_candidate(
-                plan,
-                promoted_execution_ids,
-            ),
-        )
+    return resolve_reconcile_display_phase(
+        plan,
+        state,
+        result=result,
+        policy=policy,
+        preserve_triaged_execution=preserve_triaged_execution,
+        target_strict=target_strict,
     )
 
 
@@ -403,40 +244,16 @@ def _plan_view_without_queue_ids(
     return cast(PlanModel, view)
 
 
-def reconcile_plan(
+def _apply_queue_prunes(
     plan: PlanModel,
     state: StateModel,
     *,
-    target_strict: float,
-    force_rescan: bool = False,
-    defer_if_subjective_queued: bool = False,
-    known_ids: set[str] | None = None,
-    has_unreadable_sibling: bool = False,
-    imported_review_ids: Collection[str] | None = None,
-) -> ReconcileResult:
-    """Run the shared boundary reconciliation pipeline.
-
-    ``known_ids``/``has_unreadable_sibling`` carry the cross-language id union
-    (and the fail-closed unreadable-sibling flag) collected by scan callers so
-    the review queue prune cannot drop ids owned by sibling language states.
-    Omit them for single-state callers (legacy behavior).
-
-    ``imported_review_ids`` names review ids a review import has *just*
-    appended to the queue, supplied only when the queue was boundary-ready
-    immediately before that append.  Those ids must not starve the
-    boundary block they arrived at: they are excluded from the queue the
-    boundary gate and the visibility policy read (a queue holding only the
-    just-imported review ids otherwise looks mid-cycle, and the
-    plan-aware objective-backlog count collapses to zero, so neither
-    ``workflow::create-plan`` nor the triage stages would inject until
-    those ids drain as execution work).  Omit them for every non-import
-    caller (legacy behavior).
-    """
-    result = ReconcileResult()
-
-    result.protected_triage_flipped = clear_protected_triage_artifacts(plan, state)
-
-    result.queue_entries_pruned = [
+    force_rescan: bool,
+    known_ids: set[str] | None,
+    has_unreadable_sibling: bool,
+) -> list[str]:
+    """Run the ordered stale-queue prune passes and log any removals."""
+    pruned = [
         *_migrate_prune_stale_subjective(plan),
         *_prune_execute_synthetic_queue_entries(
             plan,
@@ -449,98 +266,97 @@ def reconcile_plan(
             has_unreadable_sibling=has_unreadable_sibling,
         ),
     ]
-    if result.queue_entries_pruned:
+    if pruned:
         _log_gate_changes(
             plan,
             "prune_stale_queue_entries",
-            {"pruned": list(result.queue_entries_pruned)},
+            {"pruned": list(pruned)},
         )
+    return pruned
 
-    preserve_triaged_execution = (
-        not force_rescan
-        and (
-            has_live_triaged_execution_board(plan, state)
-            or _persisted_execute_board_active(
-                plan,
-                state,
-                force_rescan=force_rescan,
-            )
+
+def _preserve_triaged_execution(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    force_rescan: bool,
+) -> bool:
+    """Return whether an active triaged or execute board owns reconciliation."""
+    return not force_rescan and (
+        has_live_triaged_execution_board(plan, state)
+        or _persisted_execute_board_active(
+            plan,
+            state,
+            force_rescan=force_rescan,
         )
     )
 
-    imported_ids = frozenset(imported_review_ids or ())
-    policy_plan = (
-        _plan_view_without_queue_ids(plan, imported_ids) if imported_ids else plan
+
+def _run_boundary_syncs(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    result: ReconcileResult,
+    policy: Any,
+    target_strict: float,
+    defer_if_subjective_queued: bool,
+) -> None:
+    """Run the boundary-triggered auto-cluster and workflow queue syncs."""
+    result.auto_cluster_changes = int(
+        auto_cluster_issues(
+            plan,
+            state,
+            target_strict=target_strict,
+            policy=policy,
+        )
     )
-    policy = compute_subjective_visibility(
+    if result.auto_cluster_changes:
+        _log_gate_changes(plan, "auto_cluster", {"changes": True})
+
+    result.communicate_score = sync_communicate_score_needed(
+        plan,
         state,
-        target_strict=target_strict,
-        plan=policy_plan,
+        policy=policy,
+        current_scores=_current_scores(state),
+        defer_if_subjective_queued=defer_if_subjective_queued,
     )
-
-    if not preserve_triaged_execution:
-        result.subjective = sync_subjective_dimensions(
-            plan,
-            state,
-            policy=policy,
-        )
-        if result.subjective.changes:
-            _log_gate_changes(plan, "sync_subjective", {"changes": True})
-
-    from amussis.engine.work_queue import queue_boundary_ready
-
-    at_queue_boundary = (
-        queue_boundary_ready(
-            state,
-            policy_plan,
-            other_state_ids=known_ids,
-            has_unreadable_sibling=has_unreadable_sibling,
-        )
-        or force_rescan
-    )
-    if at_queue_boundary:
-        result.auto_cluster_changes = int(
-            auto_cluster_issues(
-                plan,
-                state,
-                target_strict=target_strict,
-                policy=policy,
+    if result.communicate_score.changes:
+        _log_gate_changes(plan, "sync_communicate_score", {"auto_resolved": True})
+        if result.communicate_score.auto_resolved:
+            result.checkpoint_plan_start = dict(
+                coerce_mapping(plan["plan_start_scores"])
             )
-        )
-        if result.auto_cluster_changes:
-            _log_gate_changes(plan, "auto_cluster", {"changes": True})
+            result.checkpoint_prev_start = dict(
+                coerce_mapping(plan.get("previous_plan_start_scores"))
+            )
 
-        result.communicate_score = sync_communicate_score_needed(
-            plan,
-            state,
-            policy=policy,
-            current_scores=_current_scores(state),
-            defer_if_subjective_queued=defer_if_subjective_queued,
-        )
-        if result.communicate_score.changes:
-            _log_gate_changes(plan, "sync_communicate_score", {"auto_resolved": True})
-            if result.communicate_score.auto_resolved:
-                result.checkpoint_plan_start = dict(coerce_mapping(plan["plan_start_scores"]))
-                result.checkpoint_prev_start = dict(
-                    coerce_mapping(plan.get("previous_plan_start_scores"))
-                )
+    result.create_plan = sync_create_plan_needed(
+        plan,
+        state,
+        policy=policy,
+    )
+    if result.create_plan.changes:
+        _log_gate_changes(plan, "sync_create_plan", {"injected": True})
 
-        result.create_plan = sync_create_plan_needed(
-            plan,
-            state,
-            policy=policy,
-        )
-        if result.create_plan.changes:
-            _log_gate_changes(plan, "sync_create_plan", {"injected": True})
+    result.triage = sync_triage_needed(
+        plan,
+        state,
+        policy=policy,
+    )
+    if result.triage.injected:
+        _log_gate_changes(plan, "sync_triage", {"injected": True})
 
-        result.triage = sync_triage_needed(
-            plan,
-            state,
-            policy=policy,
-        )
-        if result.triage.injected:
-            _log_gate_changes(plan, "sync_triage", {"injected": True})
 
+def _apply_phase_cleanup_and_lifecycle(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    result: ReconcileResult,
+    policy: Any,
+    preserve_triaged_execution: bool,
+    target_strict: float,
+) -> None:
+    """Prune stale synthetics for the target phase and persist the mode."""
     # Phase cleanup runs BEFORE display-phase derivation: pruned
     # synthetics must not inflate the persisted phase/progress for one
     # cycle. The cleanup targets the phase the queue is transitioning
@@ -582,6 +398,103 @@ def reconcile_plan(
                 "pruned": list(result.phase_cleanup_pruned),
             },
         )
+
+
+def reconcile_plan(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    target_strict: float,
+    force_rescan: bool = False,
+    defer_if_subjective_queued: bool = False,
+    known_ids: set[str] | None = None,
+    has_unreadable_sibling: bool = False,
+    imported_review_ids: Collection[str] | None = None,
+) -> ReconcileResult:
+    """Run the shared boundary reconciliation pipeline.
+
+    ``known_ids``/``has_unreadable_sibling`` carry the cross-language id union
+    (and the fail-closed unreadable-sibling flag) collected by scan callers so
+    the review queue prune cannot drop ids owned by sibling language states.
+    Omit them for single-state callers (legacy behavior).
+
+    ``imported_review_ids`` names review ids a review import has *just*
+    appended to the queue, supplied only when the queue was boundary-ready
+    immediately before that append.  Those ids must not starve the
+    boundary block they arrived at: they are excluded from the queue the
+    boundary gate and the visibility policy read (a queue holding only the
+    just-imported review ids otherwise looks mid-cycle, and the
+    plan-aware objective-backlog count collapses to zero, so neither
+    ``workflow::create-plan`` nor the triage stages would inject until
+    those ids drain as execution work).  Omit them for every non-import
+    caller (legacy behavior).
+    """
+    result = ReconcileResult()
+
+    result.protected_triage_flipped = clear_protected_triage_artifacts(plan, state)
+
+    result.queue_entries_pruned = _apply_queue_prunes(
+        plan,
+        state,
+        force_rescan=force_rescan,
+        known_ids=known_ids,
+        has_unreadable_sibling=has_unreadable_sibling,
+    )
+
+    preserve_triaged_execution = _preserve_triaged_execution(
+        plan,
+        state,
+        force_rescan=force_rescan,
+    )
+
+    imported_ids = frozenset(imported_review_ids or ())
+    policy_plan = (
+        _plan_view_without_queue_ids(plan, imported_ids) if imported_ids else plan
+    )
+    policy = compute_subjective_visibility(
+        state,
+        target_strict=target_strict,
+        plan=policy_plan,
+    )
+
+    if not preserve_triaged_execution:
+        result.subjective = sync_subjective_dimensions(
+            plan,
+            state,
+            policy=policy,
+        )
+        if result.subjective.changes:
+            _log_gate_changes(plan, "sync_subjective", {"changes": True})
+
+    from amussis.engine.work_queue import queue_boundary_ready
+
+    at_queue_boundary = (
+        queue_boundary_ready(
+            state,
+            policy_plan,
+            other_state_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        )
+        or force_rescan
+    )
+    if at_queue_boundary:
+        _run_boundary_syncs(
+            plan,
+            state,
+            result=result,
+            policy=policy,
+            target_strict=target_strict,
+            defer_if_subjective_queued=defer_if_subjective_queued,
+        )
+
+    _apply_phase_cleanup_and_lifecycle(
+        plan,
+        state,
+        result=result,
+        policy=policy,
+        preserve_triaged_execution=preserve_triaged_execution,
+        target_strict=target_strict,
+    )
 
     return result
 

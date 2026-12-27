@@ -51,6 +51,13 @@ _CPPCHECK_ARGV_PREFIX = [
     "--suppress=missingIncludeSystem",
     "--quiet",
 ]
+_CPPCHECK_CONFIGURATION_IDS = frozenset({
+    "missingInclude",
+    "missingIncludeSystem",
+    "syntaxError",
+    "unknownMacro",
+    "preprocessorErrorDirective",
+})
 
 
 def _cppcheck_file_argv(files: list[str]) -> list[str]:
@@ -68,6 +75,23 @@ def _cppcheck_include_argv(files: list[str], extra_dirs: list[str] | None = None
     if extra_dirs:
         include_dirs = sorted(set(include_dirs) | set(extra_dirs))
     return [f"-I{include_dir}" for include_dir in include_dirs]
+
+
+def _compile_db_entry_tokens(entry: dict) -> list[str]:
+    arguments = entry.get("arguments")
+    if isinstance(arguments, list):
+        return [str(token) for token in arguments]
+    return shlex.split(str(entry.get("command", "")))
+
+
+def _include_dirs_from_tokens(tokens: list[str]) -> set[str]:
+    include_dirs: set[str] = set()
+    for idx, token in enumerate(tokens):
+        if token == "-I" and idx + 1 < len(tokens):
+            include_dirs.add(tokens[idx + 1])
+        elif token.startswith("-I") and len(token) > 2:
+            include_dirs.add(token[2:])
+    return include_dirs
 
 
 def _compile_db_include_dirs(scan_root: Path, files: list[str]) -> list[str]:
@@ -95,16 +119,7 @@ def _compile_db_include_dirs(scan_root: Path, files: list[str]) -> list[str]:
         entry_file = str(entry.get("file", "")).replace("\\", "/")
         if Path(entry_file).name not in wanted:
             continue
-        arguments = entry.get("arguments")
-        if isinstance(arguments, list):
-            tokens = [str(token) for token in arguments]
-        else:
-            tokens = shlex.split(str(entry.get("command", "")))
-        for idx, token in enumerate(tokens):
-            if token == "-I" and idx + 1 < len(tokens):
-                include_dirs.add(tokens[idx + 1])
-            elif token.startswith("-I") and len(token) > 2:
-                include_dirs.add(token[2:])
+        include_dirs.update(_include_dirs_from_tokens(_compile_db_entry_tokens(entry)))
     return sorted(include_dirs)
 
 
@@ -120,6 +135,20 @@ def _scan_deadline_failure() -> ToolRunResult:
         error_kind="tool_timeout",
         message="scan child-process deadline exhausted before cppcheck",
     )
+
+
+def _first_failure(
+    current: ToolRunResult | None, candidate: ToolRunResult
+) -> ToolRunResult:
+    return current if current is not None else candidate
+
+
+def _deadline_failure_result(
+    current: ToolRunResult | None,
+) -> ToolRunResult | None:
+    if current is not None:
+        return current
+    return _scan_deadline_failure()
 
 
 def _run_cppcheck_batch(scan_root: Path, files: list[str], include_argv: list[str]):
@@ -193,76 +222,148 @@ def _is_information_record(entry: dict) -> bool:
     return str(entry.get("message", "")).startswith("information: ")
 
 
+def _is_actionable_entry(entry: dict) -> bool:
+    return not _is_header_unused_diagnostic(entry) and not _is_information_record(entry)
+
+
+def _has_configuration_notice(entries: list[dict]) -> bool:
+    return any(
+        len(fields := entry["message"].split(": ", 2)) == 3
+        and fields[1] in _CPPCHECK_CONFIGURATION_IDS
+        for entry in entries
+    )
+
+
+def _cppcheck_issue_id(message: str) -> str:
+    digest = hashlib.md5(message.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+    return f"{_CPPCHECK_SMELL_ID}::{digest}"
+
+
+def _build_cppcheck_issues(entries: list[dict]) -> list[Issue]:
+    return [
+        make_issue(
+            _CPPCHECK_SMELL_ID,
+            entry["file"],
+            _cppcheck_issue_id(entry["message"]),
+            tier=2,
+            confidence="medium",
+            summary=entry["message"],
+            detail={"line": entry["line"]},
+        )
+        for entry in entries
+    ]
+
+
+def _process_cppcheck_batch(
+    scan_root: Path,
+    batch: list[str],
+    include_argv: list[str],
+    failure_result: ToolRunResult | None,
+) -> tuple[list[dict], ToolRunResult | None]:
+    batch_result = _run_cppcheck_batch(scan_root, batch, include_argv)
+    if batch_result.status == "error" and len(batch) > 1:
+        return _retry_failed_batch(
+            scan_root, batch, include_argv, batch_result, failure_result
+        )
+    if batch_result.status == "error":
+        failure_result = _first_failure(failure_result, batch_result)
+    return batch_result.entries, failure_result
+
+
+def _retry_failed_batch(
+    scan_root: Path,
+    batch: list[str],
+    include_argv: list[str],
+    batch_result: ToolRunResult,
+    failure_result: ToolRunResult | None,
+) -> tuple[list[dict], ToolRunResult | None]:
+    if _scan_deadline_exhausted():
+        return [], _first_failure(failure_result, batch_result)
+    entries: list[dict] = []
+    recovered = True
+    for filepath in batch:
+        if _scan_deadline_exhausted():
+            recovered = False
+            failure_result = _first_failure(failure_result, batch_result)
+            break
+        single_result = _run_cppcheck_batch(scan_root, [filepath], include_argv)
+        if single_result.status == "error":
+            recovered = False
+            failure_result = _first_failure(failure_result, single_result)
+            continue
+        entries.extend(single_result.entries)
+    if not recovered:
+        failure_result = _first_failure(failure_result, batch_result)
+    return entries, failure_result
+
+
+def _collect_cppcheck_entries(
+    path: Path, files: list[str], include_argv: list[str]
+) -> tuple[list[dict], ToolRunResult | None]:
+    entries: list[dict] = []
+    failure_result = (
+        _scan_deadline_failure() if _scan_deadline_exhausted() else None
+    )
+    for idx in range(0, len(files), _CPPCHECK_BATCH_SIZE):
+        if _scan_deadline_exhausted():
+            failure_result = _deadline_failure_result(failure_result)
+            break
+        batch = files[idx : idx + _CPPCHECK_BATCH_SIZE]
+        batch_entries, failure_result = _process_cppcheck_batch(
+            path, batch, include_argv, failure_result
+        )
+        entries.extend(batch_entries)
+    if _scan_deadline_exhausted() and failure_result is None and entries:
+        failure_result = _scan_deadline_failure()
+    return entries, failure_result
+
+
+def _confirm_unused_functions(
+    path: Path,
+    files: list[str],
+    entries: list[dict],
+    failure_result: ToolRunResult | None,
+) -> tuple[list[dict], ToolRunResult | None]:
+    if not any(_is_unused_function(entry) for entry in entries):
+        return entries, failure_result
+    # Per-file unusedFunction hits are provisional until the
+    # whole-program run confirms them; drop them unconditionally
+    # here so a skipped whole-program run (deadline) cannot emit
+    # unconfirmed diagnostics.
+    entries = [entry for entry in entries if not _is_unused_function(entry)]
+    if _scan_deadline_exhausted():
+        return entries, failure_result
+    whole = _run_cppcheck_whole_program(path, files)
+    incomplete = _has_configuration_notice(whole.entries)
+    if whole.status == "error":
+        return entries, _first_failure(failure_result, whole)
+    if incomplete:
+        if failure_result is not None:
+            return entries, failure_result
+        return entries, ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind="tool_configuration",
+            message="Whole-program unused-function analysis has configuration/parser notices",
+        )
+    entries.extend(entry for entry in whole.entries if _is_unused_function(entry))
+    return entries, failure_result
+
+
 def phase_cppcheck_issue(
     path: Path,
     lang: LangRuntimeContract,
- ) -> tuple[list[Issue], dict[str, int]]:
+) -> tuple[list[Issue], dict[str, int]]:
     """Run cppcheck in batches with per-file retry on timeout/error."""
     files = find_cxx_files(path)
     if not files:
         return [], {}
 
     include_argv = _cppcheck_include_argv(files, _compile_db_include_dirs(path, files))
-    entries: list[dict] = []
-    failure_result = _scan_deadline_failure() if _scan_deadline_exhausted() else None
-    for idx in range(0, len(files), _CPPCHECK_BATCH_SIZE):
-        if _scan_deadline_exhausted():
-            if failure_result is None:
-                failure_result = _scan_deadline_failure()
-            break
-        batch = files[idx : idx + _CPPCHECK_BATCH_SIZE]
-        batch_result = _run_cppcheck_batch(path, batch, include_argv)
-        if batch_result.status != "error" or len(batch) == 1:
-            entries.extend(batch_result.entries)
-            if batch_result.status == "error" and failure_result is None:
-                failure_result = batch_result
-            continue
-
-        if _scan_deadline_exhausted():
-            if failure_result is None:
-                failure_result = batch_result
-            continue
-        recovered = True
-        for filepath in batch:
-            if _scan_deadline_exhausted():
-                recovered = False
-                if failure_result is None:
-                    failure_result = batch_result
-                break
-            single_result = _run_cppcheck_batch(path, [filepath], include_argv)
-            if single_result.status == "error":
-                recovered = False
-                if failure_result is None:
-                    failure_result = single_result
-                continue
-            entries.extend(single_result.entries)
-        if not recovered and failure_result is None:
-            failure_result = batch_result
-
-    if _scan_deadline_exhausted() and failure_result is None and entries:
-        failure_result = _scan_deadline_failure()
-    if any(_is_unused_function(entry) for entry in entries):
-        # Per-file unusedFunction hits are provisional until the
-        # whole-program run confirms them; drop them unconditionally
-        # here so a skipped whole-program run (deadline) cannot emit
-        # unconfirmed diagnostics.
-        entries = [entry for entry in entries if not _is_unused_function(entry)]
-        if not _scan_deadline_exhausted():
-            whole = _run_cppcheck_whole_program(path, files)
-            configuration_ids = {"missingInclude", "missingIncludeSystem", "syntaxError", "unknownMacro", "preprocessorErrorDirective"}
-            incomplete = any(
-                len(fields := entry["message"].split(": ", 2)) == 3 and fields[1] in configuration_ids
-                for entry in whole.entries
-            )
-            if whole.status == "error" or incomplete:
-                if failure_result is None:
-                    failure_result = whole if whole.status == "error" else ToolRunResult(
-                        entries=[], status="error", error_kind="tool_configuration",
-                        message="Whole-program unused-function analysis has configuration/parser notices",
-                    )
-            else:
-                entries.extend(entry for entry in whole.entries if _is_unused_function(entry))
-
+    entries, failure_result = _collect_cppcheck_entries(path, files, include_argv)
+    entries, failure_result = _confirm_unused_functions(
+        path, files, entries, failure_result
+    )
     if failure_result is not None:
         _record_tool_failure_coverage(
             lang,
@@ -271,27 +372,10 @@ def phase_cppcheck_issue(
             result=failure_result,
         )
 
-    entries = [
-        entry
-        for entry in entries
-        if not _is_header_unused_diagnostic(entry) and not _is_information_record(entry)
-    ]
+    entries = [entry for entry in entries if _is_actionable_entry(entry)]
     if not entries:
         return [], {}
-
-    issues = [
-        make_issue(
-            _CPPCHECK_SMELL_ID,
-            entry["file"],
-            f"{_CPPCHECK_SMELL_ID}::{hashlib.md5(entry['message'].encode('utf-8'), usedforsecurity=False).hexdigest()[:8]}",
-            tier=2,
-            confidence="medium",
-            summary=entry["message"],
-            detail={"line": entry["line"]},
-        )
-        for entry in entries
-    ]
-    return issues, {_CPPCHECK_SMELL_ID: len(entries)}
+    return _build_cppcheck_issues(entries), {_CPPCHECK_SMELL_ID: len(entries)}
 
 
 def phase_structural(

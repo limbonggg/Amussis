@@ -130,11 +130,13 @@ def _apply_dimensions_override(
         out[dims_key] = override_payload[dims_key]
 
     dims = list(out.get(dims_key, []))
+    dims_seen = {dim for dim in dims if isinstance(dim, str)}
     for dim in _validate_optional_string_list(
         override_payload.get(f"{dims_key}_append"),
         context=f"{context}.{dims_key}_append",
     ):
-        if dim not in dims:
+        if dim not in dims_seen:
+            dims_seen.add(dim)
             dims.append(dim)
 
     remove_dims = set(

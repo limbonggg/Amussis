@@ -116,10 +116,12 @@ def validate_tool_capabilities(value: Any) -> tuple[str, ...] | None:
     if not isinstance(value, (list, tuple, set, frozenset)):
         return None
     validated: list[str] = []
+    seen: set[str] = set()
     for item in value:
         if not isinstance(item, str) or item not in KNOWN_TOOL_CAPABILITIES:
             return None
-        if item not in validated:
+        if item not in seen:
+            seen.add(item)
             validated.append(item)
     return tuple(validated)
 

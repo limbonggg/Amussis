@@ -285,11 +285,11 @@ def _apply_cluster_metadata(
             {"kind": "set_depends_on", "changed": bool(before.get("depends_on_clusters"))}
         )
         return ops
-    existing = cluster.get("depends_on_clusters") or []
-    merged = list(existing)
-    for name in request.depends_on:
-        if name not in merged:
-            merged.append(name)
+    existing = list(cluster.get("depends_on_clusters") or [])
+    seen = set(existing)
+    merged = existing + [
+        name for name in dict.fromkeys(request.depends_on) if name not in seen
+    ]
     cluster["depends_on_clusters"] = merged
     print(services.colorize_fn(f"  Dependencies set: {', '.join(merged)}", "dim"))
     ops.append(

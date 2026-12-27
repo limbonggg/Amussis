@@ -14,16 +14,27 @@ from amussis.languages._framework.base.pattern_smells import (
     build_sorted_entries,
 )
 from amussis.languages.python._source_cache import read_python_source
-from amussis.languages.python._ast_cache import FUNCTION_NODES, parse_python_ast, walk_nodes
+from amussis.languages.python._ast_cache import parse_python_ast
 from amussis.languages.python.detectors.smells_ast._dispatch import (
     detect_ast_smells,
 )
 from amussis.languages.python.detectors.smells_ast._source_detectors import (
-    _resolve_import_target,
     collect_module_constants,
     detect_duplicate_constants,
     detect_star_import_no_all,
     detect_vestigial_parameter,
+)
+
+from .smells_runtime_helpers import (
+    _advance_inside_string,
+    _advance_outside_string,
+    _closes_multiline_fence,
+    _imported_provider_target_filepath,
+    _module_dataclass_callable_providers,
+    _open_multiline_fence,
+    _record_imported_provider_bindings,
+    _star_import_targets_for_file,
+    _top_level_function_names,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,55 +55,10 @@ def build_string_line_set(lines: list[str]) -> set[int]:
     for i, line in enumerate(lines):
         if in_multiline is not None:
             string_lines.add(i)
-            if in_multiline in line:
-                pos = 0
-                while pos < len(line):
-                    idx = line.find(in_multiline, pos)
-                    if idx == -1:
-                        break
-                    backslashes = 0
-                    j = idx - 1
-                    while j >= 0 and line[j] == "\\":
-                        backslashes += 1
-                        j -= 1
-                    if backslashes % 2 == 0:
-                        in_multiline = None
-                        break
-                    pos = idx + 3
+            if _closes_multiline_fence(line, in_multiline):
+                in_multiline = None
             continue
-
-        pos = 0
-        while pos < len(line):
-            ch = line[pos]
-            if ch == "#":
-                break
-            if ch in ("r", "b", "f", "u", "R", "B", "F", "U") and pos + 1 < len(line):
-                next_ch = line[pos + 1]
-                if next_ch in ('"', "'"):
-                    pos += 1
-                    ch = next_ch
-                elif (
-                    next_ch in ("r", "b", "f", "R", "B", "F")
-                    and pos + 2 < len(line)
-                    and line[pos + 2] in ('"', "'")
-                ):
-                    pos += 2
-                    ch = line[pos]
-            if ch in ('"', "'"):
-                triple = line[pos : pos + 3]
-                if triple in ('"""', "'''"):
-                    close_idx = line.find(triple, pos + 3)
-                    if close_idx == -1:
-                        in_multiline = triple
-                        break
-                    pos = close_idx + 3
-                    continue
-                end = line.find(ch, pos + 1)
-                while end != -1 and end > 0 and line[end - 1] == "\\":
-                    end = line.find(ch, end + 1)
-                pos = (end + 1) if end != -1 else len(line)
-                continue
-            pos += 1
+        in_multiline = _open_multiline_fence(line)
 
     return string_lines
 
@@ -100,44 +66,16 @@ def build_string_line_set(lines: list[str]) -> set[int]:
 def match_is_in_string(line: str, match_start: int) -> bool:
     """Return True when a regex match location is inside a string/comment."""
     i = 0
-    in_string = None
+    in_string: str | None = None
     while i < len(line):
         if i == match_start:
             return in_string is not None
-        ch = line[i]
         if in_string is None:
-            if ch == "#":
+            if line[i] == "#":
                 return True
-            triple = line[i : i + 3]
-            if triple in ('"""', "'''"):
-                in_string = triple
-                i += 3
-                continue
-            if (
-                ch in ("r", "b", "f")
-                and i + 1 < len(line)
-                and line[i + 1] in ('"', "'")
-            ):
-                i += 1
-                ch = line[i]
-            if ch in ('"', "'"):
-                in_string = ch
-                i += 1
-                continue
+            i, in_string = _advance_outside_string(line, i)
         else:
-            if ch == "\\" and i + 1 < len(line):
-                i += 2
-                continue
-            if in_string in ('"""', "'''"):
-                if line[i : i + 3] == in_string:
-                    in_string = None
-                    i += 3
-                    continue
-            elif ch == in_string:
-                in_string = None
-                i += 1
-                continue
-        i += 1
+            i, in_string = _advance_inside_string(line, i, in_string)
     return in_string is not None
 
 
@@ -226,24 +164,7 @@ def collect_star_import_targets(files: list[str], scan_root: Path) -> list[str]:
     """
     targets: set[str] = set()
     for filepath in files:
-        content = read_python_source(filepath)
-        if content is None or re.search(r"import\s*\(?\s*\*", content) is None:
-            continue
-        try:
-            tree = parse_python_ast(content, filename=filepath)
-        except SyntaxError:
-            continue
-        file_dir = Path(filepath).parent
-        for node in walk_nodes(tree):
-            if not isinstance(node, ast.ImportFrom):
-                continue
-            if not any(alias.name == "*" for alias in node.names):
-                continue
-            target = _resolve_import_target(
-                node.module or "", node.level, file_dir, scan_root
-            )
-            if target is not None:
-                targets.add(str(target))
+        targets.update(_star_import_targets_for_file(filepath, scan_root))
     return sorted(targets)
 
 
@@ -253,31 +174,6 @@ def _resolve_smell_source_path(filepath: str) -> Path:
     if source_path.is_absolute():
         return source_path.resolve()
     return (get_project_root() / source_path).resolve()
-
-
-def _is_dataclass_decorator(decorator: ast.expr) -> bool:
-    """Return whether a decorator invokes or refers to ``dataclass``."""
-    target = decorator.func if isinstance(decorator, ast.Call) else decorator
-    return (isinstance(target, ast.Name) and target.id == "dataclass") or (
-        isinstance(target, ast.Attribute) and target.attr == "dataclass"
-    )
-
-
-def _is_callable_annotation(annotation: ast.expr) -> bool:
-    """Return whether an annotation directly names ``Callable``."""
-    target = annotation.value if isinstance(annotation, ast.Subscript) else annotation
-    return (isinstance(target, ast.Name) and target.id == "Callable") or (
-        isinstance(target, ast.Attribute) and target.attr == "Callable"
-    )
-
-
-def _top_level_function_names(tree: ast.Module) -> set[str]:
-    """Return function names that can be directly imported from a module."""
-    return {
-        node.name
-        for node in tree.body
-        if isinstance(node, FUNCTION_NODES)
-    }
 
 
 def _imported_callable_provider_bindings(
@@ -293,22 +189,20 @@ def _imported_callable_provider_bindings(
     for node in tree.body:
         if not isinstance(node, ast.ImportFrom):
             continue
-        target = _resolve_import_target(
-            node.module or "",
-            node.level,
-            source_path.parent,
-            scan_root,
+        target_filepath = _imported_provider_target_filepath(
+            node,
+            source_path=source_path,
+            scan_root=scan_root,
+            source_filepaths=source_filepaths,
         )
-        if target is None:
-            continue
-        target_filepath = source_filepaths.get(target.resolve())
         if target_filepath is None:
             continue
-        target_function_names = function_names_by_file[target_filepath]
-        for alias in node.names:
-            if alias.name == "*" or alias.name not in target_function_names:
-                continue
-            bindings[alias.asname or alias.name] = (target_filepath, alias.name)
+        _record_imported_provider_bindings(
+            node.names,
+            target_filepath,
+            function_names_by_file[target_filepath],
+            bindings,
+        )
     return bindings
 
 
@@ -354,27 +248,56 @@ def _collect_callable_default_return_none_providers(
 
     providers: set[CallableDefaultProvider] = set()
     for filepath, tree in parsed_files.items():
-        local_function_names = function_names_by_file[filepath]
-        imported_bindings = imported_bindings_by_file[filepath]
-        for class_node in tree.body:
-            if not isinstance(class_node, ast.ClassDef) or not any(
-                _is_dataclass_decorator(decorator)
-                for decorator in class_node.decorator_list
-            ):
-                continue
-            for field in class_node.body:
-                if not (
-                    isinstance(field, ast.AnnAssign)
-                    and isinstance(field.value, ast.Name)
-                    and _is_callable_annotation(field.annotation)
-                ):
-                    continue
-                provider_name = field.value.id
-                if provider_name in imported_bindings:
-                    providers.add(imported_bindings[provider_name])
-                elif provider_name in local_function_names:
-                    providers.add((filepath, provider_name))
+        providers.update(
+            _module_dataclass_callable_providers(
+                filepath,
+                tree,
+                function_names_by_file,
+                imported_bindings_by_file,
+            )
+        )
     return frozenset(providers)
+
+
+def _smell_match_on_line(
+    line: str,
+    compiled: re.Pattern[str],
+    is_hardcoded_url: bool,
+) -> bool:
+    """Return whether ``line`` has a non-string match for a smell pattern."""
+    match = compiled.search(line)
+    if not match or match_is_in_string(line, match.start()):
+        return False
+    return not (is_hardcoded_url and _CONST_ASSIGN_RE.match(line.strip()))
+
+
+def _scan_check_pattern(
+    *,
+    filepath: str,
+    lines: list[str],
+    multiline_string_lines: set[int],
+    check: dict,
+    smell_counts: dict[str, list[dict]],
+) -> None:
+    """Run one regex smell check over one file."""
+    pattern = check.get("pattern")
+    if pattern is None:
+        return
+    compiled = re.compile(pattern)
+    check_id = check["id"]
+    is_hardcoded_url = check_id == "hardcoded_url"
+    for i, line in enumerate(lines):
+        if i in multiline_string_lines:
+            continue
+        if not _smell_match_on_line(line, compiled, is_hardcoded_url):
+            continue
+        smell_counts[check_id].append(
+            {
+                "file": filepath,
+                "line": i + 1,
+                "content": line.strip()[:100],
+            }
+        )
 
 
 def _scan_file_patterns(
@@ -387,27 +310,13 @@ def _scan_file_patterns(
     """Run regex-based smell checks for one file."""
     multiline_string_lines = build_string_line_set(lines)
     for check in smell_checks:
-        pattern = check.get("pattern")
-        if pattern is None:
-            continue
-        compiled = re.compile(pattern)
-        check_id = check["id"]
-        is_hardcoded_url = check_id == "hardcoded_url"
-        for i, line in enumerate(lines):
-            if i in multiline_string_lines:
-                continue
-            match = compiled.search(line)
-            if not match or match_is_in_string(line, match.start()):
-                continue
-            if is_hardcoded_url and _CONST_ASSIGN_RE.match(line.strip()):
-                continue
-            smell_counts[check_id].append(
-                {
-                    "file": filepath,
-                    "line": i + 1,
-                    "content": line.strip()[:100],
-                }
-            )
+        _scan_check_pattern(
+            filepath=filepath,
+            lines=lines,
+            multiline_string_lines=multiline_string_lines,
+            check=check,
+            smell_counts=smell_counts,
+        )
 
 
 def _run_semantic_detectors(

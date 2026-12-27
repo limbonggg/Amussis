@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from amussis import state as state_mod
 from amussis.base.rounding import rounded_confidence
 from amussis.languages.framework import (
@@ -62,6 +64,68 @@ def normalize_coverage_warning(raw: object) -> DetectorCoverageRecord | None:
     return normalize_coverage_record(raw)
 
 
+def _clean_phase_detector_id(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip()
+
+
+def _phase_declared_ids(phase: object) -> tuple[str, ...]:
+    raw_ids = getattr(phase, "detector_ids", ()) or ()
+    if isinstance(raw_ids, str):
+        raw_ids = (raw_ids,)
+    try:
+        iterator = iter(raw_ids)
+    except TypeError:
+        return ()
+    ids: list[str] = []
+    for raw in iterator:
+        detector_id = _clean_phase_detector_id(raw)
+        if detector_id:
+            ids.append(detector_id)
+    return tuple(ids)
+
+
+def _coverage_detector_id(detector: object, payload: object) -> str:
+    fallback = payload.get("detector") if isinstance(payload, dict) else None
+    return _coerce_text(detector) or _coerce_text(fallback)
+
+
+def _reduced_normalized(payload: object) -> DetectorCoverageRecord | None:
+    normalized = normalize_coverage_warning(payload)
+    if normalized is None:
+        return None
+    if normalized.get("status") != "reduced":
+        return None
+    return normalized
+
+
+def _is_phase_failure(payload: object) -> bool:
+    normalized = _reduced_normalized(payload)
+    if normalized is None:
+        return False
+    return normalized.get("reason") == PHASE_FAILURE_REASON
+
+
+def _is_subjective_phase(phase: object) -> bool:
+    label = str(getattr(phase, "label", "") or "").lower()
+    if "subjective" in label or "review" in label:
+        return True
+    run_name = str(getattr(getattr(phase, "run", None), "__name__", "") or "").lower()
+    return run_name == "phase_subjective_review"
+
+
+def _phase_selected_for_profile(
+    phase: object, *, include_slow: bool, profile: str
+) -> bool:
+    skip_slow = not include_slow or profile == "ci"
+    if skip_slow and getattr(phase, "slow", False):
+        return False
+    if profile in {"objective", "ci"}:
+        return not _is_subjective_phase(phase)
+    return True
+
+
 def reduced_detector_ids(lang: LangRun | None) -> frozenset[str]:
     """Detector ids whose normalized coverage record is reduced.
 
@@ -84,12 +148,10 @@ def reduced_detector_ids(lang: LangRun | None) -> frozenset[str]:
 
     reduced: set[str] = set()
     for detector, payload in coverage.items():
-        normalized = normalize_coverage_warning(payload)
-        if normalized is None or normalized.get("status") != "reduced":
+        normalized = _reduced_normalized(payload)
+        if normalized is None:
             continue
-        detector_id = _coerce_text(detector) or _coerce_text(
-            normalized.get("detector")
-        )
+        detector_id = _coverage_detector_id(detector, normalized)
         if detector_id:
             reduced.add(detector_id)
     return frozenset(reduced)
@@ -115,43 +177,15 @@ def declared_detector_ids(
         return frozenset()
     declared: set[str] = set()
     for phase in phases:
-        if (not include_slow or profile == "ci") and getattr(phase, "slow", False):
+        if not _phase_selected_for_profile(
+            phase, include_slow=include_slow, profile=profile
+        ):
             continue
-        if profile in {"objective", "ci"}:
-            label = str(getattr(phase, "label", "") or "").lower()
-            run_name = str(getattr(getattr(phase, "run", None), "__name__", "") or "").lower()
-            if "subjective" in label or "review" in label or run_name == "phase_subjective_review":
-                continue
-        raw_ids = getattr(phase, "detector_ids", ()) or ()
-        if isinstance(raw_ids, str):
-            raw_ids = (raw_ids,)
-        try:
-            iterator = iter(raw_ids)
-        except TypeError:
-            continue
-        for raw in iterator:
-            if isinstance(raw, str) and raw.strip():
-                declared.add(raw.strip())
+        declared.update(_phase_declared_ids(phase))
     return frozenset(declared)
 
 
-def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverageRecord]:
-    """Seed runtime coverage from preflight records and rebuild warnings.
-
-    Prerequisites go through the same recorder phases use, so a prerequisite
-    and a later phase loss for one detector merge into one canonical record
-    instead of becoming two. The warning list is rebuilt in place -- the scan
-    runtime holds this list as its preflight channel -- from every reduced
-    record in the map, including records written before seeding.
-    """
-    if lang is None:
-        return []
-
-    coverage_map = getattr(lang, "detector_coverage", None)
-    warnings = getattr(lang, "coverage_warnings", None)
-    if not isinstance(coverage_map, dict):
-        return warnings if isinstance(warnings, list) else []
-
+def _seed_coverage_records(lang: LangRun, coverage_map: dict[str, Any]) -> None:
     existing = list(coverage_map.items())
     coverage_map.clear()
     for detector, payload in existing:
@@ -173,15 +207,100 @@ def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverag
     for raw in treesitter_extras_coverage_records(lang):
         record_detector_coverage(lang, raw)
 
-    projected: list[DetectorCoverageRecord] = [
+
+def _reduced_coverage_copies(
+    coverage_map: dict[str, Any],
+) -> list[DetectorCoverageRecord]:
+    return [
         dict(payload)
         for payload in coverage_map.values()
         if isinstance(payload, dict) and payload.get("status") == "reduced"
     ]
+
+
+def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverageRecord]:
+    """Seed runtime coverage from preflight records and rebuild warnings.
+
+    Prerequisites go through the same recorder phases use, so a prerequisite
+    and a later phase loss for one detector merge into one canonical record
+    instead of becoming two. The warning list is rebuilt in place -- the scan
+    runtime holds this list as its preflight channel -- from every reduced
+    record in the map, including records written before seeding.
+    """
+    if lang is None:
+        return []
+
+    coverage_map = getattr(lang, "detector_coverage", None)
+    warnings = getattr(lang, "coverage_warnings", None)
+    if not isinstance(coverage_map, dict):
+        return warnings if isinstance(warnings, list) else []
+
+    _seed_coverage_records(lang, coverage_map)
+
+    projected = _reduced_coverage_copies(coverage_map)
     if isinstance(warnings, list):
         warnings[:] = projected
         return warnings
     return projected
+
+
+def _persisted_detectors(lang: LangRun) -> dict[str, DetectorCoverageRecord]:
+    detectors: dict[str, DetectorCoverageRecord] = {}
+    coverage_map = getattr(lang, "detector_coverage", None)
+    if not isinstance(coverage_map, dict):
+        return detectors
+    for detector, payload in coverage_map.items():
+        normalized = normalize_coverage_warning(payload)
+        if normalized is None:
+            continue
+        detector_id = _coverage_detector_id(detector, normalized)
+        if not detector_id:
+            continue
+        normalized["detector"] = detector_id
+        detectors[detector_id] = normalized
+    return detectors
+
+
+def _coverage_rollup(
+    detectors: dict[str, DetectorCoverageRecord],
+) -> tuple[list[DetectorCoverageRecord], str, float]:
+    warnings: list[DetectorCoverageRecord] = [
+        payload.copy()
+        for payload in detectors.values()
+        if payload.get("status") == "reduced"
+    ]
+    if not warnings:
+        return warnings, "full", 1.0
+    confidence = min(
+        coerce_float(entry.get("confidence"), default=1.0) for entry in warnings
+    )
+    return warnings, "reduced", confidence
+
+
+def _ensure_scan_coverage(state: state_mod.StateModel) -> dict[str, Any]:
+    coverage: object = state.setdefault("scan_coverage", {})
+    if not isinstance(coverage, dict):
+        coverage = {}
+        state["scan_coverage"] = coverage
+    return coverage
+
+
+def _record_sequence(record: object) -> int | None:
+    if not isinstance(record, dict):
+        return None
+    sequence = record.get("coverage_seq")
+    if isinstance(sequence, int) and not isinstance(sequence, bool):
+        return sequence
+    return None
+
+
+def _next_coverage_sequence(coverage: dict[str, Any]) -> int:
+    next_sequence = 1
+    for record in coverage.values():
+        sequence = _record_sequence(record)
+        if sequence is not None:
+            next_sequence = max(next_sequence, sequence + 1)
+    return next_sequence
 
 
 def persist_scan_coverage(
@@ -199,46 +318,10 @@ def persist_scan_coverage(
     if lang is None:
         return
 
-    detectors: dict[str, DetectorCoverageRecord] = {}
-    coverage_map = getattr(lang, "detector_coverage", None)
-    if isinstance(coverage_map, dict):
-        for detector, payload in coverage_map.items():
-            normalized = normalize_coverage_warning(payload)
-            if normalized is None:
-                continue
-            detector_id = _coerce_text(detector) or _coerce_text(
-                normalized.get("detector")
-            )
-            if not detector_id:
-                continue
-            normalized["detector"] = detector_id
-            detectors[detector_id] = normalized
-
-    warnings: list[DetectorCoverageRecord] = [
-        payload.copy()
-        for payload in detectors.values()
-        if payload.get("status") == "reduced"
-    ]
-    if warnings:
-        confidence = min(
-            coerce_float(entry.get("confidence"), default=1.0) for entry in warnings
-        )
-        status = "reduced"
-    else:
-        confidence = 1.0
-        status = "full"
-
-    coverage: object = state.setdefault("scan_coverage", {})
-    if not isinstance(coverage, dict):
-        coverage = {}
-        state["scan_coverage"] = coverage
-    next_sequence = 1
-    for record in coverage.values():
-        if not isinstance(record, dict):
-            continue
-        sequence = record.get("coverage_seq")
-        if isinstance(sequence, int) and not isinstance(sequence, bool):
-            next_sequence = max(next_sequence, sequence + 1)
+    detectors = _persisted_detectors(lang)
+    warnings, status, confidence = _coverage_rollup(detectors)
+    coverage = _ensure_scan_coverage(state)
+    next_sequence = _next_coverage_sequence(coverage)
 
     coverage[lang.name] = {
         "status": status,
@@ -251,6 +334,26 @@ def persist_scan_coverage(
         "coverage_seq": next_sequence,
         "updated_at": state_mod.utc_now(),
     }
+
+
+def _declared_phase_ids(lang: object) -> set[str]:
+    declared: set[str] = set()
+    for phase in getattr(lang, "phases", None) or ():
+        declared.update(_phase_declared_ids(phase))
+    return declared
+
+
+def _phase_failure_ids(
+    coverage: dict[str, Any], declared: set[str]
+) -> frozenset[str]:
+    unexecuted: set[str] = set()
+    for detector, payload in coverage.items():
+        detector_id = _coverage_detector_id(detector, payload)
+        if detector_id not in declared:
+            continue
+        if _is_phase_failure(payload):
+            unexecuted.add(detector_id)
+    return frozenset(unexecuted)
 
 
 def unexecuted_detector_ids(lang: LangRun | None) -> frozenset[str]:
@@ -268,31 +371,7 @@ def unexecuted_detector_ids(lang: LangRun | None) -> frozenset[str]:
     coverage = getattr(lang, "detector_coverage", None)
     if not isinstance(coverage, dict):
         return frozenset()
-    declared: set[str] = set()
-    for phase in getattr(lang, "phases", None) or ():
-        raw_ids = getattr(phase, "detector_ids", ()) or ()
-        if isinstance(raw_ids, str):
-            raw_ids = (raw_ids,)
-        try:
-            iterator = iter(raw_ids)
-        except TypeError:
-            continue
-        for raw in iterator:
-            if isinstance(raw, str) and raw.strip():
-                declared.add(raw.strip())
-    unexecuted: set[str] = set()
-    for detector, payload in coverage.items():
-        detector_id = _coerce_text(detector) or _coerce_text(
-            payload.get("detector") if isinstance(payload, dict) else None
-        )
-        if not detector_id or detector_id not in declared:
-            continue
-        normalized = normalize_coverage_warning(payload)
-        if normalized is None or normalized.get("status") != "reduced":
-            continue
-        if normalized.get("reason") == PHASE_FAILURE_REASON:
-            unexecuted.add(detector_id)
-    return frozenset(unexecuted)
+    return _phase_failure_ids(coverage, _declared_phase_ids(lang))
 
 
 __all__ = [

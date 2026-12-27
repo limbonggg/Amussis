@@ -123,14 +123,23 @@ def _fill_config_key(target_config: dict[str, Any], key: str, value: Any) -> Non
     if key not in target_config:
         target_config[key] = copy.deepcopy(value)
         return
-    if isinstance(value, list) and isinstance(target_config[key], list):
-        for item in value:
-            if item not in target_config[key]:
-                target_config[key].append(copy.deepcopy(item))
+    current = target_config[key]
+    if isinstance(value, list) and isinstance(current, list):
+        _append_missing_config_items(current, value)
         return
-    if isinstance(value, dict) and isinstance(target_config[key], dict):
-        for nested_key, nested_value in value.items():
-            _fill_config_key(target_config[key], nested_key, nested_value)
+    if isinstance(value, dict) and isinstance(current, dict):
+        _fill_config_mapping(current, value)
+
+
+def _append_missing_config_items(target: list[Any], items: list[Any]) -> None:
+    for item in items:
+        if item not in target:
+            target.append(copy.deepcopy(item))
+
+
+def _fill_config_mapping(target: dict[str, Any], source: dict[str, Any]) -> None:
+    for key, value in source.items():
+        _fill_config_key(target, key, value)
 
 
 @dataclass
@@ -177,14 +186,28 @@ def _merge_per_lang_maps(state: _MergeState) -> None:
             target_map = {}
             target[key] = target_map
         for path, document in state.sources:
-            source_map = document.get(key)
-            if not isinstance(source_map, dict):
-                continue
-            for lang, value in source_map.items():
-                if lang not in target_map:
-                    target_map[lang] = value
-                elif target_map[lang] != value:
-                    state.collide(path, f"{key}:{lang}")
+            _merge_per_lang_source(state, key, target_map, path, document)
+
+
+def _merge_per_lang_source(
+    state: _MergeState,
+    key: str,
+    target_map: dict[str, Any],
+    path: Path,
+    document: dict[str, Any],
+) -> None:
+    source_map = document.get(key)
+    if not isinstance(source_map, dict):
+        return
+    for lang, value in source_map.items():
+        if lang not in target_map:
+            target_map[lang] = value
+        elif target_map[lang] != value:
+            state.collide(path, f"{key}:{lang}")
+
+
+def _row_identity(row: Any) -> str:
+    return json.dumps(row, sort_keys=True, default=str)
 
 
 def _merge_audit_lists(state: _MergeState) -> None:
@@ -193,18 +216,25 @@ def _merge_audit_lists(state: _MergeState) -> None:
         audit_rows = target.get(key)
         if not isinstance(audit_rows, list):
             audit_rows = []
-        audit_seen = {json.dumps(row, sort_keys=True, default=str) for row in audit_rows}
+        audit_seen = {_row_identity(row) for row in audit_rows}
         for _path, document in state.sources:
             source_rows = document.get(key)
-            if not isinstance(source_rows, list):
-                continue
-            for row in source_rows:
-                identity = json.dumps(row, sort_keys=True, default=str)
-                if identity not in audit_seen:
-                    audit_seen.add(identity)
-                    audit_rows.append(row)
+            if isinstance(source_rows, list):
+                _merge_audit_rows(audit_rows, audit_seen, source_rows)
         if audit_rows or key in target:
             target[key] = audit_rows
+
+
+def _merge_audit_rows(
+    audit_rows: list[Any],
+    audit_seen: set[str],
+    source_rows: list[Any],
+) -> None:
+    for row in source_rows:
+        identity = _row_identity(row)
+        if identity not in audit_seen:
+            audit_seen.add(identity)
+            audit_rows.append(row)
 
 
 def _merge_fill_missing_maps(state: _MergeState) -> None:
@@ -215,18 +245,48 @@ def _merge_fill_missing_maps(state: _MergeState) -> None:
         filled = target.get(key)
         if not isinstance(filled, dict):
             filled = {}
-        for _path, document in state.sources:
-            source_map = document.get(key)
-            if not isinstance(source_map, dict):
-                continue
-            for entry_key, value in source_map.items():
-                current = filled.get(entry_key)
-                if key == "reminder_history" and type(current) is int and type(value) is int:
-                    filled[entry_key] = max(current, value)
-                else:
-                    filled.setdefault(entry_key, value)
+        _merge_fill_missing_map(
+            state, key, filled, keep_max=key == "reminder_history"
+        )
         if filled or key in target:
             target[key] = filled
+
+
+def _merge_fill_missing_map(
+    state: _MergeState,
+    key: str,
+    filled: dict[str, Any],
+    *,
+    keep_max: bool,
+) -> None:
+    for _path, document in state.sources:
+        source_map = document.get(key)
+        if isinstance(source_map, dict):
+            _merge_fill_missing_source(filled, source_map, keep_max=keep_max)
+
+
+def _merge_fill_missing_source(
+    filled: dict[str, Any],
+    source_map: dict[str, Any],
+    *,
+    keep_max: bool,
+) -> None:
+    for entry_key, value in source_map.items():
+        current = filled.get(entry_key)
+        if keep_max and type(current) is int and type(value) is int:
+            filled[entry_key] = max(current, value)
+        else:
+            filled.setdefault(entry_key, value)
+
+
+def _is_usable_score(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return bool(value)
+    if isinstance(value, float):
+        return math.isfinite(value) and bool(value)
+    return False
 
 
 def _merge_score_scalars(state: _MergeState) -> None:
@@ -236,8 +296,7 @@ def _merge_score_scalars(state: _MergeState) -> None:
             continue
         for _path, document in state.sources:
             value = document.get(key)
-            finite = isinstance(value, int) or isinstance(value, float) and math.isfinite(value)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and value and finite:
+            if _is_usable_score(value):
                 target[key] = value
                 break
 
@@ -246,6 +305,13 @@ def _comparable_plan(plan: dict[str, Any]) -> dict[str, Any]:
     return {
         key: value for key, value in plan.items() if key not in ("created", "updated")
     }
+
+
+def _propagate_forward_incompatible(
+    target: dict[str, Any], source: dict[str, Any]
+) -> None:
+    if source.get("_forward_incompatible"):
+        target["_forward_incompatible"] = True
 
 
 def _merge_plans(state: _MergeState) -> None:
@@ -257,16 +323,13 @@ def _merge_plans(state: _MergeState) -> None:
         target_plan = {}
         target["plan"] = target_plan
     target_has_plan = _plan_has_content(target_plan)
-    if target_plan.get("_forward_incompatible"):
-        target["_forward_incompatible"] = True
+    _propagate_forward_incompatible(target, target_plan)
     for path, document in state.sources:
         source_plan = document.get("plan")
-        if document.get("_forward_incompatible"):
-            target["_forward_incompatible"] = True
+        _propagate_forward_incompatible(target, document)
         if not isinstance(source_plan, dict) or not _plan_has_content(source_plan):
             continue
-        if source_plan.get("_forward_incompatible"):
-            target["_forward_incompatible"] = True
+        _propagate_forward_incompatible(target, source_plan)
         if not target_has_plan:
             target_plan = copy.deepcopy(source_plan)
             target["plan"] = target_plan
@@ -342,7 +405,7 @@ def _merge_scan_history(state: _MergeState) -> None:
         for row in history:
             if not isinstance(row, dict):
                 continue
-            identity = json.dumps(row, sort_keys=True, default=str)
+            identity = _row_identity(row)
             if identity not in seen:
                 seen.add(identity)
                 rows.append(row)

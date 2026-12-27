@@ -205,12 +205,11 @@ def declare_treesitter(
         )
     if borrowed:
         excluded = {str(label) for label in exclude}
-        ordered: list[str] = []
+        ordered_labels: dict[str, None] = {}
         for spec in borrowed:
             for label in treesitter_phase_labels_for_spec(spec, exclude=excluded):
-                if label not in ordered:
-                    ordered.append(label)
-        declared = ordered
+                ordered_labels.setdefault(label, None)
+        declared = list(ordered_labels)
     _DECLARATIONS[key] = TreesitterDeclaration(
         phases=tuple(declared),
         complexity_signals=bool(complexity_signals),
@@ -312,11 +311,11 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
         owned = _SPEC_OWNERS[name]
         if not owned:
             return TreesitterDeclaration()
-        labels: list[str] = []
+        ordered_labels: dict[str, None] = {}
         for spec in owned:
             for label in treesitter_phase_labels_for_spec(spec):
-                if label not in labels:
-                    labels.append(label)
+                ordered_labels.setdefault(label, None)
+        labels = list(ordered_labels)
         return TreesitterDeclaration(
             phases=tuple(labels),
             complexity_signals=getattr(cfg, "integration_depth", "full") != "full",

@@ -55,35 +55,23 @@ def _inline_cfg_test_module_line_ranges(content: str) -> list[tuple[int, int]]:
 
 def _find_following_cfg_test_item(content: str, start: int) -> tuple[int, int] | None:
     """Next inline module or function body after a cfg attribute."""
-    cursor = start
-    while cursor < len(content):
-        cursor = _skip_whitespace(content, cursor)
-        if cursor >= len(content):
-            return None
-        if content.startswith("///", cursor) or content.startswith("//!", cursor):
-            cursor = _line_end(content, cursor)
-            continue
-        if content.startswith("#[", cursor):
-            attr_end = _find_attribute_end(content, cursor)
-            if attr_end is None:
-                return None
-            cursor = attr_end
-            continue
-
-        module_match = _INLINE_MOD_RE.match(content, cursor)
-        if module_match is not None:
-            open_brace = content.find("{", module_match.start(), module_match.end())
-            if open_brace == -1:
-                return None
-            return module_match.start(), open_brace
-
-        fn_match = _INLINE_FN_RE.match(content, cursor)
-        if fn_match is not None:
-            open_brace = _find_function_body_brace(content, fn_match.end())
-            if open_brace is None:
-                return None
-            return fn_match.start(), open_brace
+    cursor = _skip_doc_comments_and_attributes(content, start)
+    if cursor is None:
         return None
+
+    module_match = _INLINE_MOD_RE.match(content, cursor)
+    if module_match is not None:
+        open_brace = content.find("{", module_match.start(), module_match.end())
+        if open_brace == -1:
+            return None
+        return module_match.start(), open_brace
+
+    fn_match = _INLINE_FN_RE.match(content, cursor)
+    if fn_match is not None:
+        body_brace = _find_function_body_brace(content, fn_match.end())
+        if body_brace is None:
+            return None
+        return fn_match.start(), body_brace
     return None
 
 
@@ -97,30 +85,20 @@ def _find_function_body_brace(content: str, start: int) -> int | None:
     depth = 0
     cursor = start
     while cursor < len(content):
+        skipped = _skip_comment_or_literal(content, cursor)
+        if skipped is not None:
+            cursor = skipped
+            continue
         char = content[cursor]
-        if content.startswith("//", cursor):
-            cursor = _line_end(content, cursor)
-            continue
-        if content.startswith("/*", cursor):
-            cursor = _block_comment_end(content, cursor)
-            continue
-        if char == '"':
-            cursor = _quoted_string_end(content, cursor, '"')
-            continue
-        if char == "'" and _looks_like_char_literal_start(content, cursor):
-            cursor = _quoted_string_end(content, cursor, "'")
-            continue
-        if char == "r" and _looks_like_raw_string_start(content, cursor):
-            cursor = _raw_string_end(content, cursor)
-            continue
         if char in "([<":
             depth += 1
         elif char in ")]>":
             depth = max(0, depth - 1)
-        elif char == "{" and depth == 0:
-            return cursor
-        elif char == ";" and depth == 0:
-            return None
+        elif depth == 0:
+            if char == "{":
+                return cursor
+            if char == ";":
+                return None
         cursor += 1
     return None
 
@@ -132,37 +110,55 @@ def _find_next_cfg_attribute(content: str, start: int) -> tuple[int, int, str] |
         if attr_start == -1:
             return None
 
-        name_start = _skip_whitespace(content, attr_start + 2)
-        name, after_name = _parse_identifier(content, name_start)
-        if name != "cfg":
+        args_start = _cfg_attribute_args_start(content, attr_start)
+        if args_start is None:
             cursor = attr_start + 2
             continue
 
-        after_name = _skip_whitespace(content, after_name)
-        if after_name >= len(content) or content[after_name] != "(":
-            cursor = attr_start + 2
-            continue
-
-        expression_end = _find_matching_delimiter(content, after_name, "(", ")")
+        expression_end = _find_matching_delimiter(content, args_start, "(", ")")
         if expression_end is None:
             return None
 
-        expression = content[after_name + 1 : expression_end]
+        expression = content[args_start + 1 : expression_end]
         attr_end = _skip_whitespace(content, expression_end + 1)
-        if attr_end >= len(content) or content[attr_end] != "]":
+        if not content.startswith("]", attr_end):
             cursor = attr_start + 2
             continue
 
         return attr_start, attr_end + 1, expression
 
 
+def _cfg_attribute_args_start(content: str, attr_start: int) -> int | None:
+    name_start = _skip_whitespace(content, attr_start + 2)
+    name, after_name = _parse_identifier(content, name_start)
+    if name != "cfg":
+        return None
+    after_name = _skip_whitespace(content, after_name)
+    if not content.startswith("(", after_name):
+        return None
+    return after_name
+
+
 def _find_following_inline_module(content: str, start: int) -> tuple[int, int] | None:
+    cursor = _skip_doc_comments_and_attributes(content, start)
+    if cursor is None:
+        return None
+    module_match = _INLINE_MOD_RE.match(content, cursor)
+    if module_match is None:
+        return None
+    open_brace = content.find("{", module_match.start(), module_match.end())
+    if open_brace == -1:
+        return None
+    return module_match.start(), open_brace
+
+
+def _skip_doc_comments_and_attributes(content: str, start: int) -> int | None:
     cursor = start
     while cursor < len(content):
         cursor = _skip_whitespace(content, cursor)
         if cursor >= len(content):
             return None
-        if content.startswith("///", cursor) or content.startswith("//!", cursor):
+        if content.startswith(("///", "//!"), cursor):
             cursor = _line_end(content, cursor)
             continue
         if content.startswith("#[", cursor):
@@ -171,14 +167,7 @@ def _find_following_inline_module(content: str, start: int) -> tuple[int, int] |
                 return None
             cursor = attr_end
             continue
-
-        module_match = _INLINE_MOD_RE.match(content, cursor)
-        if module_match is None:
-            return None
-        open_brace = content.find("{", module_match.start(), module_match.end())
-        if open_brace == -1:
-            return None
-        return module_match.start(), open_brace
+        return cursor
     return None
 
 
@@ -188,27 +177,16 @@ def _find_attribute_end(content: str, start: int) -> int | None:
     depth = 1
     cursor = start + 2
     while cursor < len(content):
+        skipped = _skip_comment_or_literal(content, cursor)
+        if skipped is not None:
+            cursor = skipped
+            continue
         char = content[cursor]
-        if content.startswith("//", cursor):
-            cursor = _line_end(content, cursor)
-            continue
-        if content.startswith("/*", cursor):
-            cursor = _block_comment_end(content, cursor)
-            continue
-        if char == '"':
-            cursor = _quoted_string_end(content, cursor, '"')
-            continue
-        if char == "'" and _looks_like_char_literal_start(content, cursor):
-            cursor = _quoted_string_end(content, cursor, "'")
-            continue
-        if char == "r" and _looks_like_raw_string_start(content, cursor):
-            cursor = _raw_string_end(content, cursor)
-            continue
         if char == "[":
             depth += 1
             cursor += 1
             continue
-        elif char == "]":
+        if char == "]":
             depth -= 1
             cursor += 1
             if depth == 0:
@@ -230,46 +208,52 @@ def _parse_cfg_predicate(expression: str, index: int) -> tuple[bool, int]:
         return False, cursor
 
     cursor = _skip_whitespace(expression, cursor)
-    if cursor < len(expression) and expression[cursor] == "(":
+    if expression.startswith("(", cursor):
         close_paren = _find_matching_delimiter(expression, cursor, "(", ")")
         if close_paren is None:
             return False, len(expression)
 
-        args_required: list[bool] = []
-        arg_cursor = cursor + 1
-        while arg_cursor < close_paren:
-            arg_cursor = _skip_whitespace(expression, arg_cursor)
-            if arg_cursor >= close_paren:
-                break
-
-            arg_required, next_cursor = _parse_cfg_predicate(expression, arg_cursor)
-            args_required.append(arg_required)
-            if next_cursor <= arg_cursor:
-                next_cursor = arg_cursor + 1
-            arg_cursor = _skip_whitespace(expression, next_cursor)
-
-            if arg_cursor < close_paren and expression[arg_cursor] == ",":
-                arg_cursor += 1
-                continue
-
-            while arg_cursor < close_paren and expression[arg_cursor] != ",":
-                arg_cursor += 1
-            if arg_cursor < close_paren and expression[arg_cursor] == ",":
-                arg_cursor += 1
-
+        args_required = _parse_cfg_arguments(expression, cursor + 1, close_paren)
         next_index = close_paren + 1
         if name == "all":
             return any(args_required), next_index
         if name == "any":
             return bool(args_required) and all(args_required), next_index
-        if name == "not":
-            return False, next_index
         return False, next_index
 
-    if cursor < len(expression) and expression[cursor] == "=":
+    if expression.startswith("=", cursor):
         return False, _skip_cfg_value(expression, cursor + 1)
 
     return name == "test", cursor
+
+
+def _parse_cfg_arguments(
+    expression: str,
+    start_index: int,
+    close_paren: int,
+) -> list[bool]:
+    args_required: list[bool] = []
+    arg_cursor = start_index
+    while arg_cursor < close_paren:
+        arg_cursor = _skip_whitespace(expression, arg_cursor)
+        if arg_cursor >= close_paren:
+            break
+        arg_required, next_cursor = _parse_cfg_predicate(expression, arg_cursor)
+        args_required.append(arg_required)
+        if next_cursor <= arg_cursor:
+            next_cursor = arg_cursor + 1
+        arg_cursor = _skip_whitespace(expression, next_cursor)
+        arg_cursor = _advance_past_cfg_comma(expression, arg_cursor, close_paren)
+    return args_required
+
+
+def _advance_past_cfg_comma(expression: str, index: int, close_paren: int) -> int:
+    cursor = index
+    while cursor < close_paren and expression[cursor] != ",":
+        cursor += 1
+    if cursor < close_paren:
+        cursor += 1
+    return cursor
 
 
 def _skip_cfg_value(expression: str, index: int) -> int:
@@ -323,22 +307,11 @@ def _find_matching_delimiter(
     depth = 0
     index = start_index
     while index < len(text):
+        skipped = _skip_comment_or_literal(text, index)
+        if skipped is not None:
+            index = skipped
+            continue
         char = text[index]
-        if text.startswith("//", index):
-            index = _line_end(text, index)
-            continue
-        if text.startswith("/*", index):
-            index = _block_comment_end(text, index)
-            continue
-        if char == '"':
-            index = _quoted_string_end(text, index, '"')
-            continue
-        if char == "'" and _looks_like_char_literal_start(text, index):
-            index = _quoted_string_end(text, index, "'")
-            continue
-        if char == "r" and _looks_like_raw_string_start(text, index):
-            index = _raw_string_end(text, index)
-            continue
         if char == opening:
             depth += 1
             index += 1
@@ -419,67 +392,66 @@ def _looks_like_char_literal_start(text: str, index: int) -> bool:
 
     next_char = text[index + 1]
     if next_char == "\\":
-        cursor = index + 2
-        if cursor < len(text) and text[cursor] in {"x", "u"}:
-            cursor += 1
-            while cursor < len(text) and text[cursor] != "'":
-                cursor += 1
-            return cursor < len(text) and text[cursor] == "'"
-        return index + 3 < len(text) and text[index + 3] == "'"
-
+        return _escaped_char_literal_is_closed(text, index)
     if next_char.isalpha() or next_char == "_":
         return False
-
     return text[index + 2] == "'"
+
+
+def _escaped_char_literal_is_closed(text: str, index: int) -> bool:
+    cursor = index + 2
+    if cursor < len(text) and text[cursor] in {"x", "u"}:
+        return text.find("'", cursor + 1) != -1
+    return index + 3 < len(text) and text[index + 3] == "'"
 
 
 def _strip_comments_preserve_lines(text: str) -> str:
     result: list[str] = []
     index = 0
     while index < len(text):
-        if text.startswith("//", index):
-            result.append("  ")
-            index += 2
-            while index < len(text) and text[index] != "\n":
-                result.append(" ")
-                index += 1
+        comment_end = _comment_end(text, index)
+        if comment_end is not None:
+            result.append(_mask_comment(text[index:comment_end]))
+            index = comment_end
             continue
-        if text.startswith("/*", index):
-            result.append("  ")
-            index += 2
-            depth = 1
-            while index < len(text) and depth > 0:
-                if text.startswith("/*", index):
-                    result.append("  ")
-                    depth += 1
-                    index += 2
-                    continue
-                if text.startswith("*/", index):
-                    result.append("  ")
-                    depth -= 1
-                    index += 2
-                    continue
-                result.append("\n" if text[index] == "\n" else " ")
-                index += 1
-            continue
-        if text[index] == '"':
-            literal_end = _quoted_string_end(text, index, '"')
-            result.extend(text[index:literal_end])
-            index = literal_end
-            continue
-        if text[index] == "r" and _looks_like_raw_string_start(text, index):
-            literal_end = _raw_string_end(text, index)
-            result.extend(text[index:literal_end])
-            index = literal_end
-            continue
-        if text[index] == "'" and _looks_like_char_literal_start(text, index):
-            literal_end = _quoted_string_end(text, index, "'")
+        literal_end = _literal_end(text, index)
+        if literal_end is not None:
             result.extend(text[index:literal_end])
             index = literal_end
             continue
         result.append(text[index])
         index += 1
     return "".join(result)
+
+
+def _comment_end(text: str, index: int) -> int | None:
+    if text.startswith("//", index):
+        return _line_end(text, index)
+    if text.startswith("/*", index):
+        return _block_comment_end(text, index)
+    return None
+
+
+def _mask_comment(comment: str) -> str:
+    return "".join("\n" if char == "\n" else " " for char in comment)
+
+
+def _literal_end(text: str, index: int) -> int | None:
+    if text[index] == '"':
+        return _quoted_string_end(text, index, '"')
+    if text[index] == "r" and _looks_like_raw_string_start(text, index):
+        return _raw_string_end(text, index)
+    if text[index] == "'" and _looks_like_char_literal_start(text, index):
+        return _quoted_string_end(text, index, "'")
+    return None
+
+
+def _skip_comment_or_literal(text: str, index: int) -> int | None:
+    if text.startswith("//", index):
+        return _line_end(text, index)
+    if text.startswith("/*", index):
+        return _block_comment_end(text, index)
+    return _literal_end(text, index)
 
 
 def _line_number(content: str, offset: int) -> int:

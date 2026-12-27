@@ -24,6 +24,18 @@ from ._shared import (
     _group_files_by_manifest,
     _line_number,
 )
+from .cargo_policy_manifest import (
+    _FEATURES_HEADING_RE,
+    _TABLE_HEADING_RE,
+    _append_features_section,
+    _features_heading_index,
+    _insert_feature_declarations,
+    _lines_inside_multiline_strings,
+    _new_missing_features,
+    _next_table_heading_index,
+)
+
+_DEPENDENCY_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
 def detect_feature_hygiene(path: Path) -> tuple[list[dict], int]:
@@ -31,51 +43,76 @@ def detect_feature_hygiene(path: Path) -> tuple[list[dict], int]:
     entries: list[dict] = []
     by_manifest = _group_files_by_manifest(path)
     for manifest_dir, files in by_manifest.items():
-        manifest_path = manifest_dir / "Cargo.toml"
-        if manifest_ownership_skip_reason(manifest_path) is not None:
-            continue
-        declared = _declared_features(manifest_path)
-        if declared is None:
-            continue
-        seen: set[str] = set()
-        for filepath in files:
-            absolute = Path(resolve_path(filepath))
-            content = read_rust_stripped_lines(absolute)
-            if content is None:
-                continue
-            stripped = content
-            # A real `#[cfg(feature = "x")]` carries its feature name inside
-            # the string literal, so masking strings would blank real refs.
-            # Instead, locate refs on stripped text and drop only matches
-            # whose `feature =` head lies inside a string/char literal (the
-            # raw-string-constant FP shape). Masked spans map 1:1.
-            masked = masked_views_of(stripped)[1]
-            for match in _FEATURE_REF_RE.finditer(stripped):
-                if _inside_masked_span(masked, match.start()):
-                    continue
-                feature = match.group(1).strip()
-                if not feature or feature in declared or feature in seen:
-                    continue
-                seen.add(feature)
-                entries.append(
-                    _entry(
-                        manifest_path,
-                        line=1,
-                        name=feature,
-                        summary=(
-                            f"Feature `{feature}` is referenced in Rust cfgs but not declared in Cargo.toml"
-                        ),
-                        tier=2,
-                        confidence="high",
-                        detail=dict(
-                            feature=feature,
-                            manifest=rel(manifest_path),
-                            source_file=rel(absolute),
-                            source_line=_line_number(stripped, match.start()),
-                        ),
-                    )
-                )
+        entries.extend(_manifest_feature_entries(manifest_dir, files))
     return entries, len(find_rust_files(path))
+
+
+def _manifest_feature_entries(manifest_dir: Path, files: list[str]) -> list[dict]:
+    manifest_path = manifest_dir / "Cargo.toml"
+    if manifest_ownership_skip_reason(manifest_path) is not None:
+        return []
+    declared = _declared_features(manifest_path)
+    if declared is None:
+        return []
+    seen: set[str] = set()
+    entries: list[dict] = []
+    for filepath in files:
+        entries.extend(_file_feature_entries(manifest_path, filepath, declared, seen))
+    return entries
+
+
+def _file_feature_entries(
+    manifest_path: Path, filepath: str, declared: set[str], seen: set[str]
+) -> list[dict]:
+    absolute = Path(resolve_path(filepath))
+    stripped = read_rust_stripped_lines(absolute)
+    if stripped is None:
+        return []
+    # A real `#[cfg(feature = "x")]` carries its feature name inside
+    # the string literal, so masking strings would blank real refs.
+    # Instead, locate refs on stripped text and drop only matches
+    # whose `feature =` head lies inside a string/char literal (the
+    # raw-string-constant FP shape). Masked spans map 1:1.
+    masked = masked_views_of(stripped)[1]
+    entries: list[dict] = []
+    for match in _FEATURE_REF_RE.finditer(stripped):
+        if _inside_masked_span(masked, match.start()):
+            continue
+        feature = match.group(1).strip()
+        if not feature or feature in declared or feature in seen:
+            continue
+        seen.add(feature)
+        entries.append(
+            _feature_hygiene_entry(
+                manifest_path, absolute, stripped, match.start(), feature
+            )
+        )
+    return entries
+
+
+def _feature_hygiene_entry(
+    manifest_path: Path,
+    absolute: Path,
+    stripped: str,
+    offset: int,
+    feature: str,
+) -> dict:
+    return _entry(
+        manifest_path,
+        line=1,
+        name=feature,
+        summary=(
+            f"Feature `{feature}` is referenced in Rust cfgs but not declared in Cargo.toml"
+        ),
+        tier=2,
+        confidence="high",
+        detail=dict(
+            feature=feature,
+            manifest=rel(manifest_path),
+            source_file=rel(absolute),
+            source_line=_line_number(stripped, offset),
+        ),
+    )
 
 
 def detect_doctest_hygiene(path: Path) -> tuple[list[dict], int]:
@@ -186,11 +223,7 @@ def add_missing_features_to_manifest(
     if raw is None or data is None:
         return None
     declared = _declared_features_from_data(data)
-    missing = [
-        feature
-        for feature in missing_features
-        if feature and feature not in declared
-    ]
+    missing = _new_missing_features(missing_features, declared)
     if not missing:
         return raw
 
@@ -199,33 +232,15 @@ def add_missing_features_to_manifest(
     # The parse decides whether a [features] table exists; the textual
     # scan only locates it. A heading-shaped line inside a multiline
     # string is a quoted snippet and must never count in either direction.
-    parsed_has_features = isinstance(data.get("features"), dict)
-    feature_section_index = None
-    if parsed_has_features:
-        for index, line in enumerate(lines):
-            if index not in lines_in_multiline_strings and _FEATURES_HEADING_RE.match(
-                line
-            ):
-                feature_section_index = index
-                break
-
-    additions = [f"{feature} = []" for feature in missing]
+    if not isinstance(data.get("features"), dict):
+        return _append_features_section(raw, missing)
+    feature_section_index = _features_heading_index(lines, lines_in_multiline_strings)
     if feature_section_index is None:
-        if parsed_has_features:
-            return None
-        suffix = "\n" if raw.endswith("\n") else "\n\n"
-        block = "[features]\n" + "\n".join(additions) + "\n"
-        return raw + suffix + block
-
-    insert_at = len(lines)
-    for index in range(feature_section_index + 1, len(lines)):
-        if index not in lines_in_multiline_strings and _TABLE_HEADING_RE.match(
-            lines[index]
-        ):
-            insert_at = index
-            break
-    updated = lines[:insert_at] + additions + lines[insert_at:]
-    return "\n".join(updated) + ("\n" if raw.endswith("\n") or updated else "")
+        return None
+    insert_at = _next_table_heading_index(
+        lines, feature_section_index, lines_in_multiline_strings
+    )
+    return _insert_feature_declarations(raw, lines, insert_at, missing)
 
 
 def ensure_readme_doctest_harness(lib_path: str) -> str:
@@ -243,10 +258,6 @@ def ensure_readme_doctest_harness(lib_path: str) -> str:
 
 
 
-
-_FEATURES_HEADING_RE = re.compile(r"^\s*\[\s*features\s*\]\s*(?:#.*)?$")
-
-_TABLE_HEADING_RE = re.compile(r"^\s*(?:\[\[?[^\]\n]+\]\]?)\s*(?:#.*)?$")
 
 _FEATURE_REF_RE = re.compile(r'feature\s*=\s*"([^"\n]+)"')
 
@@ -306,64 +317,6 @@ def undeclared_features(manifest_path: str | Path, features: Iterable[str]) -> s
     return {feature for feature in features if feature and feature not in declared}
 
 
-def _lines_inside_multiline_strings(lines: list[str]) -> set[int]:
-    """Line indexes whose first character lies inside a multiline string.
-
-    Heading-shaped lines inside TOML multiline strings (``\"\"\"``/``'''``)
-    quote manifest snippets; they are not table headings. Single-line
-    strings and comments never span lines in valid TOML, so only
-    multiline state carries across lines. Callers only pass manifests
-    that already parsed successfully.
-    """
-    inside: set[int] = set()
-    multiline_quote: str | None = None
-    for index, line in enumerate(lines):
-        if multiline_quote is not None:
-            inside.add(index)
-        position = 0
-        while position < len(line):
-            if multiline_quote is not None:
-                if multiline_quote == '"""' and line[position] == "\\":
-                    position += 2
-                    continue
-                if line.startswith(multiline_quote, position) and not line.startswith(
-                    multiline_quote[0], position + 3
-                ):
-                    multiline_quote = None
-                    position += 3
-                    continue
-                position += 1
-                continue
-            char = line[position]
-            if char == "#":
-                break
-            if char == '"':
-                if line.startswith('"""', position):
-                    multiline_quote = '"""'
-                    position += 3
-                else:
-                    position += 1
-                    while position < len(line):
-                        if line[position] == "\\":
-                            position += 2
-                            continue
-                        if line[position] == '"':
-                            position += 1
-                            break
-                        position += 1
-                continue
-            if char == "'":
-                if line.startswith("'''", position):
-                    multiline_quote = "'''"
-                    position += 3
-                else:
-                    closing = line.find("'", position + 1)
-                    position = len(line) if closing == -1 else closing + 1
-                continue
-            position += 1
-    return inside
-
-
 def _declared_features_from_data(
     data: dict, workspace_root: Path | None = None
 ) -> set[str]:
@@ -371,19 +324,9 @@ def _declared_features_from_data(
     features = data.get("features")
     if isinstance(features, dict):
         declared.update(str(name) for name in features)
-    for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
+    for section_name in _DEPENDENCY_SECTIONS:
         declared.update(_optional_dependency_features(data, section_name))
-    target = data.get("target")
-    if isinstance(target, dict):
-        for section in target.values():
-            if not isinstance(section, dict):
-                continue
-            for dependency_group in (
-                "dependencies",
-                "dev-dependencies",
-                "build-dependencies",
-            ):
-                declared.update(_optional_dependency_features(section, dependency_group))
+    declared.update(_target_optional_dependency_features(data.get("target")))
     # Workspace inheritance: a member opting into a workspace dependency
     # (`foo = { workspace = true }`) whose workspace declaration is optional
     # is credited with feature `foo`. The historical dotted-key lookup
@@ -394,17 +337,62 @@ def _declared_features_from_data(
     # Only workspace=true opt-ins credit (below). Crediting every optional
     # workspace dep here would suppress real findings for deps this member
     # never inherits.
-    for section_name in ("dependencies", "dev-dependencies", "build-dependencies"):
+    declared.update(
+        _workspace_opted_in_dependency_features(data, workspace_deps)
+    )
+    return declared
+
+
+def _target_optional_dependency_features(target: object) -> set[str]:
+    if not isinstance(target, dict):
+        return set()
+    features: set[str] = set()
+    for section in target.values():
+        if not isinstance(section, dict):
+            continue
+        for dependency_group in _DEPENDENCY_SECTIONS:
+            features.update(_optional_dependency_features(section, dependency_group))
+    return features
+
+
+def _inherits_optional_workspace_dep(
+    dep_name: str, dep_value: object, workspace_deps: dict
+) -> bool:
+    if not (isinstance(dep_value, dict) and dep_value.get("workspace") is True):
+        return False
+    ws_dep = workspace_deps.get(dep_name)
+    return isinstance(ws_dep, dict) and ws_dep.get("optional") is True
+
+
+def _workspace_opted_in_dependency_features(
+    data: dict, workspace_deps: dict
+) -> set[str]:
+    declared: set[str] = set()
+    for section_name in _DEPENDENCY_SECTIONS:
         section = data.get(section_name)
         if not isinstance(section, dict):
             continue
         for dep_name, dep_value in section.items():
-            if not (isinstance(dep_value, dict) and dep_value.get("workspace") is True):
-                continue
-            ws_dep = workspace_deps.get(dep_name)
-            if isinstance(ws_dep, dict) and ws_dep.get("optional") is True:
+            if _inherits_optional_workspace_dep(dep_name, dep_value, workspace_deps):
                 declared.add(str(dep_name))
     return declared
+
+
+def _workspace_deps_from_manifest_data(data: dict) -> dict | None:
+    workspace = data.get("workspace")
+    if not isinstance(workspace, dict):
+        return None
+    deps = workspace.get("dependencies")
+    return deps if isinstance(deps, dict) else None
+
+
+def _workspace_root_deps(workspace_root: Path | None) -> dict | None:
+    if workspace_root is None:
+        return None
+    root_data = _parse_manifest(workspace_root / "Cargo.toml")
+    if root_data is None:
+        return None
+    return _workspace_deps_from_manifest_data(root_data)
 
 
 def _workspace_dependency_section(data: dict, workspace_root: Path | None) -> dict:
@@ -413,20 +401,10 @@ def _workspace_dependency_section(data: dict, workspace_root: Path | None) -> di
     Reads from the manifest dict itself when it carries a workspace table
     (virtual root), else from the workspace root manifest when known.
     """
-    workspace = data.get("workspace")
-    if isinstance(workspace, dict):
-        deps = workspace.get("dependencies")
-        if isinstance(deps, dict):
-            return deps
-    if workspace_root is not None:
-        root_data = _parse_manifest(workspace_root / "Cargo.toml")
-        if root_data is not None:
-            root_ws = root_data.get("workspace")
-            if isinstance(root_ws, dict):
-                deps = root_ws.get("dependencies")
-                if isinstance(deps, dict):
-                    return deps
-    return {}
+    deps = _workspace_deps_from_manifest_data(data)
+    if deps is None:
+        deps = _workspace_root_deps(workspace_root)
+    return deps if deps is not None else {}
 
 
 def _has_readme_doctest_harness(content: str) -> bool:

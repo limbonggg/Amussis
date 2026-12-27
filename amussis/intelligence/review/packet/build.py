@@ -107,14 +107,24 @@ def _attach_plan_deferral_context(
     for batch in batches:
         if not isinstance(batch, dict):
             continue
-        dims = batch.get("dimensions", [])
-        batch_defer: dict[str, dict] = {}
-        for dim in dims:
-            dim_id = f"subjective::{dim}"
-            if dim_id in deferred_ids or dim in deferred_ids:
-                batch_defer[dim] = {"deferred_cycles": defer_count}
+        batch_defer = _batch_defer_meta(batch, defer_count, deferred_ids)
         if batch_defer:
             batch["subjective_defer_meta"] = batch_defer
+
+
+def _batch_defer_meta(
+    batch: dict[str, Any],
+    defer_count: int,
+    deferred_ids: set[Any],
+) -> dict[str, dict]:
+    """Return per-dimension deferral metadata for *batch*."""
+    dims = batch.get("dimensions", [])
+    batch_defer: dict[str, dict] = {}
+    for dim in dims:
+        dim_id = f"subjective::{dim}"
+        if dim_id in deferred_ids or dim in deferred_ids:
+            batch_defer[dim] = {"deferred_cycles": defer_count}
+    return batch_defer
 
 
 def build_import_next_command(context: ReviewPacketContext) -> str:
