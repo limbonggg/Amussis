@@ -37,7 +37,7 @@
   "amussis/languages/_framework/generic_support/capabilities.py": 558,
   "amussis/languages/_framework/registry/discovery.py": 560,
   "amussis/languages/python/detectors/bandit_adapter.py": 539,
-  "amussis/languages/python/detectors/import_linter_adapter.py": 803,
+  "amussis/languages/python/detectors/import_linter_adapter.py": 802,
   "amussis/languages/python/test_coverage.py": 553,
   "amussis/languages/rust/detectors/api.py": 553,
   "amussis/languages/rust/review.py": 567,

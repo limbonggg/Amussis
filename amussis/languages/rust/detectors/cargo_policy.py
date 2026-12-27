@@ -25,8 +25,6 @@ from ._shared import (
     _line_number,
 )
 from .cargo_policy_manifest import (
-    _FEATURES_HEADING_RE,
-    _TABLE_HEADING_RE,
     _append_features_section,
     _features_heading_index,
     _insert_feature_declarations,

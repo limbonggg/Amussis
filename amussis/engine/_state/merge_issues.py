@@ -567,12 +567,12 @@ def verify_disappeared(
             cached = os.path.exists(os.path.join(project_root, rel_file))
             existence_cache[rel_file] = cached
         return cached
-
     pass_ctx = _AbsentPass(
-        current_ids, semantic_correction_ids, lang, scoped_files,
-        now, scan_path, project_root, suspect_detectors,
-        import_merge, confirmed_detectors, zone_map, exclusions,
-        attested_exclusions, file_still_exists,
+        current_ids=current_ids, semantic_correction_ids=semantic_correction_ids,
+        lang=lang, now=now, suspect_detectors=suspect_detectors, exclusions=exclusions,
+        scoped_files=scoped_files, project_root=project_root, import_merge=import_merge,
+        scan_path=scan_path, confirmed_detectors=confirmed_detectors, zone_map=zone_map,
+        attested_exclusions=attested_exclusions, file_still_exists=file_still_exists,
     )
 
     for issue_id, previous in existing.items():

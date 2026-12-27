@@ -11,14 +11,14 @@ from amussis.base.enums import Status
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
-from amussis.engine._plan.schema.constants import QueueSyncResult, is_synthetic_id
+from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.queue import remove_queue_entries
 from amussis.engine._plan.policy.stale import (
     id_kept_from_other_language,
     open_review_ids,
 )
-from amussis.engine._plan.policy.subjective import compute_subjective_visibility
+from amussis.engine._plan.policy.subjective import SubjectiveVisibility, compute_subjective_visibility
 from amussis.engine._plan.lifecycle.mode import (
     has_live_triaged_execution_board,
     user_facing_mode,
@@ -297,7 +297,7 @@ def _run_boundary_syncs(
     state: StateModel,
     *,
     result: ReconcileResult,
-    policy: Any,
+    policy: SubjectiveVisibility,
     target_strict: float,
     defer_if_subjective_queued: bool,
 ) -> None:
@@ -352,7 +352,7 @@ def _apply_phase_cleanup_and_lifecycle(
     state: StateModel,
     *,
     result: ReconcileResult,
-    policy: Any,
+    policy: SubjectiveVisibility,
     preserve_triaged_execution: bool,
     target_strict: float,
 ) -> None:

@@ -25,9 +25,7 @@ from amussis.engine._work_queue.assessment_refresh import (
 )
 from amussis.engine._work_queue.synthetic_subjective import (
     _collect_persisted_requests,
-    _enriched_persisted_request,
     _has_open_persisted_request,
-    _suppressed_same_cycle_refresh,
     _synthesized_subjective_items,
 )
 from amussis.engine._work_queue.synthetic_workflow import (

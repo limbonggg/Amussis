@@ -74,7 +74,6 @@ from amussis.languages.python.detectors.import_linter_adapter_helpers import (
     _toml_config_hazard,
 )
 from amussis.languages.python.detectors.import_linter_toml import (
-    toml_config_section,
     toml_has_importlinter_section,
 )
 

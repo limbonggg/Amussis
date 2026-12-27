@@ -340,6 +340,7 @@ _INTEGRITY_REASON_CLAUSES: tuple[tuple[str, str], ...] = (
     ),
 )
 
+
 def _kept_integrity_category(
     detector: str,
     incomplete_scopes: dict[str, list[str]],
@@ -356,6 +357,7 @@ def _kept_integrity_category(
     if not complete:
         return "legacy"
     return None
+
 
 def _kept_integrity_reason_parts(
     kept: set[str],
