@@ -53,6 +53,39 @@ def _matching_brace(source: str, opening: int) -> int | None:
     return None
 
 
+def _blank_span(masked: list[str], start: int, end: int) -> None:
+    """Blank ``masked[start:end]`` in place, preserving newlines and offsets."""
+    for index in range(start, min(end, len(masked))):
+        if masked[index] != "\n":
+            masked[index] = " "
+
+
+def _skip_space(content: str, pos: int) -> int:
+    """Return the first index at or after ``pos`` holding non-whitespace."""
+    while pos < len(content) and content[pos].isspace():
+        pos += 1
+    return pos
+
+
+def _nearest_auth_binding(content: str, start: int) -> re.Match[str] | None:
+    """Return the closest ``= await`` binding before ``start``, if any."""
+    nearest: re.Match[str] | None = None
+    for binding in _AUTH_BINDING_RE.finditer(content, max(0, start - 240), start):
+        if binding.end() <= start:
+            nearest = binding
+    return nearest
+
+
+def _destructured_binding_aliases(destructured: str) -> list[str]:
+    """Return identifiers bound by a destructured assignment pattern."""
+    aliases: list[str] = []
+    for part in destructured.split(","):
+        alias = part.rpartition(":")[2].strip().strip("?").split("=")[0].strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", alias):
+            aliases.append(alias)
+    return aliases
+
+
 def _auth_lookup_bindings(content: str) -> list[str]:
     """Return identifiers bound by the nearest assignment awaiting a lookup.
 
@@ -63,33 +96,21 @@ def _auth_lookup_bindings(content: str) -> list[str]:
     bindings: list[str] = []
     for match in AUTH_LOOKUP_TOKEN_RE.finditer(content):
         start = match.start()
-        nearest: "re.Match[str] | None" = None
-        for binding in _AUTH_BINDING_RE.finditer(content, max(0, start - 240), start):
-            if binding.end() <= start:
-                nearest = binding
+        nearest = _nearest_auth_binding(content, start)
         if nearest is None:
             continue
         if re.search(r"[;{}]", content[nearest.end() : start]):
             continue
         destructured, plain, bare = nearest.group(1), nearest.group(2), nearest.group(3)
         if destructured is not None:
-            for part in destructured.split(","):
-                alias = part.rpartition(":")[2].strip().strip("?").split("=")[0].strip()
-                if re.fullmatch(r"[A-Za-z_]\w*", alias):
-                    bindings.append(alias)
+            bindings.extend(_destructured_binding_aliases(destructured))
         else:
             bindings.append(plain or bare)
     return bindings
 
 
-def _branch_window(content: str, start: int) -> str:
-    """Return the consequent text guarded by a branch ending at ``start``."""
-    pos = start
-    while pos < len(content) and content[pos].isspace():
-        pos += 1
-    if pos < len(content) and content[pos] == "{":
-        close = _matching_brace(content, pos)
-        return content[pos : close + 1] if close is not None else content[pos:]
+def _branch_statement_end(content: str, pos: int) -> int:
+    """Return the end of a brace-less branch statement starting at ``pos``."""
     depth = 0
     end = pos
     while end < len(content):
@@ -101,10 +122,18 @@ def _branch_window(content: str, start: int) -> str:
                 break
             depth -= 1
         elif char == ";" and depth == 0:
-            end += 1
-            break
+            return end + 1
         end += 1
-    return content[pos:end]
+    return end
+
+
+def _branch_window(content: str, start: int) -> str:
+    """Return the consequent text guarded by a branch ending at ``start``."""
+    pos = _skip_space(content, start)
+    if pos < len(content) and content[pos] == "{":
+        close = _matching_brace(content, pos)
+        return content[pos : close + 1] if close is not None else content[pos:]
+    return content[pos : _branch_statement_end(content, pos)]
 
 
 def _has_auth_enforcement(content: str) -> bool:
@@ -123,6 +152,66 @@ def _has_auth_enforcement(content: str) -> bool:
     return False
 
 
+def _arrow_expression_end(source: str, pos: int) -> int:
+    """Return the end of an unbraced arrow-function expression body."""
+    depth = 0
+    end = pos
+    while end < len(source):
+        char = source[end]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif char in ";," and depth == 0:
+            break
+        end += 1
+    return end
+
+
+def _function_body_spans(source: str) -> list[tuple[int, int]]:
+    """Return spans of bodies introduced by ``function`` keywords."""
+    spans: list[tuple[int, int]] = []
+    for match in re.finditer(r"\bfunction\b", source):
+        body_open = source.find("{", match.end())
+        if body_open == -1:
+            continue
+        body_close = _matching_brace(source, body_open)
+        if body_close is not None:
+            spans.append((body_open, body_close + 1))
+    return spans
+
+
+def _arrow_body_spans(source: str) -> list[tuple[int, int]]:
+    """Return spans of arrow-function bodies."""
+    spans: list[tuple[int, int]] = []
+    for match in re.finditer(r"=>", source):
+        pos = _skip_space(source, match.end())
+        if pos >= len(source):
+            continue
+        if source[pos] == "{":
+            body_close = _matching_brace(source, pos)
+            if body_close is not None:
+                spans.append((pos, body_close + 1))
+            continue
+        end = _arrow_expression_end(source, pos)
+        if end > pos:
+            spans.append((pos, end))
+    return spans
+
+
+def _method_body_spans(raw_source: str, source: str) -> list[tuple[int, int]]:
+    """Return spans of shorthand method bodies matched on the raw source."""
+    spans: list[tuple[int, int]] = []
+    for match in _METHOD_BODY_RE.finditer(raw_source):
+        body_open = match.end() - 1
+        body_close = _matching_brace(source, body_open)
+        if body_close is not None:
+            spans.append((body_open, body_close + 1))
+    return spans
+
+
 def _blank_nested_function_bodies(raw_source: str) -> str:
     """Blank nested function/arrow/method bodies; outer scope survives.
 
@@ -133,50 +222,42 @@ def _blank_nested_function_bodies(raw_source: str) -> str:
     """
     source = _mask_typescript_non_code(raw_source)
     masked = list(source)
-    spans: list[tuple[int, int]] = []
-    for match in re.finditer(r"\bfunction\b", source):
-        body_open = source.find("{", match.end())
-        if body_open == -1:
-            continue
-        body_close = _matching_brace(source, body_open)
-        if body_close is not None:
-            spans.append((body_open, body_close + 1))
-    for match in re.finditer(r"=>", source):
-        pos = match.end()
-        while pos < len(source) and source[pos].isspace():
-            pos += 1
-        if pos >= len(source):
-            continue
-        if source[pos] == "{":
-            body_close = _matching_brace(source, pos)
-            if body_close is not None:
-                spans.append((pos, body_close + 1))
-        else:
-            end = pos
-            depth = 0
-            while end < len(source):
-                char = source[end]
-                if char in "([{":
-                    depth += 1
-                elif char in ")]}":
-                    if depth == 0:
-                        break
-                    depth -= 1
-                elif char in ";," and depth == 0:
-                    break
-                end += 1
-            if end > pos:
-                spans.append((pos, end))
-    for match in _METHOD_BODY_RE.finditer(raw_source):
-        body_open = match.end() - 1
-        body_close = _matching_brace(source, body_open)
-        if body_close is not None:
-            spans.append((body_open, body_close + 1))
+    spans = _function_body_spans(source)
+    spans.extend(_arrow_body_spans(source))
+    spans.extend(_method_body_spans(raw_source, source))
     for start, end in spans:
-        for index in range(start, min(end, len(masked))):
-            if masked[index] != "\n":
-                masked[index] = " "
+        _blank_span(masked, start, end)
     return "".join(masked)
+
+
+def _mask_line_comment(source: str, masked: list[str], start: int) -> int:
+    """Blank a line comment starting at ``start`` and return the next index."""
+    end = source.find("\n", start)
+    end = len(source) if end == -1 else end
+    _blank_span(masked, start, end)
+    return end
+
+
+def _mask_block_comment(source: str, masked: list[str], start: int) -> int:
+    """Blank a block comment starting at ``start`` and return the next index."""
+    end = source.find("*/", start + 2)
+    end = len(source) if end == -1 else end + 2
+    _blank_span(masked, start, end)
+    return end
+
+
+def _quoted_literal_end(source: str, start: int) -> int:
+    """Return the index just past the quoted literal starting at ``start``."""
+    quote = source[start]
+    pos = start + 1
+    while pos < len(source):
+        if source[pos] == "\\":
+            pos += 2
+            continue
+        if source[pos] == quote:
+            return pos + 1
+        pos += 1
+    return pos
 
 
 def _mask_typescript_non_code(source: str) -> str:
@@ -185,35 +266,15 @@ def _mask_typescript_non_code(source: str) -> str:
     i = 0
     while i < len(source):
         if source.startswith("//", i):
-            end = source.find("\n", i)
-            end = len(source) if end == -1 else end
-            for j in range(i, end):
-                masked[j] = " "
-            i = end
+            i = _mask_line_comment(source, masked, i)
             continue
         if source.startswith("/*", i):
-            end = source.find("*/", i + 2)
-            end = len(source) if end == -1 else end + 2
-            for j in range(i, end):
-                if source[j] != "\n":
-                    masked[j] = " "
-            i = end
+            i = _mask_block_comment(source, masked, i)
             continue
         if source[i] in {"'", '"', "`"}:
-            quote = source[i]
-            j = i + 1
-            while j < len(source):
-                if source[j] == "\\":
-                    j += 2
-                    continue
-                if source[j] == quote:
-                    j += 1
-                    break
-                j += 1
-            for k in range(i, min(j, len(source))):
-                if source[k] != "\n":
-                    masked[k] = " "
-            i = j
+            end = _quoted_literal_end(source, i)
+            _blank_span(masked, i, end)
+            i = end
             continue
         i += 1
     return "".join(masked)

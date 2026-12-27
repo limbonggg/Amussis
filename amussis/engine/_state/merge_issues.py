@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from amussis.base.coercions import coerce_text
 from amussis.base.enums import Status
@@ -26,6 +26,12 @@ from amussis.engine._state.merge_disappear import (
     _stamp_scan_absent,
     _stamp_zone_policy,
 )
+from amussis.engine._state.merge_issues_rows import (
+    _absent_row_eligible,
+    _row_outside_scoped_files,
+    _row_skips_lang,
+    _semantic_correction_skip,
+)
 from amussis.engine._state.merge_upsert import (
     _apply_issue_outcome,
     _insert_new_issue,
@@ -46,6 +52,25 @@ def find_suspect_detectors(
     if force_resolve:
         return set()
 
+    previous_open_by_detector = _open_counts_by_detector(existing)
+    suspect = _import_only_detectors(existing)
+
+    if ran_detectors is not None:
+        suspect.update(
+            _unreported_detectors(existing, current_by_detector, ran_detectors)
+        )
+        return suspect
+
+    for detector, previous_count in previous_open_by_detector.items():
+        if detector in suspect or current_by_detector.get(detector, 0) > 0:
+            continue
+        if previous_count >= 3:
+            suspect.add(detector)
+
+    return suspect
+
+
+def _open_counts_by_detector(existing: dict) -> dict[str, int]:
     previous_open_by_detector: dict[str, int] = {}
     for issue in existing.values():
         if issue["status"] != Status.OPEN:
@@ -54,30 +79,30 @@ def find_suspect_detectors(
         previous_open_by_detector[detector] = (
             previous_open_by_detector.get(detector, 0) + 1
         )
+    return previous_open_by_detector
 
-    suspect: set[str] = {
+
+def _import_only_detectors(existing: dict) -> set[str]:
+    return {
         coerce_text(issue.get("detector")) or "unknown"
         for issue in existing.values()
         if isinstance(issue, dict) and is_import_only_work_item(issue)
     }
 
-    if ran_detectors is not None:
-        existing_detectors = {coerce_text(issue.get("detector")) or "unknown" for issue in existing.values()}
-        reported_detectors = {
-            detector for detector, count in current_by_detector.items() if count > 0
-        }
-        suspect.update(existing_detectors - ran_detectors - reported_detectors)
-        return suspect
 
-    for detector, previous_count in previous_open_by_detector.items():
-        if detector in suspect:
-            continue
-        if current_by_detector.get(detector, 0) > 0:
-            continue
-        if previous_count >= 3:
-            suspect.add(detector)
-
-    return suspect
+def _unreported_detectors(
+    existing: dict,
+    current_by_detector: dict[str, int],
+    ran_detectors: set[str],
+) -> set[str]:
+    existing_detectors = {
+        coerce_text(issue.get("detector")) or "unknown"
+        for issue in existing.values()
+    }
+    reported_detectors = {
+        detector for detector, count in current_by_detector.items() if count > 0
+    }
+    return existing_detectors - ran_detectors - reported_detectors
 
 
 def apply_semantic_corrections(
@@ -110,37 +135,16 @@ def apply_semantic_corrections(
             continue
         if previous.get("status") != Status.OPEN or previous.get("suppressed"):
             continue
-        detector = str(correction.get("detector", ""))
-        correction_kind = str(correction.get("kind", "")).strip()
-        correction_file = str(correction.get("file", "")).strip()
-        correction_key = str(correction.get("key", "")).strip()
-        correction_line = str(correction.get("line", "")).strip()
-        detail = previous.get("detail")
-        if (
-            not detector
-            or not correction_kind
-            or not correction_file
-            or not correction_key
-            or not correction_line
-            or previous.get("detector") != detector
-            or previous.get("file") != correction_file
-            or detector not in confirmed_detectors
-            or detector in suspect_detectors
-            or not isinstance(detail, dict)
-            or detail.get("kind") != correction_kind
-            or str(detail.get("key", "")) != correction_key
-            or str(detail.get("line", "")) != correction_line
-        ):
+        proof = _semantic_correction_applies(
+            previous,
+            correction,
+            lang=lang,
+            confirmed_detectors=confirmed_detectors,
+            suspect_detectors=suspect_detectors,
+        )
+        if proof is None:
             continue
-        # Same total lang predicate as ``verify_disappeared``:
-        # a lang-scoped scan never touches another language's — or a
-        # lang-less legacy — record, corrections included.
-        if lang and previous.get("lang") != lang:
-            continue
-        rule = str(correction.get("rule", "")).strip()
-        evidence = str(correction.get("evidence", "")).strip()
-        if not rule or not evidence:
-            continue
+        rule, evidence = proof
 
         previous.update(
             status=Status.FALSE_POSITIVE,
@@ -160,21 +164,89 @@ def apply_semantic_corrections(
     return corrected_issue_ids
 
 
+def _semantic_correction_applies(
+    previous: dict,
+    correction: Mapping[str, str],
+    *,
+    lang: str | None,
+    confirmed_detectors: set[str],
+    suspect_detectors: set[str],
+) -> tuple[str, str] | None:
+    """Return (rule, evidence) when the correction applies to this issue."""
+    detector = str(correction.get("detector", ""))
+    if not _correction_matches_issue(
+        previous, detector, correction, confirmed_detectors, suspect_detectors
+    ):
+        return None
+    # Same total lang predicate as ``verify_disappeared``:
+    # a lang-scoped scan never touches another language's — or a
+    # lang-less legacy — record, corrections included.
+    if lang and previous.get("lang") != lang:
+        return None
+    rule = str(correction.get("rule", "")).strip()
+    evidence = str(correction.get("evidence", "")).strip()
+    if not rule or not evidence:
+        return None
+    return rule, evidence
+
+
+def _correction_matches_issue(
+    previous: dict,
+    detector: str,
+    correction: Mapping[str, str],
+    confirmed_detectors: set[str],
+    suspect_detectors: set[str],
+) -> bool:
+    """True when a correction targets this confirmed, matching issue row."""
+    kind = str(correction.get("kind", "")).strip()
+    file_name = str(correction.get("file", "")).strip()
+    key = str(correction.get("key", "")).strip()
+    line = str(correction.get("line", "")).strip()
+    if not all((detector, kind, file_name, key, line)):
+        return False
+    if previous.get("detector") != detector or previous.get("file") != file_name:
+        return False
+    if detector not in confirmed_detectors or detector in suspect_detectors:
+        return False
+    detail = previous.get("detail")
+    if not isinstance(detail, dict):
+        return False
+    return (
+        detail.get("kind") == kind
+        and str(detail.get("key", "")) == key
+        and str(detail.get("line", "")) == line
+    )
+
+
+class _AbsentPass(NamedTuple):
+    current_ids: set[str]
+    semantic_correction_ids: set[str] | None
+    lang: str | None
+    scoped_files: frozenset[str] | None
+    now: str
+    scan_path: str | None
+    project_root: str | None
+    suspect_detectors: set[str]
+    import_merge: bool
+    confirmed_detectors: set[str] | None
+    zone_map: Any
+    exclusions: _ExclusionSet
+    attested_exclusions: _ExclusionSet
+    file_still_exists: Callable[[str], bool]
+
+
 def _suspect_wall_blocks(
     previous: dict,
     detector_key: str,
-    suspect_detectors: set[str],
-    *,
-    import_merge: bool,
-    confirmed_detectors: set[str] | None,
+    ctx: _AbsentPass,
 ) -> bool:
-    if detector_key not in suspect_detectors:
+    if detector_key not in ctx.suspect_detectors:
         return False
     return not (
-        not import_merge
+        not ctx.import_merge
         and not is_import_only_work_item(previous)
-        and confirmed_detectors is not None
-        and detector_key in confirmed_detectors
+        and ctx.confirmed_detectors is not None
+        and detector_key in ctx.confirmed_detectors
     )
 
 
@@ -228,68 +300,51 @@ def _confirmed_scan_absence(
 def _resolves_by_deletion(
     previous: dict,
     previous_file: str,
-    project_root: str | None,
-    file_still_exists: Callable[[str], bool],
-    *,
-    import_merge: bool,
+    ctx: _AbsentPass,
 ) -> bool:
     """True when tree evidence proves the issue's source file is gone."""
-    if not project_root or (import_merge and is_import_only_work_item(previous)):
+    if not ctx.project_root or (
+        ctx.import_merge and is_import_only_work_item(previous)
+    ):
         return False
     return bool(
         previous_file
         and previous_file != "."
-        and not file_still_exists(previous_file)
+        and not ctx.file_still_exists(previous_file)
     )
 
 
 def _resolve_stranded_scan_excluded(
     previous: dict,
-    now: str,
-    *,
+    ctx: _AbsentPass,
     previous_file: str,
     detector_text: str,
     detector_key: str,
-    exclusions: _ExclusionSet,
-    project_root: str | None,
-    scan_path: str | None,
-    suspect_detectors: set[str],
-    import_merge: bool,
-    confirmed_detectors: set[str] | None,
-    zone_map: Any,
-    file_still_exists: Callable[[str], bool],
 ) -> tuple[int, bool]:
     """Return (resolved_delta, detector_added) for a stranded scan_excluded row."""
     # Import-only or still-excluded rows stay stranded; deletion is tree
     # evidence and outranks scope/wall; the zone flip stays uncounted.
-    if is_import_only_work_item(previous) or exclusions.matches(previous_file):
-        return 0, False
-    if _resolves_by_deletion(
-        previous,
-        previous_file,
-        project_root,
-        file_still_exists,
-        import_merge=import_merge,
+    if (
+        is_import_only_work_item(previous)
+        or ctx.exclusions.matches(previous_file)
     ):
-        _stamp_file_deleted(previous, now)
+        return 0, False
+    if _resolves_by_deletion(previous, previous_file, ctx):
+        _stamp_file_deleted(previous, ctx.now)
         return 1, True
-    if _outside_narrowed_scope(previous_file, scan_path):
+    if _outside_narrowed_scope(previous_file, ctx.scan_path):
         return 0, False
-    if _suspect_wall_blocks(
-        previous,
-        detector_key,
-        suspect_detectors,
-        import_merge=import_merge,
-        confirmed_detectors=confirmed_detectors,
+    if _suspect_wall_blocks(previous, detector_key, ctx):
+        return 0, False
+    if _zone_policy_skips(
+        ctx.zone_map, previous, previous_file, detector_text
     ):
+        _stamp_zone_policy(previous, detector_text, ctx.now, close=False)
         return 0, False
-    if _zone_policy_skips(zone_map, previous, previous_file, detector_text):
-        _stamp_zone_policy(previous, detector_text, now, close=False)
-        return 0, False
-    if not import_merge and _confirmed_scan_absence(
-        previous, detector_text, confirmed_detectors
+    if not ctx.import_merge and _confirmed_scan_absence(
+        previous, detector_text, ctx.confirmed_detectors
     ):
-        _stamp_scan_absent(previous, now)
+        _stamp_scan_absent(previous, ctx.now)
         return 1, True
     return 0, False
 
@@ -297,99 +352,61 @@ def _resolve_stranded_scan_excluded(
 def _resolve_open_exclusion(
     previous: dict,
     previous_file: str,
-    *,
     import_only: bool,
-    exclusions: _ExclusionSet,
-    attested_exclusions: _ExclusionSet,
-    now: str,
+    ctx: _AbsentPass,
 ) -> tuple[int, bool] | None:
     """Stamp an exclusion resolution before tree evidence for an OPEN row."""
-    if import_only or not exclusions.matches(previous_file):
+    if import_only or not ctx.exclusions.matches(previous_file):
         return None
-    attested = attested_exclusions.matches(previous_file)
-    _stamp_excluded_resolution(previous, attested=attested, now=now)
+    attested = ctx.attested_exclusions.matches(previous_file)
+    _stamp_excluded_resolution(previous, attested=attested, now=ctx.now)
     return 1, True
 
 
 def _resolve_open_by_inference(
     previous: dict,
-    now: str,
-    *,
     previous_file: str,
     detector_text: str,
-    confirmed_detectors: set[str] | None,
-    zone_map: Any,
+    ctx: _AbsentPass,
 ) -> tuple[int, bool] | None:
     """Apply zone-policy then confirmed-absence inference to an OPEN row."""
-    if _zone_policy_skips(zone_map, previous, previous_file, detector_text):
-        _stamp_zone_policy(previous, detector_text, now, close=True)
+    if _zone_policy_skips(ctx.zone_map, previous, previous_file, detector_text):
+        _stamp_zone_policy(previous, detector_text, ctx.now, close=True)
         return 1, True
-    if _confirmed_scan_absence(previous, detector_text, confirmed_detectors):
-        _stamp_scan_absent(previous, now)
+    if _confirmed_scan_absence(previous, detector_text, ctx.confirmed_detectors):
+        _stamp_scan_absent(previous, ctx.now)
         return 1, True
     return None
 
 
 def _resolve_open_disappeared(
     previous: dict,
-    now: str,
-    *,
+    ctx: _AbsentPass,
     previous_file: str,
     detector_text: str,
     detector_key: str,
-    exclusions: _ExclusionSet,
-    attested_exclusions: _ExclusionSet,
-    project_root: str | None,
-    scan_path: str | None,
-    suspect_detectors: set[str],
-    import_merge: bool,
-    confirmed_detectors: set[str] | None,
-    zone_map: Any,
-    file_still_exists: Callable[[str], bool],
 ) -> tuple[int, bool]:
     """Return (resolved_delta, detector_added) for an OPEN absent row."""
     # Operator disposition outranks tree evidence: exclusion stamps first,
     # then deletion, then the suspect wall and narrowed scope.
     import_only = is_import_only_work_item(previous)
     exclusion = _resolve_open_exclusion(
-        previous,
-        previous_file,
-        import_only=import_only,
-        exclusions=exclusions,
-        attested_exclusions=attested_exclusions,
-        now=now,
+        previous, previous_file, import_only, ctx
     )
     if exclusion is not None:
         return exclusion
-    if _resolves_by_deletion(
-        previous,
-        previous_file,
-        project_root,
-        file_still_exists,
-        import_merge=import_merge,
-    ):
-        _stamp_file_deleted(previous, now)
+    if _resolves_by_deletion(previous, previous_file, ctx):
+        _stamp_file_deleted(previous, ctx.now)
         return 1, True
-    if _suspect_wall_blocks(
-        previous,
-        detector_key,
-        suspect_detectors,
-        import_merge=import_merge,
-        confirmed_detectors=confirmed_detectors,
-    ):
+    if _suspect_wall_blocks(previous, detector_key, ctx):
         return 0, False
-    if _outside_narrowed_scope(previous_file, scan_path):
+    if _outside_narrowed_scope(previous_file, ctx.scan_path):
         return 0, False
     # Import-origin OPEN rows stay open at the second exclusion guard.
-    if import_only and exclusions.matches(previous_file):
+    if import_only and ctx.exclusions.matches(previous_file):
         return 0, False
     inferred = _resolve_open_by_inference(
-        previous,
-        now,
-        previous_file=previous_file,
-        detector_text=detector_text,
-        confirmed_detectors=confirmed_detectors,
-        zone_map=zone_map,
+        previous, previous_file, detector_text, ctx
     )
     if inferred is not None:
         return inferred
@@ -399,55 +416,39 @@ def _resolve_open_disappeared(
 def _mark_narrowed_out_of_scope(
     previous: dict,
     previous_status: object,
-    now: str,
-    *,
-    scan_path: str | None,
+    ctx: _AbsentPass,
 ) -> bool:
     """Record out-of-scope absence for a narrowed scan on a non-open row."""
-    if previous_status == Status.OPEN or scan_path is None:
+    if previous_status == Status.OPEN or ctx.scan_path is None:
         return False
-    scope_note = f"Still absent in current scan scope ({scan_path})"
+    scope_note = f"Still absent in current scan scope ({ctx.scan_path})"
     return _mark_out_of_scope_absence(
         previous,
-        now,
+        ctx.now,
         note=scope_note,
-        scan_path=scan_path,
+        scan_path=ctx.scan_path,
     )
 
 
 def _resolve_non_open_disappeared(
     previous: dict,
     previous_status: object,
-    now: str,
-    *,
+    ctx: _AbsentPass,
     previous_file: str,
     detector_key: str,
-    exclusions: _ExclusionSet,
-    scan_path: str | None,
-    suspect_detectors: set[str],
-    import_merge: bool,
-    confirmed_detectors: set[str] | None,
 ) -> tuple[int, int, bool]:
     """Return (resolved_delta, out_of_scope_delta, detector_added)."""
     # Narrowed scope records out-of-scope before the second exclusion guard;
     # excluded files never collect scan-verified evidence.
-    if _suspect_wall_blocks(
-        previous,
-        detector_key,
-        suspect_detectors,
-        import_merge=import_merge,
-        confirmed_detectors=confirmed_detectors,
-    ):
+    if _suspect_wall_blocks(previous, detector_key, ctx):
         return 0, 0, False
-    if not _detector_confirmed(detector_key, confirmed_detectors):
+    if not _detector_confirmed(detector_key, ctx.confirmed_detectors):
         return 0, 0, False
-    if _outside_narrowed_scope(previous_file, scan_path):
-        if _mark_narrowed_out_of_scope(
-            previous, previous_status, now, scan_path=scan_path
-        ):
+    if _outside_narrowed_scope(previous_file, ctx.scan_path):
+        if _mark_narrowed_out_of_scope(previous, previous_status, ctx):
             return 0, 1, True
         return 0, 0, False
-    if exclusions.matches(previous_file):
+    if ctx.exclusions.matches(previous_file):
         return 0, 0, False
     verification_note = (
         "Still absent from scan after manual wontfix"
@@ -456,12 +457,65 @@ def _resolve_non_open_disappeared(
     )
     if _mark_scan_verified(
         previous,
-        now,
+        ctx.now,
         note=verification_note,
         attestation_text="Absent from detector output in latest scan",
     ):
         return 1, 0, True
     return 0, 0, False
+
+
+def _stranded_scan_excluded(previous_status: object, previous: dict) -> bool:
+    return (
+        previous_status == Status.AUTO_RESOLVED
+        and previous.get("resolution_kind") == "scan_excluded"
+    )
+
+
+def _row_detector_keys(previous: dict) -> tuple[str, str]:
+    detector_text = coerce_text(previous.get("detector"))
+    return detector_text, detector_text or "unknown"
+
+
+def _verify_absent_issue(
+    issue_id: str,
+    previous: dict,
+    ctx: _AbsentPass,
+) -> tuple[int, int, int, str, bool]:
+    """Resolve one absent issue row; return counters, detector and changed flag."""
+    if _semantic_correction_skip(issue_id, ctx.semantic_correction_ids):
+        return 0, 0, 0, "", False
+    previous_status = previous.get("status")
+    stranded_scan_excluded = _stranded_scan_excluded(previous_status, previous)
+    status_allowed = previous_status in (
+        Status.OPEN, Status.WONTFIX, Status.FIXED, Status.FALSE_POSITIVE
+    )
+    if not _absent_row_eligible(
+        issue_id, status_allowed, stranded_scan_excluded, ctx.current_ids
+    ):
+        return 0, 0, 0, "", False
+    if _row_skips_lang(previous, ctx.lang):
+        return 0, 1, 0, "", False
+    previous_file = coerce_text(previous.get("file"))
+    if _row_outside_scoped_files(previous_file, ctx.scoped_files):
+        return 0, 0, 0, "", False
+    detector_text, detector_key = _row_detector_keys(previous)
+    if stranded_scan_excluded:
+        resolved_delta, detector_added = _resolve_stranded_scan_excluded(
+            previous, ctx, previous_file, detector_text, detector_key
+        )
+        return resolved_delta, 0, 0, detector_key, detector_added
+    if previous_status == Status.OPEN:
+        resolved_delta, detector_added = _resolve_open_disappeared(
+            previous, ctx, previous_file, detector_text, detector_key
+        )
+        return resolved_delta, 0, 0, detector_key, detector_added
+    resolved_delta, out_of_scope_delta, detector_added = (
+        _resolve_non_open_disappeared(
+            previous, previous_status, ctx, previous_file, detector_key
+        )
+    )
+    return resolved_delta, 0, out_of_scope_delta, detector_key, detector_added
 
 
 def verify_disappeared(
@@ -513,91 +567,24 @@ def verify_disappeared(
             cached = os.path.exists(os.path.join(project_root, rel_file))
             existence_cache[rel_file] = cached
         return cached
+    pass_ctx = _AbsentPass(
+        current_ids=current_ids, semantic_correction_ids=semantic_correction_ids,
+        lang=lang, now=now, suspect_detectors=suspect_detectors, exclusions=exclusions,
+        scoped_files=scoped_files, project_root=project_root, import_merge=import_merge,
+        scan_path=scan_path, confirmed_detectors=confirmed_detectors, zone_map=zone_map,
+        attested_exclusions=attested_exclusions, file_still_exists=file_still_exists,
+    )
 
     for issue_id, previous in existing.items():
-        if semantic_correction_ids and issue_id in semantic_correction_ids:
-            continue
-        previous_status = previous.get("status")
-        stranded_scan_excluded = (
-            previous_status == Status.AUTO_RESOLVED
-            and previous.get("resolution_kind") == "scan_excluded"
-        )
-        if issue_id in current_ids or (
-            previous_status
-            not in (Status.OPEN, Status.WONTFIX, Status.FIXED, Status.FALSE_POSITIVE)
-            and not stranded_scan_excluded
-        ):
-            continue
-        if lang and previous.get("lang") != lang:
-            skipped_other_lang += 1
-            continue
-        previous_file = coerce_text(previous.get("file"))
-        if (
-            scoped_files is not None
-            and previous_file.replace("\\", "/").removeprefix("./") not in scoped_files
-        ):
-            continue
-        detector_text = coerce_text(previous.get("detector"))
-        detector_key = detector_text or "unknown"
-
-        if stranded_scan_excluded:
-            resolved_delta, detector_added = _resolve_stranded_scan_excluded(
-                previous,
-                now,
-                previous_file=previous_file,
-                detector_text=detector_text,
-                detector_key=detector_key,
-                exclusions=exclusions,
-                project_root=project_root,
-                scan_path=scan_path,
-                suspect_detectors=suspect_detectors,
-                import_merge=import_merge,
-                confirmed_detectors=confirmed_detectors,
-                zone_map=zone_map,
-                file_still_exists=file_still_exists,
-            )
-            resolved += resolved_delta
-            if detector_added:
-                resolved_detectors.add(detector_key)
-            continue
-
-        if previous_status == Status.OPEN:
-            resolved_delta, detector_added = _resolve_open_disappeared(
-                previous,
-                now,
-                previous_file=previous_file,
-                detector_text=detector_text,
-                detector_key=detector_key,
-                exclusions=exclusions,
-                attested_exclusions=attested_exclusions,
-                project_root=project_root,
-                scan_path=scan_path,
-                suspect_detectors=suspect_detectors,
-                import_merge=import_merge,
-                confirmed_detectors=confirmed_detectors,
-                zone_map=zone_map,
-                file_still_exists=file_still_exists,
-            )
-            resolved += resolved_delta
-            if detector_added:
-                resolved_detectors.add(detector_key)
-            continue
-
-        resolved_delta, out_of_scope_delta, detector_added = (
-            _resolve_non_open_disappeared(
-                previous,
-                previous_status,
-                now,
-                previous_file=previous_file,
-                detector_key=detector_key,
-                exclusions=exclusions,
-                scan_path=scan_path,
-                suspect_detectors=suspect_detectors,
-                import_merge=import_merge,
-                confirmed_detectors=confirmed_detectors,
-            )
-        )
+        (
+            resolved_delta,
+            skipped_delta,
+            out_of_scope_delta,
+            detector_key,
+            detector_added,
+        ) = _verify_absent_issue(issue_id, previous, pass_ctx)
         resolved += resolved_delta
+        skipped_other_lang += skipped_delta
         resolved_out_of_scope += out_of_scope_delta
         if detector_added:
             resolved_detectors.add(detector_key)
@@ -677,6 +664,19 @@ def upsert_issues(
     return current_ids, new_count, reopened_count, by_detector, ignored_count, changed_detectors
 
 
+def _suppression_pattern_for(issue: Any) -> str | None:
+    """Return the issue's ``::`` suppression pattern when fingerprinted."""
+    if not isinstance(issue, Mapping) or not issue.get("suppressed"):
+        return None
+    pattern = issue.get("suppression_pattern")
+    if not pattern:
+        return None
+    text = str(pattern)
+    if "*" in text or "::" not in text:
+        return None
+    return text
+
+
 def _suppression_metadata_from_state(
     existing: Mapping[str, Any],
     ignore_metadata: Mapping[str, Any] | None,
@@ -690,30 +690,27 @@ def _suppression_metadata_from_state(
     instead of hashing the same issue a second time while matching.
     """
     metadata: dict[str, dict[str, Any]] = {}
-    for pattern, raw in (ignore_metadata or {}).items():
+    for raw_pattern, raw in (ignore_metadata or {}).items():
         if isinstance(raw, Mapping):
-            metadata[str(pattern)] = dict(raw)
+            metadata[str(raw_pattern)] = dict(raw)
 
     fingerprints: dict[str, str] = {}
     seen: dict[str, set[str]] = {}
     for key, issue in existing.items():
-        if not isinstance(issue, Mapping) or not issue.get("suppressed"):
+        pattern = _suppression_pattern_for(issue)
+        if pattern is None:
             continue
-        suppression_pattern = issue.get("suppression_pattern")
-        if not suppression_pattern or "*" in str(suppression_pattern) or "::" not in str(suppression_pattern):
-            continue
-        entry = metadata.setdefault(str(suppression_pattern), {})
-        recorded = entry.setdefault("fingerprints", [])
+        entry = metadata.setdefault(pattern, {})
+        recorded = entry.get("fingerprints")
         if not isinstance(recorded, list):
             recorded = []
             entry["fingerprints"] = recorded
-        known = seen.get(str(suppression_pattern))
+        known = seen.get(pattern)
         if known is None:
             known = {str(value) for value in recorded if value}
-            seen[str(suppression_pattern)] = known
+            seen[pattern] = known
         fingerprint = issue_suppression_fingerprint(issue)
-        fingerprint_id = str(issue.get("id") or key)
-        fingerprints[fingerprint_id] = fingerprint
+        fingerprints[str(issue.get("id") or key)] = fingerprint
         if fingerprint in known:
             continue
         known.add(fingerprint)

@@ -313,6 +313,73 @@ def _drop_unmeasured_subjective_dimensions(state: StateModel) -> bool:
     return dropped
 
 
+_INTEGRITY_REASON_CLAUSES: tuple[tuple[str, str], ...] = (
+    (
+        "mixed_migrated",
+        "detector reported findings with a complete headline and a "
+        "migrated incomplete sibling (legacy record, no scan provenance)",
+    ),
+    (
+        "mixed_scoped",
+        "detector reported findings with a complete headline and an "
+        "incomplete scoped sibling",
+    ),
+    (
+        "migrated",
+        "detector reported findings with only an incomplete migrated "
+        "denominator (legacy record, no scan provenance)",
+    ),
+    (
+        "scoped",
+        "detector reported findings with only an incomplete scoped denominator",
+    ),
+    (
+        "legacy",
+        "detector reported findings with only a legacy denominator "
+        "(no scan provenance)",
+    ),
+)
+
+
+def _kept_integrity_category(
+    detector: str,
+    incomplete_scopes: dict[str, list[str]],
+    complete_detectors: set[str],
+) -> str | None:
+    """Classify a kept detector by the provenance of its denominator."""
+    complete = detector in complete_detectors
+    if detector in incomplete_scopes:
+        scopes = incomplete_scopes.get(detector)
+        migrated = scopes is not None and set(scopes) == {"unknown"}
+        if complete:
+            return "mixed_migrated" if migrated else "mixed_scoped"
+        return "migrated" if migrated else "scoped"
+    if not complete:
+        return "legacy"
+    return None
+
+
+def _kept_integrity_reason_parts(
+    kept: set[str],
+    incomplete_scopes: dict[str, list[str]],
+    complete_detectors: set[str],
+) -> list[str]:
+    """Reason clauses for kept detectors, in their fixed reporting order."""
+    categories: set[str] = set()
+    for detector in kept:
+        category = _kept_integrity_category(
+            detector,
+            incomplete_scopes,
+            complete_detectors,
+        )
+        if category is not None:
+            categories.add(category)
+    return [
+        clause
+        for category, clause in _INTEGRITY_REASON_CLAUSES
+        if category in categories
+    ]
+
 def _scoring_integrity_reason(
     unscored_detectors: dict[str, int],
     incomplete_scopes: dict[str, list[str]],
@@ -340,66 +407,11 @@ def _scoring_integrity_reason(
     if fresh:
         parts.append("detector reported findings without a scan denominator")
     kept = set(unscored_detectors) - fresh
-
-    def _migrated(detector: str) -> bool:
-        scopes = incomplete_scopes.get(detector)
-        return scopes is not None and set(scopes) == {"unknown"}
-
-    mixed_migrated = {
-        detector
-        for detector in kept
-        if detector in complete_detectors
-        and detector in incomplete_scopes
-        and _migrated(detector)
-    }
-    mixed_scoped = {
-        detector
-        for detector in kept
-        if detector in complete_detectors
-        and detector in incomplete_scopes
-        and not _migrated(detector)
-    }
-    migrated = {
-        detector
-        for detector in kept
-        if detector in incomplete_scopes
-        and detector not in complete_detectors
-        and _migrated(detector)
-    }
-    scoped = {
-        detector
-        for detector in kept
-        if detector in incomplete_scopes
-        and detector not in complete_detectors
-        and not _migrated(detector)
-    }
-    legacy = {
-        detector
-        for detector in kept
-        if detector not in incomplete_scopes and detector not in complete_detectors
-    }
-    if mixed_migrated:
-        parts.append(
-            "detector reported findings with a complete headline and a "
-            "migrated incomplete sibling (legacy record, no scan provenance)"
+    parts.extend(
+        _kept_integrity_reason_parts(
+            kept,
+            incomplete_scopes,
+            complete_detectors,
         )
-    if mixed_scoped:
-        parts.append(
-            "detector reported findings with a complete headline and an "
-            "incomplete scoped sibling"
-        )
-    if migrated:
-        parts.append(
-            "detector reported findings with only an incomplete migrated "
-            "denominator (legacy record, no scan provenance)"
-        )
-    if scoped:
-        parts.append(
-            "detector reported findings with only an incomplete scoped denominator"
-        )
-    if legacy:
-        parts.append(
-            "detector reported findings with only a legacy denominator "
-            "(no scan provenance)"
-        )
+    )
     return "; ".join(parts)

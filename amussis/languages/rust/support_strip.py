@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+_HEX_DIGITS = "0123456789abcdefABCDEF"
+_LITERAL_START_CHARS = frozenset({"'", '"', "b", "r"})
+
 
 def strip_rust_comments(content: str, *, preserve_lines: bool = False) -> str:
     """Strip Rust line/block comments while preserving literals best-effort."""
@@ -19,63 +22,100 @@ def strip_rust_comments(content: str, *, preserve_lines: bool = False) -> str:
 def _strip_rust_comments_impl(text: str, *, preserve_lines: bool) -> str:
     """Strip Rust comments without treating Markdown backticks as string delimiters."""
     result: list[str] = []
+    length = len(text)
     i = 0
     in_str: str | None = None
-    while i < len(text):
-        ch = text[i]
-        if in_str:
-            if ch == "\\" and i + 1 < len(text):
-                result.append(text[i : i + 2])
-                i += 2
-                continue
-            if ch == in_str:
-                in_str = None
-            result.append(ch)
-            i += 1
+    while i < length:
+        if in_str is not None:
+            i, in_str = _copy_string_char(text, i, result, in_str, length)
             continue
-
-
-        if ch == "'":
-            char_end = _char_literal_end(text, i)
-            if char_end is not None:
-                result.append(text[i:char_end])
-                i = char_end
-                continue
-        if ch == '"':
-            in_str = ch
-            result.append(ch)
-            i += 1
+        opened = _copy_literal_opening(text, i, result)
+        if opened is not None:
+            i, in_str = opened
             continue
-
-        if ch == "/" and i + 1 < len(text):
-            next_char = text[i + 1]
-            if next_char == "/":
-                if preserve_lines:
-                    while i < len(text) and text[i] != "\n":
-                        result.append(" ")
-                        i += 1
-                else:
-                    while i < len(text) and text[i] != "\n":
-                        i += 1
-                continue
-            if next_char == "*":
-                if preserve_lines:
-                    result.extend((" ", " "))
-                i += 2
-                while i < len(text):
-                    if text[i] == "*" and i + 1 < len(text) and text[i + 1] == "/":
-                        if preserve_lines:
-                            result.extend((" ", " "))
-                        i += 2
-                        break
-                    if preserve_lines:
-                        result.append("\n" if text[i] == "\n" else " ")
-                    i += 1
-                continue
-
-        result.append(ch)
+        comment_end = _consume_comment(text, i, result, preserve_lines)
+        if comment_end is not None:
+            i = comment_end
+            continue
+        result.append(text[i])
         i += 1
     return "".join(result)
+
+
+def _copy_string_char(
+    text: str, i: int, result: list[str], delimiter: str, length: int
+) -> tuple[int, str | None]:
+    """Copy one character inside a string, honoring backslash escapes."""
+    ch = text[i]
+    if ch == "\\" and i + 1 < length:
+        result.append(text[i : i + 2])
+        return i + 2, delimiter
+    result.append(ch)
+    if ch == delimiter:
+        return i + 1, None
+    return i + 1, delimiter
+
+
+def _copy_literal_opening(
+    text: str, i: int, result: list[str]
+) -> tuple[int, str | None] | None:
+    """Copy a char literal or string opener, or return ``None`` if neither."""
+    ch = text[i]
+    if ch == '"':
+        result.append(ch)
+        return i + 1, ch
+    if ch != "'":
+        return None
+    char_end = _char_literal_end(text, i)
+    if char_end is None:
+        return None
+    result.append(text[i:char_end])
+    return char_end, None
+
+
+def _consume_comment(
+    text: str, start: int, result: list[str], preserve_lines: bool
+) -> int | None:
+    """Consume a line or block comment at ``start``, returning the next index."""
+    if text.startswith("//", start):
+        return _consume_line_comment(text, start, result, preserve_lines)
+    if text.startswith("/*", start):
+        return _consume_block_comment(text, start, result, preserve_lines)
+    return None
+
+
+def _consume_line_comment(
+    text: str, start: int, result: list[str], preserve_lines: bool
+) -> int:
+    length = len(text)
+    i = start
+    while i < length and text[i] != "\n":
+        if preserve_lines:
+            result.append(" ")
+        i += 1
+    return i
+
+
+def _consume_block_comment(
+    text: str, start: int, result: list[str], preserve_lines: bool
+) -> int:
+    if preserve_lines:
+        result.extend((" ", " "))
+    length = len(text)
+    i = start + 2
+    while i < length:
+        if text.startswith("*/", i):
+            if preserve_lines:
+                result.extend((" ", " "))
+            return i + 2
+        if preserve_lines:
+            _append_preserved_comment_char(text, i, result)
+        i += 1
+    return i
+
+
+def _append_preserved_comment_char(text: str, index: int, result: list[str]) -> None:
+    result.append("\n" if text[index] == "\n" else " ")
 
 
 def mask_rust_string_literals_preserve_lines(content: str) -> str:
@@ -87,80 +127,118 @@ def mask_rust_string_literals_preserve_lines(content: str) -> str:
     in_normal_string = False
     raw_hash_count: int | None = None
     while i < length:
-        ch = chars[i]
-
         if raw_hash_count is not None:
-            if ch == '"':
-                if raw_hash_count == 0:
-                    result[i] = " "
-                    raw_hash_count = None
-                    i += 1
-                    continue
-                hash_count = raw_hash_count
-                hashes = "#" * hash_count
-                if content.startswith(hashes, i + 1):
-                    result[i] = " "
-                    for j in range(i + 1, i + 1 + hash_count):
-                        result[j] = " "
-                    raw_hash_count = None
-                    i += 1 + hash_count
-                    continue
-            result[i] = "\n" if ch == "\n" else " "
-            i += 1
+            i, raw_hash_count = _advance_raw_string(
+                content, chars, result, i, raw_hash_count
+            )
             continue
-
         if in_normal_string:
-            if ch == "\\" and i + 1 < length:
-                result[i] = " "
-                result[i + 1] = "\n" if chars[i + 1] == "\n" else " "
-                i += 2
+            i, in_normal_string = _advance_normal_string(chars, result, i, length)
+            continue
+        ch = chars[i]
+        if ch in _LITERAL_START_CHARS:
+            opened = _mask_literal_start(chars, result, i, length)
+            if opened is not None:
+                i, in_normal_string, raw_hash_count = opened
                 continue
-            result[i] = "\n" if ch == "\n" else " "
-            if ch == '"':
-                in_normal_string = False
-            i += 1
-            continue
-
-        if ch == "'":
-            char_end = _char_literal_end(chars, i)
-            if char_end is not None:
-                for j in range(i, char_end):
-                    result[j] = "\n" if chars[j] == "\n" else " "
-                i = char_end
-                continue
-
-        if ch == "b" and i + 1 < length and chars[i + 1] == "'":
-            char_end = _char_literal_end(chars, i + 1)
-            if char_end is not None:
-                for j in range(i, char_end):
-                    result[j] = "\n" if chars[j] == "\n" else " "
-                i = char_end
-                continue
-
-        raw_prefix = _raw_string_prefix_length(chars, i)
-        if raw_prefix is not None:
-            prefix_len, hashes = raw_prefix
-            for j in range(i, i + prefix_len):
-                result[j] = " "
-            raw_hash_count = hashes
-            i += prefix_len
-            continue
-
-        if ch == '"':
-            result[i] = " "
-            in_normal_string = True
-            i += 1
-            continue
-
-        if ch == "b" and i + 1 < length and chars[i + 1] == '"':
-            result[i] = " "
-            result[i + 1] = " "
-            in_normal_string = True
-            i += 2
-            continue
-
         i += 1
     return "".join(result)
+
+
+def _advance_raw_string(
+    content: str,
+    chars: Sequence[str],
+    result: list[str],
+    i: int,
+    hash_count: int,
+) -> tuple[int, int | None]:
+    ch = chars[i]
+    if ch == '"':
+        if hash_count == 0:
+            result[i] = " "
+            return i + 1, None
+        hashes = "#" * hash_count
+        if content.startswith(hashes, i + 1):
+            _mask_range(chars, result, i, i + 1 + hash_count)
+            return i + 1 + hash_count, None
+    result[i] = "\n" if ch == "\n" else " "
+    return i + 1, hash_count
+
+
+def _advance_normal_string(
+    chars: Sequence[str], result: list[str], i: int, length: int
+) -> tuple[int, bool]:
+    ch = chars[i]
+    if ch == "\\" and i + 1 < length:
+        result[i] = " "
+        result[i + 1] = "\n" if chars[i + 1] == "\n" else " "
+        return i + 2, True
+    result[i] = "\n" if ch == "\n" else " "
+    return i + 1, ch != '"'
+
+
+def _mask_literal_start(
+    chars: list[str], result: list[str], i: int, length: int
+) -> tuple[int, bool, int | None] | None:
+    """Mask a literal opening at ``i`` and return the next lexer state."""
+    ch = chars[i]
+    if ch == '"':
+        result[i] = " "
+        return i + 1, True, None
+    if ch == "'":
+        return _mask_char_literal(chars, result, i, i)
+    if ch == "b":
+        return _mask_b_prefixed_literal(chars, result, i, length)
+    if ch == "r":
+        raw_prefix = _mask_raw_string_prefix(chars, result, i)
+        if raw_prefix is not None:
+            next_i, hash_count = raw_prefix
+            return next_i, False, hash_count
+    return None
+
+
+def _mask_b_prefixed_literal(
+    chars: list[str], result: list[str], i: int, length: int
+) -> tuple[int, bool, int | None] | None:
+    if i + 1 < length and chars[i + 1] == "'":
+        return _mask_char_literal(chars, result, i, i + 1)
+    raw_prefix = _mask_raw_string_prefix(chars, result, i)
+    if raw_prefix is not None:
+        next_i, hash_count = raw_prefix
+        return next_i, False, hash_count
+    if i + 1 < length and chars[i + 1] == '"':
+        result[i] = " "
+        result[i + 1] = " "
+        return i + 2, True, None
+    return None
+
+
+def _mask_char_literal(
+    chars: Sequence[str], result: list[str], start: int, quote_index: int
+) -> tuple[int, bool, int | None] | None:
+    char_end = _char_literal_end(chars, quote_index)
+    if char_end is None:
+        return None
+    _mask_range(chars, result, start, char_end)
+    return char_end, False, None
+
+
+def _mask_raw_string_prefix(
+    chars: list[str], result: list[str], i: int
+) -> tuple[int, int] | None:
+    raw_prefix = _raw_string_prefix_length(chars, i)
+    if raw_prefix is None:
+        return None
+    prefix_len, hash_count = raw_prefix
+    _mask_range(chars, result, i, i + prefix_len)
+    return i + prefix_len, hash_count
+
+
+def _mask_range(
+    chars: Sequence[str], result: list[str], start: int, end: int
+) -> None:
+    for j in range(start, end):
+        result[j] = "\n" if chars[j] == "\n" else " "
 
 
 def _char_literal_end(chars: Sequence[str], start: int) -> int | None:
@@ -171,36 +249,68 @@ def _char_literal_end(chars: Sequence[str], start: int) -> int | None:
     ``'a``), so callers can leave lifetimes untouched. Handles escapes
     including ``\\'``, ``\\xNN``, and ``\\u{...}``.
     """
-    hex_digits = "0123456789abcdefABCDEF"
     length = len(chars)
     i = start + 1
     if i >= length:
         return None
     if chars[i] == "\\":
-        if i + 1 >= length:
-            return None
-        escape = chars[i + 1]
-        if escape == "u":
-            if i + 2 >= length or chars[i + 2] != "{":
-                return None
-            j = i + 3
-            while j < length and chars[j] != "}":
-                if chars[j] not in hex_digits:
-                    return None
-                j += 1
-            if j >= length or j == i + 3:
-                return None
-            return j + 2 if j + 1 < length and chars[j + 1] == "'" else None
-        if escape == "x":
-            if i + 3 >= length:
-                return None
-            if chars[i + 2] not in hex_digits or chars[i + 3] not in hex_digits:
-                return None
-            return i + 5 if i + 4 < length and chars[i + 4] == "'" else None
-        return i + 3 if i + 2 < length and chars[i + 2] == "'" else None
+        return _escaped_char_end(chars, i)
     if chars[i] in ("'", "\n"):
         return None
-    return i + 2 if i + 1 < length and chars[i + 1] == "'" else None
+    if i + 1 >= length or chars[i + 1] != "'":
+        return None
+    return i + 2
+
+
+def _escaped_char_end(chars: Sequence[str], backslash: int) -> int | None:
+    length = len(chars)
+    if backslash + 1 >= length:
+        return None
+    escape = chars[backslash + 1]
+    if escape == "u":
+        return _unicode_escape_end(chars, backslash)
+    if escape == "x":
+        return _hex_escape_end(chars, backslash)
+    return _simple_escape_end(chars, backslash)
+
+
+def _unicode_escape_end(chars: Sequence[str], backslash: int) -> int | None:
+    length = len(chars)
+    if backslash + 2 >= length or chars[backslash + 2] != "{":
+        return None
+    j = backslash + 3
+    while j < length and chars[j] != "}":
+        if chars[j] not in _HEX_DIGITS:
+            return None
+        j += 1
+    if j >= length or j == backslash + 3:
+        return None
+    closing = j + 1
+    if closing >= length or chars[closing] != "'":
+        return None
+    return j + 2
+
+
+def _hex_escape_end(chars: Sequence[str], backslash: int) -> int | None:
+    length = len(chars)
+    if backslash + 3 >= length:
+        return None
+    if (
+        chars[backslash + 2] not in _HEX_DIGITS
+        or chars[backslash + 3] not in _HEX_DIGITS
+    ):
+        return None
+    closing = backslash + 4
+    if closing < length and chars[closing] == "'":
+        return backslash + 5
+    return None
+
+
+def _simple_escape_end(chars: Sequence[str], backslash: int) -> int | None:
+    closing = backslash + 2
+    if closing < len(chars) and chars[closing] == "'":
+        return backslash + 3
+    return None
 
 
 def _raw_string_prefix_length(chars: list[str], index: int) -> tuple[int, int] | None:

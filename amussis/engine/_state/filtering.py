@@ -6,7 +6,6 @@ import fnmatch
 import hashlib
 import json
 import re
-from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, cast
 
@@ -23,11 +22,21 @@ __all__ = [
     "remove_ignored_issues",
 ]
 
-from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.engine.contracts.issues import Issue, utc_now
 from amussis.engine.contracts.state_reads import preserve_integrity_target
 from amussis.engine.contracts.state_types import StateModel
+from amussis.engine._state.filtering_helpers import (
+    apply_occurrence_rekeys as _apply_occurrence_rekeys,
+    disposition_issue_ids as _disposition_issue_ids,
+    is_open_unsuppressed as _is_open_unsuppressed,
+    merge_links_for_node as _merge_links_for_node,
+    occurrence_groups as _occurrence_groups,
+    occurrence_unit_pairs as _occurrence_unit_pairs,
+    reachable_merge_component as _reachable_merge_component,
+    remap_merge_group_edges as _remap_merge_group_edges,
+    strip_occurrence as _strip_occurrence,
+)
 from amussis.engine._state.schema import (
     ensure_state_defaults,
     validate_state_invariants,
@@ -141,23 +150,7 @@ def merge_group_adjacency(
     for node_id, node in work_items.items():
         if not isinstance(node, Mapping):
             continue
-        links: list[str] = []
-        attestation = coerce_mapping(node.get("resolution_attestation"))
-        if attestation.get("kind") == "issue_merge":
-            target = str(attestation.get("merged_into") or "").strip()
-            if not target and legacy_primary_of is not None:
-                target = str(legacy_primary_of(node_id) or "").strip()
-            if target and target != node_id:
-                links.append(target)
-        detail = coerce_mapping(node.get("detail"))
-        merged_from = detail.get("merged_from")
-        if isinstance(merged_from, list):
-            for member_id in merged_from:
-                if not isinstance(member_id, str):
-                    continue
-                if member_id != node_id:
-                    links.append(member_id)
-        for neighbor_id in links:
+        for neighbor_id in _merge_links_for_node(node_id, node, legacy_primary_of):
             adjacency.setdefault(node_id, set()).add(neighbor_id)
             adjacency.setdefault(neighbor_id, set()).add(node_id)
     return adjacency
@@ -191,24 +184,10 @@ def merge_group_representative(
     """
     if adjacency is None:
         adjacency = merge_group_adjacency(work_items, legacy_primary_of)
-    visited: set[str] = set()
-    frontier: deque[str] = deque([duplicate_id])
-    while frontier:
-        node_id = frontier.popleft()
-        if node_id in visited:
-            continue
-        visited.add(node_id)
-        for neighbor_id in adjacency.get(node_id, ()):
-            if neighbor_id not in visited:
-                frontier.append(neighbor_id)
-    candidates: list[str] = []
-    for nid in visited:
-        node = work_items.get(nid)
-        if not isinstance(node, Mapping):
-            continue
-        if node.get("status") == "open" and not node.get("suppressed"):
-            candidates.append(nid)
-    candidates.sort()
+    component = _reachable_merge_component(duplicate_id, adjacency)
+    candidates = sorted(
+        nid for nid in component if _is_open_unsuppressed(work_items.get(nid))
+    )
     return candidates[0] if candidates else ""
 
 def _metadata_fingerprints(
@@ -304,35 +283,61 @@ class IgnoreSet:
         fingerprint: str | None = None
         fingerprint_computed = False
         for kind, pattern, data in self._entries:
-            if kind == "glob_id":
-                if fnmatch.fnmatch(issue_id, cast(str, data)):
-                    return pattern
-                continue
-            if kind == "glob_file":
-                if fnmatch.fnmatch(file, cast(str, data)):
-                    return pattern
-                continue
             if kind == "prefix":
                 if issue_id.startswith(pattern):
                     return pattern
                 if not fingerprint_computed:
-                    fingerprint = None
-                    if self._fingerprints:
-                        fingerprint = self._fingerprints.get(issue_id)
-                        if fingerprint is None and issue is not None:
-                            payload_id = str(issue.get("id") or "")
-                            if payload_id and payload_id != issue_id:
-                                fingerprint = self._fingerprints.get(payload_id)
-                    if fingerprint is None and issue:
-                        fingerprint = issue_suppression_fingerprint(issue)
+                    fingerprint = self._cached_fingerprint(issue_id, issue)
                     fingerprint_computed = True
                 if fingerprint and fingerprint in cast(set[str], data):
                     return pattern
                 continue
-            for base in cast(tuple[str, ...], data):
-                if file == base or file.startswith(base + "/"):
-                    return pattern
+            if self._match_non_prefix(kind, data, issue_id, file):
+                return pattern
         return None
+
+    def _cached_fingerprint(
+        self,
+        issue_id: str,
+        issue: Mapping[str, Any] | None,
+    ) -> str | None:
+        cached = self._fingerprint_from_cache(issue_id, issue)
+        if cached is not None:
+            return cached
+        if issue:
+            return issue_suppression_fingerprint(issue)
+        return None
+
+    def _fingerprint_from_cache(
+        self,
+        issue_id: str,
+        issue: Mapping[str, Any] | None,
+    ) -> str | None:
+        if not self._fingerprints:
+            return None
+        fingerprint = self._fingerprints.get(issue_id)
+        if fingerprint is not None or issue is None:
+            return fingerprint
+        payload_id = str(issue.get("id") or "")
+        if not payload_id or payload_id == issue_id:
+            return None
+        return self._fingerprints.get(payload_id)
+
+    @staticmethod
+    def _match_non_prefix(
+        kind: str,
+        data: str | set[str] | tuple[str, ...],
+        issue_id: str,
+        file: str,
+    ) -> bool:
+        if kind == "glob_id":
+            return fnmatch.fnmatch(issue_id, cast(str, data))
+        if kind == "glob_file":
+            return fnmatch.fnmatch(file, cast(str, data))
+        return any(
+            file == base or file.startswith(base + "/")
+            for base in cast(tuple[str, ...], data)
+        )
 
 
 def matched_ignore_pattern(
@@ -376,78 +381,25 @@ def remove_ignored_issues(state: StateModel, pattern: str) -> int:
 
 
 _HEX8_RE = re.compile(r'^[0-9a-f]{8}$')
-_OCCURRENCE_RE = re.compile(r"#(\d+)$")
-_DISPOSITION_STATUSES = frozenset({"wontfix", "false_positive"})
-
-
-def _strip_occurrence(segment: str) -> str:
-    """Drop a trailing occurrence suffix (``#2``) from one id segment."""
-    return _OCCURRENCE_RE.sub("", segment)
-
-
-def _occurrence_key(issue_id: str) -> tuple[str, int]:
-    """Split an id into match unit + occurrence index (bare = 1, §4).
-
-    ``#1`` normalizes to bare (the mint never emits it); a ``#`` without
-    digits is part of the name, not a suffix."""
-    m = _OCCURRENCE_RE.search(issue_id)
-    if m is None or int(m.group(1)) <= 1:
-        return (issue_id[: m.start()] if m else issue_id), 1
-    return issue_id[: m.start()], int(m.group(1))
-
-
-def _occurrence_groups(ids: Iterable[str]) -> dict[str, list[tuple[int, str]]]:
-    """Group ids by match unit, each group sorted by occurrence index."""
-    groups: dict[str, list[tuple[int, str]]] = {}
-    for issue_id in ids:
-        unit, index = _occurrence_key(str(issue_id))
-        groups.setdefault(unit, []).append((index, str(issue_id)))
-    return {u: sorted(m) for u, m in groups.items()}
 
 
 def _reconcile_occurrences(existing: dict, current_ids: Iterable[str]) -> dict[str, str]:
     """Pair old occurrences by match unit (§4): index order, except a
     shrinking unit puts disposition-carrying records on the earliest slots.
     Survivors re-key in place (status/notes untouched); re-keys staged."""
-    incoming_groups = _occurrence_groups(dict.fromkeys(str(i) for i in current_ids))  # dedupe refreshes
+    # Dedupe refreshes before grouping so a repeated id cannot evict records.
+    incoming_groups = _occurrence_groups(dict.fromkeys(str(i) for i in current_ids))
     existing_groups = _occurrence_groups(existing.keys())
-    disposition_ids = {
-        oid for oid, rec in existing.items()
-        if isinstance(rec, dict) and isinstance(rec.get("status"), str) and rec.get("status") in _DISPOSITION_STATUSES}
+    disposition_ids = _disposition_issue_ids(existing)
     rekeys: list[tuple[str, str]] = []
     for unit, incoming in incoming_groups.items():
         members = existing_groups.get(unit)
         if not members:
             continue
-        shrinking = len(members) > len(incoming)
-        ranked = sorted(members, key=lambda m: shrinking and m[1] not in disposition_ids)
-        kept_ids = [m[1] for m in ranked[: len(incoming)]]
-        new_ids = [mid for _i, mid in incoming]
-        free_ids = [mid for mid in kept_ids if mid not in new_ids]
-        evicted_ids = [mid for _i, mid in members if mid in new_ids and mid not in kept_ids]
-        pairs = [*zip(kept_ids, new_ids, strict=False), *zip(evicted_ids, free_ids, strict=False)]
-        rekeys.extend(pair for pair in pairs if pair[0] != pair[1])
-    staged = {old_id: existing.pop(old_id) for old_id, _new_id in rekeys}
-    for old_id, new_id in rekeys:
-        record = staged[old_id]
-        if isinstance(record, dict):
-            record["id"] = new_id
-        existing[new_id] = record
+        rekeys.extend(_occurrence_unit_pairs(incoming, members, disposition_ids))
     mapping = dict(rekeys)
-    # Remap merge-group edges on other records or the deferred-merge pass loses the group.
-    for record in existing.values():
-        if not isinstance(record, dict):
-            continue
-        detail = record.get("detail")
-        if isinstance(detail, dict):
-            members = detail.get("merged_from")
-            if isinstance(members, list):
-                detail["merged_from"] = [mapping.get(m, m) if isinstance(m, str) else m for m in members]
-        attestation = record.get("resolution_attestation")
-        if isinstance(attestation, dict):
-            target = attestation.get("merged_into")
-            if isinstance(target, str) and target in mapping:
-                attestation["merged_into"] = mapping[target]
+    _apply_occurrence_rekeys(existing, rekeys)
+    _remap_merge_group_edges(existing, mapping)
     return mapping
 
 
@@ -480,19 +432,26 @@ def _matches_issue_name_segment(issue_id: str, pattern: str) -> bool:
     return bool(_HEX8_RE.match(name_segment)) and _strip_occurrence(segments[-2]) == pattern
 
 
+def _matches_hex8_suffix(issue_id: str, pattern: str) -> bool:
+    """Match an 8-char lowercase hex suffix against the issue id tail."""
+    if not _HEX8_RE.match(pattern):
+        return False
+    return (
+        issue_id.endswith("::" + pattern)
+        or _strip_occurrence(issue_id.rsplit("::", 1)[-1]) == pattern
+    )
+
+
 def _matches_pattern(issue_id: str, issue: dict[str, str], pattern: str) -> bool:
     """Check if a issue matches by ID, glob, prefix, detector, suffix, or path."""
-    return (
-        issue_id == pattern
-        or ("*" in pattern and fnmatch.fnmatch(issue_id, pattern))
-        or ("::" in pattern and issue_id.startswith(pattern))
-        or (
-            bool(_HEX8_RE.match(pattern))
-            and (
-                issue_id.endswith("::" + pattern)
-                or _strip_occurrence(issue_id.rsplit("::", 1)[-1]) == pattern
-            )
-        )
-        or _matches_issue_path(issue, pattern)
-        or _matches_issue_name_segment(issue_id, pattern)
-    )
+    if issue_id == pattern:
+        return True
+    if "*" in pattern and fnmatch.fnmatch(issue_id, pattern):
+        return True
+    if "::" in pattern and issue_id.startswith(pattern):
+        return True
+    if _matches_hex8_suffix(issue_id, pattern):
+        return True
+    if _matches_issue_path(issue, pattern):
+        return True
+    return _matches_issue_name_segment(issue_id, pattern)

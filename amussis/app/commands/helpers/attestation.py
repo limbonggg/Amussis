@@ -1,4 +1,4 @@
-"""Shared attestation validation and audit-log helpers.
+"""Shared attestation validation, scope-impact, and audit-log helpers.
 
 Attestation is an explicit operator statement recorded on the audit
 trail. Literal magic-phrase matching ("not gaming", "i have actually",
@@ -22,10 +22,11 @@ from amussis.base.attestation import (
     MIN_ATTESTATION_LENGTH,
     validate_substantive_attestation,
 )
+from amussis.base.discovery.file_paths import matches_exclusion
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
-from amussis.state_io import utc_now
 from amussis.engine.contracts.state_reads import last_scan_for_lang
-from amussis.state_io import get_state_file
+from amussis.state_io import StateModel, get_state_file, utc_now, work_items_of
 
 
 def _emit_warning(message: str) -> None:
@@ -50,6 +51,23 @@ def show_attestation_requirement(label: str) -> None:
         f"{label} requires a non-empty --attest "
         f"(at least {MIN_ATTESTATION_LENGTH} characters, not a placeholder) "
         "stating what you did."
+    )
+
+
+def matching_open_issue_count(state: StateModel, pattern: str) -> int:
+    """Count the open work items a pattern will drop out of scope (read-only).
+
+    Shared by ``exclude`` and ``config set exclude`` so the attestation audit
+    entry's ``affected`` count and the disclosure line report the same number
+    before the next scan hides those issues.
+    """
+    issues = work_items_of(state)
+    return sum(
+        1
+        for issue in issues.values()
+        if isinstance(issue, dict)
+        and issue.get("status") == Status.OPEN
+        and matches_exclusion(str(issue.get("file", "")), pattern)
     )
 
 
@@ -119,6 +137,7 @@ def record_attested_lever(
 
 
 __all__ = [
+    "matching_open_issue_count",
     "record_attested_lever",
     "show_attestation_requirement",
     "validate_attestation",

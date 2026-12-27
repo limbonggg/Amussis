@@ -172,11 +172,11 @@ class TestShowRequirements:
             if not isinstance(node, ast.Compare):
                 continue
             operands = [node.left, *node.comparators]
-            names = [
+            names = {
                 c.value
                 for c in ast.walk(node)
                 if isinstance(c, ast.Constant) and isinstance(c.value, str)
-            ]
+            }
             if "score_trend" not in names:
                 continue
             for operand in operands:

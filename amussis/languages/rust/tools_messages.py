@@ -518,7 +518,7 @@ def parse_rustdoc_messages_with_failures(
     per-package invocation fan-out.
     """
     entries = parse_rustdoc_messages(output, scan_path)
-    failed: list[str] = []
+    failed: dict[str, None] = {}
     for raw_line in output.splitlines():
         data = _parse_json_object_line(raw_line.strip())
         if data is None or data.get("reason") != "compiler-message":
@@ -527,6 +527,6 @@ def parse_rustdoc_messages_with_failures(
         if level != "error":
             continue
         package_id = data.get("package_id")
-        if isinstance(package_id, str) and package_id and package_id not in failed:
-            failed.append(package_id)
-    return entries, {"failed_package_ids": failed}
+        if isinstance(package_id, str) and package_id:
+            failed.setdefault(package_id, None)
+    return entries, {"failed_package_ids": list(failed)}

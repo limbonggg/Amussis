@@ -273,6 +273,12 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
         for drop_key in _BLIND_HOLISTIC_DROP_KEYS:
             holistic.pop(drop_key, None)
         _drop_named_keys(holistic, _BLIND_EVIDENCE_DERIVED_KEYS)
+    _strip_blind_nested_sections(blind)
+    return blind
+
+
+def _strip_blind_nested_sections(blind: dict[str, Any]) -> None:
+    """Drop prior-verdict subsections and redirect workflow/config in place."""
     review_context = blind.get("review_context")
     if isinstance(review_context, dict):
         for drop_key in _BLIND_REVIEW_CONTEXT_DROP_KEYS:
@@ -295,7 +301,6 @@ def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
             blind["config"] = sanitized
         else:
             blind.pop("config", None)
-    return blind
 
 
 def build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:

@@ -124,42 +124,53 @@ def validate_apply_payload(payload: Mapping[str, Any]) -> list[str]:
         if not isinstance(entry, dict):
             violations.append(f"{where} must be an object")
             continue
-        action = entry.get("action")
-        if action not in APPLY_ACTIONS:
-            violations.append(
-                f"{where}.action is unknown: {action!r} "
-                f"(expected one of {list(APPLY_ACTIONS)})"
-            )
-        violations += _forbidden_violations(where, entry)
-        ids = entry.get("ids")
-        if isinstance(ids, list):
-            total_ids += len(ids)
-            if len(ids) > MAX_IDS_PER_ACTION:
-                violations.append(
-                    f"{where}.ids must contain at most {MAX_IDS_PER_ACTION} ids, "
-                    f"got {len(ids)}"
-                )
-        _validate_ids(entry, where, violations)
-        if action == "cluster":
-            _validate_cluster_fields(entry, where, violations)
-        elif action == "queue":
-            if entry.get("position") != "top":
-                violations.append(
-                    f'{where}.position must be "top", got {entry.get("position")!r}'
-                )
-        elif action == "defer":
-            _validate_optional_string(entry, "note", where, violations)
-            _validate_optional_string(entry, "reason", where, violations)
-            _validate_optional_string(entry, "attestation", where, violations)
-            if "confirm" in entry and not isinstance(entry["confirm"], bool):
-                violations.append(
-                    f"{where}.confirm must be a boolean, got {entry['confirm']!r}"
-                )
+        total_ids += _validate_action_entry(entry, where, violations)
     if total_ids > MAX_TOTAL_IDS:
         violations.append(
             f"actions must target at most {MAX_TOTAL_IDS} ids in total, got {total_ids}"
         )
     return violations
+
+
+def _validate_action_entry(
+    entry: dict[str, Any], where: str, violations: list[str]
+) -> int:
+    action = entry.get("action")
+    if action not in APPLY_ACTIONS:
+        violations.append(
+            f"{where}.action is unknown: {action!r} "
+            f"(expected one of {list(APPLY_ACTIONS)})"
+        )
+    violations += _forbidden_violations(where, entry)
+    ids = entry.get("ids")
+    total_ids = len(ids) if isinstance(ids, list) else 0
+    if total_ids > MAX_IDS_PER_ACTION:
+        violations.append(
+            f"{where}.ids must contain at most {MAX_IDS_PER_ACTION} ids, "
+            f"got {total_ids}"
+        )
+    _validate_ids(entry, where, violations)
+    _validate_action_fields(entry, action, where, violations)
+    return total_ids
+
+
+def _validate_action_fields(
+    entry: dict[str, Any], action: object, where: str, violations: list[str]
+) -> None:
+    if action == "cluster":
+        _validate_cluster_fields(entry, where, violations)
+    elif action == "queue":
+        if entry.get("position") != "top":
+            violations.append(
+                f'{where}.position must be "top", got {entry.get("position")!r}'
+            )
+    elif action == "defer":
+        for field in ("note", "reason", "attestation"):
+            _validate_optional_string(entry, field, where, violations)
+        if "confirm" in entry and not isinstance(entry["confirm"], bool):
+            violations.append(
+                f"{where}.confirm must be a boolean, got {entry['confirm']!r}"
+            )
 
 
 def _validate_ids(entry: dict[str, Any], where: str, violations: list[str]) -> None:
@@ -222,6 +233,11 @@ def _targeted_ids(actions: list[dict[str, Any]]) -> list[str]:
     return targeted
 
 
+def _queued_ids(plan: PlanModel) -> set[str]:
+    order = coerce_sequence(plan.get("queue_order"))
+    return {issue_id for issue_id in order if isinstance(issue_id, str)}
+
+
 def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> None:
     """Resolve every targeted id before anything is mutated.
 
@@ -231,9 +247,19 @@ def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> 
     payload behind (the enclosing transaction discards it either way).
     """
     targeted = _targeted_ids(actions)
-    unknown = [
-        issue_id for issue_id in targeted if issue_id not in _known_plan_ids(plan)
-    ]
+    _refuse_unknown_or_synthetic_ids(plan, targeted)
+    _refuse_protected_review_ids(plan, targeted)
+    refuse_bulk_defer(actions)
+    refuse_defer_cluster_conflict(actions)
+    _refuse_durable_skips(plan, actions)
+    _refuse_reserved_clusters(plan, actions)
+
+
+def _refuse_unknown_or_synthetic_ids(
+    plan: PlanModel, targeted: list[str]
+) -> None:
+    known = _known_plan_ids(plan)
+    unknown = [issue_id for issue_id in targeted if issue_id not in known]
     if unknown:
         raise UsageError(
             "Unknown plan id(s) in apply payload: "
@@ -241,7 +267,6 @@ def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> 
             + ". Ids shown by `plan queue` but not yet in the plan are promoted "
             "first: `plan promote <id> top`."
         )
-
     synthetic = [issue_id for issue_id in targeted if is_synthetic_id(issue_id)]
     if synthetic:
         raise PlanGateBlockedError(
@@ -251,6 +276,8 @@ def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> 
             "not by a bulk payload."
         )
 
+
+def _refuse_protected_review_ids(plan: PlanModel, targeted: list[str]) -> None:
     try:
         protected_ids = require_protected_review_issue_ids(plan)
     except ProtectedIdsCorrupt as exc:
@@ -266,27 +293,24 @@ def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> 
             + ". Protected review items are outside bulk organization."
         )
 
-    refuse_bulk_defer(actions)
-    refuse_defer_cluster_conflict(actions)
 
-    # A queue action promises placement at the top, but the queue move
-    # silently filters durable skips (wontfix/false_positive): the id
-    # would stay skipped while the summary claimed it applied. A defer
-    # would silently downgrade the durable disposition to temporary.
-    # Refuse the whole payload instead (mirrors
-    # queue._is_durable_skip_entry).
+def _refuse_durable_skips(plan: PlanModel, actions: list[dict[str, Any]]) -> None:
+    # Queue/defer cannot apply to durable skips (wontfix/false_positive):
+    # the queue move silently filters them and defer would downgrade the
+    # disposition. Refuse the whole payload (queue._is_durable_skip_entry).
     skipped_map = coerce_mapping(plan.get("skipped"))
     durable: list[str] = []
+    seen: set[str] = set()
     for entry in actions:
         if entry.get("action") not in ("queue", "defer"):
             continue
         for issue_id in cast(list[str], entry["ids"]):
+            if issue_id in seen:
+                continue
             skip_entry = coerce_mapping(skipped_map.get(issue_id))
-            if (
-                skip_kind_state_status(str(skip_entry.get("kind", "")))
-                in ("wontfix", "false_positive")
-                and issue_id not in durable
-            ):
+            status = skip_kind_state_status(str(skip_entry.get("kind", "")))
+            if status in ("wontfix", "false_positive"):
+                seen.add(issue_id)
                 durable.append(issue_id)
     if durable:
         raise PlanGateBlockedError(
@@ -296,6 +320,8 @@ def _refuse_unmaterializable(plan: PlanModel, actions: list[dict[str, Any]]) -> 
             "with `plan unskip --force` before queueing or deferring it."
         )
 
+
+def _refuse_reserved_clusters(plan: PlanModel, actions: list[dict[str, Any]]) -> None:
     existing = coerce_mapping(plan.get("clusters"))
     reserved = [
         str(entry["cluster"])
@@ -342,17 +368,32 @@ def _materialize_queue(
         move_items(plan, list(ids), "top")
     except ValueError as exc:
         raise PlanGateBlockedError(str(exc)) from exc
-    queued = {
-        issue_id
-        for issue_id in coerce_sequence(plan.get("queue_order"))
-        if isinstance(issue_id, str)
-    }
+    queued = _queued_ids(plan)
     for issue_id in ids:
         if issue_id in queued and issue_id in pending_deferred:
             pending_deferred.remove(issue_id)
         if issue_id in queued:
             deferred_details.pop(issue_id, None)
     plan["deferred"] = []
+
+
+def _materialize_actions(
+    plan: PlanModel,
+    actions: list[dict[str, Any]],
+    pending_deferred: list[str],
+    deferred_details: DeferDetails,
+) -> dict[str, int]:
+    counts: dict[str, int] = {name: 0 for name in APPLY_ACTIONS}
+    for entry in actions:
+        kind = str(entry["action"])
+        if kind == "cluster":
+            _materialize_cluster(plan, entry)
+        elif kind == "defer":
+            materialize_defer(plan, entry, pending_deferred, deferred_details)
+        else:
+            _materialize_queue(plan, entry, pending_deferred, deferred_details)
+        counts[kind] += 1
+    return counts
 
 
 def _call_reconcile_once(
@@ -420,22 +461,9 @@ def apply_plan_payload(
     ]
     deferred_details: DeferDetails = {}
     ensure_plan_defaults(plan)
-    counts: dict[str, int] = {name: 0 for name in APPLY_ACTIONS}
-    for entry in actions:
-        kind = str(entry["action"])
-        if kind == "cluster":
-            _materialize_cluster(plan, entry)
-        elif kind == "defer":
-            materialize_defer(plan, entry, pending_deferred, deferred_details)
-        else:
-            _materialize_queue(plan, entry, pending_deferred, deferred_details)
-        counts[kind] += 1
+    counts = _materialize_actions(plan, actions, pending_deferred, deferred_details)
 
-    queued_final = {
-        issue_id
-        for issue_id in coerce_sequence(plan.get("queue_order"))
-        if isinstance(issue_id, str)
-    }
+    queued_final = _queued_ids(plan)
     # Payload deferrals land as temporary skips (stamped at the
     # current scan, preserving existing entry text, and flipping
     # state when supplied — see apply_defer); pre-existing ids ride

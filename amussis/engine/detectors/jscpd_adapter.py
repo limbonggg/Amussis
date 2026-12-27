@@ -17,7 +17,6 @@ is exactly what it was before threading existed.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -46,6 +45,10 @@ from amussis.engine.detectors.jscpd_process import (  # noqa: F401  (patch seam)
     _reason_text,
     _run_jscpd_command,
     _terminate_process_tree,
+)
+from amussis.engine.detectors.jscpd_adapter_parse import (
+    _cluster_duplicate,
+    _cluster_entry,
 )
 
 # Pinned fallback: npx names an exact version instead of a
@@ -144,6 +147,34 @@ def _as_jscpd_globs(pattern: str) -> list[str]:
     return globs
 
 
+def _collect_ignore_patterns(scan_path: Path) -> set[str]:
+    patterns = set(_BASE_IGNORES)
+    for dirname in collect_exclude_dirs(scan_path):
+        patterns.update(_as_jscpd_globs(Path(dirname).name))
+    for pattern in get_exclusions():
+        if "*" in pattern:
+            patterns.update(_as_jscpd_globs(pattern))
+    return patterns
+
+
+def _add_gitignore_globs(
+    patterns: set[str], scan_path: Path, ignored: frozenset[str]
+) -> None:
+    # rstrip: a filesystem-root scan root already ends in one slash.
+    root_posix = scan_path.resolve().as_posix().rstrip("/")
+    for relpath in ignored:
+        trimmed = relpath.strip("/")
+        if not trimmed:
+            continue
+        # Posix form on every platform: minimatch treats backslashes as
+        # escape characters, so the native Windows path form would be a
+        # malformed glob that never matches — or worse.
+        absolute = f"{root_posix}/{trimmed}"
+        patterns.add(absolute)
+        if relpath.endswith("/"):
+            patterns.add(f"{absolute}/**")
+
+
 def _jscpd_ignore_arg(
     scan_path: Path,
     *,
@@ -161,33 +192,24 @@ def _jscpd_ignore_arg(
     ``other/src/req.gen.js`` -- verified against jscpd 5.4.3, where only
     the absolute forms kept tracked same-suffix survivors scanned.
     """
-    patterns = set(_BASE_IGNORES)
-    for dirname in collect_exclude_dirs(scan_path):
-        base = Path(dirname).name
-        patterns.update(_as_jscpd_globs(base))
-    for pattern in get_exclusions():
-        if "*" in pattern:
-            patterns.update(_as_jscpd_globs(pattern))
+    patterns = _collect_ignore_patterns(scan_path)
     ignored = (
         get_gitignore_exclude_relpaths(scan_path)
         if gitignore_relpaths is None
         else gitignore_relpaths
     )
     if ignored:
-        # rstrip: a filesystem-root scan root already ends in one slash.
-        root_posix = scan_path.resolve().as_posix().rstrip("/")
-        for relpath in ignored:
-            trimmed = relpath.strip("/")
-            if not trimmed:
-                continue
-            # Posix form on every platform: minimatch treats backslashes as
-            # escape characters, so the native Windows path form would be a
-            # malformed glob that never matches — or worse.
-            absolute = f"{root_posix}/{trimmed}"
-            patterns.add(absolute)
-            if relpath.endswith("/"):
-                patterns.add(f"{absolute}/**")
+        _add_gitignore_globs(patterns, scan_path, ignored)
     return ",".join(sorted(patterns))
+
+
+def _is_skipped_duplicate_pair(first_rel: str, second_rel: str) -> bool:
+    return (
+        first_rel == second_rel
+        or _is_artifact_path(first_rel)
+        or _is_artifact_path(second_rel)
+        or _is_build_mirror_pair(first_rel, second_rel)
+    )
 
 
 def _parse_jscpd_report(report: dict, scan_path: Path) -> list[dict]:
@@ -202,64 +224,21 @@ def _parse_jscpd_report(report: dict, scan_path: Path) -> list[dict]:
         return []
 
     path_resolved = scan_path.resolve()
-
     clusters: dict[str, dict] = {}
-
     for dup in duplicates:
-        fragment = dup.get("fragment", "")
-        fragment_key = hashlib.sha256(
-            fragment.strip()[:200].encode("utf-8", errors="replace")
-        ).hexdigest()[:16]
-
-        first = dup.get("firstFile", {})
-        second = dup.get("secondFile", {})
-        first_name = first.get("name", "")
-        second_name = second.get("name", "")
-
-        first_rel = _to_scan_relative(path_resolved, first_name)
-        second_rel = _to_scan_relative(path_resolved, second_name)
-        if first_rel is None or second_rel is None:
-            continue
-        if (
-            first_rel == second_rel
-            or _is_artifact_path(first_rel)
-            or _is_artifact_path(second_rel)
-            or _is_build_mirror_pair(first_rel, second_rel)
-        ):
-            continue
-
-        lines = dup.get("lines", 0)
-        if fragment_key not in clusters:
-            clusters[fragment_key] = {
-                "id": fragment_key,
-                "lines": lines,
-                "fragment": fragment,
-                "files": {},
-            }
-
-        cluster = clusters[fragment_key]
-        for name, info in [(first_rel, first), (second_rel, second)]:
-            if name not in cluster["files"]:
-                cluster["files"][name] = info.get("start", 0)
+        _cluster_duplicate(
+            clusters,
+            dup,
+            path_resolved,
+            to_scan_relative=_to_scan_relative,
+            is_skipped_pair=_is_skipped_duplicate_pair,
+        )
 
     entries: list[dict] = []
     for cluster in clusters.values():
-        files = cluster["files"]
-        if len(files) < 2:
-            continue
-        locations = [
-            {"file": f, "line": line}
-            for f, line in sorted(files.items(), key=lambda kv: kv[0])
-        ]
-        entries.append(
-            {
-                "id": cluster["id"],
-                "distinct_files": len(files),
-                "window_size": cluster["lines"],
-                "locations": locations,
-                "sample": cluster["fragment"].splitlines()[:4],
-            }
-        )
+        entry = _cluster_entry(cluster)
+        if entry is not None:
+            entries.append(entry)
 
     entries.sort(key=lambda e: (-e["distinct_files"], e["id"]))
     return entries
@@ -319,6 +298,163 @@ _JSCPD_LOCAL_CAPABILITIES = ("reads_project_config",)
 _JSCPD_NPX_CAPABILITIES = ("reads_project_config", "network", "executes_project_tool")
 
 
+def _skip_missing_jscpd() -> JscpdResult:
+    warn_best_effort(
+        "Boilerplate duplication detection skipped: jscpd/npx not found. "
+        "Install with `npm install -g jscpd`, or enable the pinned npx "
+        "fallback with operator-scoped `allow_jscpd_npx`."
+    )
+    logger.debug("jscpd: neither jscpd nor npx found — skipping")
+    return JscpdResult(entries=None)
+
+
+def _consent_refusal_result(cmd_prefix: list[str]) -> JscpdResult | None:
+    capabilities = (
+        _JSCPD_NPX_CAPABILITIES if len(cmd_prefix) > 1 else _JSCPD_LOCAL_CAPABILITIES
+    )
+    refusal = tool_execution_refusal(capabilities)
+    if refusal is None:
+        return None
+    warn_best_effort("Boilerplate duplication detection skipped: " + refusal)
+    logger.debug("jscpd: %s", refusal)
+    return JscpdResult(entries=None, refusal=refusal)
+
+
+def _jscpd_argv(
+    cmd_prefix: list[str],
+    path: Path,
+    tmpdir: str,
+    gitignore_relpaths: frozenset[str] | None,
+) -> list[str]:
+    argv = [
+        *cmd_prefix,
+        str(path),
+        "--reporters",
+        "json",
+        "--output",
+        tmpdir,
+        "--min-lines",
+        "4",
+        "--min-tokens",
+        "50",
+        "--threshold",
+        "100",
+        "--ignore",
+        _jscpd_ignore_arg(
+            path,
+            gitignore_relpaths=(
+                gitignore_relpaths if gitignore_relpaths is not None else frozenset()
+            ),
+        ),
+    ]
+    if gitignore_relpaths is not None:
+        # Threading active: amussis's classified set replaces
+        # jscpd's own gitignore reading (tracked files matching
+        # a pattern must still be scanned). No set: unchanged.
+        argv.append("--no-gitignore")
+    # Absolute report names: _parse_jscpd_report resolves
+    # names against the scan root, never the process cwd.
+    argv.extend(["--absolute", "--silent"])
+    return argv
+
+
+def _jscpd_run_failure(exc: BaseException, timeout_seconds: int) -> JscpdResult:
+    if isinstance(exc, FileNotFoundError):
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: jscpd/npx not found "
+            f"({type(exc).__name__}: {_reason_text(exc)}). "
+            "Install with `npm install -g jscpd`."
+        )
+        logger.debug("jscpd: command not found at runtime — skipping")
+    elif isinstance(exc, subprocess.CalledProcessError):
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: jscpd exited with "
+            f"errors (exit {exc.returncode})."
+        )
+        logger.debug(
+            "jscpd: non-zero exit (%s): %s",
+            exc.returncode,
+            (exc.stderr or "").strip()[:500],
+        )
+    elif isinstance(exc, UnsafeToolInvocationError):
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: jscpd batch-shim "
+            f"invocation refused ({exc})."
+        )
+        logger.debug("jscpd: batch shim invocation refused: %s", exc)
+    elif isinstance(exc, OSError):
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: jscpd failed to run "
+            f"({type(exc).__name__}: {_reason_text(exc)})."
+        )
+        logger.debug("jscpd: OS error running jscpd: %s", exc)
+    elif isinstance(exc, subprocess.TimeoutExpired):
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: "
+            f"jscpd timed out after {timeout_seconds}s."
+        )
+        logger.debug("jscpd: timed out")
+    return JscpdResult(entries=None)
+
+
+def _run_jscpd_checked(
+    cmd_prefix: list[str],
+    path: Path,
+    tmpdir: str,
+    gitignore_relpaths: frozenset[str] | None,
+    timeout_seconds: int,
+) -> JscpdResult | None:
+    try:
+        _run_jscpd_command(
+            _jscpd_argv(cmd_prefix, path, tmpdir, gitignore_relpaths),
+            timeout=timeout_seconds,
+            env=_jscpd_env(cmd_prefix),
+        )
+    except (
+        FileNotFoundError,
+        subprocess.CalledProcessError,
+        UnsafeToolInvocationError,
+        OSError,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        return _jscpd_run_failure(exc, timeout_seconds)
+    return None
+
+
+def _load_jscpd_report(report_file: Path, path: Path) -> JscpdResult:
+    if not report_file.is_file():
+        # A directory/FIFO/symlink-to-non-file at the report path is
+        # not a report: ``exists()`` would pass it to ``open()``
+        # (a FIFO would block). Unmeasured, like a missing report.
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: jscpd produced no report."
+        )
+        logger.debug("jscpd: no report file produced — treating as unmeasured")
+        return JscpdResult(entries=None)
+
+    try:
+        with report_file.open("rb") as handle:
+            raw_report = handle.read(_JSCPD_REPORT_MAX_BYTES + 1)
+        if len(raw_report) > _JSCPD_REPORT_MAX_BYTES:
+            warn_best_effort(
+                "Boilerplate duplication detection skipped: jscpd report "
+                "exceeded the size cap; treating as unmeasured."
+            )
+            logger.debug(
+                "jscpd: report exceeded the size cap — treating as unmeasured"
+            )
+            return JscpdResult(entries=None)
+        report = json.loads(raw_report.decode("utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
+        warn_best_effort(
+            "Boilerplate duplication detection skipped: jscpd report "
+            f"unreadable ({type(exc).__name__}: {_reason_text(exc)})."
+        )
+        logger.debug("jscpd: failed to parse report: %s", exc)
+        return JscpdResult(entries=None)
+    return JscpdResult(entries=_parse_jscpd_report(report, path))
+
+
 def detect_with_jscpd_result(path: Path) -> JscpdResult:
     """Run jscpd on *path*; return entries, or ``entries=None`` on failure.
 
@@ -327,139 +463,21 @@ def detect_with_jscpd_result(path: Path) -> JscpdResult:
     a missing or broken jscpd.
     """
     cmd_prefix = _resolve_jscpd_command(path)
-    if cmd_prefix is not None:
-        capabilities = (
-            _JSCPD_NPX_CAPABILITIES if len(cmd_prefix) > 1 else _JSCPD_LOCAL_CAPABILITIES
-        )
-        refusal = tool_execution_refusal(capabilities)
-        if refusal is not None:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: " + refusal
-            )
-            logger.debug("jscpd: %s", refusal)
-            return JscpdResult(entries=None, refusal=refusal)
     if cmd_prefix is None:
-        warn_best_effort(
-            "Boilerplate duplication detection skipped: jscpd/npx not found. "
-            "Install with `npm install -g jscpd`, or enable the pinned npx "
-            "fallback with operator-scoped `allow_jscpd_npx`."
-        )
-        logger.debug("jscpd: neither jscpd nor npx found — skipping")
-        return JscpdResult(entries=None)
-
+        return _skip_missing_jscpd()
+    refusal = _consent_refusal_result(cmd_prefix)
+    if refusal is not None:
+        return refusal
     timeout_seconds = _jscpd_timeout_seconds()
     gitignore_relpaths = get_gitignore_exclude_relpaths(path)
     with tempfile.TemporaryDirectory() as tmpdir:
-        try:
-            _run_jscpd_command(
-                [
-                    *cmd_prefix,
-                    str(path),
-                    "--reporters",
-                    "json",
-                    "--output",
-                    tmpdir,
-                    "--min-lines",
-                    "4",
-                    "--min-tokens",
-                    "50",
-                    "--threshold",
-                    "100",
-                    "--ignore",
-                    _jscpd_ignore_arg(
-                        path,
-                        gitignore_relpaths=(
-                            gitignore_relpaths
-                            if gitignore_relpaths is not None
-                            else frozenset()
-                        ),
-                    ),
-                    # Threading active: amussis's classified set replaces
-                    # jscpd's own gitignore reading (tracked files matching
-                    # a pattern must still be scanned). No set: unchanged.
-                    *(["--no-gitignore"] if gitignore_relpaths is not None else []),
-                    # Absolute report names: _parse_jscpd_report resolves
-                    # names against the scan root, never the process cwd.
-                    "--absolute",
-                    "--silent",
-                ],
-                timeout=timeout_seconds,
-                env=_jscpd_env(cmd_prefix),
-            )
-        except FileNotFoundError as exc:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd/npx not found "
-                f"({type(exc).__name__}: {_reason_text(exc)}). "
-                "Install with `npm install -g jscpd`."
-            )
-            logger.debug("jscpd: command not found at runtime — skipping")
-            return JscpdResult(entries=None)
-        except subprocess.CalledProcessError as exc:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd exited with "
-                f"errors (exit {exc.returncode})."
-            )
-            logger.debug(
-                "jscpd: non-zero exit (%s): %s",
-                exc.returncode,
-                (exc.stderr or "").strip()[:500],
-            )
-            return JscpdResult(entries=None)
-        except UnsafeToolInvocationError as exc:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd batch-shim "
-                f"invocation refused ({exc})."
-            )
-            logger.debug("jscpd: batch shim invocation refused: %s", exc)
-            return JscpdResult(entries=None)
-        except OSError as exc:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd failed to run "
-                f"({type(exc).__name__}: {_reason_text(exc)})."
-            )
-            logger.debug("jscpd: OS error running jscpd: %s", exc)
-            return JscpdResult(entries=None)
-        except subprocess.TimeoutExpired:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: "
-                f"jscpd timed out after {timeout_seconds}s."
-            )
-            logger.debug("jscpd: timed out")
-            return JscpdResult(entries=None)
-
+        failure = _run_jscpd_checked(
+            cmd_prefix, path, tmpdir, gitignore_relpaths, timeout_seconds
+        )
+        if failure is not None:
+            return failure
         report_file = Path(tmpdir) / "jscpd-report.json"
-        if not report_file.is_file():
-            # A directory/FIFO/symlink-to-non-file at the report path is
-            # not a report: ``exists()`` would pass it to ``open()``
-            # (a FIFO would block). Unmeasured, like a missing report.
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd produced no report."
-            )
-            logger.debug("jscpd: no report file produced — treating as unmeasured")
-            return JscpdResult(entries=None)
-
-        try:
-            with report_file.open("rb") as handle:
-                raw_report = handle.read(_JSCPD_REPORT_MAX_BYTES + 1)
-            if len(raw_report) > _JSCPD_REPORT_MAX_BYTES:
-                warn_best_effort(
-                    "Boilerplate duplication detection skipped: jscpd report "
-                    "exceeded the size cap; treating as unmeasured."
-                )
-                logger.debug(
-                    "jscpd: report exceeded the size cap — treating as unmeasured"
-                )
-                return JscpdResult(entries=None)
-            report = json.loads(raw_report.decode("utf-8"))
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
-            warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd report "
-                f"unreadable ({type(exc).__name__}: {_reason_text(exc)})."
-            )
-            logger.debug("jscpd: failed to parse report: %s", exc)
-            return JscpdResult(entries=None)
-
-        return JscpdResult(entries=_parse_jscpd_report(report, path))
+        return _load_jscpd_report(report_file, path)
 
 
 __all__ = [

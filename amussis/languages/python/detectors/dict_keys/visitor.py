@@ -65,6 +65,46 @@ class DictKeyVisitor(ast.NodeVisitor):
             return self._class_dicts[name]
         return None
 
+    def _remember_class_dict(self, name: str, tracked: TrackedDict) -> None:
+        if name.startswith("self.") and self._in_init_or_setup:
+            self._class_dicts[name] = tracked
+
+    def _record_subscript_read(self, target: ast.expr, line: int) -> None:
+        if not isinstance(target, ast.Subscript):
+            return
+        name = _get_name(target.value)
+        if not name:
+            return
+        td = self._get_tracked(name)
+        if td is None:
+            return
+        key = _get_str_key(target.slice)
+        if key:
+            td.reads[key].append(line)
+        else:
+            td.has_dynamic_key = True
+
+    def _record_membership_read(
+        self, left: ast.expr, comparator: ast.expr, line: int
+    ) -> None:
+        name = _get_name(comparator)
+        if not name:
+            return
+        td = self._get_tracked(name)
+        if td is None:
+            return
+        key = _get_str_key(left)
+        if key:
+            td.reads[key].append(line)
+
+    def _mark_operand_bulk_read(self, operand: ast.expr) -> None:
+        name = _get_name(operand)
+        if not name:
+            return
+        td = self._get_tracked(name)
+        if td is not None:
+            td.bulk_read = True
+
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef):
         prev_init = self._in_init_or_setup
@@ -106,18 +146,44 @@ class DictKeyVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
-        if isinstance(node.target, ast.Subscript):
-            name = _get_name(node.target.value)
-            if name:
-                td = self._get_tracked(name)
-                if td:
-                    key = _get_str_key(node.target.slice)
-                    if key:
-                        td.reads[key].append(node.lineno)
-                    else:
-                        td.has_dynamic_key = True
+        self._record_subscript_read(node.target, node.lineno)
         self._check_subscript_write(node.target, node.lineno)
         self.generic_visit(node)
+
+    def _track_alias_assignment(
+        self, name: str, value: ast.expr
+    ) -> TrackedDict | None:
+        source_name = _get_name(value)
+        if not source_name:
+            return None
+        tracked = self._get_tracked(source_name)
+        if tracked is None:
+            return None
+        self._current_scope()[name] = tracked
+        self._remember_class_dict(name, tracked)
+        return tracked
+
+    def _record_dict_literal(
+        self, node: ast.Dict, line: int, *, require_all_keys: bool
+    ) -> None:
+        if len(node.keys) < 3:
+            return
+        if require_all_keys and any(k is None for k in node.keys):
+            return
+        if not all(
+            isinstance(k, ast.Constant) and isinstance(k.value, str)
+            for k in node.keys
+            if k is not None
+        ):
+            return
+        keys = frozenset(k.value for k in node.keys if isinstance(k, ast.Constant))
+        self._dict_literals.append(
+            {
+                "file": self.filepath,
+                "line": line,
+                "keys": keys,
+            }
+        )
 
     def _check_dict_creation(
         self,
@@ -127,14 +193,9 @@ class DictKeyVisitor(ast.NodeVisitor):
     ) -> TrackedDict | None:
         """Track aliases and newly created dict expressions."""
 
-        source_name = _get_name(value)
-        if source_name:
-            tracked = self._get_tracked(source_name)
-            if tracked is not None:
-                self._current_scope()[name] = tracked
-                if name.startswith("self.") and self._in_init_or_setup:
-                    self._class_dicts[name] = tracked
-                return tracked
+        tracked = self._track_alias_assignment(name, value)
+        if tracked is not None:
+            return tracked
 
         provenance = dict_source_provenance(self, value)
         if provenance is None:
@@ -142,22 +203,7 @@ class DictKeyVisitor(ast.NodeVisitor):
         initial_keys, keyset_is_open = provenance
 
         if isinstance(value, ast.Dict):
-            if (
-                all(
-                    isinstance(k, ast.Constant) and isinstance(k.value, str)
-                    for k in value.keys
-                    if k is not None
-                )
-                and len(value.keys) >= 3
-            ):
-                keys = [k.value for k in value.keys if isinstance(k, ast.Constant)]
-                self._dict_literals.append(
-                    {
-                        "file": self.filepath,
-                        "line": line,
-                        "keys": frozenset(keys),
-                    }
-                )
+            self._record_dict_literal(value, line, require_all_keys=False)
         td = self._track(
             name,
             line,
@@ -165,8 +211,7 @@ class DictKeyVisitor(ast.NodeVisitor):
             initial_keys=initial_keys,
             keyset_is_open=keyset_is_open,
         )
-        if name.startswith("self.") and self._in_init_or_setup:
-            self._class_dicts[name] = td
+        self._remember_class_dict(name, td)
         return td
 
     def _check_subscript_write(self, target: ast.expr, line: int):
@@ -189,29 +234,12 @@ class DictKeyVisitor(ast.NodeVisitor):
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         if isinstance(node.ctx, ast.Load):
-            name = _get_name(node.value)
-            if name:
-                td = self._get_tracked(name)
-                if td:
-                    key = _get_str_key(node.slice)
-                    if key:
-                        td.reads[key].append(node.lineno)
-                    else:
-                        td.has_dynamic_key = True
+            self._record_subscript_read(node, node.lineno)
         self.generic_visit(node)
 
     def visit_Delete(self, node: ast.Delete) -> None:
         for target in node.targets:
-            if isinstance(target, ast.Subscript):
-                name = _get_name(target.value)
-                if name:
-                    td = self._get_tracked(name)
-                    if td:
-                        key = _get_str_key(target.slice)
-                        if key:
-                            td.reads[key].append(target.lineno)
-                        else:
-                            td.has_dynamic_key = True
+            self._record_subscript_read(target, target.lineno)
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -232,20 +260,10 @@ class DictKeyVisitor(ast.NodeVisitor):
             left = node.left if i == 0 else node.comparators[i - 1]
             comparator = node.comparators[i]
             if isinstance(op, _IN_OR_NOTIN_NODES):
-                name = _get_name(comparator)
-                if name:
-                    td = self._get_tracked(name)
-                    if td:
-                        key = _get_str_key(left)
-                        if key:
-                            td.reads[key].append(node.lineno)
+                self._record_membership_read(left, comparator, node.lineno)
             else:
-                for operand in (left, comparator):
-                    name = _get_name(operand)
-                    if name:
-                        td = self._get_tracked(name)
-                        if td:
-                            td.bulk_read = True
+                self._mark_operand_bulk_read(left)
+                self._mark_operand_bulk_read(comparator)
         self.generic_visit(node)
 
     def visit_For(self, node: ast.For):
@@ -269,21 +287,5 @@ class DictKeyVisitor(ast.NodeVisitor):
 
     def visit_Dict(self, node: ast.Dict) -> None:
         """Collect dict literals for schema drift analysis."""
-        if (
-            all(
-                isinstance(k, ast.Constant) and isinstance(k.value, str)
-                for k in node.keys
-                if k is not None
-            )
-            and len(node.keys) >= 3
-            and all(k is not None for k in node.keys)
-        ):
-            keys = frozenset(k.value for k in node.keys if isinstance(k, ast.Constant))
-            self._dict_literals.append(
-                {
-                    "file": self.filepath,
-                    "line": node.lineno,
-                    "keys": keys,
-                }
-            )
+        self._record_dict_literal(node, node.lineno, require_all_keys=True)
         self.generic_visit(node)

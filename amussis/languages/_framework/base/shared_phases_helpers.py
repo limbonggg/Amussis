@@ -461,11 +461,11 @@ def _phase_detector_ids(phase: DetectorPhase) -> tuple[str, ...]:
     except TypeError:
         raw_ids = ()
     ids: list[str] = []
+    seen: set[str] = set()
     for raw in raw_ids:
-        if not isinstance(raw, str):
-            continue
-        detector = raw.strip()
-        if detector and detector not in ids:
+        detector = raw.strip() if isinstance(raw, str) else ""
+        if detector and detector not in seen:
+            seen.add(detector)
             ids.append(detector)
     return tuple(ids)
 

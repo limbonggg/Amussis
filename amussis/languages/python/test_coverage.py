@@ -12,6 +12,20 @@ from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
 from amussis.languages.python._source_cache import read_python_source
+from amussis.languages.python._test_coverage_analysis import (
+    _cached_barrel_reexports,
+    _ensure_path_index,
+    _promotable_owner_target,
+    _py_comment_start,
+    _read_barrel_content,
+    _read_owner_source,
+    _record_assignment,
+    _record_script_spec,
+    _resolve_module_spec,
+    _resolve_python_file_spec,
+    _store_barrel_memo,
+    _test_source_candidates,
+)
 from amussis.languages.python._test_coverage_imports import parse_import_specs
 from amussis.languages.python._test_coverage_paths import (
     _match_production_candidate,
@@ -21,6 +35,7 @@ from amussis.languages.python._test_coverage_paths import (
 )
 from amussis.languages.python.test_coverage_parametrize import (
     _PATH_TRACE_DEPTH_LIMIT,
+    _callee_name,
     _emit_parametrize_call_specs,
     _is_proven_dead_branch,
     _parametrize_rows_by_name,
@@ -109,46 +124,21 @@ def resolve_import_spec(
     ``path_index`` is the scan-scoped index from :func:`build_resolution_index`;
     without it one is built for this call.
     """
-    if path_index is None:
-        path_index = _ProductionPathIndex(production_files)
+    path_index = _ensure_path_index(path_index, production_files)
     normalized_spec = spec.strip().replace("\\", "/")
     if normalized_spec.endswith(".py"):
-        relative_spec = normalized_spec.lstrip("./")
-        exact = path_index.exact(relative_spec)
-        if exact is not None:
-            return exact
-
-        if "/" in relative_spec:
-            return path_index.suffix(relative_spec)
-
-        script_name = relative_spec
-        return path_index.basename(script_name)
+        return _resolve_python_file_spec(normalized_spec, path_index)
 
     module_path = spec.strip().replace(".", "/")
     if not module_path or module_path.startswith("/"):
         return None
-
-    candidates = _module_path_candidates(module_path)
-    for candidate in candidates:
-        matched = _match_production_candidate(candidate, path_index=path_index)
-        if matched:
-            return matched
-        for prefix in _SRC_PREFIXES:
-            prefixed = f"{prefix}{candidate}"
-            matched = _match_production_candidate(prefixed, path_index=path_index)
-            if matched:
-                return matched
-        if test_path:
-            sibling = os.path.join(os.path.dirname(test_path), candidate)
-            if sibling in production_files:
-                return sibling
-
-    suffix_matches: set[str] = set()
-    for candidate in candidates:
-        suffix_matches |= path_index.suffix_matches(candidate)
-    if len(suffix_matches) == 1:
-        return next(iter(suffix_matches))
-    return None
+    return _resolve_module_spec(
+        _module_path_candidates(module_path),
+        test_path,
+        production_files,
+        path_index,
+        _SRC_PREFIXES,
+    )
 
 
 def _local_module_path(filepath: str, imported_module: str) -> str:
@@ -218,21 +208,13 @@ def resolve_barrel_reexports(
     set.
     """
     barrel_key = ("barrel_reexports", filepath)
-    if memo is not None:
-        cached = memo.get(barrel_key)
-        if isinstance(cached, set):
-            return cached
-    if read_text_fn is not None:
-        content = read_text_fn(filepath)
-        if content is None:
-            return set()
-    else:
-        content = read_python_source(filepath)
-        if content is None:
-            return set()
-
-    if path_index is None:
-        path_index = _ProductionPathIndex(production_files)
+    cached = _cached_barrel_reexports(memo, barrel_key)
+    if cached is not None:
+        return cached
+    content = _read_barrel_content(filepath, read_text_fn, read_python_source)
+    if content is None:
+        return set()
+    path_index = _ensure_path_index(path_index, production_files)
     results: set[str] = set()
     for spec in _memoized_identity_alias_targets(content, memo):
         resolved = resolve_import_spec(
@@ -245,8 +227,7 @@ def resolve_barrel_reexports(
         resolved = _resolve_local_target(target, production_files, path_index)
         if resolved:
             results.add(resolved)
-    if memo is not None:
-        memo[barrel_key] = results
+    _store_barrel_memo(memo, barrel_key, results)
     return results
 
 
@@ -284,22 +265,8 @@ def _parse_dynamic_script_specs(content: str) -> list[str]:
 
     specs: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value.endswith(".py"):
-                specs.add(node.value)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            parts = _path_literal_parts(node)
-            if parts and parts[-1].endswith(".py"):
-                specs.add("/".join(parts))
+        _record_script_spec(node, specs)
     return sorted(specs)
-
-
-def _path_literal_parts(node: ast.AST) -> list[str]:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return [node.value]
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return _path_literal_parts(node.left) + _path_literal_parts(node.right)
-    return []
 
 
 _PY_DYNAMIC_LOAD_CALLS = frozenset({"import_module", "__import__"})
@@ -312,11 +279,9 @@ def _assignments(tree: ast.AST) -> dict[str, list[ast.expr]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name):
-                    assignments.setdefault(target.id, []).append(node.value)
+                _record_assignment(assignments, target, node.value)
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            if isinstance(node.target, ast.Name):
-                assignments.setdefault(node.target.id, []).append(node.value)
+            _record_assignment(assignments, node.target, node.value)
     return assignments
 
 
@@ -416,6 +381,33 @@ def _emit_parametrize_dynamic_specs(
         _emit_parametrize_call_specs(node, rows_by_name, call_names, emit, parents)
 
 
+def _emit_path_call_specs(
+    path_expr: ast.expr,
+    assigned: dict[str, list[ast.expr]],
+    emit: Callable[[str | None], None],
+) -> None:
+    parts = _traced_path_literal_parts(path_expr, assigned)
+    if parts and parts[-1].endswith(".py"):
+        emit("/".join(parts))
+        emit(parts[-1])
+
+
+def _emit_dynamic_call_specs(
+    node: ast.Call,
+    assigned: dict[str, list[ast.expr]],
+    call_names: frozenset[str],
+    path_calls: frozenset[str],
+    emit: Callable[[str | None], None],
+) -> None:
+    name = _callee_name(node.func)
+    if name in call_names and node.args:
+        emit(_string_constant(node.args[0]))
+        if isinstance(node.args[0], ast.Name):
+            emit(_sole_literal_binding(assigned.get(node.args[0].id)))
+    elif name in path_calls and len(node.args) >= 2:
+        _emit_path_call_specs(node.args[1], assigned, emit)
+
+
 def extract_dynamic_import_specs(content: str) -> list[str]:
     """Bounded static crediting for dynamically imported modules.
 
@@ -469,21 +461,8 @@ def extract_dynamic_import_specs(content: str) -> list[str]:
             specs.setdefault(spec)
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or _is_proven_dead_branch(node, parents):
-            continue
-        func = node.func
-        name = (
-            func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-        )
-        if name in call_names and node.args:
-            emit(_string_constant(node.args[0]))
-            if isinstance(node.args[0], ast.Name):
-                emit(_sole_literal_binding(assigned.get(node.args[0].id)))
-        elif name in path_calls and len(node.args) >= 2:
-            parts = _traced_path_literal_parts(node.args[1], assigned)
-            if parts and parts[-1].endswith(".py"):
-                emit("/".join(parts))
-                emit(parts[-1])
+        if isinstance(node, ast.Call) and not _is_proven_dead_branch(node, parents):
+            _emit_dynamic_call_specs(node, assigned, call_names, path_calls, emit)
 
     _emit_parametrize_dynamic_specs(tree, call_names, assigned, emit, parents)
     return list(specs)
@@ -500,23 +479,7 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     """
     if os.sep != "/":
         test_path = test_path.replace(os.sep, "/")
-    dirname, _, basename = test_path.rpartition("/")
-    parent = dirname.rpartition("/")[0]
-
-    candidates: list[str] = []
-
-    if basename.startswith("test_"):
-        src = basename[5:]
-        candidates.append(f"{dirname}/{src}" if dirname else src)
-        if parent:
-            candidates.append(f"{parent}/{src}")
-
-    if basename.endswith("_test.py"):
-        src = basename[:-8] + ".py"
-        candidates.append(f"{dirname}/{src}" if dirname else src)
-        if parent:
-            candidates.append(f"{parent}/{src}")
-
+    candidates = _test_source_candidates(test_path)
     for c in candidates:
         if c in production_set:
             return c
@@ -543,6 +506,7 @@ def strip_comments(content: str) -> str:
     """Strip Python comments while respecting string literals."""
     return "\n".join(_strip_py_comment(line) for line in content.splitlines())
 
+
 def promote_owner_covered_files(
     directly_tested: set[str],
     transitively_tested: set[str],
@@ -561,54 +525,29 @@ def promote_owner_covered_files(
     module owner covers ``<owner-stem>_*.py`` siblings it imports. Unrelated
     dependencies stay transitive coverage gaps.
     """
-
-    def _read(source: str) -> str | None:
-        if read_text_fn is not None:
-            try:
-                return read_text_fn(source)
-            except OSError:
-                return None
-        return read_python_source(source)
-
     production = production_files or set()
     path_index = _ProductionPathIndex(production)
     promoted: set[str] = set()
     for owner in directly_tested:
         owner_path = Path(owner.replace(os.sep, "/"))
-        content = _read(owner)
+        content = _read_owner_source(owner, read_text_fn, read_python_source)
         if not content:
             continue
         for spec in parse_test_import_specs(content, owner):
             resolved = resolve_import_spec(
                 spec, owner, production, path_index=path_index
             )
-            if resolved is None or resolved not in transitively_tested:
-                continue
-            if resolved in promoted:
-                continue
-            resolved_path = Path(resolved.replace(os.sep, "/"))
-            if owner_path.name == "__init__.py":
-                if owner_path.parent in resolved_path.parents:
-                    promoted.add(resolved)
-            elif (
-                resolved_path.parent == owner_path.parent
-                and resolved_path.name.startswith(f"{owner_path.stem}_")
-            ):
-                promoted.add(resolved)
+            target = _promotable_owner_target(
+                resolved, owner_path, transitively_tested, promoted
+            )
+            if target is not None:
+                promoted.add(target)
     return promoted
 
 
 def _strip_py_comment(line: str) -> str:
     """Strip Python # comments while respecting string literals."""
-    in_str = None
-    for i, ch in enumerate(line):
-        if in_str:
-            if ch == "\\" and i + 1 < len(line):
-                continue
-            if ch == in_str:
-                in_str = None
-        elif ch in ('"', "'"):
-            in_str = ch
-        elif ch == "#" and not in_str:
-            return line[:i]
-    return line
+    comment_start = _py_comment_start(line)
+    if comment_start is None:
+        return line
+    return line[:comment_start]

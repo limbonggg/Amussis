@@ -173,10 +173,12 @@ def _pip_install_argsets(command: str) -> list[list[str]]:
         except ValueError:
             continue
         tokens = [token.strip("()") for token in tokens]
-        if "pip" not in tokens or "install" not in tokens:
+        try:
+            install_at = tokens.index("install")
+            pip_at = tokens.index("pip")
+        except ValueError:
             continue
-        install_at = tokens.index("install")
-        if tokens.index("pip") > install_at:
+        if pip_at > install_at:
             continue
         argsets.append(tokens[install_at + 1 :])
     return argsets

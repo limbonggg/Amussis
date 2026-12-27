@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_percent
-from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine.detectors.dupes import detect_duplicates
@@ -42,6 +41,11 @@ from amussis.languages._framework.base.shared_phases_review_coverage import (
     _record_dupes_truncation_coverage,
     _record_test_coverage_degradation,
 )
+from amussis.languages._framework.base.shared_phases_review_helpers import (
+    _boilerplate_issues,
+    _record_security_coverage,
+    _test_coverage_kwargs,
+)
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     DetectorEntry,
@@ -52,7 +56,6 @@ from amussis.languages._framework.base.types import (
 from amussis.languages._framework.issue_factories import make_dupe_issues
 from amussis.engine.contracts.issues import Issue
 from .shared_phases_helpers import (
-    _COVERAGE_LOCK,
     _entries_to_issues,
     _filter_boilerplate_entries_by_zone,
     _find_external_test_files,
@@ -193,38 +196,7 @@ def phase_boilerplate_duplication(
         if int(entry.get("window_size", 0)) >= minimum_lines
     ]
 
-    issues: list[Issue] = []
-    for entry in entries:
-        locations = entry["locations"]
-        first = locations[0]
-        loc_preview = ", ".join(
-            f"{rel_to_project(Path(path) / item['file'])}:{item['line']}"
-            for item in locations[:4]
-        )
-        if len(locations) > 4:
-            loc_preview += f", +{len(locations) - 4} more"
-        issues.append(
-            make_issue(
-                "boilerplate_duplication",
-                rel_to_project(Path(path) / first["file"]),
-                entry["id"],
-                tier=3,
-                confidence="medium",
-                summary=(
-                    f"Boilerplate block repeated across {entry['distinct_files']} files "
-                    f"(window {entry['window_size']} lines): {loc_preview}"
-                ),
-                detail={
-                    "distinct_files": entry["distinct_files"],
-                    "window_size": entry["window_size"],
-                    "locations": locations,
-                    "sample": entry["sample"],
-                },
-            )
-        )
-
-    if issues:
-        log(f"         boilerplate duplication: {len(issues)} clusters")
+    issues = _boilerplate_issues(path, entries)
     distinct_files = len({loc["file"] for entry in entries for loc in entry["locations"]})
     return issues, {"boilerplate_duplication": distinct_files}
 
@@ -366,49 +338,13 @@ def phase_security(
         include_zone=True,
         zone_map=zone_map,
     )
-    if skipped_files:
-        if results:
-            log(
-                f"         security: {len(results)} issues "
-                f"({potential} files scanned, {skipped_files} unreadable — "
-                "coverage reduced)"
-            )
-        else:
-            log(
-                f"         security: {skipped_files} unreadable file(s) not "
-                f"scanned — no findings in {potential} files scanned "
-                "(coverage reduced)"
-            )
-        _record_detector_coverage(
-            lang,
-            DetectorCoverageStatus(
-                detector="security",
-                status="reduced",
-                confidence=round(potential / (potential + skipped_files), 2),
-                summary=(
-                    "Security coverage is partial: "
-                    f"{skipped_files} unreadable file(s) were not scanned."
-                ),
-                impact="Hardcoded secrets in unreadable files are not reported.",
-                remediation=(
-                    "Fix the file permissions or remove the unreadable path, then rescan."
-                ),
-                reason="unreadable_files",
-            ),
-        )
-    else:
-        _log_phase_summary("security", results, potential, "files scanned")
-
-    with _COVERAGE_LOCK:
-        coverage_map = getattr(lang, "detector_coverage", None)
-        if not isinstance(coverage_map, dict) or "security" not in coverage_map:
-            _record_detector_coverage(
-                lang,
-                DetectorCoverageStatus(
-                    detector="security", status="full", confidence=1.0,
-                    summary="Security coverage complete for enabled detectors.",
-                ),
-            )
+    _record_security_coverage(
+        lang,
+        results,
+        potential=potential,
+        skipped_files=skipped_files,
+        log_phase_summary=_log_phase_summary,
+    )
 
     return results, {"security": potential}
 
@@ -425,14 +361,7 @@ def phase_test_coverage(
 
     graph = lang.dep_graph or lang.build_dep_graph(path)
     extra = _find_external_test_files(path, lang)
-    cache = getattr(lang, "runtime_cache", None)
-    cov_metrics = cache.get("coverage_report_metrics") if isinstance(cache, dict) else None
-    cov_kwargs: dict[str, Any] = {
-        "extra_test_files": extra or None,
-        "complexity_map": lang.complexity_map or None,
-    }
-    if cov_metrics:
-        cov_kwargs["coverage_metrics"] = cov_metrics
+    cov_kwargs = _test_coverage_kwargs(lang, extra)
     with hook_degradation_tracker() as degradation:
         entries, potential = detect_test_coverage(graph, zone_map, lang.name, **cov_kwargs)
     _record_test_coverage_degradation(lang, degradation)

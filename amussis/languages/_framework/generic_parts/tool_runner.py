@@ -90,6 +90,91 @@ def _is_running_interpreter(candidate: str) -> bool:
 _UNQUOTED_META_CHARS = frozenset("|&;<>()$`\n")
 
 
+def _find_closing_single_quote(cmd: str, start: int) -> int:
+    """Index just past the closing ``'`` at/after *start*, else ``len(cmd)``."""
+    end = cmd.find("'", start)
+    return len(cmd) if end < 0 else end + 1
+
+
+def _skip_windows_backslash_run(
+    cmd: str, index: int, quote: str | None
+) -> tuple[int, str | None]:
+    """Consume a Windows backslash run and the quote it may precede.
+
+    An even-length run before ``"`` toggles the quote state; an
+    odd-length run escapes the quote and leaves the state unchanged.
+    Either way the quote is consumed. Any other following character is
+    left for the caller to handle.
+    """
+    end = index
+    while end < len(cmd) and cmd[end] == "\\":
+        end += 1
+    if end >= len(cmd) or cmd[end] != '"':
+        return end, quote
+    if (end - index) % 2 == 0:
+        quote = None if quote == '"' else '"'
+    return end + 1, quote
+
+
+def _scan_double_quoted(
+    cmd: str, start: int, windows: bool
+) -> tuple[int, bool]:
+    """Scan a double-quoted segment starting just past its opening quote.
+
+    Returns ``(next_index, has_meta)`` where *next_index* is just past the
+    closing quote, or ``len(cmd)`` when unterminated. On POSIX a ``$`` or
+    backtick inside double quotes is expanded by a shell, so it counts as
+    meta; on Windows the backslash-run rule matches
+    :func:`split_windows_command`.
+    """
+    i = start
+    while i < len(cmd):
+        ch = cmd[i]
+        if ch == "\\":
+            if not windows:
+                i += 2
+                continue
+            i, quote = _skip_windows_backslash_run(cmd, i, '"')
+            if quote is None:
+                return i, False
+            continue
+        if ch == '"':
+            return i + 1, False
+        if not windows and ch in "$`":
+            return i, True
+        i += 1
+    return i, False
+
+
+def _scan_unquoted_backslash(
+    cmd: str, index: int, windows: bool
+) -> tuple[int, bool]:
+    """Advance past an unquoted backslash escape.
+
+    On Windows an even backslash run before ``"`` opens a double-quoted
+    segment, which is scanned to its close here; the returned flag
+    reports a shell metacharacter found inside it.
+    """
+    if not windows:
+        return index + 2, False
+    end, quote = _skip_windows_backslash_run(cmd, index, None)
+    if quote is None:
+        return end, False
+    return _scan_double_quoted(cmd, end, windows)
+
+
+def _scan_quote_or_escape(
+    cmd: str, index: int, windows: bool
+) -> tuple[int, bool]:
+    """Scan the quote or backslash starting at an unquoted *index*."""
+    ch = cmd[index]
+    if ch == "'":
+        return _find_closing_single_quote(cmd, index + 1), False
+    if ch == '"':
+        return _scan_double_quoted(cmd, index + 1, windows)
+    return _scan_unquoted_backslash(cmd, index, windows)
+
+
 def _has_unquoted_shell_meta(cmd: str) -> bool:
     """True when a shell metacharacter sits outside any quoted segment.
 
@@ -101,42 +186,26 @@ def _has_unquoted_shell_meta(cmd: str) -> bool:
     backslash-run rule as :func:`split_windows_command`.
     """
     windows = os.name == "nt"
-    state: str | None = None
     i = 0
     while i < len(cmd):
         ch = cmd[i]
-        if state == "'":
-            if ch == "'":
-                state = None
-            i += 1
-            continue
-        if ch == "\\":
-            if windows:
-                j = i
-                while j < len(cmd) and cmd[j] == "\\":
-                    j += 1
-                if j < len(cmd) and cmd[j] == '"':
-                    if (j - i) % 2 == 0:
-                        state = None if state == '"' else '"'
-                    i = j + 1
-                else:
-                    i = j
-            else:
-                i += 2
-            continue
-        if state == '"':
-            if ch == '"':
-                state = None
-            elif not windows and ch in "$`":
-                return True
-            i += 1
-            continue
         if ch in _UNQUOTED_META_CHARS:
             return True
-        if ch in "\"'":
-            state = ch
+        if ch in "\"'\\":
+            i, has_meta = _scan_quote_or_escape(cmd, i, windows)
+            if has_meta:
+                return True
+            continue
         i += 1
     return False
+
+
+def _tokenize_command(cmd: str) -> list[str] | None:
+    """Tokenize *cmd* without a shell, or ``None`` when quotes are malformed."""
+    try:
+        return _split_command_string(cmd)
+    except ValueError:
+        return None
 
 
 def _direct_interpreter_argv(cmd: str) -> list[str] | None:
@@ -157,13 +226,28 @@ def _direct_interpreter_argv(cmd: str) -> list[str] | None:
     """
     if _has_unquoted_shell_meta(cmd):
         return None
-    try:
-        argv = _split_command_string(cmd)
-    except ValueError:
-        return None
+    argv = _tokenize_command(cmd)
     if argv and _is_running_interpreter(argv[0]):
         return argv
     return None
+
+
+def _resolve_argv0(argv: list[str], scan_root: Path | str | None) -> list[str]:
+    """Resolve a bare ``argv[0]`` outside *scan_root*, failing closed when asked.
+
+    With *scan_root* omitted the executed path is judged against the
+    process cwd. With *scan_root* set, a bare name that does not resolve
+    outside the tree keeps its bare spelling so ``run_tool_result`` can
+    refuse it as ``tool_not_found``: on Windows ``CreateProcess`` tries
+    the cwd (the scanned root) before ``PATH``.
+    """
+    root: Path | str = scan_root if scan_root is not None else os.getcwd()
+    resolved = resolve_tool_path(argv[0], root)
+    if resolved:
+        return [resolved, *argv[1:]]
+    if scan_root is not None and _is_bare_name(argv[0]):
+        return [_UNRESOLVABLE_MARKER, *argv]
+    return argv
 
 
 def resolve_command_argv(
@@ -196,18 +280,45 @@ def resolve_command_argv(
         return interpreter_argv
     if _has_unquoted_shell_meta(cmd):
         return _resolve_shell_command(cmd, scan_root)
-    try:
-        argv = _split_command_string(cmd)
-    except ValueError:
+    argv = _tokenize_command(cmd)
+    if not argv:
         return _shell_argv(cmd)
-    if argv:
-        root: Path | str = scan_root if scan_root is not None else os.getcwd()
-        resolved = resolve_tool_path(argv[0], root)
-        if resolved:
-            argv = [resolved, *argv[1:]]
-        elif scan_root is not None and _is_bare_name(argv[0]):
-            return ["__amussis_unresolvable__", *argv]
-    return argv if argv else _shell_argv(cmd)
+    return _resolve_argv0(argv, scan_root)
+
+
+def _shell_leading_token(cmd: str) -> tuple[str, str] | None:
+    """Return the leading bare token and remainder of a shell-meta command.
+
+    Returns ``None`` when the command is empty or its leading token is a
+    path, in which case the historical shell argv is kept unchanged.
+    """
+    stripped = cmd.lstrip()
+    if not stripped or stripped.startswith(("/", "\\")):
+        return None
+    parts = stripped.split(None, 1)
+    first = parts[0]
+    if not _is_bare_name(first):
+        return None
+    remainder = parts[1] if len(parts) > 1 else ""
+    return first, remainder
+
+
+def _rewrite_shell_command(cmd: str, scan_root: Path | str) -> list[str] | None:
+    """Rewrite a shell-meta command's leading bare tool outside *scan_root*.
+
+    Returns the rewritten shell argv, or ``None`` when the leading token
+    is not a bare name and the historical shell argv must be kept.
+    """
+    leading = _shell_leading_token(cmd)
+    if leading is None:
+        return None
+    first, remainder = leading
+    resolved = resolve_tool_path(first, scan_root)
+    if not resolved:
+        return [_UNRESOLVABLE_MARKER, first]
+    quoted = f'"{resolved}"' if os.name == "nt" else shlex.quote(resolved)
+    rewritten = f"{quoted} {remainder}" if remainder else quoted
+    return _shell_argv(rewritten)
 
 
 def _resolve_shell_command(
@@ -236,21 +347,11 @@ def _resolve_shell_command(
     interpreter_argv = _direct_interpreter_argv(cmd)
     if interpreter_argv is not None:
         return interpreter_argv
-    if scan_root is None:
-        return _shell_argv(cmd)
-    stripped = cmd.lstrip()
-    if not stripped or stripped.startswith(("/", "\\")):
-        return _shell_argv(cmd)
-    parts = stripped.split(None, 1)
-    first = parts[0]
-    if not _is_bare_name(first):
-        return _shell_argv(cmd)
-    resolved = resolve_tool_path(first, scan_root)
-    if not resolved:
-        return [_UNRESOLVABLE_MARKER, first]
-    quoted = f'"{resolved}"' if os.name == "nt" else shlex.quote(resolved)
-    rewritten = quoted + (" " + parts[1] if len(parts) > 1 else "")
-    return _shell_argv(rewritten)
+    if scan_root is not None:
+        rewritten = _rewrite_shell_command(cmd, scan_root)
+        if rewritten is not None:
+            return rewritten
+    return _shell_argv(cmd)
 
 
 def is_unresolvable_argv(argv: list[str]) -> bool:

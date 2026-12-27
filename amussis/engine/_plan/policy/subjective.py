@@ -87,6 +87,37 @@ def _is_evidence_only(issue: Mapping[str, Any]) -> bool:
     return False
 
 
+def _objective_backlog_count(
+    issues: Mapping[str, Any],
+    plan: PlanModel | None,
+    resolved_scan_path: str | None,
+    skipped_ids: set[str],
+) -> int:
+    """Count executable objective issues visible in the current scope and plan."""
+    forced_ids = live_planned_queue_ids(plan)
+    objective_issue_ids = [
+        issue_id
+        for issue_id, issue in issues.items()
+        if issue.get("status") == Status.OPEN
+        and counts_toward_objective_backlog(issue)
+        and not issue.get("suppressed")
+        and (issue_id in forced_ids or not _is_evidence_only(issue))
+        and issue_in_scan_scope(str(issue.get("file", "")), resolved_scan_path)
+        and issue_id not in skipped_ids
+    ]
+
+    suppressed_ids = suppressed_issue_ids(issues)
+    blocker_ids = executable_blocker_ids(issues)
+    return len(
+        _executable_objective_ids(
+            set(objective_issue_ids),
+            plan,
+            suppressed_ids=suppressed_ids,
+            always_executable_ids=blocker_ids,
+        )
+    )
+
+
 def compute_subjective_visibility(
     state: StateModel,
     *,
@@ -118,28 +149,9 @@ def compute_subjective_visibility(
 
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys()) if plan is not None else set()
-    forced_ids = live_planned_queue_ids(plan)
 
-    objective_issue_ids = [
-        issue_id
-        for issue_id, issue in issues.items()
-        if issue.get("status") == Status.OPEN
-        and counts_toward_objective_backlog(issue)
-        and not issue.get("suppressed")
-        and (issue_id in forced_ids or not _is_evidence_only(issue))
-        and issue_in_scan_scope(str(issue.get("file", "")), resolved_scan_path)
-        and issue_id not in skipped_ids
-    ]
-
-    suppressed_ids = suppressed_issue_ids(issues)
-    blocker_ids = executable_blocker_ids(issues)
-    objective_count = len(
-        _executable_objective_ids(
-            set(objective_issue_ids),
-            plan,
-            suppressed_ids=suppressed_ids,
-            always_executable_ids=blocker_ids,
-        )
+    objective_count = _objective_backlog_count(
+        issues, plan, resolved_scan_path, skipped_ids,
     )
 
     unscored = current_unscored_ids(state)

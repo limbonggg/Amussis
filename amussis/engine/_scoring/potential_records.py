@@ -164,7 +164,7 @@ def incomplete_only_detector_scopes(
     pseudo-detectors never qualify: they are not headline evidence either
     way. Scopes are the distinct recorded headline scopes, sorted.
     """
-    scopes_by_detector: dict[str, list[str]] = {}
+    scopes_by_detector: dict[str, set[str]] = {}
     disqualified: set[str] = set()
     for detector, index in _potential_entries(potentials):
         if is_scoring_excluded_detector(detector):
@@ -175,10 +175,8 @@ def incomplete_only_detector_scopes(
             if detector in disqualified:
                 continue
             record = normalize_potential_record(index)
-            scopes = scopes_by_detector.setdefault(detector, [])
-            scope = str(record["scope"])
-            if scope not in scopes:
-                scopes.append(scope)
+            scopes = scopes_by_detector.setdefault(detector, set())
+            scopes.add(str(record["scope"]))
         else:
             disqualified.add(detector)
             scopes_by_detector.pop(detector, None)
@@ -221,16 +219,14 @@ def incomplete_entry_scopes(
     marking must see through. Scoring-excluded pseudo-detectors are
     skipped, as in every other evidence read here.
     """
-    scopes_by_detector: dict[str, list[str]] = {}
+    scopes_by_detector: dict[str, set[str]] = {}
     for detector, index in _potential_entries(potentials):
         if is_scoring_excluded_detector(detector):
             continue
         if not _is_incomplete_potential(index):
             continue
-        scopes = scopes_by_detector.setdefault(detector, [])
-        scope = str(normalize_potential_record(index)["scope"])
-        if scope not in scopes:
-            scopes.append(scope)
+        scopes = scopes_by_detector.setdefault(detector, set())
+        scopes.add(str(normalize_potential_record(index)["scope"]))
     return {
         detector: sorted(scopes)
         for detector, scopes in sorted(scopes_by_detector.items())
@@ -350,7 +346,8 @@ def build_score_evidence(
         measured_total += lang_measured
         coverage: float | None = None
         if declared:
-            hits = sum(1 for d in declared if d in measured)
+            measured_set = set(measured)
+            hits = sum(1 for d in declared if d in measured_set)
             declared_total += len(declared)
             declared_measured += hits
             coverage = hits / len(declared)

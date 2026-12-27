@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 import math
 import os
@@ -88,42 +88,57 @@ def _rel_if_inside(candidate: Path, root: Path) -> str | None:
     return None if rel in ("", ".") else rel
 
 
+def _clean_report_path_text(raw_path: str) -> str | None:
+    cleaned = raw_path.strip().replace("\\", "/")
+    if not cleaned or "\x00" in cleaned:
+        return None
+    return cleaned
+
+
+def _path_exists(root: Path, rel_path: str) -> bool:
+    try:
+        return (root / rel_path).exists()
+    except OSError:
+        return False
+
+
+def _find_existing_source_path(
+    raw_obj: Path,
+    root: Path,
+    sources: Sequence[str],
+) -> str | None:
+    for src in sources:
+        src_clean = _clean_report_path_text(src)
+        if src_clean is None:
+            continue
+        src_obj = Path(src_clean)
+        base = src_obj if src_obj.is_absolute() else (root / src_obj)
+        alt_rel = _rel_if_inside(base / raw_obj, root)
+        if alt_rel is not None and _path_exists(root, alt_rel):
+            return alt_rel
+    return None
+
+
 def _normalize_report_path(
     raw_path: str,
     project_root: Path,
     sources: Sequence[str] = (),
 ) -> str | None:
     """Resolve *raw_path* safely inside *project_root* as a POSIX relative path."""
-    cleaned = raw_path.strip().replace("\\", "/")
-    if not cleaned or "\x00" in cleaned:
+    cleaned = _clean_report_path_text(raw_path)
+    if cleaned is None:
         return None
     root = project_root.resolve()
     raw_obj = Path(cleaned)
     if raw_obj.is_absolute():
         return _rel_if_inside(raw_obj, root)
 
-    direct = root / raw_obj
-    direct_rel = _rel_if_inside(direct, root)
-    direct_exists = False
-    if direct_rel is not None:
-        try:
-            direct_exists = (root / direct_rel).exists()
-        except OSError:
-            direct_exists = False
-
+    direct_rel = _rel_if_inside(root / raw_obj, root)
+    direct_exists = direct_rel is not None and _path_exists(root, direct_rel)
     if sources and not direct_exists:
-        for src in sources:
-            src_clean = src.strip().replace("\\", "/")
-            if not src_clean or "\x00" in src_clean:
-                continue
-            base = Path(src_clean) if Path(src_clean).is_absolute() else (root / src_clean)
-            alt_rel = _rel_if_inside(base / raw_obj, root)
-            if alt_rel is not None:
-                try:
-                    if (root / alt_rel).exists():
-                        return alt_rel
-                except OSError:
-                    continue
+        alt_rel = _find_existing_source_path(raw_obj, root, sources)
+        if alt_rel is not None:
+            return alt_rel
     return direct_rel
 
 
@@ -141,6 +156,42 @@ def _merge_metrics(
     else:
         rate = max(existing.line_rate, incoming.line_rate)
     return FileCoverageMetrics(lines_found=found, lines_hit=hit, line_rate=rate)
+
+
+def _lcov_da_counts(
+    lf_val: int | None,
+    lh_val: int | None,
+    da_hits: dict[int, int],
+) -> tuple[int, int]:
+    found = lf_val if lf_val is not None else len(da_hits)
+    if lh_val is not None:
+        hit = lh_val
+    else:
+        hit = sum(1 for count in da_hits.values() if count > 0)
+    return found, (min(hit, found) if found > 0 else hit)
+
+
+def _lcov_found_and_hit(
+    lf_val: int | None,
+    lh_val: int | None,
+    da_hits: dict[int, int],
+) -> tuple[int, int]:
+    if lf_val is not None and lh_val is not None:
+        hit = min(lh_val, lf_val) if lf_val > 0 else lh_val
+        return lf_val, hit
+    if da_hits:
+        return _lcov_da_counts(lf_val, lh_val, da_hits)
+    return lf_val or 0, lh_val or 0
+
+
+def _lcov_metrics(
+    lf_val: int | None,
+    lh_val: int | None,
+    da_hits: dict[int, int],
+) -> FileCoverageMetrics:
+    found, hit = _lcov_found_and_hit(lf_val, lh_val, da_hits)
+    rate = _clamp_rate(hit / found) if found > 0 else 0.0
+    return FileCoverageMetrics(found, hit, rate)
 
 
 def parse_lcov(text: str, project_root: Path) -> dict[str, FileCoverageMetrics]:
@@ -163,17 +214,8 @@ def parse_lcov(text: str, project_root: Path) -> dict[str, FileCoverageMetrics]:
             return
         rel_path = _normalize_report_path(current_sf, root)
         if rel_path is not None:
-            if lf_val is not None and lh_val is not None:
-                found, hit = lf_val, (min(lh_val, lf_val) if lf_val > 0 else lh_val)
-            elif da_hits:
-                found = lf_val if lf_val is not None else len(da_hits)
-                hit = lh_val if lh_val is not None else sum(1 for c in da_hits.values() if c > 0)
-                hit = min(hit, found) if found > 0 else hit
-            else:
-                found, hit = lf_val or 0, lh_val or 0
-            rate = _clamp_rate(hit / found) if found > 0 else 0.0
             results[rel_path] = _merge_metrics(
-                results.get(rel_path), FileCoverageMetrics(found, hit, rate)
+                results.get(rel_path), _lcov_metrics(lf_val, lh_val, da_hits)
             )
         current_sf, lf_val, lh_val, da_hits = None, None, None, {}
 
@@ -225,25 +267,132 @@ def _validate_xml_declarations(text: str) -> None:
             raise CoverageReportError("XML DOCTYPE/ENTITY declarations are forbidden in coverage reports")
 
 
-def _extract_class_lines(class_elem: Any) -> list[tuple[int, int]]:
-    """Collect direct ``<lines>/<line>`` entries without recursing into nested ``<class>`` subtrees."""
-    class_lines: list[tuple[int, int]] = []
+def _parse_line_element(line_elem: Any) -> tuple[int, int] | None:
+    line_no = _parse_nonneg_int(line_elem.attrib.get("number"))
+    hits = _parse_nonneg_int(line_elem.attrib.get("hits"))
+    if line_no is None or hits is None:
+        return None
+    return line_no, hits
+
+
+def _iter_class_line_elements(class_elem: Any) -> Iterator[Any]:
     for child in class_elem:
         tag = _local_tag(child.tag)
         if tag == "lines":
             for line_elem in child:
-                if _local_tag(line_elem.tag) != "line":
-                    continue
-                line_no = _parse_nonneg_int(line_elem.attrib.get("number"))
-                hits = _parse_nonneg_int(line_elem.attrib.get("hits"))
-                if line_no is not None and hits is not None:
-                    class_lines.append((line_no, hits))
+                if _local_tag(line_elem.tag) == "line":
+                    yield line_elem
         elif tag == "line":
-            line_no = _parse_nonneg_int(child.attrib.get("number"))
-            hits = _parse_nonneg_int(child.attrib.get("hits"))
-            if line_no is not None and hits is not None:
-                class_lines.append((line_no, hits))
+            yield child
+
+
+def _extract_class_lines(class_elem: Any) -> list[tuple[int, int]]:
+    """Collect direct ``<lines>/<line>`` entries without recursing into nested ``<class>`` subtrees."""
+    class_lines: list[tuple[int, int]] = []
+    for line_elem in _iter_class_line_elements(class_elem):
+        parsed = _parse_line_element(line_elem)
+        if parsed is not None:
+            class_lines.append(parsed)
     return class_lines
+
+
+def _parse_cobertura_root(text: str) -> Any:
+    parser = _defused_et if _defused_et is not None else _stdlib_et
+    try:
+        return parser.fromstring(text)
+    except Exception as exc:  # noqa: BLE001 - normalize stdlib & defusedxml parse errors
+        raise CoverageReportError(f"Failed to parse Cobertura XML: {exc}") from exc
+
+
+def _validate_cobertura_root(root_elem: Any) -> None:
+    root_tag = _local_tag(root_elem.tag)
+    if root_tag != "coverage":
+        raise CoverageReportError(
+            f"Expected Cobertura <coverage> root element, got <{root_tag}>"
+        )
+
+
+def _cobertura_sources(root_elem: Any) -> list[str]:
+    seen_sources: set[str] = set()
+    sources: list[str] = []
+    for elem in root_elem.iter():
+        if _local_tag(elem.tag) != "source" or not elem.text:
+            continue
+        src_text = elem.text.strip()
+        if not src_text or src_text in seen_sources:
+            continue
+        seen_sources.add(src_text)
+        sources.append(src_text)
+        if len(sources) >= MAX_COBERTURA_SOURCES:
+            break
+    return sources
+
+
+def _merge_class_lines(
+    line_hits_by_file: dict[str, dict[int, int]],
+    rel_path: str,
+    class_lines: list[tuple[int, int]],
+) -> None:
+    file_lines = line_hits_by_file.setdefault(rel_path, {})
+    for line_no, hits in class_lines:
+        file_lines[line_no] = max(file_lines.get(line_no, 0), hits)
+
+
+def _record_class_coverage(
+    elem: Any,
+    root: Path,
+    sources: Sequence[str],
+    line_hits_by_file: dict[str, dict[int, int]],
+    summary_rate_by_file: dict[str, float],
+) -> None:
+    raw_filename = elem.attrib.get("filename", "").strip()
+    if not raw_filename:
+        return
+    rel_path = _normalize_report_path(raw_filename, root, sources=sources)
+    if rel_path is None:
+        return
+    class_lines = _extract_class_lines(elem)
+    if class_lines:
+        _merge_class_lines(line_hits_by_file, rel_path, class_lines)
+        return
+    rate = _parse_rate(elem.attrib.get("line-rate"))
+    if rate is not None:
+        summary_rate_by_file[rel_path] = max(summary_rate_by_file.get(rel_path, 0.0), rate)
+
+
+def _collect_cobertura_coverage(
+    root_elem: Any,
+    root: Path,
+    sources: Sequence[str],
+) -> tuple[dict[str, dict[int, int]], dict[str, float]]:
+    line_hits_by_file: dict[str, dict[int, int]] = {}
+    summary_rate_by_file: dict[str, float] = {}
+    for elem in root_elem.iter():
+        if _local_tag(elem.tag) == "class":
+            _record_class_coverage(
+                elem, root, sources, line_hits_by_file, summary_rate_by_file
+            )
+    return line_hits_by_file, summary_rate_by_file
+
+
+def _coverage_metrics_from_line_hits(file_lines: dict[int, int]) -> FileCoverageMetrics:
+    found = len(file_lines)
+    hit = sum(1 for count in file_lines.values() if count > 0)
+    rate = _clamp_rate(hit / found) if found > 0 else 0.0
+    return FileCoverageMetrics(found, hit, rate)
+
+
+def _build_cobertura_results(
+    line_hits_by_file: dict[str, dict[int, int]],
+    summary_rate_by_file: dict[str, float],
+) -> dict[str, FileCoverageMetrics]:
+    results: dict[str, FileCoverageMetrics] = {}
+    for rel_path in sorted(set(line_hits_by_file) | set(summary_rate_by_file)):
+        if rel_path in line_hits_by_file:
+            results[rel_path] = _coverage_metrics_from_line_hits(line_hits_by_file[rel_path])
+        else:
+            results[rel_path] = FileCoverageMetrics(0, 0, summary_rate_by_file[rel_path])
+    return results
 
 
 def parse_cobertura_xml(text: str, project_root: Path) -> dict[str, FileCoverageMetrics]:
@@ -253,72 +402,21 @@ def parse_cobertura_xml(text: str, project_root: Path) -> dict[str, FileCoverage
             f"Coverage XML exceeds maximum allowed size of {MAX_COVERAGE_REPORT_BYTES} bytes"
         )
     _validate_xml_declarations(text)
-
-    parser = _defused_et if _defused_et is not None else _stdlib_et
-    try:
-        root_elem = parser.fromstring(text)
-    except Exception as exc:  # noqa: BLE001 - normalize stdlib & defusedxml parse errors
-        raise CoverageReportError(f"Failed to parse Cobertura XML: {exc}") from exc
-
-    if _local_tag(root_elem.tag) != "coverage":
-        raise CoverageReportError(
-            f"Expected Cobertura <coverage> root element, got <{_local_tag(root_elem.tag)}>"
-        )
-
-    seen_sources: set[str] = set()
-    sources: list[str] = []
-    for elem in root_elem.iter():
-        if _local_tag(elem.tag) == "source" and elem.text:
-            src_text = elem.text.strip()
-            if src_text and src_text not in seen_sources:
-                seen_sources.add(src_text)
-                sources.append(src_text)
-                if len(sources) >= MAX_COBERTURA_SOURCES:
-                    break
-
+    root_elem = _parse_cobertura_root(text)
+    _validate_cobertura_root(root_elem)
+    sources = _cobertura_sources(root_elem)
     root = Path(project_root).resolve()
-    line_hits_by_file: dict[str, dict[int, int]] = {}
-    summary_rate_by_file: dict[str, float] = {}
-
-    for elem in root_elem.iter():
-        if _local_tag(elem.tag) != "class":
-            continue
-        raw_filename = elem.attrib.get("filename", "").strip()
-        if not raw_filename:
-            continue
-        rel_path = _normalize_report_path(raw_filename, root, sources=sources)
-        if rel_path is None:
-            continue
-
-        class_lines = _extract_class_lines(elem)
-        if class_lines:
-            file_lines = line_hits_by_file.setdefault(rel_path, {})
-            for line_no, hits in class_lines:
-                file_lines[line_no] = max(file_lines.get(line_no, 0), hits)
-        elif (rate := _parse_rate(elem.attrib.get("line-rate"))) is not None:
-            summary_rate_by_file[rel_path] = max(summary_rate_by_file.get(rel_path, 0.0), rate)
-
-    results: dict[str, FileCoverageMetrics] = {}
-    for rel_path in sorted(set(line_hits_by_file) | set(summary_rate_by_file)):
-        if rel_path in line_hits_by_file:
-            file_lines = line_hits_by_file[rel_path]
-            found = len(file_lines)
-            hit = sum(1 for count in file_lines.values() if count > 0)
-            rate = _clamp_rate(hit / found) if found > 0 else 0.0
-            results[rel_path] = FileCoverageMetrics(found, hit, rate)
-        else:
-            results[rel_path] = FileCoverageMetrics(0, 0, summary_rate_by_file[rel_path])
-    return results
+    line_hits_by_file, summary_rate_by_file = _collect_cobertura_coverage(
+        root_elem, root, sources
+    )
+    return _build_cobertura_results(line_hits_by_file, summary_rate_by_file)
 
 
-def load_coverage_report(
-    report_path: Path | str,
-    project_root: Path,
-) -> dict[str, FileCoverageMetrics]:
-    """Load and parse an LCOV or Cobertura XML coverage report from disk."""
-    raw = Path(report_path)
-    root = Path(project_root).resolve()
-    resolved = raw if (raw.is_absolute() or raw.exists()) else (root / raw)
+def _resolve_report_path(raw: Path, root: Path) -> Path:
+    return raw if (raw.is_absolute() or raw.exists()) else (root / raw)
+
+
+def _read_report_bytes(resolved: Path, report_path: Path | str) -> bytes:
     open_flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(resolved, open_flags)
@@ -331,7 +429,7 @@ def load_coverage_report(
             os.close(fd)
             raise
         with fh:
-            raw_bytes = fh.read(MAX_COVERAGE_REPORT_BYTES + 1)
+            return fh.read(MAX_COVERAGE_REPORT_BYTES + 1)
     except FileNotFoundError as exc:
         raise CoverageReportError(f"Coverage report file not found: {report_path}") from exc
     except IsADirectoryError as exc:
@@ -339,15 +437,28 @@ def load_coverage_report(
     except OSError as exc:
         raise CoverageReportError(f"Cannot read coverage report {report_path}: {exc}") from exc
 
+
+def _decode_report_text(raw_bytes: bytes, report_path: Path | str) -> str:
     if len(raw_bytes) > MAX_COVERAGE_REPORT_BYTES:
         raise CoverageReportError(
             f"Coverage report exceeds maximum allowed size of {MAX_COVERAGE_REPORT_BYTES} bytes: {report_path}"
         )
     try:
-        text = raw_bytes.decode("utf-8")
+        return raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise CoverageReportError(f"Cannot read coverage report {report_path}: {exc}") from exc
 
+
+def load_coverage_report(
+    report_path: Path | str,
+    project_root: Path,
+) -> dict[str, FileCoverageMetrics]:
+    """Load and parse an LCOV or Cobertura XML coverage report from disk."""
+    raw = Path(report_path)
+    root = Path(project_root).resolve()
+    resolved = _resolve_report_path(raw, root)
+    raw_bytes = _read_report_bytes(resolved, report_path)
+    text = _decode_report_text(raw_bytes, report_path)
     stripped = text.lstrip("\ufeff \t\r\n")
     if not stripped:
         raise CoverageReportError(f"Coverage report is empty: {report_path}")

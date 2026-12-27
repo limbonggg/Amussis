@@ -431,13 +431,15 @@ def reduced_coverage_entries(scan_coverage: object) -> dict[str, tuple[str, ...]
         entry = coerce_mapping(raw_entry)
         detectors = coerce_mapping(entry.get("detectors"))
         reduced_ids: list[str] = []
+        seen_ids: set[str] = set()
         for detector_id, record in detectors.items():
             detector = str(detector_id).strip()
             if (
                 detector
-                and detector not in reduced_ids
+                and detector not in seen_ids
                 and _coverage_record_is_reduced(record)
             ):
+                seen_ids.add(detector)
                 reduced_ids.append(detector)
         if reduced_ids or _coverage_record_is_reduced(entry):
             reduced[str(lang_name)] = tuple(reduced_ids)

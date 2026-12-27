@@ -41,25 +41,39 @@ See https://import-linter.readthedocs.io for config format.
 
 from __future__ import annotations
 
-import configparser
 import logging
 import os
 import re
 import shutil
 import subprocess  # nosec B404
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from amussis.base.discovery.paths import is_within
-from amussis.base.process_runner import UnsafeToolInvocationError, run_bounded
+from amussis.base.process_runner import (
+    BoundedCompletedProcess,
+    UnsafeToolInvocationError,
+    run_bounded,
+)
 from amussis.base.tool_execution_policy import TOOL_EXECUTION_REFUSED_KIND, tool_execution_refusal
 from amussis.base.output.terminal import safe_block, safe_display, strip_terminal_controls
 from amussis.languages._framework.base.types import DetectorCoverageStatus
+from amussis.languages.python.detectors.import_linter_adapter_helpers import (
+    _IMPORT_LINTER_TIMEOUT_SECONDS,
+    _directory_has_importlinter_config,
+    _execution_error_coverage,
+    _ini_config_hazard,
+    _ini_has_importlinter_section,
+    _missing_tool_coverage,
+    _parse_error_coverage,
+    _refused_coverage,
+    _startup_hook_hazard,
+    _timeout_coverage,
+    _toml_config_hazard,
+)
 from amussis.languages.python.detectors.import_linter_toml import (
-    toml_config_section,
     toml_has_importlinter_section,
 )
 
@@ -69,21 +83,9 @@ logger = logging.getLogger(__name__)
 # packages; screening/staging already refuse configs executing repo code.
 IMPORT_LINTER_CAPABILITIES = ("reads_project_config", "executes_project_tool")
 
-_IMPORT_LINTER_TIMEOUT_SECONDS = 60
 _DETAIL_LIMIT = 160
 
 _IMPORT_LINTER_COLUMNS = "10000"
-
-_BUILTIN_CONTRACT_TYPES = frozenset({
-    "forbidden",
-    "layers",
-    "independence",
-    "protected",
-    "private_modules",
-    "acyclic_siblings",
-})
-
-_STARTUP_HOOK_MODULES = ("sitecustomize", "usercustomize")
 
 _STAGING_PREFIX = "amussis-import-linter-"
 
@@ -96,29 +98,6 @@ _RESIDUAL_RISKS = (
     "a root package that is also installed in the tool's environment "
     "resolves to the installed copy rather than the scanned tree",
 )
-
-_REFUSED_REMEDIATIONS = {
-    "refused_custom_contract": (
-        "Remove `contract_types` and custom contract `type` values from the "
-        "import-linter config, or run `lint-imports` manually outside the scan."
-    ),
-    "refused_unsafe_root_package": (
-        "Use top-level package names in `root_packages` (import-linter rejects "
-        "dotted names anyway), or run `lint-imports` manually outside the scan."
-    ),
-    "refused_untrusted_tool": (
-        "Remove the repo-shipped `lint-imports` from PATH and install "
-        "import-linter outside the scanned tree."
-    ),
-    "refused_startup_hook": (
-        "Remove the top-level `sitecustomize`/`usercustomize` module from the "
-        "scanned tree, or run `lint-imports` manually outside the scan."
-    ),
-    "refused_unparseable_config": (
-        "Fix the import-linter config syntax, then rerun the scan."
-    ),
-}
-
 
 _RULE_RE = re.compile(r"^-{3,}$")
 
@@ -150,11 +129,6 @@ _FORBIDDEN_HEADER_RE = re.compile(
 
 _FIRST_LINE_NUMBER_RE = re.compile(r"l\.(\d+)")
 
-_LAYER_VIOLATION_IMPACT = (
-    "Layer and architecture contract violations are missing from this scan, so "
-    "an empty layer_violation result does not mean the contracts hold."
-)
-
 ImportLinterRunState = Literal[
     "ran",
     "no_config",
@@ -164,38 +138,6 @@ ImportLinterRunState = Literal[
     "parse_error",
     "refused",
 ]
-
-def _ini_has_importlinter_section(file_path: Path) -> bool:
-    """Whether an INI file declares an ``[importlinter]`` section."""
-    parser = configparser.ConfigParser()
-    try:
-        parser.read_string(file_path.read_text(encoding="utf-8", errors="replace"))
-    except (configparser.Error, OSError):
-        return False
-    return "importlinter" in parser.sections()
-
-def _directory_has_importlinter_config(directory: Path) -> bool:
-    """Whether ``lint-imports`` would find contracts in this directory.
-
-    import-linter reads four locations (``importlinter/cli.py``): ``setup.cfg``
-    and ``.importlinter`` (INI), ``pyproject.toml`` (``[tool.importlinter]``),
-    and ``importlinter.toml`` (flat config or ``[tool.importlinter]``).
-
-    ``setup.cfg`` and ``pyproject.toml`` exist in most projects for unrelated
-    reasons, so their *section* must be present. ``.importlinter`` and
-    ``importlinter.toml`` are dedicated files, so their presence alone counts:
-    treating an unparseable one as absent would silently restore the hole this
-    check exists to close.
-    """
-    if (directory / ".importlinter").is_file():
-        return True
-    setup_cfg = directory / "setup.cfg"
-    if setup_cfg.is_file() and _ini_has_importlinter_section(setup_cfg):
-        return True
-    pyproject = directory / "pyproject.toml"
-    if pyproject.is_file() and toml_has_importlinter_section(pyproject):
-        return True
-    return (directory / "importlinter.toml").is_file()
 
 def _find_importlinter_root(path: Path) -> Path | None:
     """Walk up from path to find the directory holding import-linter config.
@@ -240,6 +182,30 @@ def _module_to_file(module: str, config_dir: Path | None = None) -> str:
     return f"{module_path}.py"
 
 
+def _out_of_tree_path_entry(entry: str, root: Path) -> str | None:
+    if not entry or entry == ".":
+        return None
+    candidate = Path(entry)
+    if not candidate.is_absolute():
+        return None
+    try:
+        resolved_entry = candidate.resolve()
+    except OSError:
+        return None
+    if is_within(resolved_entry, root):
+        return None
+    return str(candidate)
+
+
+def _out_of_tree_path_entries(root: Path) -> list[str]:
+    entries: list[str] = []
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = _out_of_tree_path_entry(entry, root)
+        if candidate is not None:
+            entries.append(candidate)
+    return entries
+
+
 def _resolve_import_linter_command(scan_root: Path) -> str | None:
     """Absolute ``lint-imports`` path outside the scanned tree, else ``None``.
 
@@ -253,20 +219,7 @@ def _resolve_import_linter_command(scan_root: Path) -> str | None:
     the attack signal apart from a genuinely missing tool.
     """
     root = scan_root.resolve()
-    entries: list[str] = []
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        if not entry or entry == ".":
-            continue
-        candidate = Path(entry)
-        if not candidate.is_absolute():
-            continue
-        try:
-            resolved_entry = candidate.resolve()
-        except OSError:
-            continue
-        if is_within(resolved_entry, root):
-            continue
-        entries.append(str(candidate))
+    entries = _out_of_tree_path_entries(root)
     if not entries:
         return None
     found = shutil.which("lint-imports", path=os.pathsep.join(entries))
@@ -300,6 +253,22 @@ def _lint_imports_blocked_inside_scan_root(scan_root: Path) -> bool:
         return False
 
 
+def _first_recognized_ini_config(config_dir: Path) -> Path | None:
+    for filename in ("setup.cfg", ".importlinter"):
+        candidate = config_dir / filename
+        if candidate.is_file() and _ini_has_importlinter_section(candidate):
+            return candidate
+    return None
+
+
+def _first_recognized_toml_config(config_dir: Path) -> Path | None:
+    for filename in ("pyproject.toml", "importlinter.toml"):
+        candidate = config_dir / filename
+        if candidate.is_file() and toml_has_importlinter_section(candidate):
+            return candidate
+    return None
+
+
 def _select_config_file(config_dir: Path) -> Path | None:
     """The config file ``lint-imports`` would read, in its own precedence.
 
@@ -310,21 +279,15 @@ def _select_config_file(config_dir: Path) -> Path | None:
     (see ``_directory_has_importlinter_config``), and the tool reports the
     missing section itself.
     """
-    setup_cfg = config_dir / "setup.cfg"
-    if setup_cfg.is_file() and _ini_has_importlinter_section(setup_cfg):
-        return setup_cfg
-    dotfile = config_dir / ".importlinter"
-    if dotfile.is_file() and _ini_has_importlinter_section(dotfile):
-        return dotfile
-    for toml_name in ("pyproject.toml", "importlinter.toml"):
-        toml_file = config_dir / toml_name
-        if toml_file.is_file() and toml_has_importlinter_section(toml_file):
-            return toml_file
-    if dotfile.is_file():
-        return dotfile
-    importlinter_toml = config_dir / "importlinter.toml"
-    if importlinter_toml.is_file():
-        return importlinter_toml
+    selected = _first_recognized_ini_config(config_dir)
+    if selected is None:
+        selected = _first_recognized_toml_config(config_dir)
+    if selected is not None:
+        return selected
+    for filename in (".importlinter", "importlinter.toml"):
+        candidate = config_dir / filename
+        if candidate.is_file():
+            return candidate
     return None
 
 
@@ -336,102 +299,6 @@ def _read_config_bytes(file_path: Path) -> bytes | None:
         return None
 
 
-def _ini_multiline(value: str) -> list[str]:
-    """Split an INI option the way the tool's reader does, stripped.
-
-    The tool keeps a single-line value whole and splits a multi-line one on
-    newlines; stripping each line can only add refusals (whitespace never
-    makes an unsafe value safe), never remove one.
-    """
-    if "\n" in value:
-        return [line.strip() for line in value.strip().split("\n") if line.strip()]
-    cleaned = value.strip()
-    return [cleaned] if cleaned else []
-
-
-def _ini_config_hazard(text: str, filename: str) -> tuple[str, str] | None:
-    """``(reason, cause)`` refusing this INI config, or ``None`` when safe."""
-    parser = configparser.ConfigParser()
-    try:
-        parser.read_string(text)
-        if "importlinter" not in parser.sections():
-            return None
-        session = dict(parser["importlinter"])
-        custom = _ini_multiline(session.get("contract_types", ""))
-        if custom:
-            names = ", ".join(safe_display(name, limit=60) for name in custom)
-            return (
-                "refused_custom_contract",
-                f"{filename} registers custom contract_types: {names}",
-            )
-        for section in parser.sections():
-            if not section.startswith("importlinter:"):
-                continue
-            contract_type = dict(parser[section]).get("type", "").strip()
-            if contract_type and contract_type not in _BUILTIN_CONTRACT_TYPES:
-                return (
-                    "refused_custom_contract",
-                    f"{filename} uses non-builtin contract type "
-                    f"'{safe_display(contract_type, limit=60)}'",
-                )
-        for key in ("root_packages", "root_package"):
-            for name in _ini_multiline(session.get(key, "")):
-                if "." in name:
-                    return (
-                        "refused_unsafe_root_package",
-                        f"{filename} lists dotted root package "
-                        f"'{safe_display(name, limit=60)}'",
-                    )
-    except configparser.Error:
-        return ("refused_unparseable_config", f"{filename} is not parseable as INI")
-    return None
-
-
-def _toml_config_hazard(text: str, filename: str) -> tuple[str, str] | None:
-    """``(reason, cause)`` refusing this TOML config, or ``None`` when safe."""
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return ("refused_unparseable_config", f"{filename} is not parseable as TOML")
-    section = toml_config_section(data, filename)
-    if section is None:
-        return None
-    if section.get("contract_types"):
-        return (
-            "refused_custom_contract",
-            f"{filename} registers custom contract_types",
-        )
-    contracts = section.get("contracts", [])
-    if isinstance(contracts, list):
-        for contract in contracts:
-            if not isinstance(contract, dict):
-                continue
-            contract_type = contract.get("type", "")
-            if (
-                isinstance(contract_type, str)
-                and contract_type.strip()
-                and contract_type.strip() not in _BUILTIN_CONTRACT_TYPES
-            ):
-                return (
-                    "refused_custom_contract",
-                    f"{filename} uses non-builtin contract type "
-                    f"'{safe_display(contract_type.strip(), limit=60)}'",
-                )
-    for key in ("root_packages", "root_package"):
-        value = section.get(key, [])
-        names = [value] if isinstance(value, str) else value
-        if not isinstance(names, list):
-            continue
-        for name in names:
-            if isinstance(name, str) and "." in name.strip():
-                return (
-                    "refused_unsafe_root_package",
-                    f"{filename} lists dotted root package "
-                    f"'{safe_display(name.strip(), limit=60)}'",
-                )
-    return None
-
-
 def _config_hazard(config_file: Path, text: str) -> tuple[str, str] | None:
     """Dispatch to the INI or TOML hazard check, as the tool's readers do."""
     if config_file.suffix == ".toml":
@@ -439,16 +306,48 @@ def _config_hazard(config_file: Path, text: str) -> tuple[str, str] | None:
     return _ini_config_hazard(text, config_file.name)
 
 
-def _startup_hook_hazard(config_dir: Path) -> tuple[str, str] | None:
-    """Refusal when the tree ships a module the interpreter auto-imports."""
-    for name in _STARTUP_HOOK_MODULES:
-        if (config_dir / f"{name}.py").is_file() or (
-            config_dir / name / "__init__.py"
-        ).is_file():
-            return (
-                "refused_startup_hook",
-                f"repository ships a top-level `{name}` module",
-            )
+_SIBLING_CONFIG_FILENAMES = (
+    "setup.cfg",
+    ".importlinter",
+    "pyproject.toml",
+    "importlinter.toml",
+)
+
+
+def _selected_config_hazard(
+    selected_file: Path, selected_raw: bytes
+) -> tuple[str, str] | None:
+    try:
+        selected_text = selected_raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return (
+            "refused_unparseable_config",
+            f"{selected_file.name} is not valid UTF-8",
+        )
+    return _config_hazard(selected_file, selected_text)
+
+
+def _read_config_hazard(candidate: Path) -> tuple[str, str] | None:
+    raw = _read_config_bytes(candidate)
+    if raw is None:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return _config_hazard(candidate, text)
+
+
+def _sibling_config_hazard(
+    config_dir: Path, selected_file: Path
+) -> tuple[str, str] | None:
+    for filename in _SIBLING_CONFIG_FILENAMES:
+        candidate = config_dir / filename
+        if candidate == selected_file or not candidate.is_file():
+            continue
+        hazard = _read_config_hazard(candidate)
+        if hazard is not None:
+            return hazard
     return None
 
 
@@ -462,35 +361,12 @@ def _refusal_cause(
     file (in case tool-version precedence ever drifts from
     ``_select_config_file``) must all be builtin-only.
     """
-    try:
-        selected_text = selected_raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return (
-            "refused_unparseable_config",
-            f"{selected_file.name} is not valid UTF-8",
-        )
-    hazard = _config_hazard(selected_file, selected_text)
+    hazard = _selected_config_hazard(selected_file, selected_raw)
     if hazard is not None:
         return hazard
-    for filename in (
-        "setup.cfg",
-        ".importlinter",
-        "pyproject.toml",
-        "importlinter.toml",
-    ):
-        candidate = config_dir / filename
-        if candidate == selected_file or not candidate.is_file():
-            continue
-        raw = _read_config_bytes(candidate)
-        if raw is None:
-            continue
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        hazard = _config_hazard(candidate, text)
-        if hazard is not None:
-            return hazard
+    hazard = _sibling_config_hazard(config_dir, selected_file)
+    if hazard is not None:
+        return hazard
     return _startup_hook_hazard(config_dir)
 
 
@@ -536,88 +412,15 @@ class ImportLinterRunStatus:
         """
         if self.state in ("ran", "no_config"):
             return None
-
         if self.state == "missing_tool":
-            return DetectorCoverageStatus(
-                detector="layer_violation",
-                status="reduced",
-                confidence=0.6,
-                summary=(
-                    "import-linter is not installed — architecture layer contracts "
-                    "were not checked."
-                ),
-                impact=_LAYER_VIOLATION_IMPACT,
-                remediation="Install import-linter: pip install import-linter",
-                tool=self.tool,
-                reason="missing_dependency",
-            )
-
+            return _missing_tool_coverage(self.tool)
         if self.state == "timeout":
-            return DetectorCoverageStatus(
-                detector="layer_violation",
-                status="reduced",
-                confidence=0.75,
-                summary=(
-                    f"import-linter timed out after {_IMPORT_LINTER_TIMEOUT_SECONDS}s "
-                    "— architecture layer contracts were not checked this scan."
-                ),
-                impact=_LAYER_VIOLATION_IMPACT,
-                remediation="Rerun scan or run `lint-imports` manually to see why it is slow.",
-                tool=self.tool,
-                reason="timeout",
-            )
-
+            return _timeout_coverage(self.tool)
         if self.state == "parse_error":
-            detail = f" ({self.detail})" if self.detail else ""
-            return DetectorCoverageStatus(
-                detector="layer_violation",
-                status="reduced",
-                confidence=0.75,
-                summary=(
-                    "import-linter exited non-zero but its output could not be parsed "
-                    f"— layer contract breaks may exist and were not reported{detail}."
-                ),
-                impact=_LAYER_VIOLATION_IMPACT,
-                remediation=(
-                    "Run `lint-imports` manually and report its output if it looks valid."
-                ),
-                tool=self.tool,
-                reason="parse_error",
-            )
-
+            return _parse_error_coverage(self.tool, self.detail)
         if self.state == "refused":
-            reason = self.reason or "refused"
-            detail = f" ({self.detail})" if self.detail else ""
-            remediation = self.detail if reason == TOOL_EXECUTION_REFUSED_KIND and self.detail else _REFUSED_REMEDIATIONS.get(reason, "Run `lint-imports` manually outside the scan, then rerun.")
-            return DetectorCoverageStatus(
-                detector="layer_violation",
-                status="reduced",
-                confidence=0.75,
-                summary=(
-                    "import-linter refused to run rather than execute repository "
-                    "code — architecture layer contracts were not checked"
-                    f"{detail}."
-                ),
-                impact=_LAYER_VIOLATION_IMPACT,
-                remediation=remediation,
-                tool=self.tool,
-                reason=reason,
-            )
-
-        detail = f" ({self.detail})" if self.detail else ""
-        return DetectorCoverageStatus(
-            detector="layer_violation",
-            status="reduced",
-            confidence=0.75,
-            summary=(
-                f"import-linter failed to execute — architecture layer contracts "
-                f"were not checked{detail}."
-            ),
-            impact=_LAYER_VIOLATION_IMPACT,
-            remediation="Verify `lint-imports` runs manually, then rerun scan.",
-            tool=self.tool,
-            reason="execution_error",
-        )
+            return _refused_coverage(self.tool, self.detail, self.reason)
+        return _execution_error_coverage(self.tool, self.detail)
 
 @dataclass(frozen=True)
 class ImportLinterResult:
@@ -673,6 +476,33 @@ def _make_entry(
         "target_pkg": target_mod,
     }
 
+@dataclass
+class _ViolationParseState:
+    contract: str = ""
+    current_target: str = ""
+    legacy_body: bool = False
+
+
+def _has_rule_above(lines: list[str], index: int) -> bool:
+    if index == 0:
+        return False
+    return bool(_RULE_RE.match(lines[index - 1].strip()))
+
+
+def _has_rule_below(lines: list[str], index: int) -> bool:
+    if index + 1 >= len(lines):
+        return False
+    return bool(_RULE_RE.match(lines[index + 1].strip()))
+
+
+def _is_contract_heading_text(text: str) -> bool:
+    if text in _NON_CONTRACT_HEADINGS:
+        return False
+    if text.startswith("Analyzed "):
+        return False
+    return not text.endswith((" BROKEN", " KEPT"))
+
+
 def _is_contract_heading(lines: list[str], index: int) -> bool:
     """Whether ``lines[index]`` is a contract-name heading.
 
@@ -685,15 +515,76 @@ def _is_contract_heading(lines: list[str], index: int) -> bool:
     text = lines[index].strip()
     if not text or _RULE_RE.match(text):
         return False
-    if index + 1 >= len(lines) or not _RULE_RE.match(lines[index + 1].strip()):
+    if _has_rule_above(lines, index):
         return False
-    if index > 0 and _RULE_RE.match(lines[index - 1].strip()):
+    if not _has_rule_below(lines, index):
         return False
-    if text in _NON_CONTRACT_HEADINGS or text.startswith("Analyzed "):
-        return False
-    if text.endswith((" BROKEN", " KEPT")):
-        return False
-    return True
+    return _is_contract_heading_text(text)
+
+
+def _apply_report_marker(
+    lines: list[str], index: int, state: _ViolationParseState
+) -> bool:
+    line = lines[index]
+    legacy = _BROKEN_CONTRACT_RE.search(line)
+    if legacy:
+        state.contract = legacy.group(1)
+        state.current_target = ""
+        state.legacy_body = True
+        return True
+    header = _FORBIDDEN_HEADER_RE.match(line.strip())
+    if header:
+        state.current_target = header.group("upstream")
+        state.legacy_body = False
+        return True
+    if _is_contract_heading(lines, index):
+        state.contract = line.strip()
+        state.current_target = ""
+        state.legacy_body = False
+        return True
+    return False
+
+
+def _legacy_violation_entry(
+    line: str, state: _ViolationParseState, config_dir: Path | None
+) -> dict | None:
+    if not state.legacy_body or not state.contract:
+        return None
+    legacy_pair = _LEGACY_IMPORTS_RE.match(line) or _LEGACY_ARROW_RE.match(line)
+    if legacy_pair is None:
+        return None
+    return _make_entry(
+        legacy_pair.group(1),
+        legacy_pair.group(2),
+        state.contract,
+        0,
+        config_dir,
+    )
+
+
+def _violation_entry(
+    line: str, state: _ViolationParseState, config_dir: Path | None
+) -> dict | None:
+    hop = _VIOLATION_HOP_RE.match(line)
+    if hop:
+        return _make_entry(
+            hop.group("importer"),
+            hop.group("imported"),
+            state.contract,
+            _first_line_number(hop.group("lines")),
+            config_dir,
+        )
+    importer_only = _VIOLATION_IMPORTER_ONLY_RE.match(line)
+    if importer_only and state.current_target:
+        return _make_entry(
+            importer_only.group("importer"),
+            state.current_target,
+            state.contract,
+            _first_line_number(importer_only.group("lines")),
+            config_dir,
+        )
+    return _legacy_violation_entry(line, state, config_dir)
+
 
 def _parse_violations(output: str, config_dir: Path | None = None) -> list[dict]:
     """Extract violation entries from lint-imports output.
@@ -716,89 +607,39 @@ def _parse_violations(output: str, config_dir: Path | None = None) -> list[dict]
         for raw in output.splitlines()
     ]
     entries: list[dict] = []
-    contract = ""
-    current_target = ""
-    legacy_body = False
-
+    state = _ViolationParseState()
     for index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
+        if not line.strip():
             continue
-
-        legacy = _BROKEN_CONTRACT_RE.search(line)
-        if legacy:
-            contract = legacy.group(1)
-            current_target = ""
-            legacy_body = True
+        if _apply_report_marker(lines, index, state):
             continue
-
-        header = _FORBIDDEN_HEADER_RE.match(stripped)
-        if header:
-            current_target = header.group("upstream")
-            legacy_body = False
-            continue
-
-        if _is_contract_heading(lines, index):
-            contract = stripped
-            current_target = ""
-            legacy_body = False
-            continue
-
-        hop = _VIOLATION_HOP_RE.match(line)
-        if hop:
-            entries.append(
-                _make_entry(
-                    hop.group("importer"),
-                    hop.group("imported"),
-                    contract,
-                    _first_line_number(hop.group("lines")),
-                    config_dir,
-                )
-            )
-            continue
-
-        importer_only = _VIOLATION_IMPORTER_ONLY_RE.match(line)
-        if importer_only and current_target:
-            entries.append(
-                _make_entry(
-                    importer_only.group("importer"),
-                    current_target,
-                    contract,
-                    _first_line_number(importer_only.group("lines")),
-                    config_dir,
-                )
-            )
-            continue
-
-        if legacy_body and contract:
-            legacy_pair = _LEGACY_IMPORTS_RE.match(line) or _LEGACY_ARROW_RE.match(line)
-            if legacy_pair:
-                entries.append(
-                    _make_entry(
-                        legacy_pair.group(1),
-                        legacy_pair.group(2),
-                        contract,
-                        0,
-                        config_dir,
-                    )
-                )
-
+        entry = _violation_entry(line, state, config_dir)
+        if entry is not None:
+            entries.append(entry)
     return entries
 
-def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
-    """Run lint-imports and return violations plus a typed outcome.
 
-    Never collapses distinct outcomes into ``None``: a clean run returns
-    ``entries == []`` with status ``ran``, while a missing tool, a timeout,
-    an execution failure, unparseable output — and a *refused* run, where
-    the config would execute repository code — each return their own status
-    so the caller can record why the contracts were not checked.
+@dataclass(frozen=True)
+class _PreparedRun:
+    config_dir: Path
+    config_file: Path
+    config_bytes: bytes
+    lint_imports_path: str
 
-    The tool never executes with the repository as its working directory or
-    leading its import path (see the module docstring): builtin-only
-    configs run from an operator-owned staging directory with caching
-    disabled; anything else is refused, never silently cleaned.
-    """
+
+def _resolve_tool_or_refusal(config_dir: Path) -> str | ImportLinterResult:
+    lint_imports_path = _resolve_import_linter_command(config_dir)
+    if lint_imports_path is not None:
+        return lint_imports_path
+    if _lint_imports_blocked_inside_scan_root(config_dir):
+        cause = "lint-imports resolves to an executable inside the scanned tree"
+        logger.debug("import-linter: refusing to run — %s", cause)
+        return _empty_result("refused", cause, reason="refused_untrusted_tool")
+    logger.debug("import-linter: lint-imports not found — not run")
+    return _empty_result("missing_tool", "lint-imports is not on PATH")
+
+
+def _prepare_run(path: Path) -> _PreparedRun | ImportLinterResult:
     config_dir = _find_importlinter_root(path)
     if config_dir is None:
         logger.debug("import-linter: no .importlinter config found — not applicable")
@@ -823,59 +664,80 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
         logger.debug("import-linter: refusing to run — %s", cause)
         return _empty_result("refused", cause, reason=reason)
 
-    lint_imports_path = _resolve_import_linter_command(config_dir)
-    if lint_imports_path is None:
-        if _lint_imports_blocked_inside_scan_root(config_dir):
-            cause = "lint-imports resolves to an executable inside the scanned tree"
-            logger.debug("import-linter: refusing to run — %s", cause)
-            return _empty_result("refused", cause, reason="refused_untrusted_tool")
-        logger.debug("import-linter: lint-imports not found — not run")
-        return _empty_result("missing_tool", "lint-imports is not on PATH")
+    lint_imports_path = _resolve_tool_or_refusal(config_dir)
+    if isinstance(lint_imports_path, ImportLinterResult):
+        return lint_imports_path
+    return _PreparedRun(config_dir, config_file, config_bytes, lint_imports_path)
 
+
+def _stage_config(stage_dir: Path, prepared: _PreparedRun) -> None:
+    (stage_dir / _SITE_HOOK_FILENAME).write_text(
+        _staging_hook_source(prepared.config_dir.resolve()), encoding="utf-8"
+    )
+    (stage_dir / prepared.config_file.name).write_bytes(prepared.config_bytes)
+
+
+def _staging_env(stage_dir: Path) -> dict[str, str]:
+    existing_pythonpath = os.environ.get("PYTHONPATH", "")
+    return {
+        "COLUMNS": _IMPORT_LINTER_COLUMNS,
+        "PYTHONPATH": str(stage_dir)
+        + (os.pathsep + existing_pythonpath if existing_pythonpath else ""),
+    }
+
+
+def _execute_in_staging(
+    prepared: _PreparedRun, stage_dir: Path
+) -> BoundedCompletedProcess[str] | ImportLinterResult:
     try:
-        staging = tempfile.TemporaryDirectory(prefix=_STAGING_PREFIX)
+        _stage_config(stage_dir, prepared)
     except OSError as exc:
-        logger.debug("import-linter: could not create staging directory — %s", exc)
+        logger.debug("import-linter: could not stage config — %s", exc)
         return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
-    with staging:
-        stage_dir = Path(staging.name)
-        try:
-            (stage_dir / _SITE_HOOK_FILENAME).write_text(
-                _staging_hook_source(config_dir.resolve()), encoding="utf-8"
-            )
-            (stage_dir / config_file.name).write_bytes(config_bytes)
-        except OSError as exc:
-            logger.debug("import-linter: could not stage config — %s", exc)
-            return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
 
-        existing_pythonpath = os.environ.get("PYTHONPATH", "")
-        env = {"COLUMNS": _IMPORT_LINTER_COLUMNS, "PYTHONPATH": str(stage_dir) + (os.pathsep + existing_pythonpath if existing_pythonpath else "")}
-        if (consent_refusal := tool_execution_refusal(IMPORT_LINTER_CAPABILITIES)) is not None:
-            logger.debug("import-linter: %s", consent_refusal)
-            return _empty_result("refused", consent_refusal, reason=TOOL_EXECUTION_REFUSED_KIND)
-        try:
-            result = run_bounded(
-                [lint_imports_path, str(stage_dir / config_file.name), "--no-cache"],
-                capture_output=True,
-                text=True,
-                cwd=stage_dir,
-                timeout=_IMPORT_LINTER_TIMEOUT_SECONDS,
-                env=env,
-                scan_root=config_dir,
-            )
-        except FileNotFoundError as exc:
-            logger.debug("import-linter: lint-imports could not be executed — %s", exc)
-            return _empty_result("missing_tool", safe_display(str(exc), limit=_DETAIL_LIMIT))
-        except subprocess.TimeoutExpired:
-            logger.debug(
-                "import-linter: timed out after %ss", _IMPORT_LINTER_TIMEOUT_SECONDS
-            )
-            return _empty_result("timeout", residual_risks=_RESIDUAL_RISKS)
-        except (OSError, UnsafeToolInvocationError) as exc:
-            logger.debug("import-linter: execution failed — %s", exc)
-            return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
+    env = _staging_env(stage_dir)
+    if (consent_refusal := tool_execution_refusal(IMPORT_LINTER_CAPABILITIES)) is not None:
+        logger.debug("import-linter: %s", consent_refusal)
+        return _empty_result("refused", consent_refusal, reason=TOOL_EXECUTION_REFUSED_KIND)
+    try:
+        return run_bounded(
+            [
+                prepared.lint_imports_path,
+                str(stage_dir / prepared.config_file.name),
+                "--no-cache",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=stage_dir,
+            timeout=_IMPORT_LINTER_TIMEOUT_SECONDS,
+            env=env,
+            scan_root=prepared.config_dir,
+        )
+    except FileNotFoundError as exc:
+        logger.debug("import-linter: lint-imports could not be executed — %s", exc)
+        return _empty_result("missing_tool", safe_display(str(exc), limit=_DETAIL_LIMIT))
+    except subprocess.TimeoutExpired:
+        logger.debug(
+            "import-linter: timed out after %ss", _IMPORT_LINTER_TIMEOUT_SECONDS
+        )
+        return _empty_result("timeout", residual_risks=_RESIDUAL_RISKS)
+    except (OSError, UnsafeToolInvocationError) as exc:
+        logger.debug("import-linter: execution failed — %s", exc)
+        return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
 
-    if getattr(result, "output_truncated", False) is True or getattr(result, "stderr_truncated", False) is True or getattr(result, "truncated", False) is True:
+
+def _output_was_truncated(result: object) -> bool:
+    return (
+        getattr(result, "output_truncated", False) is True
+        or getattr(result, "stderr_truncated", False) is True
+        or getattr(result, "truncated", False) is True
+    )
+
+
+def _interpret_run_result(
+    result: BoundedCompletedProcess[str], config_dir: Path
+) -> ImportLinterResult:
+    if _output_was_truncated(result):
         detail = f"lint-imports output exceeded the capture cap and was truncated (exit code {result.returncode})"
         logger.debug("import-linter: truncated output — %s", detail)
         return _empty_result("parse_error", detail, residual_risks=_RESIDUAL_RISKS)
@@ -897,6 +759,40 @@ def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
     )
     logger.debug("import-linter: unparseable output — %s", detail)
     return _empty_result("parse_error", detail, residual_risks=_RESIDUAL_RISKS)
+
+
+def _run_prepared(prepared: _PreparedRun) -> ImportLinterResult:
+    try:
+        staging = tempfile.TemporaryDirectory(prefix=_STAGING_PREFIX)
+    except OSError as exc:
+        logger.debug("import-linter: could not create staging directory — %s", exc)
+        return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
+    with staging:
+        stage_dir = Path(staging.name)
+        outcome = _execute_in_staging(prepared, stage_dir)
+    if isinstance(outcome, ImportLinterResult):
+        return outcome
+    return _interpret_run_result(outcome, prepared.config_dir)
+
+
+def detect_with_import_linter_result(path: Path) -> ImportLinterResult:
+    """Run lint-imports and return violations plus a typed outcome.
+
+    Never collapses distinct outcomes into ``None``: a clean run returns
+    ``entries == []`` with status ``ran``, while a missing tool, a timeout,
+    an execution failure, unparseable output — and a *refused* run, where
+    the config would execute repository code — each return their own status
+    so the caller can record why the contracts were not checked.
+
+    The tool never executes with the repository as its working directory or
+    leading its import path (see the module docstring): builtin-only
+    configs run from an operator-owned staging directory with caching
+    disabled; anything else is refused, never silently cleaned.
+    """
+    prepared = _prepare_run(path)
+    if isinstance(prepared, ImportLinterResult):
+        return prepared
+    return _run_prepared(prepared)
 
 __all__ = [
     "ImportLinterResult",

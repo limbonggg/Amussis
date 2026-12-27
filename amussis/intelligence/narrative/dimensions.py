@@ -60,36 +60,43 @@ def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[DimensionEntr
 
     lowest: list[DimensionEntry] = []
     for strict, name, ds in ranked[:3]:
-        lenient_detectors = ds.get("detectors")
-        strict_detectors = ds.get("strict_detectors")
-        strict_failing = coerce_count(ds.get("strict_failing"))
-        use_strict = (
-            strict_failing is not None
-            and isinstance(strict_detectors, dict)
-            and isinstance(lenient_detectors, dict)
-        )
-        score_key = "strict" if use_strict else "score"
-        issues = strict_failing if use_strict else coerce_count(ds.get("failing"))
-        impact = _dominant_detector_impact(
-            dim_scores=dim_scores,
-            detectors=coerce_mapping(
-                strict_detectors if use_strict else lenient_detectors
-            ),
-            potentials=potentials,
-            score_key=score_key,
-        )
-        is_subjective = "subjective_assessment" in coerce_mapping(lenient_detectors)
-        entry: DimensionEntry = {
-            "name": name,
-            "strict": round(strict, 1),
-            "failing": issues,
-            "impact": round(impact, 1),
-        }
-        if is_subjective:
-            entry["subjective"] = True
-            entry["impact_description"] = "re-review to improve"
-        lowest.append(entry)
+        lowest.append(_lowest_dimension_entry(dim_scores, ds, name, potentials, strict))
     return lowest
+
+
+def _lowest_dimension_entry(
+    dim_scores: dict, ds: dict, name: str, potentials: dict, strict: float
+) -> DimensionEntry:
+    """Build one summary entry for a lowest strict-scoring dimension."""
+    lenient_detectors = ds.get("detectors")
+    strict_detectors = ds.get("strict_detectors")
+    strict_failing = coerce_count(ds.get("strict_failing"))
+    use_strict = (
+        strict_failing is not None
+        and isinstance(strict_detectors, dict)
+        and isinstance(lenient_detectors, dict)
+    )
+    score_key = "strict" if use_strict else "score"
+    issues = strict_failing if use_strict else coerce_count(ds.get("failing"))
+    impact = _dominant_detector_impact(
+        dim_scores=dim_scores,
+        detectors=coerce_mapping(
+            strict_detectors if use_strict else lenient_detectors
+        ),
+        potentials=potentials,
+        score_key=score_key,
+    )
+    is_subjective = "subjective_assessment" in coerce_mapping(lenient_detectors)
+    entry: DimensionEntry = {
+        "name": name,
+        "strict": round(strict, 1),
+        "failing": issues,
+        "impact": round(impact, 1),
+    }
+    if is_subjective:
+        entry["subjective"] = True
+        entry["impact_description"] = "re-review to improve"
+    return entry
 
 
 def _biggest_gap_dimensions(dim_scores: dict, state: StateModel) -> list[DimensionEntry]:
@@ -226,7 +233,19 @@ def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> DebtAn
         overall_strict = compute_health_score(dim_scores, score_key="strict")
 
     overall_gap = round(overall_lenient - overall_strict, 1)
+    trend = _debt_trend(history)
 
+    return {
+        "overall_gap": overall_gap,
+        "wontfix_count": wontfix_count,
+        "worst_dimension": worst_dim,
+        "worst_gap": round(worst_gap, 1),
+        "trend": trend,
+    }
+
+
+def _debt_trend(history: list[dict]) -> Literal["stable", "growing", "shrinking"]:
+    """Classify the lenient-minus-strict gap trend across recent scans."""
     trend: Literal["stable", "growing", "shrinking"] = "stable"
     if len(history) >= 3:
         gaps = []
@@ -240,11 +259,4 @@ def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> DebtAn
                 trend = "growing"
             elif gaps[-1] < gaps[0] - 0.5:
                 trend = "shrinking"
-
-    return {
-        "overall_gap": overall_gap,
-        "wontfix_count": wontfix_count,
-        "worst_dimension": worst_dim,
-        "worst_gap": round(worst_gap, 1),
-        "trend": trend,
-    }
+    return trend

@@ -8,6 +8,13 @@ from amussis.engine.plan_state import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
 from amussis.base.shell_quoting import quote_shell_arg
 from amussis.engine.plan_state import cluster_issue_ids
+from amussis.engine._work_queue.plan_order_clusters import (
+    _collapse_remaining_items,
+    _group_cluster_members,
+    _hoisted_manual_clusters,
+    _manual_cluster_items,
+    _queue_positions,
+)
 from amussis.engine._work_queue.types import (
     ClusterQueueItem,
     PlanClusterRef,
@@ -47,18 +54,34 @@ class _DependencyMetadata(TypedDict, total=False):
     execution_status: str
 
 
+def _deduped_dependencies(value: Any) -> list[str]:
+    """Return string dependencies in order with duplicates removed."""
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for dependency in coerce_sequence(value):
+        if isinstance(dependency, str) and dependency not in seen:
+            seen.add(dependency)
+            deduped.append(dependency)
+    return deduped
+
+
+def _optional_int(value: Any) -> int | None:
+    """Return *value* when it is an integer, excluding booleans."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
 def _dependency_metadata(cluster_data: dict[str, Any]) -> _DependencyMetadata:
     """Pass through optional persisted cluster dependency fields unchanged."""
     metadata: _DependencyMetadata = {}
     if "depends_on_clusters" in cluster_data:
-        deduped_dependencies: list[str] = []
-        for dependency in coerce_sequence(cluster_data.get("depends_on_clusters")):
-            if isinstance(dependency, str) and dependency not in deduped_dependencies:
-                deduped_dependencies.append(dependency)
-        metadata["depends_on_clusters"] = deduped_dependencies
+        metadata["depends_on_clusters"] = _deduped_dependencies(
+            cluster_data.get("depends_on_clusters")
+        )
     for key in ("dependency_order", "priority"):
-        value = cluster_data.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
+        value = _optional_int(cluster_data.get(key))
+        if value is not None:
             metadata[key] = value
     execution_status = cluster_data.get("execution_status")
     if isinstance(execution_status, str):
@@ -193,6 +216,18 @@ def filter_cluster_focus(
     ]
 
 
+def _stamp_skip_metadata(item: WorkQueueItem, skipped_map: dict[str, Any]) -> None:
+    """Stamp skip details for a skipped item."""
+    item["plan_skipped"] = True
+    skip_entry = coerce_mapping(skipped_map.get(item["id"]))
+    if not skip_entry:
+        return
+    item["plan_skip_kind"] = skip_entry.get("kind", "temporary")
+    skip_reason = skip_entry.get("reason")
+    if skip_reason:
+        item["plan_skip_reason"] = skip_reason
+
+
 def stamp_positions(items: list[WorkQueueItem], plan: PlanModel) -> None:
     """Stamp queue_position and plan_skipped metadata on each item."""
     skipped_map: dict = coerce_mapping(plan.get("skipped"))
@@ -201,13 +236,39 @@ def stamp_positions(items: list[WorkQueueItem], plan: PlanModel) -> None:
     for position, item in enumerate(items):
         item["queue_position"] = position + 1
         if item["id"] in skipped_ids:
-            item["plan_skipped"] = True
-            skip_entry = coerce_mapping(skipped_map.get(item["id"]))
-            if skip_entry:
-                item["plan_skip_kind"] = skip_entry.get("kind", "temporary")
-                skip_reason = skip_entry.get("reason")
-                if skip_reason:
-                    item["plan_skip_reason"] = skip_reason
+            _stamp_skip_metadata(item, skipped_map)
+
+
+def _cluster_summary(cluster_data: dict[str, Any], member_count: int) -> str:
+    """Return the cluster summary adjusted to the current member count."""
+    stored_desc = cluster_data.get("description") or ""
+    total_in_cluster = len(cluster_issue_ids(cluster_data))
+    if stored_desc and total_in_cluster != member_count:
+        return stored_desc.replace(str(total_in_cluster), str(member_count))
+    return stored_desc or f"{member_count} issues"
+
+
+def _cluster_command_and_autofix(
+    cluster_name: str,
+    members: list[WorkQueueItem],
+    cluster_data: dict[str, Any],
+    detector: str,
+) -> tuple[str, str | None]:
+    """Return the cluster primary command and its shared autofix hint."""
+    from amussis.engine.plan_ops import cluster_autofix_hint
+
+    action = cluster_data.get("action") or ""
+    autofix_hint = cluster_autofix_hint(cluster_data, detector=detector)
+    cluster_command = (
+        f"amussis next --cluster {quote_shell_arg(cluster_name)} --count 10"
+    )
+    if autofix_hint:
+        if not all(
+            member.get("primary_command") == autofix_hint for member in members
+        ):
+            autofix_hint = None
+        return cluster_command, autofix_hint
+    return action or cluster_command, autofix_hint
 
 
 def _build_cluster_meta(
@@ -216,32 +277,15 @@ def _build_cluster_meta(
     """Build a cluster meta-item from its member items."""
     detector = members[0].get("detector", "") if members else ""
     from amussis.engine.plan_ops import (
-        cluster_autofix_hint,
         infer_cluster_action_type,
         infer_cluster_execution_policy,
     )
 
     action_type = infer_cluster_action_type(cluster_data, detector=detector)
-
-    stored_desc = cluster_data.get("description") or ""
-    total_in_cluster = len(cluster_issue_ids(cluster_data))
-    if stored_desc and total_in_cluster != len(members):
-        summary = stored_desc.replace(str(total_in_cluster), str(len(members)))
-    else:
-        summary = stored_desc or f"{len(members)} issues"
-
-    action = cluster_data.get("action") or ""
-    autofix_hint = cluster_autofix_hint(cluster_data, detector=detector)
-    cluster_command = (
-        f"amussis next --cluster {quote_shell_arg(cluster_name)} --count 10"
+    summary = _cluster_summary(cluster_data, len(members))
+    primary_command, autofix_hint = _cluster_command_and_autofix(
+        cluster_name, members, cluster_data, detector
     )
-    if autofix_hint:
-        if not all(member.get("primary_command") == autofix_hint for member in members):
-            autofix_hint = None
-        primary_command = cluster_command
-    else:
-        primary_command = action or cluster_command
-
     estimated_impact = max(
         (m.get("estimated_impact", 0.0) for m in members), default=0.0
     )
@@ -274,6 +318,31 @@ def _build_cluster_meta(
     return cluster_item
 
 
+def _cluster_membership(clusters: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Map issue IDs to their owning cluster, preferring manual clusters."""
+    fid_to_cluster: dict[str, str] = {}
+    for name, cluster in clusters.items():
+        for issue_id in cluster_issue_ids(cluster):
+            if issue_id not in fid_to_cluster or not cluster.get("auto"):
+                fid_to_cluster[issue_id] = name
+    return fid_to_cluster
+
+
+def _build_cluster_meta_items(
+    cluster_members: dict[str, list[WorkQueueItem]],
+    clusters: dict[str, dict[str, Any]],
+) -> dict[str, WorkQueueItem]:
+    """Build meta-items for clusters with at least two queued members."""
+    meta_items: dict[str, WorkQueueItem] = {}
+    for cname, members in cluster_members.items():
+        if len(members) < 2:
+            continue
+        meta_items[cname] = _build_cluster_meta(
+            cname, members, clusters.get(cname, {})
+        )
+    return meta_items
+
+
 def collapse_clusters(items: list[WorkQueueItem], plan: PlanModel) -> list[WorkQueueItem]:
     """Replace cluster member items with single cluster meta-items.
 
@@ -288,92 +357,19 @@ def collapse_clusters(items: list[WorkQueueItem], plan: PlanModel) -> list[WorkQ
     if not clusters:
         return items
 
-    fid_to_cluster: dict[str, str] = {}
-    for name, cluster in clusters.items():
-        for issue_id in cluster_issue_ids(cluster):
-            if issue_id not in fid_to_cluster or not cluster.get("auto"):
-                fid_to_cluster[issue_id] = name
-
+    fid_to_cluster = _cluster_membership(clusters)
     if not fid_to_cluster:
         return items
 
-    cluster_members: dict[str, list[WorkQueueItem]] = {}
-    for item in items:
-        cname = fid_to_cluster.get(item.get("id", ""))
-        if cname:
-            cluster_members.setdefault(cname, []).append(item)
-
-    meta_items: dict[str, WorkQueueItem] = {}
-    for cname, members in cluster_members.items():
-        if len(members) < 2:
-            continue
-        meta_items[cname] = _build_cluster_meta(
-            cname, members, clusters.get(cname, {})
-        )
-
-    cluster_insertion_positions = {
-        name: index for index, name in enumerate(clusters)
-    }
-    queue_order = coerce_sequence(plan.get("queue_order"))
-    queue_positions: dict[str, int] = {}
-    for position, issue_id in enumerate(queue_order):
-        queue_positions.setdefault(issue_id, position)
-
-    def _manual_cluster_sort_key(name: str) -> tuple[int, int, int]:
-        priority = clusters[name].get("priority")
-        normalized_priority = priority if isinstance(priority, int) else 1_000_000
-        first_queue_position = min(
-            (
-                queue_positions[member["id"]]
-                for member in cluster_members[name]
-                if member["id"] in queue_positions
-            ),
-            default=len(queue_order),
-        )
-        return (
-            normalized_priority,
-            first_queue_position,
-            cluster_insertion_positions[name],
-        )
-
-    manual_candidates = [
-        name
-        for name, cluster in clusters.items()
-        if not cluster.get("auto") and name in cluster_members
-    ]
-    hoisted_names = sorted(
-        (
-            name
-            for name in manual_candidates
-            if isinstance(clusters[name].get("priority"), int)
-            or any(
-                member["id"] in queue_positions
-                for member in cluster_members[name]
-            )
-        ),
-        key=_manual_cluster_sort_key,
+    cluster_members = _group_cluster_members(items, fid_to_cluster)
+    meta_items = _build_cluster_meta_items(cluster_members, clusters)
+    queue_order, queue_positions = _queue_positions(plan)
+    hoisted_names = _hoisted_manual_clusters(
+        clusters, cluster_members, queue_positions, len(queue_order)
     )
     hoisted = set(hoisted_names)
-
-    seen_clusters: set[str] = set()
-    rest: list[WorkQueueItem] = []
-    for item in items:
-        cname = fid_to_cluster.get(item.get("id", ""))
-        if cname and cname in hoisted:
-            continue
-        if cname and cname in meta_items:
-            if cname not in seen_clusters:
-                seen_clusters.add(cname)
-                rest.append(meta_items[cname])
-        else:
-            rest.append(item)
-
-    manual_result: list[WorkQueueItem] = []
-    for name in hoisted_names:
-        if name in meta_items:
-            manual_result.append(meta_items[name])
-        else:
-            manual_result.extend(cluster_members[name])
+    rest = _collapse_remaining_items(items, fid_to_cluster, hoisted, meta_items)
+    manual_result = _manual_cluster_items(hoisted_names, meta_items, cluster_members)
     collapsed = manual_result + rest
     stamp_positions(collapsed, plan)
     return collapsed

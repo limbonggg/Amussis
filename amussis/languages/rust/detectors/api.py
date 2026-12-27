@@ -448,8 +448,7 @@ def _attrs_have_repr_c(attrs: str) -> bool:
     """
     lowered = attrs.lower()
     for match in _REPR_C_RE.finditer(lowered):
-        tokens = [t.strip() for t in match.group(1).split(",")]
-        if "c" in tokens:
+        if any(t.strip() == "c" for t in match.group(1).split(",")):
             return True
     return False
 

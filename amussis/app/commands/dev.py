@@ -65,9 +65,11 @@ def _normalize_extensions(values: list[str] | None) -> list[str]:
 
 def _normalize_markers(values: list[str] | None) -> list[str]:
     out: list[str] = []
+    seen: set[str] = set()
     for val in values or []:
         marker = val.strip()
-        if marker and marker not in out:
+        if marker and marker not in seen:
+            seen.add(marker)
             out.append(marker)
     return out
 

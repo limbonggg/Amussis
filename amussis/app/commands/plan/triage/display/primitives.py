@@ -18,6 +18,21 @@ from amussis.engine.plan_triage import manual_clusters_with_issues
 from amussis.engine.plan_triage import unenriched_clusters
 from ..validation.organize_rendering import _cluster_ops_since_reflect
 from amussis.engine.plan_triage import STAGE_ORDER
+from amussis.engine.plan_state import cluster_issue_ids
+
+
+def unclustered_issue_ids(
+    clusters: dict[str, Any], open_issues: dict, skipped_ids: set[str]
+) -> list[str]:
+    """Return issue IDs neither attached to any cluster nor finally skipped."""
+    all_clustered: set[str] = set()
+    for cluster in clusters.values():
+        all_clustered.update(cluster_issue_ids(cluster))
+    return [
+        issue_id
+        for issue_id in open_issues
+        if issue_id not in all_clustered and issue_id not in skipped_ids
+    ]
 
 
 def print_stage_progress(
@@ -119,4 +134,8 @@ def print_cascade_clear_feedback(
             )
         )
 
-__all__ = ["print_cascade_clear_feedback", "print_stage_progress"]
+__all__ = [
+    "print_cascade_clear_feedback",
+    "print_stage_progress",
+    "unclustered_issue_ids",
+]

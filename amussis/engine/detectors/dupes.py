@@ -7,15 +7,18 @@ Each entry contains a representative pair for display plus the full cluster memb
 from __future__ import annotations
 
 import difflib
-import math
 import os
-import sys
 import time
-from collections import Counter
 from collections.abc import Iterator
 from typing import TypeAlias, TypedDict
 
 from amussis.engine.detectors.base import FunctionInfo
+from amussis.engine.detectors.dupes_near import (
+    _candidate_positions,
+    _print_near_done_if_debug,
+    _print_near_progress_if_due,
+    _print_near_start_if_debug,
+)
 
 PairKey: TypeAlias = tuple[str, str]
 MatchedPair: TypeAlias = tuple[int, int, float, str]
@@ -24,7 +27,6 @@ _DUPES_CACHE_VERSION = 2
 _DUPES_CACHE_MAX_NEAR_PAIRS = 20_000
 _DUPES_AUTOJUNK_MIN_LINES = 80
 _DUPES_MIN_NEAR_LOC = 15
-_DUPES_MAX_LOC_RATIO = 1.5
 _TRUNCATION_PREFIX = "truncated_pair_count"
 _TRUNCATION_TOTAL_KEY = "truncated_pairs_total"
 
@@ -142,6 +144,112 @@ def _build_function_cache_map(
     return meta_by_id, index_by_id
 
 
+def _cached_function_unchanged(
+    previous: object,
+    meta: _CachedFunctionMeta,
+) -> bool:
+    if not isinstance(previous, dict):
+        return False
+    if previous.get("body_hash") != meta["body_hash"]:
+        return False
+    prev_loc = previous.get("loc")
+    return isinstance(prev_loc, int) and prev_loc == meta["loc"]
+
+
+def _changed_function_ids(
+    function_meta: dict[str, _CachedFunctionMeta],
+    cached_functions: dict[object, object],
+) -> set[str]:
+    return {
+        func_id
+        for func_id, meta in function_meta.items()
+        if not _cached_function_unchanged(cached_functions.get(func_id), meta)
+    }
+
+
+def _cached_payload(
+    cache: dict[str, object],
+    threshold: float,
+) -> tuple[dict[object, object], list[object]] | None:
+    if cache.get("version") != _DUPES_CACHE_VERSION:
+        return None
+    cached_threshold = cache.get("threshold")
+    if not isinstance(cached_threshold, int | float):
+        return None
+    if float(cached_threshold) != float(threshold):
+        return None
+    cached_functions = cache.get("functions")
+    cached_near_pairs = cache.get("near_pairs")
+    if not isinstance(cached_functions, dict) or not isinstance(cached_near_pairs, list):
+        return None
+    return cached_functions, cached_near_pairs
+
+
+def _valid_cached_pair_fields(
+    raw_pair: object,
+    changed_ids: set[str],
+) -> tuple[str, str, float] | None:
+    if not isinstance(raw_pair, dict):
+        return None
+    left_id = raw_pair.get("a")
+    right_id = raw_pair.get("b")
+    similarity = raw_pair.get("similarity")
+    if (
+        not isinstance(left_id, str)
+        or not isinstance(right_id, str)
+        or not isinstance(similarity, int | float)
+    ):
+        return None
+    if left_id in changed_ids or right_id in changed_ids:
+        return None
+    return left_id, right_id, float(similarity)
+
+
+def _cached_pair_endpoints(
+    left_id: str,
+    right_id: str,
+    index_by_id: dict[str, int],
+) -> tuple[int, int] | None:
+    left_idx = index_by_id.get(left_id)
+    right_idx = index_by_id.get(right_id)
+    if left_idx is None or right_idx is None or left_idx == right_idx:
+        return None
+    return left_idx, right_idx
+
+
+def _restore_reusable_pairs(
+    *,
+    cached_near_pairs: list[object],
+    changed_ids: set[str],
+    functions: list[FunctionInfo],
+    index_by_id: dict[str, int],
+    seen_pairs: set[PairKey],
+) -> list[MatchedPair]:
+    reusable_pairs: list[MatchedPair] = []
+    for raw_pair in cached_near_pairs:
+        fields = _valid_cached_pair_fields(raw_pair, changed_ids)
+        if fields is None:
+            continue
+        left_id, right_id, similarity = fields
+        endpoints = _cached_pair_endpoints(left_id, right_id, index_by_id)
+        if endpoints is None:
+            continue
+        left_idx, right_idx = endpoints
+        left_fn = functions[left_idx]
+        right_fn = functions[right_idx]
+        if (
+            _overlapping_source_spans(left_fn, right_fn)
+            or left_fn.body_hash == right_fn.body_hash
+        ):
+            continue
+        pair_key = _pair_key(left_fn, right_fn)
+        if pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+        reusable_pairs.append((left_idx, right_idx, similarity, "near-duplicate"))
+    return reusable_pairs
+
+
 def _load_cached_near_pairs(
     *,
     cache: dict[str, object],
@@ -156,68 +264,18 @@ def _load_cached_near_pairs(
     Returns ``([], None)`` when cache is missing/incompatible, signaling that
     near-duplicate pass should run in full mode.
     """
-    if cache.get("version") != _DUPES_CACHE_VERSION:
+    payload = _cached_payload(cache, threshold)
+    if payload is None:
         return [], None
-
-    cached_threshold = cache.get("threshold")
-    if not isinstance(cached_threshold, int | float):
-        return [], None
-    if float(cached_threshold) != float(threshold):
-        return [], None
-
-    cached_functions = cache.get("functions")
-    cached_near_pairs = cache.get("near_pairs")
-    if not isinstance(cached_functions, dict) or not isinstance(cached_near_pairs, list):
-        return [], None
-
-    changed_ids: set[str] = set()
-    for func_id, meta in function_meta.items():
-        previous = cached_functions.get(func_id)
-        if not isinstance(previous, dict):
-            changed_ids.add(func_id)
-            continue
-        if previous.get("body_hash") != meta["body_hash"]:
-            changed_ids.add(func_id)
-            continue
-        prev_loc = previous.get("loc")
-        if not isinstance(prev_loc, int):
-            changed_ids.add(func_id)
-            continue
-        if prev_loc != meta["loc"]:
-            changed_ids.add(func_id)
-
-    reusable_pairs: list[MatchedPair] = []
-    for raw_pair in cached_near_pairs:
-        if not isinstance(raw_pair, dict):
-            continue
-        left_id = raw_pair.get("a")
-        right_id = raw_pair.get("b")
-        similarity = raw_pair.get("similarity")
-        if (
-            not isinstance(left_id, str)
-            or not isinstance(right_id, str)
-            or not isinstance(similarity, int | float)
-        ):
-            continue
-        if left_id in changed_ids or right_id in changed_ids:
-            continue
-        left_idx = index_by_id.get(left_id)
-        right_idx = index_by_id.get(right_id)
-        if left_idx is None or right_idx is None or left_idx == right_idx:
-            continue
-
-        left_fn = functions[left_idx]
-        right_fn = functions[right_idx]
-        if _overlapping_source_spans(left_fn, right_fn):
-            continue
-        if left_fn.body_hash == right_fn.body_hash:
-            continue
-        pair_key = _pair_key(left_fn, right_fn)
-        if pair_key in seen_pairs:
-            continue
-        seen_pairs.add(pair_key)
-        reusable_pairs.append((left_idx, right_idx, float(similarity), "near-duplicate"))
-
+    cached_functions, cached_near_pairs = payload
+    changed_ids = _changed_function_ids(function_meta, cached_functions)
+    reusable_pairs = _restore_reusable_pairs(
+        cached_near_pairs=cached_near_pairs,
+        changed_ids=changed_ids,
+        functions=functions,
+        index_by_id=index_by_id,
+        seen_pairs=seen_pairs,
+    )
     return reusable_pairs, changed_ids
 
 
@@ -262,6 +320,25 @@ def _store_dupes_cache(
     )
 
 
+def _exact_pairs_for_hash_group(
+    idxs: list[int],
+    functions: list[FunctionInfo],
+    seen_pairs: set[PairKey],
+) -> list[MatchedPair]:
+    pairs: list[MatchedPair] = []
+    for i_pos, left_idx in enumerate(idxs):
+        for j_pos in range(i_pos + 1, len(idxs)):
+            right_idx = idxs[j_pos]
+            if _overlapping_source_spans(functions[left_idx], functions[right_idx]):
+                continue
+            pair_key = _pair_key(functions[left_idx], functions[right_idx])
+            if pair_key in seen_pairs:
+                continue
+            seen_pairs.add(pair_key)
+            pairs.append((left_idx, right_idx, 1.0, "exact"))
+    return pairs
+
+
 def _collect_exact_duplicate_pairs(
     functions: list[FunctionInfo],
     seen_pairs: set[PairKey],
@@ -273,210 +350,162 @@ def _collect_exact_duplicate_pairs(
 
     exact_pairs: list[MatchedPair] = []
     for idxs in by_hash.values():
-        if len(idxs) < 2:
-            continue
-        for i_pos in range(len(idxs)):
-            for j_pos in range(i_pos + 1, len(idxs)):
-                left_idx = idxs[i_pos]
-                right_idx = idxs[j_pos]
-                if _overlapping_source_spans(functions[left_idx], functions[right_idx]):
-                    continue
-                pair_key = _pair_key(functions[left_idx], functions[right_idx])
-                if pair_key in seen_pairs:
-                    continue
-                seen_pairs.add(pair_key)
-                exact_pairs.append((left_idx, right_idx, 1.0, "exact"))
+        if len(idxs) >= 2:
+            exact_pairs.extend(_exact_pairs_for_hash_group(idxs, functions, seen_pairs))
     return exact_pairs
 
 
-def _prefix_length(line_count: int, threshold: float) -> int:
-    """Occurrence tokens in the multiset prefix index for one function.
+class _NearPassCounters:
+    __slots__ = ("candidates", "ratio_calls", "pruned_by_length")
 
-    ``SequenceMatcher.ratio()`` is ``2*M/(a+b)`` where ``M`` matches, so a
-    pair of lengths ``a, b`` reaching threshold ``t`` shares at least
-    ``ceil(t*(a+b)/2)`` matched lines. The classic prefix filter (fixed
-    global token order over *occurrence* tokens ``(line, k)``) then
-    guarantees the two indexed prefixes share a token when each side
-    indexes ``len - ceil(t*len/2) + 1`` tokens: for every feasible pair,
-    ``plen(a) + plen(b) = a + b - (ceil(ta/2) + ceil(tb/2)) + 2`` exceeds
-    ``a + b - ceil(t*(a+b)/2)`` because ``ceil(x) + ceil(y) <=
-    ceil(x+y) + 1``, so the pigeonhole bound ``plen(a)+plen(b) >
-    (a - overlap) + (b - overlap)`` holds for unequal lengths too. A
-    per-side ``t*len`` overlap bound under-indexes the longer body and
-    is unsound (verified exhaustively over length pairs 1..300).
-    """
-    if line_count <= 0:
-        return 0
-    return line_count - math.ceil(threshold * line_count / 2.0) + 1
+    def __init__(self) -> None:
+        self.candidates = 0
+        self.ratio_calls = 0
+        self.pruned_by_length = 0
 
 
-def _ascending_doc_positions(
-    large_idx: list[tuple[int, FunctionInfo]],
-) -> list[int]:
-    """Positions sorted by function index (discovery order)."""
-    return sorted(range(len(large_idx)), key=lambda pos: large_idx[pos][0])
-
-
-def _iter_near_pair_positions(
-    large_idx: list[tuple[int, FunctionInfo]],
-    active_indices: set[int] | None,
-) -> Iterator[tuple[int, int]]:
-    """Yield near-pass candidate positions ``(left, right)`` with ``left < right``.
-
-    The LOC window matches the full pass: a pair is eligible when the larger
-    function is at most 1.5x the smaller one. In incremental mode only pairs
-    touching an active (changed) function are yielded, so unchanged pairs never
-    reach ``_pair_key`` or the similarity matcher.
-
-    Kept as the reference enumeration; ``_collect_near_duplicate_pairs``
-    pre-filters through ``_candidate_positions`` and only touches this
-    iterator for the short-body tail the multiset filter cannot prove.
-    """
-    if active_indices is None:
-        for left in range(len(large_idx)):
-            loc_left = large_idx[left][1].loc
-            for right in range(left + 1, len(large_idx)):
-                if large_idx[right][1].loc > loc_left * 1.5:
-                    break
-                yield left, right
-        return
-
-    active_positions = [
-        pos for pos, (idx, _fn) in enumerate(large_idx) if idx in active_indices
+def _near_pass_candidates(
+    functions: list[FunctionInfo],
+) -> list[tuple[int, FunctionInfo]]:
+    candidates = [
+        (idx, fn) for idx, fn in enumerate(functions) if fn.loc >= _DUPES_MIN_NEAR_LOC
     ]
-    for left in active_positions:
-        loc_left = large_idx[left][1].loc
-        for right in range(left + 1, len(large_idx)):
-            if large_idx[right][1].loc > loc_left * 1.5:
-                break
-            yield left, right
-        for right in range(left - 1, -1, -1):
-            idx_right, fn_right = large_idx[right]
-            if fn_right.loc * 1.5 < loc_left:
-                break
-            # Two active endpoints are emitted by the lower position's forward
-            # scan; yielding them here too would duplicate the pair.
-            if idx_right in active_indices:
-                continue
-            yield right, left
+    candidates.sort(
+        key=lambda item: (
+            item[1].loc,
+            item[1].file,
+            item[1].name,
+            int(item[1].line),
+        )
+    )
+    return candidates
 
 
-def _candidate_positions(
+def _near_pair_length_ok(
+    normalized_line_counts: list[int],
+    idx_a: int,
+    idx_b: int,
+    threshold: float,
+) -> bool:
+    len_a = normalized_line_counts[idx_a]
+    len_b = normalized_line_counts[idx_b]
+    if not len_a or not len_b:
+        return False
+    max_possible = (2 * min(len_a, len_b)) / (len_a + len_b)
+    return not (max_possible < threshold)
+
+
+def _near_match_ratio(
+    lines_a: list[str],
+    lines_b: list[str],
+    threshold: float,
+) -> tuple[bool, float | None]:
+    """Return ``(ratio_called, accepted_ratio)`` for one candidate pair."""
+    matcher = difflib.SequenceMatcher(
+        None,
+        lines_a,
+        lines_b,
+        autojunk=(
+            len(lines_a) >= _DUPES_AUTOJUNK_MIN_LINES
+            and len(lines_b) >= _DUPES_AUTOJUNK_MIN_LINES
+        ),
+    )
+    if matcher.real_quick_ratio() < threshold:
+        return False, None
+    if matcher.quick_ratio() < threshold:
+        return False, None
+    ratio = matcher.ratio()
+    if ratio >= threshold:
+        return True, ratio
+    return True, None
+
+
+def _evaluate_near_pair(
+    *,
+    fn_a: FunctionInfo,
+    fn_b: FunctionInfo,
+    idx_a: int,
+    idx_b: int,
+    pair_key: PairKey,
+    normalized_lines: list[list[str]],
+    normalized_line_counts: list[int],
+    threshold: float,
+    seen_pairs: set[PairKey],
+    counters: _NearPassCounters,
+) -> MatchedPair | None:
+    if _overlapping_source_spans(fn_a, fn_b):
+        return None
+    if pair_key in seen_pairs or fn_a.body_hash == fn_b.body_hash:
+        return None
+    if not _near_pair_length_ok(normalized_line_counts, idx_a, idx_b, threshold):
+        counters.pruned_by_length += 1
+        return None
+    ratio_called, ratio = _near_match_ratio(
+        normalized_lines[idx_a], normalized_lines[idx_b], threshold
+    )
+    if ratio_called:
+        counters.ratio_calls += 1
+    if ratio is None:
+        return None
+    seen_pairs.add(pair_key)
+    return (idx_a, idx_b, ratio, "near-duplicate")
+
+
+def _scan_near_candidates(
     large_idx: list[tuple[int, FunctionInfo]],
     normalized_lines: list[list[str]],
+    normalized_line_counts: list[int],
     threshold: float,
     *,
+    seen_pairs: set[PairKey],
     active_indices: set[int] | None,
-) -> Iterator[tuple[int, int]]:
-    """Yield exactly the pairs ``_iter_near_pair_positions`` would yield and
-    that can still reach ``threshold`` after the multiset prefix filter.
-
-    A pair reaching the threshold has at least ``ceil(t*(a+b)/2)`` matched
-    lines by the ``ratio() = 2*M/(a+b)`` identity; the concatenated
-    multiset-prefix argument then guarantees the two functions share at
-    least one line inside each side's indexed prefix, which the inverted
-    index below turns into candidate generation. Pairs where either side
-    has an empty prefix (``t`` near 1) fall back to full enumeration so
-    the filter stays sound at every threshold, and the 1.5x LOC window
-    plus length-ratio prune are preserved verbatim from the reference.
-
-    The index expands each body to occurrence tokens ``(line, k)`` —
-    the k-th occurrence of a line — ordered by corpus frequency
-    (rarest line first, then occurrence number); the prefix bound holds
-    under any fixed global token order, and rarest-first keeps posting
-    lists short on templated corpora where skeleton lines saturate
-    every body. A pair sharing no prefix occurrence token has multiset
-    overlap below the threshold requirement, so ``SequenceMatcher``
-    never runs on it. Bodies with an empty normalized text contribute
-    no tokens and no candidates (the collector's length prune excludes
-    them too).
-    """
-    active_positions = (
-        None
-        if active_indices is None
-        else {
-            pos
-            for pos, (idx, _fn) in enumerate(large_idx)
-            if idx in active_indices
-        }
-    )
-    counts = [len(normalized_lines[idx]) for idx, _fn in large_idx]
-    if threshold < 0 or any(count == 0 for count in counts):
-        # A non-positive threshold admits every in-band pair (the bound
-        # degenerates), and an empty body has no tokens to index; both
-        # fall back to the reference enumeration, which the collector's
-        # own prunes then handle exactly as before.
-        yield from _iter_near_pair_positions(large_idx, active_indices)
-        return
-
-    frequency: Counter[str] = Counter()
-    for idx, _fn in large_idx:
-        frequency.update(normalized_lines[idx])
-
-    def occurrence_tokens(lines: list[str]) -> list[tuple[str, int]]:
-        seen: Counter[str] = Counter()
-        tokens: list[tuple[str, int]] = []
-        for line in lines:
-            seen[line] += 1
-            tokens.append((line, seen[line]))
-        return tokens
-
-    prefixes: list[tuple[tuple[str, int], ...]] = []
-    for idx, _fn in large_idx:
-        lines = normalized_lines[idx]
-        plen = _prefix_length(len(lines), threshold)
-        ordered = sorted(
-            occurrence_tokens(lines),
-            key=lambda token: (frequency[token[0]], token[0], token[1]),
+    debug: bool,
+    debug_every: int,
+    near_start: float,
+    counters: _NearPassCounters,
+) -> list[MatchedPair]:
+    near_pairs: list[MatchedPair] = []
+    last_left: int | None = None
+    for i_pos, j_pos in sorted(
+        _candidate_positions(
+            large_idx, normalized_lines, threshold, active_indices=active_indices
         )
-        prefixes.append(tuple(ordered[:plen]))
+    ):
+        if i_pos != last_left:
+            _print_near_progress_if_due(
+                debug=debug,
+                last_left=last_left,
+                debug_every=debug_every,
+                total=len(large_idx),
+                candidates=counters.candidates,
+                ratio_calls=counters.ratio_calls,
+                matches=len(near_pairs),
+                near_start=near_start,
+            )
+            last_left = i_pos
+        idx_a, fn_a = large_idx[i_pos]
+        idx_b, fn_b = large_idx[j_pos]
+        counters.candidates += 1
 
-    postings: dict[tuple[str, int], list[int]] = {}
-    for pos, prefix in enumerate(prefixes):
-        for token in prefix:
-            postings.setdefault(token, []).append(pos)
-
-    emitted: set[tuple[int, int]] = set()
-
-    def _probe(left: int, probes: list[int]) -> Iterator[tuple[int, int]]:
-        left_fn = large_idx[left][1]
-        left_count = counts[left]
-        for right in probes:
-            if right == left:
-                continue
-            right_fn = large_idx[right][1]
-            pair = (left, right) if left < right else (right, left)
-            if pair in emitted:
-                continue
-            if max(left_fn.loc, right_fn.loc) > _DUPES_MAX_LOC_RATIO * min(
-                left_fn.loc, right_fn.loc
-            ):
-                continue
-            right_count = counts[right]
-            if (
-                2 * min(left_count, right_count)
-                < math.ceil(threshold * (left_count + right_count))
-            ):
-                continue
-            emitted.add(pair)
-            yield pair
-
-    if active_positions is None:
-        for token, positions in postings.items():
-            yield from _probe(positions[0], positions)
-            for left in positions[1:]:
-                yield from _probe(left, positions)
-    else:
-        # Incremental mode: probe only from changed functions, so an
-        # unchanged pair never reaches the matcher even when its tokens
-        # are ubiquitous skeleton lines.
-        for left in _ascending_doc_positions(large_idx):
-            if left not in active_positions:
-                continue
-            probes: set[int] = set()
-            for token in prefixes[left]:
-                probes.update(postings[token])
-            yield from _probe(left, sorted(probes))
+        # Incremental iteration yielded only pairs touching an active
+        # (changed/fingerprint) function, so the active gate already ran
+        # before this pair key is built.
+        pair_key = _pair_key(fn_a, fn_b)
+        matched = _evaluate_near_pair(
+            fn_a=fn_a,
+            fn_b=fn_b,
+            idx_a=idx_a,
+            idx_b=idx_b,
+            pair_key=pair_key,
+            normalized_lines=normalized_lines,
+            normalized_line_counts=normalized_line_counts,
+            threshold=threshold,
+            seen_pairs=seen_pairs,
+            counters=counters,
+        )
+        if matched is not None:
+            near_pairs.append(matched)
+    return near_pairs
 
 
 def _collect_near_duplicate_pairs(
@@ -491,104 +520,37 @@ def _collect_near_duplicate_pairs(
     """Collect near-duplicate pairs using SequenceMatcher with pruning."""
     if active_indices is not None and not active_indices:
         return []
-    large_idx = [
-        (idx, fn) for idx, fn in enumerate(functions) if fn.loc >= _DUPES_MIN_NEAR_LOC
-    ]
-    large_idx.sort(
-        key=lambda item: (
-            item[1].loc,
-            item[1].file,
-            item[1].name,
-            int(item[1].line),
-        )
-    )
+    large_idx = _near_pass_candidates(functions)
     normalized_lines = [fn.normalized.splitlines() for fn in functions]
     normalized_line_counts = [len(lines) for lines in normalized_lines]
-
-    near_pairs: list[MatchedPair] = []
-    near_candidates = 0
-    near_ratio_calls = 0
-    near_pruned_by_length = 0
+    counters = _NearPassCounters()
     near_start = time.perf_counter()
-
-    if debug:
-        print(
-            f"[dupes] start near pass: total_functions={len(functions)} "
-            f"candidates_by_loc={len(large_idx)} threshold={threshold:.2f}",
-            file=sys.stderr,
-        )
-
-    last_left: int | None = None
-    for i_pos, j_pos in sorted(
-        _candidate_positions(
-            large_idx, normalized_lines, threshold, active_indices=active_indices
-        )
-    ):
-        if i_pos != last_left:
-            if (
-                debug
-                and last_left is not None
-                and last_left
-                and last_left % debug_every == 0
-            ):
-                elapsed = time.perf_counter() - near_start
-                print(
-                    f"[dupes] progress i={last_left}/{len(large_idx)} "
-                    f"candidate_pairs={near_candidates} "
-                    f"ratio_calls={near_ratio_calls} "
-                    f"matches={len(near_pairs)} elapsed={elapsed:.2f}s",
-                    file=sys.stderr,
-                )
-            last_left = i_pos
-        idx_a, fn_a = large_idx[i_pos]
-        idx_b, fn_b = large_idx[j_pos]
-        near_candidates += 1
-
-        # Incremental iteration yielded only pairs touching an active
-        # (changed/fingerprint) function, so the active gate already ran
-        # before this pair key is built.
-        pair_key = _pair_key(fn_a, fn_b)
-        if _overlapping_source_spans(fn_a, fn_b):
-            continue
-        if pair_key in seen_pairs or fn_a.body_hash == fn_b.body_hash:
-            continue
-
-        len_a = normalized_line_counts[idx_a]
-        len_b = normalized_line_counts[idx_b]
-        if not len_a or not len_b:
-            near_pruned_by_length += 1
-            continue
-        max_possible = (2 * min(len_a, len_b)) / (len_a + len_b)
-        if max_possible < threshold:
-            near_pruned_by_length += 1
-            continue
-
-        matcher = difflib.SequenceMatcher(
-            None,
-            normalized_lines[idx_a],
-            normalized_lines[idx_b],
-            autojunk=len_a >= _DUPES_AUTOJUNK_MIN_LINES and len_b >= _DUPES_AUTOJUNK_MIN_LINES,
-        )
-        if matcher.real_quick_ratio() < threshold:
-            continue
-        if matcher.quick_ratio() < threshold:
-            continue
-
-        near_ratio_calls += 1
-        ratio = matcher.ratio()
-        if ratio >= threshold:
-            seen_pairs.add(pair_key)
-            near_pairs.append((idx_a, idx_b, ratio, "near-duplicate"))
-
-    if debug:
-        elapsed = time.perf_counter() - near_start
-        print(
-            f"[dupes] done near pass: candidate_pairs={near_candidates} "
-            f"ratio_calls={near_ratio_calls} pruned_by_length={near_pruned_by_length} "
-            f"matches={len(near_pairs)} elapsed={elapsed:.2f}s",
-            file=sys.stderr,
-        )
-
+    _print_near_start_if_debug(
+        debug=debug,
+        total_functions=len(functions),
+        candidates_by_loc=len(large_idx),
+        threshold=threshold,
+    )
+    near_pairs = _scan_near_candidates(
+        large_idx,
+        normalized_lines,
+        normalized_line_counts,
+        threshold,
+        seen_pairs=seen_pairs,
+        active_indices=active_indices,
+        debug=debug,
+        debug_every=debug_every,
+        near_start=near_start,
+        counters=counters,
+    )
+    _print_near_done_if_debug(
+        debug=debug,
+        candidates=counters.candidates,
+        ratio_calls=counters.ratio_calls,
+        pruned_by_length=counters.pruned_by_length,
+        matches=len(near_pairs),
+        near_start=near_start,
+    )
     return near_pairs
 
 
@@ -600,6 +562,72 @@ def _member_order_key(fn: FunctionInfo) -> tuple[str, str, int]:
 def _member_order_key_dict(member: DuplicateMember) -> tuple[str, str, int]:
     """Total order over a serialized duplicate member."""
     return (member["file"], member["name"], int(member["line"]))
+
+
+def _duplicate_member(functions: list[FunctionInfo], idx: int) -> DuplicateMember:
+    fn = functions[idx]
+    return {
+        "file": fn.file,
+        "name": fn.name,
+        "line": fn.line,
+        "loc": fn.loc,
+    }
+
+
+def _iter_cluster_pair_choices(
+    cluster: list[int],
+    pair_lookup: dict[int, dict[int, tuple[float, str]]],
+    functions: list[FunctionInfo],
+) -> Iterator[tuple[float, PairKey, str, int, int]]:
+    for left in cluster:
+        for right, (similarity, kind) in pair_lookup.get(left, {}).items():
+            if right not in cluster:
+                continue
+            left_id = _function_identity(functions[left])
+            right_id = _function_identity(functions[right])
+            pair_key: PairKey = (
+                (left_id, right_id) if left_id <= right_id else (right_id, left_id)
+            )
+            yield similarity, pair_key, kind, left, right
+
+
+def _pair_choice_is_better(
+    similarity: float,
+    pair_key: PairKey,
+    best_similarity: float,
+    best_key: PairKey | None,
+) -> bool:
+    if similarity < best_similarity:
+        return False
+    if similarity == best_similarity and best_key is not None:
+        return pair_key < best_key
+    return True
+
+
+def _best_cluster_pair(
+    cluster: list[int],
+    pair_lookup: dict[int, dict[int, tuple[float, str]]],
+    functions: list[FunctionInfo],
+) -> tuple[int, int, float, str]:
+    best_similarity = 0.0
+    best_kind = "near-duplicate"
+    best_a = best_b = cluster[0]
+    best_key: PairKey | None = None
+    for similarity, pair_key, kind, left, right in _iter_cluster_pair_choices(
+        cluster, pair_lookup, functions
+    ):
+        if not _pair_choice_is_better(
+            similarity, pair_key, best_similarity, best_key
+        ):
+            continue
+        best_similarity = similarity
+        best_kind = kind
+        best_key = pair_key
+        if _member_order_key(functions[left]) <= _member_order_key(functions[right]):
+            best_a, best_b = left, right
+        else:
+            best_a, best_b = right, left
+    return best_a, best_b, best_similarity, best_kind
 
 
 def _build_duplicate_entries(
@@ -615,42 +643,11 @@ def _build_duplicate_entries(
 
     entries: list[DuplicateEntry] = []
     for cluster in clusters:
-        best_similarity = 0.0
-        best_kind = "near-duplicate"
-        best_a = best_b = cluster[0]
-        best_key: tuple[str, str] | None = None
-        for left in cluster:
-            for right, (similarity, kind) in pair_lookup.get(left, {}).items():
-                if right not in cluster:
-                    continue
-                left_id = _function_identity(functions[left])
-                right_id = _function_identity(functions[right])
-                pair_key: PairKey = (
-                    (left_id, right_id) if left_id <= right_id else (right_id, left_id)
-                )
-                if similarity < best_similarity:
-                    continue
-                if similarity == best_similarity and best_key is not None:
-                    if pair_key >= best_key:
-                        continue
-                best_similarity = similarity
-                best_kind = kind
-                best_key = pair_key
-                if _member_order_key(functions[left]) <= _member_order_key(
-                    functions[right]
-                ):
-                    best_a, best_b = left, right
-                else:
-                    best_a, best_b = right, left
-
-        fn_a, fn_b = functions[best_a], functions[best_b]
+        best_a, best_b, best_similarity, best_kind = _best_cluster_pair(
+            cluster, pair_lookup, functions
+        )
         members: list[DuplicateMember] = [
-            {
-                "file": functions[idx].file,
-                "name": functions[idx].name,
-                "line": functions[idx].line,
-                "loc": functions[idx].loc,
-            }
+            _duplicate_member(functions, idx)
             for idx in sorted(
                 cluster,
                 key=lambda idx: (
@@ -661,18 +658,8 @@ def _build_duplicate_entries(
         ]
         entries.append(
             {
-                "fn_a": {
-                    "file": fn_a.file,
-                    "name": fn_a.name,
-                    "line": fn_a.line,
-                    "loc": fn_a.loc,
-                },
-                "fn_b": {
-                    "file": fn_b.file,
-                    "name": fn_b.name,
-                    "line": fn_b.line,
-                    "loc": fn_b.loc,
-                },
+                "fn_a": _duplicate_member(functions, best_a),
+                "fn_b": _duplicate_member(functions, best_b),
                 "similarity": round(best_similarity, 3),
                 "kind": best_kind,
                 "cluster_size": len(cluster),

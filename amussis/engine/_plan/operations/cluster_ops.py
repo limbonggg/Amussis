@@ -145,7 +145,9 @@ def add_to_cluster(
     ensure_plan_defaults(plan)
     cluster = _cluster_or_raise(plan, cluster_name)
     member_ids: list[str] = cluster["issue_ids"]
+    member_set = set(member_ids)
     queue_order: list[str] = coerce_sequence(plan["queue_order"])
+    queue_set = set(queue_order)
     is_manual = not cluster.get("auto")
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     skipped_map = coerce_mapping(plan["skipped"])
@@ -153,8 +155,9 @@ def add_to_cluster(
     count = 0
     now = utc_now()
     for fid in issue_ids:
-        if fid not in member_ids:
+        if fid not in member_set:
             member_ids.append(fid)
+            member_set.add(fid)
             count += 1
         if is_manual and fid not in protected_ids:
             pending = skipped_map.get(fid)
@@ -165,9 +168,10 @@ def add_to_cluster(
             is_manual
             and fid not in protected_ids
             and fid not in skipped_ids
-            and fid not in queue_order
+            and fid not in queue_set
         ):
             queue_order.append(fid)
+            queue_set.add(fid)
         _upsert_cluster_override(
             plan,
             fid,
@@ -193,12 +197,23 @@ def remove_from_cluster(
     cluster = _cluster_or_raise(plan, cluster_name)
     member_ids: list[str] = cluster["issue_ids"]
     removed_ids = set(issue_ids)
+    remove_counts: dict[str, int] = {}
+    for fid in issue_ids:
+        remove_counts[fid] = remove_counts.get(fid, 0) + 1
     now = utc_now()
     count = 0
+    if remove_counts:
+        kept_members: list[str] = []
+        for fid in member_ids:
+            remaining = remove_counts.get(fid, 0)
+            if remaining > 0:
+                remove_counts[fid] = remaining - 1
+                count += 1
+            else:
+                kept_members.append(fid)
+        if count:
+            member_ids[:] = kept_members
     for fid in issue_ids:
-        if fid in member_ids:
-            member_ids.remove(fid)
-            count += 1
         _clear_cluster_override(
             plan,
             fid,

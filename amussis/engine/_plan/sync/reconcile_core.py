@@ -445,15 +445,13 @@ def _restore_sibling_kept_memberships(
         # fight it forever (mirrors _restore_reappeared's auto skip).
         if cluster.get("auto"):
             continue
-        current = [
-            fid
-            for fid in coerce_sequence(cluster.get("issue_ids"))
-            if isinstance(fid, str)
-        ]
+        raw_ids = coerce_sequence(cluster.get("issue_ids"))
+        current = [fid for fid in raw_ids if isinstance(fid, str)]
+        current_set = set(current)
         restored = [
             fid
             for fid in members
-            if fid not in current
+            if fid not in current_set
             and id_kept_from_other_language(
                 state,
                 fid,
@@ -463,8 +461,10 @@ def _restore_sibling_kept_memberships(
         ]
         if not restored:
             continue
-        merged = [fid for fid in members if fid in current or fid in restored]
-        merged.extend(fid for fid in current if fid not in merged)
+        restored_set = set(restored)
+        merged = [fid for fid in members if fid in current_set or fid in restored_set]
+        merged_set = set(merged)
+        merged.extend(fid for fid in dict.fromkeys(current) if fid not in merged_set)
         cluster["issue_ids"] = merged
         for fid in restored:
             superseded.pop(fid, None)

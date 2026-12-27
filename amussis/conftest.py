@@ -478,7 +478,7 @@ def isolated_logging_state():
     depending on file order. Restoring the handlers makes order irrelevant.
     """
     logger = logging.getLogger("amussis")
-    handlers = list(logger.handlers)
+    handlers = frozenset(logger.handlers)
     level = logger.level
     propagate = logger.propagate
     yield

@@ -96,6 +96,7 @@ def _representative_files_for_directory(
         return []
 
     out: list[str] = []
+    seen: set[str] = set()
     for filename in profile.get("files", []):
         if not isinstance(filename, str) or not filename:
             continue
@@ -105,8 +106,9 @@ def _representative_files_for_directory(
             else f"{normalized_dir.rstrip('/')}/{filename}"
         )
         normalized = _normalize_file_path(filepath)
-        if not normalized or normalized in out:
+        if not normalized or normalized in seen:
             continue
+        seen.add(normalized)
         out.append(normalized)
         if len(out) >= max_files:
             break

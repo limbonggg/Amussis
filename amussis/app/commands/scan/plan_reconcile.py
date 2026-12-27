@@ -159,6 +159,139 @@ def _append_scan_complete_progression(runtime: Any, plan: Any, outcome: Any) -> 
 _LEGACY_STAMP_KEYS = ("last_measurement_scan", "measure_only_scans_since_baseline")
 
 
+def _resolve_stamp_target(
+    runtime: Any, state: Any
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], str, dict[str, Any]] | None:
+    metadata = state.get("scan_metadata")
+    if not isinstance(metadata, dict):
+        return None
+    entries = scan_metadata_by_lang(state)
+    lang_name = getattr(getattr(runtime, "lang", None), "name", None)
+    raw_key = (
+        lang_name.strip().lower()
+        if isinstance(lang_name, str) and lang_name.strip()
+        else None
+    )
+    key = raw_key or ""
+    entry = entries.get(key) if key else None
+    if entry is None:
+        if len(entries) != 1:
+            return None
+        only_key, only_entry = next(iter(entries.items()))
+        # The unknown bucket is never a scanned-lang proxy: the writer
+        # resolves its own lang independently and mints that entry.
+        if only_key == "unknown":
+            return None
+        key, entry = only_key, only_entry
+    return metadata, entries, key, entry
+
+
+def _stamp_boundary_governing_metadata(runtime: Any, entry: dict[str, Any]) -> None:
+    # The peeked-deferred merge withheld the boundary stamps: write
+    # this scan's governing profile/declared set exactly as the
+    # boundary writer would, so the predecessor boundary's stamps do
+    # not keep governing a cycle this scan actually opened.
+    profile = getattr(runtime, "profile", None)
+    if isinstance(profile, str) and profile.strip().lower() in {"objective", "full", "ci"}:
+        entry["scan_profile"] = profile.strip().lower()
+        entry.pop("profile", None)
+    declared = getattr(runtime, "declared_detectors", None)
+    if declared is not None:
+        entry["declared_detectors"] = sorted(
+            {
+                item.strip()
+                for item in declared
+                if isinstance(item, str) and item.strip()
+            }
+        )
+
+
+def _apply_boundary_stamp_correction(
+    runtime: Any, metadata: dict[str, Any], entries: dict[str, dict[str, Any]],
+    key: str, entry: dict[str, Any], now_ts: Any,
+) -> None:
+    entry["deferred_scans_since_boundary"] = 0
+    entry["last_deferred_scan"] = None
+    if isinstance(now_ts, str):
+        entry["last_scan"] = now_ts
+    for legacy_key in _LEGACY_STAMP_KEYS:
+        metadata.pop(legacy_key, None)
+    _stamp_boundary_governing_metadata(runtime, entry)
+    if key != "unknown":
+        unknown_entry = entries.get("unknown")
+        if unknown_entry is not None:
+            unknown_entry["deferred_scans_since_boundary"] = 0
+
+
+def _baseline_stamp_snapshot(
+    runtime: Any, key: str
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    baseline = getattr(runtime, "state_baseline", None) or {}
+    prev_meta = baseline.get("scan_metadata") if isinstance(baseline, dict) else None
+    if not isinstance(prev_meta, dict):
+        prev_meta = None
+    prev_entry = prev_meta.get(key) if prev_meta is not None else None
+    if not isinstance(prev_entry, dict):
+        prev_entry = {}
+    return prev_meta, prev_entry
+
+
+def _restore_legacy_stamp_keys(
+    metadata: dict[str, Any], prev_meta: dict[str, Any] | None
+) -> None:
+    for legacy_key in _LEGACY_STAMP_KEYS:
+        if prev_meta is not None and legacy_key in prev_meta:
+            metadata[legacy_key] = prev_meta[legacy_key]
+        else:
+            metadata.pop(legacy_key, None)
+
+
+def _restore_governing_metadata(entry: dict[str, Any], prev_entry: dict[str, Any]) -> None:
+    # The peeked-boundary merge stamped this scan's profile/declared;
+    # truth-deferred means the predecessor boundary's govern, so
+    # restore them (or their absence) from the baseline snapshot.
+    for stamp_key in ("scan_profile", "profile", "declared_detectors"):
+        if stamp_key in prev_entry:
+            entry[stamp_key] = prev_entry[stamp_key]
+        else:
+            entry.pop(stamp_key, None)
+
+
+def _restore_unknown_deferred_count(
+    entries: dict[str, dict[str, Any]], prev_meta: dict[str, Any] | None
+) -> None:
+    unknown_entry = entries.get("unknown")
+    prev_unknown = prev_meta.get("unknown") if prev_meta is not None else None
+    if unknown_entry is None or not isinstance(prev_unknown, dict):
+        return
+    if "deferred_scans_since_boundary" in prev_unknown:
+        unknown_entry["deferred_scans_since_boundary"] = prev_unknown[
+            "deferred_scans_since_boundary"
+        ]
+    else:
+        unknown_entry.pop("deferred_scans_since_boundary", None)
+
+
+def _apply_deferred_stamp_correction(
+    runtime: Any, metadata: dict[str, Any], entries: dict[str, dict[str, Any]],
+    key: str, entry: dict[str, Any], now_ts: Any,
+) -> None:
+    prev_meta, prev_entry = _baseline_stamp_snapshot(runtime, key)
+    _restore_legacy_stamp_keys(metadata, prev_meta)
+    prior = prev_entry.get("deferred_scans_since_boundary")
+    entry["deferred_scans_since_boundary"] = (
+        prior + 1
+        if isinstance(prior, int) and not isinstance(prior, bool)
+        else 1
+    )
+    if isinstance(now_ts, str):
+        entry["last_deferred_scan"] = now_ts
+    entry["last_scan"] = prev_entry.get("last_scan")
+    _restore_governing_metadata(entry, prev_entry)
+    if key != "unknown":
+        _restore_unknown_deferred_count(entries, prev_meta)
+
+
 def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
     """Align merge stamps with the post-structural verdict on a peek flip.
 
@@ -191,93 +324,105 @@ def _correct_deferred_stamps(runtime: Any, boundary_crossed: bool) -> None:
     if peeked is None or bool(peeked) != bool(boundary_crossed):
         return
     runtime.deferred_scan = not boundary_crossed
-    state = runtime.state
-    metadata = state.get("scan_metadata")
-    if not isinstance(metadata, dict):
+    target = _resolve_stamp_target(runtime, runtime.state)
+    if target is None:
         return
-    entries = scan_metadata_by_lang(state)
-    lang_name = getattr(getattr(runtime, "lang", None), "name", None)
-    key = lang_name.strip().lower() if isinstance(lang_name, str) and lang_name.strip() else None
-    entry = entries.get(key) if key else None
-    if entry is None and len(entries) == 1:
-        only_key, only_entry = next(iter(entries.items()))
-        # The unknown bucket is never a scanned-lang proxy: the writer
-        # resolves its own lang independently and mints that entry.
-        if only_key != "unknown":
-            key, entry = only_key, only_entry
-    if entry is None:
-        return
+    metadata, entries, key, entry = target
     now_ts = entry.get("last_deferred_scan") or entry.get("last_scan")
     if boundary_crossed:
-        entry["deferred_scans_since_boundary"] = 0
-        entry["last_deferred_scan"] = None
-        if isinstance(now_ts, str):
-            entry["last_scan"] = now_ts
-        for legacy_key in _LEGACY_STAMP_KEYS:
-            metadata.pop(legacy_key, None)
-        # The peeked-deferred merge withheld the boundary stamps: write
-        # this scan's governing profile/declared set exactly as the
-        # boundary writer would, so the predecessor boundary's stamps do
-        # not keep governing a cycle this scan actually opened.
-        profile = getattr(runtime, "profile", None)
-        if isinstance(profile, str) and profile.strip().lower() in {
-            "objective",
-            "full",
-            "ci",
-        }:
-            entry["scan_profile"] = profile.strip().lower()
-            entry.pop("profile", None)
-        declared = getattr(runtime, "declared_detectors", None)
-        if declared is not None:
-            entry["declared_detectors"] = sorted(
-                {
-                    item.strip()
-                    for item in declared
-                    if isinstance(item, str) and item.strip()
-                }
-            )
-        if key != "unknown":
-            unknown_entry = entries.get("unknown")
-            if unknown_entry is not None:
-                unknown_entry["deferred_scans_since_boundary"] = 0
+        _apply_boundary_stamp_correction(runtime, metadata, entries, key, entry, now_ts)
     else:
-        baseline = getattr(runtime, "state_baseline", None) or {}
-        prev_meta = baseline.get("scan_metadata") if isinstance(baseline, dict) else None
-        prev_entry = prev_meta.get(key) if isinstance(prev_meta, dict) else None
-        if not isinstance(prev_entry, dict):
-            prev_entry = {}
-        for legacy_key in _LEGACY_STAMP_KEYS:
-            if isinstance(prev_meta, dict) and legacy_key in prev_meta:
-                metadata[legacy_key] = prev_meta[legacy_key]
-            else:
-                metadata.pop(legacy_key, None)
-        prior = prev_entry.get("deferred_scans_since_boundary")
-        entry["deferred_scans_since_boundary"] = (
-            prior + 1
-            if isinstance(prior, int) and not isinstance(prior, bool)
-            else 1
+        _apply_deferred_stamp_correction(runtime, metadata, entries, key, entry, now_ts)
+
+
+def _sync_cycle_meta(
+    plan: Any, state: Any, boundary_crossed: bool, *, force_rescan: bool
+) -> tuple[bool, bool]:
+    # Both lifecycle ticks are phase transitions, not measurement:
+    # seeding/clearing the plan-start baseline and marking the
+    # postflight scan complete fire only at the cycle boundary.
+    # Structural reconciliation (rekey/queue structure) still runs in
+    # the engine; skip resurfacing reads the folded lifecycle count,
+    # so a deferred scan never ages a skip past its threshold.
+    if not boundary_crossed:
+        return False, False
+    changed = False
+    if force_rescan:
+        if _refresh_plan_start_baseline(plan, state):
+            append_log_entry(plan, "seed_start_scores", actor="system", detail={})
+            changed = True
+    elif _sync_plan_start_scores_and_log(plan, state):
+        changed = True
+    postflight_changed = _sync_postflight_scan_completion_and_log(plan, state)
+    return changed, postflight_changed
+
+
+def _append_plan_checkpoint_progression(
+    runtime: Any, plan: Any, outcome: Any, result: Any
+) -> None:
+    if result is None or result.checkpoint_plan_start is None:
+        return
+    try:
+        last_cp_ts = last_plan_checkpoint_timestamp()
+        cp_resolved, cp_skipped = execution_log_ids_since(plan, last_cp_ts)
+        cp_exec_summary = count_log_activity_since(plan, last_cp_ts)
+        append_progression_event(
+            build_plan_checkpoint_event(
+                runtime.state,
+                plan,
+                phase_before=outcome.phase_before,
+                phase_after=outcome.phase_after,
+                trigger="no_subjective_review_needed",
+                source_command="scan",
+                plan_start_scores_snapshot=result.checkpoint_plan_start,
+                prev_plan_start_scores_snapshot=result.checkpoint_prev_start,
+                resolved_since_last=cp_resolved or None,
+                skipped_since_last=cp_skipped or None,
+                execution_summary=cp_exec_summary,
+            )
         )
-        if isinstance(now_ts, str):
-            entry["last_deferred_scan"] = now_ts
-        entry["last_scan"] = prev_entry.get("last_scan")
-        # The peeked-boundary merge stamped this scan's profile/declared;
-        # truth-deferred means the predecessor boundary's govern, so
-        # restore them (or their absence) from the baseline snapshot.
-        for stamp_key in ("scan_profile", "profile", "declared_detectors"):
-            if stamp_key in prev_entry:
-                entry[stamp_key] = prev_entry[stamp_key]
-            else:
-                entry.pop(stamp_key, None)
-        if key != "unknown":
-            unknown_entry = entries.get("unknown")
-            prev_unknown = prev_meta.get("unknown") if isinstance(prev_meta, dict) else None
-            if unknown_entry is not None and isinstance(prev_unknown, dict):
-                if "deferred_scans_since_boundary" in prev_unknown:
-                    unknown_entry["deferred_scans_since_boundary"] = prev_unknown[
-                        "deferred_scans_since_boundary"
-                    ]
-                else:
-                    unknown_entry.pop("deferred_scans_since_boundary", None)
+    except Exception:
+        logger.warning(
+            "Failed to append plan_checkpoint progression event", exc_info=True
+        )
+
+
+def _report_reconcile_outcome(
+    runtime: Any, outcome: Any, plan: Any, result: Any, *, force_rescan: bool
+) -> None:
+    if outcome.resurfaced_count:
+        print(
+            colorize(
+                f"  Plan: {outcome.resurfaced_count} skipped item(s) re-surfaced after "
+                "review period.",
+                "cyan",
+            )
+        )
+    if result is not None:
+        _display_reconcile_results(
+            result,
+            plan,
+            mid_cycle=(
+                _is_mid_cycle_scan(plan, runtime.state, runtime.state_path)
+                or force_rescan
+            ),
+        )
+    if outcome.rescan_reset_count:
+        print(
+            colorize(
+                f"  Plan: force-rescan — removed {outcome.rescan_reset_count} synthetic "
+                "item(s) and reset cycle state.",
+                "yellow",
+            )
+        )
+    if outcome.postflight_changed:
+        _append_postflight_scan_progression(
+            runtime.state,
+            phase_before=outcome.phase_before,
+            phase_after=outcome.phase_after,
+        )
+    _append_plan_checkpoint_progression(runtime, plan, outcome, result)
+    _append_scan_complete_progression(runtime, plan, outcome)
 
 
 def reconcile_plan_post_scan(
@@ -291,23 +436,7 @@ def reconcile_plan_post_scan(
     force_rescan = bool(getattr(runtime, "force_rescan", False))
 
     def sync_cycle_meta(plan, state, boundary_crossed):
-        # Both lifecycle ticks are phase transitions, not measurement:
-        # seeding/clearing the plan-start baseline and marking the
-        # postflight scan complete fire only at the cycle boundary.
-        # Structural reconciliation (rekey/queue structure) still runs in
-        # the engine; skip resurfacing reads the folded lifecycle count,
-        # so a deferred scan never ages a skip past its threshold.
-        if not boundary_crossed:
-            return False, False
-        changed = False
-        if force_rescan:
-            if _refresh_plan_start_baseline(plan, state):
-                append_log_entry(plan, "seed_start_scores", actor="system", detail={})
-                changed = True
-        elif _sync_plan_start_scores_and_log(plan, state):
-            changed = True
-        postflight_changed = _sync_postflight_scan_completion_and_log(plan, state)
-        return changed, postflight_changed
+        return _sync_cycle_meta(plan, state, boundary_crossed, force_rescan=force_rescan)
 
     try:
         outcome = _engine_reconcile_plan_post_scan(
@@ -334,65 +463,8 @@ def reconcile_plan_post_scan(
 
     plan = outcome.plan
     result = outcome.result
-    if outcome.save_succeeded or (
-        not outcome.dirty and not outcome.rolled_back
-    ):
-        if outcome.resurfaced_count:
-            print(
-                colorize(
-                    f"  Plan: {outcome.resurfaced_count} skipped item(s) re-surfaced after "
-                    "review period.",
-                    "cyan",
-                )
-            )
-        if result is not None:
-            _display_reconcile_results(
-                result,
-                plan,
-                mid_cycle=(
-                    _is_mid_cycle_scan(plan, runtime.state, runtime.state_path)
-                    or force_rescan
-                ),
-            )
-        if outcome.rescan_reset_count:
-            print(
-                colorize(
-                    f"  Plan: force-rescan — removed {outcome.rescan_reset_count} synthetic "
-                    "item(s) and reset cycle state.",
-                    "yellow",
-                )
-            )
-        if outcome.postflight_changed:
-            _append_postflight_scan_progression(
-                runtime.state,
-                phase_before=outcome.phase_before,
-                phase_after=outcome.phase_after,
-            )
-
-        if result is not None and result.checkpoint_plan_start is not None:
-            try:
-                last_cp_ts = last_plan_checkpoint_timestamp()
-                cp_resolved, cp_skipped = execution_log_ids_since(plan, last_cp_ts)
-                cp_exec_summary = count_log_activity_since(plan, last_cp_ts)
-                append_progression_event(
-                    build_plan_checkpoint_event(
-                        runtime.state,
-                        plan,
-                        phase_before=outcome.phase_before,
-                        phase_after=outcome.phase_after,
-                        trigger="no_subjective_review_needed",
-                        source_command="scan",
-                        plan_start_scores_snapshot=result.checkpoint_plan_start,
-                        prev_plan_start_scores_snapshot=result.checkpoint_prev_start,
-                        resolved_since_last=cp_resolved or None,
-                        skipped_since_last=cp_skipped or None,
-                        execution_summary=cp_exec_summary,
-                    )
-                )
-            except Exception:
-                logger.warning("Failed to append plan_checkpoint progression event", exc_info=True)
-
-        _append_scan_complete_progression(runtime, plan, outcome)
+    if outcome.save_succeeded or (not outcome.dirty and not outcome.rolled_back):
+        _report_reconcile_outcome(runtime, outcome, plan, result, force_rescan=force_rescan)
 
 
 __all__ = [

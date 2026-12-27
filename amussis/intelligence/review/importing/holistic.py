@@ -65,6 +65,201 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _resolve_holistic_review_scope(
+    issues_data: ReviewImportPayload,
+) -> tuple[dict[str, Any], bool | None]:
+    """Extract review scope metadata and the optional full-sweep flag."""
+    raw_review_scope = issues_data.get("review_scope", {})
+    review_scope: dict[str, Any] = (
+        dict(raw_review_scope) if isinstance(raw_review_scope, dict) else {}
+    )
+    scope_full_sweep = review_scope.get("full_sweep_included")
+    if not isinstance(scope_full_sweep, bool):
+        scope_full_sweep = None
+    return review_scope, scope_full_sweep
+
+
+def _load_holistic_prompts(lang_name: str) -> tuple[dict[str, Any], set[str]]:
+    """Load language prompts and the normalized dimension allowlist."""
+    _, holistic_prompts, _ = load_dimensions_for_lang(lang_name)
+    valid_dimensions = {
+        normalize_dimension_name(dim)
+        for dim in holistic_prompts
+        if isinstance(dim, str)
+    }
+    return holistic_prompts, valid_dimensions
+
+
+def _store_concern_dismissals(
+    state: StateModel,
+    dismissed_concerns: list[dict[str, Any]],
+    utc_now_fn,
+) -> list[dict[str, Any]]:
+    """Persist validated concern dismissals and return rejected entries."""
+    rejected_dismissals: list[dict[str, Any]] = []
+    if not dismissed_concerns:
+        return rejected_dismissals
+
+    store = state.setdefault("concern_dismissals", {})
+    now = utc_now_fn()
+    current_concerns = generate_concerns(state)
+    concern_sources = {
+        concern.fingerprint: list(concern.source_issues)
+        for concern in current_concerns
+    }
+    for dismissal in dismissed_concerns:
+        fingerprint = dismissal["fingerprint"]
+        if fingerprint not in concern_sources:
+            rejected_dismissals.append(
+                {
+                    "fingerprint": fingerprint,
+                    "reason": "fingerprint_not_issued",
+                    "concern_type": dismissal.get("concern_type", ""),
+                    "concern_file": dismissal.get("concern_file", ""),
+                }
+            )
+            continue
+        store[fingerprint] = {
+            "dismissed_at": now,
+            "reasoning": dismissal.get("reasoning", ""),
+            "concern_type": dismissal.get("concern_type", ""),
+            "concern_file": dismissal.get("concern_file", ""),
+            "source_issue_ids": concern_sources.get(fingerprint, []),
+        }
+    if rejected_dismissals:
+        logger.warning(
+            "Rejected %d concern dismissal(s) naming a fingerprint this "
+            "engine never issued: %s",
+            len(rejected_dismissals),
+            format_name_list(
+                [entry["fingerprint"] for entry in rejected_dismissals]
+            ),
+        )
+    return rejected_dismissals
+
+
+def _apply_import_potentials(
+    state: StateModel,
+    lang_name: str,
+    review_issues: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Raise language review/concern potentials and return merge potentials."""
+    potentials = ensure_lang_potentials(state, lang_name)
+    # Persisted indexes may be v6 records; every comparison/max here reads
+    # the headline through ``potential_value`` (never the raw mapping).
+    existing_review = potential_value(potentials.get("review"))
+    potentials["review"] = max(existing_review, HOLISTIC_POTENTIAL)
+
+    concern_count = sum(
+        1 for issue in review_issues if issue.get("detector") == "concerns"
+    )
+    if concern_count:
+        potentials["concerns"] = max(
+            potential_value(potentials.get("concerns")), concern_count
+        )
+
+    merge_potentials_dict: dict[str, int] = {
+        "review": potential_value(potentials.get("review"))
+    }
+    concerns_value = potential_value(potentials.get("concerns"))
+    if concerns_value > 0:
+        merge_potentials_dict["concerns"] = concerns_value
+    return merge_potentials_dict
+
+
+def _reopen_quarantined_issues(
+    state: StateModel,
+    review_issues: list[dict[str, Any]],
+) -> int:
+    """Reopen quarantined findings that this import reports again.
+
+    The merge engine reopens fixed/auto-resolved rows but not quarantined
+    ones (held, never resolved), so flip re-reported quarantined rows to
+    open here — inside import ownership — and count them as reopened.
+    """
+    reopen_count = 0
+    work_items = (
+        state.get("work_items") if isinstance(state.get("work_items"), dict) else {}
+    )
+    for issue in review_issues:
+        row = work_items.get(str(issue.get("id", "")))
+        if isinstance(row, dict) and row.get("status") == "quarantined":
+            row["status"] = "open"
+            row.pop("resolution_attestation", None)
+            row.pop("resolution_kind", None)
+            reopen_count += 1
+    return reopen_count
+
+
+def _apply_import_diagnostics(
+    diff: ScanDiff,
+    *,
+    skipped: list[dict[str, Any]],
+    cross_dimension_warnings: list[str],
+    assessment_deltas: dict[str, Any],
+    rejected_dismissals: list[dict[str, Any]],
+) -> None:
+    """Attach warnings, skipped details, deltas and rejections to the diff."""
+    # Warnings (duplicate identifier across dimensions) never
+    # count as skipped issues: they warn on stderr and ride in
+    # diff["warnings"] for the outcome/query document.
+    real_skipped = [e for e in skipped if "missing" in e]
+    import_warnings = [
+        str(e["warning"]) for e in skipped if "warning" in e
+    ] + cross_dimension_warnings
+    for warning in import_warnings:
+        logger.warning(warning)
+    if import_warnings:
+        diff["warnings"] = import_warnings
+    if real_skipped:
+        diff["skipped"] = len(real_skipped)
+        diff["skipped_details"] = real_skipped
+
+    if assessment_deltas:
+        diff["assessment_deltas"] = assessment_deltas
+
+    if rejected_dismissals:
+        cast(dict[str, Any], diff)["rejected_dismissals"] = rejected_dismissals
+
+
+def _finalize_holistic_import(
+    state: StateModel,
+    diff: ScanDiff,
+    *,
+    reviewed_files: list[str],
+    issues_list: list[ReviewIssuePayload],
+    assessments: dict[str, Any] | None,
+    lang_name: str,
+    review_scope: dict[str, Any],
+    project_root: Path | str | None,
+    utc_now_fn,
+) -> None:
+    """Update review caches, resolve coverage issues, and prune dismissals."""
+    update_reviewed_file_cache(
+        state,
+        reviewed_files,
+        project_root=project_root,
+        utc_now_fn=utc_now_fn,
+    )
+    resolve_reviewed_file_coverage_issues(
+        state,
+        diff,
+        reviewed_files,
+        utc_now_fn=utc_now_fn,
+    )
+    update_holistic_review_cache(
+        state,
+        issues_list,
+        imported_assessments=assessments,
+        lang_name=lang_name,
+        review_scope=review_scope,
+        utc_now_fn=utc_now_fn,
+    )
+    resolve_holistic_coverage_issues(state, diff, utc_now_fn=utc_now_fn)
+
+    cleanup_stale_dismissals(state)
+
+
 def parse_holistic_import_payload(
     data: ReviewImportPayload | dict[str, Any],
 ) -> tuple[list[ReviewIssuePayload], dict[str, Any] | None, list[str]]:
@@ -104,20 +299,8 @@ def import_holistic_issues(
     reviewed_files = payload.reviewed_files
     dimension_judgment = payload.dimension_judgment
     context_updates = payload.context_updates
-    raw_review_scope = issues_data.get("review_scope", {})
-    review_scope: dict[str, Any] = (
-        dict(raw_review_scope) if isinstance(raw_review_scope, dict) else {}
-    )
-    scope_full_sweep = review_scope.get("full_sweep_included")
-    if not isinstance(scope_full_sweep, bool):
-        scope_full_sweep = None
-
-    _, holistic_prompts, _ = load_dimensions_for_lang(lang_name)
-    valid_dimensions = {
-        normalize_dimension_name(dim)
-        for dim in holistic_prompts
-        if isinstance(dim, str)
-    }
+    review_scope, scope_full_sweep = _resolve_holistic_review_scope(issues_data)
+    holistic_prompts, valid_dimensions = _load_holistic_prompts(lang_name)
 
     assessment_deltas: dict[str, Any] = {}
     if assessments:
@@ -157,73 +340,13 @@ def import_holistic_issues(
         valid_dimensions=valid_dimensions,
     )
 
-    rejected_dismissals: list[dict[str, Any]] = []
-    if dismissed_concerns:
-        store = state.setdefault("concern_dismissals", {})
-        now = utc_now_fn()
-        current_concerns = generate_concerns(state)
-        concern_sources = {
-            concern.fingerprint: list(concern.source_issues)
-            for concern in current_concerns
-        }
-        for dismissal in dismissed_concerns:
-            fingerprint = dismissal["fingerprint"]
-            if fingerprint not in concern_sources:
-                rejected_dismissals.append(
-                    {
-                        "fingerprint": fingerprint,
-                        "reason": "fingerprint_not_issued",
-                        "concern_type": dismissal.get("concern_type", ""),
-                        "concern_file": dismissal.get("concern_file", ""),
-                    }
-                )
-                continue
-            store[fingerprint] = {
-                "dismissed_at": now,
-                "reasoning": dismissal.get("reasoning", ""),
-                "concern_type": dismissal.get("concern_type", ""),
-                "concern_file": dismissal.get("concern_file", ""),
-                "source_issue_ids": concern_sources.get(fingerprint, []),
-            }
-        if rejected_dismissals:
-            logger.warning(
-                "Rejected %d concern dismissal(s) naming a fingerprint this "
-                "engine never issued: %s",
-                len(rejected_dismissals),
-                format_name_list(
-                    [entry["fingerprint"] for entry in rejected_dismissals]
-                ),
-            )
-
-    potentials = ensure_lang_potentials(state, lang_name)
-    # Persisted indexes may be v6 records; every comparison/max here reads
-    # the headline through ``potential_value`` (never the raw mapping).
-    existing_review = potential_value(potentials.get("review"))
-    potentials["review"] = max(existing_review, HOLISTIC_POTENTIAL)
-
-    concern_count = sum(1 for issue in review_issues if issue.get("detector") == "concerns")
-    if concern_count:
-        potentials["concerns"] = max(potential_value(potentials.get("concerns")), concern_count)
-
-    merge_potentials_dict: dict[str, int] = {"review": potential_value(potentials.get("review"))}
-    concerns_value = potential_value(potentials.get("concerns"))
-    if concerns_value > 0:
-        merge_potentials_dict["concerns"] = concerns_value
-
-    # Quarantine lifecycle: a quarantined finding that a later import
-    # reports again reopens. The merge engine reopens fixed/auto-resolved
-    # rows but not quarantined ones (held, never resolved), so flip
-    # re-reported quarantined rows to open here — inside import
-    # ownership — and count them as reopened.
-    _reopen_count = 0
-    _work_items = state.get("work_items") if isinstance(state.get("work_items"), dict) else {}
-    for _issue in review_issues:
-        _row = _work_items.get(str(_issue.get("id", "")))
-        if isinstance(_row, dict) and _row.get("status") == "quarantined":
-            _row["status"] = "open"
-            _row.pop("resolution_attestation", None)
-            _row.pop("resolution_kind", None)
-            _reopen_count += 1
+    rejected_dismissals = _store_concern_dismissals(
+        state, dismissed_concerns, utc_now_fn
+    )
+    merge_potentials_dict = _apply_import_potentials(
+        state, lang_name, review_issues
+    )
+    reopen_count = _reopen_quarantined_issues(state, review_issues)
 
     diff = merge_scan(
         state,
@@ -240,8 +363,8 @@ def import_holistic_issues(
             record_scan=False,
         ),
     )
-    if _reopen_count:
-        diff["reopened"] = int(diff.get("reopened", 0) or 0) + _reopen_count
+    if reopen_count:
+        diff["reopened"] = int(diff.get("reopened", 0) or 0) + reopen_count
 
     new_ids = {issue["id"] for issue in review_issues}
     _auto_resolve_stale_holistic(
@@ -259,50 +382,24 @@ def import_holistic_issues(
         expected_evidence=expected_evidence,
     )
 
-    # Warnings (duplicate identifier across dimensions) never
-    # count as skipped issues: they warn on stderr and ride in
-    # diff["warnings"] for the outcome/query document.
-    real_skipped = [e for e in skipped if "missing" in e]
-    import_warnings = [
-        str(e["warning"]) for e in skipped if "warning" in e
-    ] + cross_dimension_warnings
-    for warning in import_warnings:
-        logger.warning(warning)
-    if import_warnings:
-        diff["warnings"] = import_warnings
-    if real_skipped:
-        diff["skipped"] = len(real_skipped)
-        diff["skipped_details"] = real_skipped
-
-    if assessment_deltas:
-        diff["assessment_deltas"] = assessment_deltas
-
-    if rejected_dismissals:
-        cast(dict[str, Any], diff)["rejected_dismissals"] = rejected_dismissals
-
-    update_reviewed_file_cache(
+    _apply_import_diagnostics(
+        diff,
+        skipped=skipped,
+        cross_dimension_warnings=cross_dimension_warnings,
+        assessment_deltas=assessment_deltas,
+        rejected_dismissals=rejected_dismissals,
+    )
+    _finalize_holistic_import(
         state,
-        reviewed_files,
+        diff,
+        reviewed_files=reviewed_files,
+        issues_list=issues_list,
+        assessments=assessments,
+        lang_name=lang_name,
+        review_scope=review_scope,
         project_root=project_root,
         utc_now_fn=utc_now_fn,
     )
-    resolve_reviewed_file_coverage_issues(
-        state,
-        diff,
-        reviewed_files,
-        utc_now_fn=utc_now_fn,
-    )
-    update_holistic_review_cache(
-        state,
-        issues_list,
-        imported_assessments=assessments,
-        lang_name=lang_name,
-        review_scope=review_scope,
-        utc_now_fn=utc_now_fn,
-    )
-    resolve_holistic_coverage_issues(state, diff, utc_now_fn=utc_now_fn)
-
-    cleanup_stale_dismissals(state)
 
     return diff
 

@@ -83,22 +83,38 @@ def _manual_clusters_or_error(
     raise refuse_blocked(f"{header}\n{detail}{_CLUSTER_REMEDIATION}")
 
 
-def _clusters_enriched_or_error(plan: dict, state: dict | None = None) -> bool:
-    """Require every cluster to carry a description and action steps."""
-    gaps = unenriched_clusters(plan, state)
+def _enrichment_gaps_or_error(
+    gaps: list[tuple[str, list[str]]],
+    *,
+    header: str,
+    remediation: str,
+) -> bool:
+    """Return True when clusters are enriched, or refuse with the gap listing.
+
+    The refusal is ``header``, one indented ``name: missing ...`` row per gap,
+    then ``remediation``; callers own both fixed blocks and start
+    ``remediation`` with a newline when a blank line belongs after the rows.
+    """
     if not gaps:
         return True
-    listing = "\n".join(
+    rows = "\n".join(
         f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}"
         for name, missing in gaps
     )
-    raise refuse_blocked(
-        f"Cannot organize: {len(gaps)} cluster(s) need enrichment.\n"
-        f"{listing}\n"
-        "\n"
-        "  Each cluster needs a description and action steps:\n"
-        '    amussis plan cluster update <name> --description "what this cluster addresses"'
-        ' --steps "step 1" "step 2"'
+    raise refuse_blocked(f"{header}\n{rows}\n{remediation}")
+
+
+def _clusters_enriched_or_error(plan: dict, state: dict | None = None) -> bool:
+    """Require every cluster to carry a description and action steps."""
+    gaps = unenriched_clusters(plan, state)
+    return _enrichment_gaps_or_error(
+        gaps,
+        header=f"Cannot organize: {len(gaps)} cluster(s) need enrichment.",
+        remediation=(
+            "\n  Each cluster needs a description and action steps:\n"
+            '    amussis plan cluster update <name> --description "what this cluster addresses"'
+            ' --steps "step 1" "step 2"'
+        ),
     )
 
 
@@ -222,6 +238,7 @@ def _cluster_ops_since_reflect(
 __all__ = [
     "_cluster_ops_since_reflect",
     "_clusters_enriched_or_error",
+    "_enrichment_gaps_or_error",
     "_manual_cluster_names",
     "_manual_clusters_or_error",
     "_organize_report_or_error",

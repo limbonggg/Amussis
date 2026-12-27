@@ -88,6 +88,14 @@ def _matching_paren(source: str, opening: int) -> int | None:
     return None
 
 
+def _skip_spaces(source: str, pos: int, limit: int | None = None) -> int:
+    """Return the first non-space offset at or after pos (bounded by limit)."""
+    stop = len(source) if limit is None else limit
+    while pos < stop and source[pos].isspace():
+        pos += 1
+    return pos
+
+
 def _extract_handler_bodies(content: str) -> list[tuple[int, str]]:
     """Return (entrypoint offset, raw body) for every handler.
 
@@ -102,40 +110,50 @@ def _extract_handler_bodies(content: str) -> list[tuple[int, str]]:
     matches += _EDGE_ENTRYPOINT_RE.finditer(masked)
     bodies: list[tuple[int, str]] = []
     for match in sorted(matches, key=lambda item: item.start()):
-        paren_pos = masked.find("(", match.end())
-        if paren_pos == -1:
-            continue
-        paren_close = _matching_paren(masked, paren_pos)
-        if paren_close is None:
-            continue
-        pos = paren_close + 1
-        while pos < len(masked) and masked[pos].isspace():
-            pos += 1
-        if masked.startswith("=>", pos):
-            pos += 2
-            while pos < len(masked) and masked[pos].isspace():
-                pos += 1
-        if pos < len(masked) and masked[pos] == "{":
-            close = _matching_brace(masked, pos)
-            if close is not None:
-                bodies.append((match.start(), content[pos : close + 1]))
-            continue
-        end = pos
-        depth = 0
-        while end < len(masked):
-            char = masked[end]
-            if char in "([{":
-                depth += 1
-            elif char in ")]}":
-                if depth == 0:
-                    break
-                depth -= 1
-            elif char == ";" and depth == 0:
-                break
-            end += 1
-        if end > pos:
-            bodies.append((match.start(), content[pos:end]))
+        body = _handler_body_for_match(content, masked, match)
+        if body is not None:
+            bodies.append((match.start(), body))
     return bodies
+
+
+def _handler_body_for_match(
+    content: str,
+    masked: str,
+    match: "re.Match[str]",
+) -> str | None:
+    """Slice the raw handler body for one masked entrypoint match."""
+    paren_pos = masked.find("(", match.end())
+    if paren_pos == -1:
+        return None
+    paren_close = _matching_paren(masked, paren_pos)
+    if paren_close is None:
+        return None
+    pos = _skip_spaces(masked, paren_close + 1)
+    if masked.startswith("=>", pos):
+        pos = _skip_spaces(masked, pos + 2)
+    if pos < len(masked) and masked[pos] == "{":
+        close = _matching_brace(masked, pos)
+        return content[pos : close + 1] if close is not None else None
+    end = _handler_expression_end(masked, pos)
+    return content[pos:end] if end > pos else None
+
+
+def _handler_expression_end(masked: str, start: int) -> int:
+    """Return the end offset of an expression-bodied handler."""
+    end = start
+    depth = 0
+    while end < len(masked):
+        char = masked[end]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif char == ";" and depth == 0:
+            break
+        end += 1
+    return end
 
 
 def _extract_handler_body(content: str) -> str | None:
@@ -176,6 +194,12 @@ def _classify_handler_bodies(content: str) -> tuple[list[int], list[int]]:
 
 def _inside_function_body(source: str, start: int, target: int) -> bool:
     """Keep a try outside a nested function from guarding that function's body."""
+    if _function_declaration_contains_target(source, start, target):
+        return True
+    return _arrow_function_contains_target(source, start, target)
+
+
+def _function_declaration_contains_target(source: str, start: int, target: int) -> bool:
     for match in re.finditer(r"\bfunction\b", source[start:target]):
         function_start = start + match.start()
         body_open = source.find("{", function_start, target)
@@ -184,11 +208,12 @@ def _inside_function_body(source: str, start: int, target: int) -> bool:
         body_close = _matching_brace(source, body_open)
         if body_close is not None and body_open < target < body_close:
             return True
+    return False
 
+
+def _arrow_function_contains_target(source: str, start: int, target: int) -> bool:
     for match in re.finditer(r"=>", source[start:target]):
-        body_start = start + match.end()
-        while body_start < target and source[body_start].isspace():
-            body_start += 1
+        body_start = _skip_spaces(source, start + match.end(), target)
         if body_start > target:
             continue
         if source[body_start] == "{":
@@ -196,35 +221,32 @@ def _inside_function_body(source: str, start: int, target: int) -> bool:
             if body_close is not None and body_start < target < body_close:
                 return True
             continue
-
-        parens = brackets = braces = 0
-        for i in range(body_start, target):
-            char = source[i]
-            if char == "(":
-                parens += 1
-            elif char == ")":
-                if parens == 0:
-                    break
-                parens -= 1
-            elif char == "[":
-                brackets += 1
-            elif char == "]":
-                if brackets == 0:
-                    break
-                brackets -= 1
-            elif char == "{":
-                braces += 1
-            elif char == "}":
-                if braces == 0:
-                    break
-                braces -= 1
-            elif char == ";" and parens == brackets == braces == 0:
-                break
-            elif char == "," and parens == brackets == braces == 0:
-                break
-        else:
+        if _arrow_expression_reaches_target(source, body_start, target):
             return True
     return False
+
+
+_OPEN_DELIMITER_DEPTH = {"(": 0, "[": 1, "{": 2}
+_CLOSE_DELIMITER_DEPTH = {")": 0, "]": 1, "}": 2}
+
+
+def _arrow_expression_reaches_target(source: str, body_start: int, target: int) -> bool:
+    depths = [0, 0, 0]
+    for index in range(body_start, target):
+        char = source[index]
+        opener = _OPEN_DELIMITER_DEPTH.get(char)
+        if opener is not None:
+            depths[opener] += 1
+            continue
+        closer = _CLOSE_DELIMITER_DEPTH.get(char)
+        if closer is not None:
+            if depths[closer] == 0:
+                return False
+            depths[closer] -= 1
+            continue
+        if char in ";," and not any(depths):
+            return False
+    return True
 
 
 def _is_in_try_scope(
@@ -234,27 +256,37 @@ def _is_in_try_scope(
 ) -> bool:
     """Check whether a source position lies in a try body with a catch clause."""
     source = "\n".join(lines)
-    line_start = sum(len(line) + 1 for line in lines[: target_line - 1])
-    if target_column is None:
-        target_column = len(lines[target_line - 1]) - len(lines[target_line - 1].lstrip())
-    target = line_start + target_column
+    target = _source_offset(lines, target_line, target_column)
     code = _mask_typescript_non_code(source)
 
     for match in re.finditer(r"\btry\b", code[:target]):
-        try_pos = match.start()
-        body_open = try_pos + len(match.group())
-        while body_open < len(code) and code[body_open].isspace():
-            body_open += 1
-        if body_open >= len(code) or code[body_open] != "{":
-            continue
-        body_close = _matching_brace(code, body_open)
-        if body_close is None or not body_open < target < body_close:
-            continue
-        if _inside_function_body(code, body_open + 1, target):
-            continue
-        if re.match(r"\s*catch\b", code[body_close + 1 :]):
+        if _try_body_guards(code, match.end(), target):
             return True
     return False
+
+
+def _source_offset(
+    lines: list[str],
+    target_line: int,
+    target_column: int | None,
+) -> int:
+    line_start = sum(len(line) + 1 for line in lines[: target_line - 1])
+    if target_column is None:
+        line = lines[target_line - 1]
+        target_column = len(line) - len(line.lstrip())
+    return line_start + target_column
+
+
+def _try_body_guards(code: str, try_end: int, target: int) -> bool:
+    body_open = _skip_spaces(code, try_end)
+    if body_open >= len(code) or code[body_open] != "{":
+        return False
+    body_close = _matching_brace(code, body_open)
+    if body_close is None or not body_open < target < body_close:
+        return False
+    if _inside_function_body(code, body_open + 1, target):
+        return False
+    return bool(re.match(r"\s*catch\b", code[body_close + 1 :]))
 
 
 _VIEW_NAME_RE = re.compile(
@@ -293,6 +325,12 @@ def _view_name_key(raw: str) -> str:
     return ":".join(parts)
 
 
+def _statement_end(text: str, start: int) -> int:
+    """Return the offset just past the next semicolon (or end of text)."""
+    end = text.find(";", start)
+    return len(text) if end == -1 else end + 1
+
+
 def _view_is_secured(
     stripped: str,
     match: "re.Match[str]",
@@ -303,16 +341,18 @@ def _view_is_secured(
     if name_match is None:
         return False
     view_key = _view_name_key(name_match.group(1))
-    own_end = stripped.find(";", match.start())
-    create_end = next_start if own_end == -1 else min(own_end + 1, next_start)
+    create_end = min(_statement_end(stripped, match.start()), next_start)
     if _SECURITY_INVOKER_RE.search(stripped[match.start() : create_end]):
         return True
+    return _alter_view_secures(stripped, view_key)
+
+
+def _alter_view_secures(stripped: str, view_key: str) -> bool:
     for alter in _ALTER_VIEW_RE.finditer(stripped):
         alter_name = _VIEW_NAME_RE.match(stripped, alter.end())
         if alter_name is None or _view_name_key(alter_name.group(1)) != view_key:
             continue
-        alter_end = stripped.find(";", alter.end())
-        alter_end = len(stripped) if alter_end == -1 else alter_end + 1
+        alter_end = _statement_end(stripped, alter.end())
         if _SECURITY_INVOKER_RE.search(stripped[alter.start() : alter_end]):
             return True
     return False

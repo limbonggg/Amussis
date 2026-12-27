@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +18,26 @@ from amussis.intelligence.review.importing.contracts_validation import (
 )
 from amussis.intelligence.review.importing.holistic_coverage import (
     _dimension_coverage_ratios,
+)
+from amussis.intelligence.review.importing.holistic_issue_flow_helpers import (
+    _allowed_dimension_names,
+    _build_imported_holistic_issue,
+    _duplicate_identifier_warnings,
+    _is_reopenable_merged_duplicate,
+    _legacy_primary_by_duplicate,
+    _normalized_dimension_keys,
+    _normalized_scope_dimensions,
+    _payload_issue_dimensions,
+    _preserved_issue_ids,
+    _record_dismissed_concern,
+    _record_identifier_dimension,
+    _reopen_merged_duplicate,
+    _reported_primary_ids,
+    _restore_work_items,
+    _review_issue_dimensions,
+    _skipped_positive_entry,
+    _skipped_validation_entry,
+    _snapshot_work_items,
 )
 if TYPE_CHECKING:
     from amussis.engine.state_api import ScanDiff
@@ -45,27 +64,6 @@ COVERAGE_GATE_RATIO = 0.5
 _POSITIVE_KINDS = {"positive", "observation", "praise"}
 
 
-def _build_holistic_detail(
-    *,
-    content_hash: str,
-    dimension: str,
-    related_files: list[str],
-    evidence: list[str],
-    suggestion: str,
-    reasoning: str,
-) -> dict[str, Any]:
-    detail: dict[str, Any] = {
-        "holistic": True,
-        "dimension": dimension,
-        "related_files": related_files,
-        "evidence": evidence,
-        "suggestion": suggestion,
-        "reasoning": reasoning,
-    }
-    detail["summary_hash"] = content_hash
-    return detail
-
-
 def validate_and_build_issues(
     issues_list: list[ReviewIssuePayload],
     holistic_prompts: dict[str, Any],
@@ -84,9 +82,7 @@ def validate_and_build_issues(
     skipped: list[dict[str, Any]] = []
     dismissed_concerns: list[dict[str, Any]] = []
     _identifier_dimensions: dict[str, set[str]] = {}
-    allowed_dimensions = {
-        dim for dim in holistic_prompts if isinstance(dim, str) and dim.strip()
-    }
+    allowed_dimensions = _allowed_dimension_names(holistic_prompts)
 
     for idx, raw_issue in enumerate(issues_list):
         issue, issue_errors = validate_review_issue_payload(
@@ -101,25 +97,12 @@ def validate_and_build_issues(
         # always the same defect charged twice. The import
         # keeps both — cross-dimension dedup in ``review --merge`` is the
         # deliberate owner — but the double-charge is never silent.
-        if isinstance(raw_issue, dict):
-            identifier_key = str(raw_issue.get("identifier", "")).strip()
-            dimension_key = normalize_dimension_name(
-                str(raw_issue.get("dimension", ""))
-            )
-            if identifier_key and dimension_key:
-                seen = _identifier_dimensions.setdefault(identifier_key, set())
-                seen.add(dimension_key)
+        _record_identifier_dimension(
+            raw_issue, _identifier_dimensions, normalize_dimension_name
+        )
         if issue_errors:
             skipped.append(
-                {
-                    "index": idx,
-                    "missing": issue_errors,
-                    "identifier": (
-                        raw_issue.get("identifier", "<none>")
-                        if isinstance(raw_issue, dict)
-                        else "<none>"
-                    ),
-                }
+                _skipped_validation_entry(idx, issue_errors, raw_issue)
             )
             continue
         if issue is None:
@@ -128,16 +111,7 @@ def validate_and_build_issues(
             )
 
         if issue.get("concern_verdict") == "dismissed":
-            fingerprint = issue.get("concern_fingerprint", "")
-            if fingerprint:
-                dismissed_concerns.append(
-                    {
-                        "fingerprint": fingerprint,
-                        "concern_type": issue.get("concern_type", ""),
-                        "concern_file": issue.get("concern_file", ""),
-                        "reasoning": issue.get("reasoning", ""),
-                    }
-                )
+            _record_dismissed_concern(issue, dismissed_concerns)
             continue
 
         summary_text = str(issue.get("summary", ""))
@@ -146,68 +120,26 @@ def validate_and_build_issues(
         # ("Clean code violation ...") is a defect and imports.
         kind_text = str(issue.get("kind", "")).strip().lower()
         if kind_text in _POSITIVE_KINDS:
-            skipped.append(
-                {
-                    "index": idx,
-                    "missing": ["positive observation (not a defect)"],
-                    "identifier": issue.get("identifier", "<none>"),
-                }
-            )
+            skipped.append(_skipped_positive_entry(idx, issue))
             continue
 
-        dimension = issue["dimension"]
-
-        is_confirmed_concern = issue.get("concern_verdict") == "confirmed"
-        detector = "concerns" if is_confirmed_concern else "review"
-
-        content_hash = hashlib.sha256(summary_text.encode()).hexdigest()[:8]
-        detail = _build_holistic_detail(
-            content_hash=content_hash,
-            dimension=dimension,
-            related_files=issue["related_files"],
-            evidence=issue["evidence"],
-            suggestion=issue.get("suggestion", ""),
-            reasoning=issue.get("reasoning", ""),
-        )
-        if is_confirmed_concern:
-            detail["concern_type"] = issue.get("concern_type", "")
-            detail["concern_verdict"] = "confirmed"
-
-        prefix = "concern" if is_confirmed_concern else "holistic"
-        issue_file = issue.get("concern_file", "") if is_confirmed_concern else ""
-        confidence = normalize_review_confidence(issue.get("confidence", "low"))
-        imported: dict[str, Any] = dict(
-            make_issue(
-                detector=detector,
-                file=issue_file,
-                name=f"{prefix}::{dimension}::{issue['identifier']}",
-                tier=review_tier(confidence, holistic=True),
-                confidence=confidence,
-                summary=summary_text,
-                detail=detail,
+        review_issues.append(
+            _build_imported_holistic_issue(
+                issue,
+                summary_text=summary_text,
+                lang_name=lang_name,
+                make_issue_fn=make_issue,
+                normalize_confidence=normalize_review_confidence,
+                tier_for=review_tier,
             )
         )
-        imported["lang"] = lang_name
-        review_issues.append(imported)
 
-    for identifier_key, dimensions_seen in sorted(_identifier_dimensions.items()):
-        if len(dimensions_seen) > 1:
-            # Warnings ride in ``skipped``'s list only where the caller
-            # already renders them; the import outcome additionally
-            # surfaces them via diff["warnings"] (see holistic.py). They
-            # must NOT count as skipped issues or they would refuse the
-            # import under ``_raise_on_partial_skip``.
-            skipped.append(
-                {
-                    "warning": (
-                        f"duplicate identifier {identifier_key!r} filed under "
-                        f"multiple dimensions ({', '.join(sorted(dimensions_seen))}); "
-                        "the same defect may be charged more than once — confirm "
-                        "one primary dimension"
-                    ),
-                    "identifier": identifier_key,
-                }
-            )
+    # Warnings ride in ``skipped``'s list only where the caller
+    # already renders them; the import outcome additionally
+    # surfaces them via diff["warnings"] (see holistic.py). They
+    # must NOT count as skipped issues or they would refuse the
+    # import under ``_raise_on_partial_skip``.
+    skipped.extend(_duplicate_identifier_warnings(_identifier_dimensions))
 
     return review_issues, skipped, dismissed_concerns
 
@@ -226,28 +158,31 @@ def collect_imported_dimensions(
     if isinstance(review_scope, dict):
         scope_dims = review_scope.get("imported_dimensions")
         if isinstance(scope_dims, list):
-            for raw_dim in scope_dims:
-                normalized = normalize_dimension_name(str(raw_dim))
-                if normalized in valid_dimensions:
-                    imported_dimensions.add(normalized)
+            imported_dimensions.update(
+                _normalized_dimension_keys(
+                    scope_dims, valid_dimensions, normalize_dimension_name
+                )
+            )
 
-    for payload_issue in issues_list:
-        normalized = normalize_dimension_name(str(payload_issue.get("dimension", "")))
-        if normalized in valid_dimensions:
-            imported_dimensions.add(normalized)
-
-    for issue in review_issues:
-        detail = issue.get("detail")
-        if not isinstance(detail, dict):
-            continue
-        normalized = normalize_dimension_name(str(detail.get("dimension", "")))
-        if normalized in valid_dimensions:
-            imported_dimensions.add(normalized)
-
-    for raw_dim in (assessments or {}):
-        normalized = normalize_dimension_name(str(raw_dim))
-        if normalized in valid_dimensions:
-            imported_dimensions.add(normalized)
+    imported_dimensions.update(
+        _normalized_dimension_keys(
+            _payload_issue_dimensions(issues_list),
+            valid_dimensions,
+            normalize_dimension_name,
+        )
+    )
+    imported_dimensions.update(
+        _normalized_dimension_keys(
+            _review_issue_dimensions(review_issues),
+            valid_dimensions,
+            normalize_dimension_name,
+        )
+    )
+    imported_dimensions.update(
+        _normalized_dimension_keys(
+            (assessments or {}), valid_dimensions, normalize_dimension_name
+        )
+    )
 
     return imported_dimensions
 
@@ -279,29 +214,13 @@ def _restore_reported_merged_duplicates(
     """
     if not new_ids:
         return
-    work_items: object = state.get("work_items")
-    if not isinstance(work_items, dict):
-        work_items = state.get("issues")
-    if not isinstance(work_items, dict):
+    work_items = _restore_work_items(state)
+    if work_items is None:
         return
 
     # Legacy rows recorded the merge link only in the primary's
     # ``detail.merged_from``; mirror the upsert index (first claimant).
-    legacy_primary_by_duplicate: dict[str, str] = {}
-    for primary_id, primary in work_items.items():
-        if not isinstance(primary, dict):
-            continue
-        detail = primary.get("detail")
-        merged_from = detail.get("merged_from") if isinstance(detail, dict) else None
-        if not isinstance(merged_from, list):
-            continue
-        for duplicate_id in merged_from:
-            if (
-                isinstance(duplicate_id, str)
-                and duplicate_id
-                and duplicate_id not in legacy_primary_by_duplicate
-            ):
-                legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
+    legacy_primary_by_duplicate = _legacy_primary_by_duplicate(work_items)
 
     # Decide against a snapshot taken before any reopening: reopening
     # pops the attestation connecting the stand-in to its group, so
@@ -309,10 +228,7 @@ def _restore_reported_merged_duplicates(
     # it once a refreshed primary's member list is gone too. The
     # snapshot keeps those edges; its status advances as each
     # stand-in reopens, while live rows keep the attestation pop.
-    representative_state = {
-        issue_id: dict(row) if isinstance(row, dict) else row
-        for issue_id, row in work_items.items()
-    }
+    representative_state = _snapshot_work_items(work_items)
     # The snapshot only advances status on reopens, so one adjacency
     # serves the whole pass.
     adjacency = merge_group_adjacency(
@@ -321,12 +237,7 @@ def _restore_reported_merged_duplicates(
 
     for duplicate_id in sorted(new_ids):
         duplicate = work_items.get(duplicate_id)
-        if not isinstance(duplicate, dict):
-            continue
-        if duplicate.get("status") != "auto_resolved" or duplicate.get("suppressed"):
-            continue
-        attestation = duplicate.get("resolution_attestation")
-        if not isinstance(attestation, dict) or attestation.get("kind") != "issue_merge":
+        if not _is_reopenable_merged_duplicate(duplicate):
             continue
         if merge_group_representative(
             duplicate_id,
@@ -335,23 +246,12 @@ def _restore_reported_merged_duplicates(
             adjacency=adjacency,
         ):
             continue
-        duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
-        duplicate["last_reopened_at"] = utc_now()
-        duplicate.pop("resolution_attestation", None)
-        duplicate.update(
-            status="open",
-            resolved_at=None,
-            resolution_kind=None,
-            note=(
-                f"Reopened (×{duplicate['reopen_count']}) "
-                "— reappeared in import (was auto_resolved)"
-            ),
+        _reopen_merged_duplicate(
+            duplicate,
+            representative_state.get(duplicate_id),
+            diff,
+            now=utc_now,
         )
-        snapshot_duplicate = representative_state.get(duplicate_id)
-        if isinstance(snapshot_duplicate, dict):
-            snapshot_duplicate["status"] = "open"
-        diff.setdefault("reopened", 0)
-        diff["reopened"] += 1
 
 
 def auto_resolve_stale_holistic(
@@ -378,16 +278,10 @@ def auto_resolve_stale_holistic(
     lists land in ``diff`` (``resolved_details`` /
     ``quarantined_details`` + ``quarantine_by_dimension``).
     """
-    preserved_ids = {
-        issue_id.strip()
-        for issue_id in (preserve_open_issue_ids or set())
-        if isinstance(issue_id, str) and issue_id.strip()
-    }
-    scope_dimensions = {
-        normalize_dimension_name(dim)
-        for dim in (imported_dimensions or set())
-        if isinstance(dim, str) and dim.strip()
-    }
+    preserved_ids = _preserved_issue_ids(preserve_open_issue_ids)
+    scope_dimensions = _normalized_scope_dimensions(
+        imported_dimensions, normalize_dimension_name
+    )
     if not scope_dimensions:
         return
 
@@ -401,38 +295,7 @@ def auto_resolve_stale_holistic(
     # Rows may live under the legacy ``issues`` key (migrated to
     # ``work_items`` by the resolution passes below, after this scan),
     # so resolve through the same accessor those passes use.
-    from amussis.engine.state_api import work_items_of
-
-    _work_items_for_groups: dict = work_items_of(state) or {}
-    if not _work_items_for_groups:
-        from amussis.base.coercions import coerce_mapping
-
-        _work_items_for_groups = dict(coerce_mapping(state.get("issues")))
-    _reported_primary_ids: set[str] = set()
-    for _row_id, _row in _work_items_for_groups.items():
-        if not isinstance(_row, dict):
-            continue
-        _detail = _row.get("detail")
-        _merged_from = _detail.get("merged_from") if isinstance(_detail, dict) else None
-        if isinstance(_merged_from, list) and any(
-            isinstance(m, str) and m in new_ids for m in _merged_from
-        ):
-            _reported_primary_ids.add(str(_row_id))
-        # Reverse direction: a former stand-in (reopen severed its own
-        # link) omitted while its primary returns fixes via the
-        # primary's merged_from claim naming it.
-        if str(_row_id) in new_ids and isinstance(_merged_from, list):
-            for m in _merged_from:
-                if isinstance(m, str):
-                    _reported_primary_ids.add(m)
-        _att = _row.get("resolution_attestation")
-        if (
-            isinstance(_att, dict)
-            and _att.get("kind") == "issue_merge"
-            and isinstance(_att.get("merged_into"), str)
-            and str(_row_id) in new_ids
-        ):
-            _reported_primary_ids.add(str(_att["merged_into"]))
+    reported_primary_ids = _reported_primary_ids(state, new_ids)
 
     def _dimension_of(issue: Issue) -> str:
         detail = issue.get("detail")
@@ -451,7 +314,7 @@ def auto_resolve_stale_holistic(
         return _dimension_of(issue) in scope_dimensions
 
     def _fixable(issue: Issue) -> bool:
-        if str(issue.get("id", "")) in _reported_primary_ids:
+        if str(issue.get("id", "")) in reported_primary_ids:
             return True
         if resolve_missing:
             return True
@@ -459,6 +322,9 @@ def auto_resolve_stale_holistic(
             return False
         ratio = ratios.get(_dimension_of(issue))
         return ratio is not None and ratio >= COVERAGE_GATE_RATIO
+
+    def _should_resolve_fixed(issue: Issue) -> bool:
+        return _should_dispose(issue) and _fixable(issue)
 
     # Two passes over distinct predicates: quarantinable-first would
     # consume the rows the fix pass needs, and vice versa. The sets are
@@ -469,7 +335,7 @@ def auto_resolve_stale_holistic(
         new_ids=new_ids,
         diff=diff,
         note="not reported in latest holistic re-import",
-        should_resolve=lambda issue: _should_dispose(issue) and _fixable(issue),
+        should_resolve=_should_resolve_fixed,
         utc_now_fn=utc_now_fn,
         disposition="fixed",
     )

@@ -24,7 +24,11 @@ from .layout import (
     print_prior_stage_reports,
     show_plan_summary,
 )
-from .primitives import print_cascade_clear_feedback, print_stage_progress
+from .primitives import (
+    print_cascade_clear_feedback,
+    print_stage_progress,
+    unclustered_issue_ids,
+)
 from amussis.base.coercions import coerce_mapping
 
 
@@ -59,20 +63,6 @@ def _print_active_clusters(active_clusters: dict[str, dict]) -> None:
         print(f"    {safe_display(name, limit=0)}: {count} items{_cluster_tags(cluster)}{desc_str}")
 
 
-def _unclustered_issue_ids(
-    clusters: dict, open_issues: dict, skipped_ids: set[str]
-) -> list[str]:
-    """Return issue IDs neither clustered nor finally skipped."""
-    all_clustered: set[str] = set()
-    for cluster in clusters.values():
-        all_clustered.update(cluster_issue_ids(cluster))
-    return [
-        fid
-        for fid in open_issues
-        if fid not in all_clustered and fid not in skipped_ids
-    ]
-
-
 def _print_unclustered_issues(unclustered: list[str], open_issues: dict) -> None:
     """Render unclustered issue list with compact IDs."""
     if not unclustered:
@@ -96,7 +86,7 @@ def print_progress(plan: dict, open_issues: dict) -> None:
     clusters = coerce_mapping(plan.get("clusters"))
     active_clusters = {name: c for name, c in clusters.items() if cluster_issue_ids(c)}
     _print_active_clusters(active_clusters)
-    unclustered = _unclustered_issue_ids(
+    unclustered = unclustered_issue_ids(
         clusters, open_issues, dispositioned_skip_ids(plan)
     )
     if unclustered:

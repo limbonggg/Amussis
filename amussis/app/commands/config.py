@@ -7,6 +7,7 @@ import copy
 from pathlib import Path
 
 from amussis.app.commands.helpers.attestation import (
+    matching_open_issue_count,
     record_attested_lever,
     show_attestation_requirement,
     validate_attestation,
@@ -35,12 +36,9 @@ from amussis.base.config.operator import (
     operator_config_in_project,
 )
 from amussis.base.config.trust import TRUST_ALL_ENV
-from amussis.base.discovery.file_paths import matches_exclusion
-from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError, LockTimeoutError, UsageError
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.tooling import check_config_staleness
-from amussis.state_io import StateModel, work_items_of
 
 from amussis.app.commands.config_gates import (  # noqa: F401  (re-exported: one identity)
     _OPERATOR_LEVER_GATES, _PINNED_SET_REFUSALS, _LeverGate,
@@ -242,23 +240,6 @@ def _resolve_lever_attestation(args: argparse.Namespace, label: str) -> str:
     return attestation or ""
 
 
-def _matching_open_issue_count(state: StateModel, pattern: str) -> int:
-    """Count the open work items this pattern will drop out of scope.
-
-    Same computation as ``app/commands/exclude.py``: the number the operator
-    is about to remove from the denominator, stated before the next scan
-    hides it.
-    """
-    issues = work_items_of(state)
-    return sum(
-        1
-        for issue in issues.values()
-        if isinstance(issue, dict)
-        and issue.get("status") == Status.OPEN
-        and matches_exclusion(str(issue.get("file", "")), pattern)
-    )
-
-
 def _config_set_lever(
     args: argparse.Namespace, gate: _LeverGate, value: str
 ) -> None:
@@ -303,7 +284,7 @@ def _config_set_lever(
 
     stored = operator_config[gate.key]
     affected = (
-        _matching_open_issue_count(runtime.state, value)
+        matching_open_issue_count(runtime.state, value)
         if gate.takes_pattern
         else 0
     )

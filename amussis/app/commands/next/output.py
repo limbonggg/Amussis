@@ -9,6 +9,12 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from amussis.app.commands.helpers.state import refuse_existing_output
+from amussis.app.commands.next._serialize import (
+    _deduplicated,
+    _serialize_cluster_item,
+    _serialize_issue_item_base,
+    _valid_dependency_metadata,
+)
 from amussis.app.commands.next.render_support import behavioral_hotspot_multiplier
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
@@ -21,142 +27,11 @@ from amussis.engine.work_queue import (
     item_temporal,
 )
 
-_CLUSTER_MEMBER_SAMPLE_LIMIT = 25
 
-
-def _deduplicated(values: Sequence[Any]) -> list[str]:
-    """Order-preserving dedup of string declared dependencies."""
-    deduped: list[str] = []
-    for value in values:
-        if isinstance(value, str) and value not in deduped:
-            deduped.append(value)
-    return deduped
-
-
-def _valid_dependency_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
-    """Only typed int/int/str dependency metadata crosses into output."""
-    metadata: dict[str, Any] = {}
-    for key in ("dependency_order", "priority"):
-        value = source.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            metadata[key] = value
-    execution_status = source.get("execution_status")
-    if isinstance(execution_status, str):
-        metadata["execution_status"] = execution_status
-    return metadata
-
-
-def _temporal_of(item: WorkQueueItem) -> ItemTemporal | None:
-    """Temporal provenance for work-item kinds; ``None`` for synthetic items.
-
-    Synthetic queue items (workflow stages, subjective dimensions,
-    clusters) carry no persisted work-item history, so stamping them
-    with a fabricated "never resolved" would claim a history they do
-    not have. Only concrete issue items — and cluster members, which are
-    issues — get the block.
-    """
-    if item.get("kind") not in (None, "issue"):
-        return None
-    return ItemTemporal(**item_temporal(item))
-
-
-def _serialize_cluster_member(member: WorkQueueItem) -> SerializedClusterMember:
-    """Serialize a cluster member without nested plan metadata."""
-    serialized: SerializedClusterMember = {
-        "id": member.get("id"),
-        "confidence": member.get("confidence"),
-        "detector": member.get("detector"),
-        "file": member.get("file"),
-        "summary": member.get("summary"),
-        "status": member.get("status"),
-    }
-    serialized["kind"] = member.get("kind", "issue")
-    serialized["primary_command"] = member.get("primary_command")
-    member_temporal = _temporal_of(member)
-    if member_temporal is not None:
-        serialized["temporal"] = member_temporal
-    hotspot = behavioral_hotspot_multiplier(member)
-    if hotspot is not None:
-        serialized["behavioral_hotspot"] = hotspot
-    return serialized
-
-
-def _serialize_cluster_item(item: WorkQueueItem) -> SerializedQueueItem:
-    """Serialize cluster queue meta-items with sampled members."""
-    members_raw = item.get("members", [])
-    serialized_members = [
-        _serialize_cluster_member(member)
-        for member in members_raw[:_CLUSTER_MEMBER_SAMPLE_LIMIT]
-    ]
-    member_count = int(item.get("member_count", len(members_raw)))
-    serialized_cluster: SerializedQueueItem = {
-        "id": item.get("id"),
-        "action_type": item.get("action_type", "manual_fix"),
-        "summary": item.get("summary"),
-        "member_count": member_count,
-        "members": serialized_members,
-        "cluster_name": item.get("cluster_name", item.get("id")),
-        "cluster_auto": item.get("cluster_auto", True),
-        "detector": item.get("detector"),
-        "depends_on_clusters": _deduplicated(
-            coerce_sequence(item.get("depends_on_clusters"))
-        ),
-    }
-    serialized_cluster["kind"] = "cluster"
-    serialized_cluster["primary_command"] = item.get("primary_command")
-    queue_position = item.get("queue_position")
-    if queue_position:
-        serialized_cluster["queue_position"] = queue_position
-    if member_count > len(serialized_members):
-        serialized_cluster["members_truncated"] = True
-        serialized_cluster["members_sample_limit"] = _CLUSTER_MEMBER_SAMPLE_LIMIT
-
-    autofix_hint = item.get("autofix_hint")
-    if autofix_hint:
-        serialized_cluster["autofix_hint"] = autofix_hint
-    action_steps = coerce_sequence(item.get("action_steps"))
-    if action_steps:
-        serialized_cluster["action_steps"] = action_steps
-    for key, value in _valid_dependency_metadata(item).items():
-        serialized_cluster[key] = value
-    dependency_warnings = coerce_sequence(item.get("dependency_warnings"))
-    if dependency_warnings:
-        serialized_cluster["dependency_warnings"] = list(dependency_warnings)
-    return serialized_cluster
-
-
-def _serialize_issue_item_base(item: WorkQueueItem) -> SerializedQueueItem:
-    """Serialize core issue fields shared across output modes."""
-    serialized: SerializedQueueItem = {
-        "id": item.get("id"),
-        "confidence": item.get("confidence"),
-        "detector": item.get("detector"),
-        "file": item.get("file"),
-        "summary": item.get("summary"),
-        "detail": coerce_mapping(item.get("detail")),
-        "status": item.get("status"),
-    }
-    serialized["kind"] = item.get("kind", "issue")
-    serialized["primary_command"] = item.get("primary_command")
-    temporal = _temporal_of(item)
-    if temporal is not None:
-        serialized["temporal"] = temporal
-    hotspot = behavioral_hotspot_multiplier(item)
-    if hotspot is not None:
-        serialized["behavioral_hotspot"] = hotspot
-    return serialized
-
-
-def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
-    """Build a serializable output dict from a queue item."""
-    if item.get("kind") == "cluster":
-        return _serialize_cluster_item(item)
-
-    serialized = _serialize_issue_item_base(item)
-
-    blocked_by = item.get("blocked_by")
-    if blocked_by:
-        serialized["blocked_by"] = blocked_by
+def _apply_item_details(
+    item: WorkQueueItem, serialized: SerializedQueueItem
+) -> list[Any]:
+    """Copy optional issue details and return dependency warnings."""
     if item.get("is_blocked"):
         serialized["is_blocked"] = True
     explain = item.get("explain")
@@ -178,7 +53,28 @@ def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
                 coerce_sequence(cleaned_plan_cluster.get("depends_on_clusters"))
             )
         serialized["plan_cluster"] = cleaned_plan_cluster
-    dependency_warnings = coerce_sequence(item.get("dependency_warnings"))
+    return coerce_sequence(item.get("dependency_warnings"))
+
+
+def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
+    """Build a serializable output dict from a queue item."""
+    if item.get("kind") == "cluster":
+        return _serialize_cluster_item(
+            item,
+            hotspot_fn=behavioral_hotspot_multiplier,
+            item_temporal_fn=item_temporal,
+        )
+
+    serialized = _serialize_issue_item_base(
+        item,
+        hotspot_fn=behavioral_hotspot_multiplier,
+        item_temporal_fn=item_temporal,
+    )
+
+    blocked_by = item.get("blocked_by")
+    if blocked_by:
+        serialized["blocked_by"] = blocked_by
+    dependency_warnings = _apply_item_details(item, serialized)
     if dependency_warnings:
         serialized["dependency_warnings"] = list(dependency_warnings)
     if item.get("plan_skipped"):
@@ -189,6 +85,53 @@ def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
             serialized["plan_skip_reason"] = skip_reason
 
     return serialized
+
+
+def _apply_plan_summary(
+    payload: dict[str, Any],
+    agent_notes: list[str],
+    plan: Mapping[str, Any] | None,
+    warnings_by_cluster: Mapping[str, list[str]],
+) -> None:
+    """Attach the living-plan summary and dependency guidance to *payload*."""
+    has_dependencies = False
+    if plan and (
+        plan.get("queue_order")
+        or plan.get("skipped")
+        or plan.get("clusters")
+    ):
+        clusters_summary = []
+        for name, cluster in coerce_mapping(plan.get("clusters")).items():
+            member_ids = set(coerce_sequence(cluster.get("issue_ids")))
+            dependencies = _deduplicated(
+                coerce_sequence(cluster.get("depends_on_clusters"))
+            )
+            has_dependencies = has_dependencies or bool(dependencies)
+            cluster_summary = {
+                "name": name,
+                "description": cluster.get("description"),
+                "item_count": len(member_ids),
+                "depends_on_clusters": dependencies,
+            }
+            for key, value in _valid_dependency_metadata(cluster).items():
+                cluster_summary[key] = value
+            if warnings_by_cluster.get(name):
+                cluster_summary["dependency_warnings"] = warnings_by_cluster[name]
+            clusters_summary.append(cluster_summary)
+        payload["plan"] = {
+            "active": True,
+            "focus": plan.get("active_cluster"),
+            "clusters": clusters_summary,
+            "total_ordered": len(coerce_sequence(plan.get("queue_order"))),
+            "total_skipped": len(coerce_mapping(plan.get("skipped"))),
+            "plan_overrides_narrative": True,
+        }
+
+    if has_dependencies:
+        agent_notes.append(
+            "Cluster dependencies are informational only: queue order and resolve "
+            "eligibility are unchanged; file-edit independence is not proven."
+        )
 
 
 def build_query_payload(
@@ -269,44 +212,7 @@ def build_query_payload(
         "agent_notes": agent_notes,
     }
 
-    has_dependencies = False
-    if plan and (
-        plan.get("queue_order")
-        or plan.get("skipped")
-        or plan.get("clusters")
-    ):
-        clusters_summary = []
-        for name, cluster in coerce_mapping(plan.get("clusters")).items():
-            member_ids = set(coerce_sequence(cluster.get("issue_ids")))
-            dependencies = _deduplicated(
-                coerce_sequence(cluster.get("depends_on_clusters"))
-            )
-            has_dependencies = has_dependencies or bool(dependencies)
-            cluster_summary = {
-                "name": name,
-                "description": cluster.get("description"),
-                "item_count": len(member_ids),
-                "depends_on_clusters": dependencies,
-            }
-            for key, value in _valid_dependency_metadata(cluster).items():
-                cluster_summary[key] = value
-            if warnings_by_cluster.get(name):
-                cluster_summary["dependency_warnings"] = warnings_by_cluster[name]
-            clusters_summary.append(cluster_summary)
-        payload["plan"] = {
-            "active": True,
-            "focus": plan.get("active_cluster"),
-            "clusters": clusters_summary,
-            "total_ordered": len(coerce_sequence(plan.get("queue_order"))),
-            "total_skipped": len(coerce_mapping(plan.get("skipped"))),
-            "plan_overrides_narrative": True,
-        }
-
-    if has_dependencies:
-        agent_notes.append(
-            "Cluster dependencies are informational only: queue order and resolve "
-            "eligibility are unchanged; file-edit independence is not proven."
-        )
+    _apply_plan_summary(payload, agent_notes, plan, warnings_by_cluster)
     return payload
 
 

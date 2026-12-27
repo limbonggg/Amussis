@@ -28,7 +28,10 @@ from .shared import (
     finalize_stage_confirmation,
 )
 from ..validation.refusals import refuse_blocked
-from ..validation.organize_rendering import _reflect_window_start
+from ..validation.organize_rendering import (
+    _enrichment_gaps_or_error,
+    _reflect_window_start,
+)
 from amussis.base.coercions import coerce_mapping
 
 
@@ -41,17 +44,13 @@ def _require_enriched_clusters(plan: dict, state: dict | None = None) -> bool:
     from amussis.engine.plan_triage import unenriched_clusters  # noqa: PLC0415
 
     gaps = unenriched_clusters(plan, state)
-    if not gaps:
-        return True
-    rows = "\n".join(
-        f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}"
-        for name, missing in gaps
-    )
-    raise refuse_blocked(
-        f"Cannot confirm: {len(gaps)} cluster(s) still need enrichment.\n"
-        f"{rows}\n"
-        "  Consolidated steps in small clusters (<5 issues) must link every member with --issue-refs.\n"
-        '  Fix: amussis plan cluster update <name> --steps "step1" "step2"'
+    return _enrichment_gaps_or_error(
+        gaps,
+        header=f"Cannot confirm: {len(gaps)} cluster(s) still need enrichment.",
+        remediation=(
+            "  Consolidated steps in small clusters (<5 issues) must link every member with --issue-refs.\n"
+            '  Fix: amussis plan cluster update <name> --steps "step1" "step2"'
+        ),
     )
 
 

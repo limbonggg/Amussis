@@ -51,6 +51,63 @@ def _is_proc_macro_manifest(manifest: Path) -> bool:
     return isinstance(lib, dict) and lib.get("proc-macro") is True
 
 
+def _cargo_build_candidates(root: Path) -> list[Path]:
+    """Collect ``build.rs`` and ``Cargo.toml`` files under *root*."""
+    pruned = {".git", "target", "node_modules", ".venv", "venv", "__pycache__"}
+    candidates: list[Path] = []
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = sorted(current.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir() and not entry.is_symlink():
+                if entry.name not in pruned:
+                    stack.append(entry)
+            elif entry.name in ("build.rs", "Cargo.toml"):
+                candidates.append(entry)
+    return candidates
+
+
+def _collect_cargo_build_findings(
+    root: Path,
+    candidates: list[Path],
+    findings: list[str],
+) -> None:
+    """Append the build-code surfaces discovered in *candidates* and *root*."""
+    for candidate in sorted(candidates):
+        if candidate.name == "build.rs":
+            findings.append(f"build script: {candidate}")
+        elif _is_proc_macro_manifest(candidate):
+            findings.append(f"proc-macro crate: {candidate}")
+    for config in (root / ".cargo" / "config.toml", root / ".cargo" / "config"):
+        if config.exists():
+            findings.append(f"cargo config: {config}")
+
+
+def _warn_cargo_build_findings(findings: list[str]) -> None:
+    print(
+        colorize(
+            "  ! Rust scan will compile and execute repository build code "
+            "(cargo check equivalence):",
+            "yellow",
+        ),
+        file=sys.stderr,
+    )
+    for finding in findings:
+        print(colorize(f"    - {finding}", "yellow"), file=sys.stderr)
+    print(
+        colorize(
+            "  Building a trusted workspace is required before scanning it; "
+            "see docs/reference/trust.md.",
+            "yellow",
+        ),
+        file=sys.stderr,
+    )
+
+
 def warn_cargo_build_execution(scan_path: Path) -> None:
     """Warn (never gate) when a Rust scan will execute repo build code.
 
@@ -70,51 +127,13 @@ def warn_cargo_build_execution(scan_path: Path) -> None:
         if not root.is_dir():
             return
         findings: list[str] = []
-        _PRUNED = {".git", "target", "node_modules", ".venv", "venv", "__pycache__"}
-        candidates: list[Path] = []
-        stack = [root]
-        while stack:
-            current = stack.pop()
-            try:
-                entries = sorted(current.iterdir(), key=lambda p: p.name)
-            except OSError:
-                continue
-            for entry in entries:
-                if entry.is_dir() and not entry.is_symlink():
-                    if entry.name not in _PRUNED:
-                        stack.append(entry)
-                elif entry.name in ("build.rs", "Cargo.toml"):
-                    candidates.append(entry)
-        for candidate in sorted(candidates):
-            if candidate.name == "build.rs":
-                findings.append(f"build script: {candidate}")
-            elif _is_proc_macro_manifest(candidate):
-                findings.append(f"proc-macro crate: {candidate}")
-        for config in (root / ".cargo" / "config.toml", root / ".cargo" / "config"):
-            if config.exists():
-                findings.append(f"cargo config: {config}")
+        candidates = _cargo_build_candidates(root)
+        _collect_cargo_build_findings(root, candidates, findings)
     except OSError:
         return
     if not findings:
         return
-    print(
-        colorize(
-            "  ! Rust scan will compile and execute repository build code "
-            "(cargo check equivalence):",
-            "yellow",
-        ),
-        file=sys.stderr,
-    )
-    for finding in findings:
-        print(colorize(f"    - {finding}", "yellow"), file=sys.stderr)
-    print(
-        colorize(
-            "  Building a trusted workspace is required before scanning it; "
-            "see docs/reference/trust.md.",
-            "yellow",
-        ),
-        file=sys.stderr,
-    )
+    _warn_cargo_build_findings(findings)
 
 
 def scan_queue_preflight(args: argparse.Namespace) -> None:

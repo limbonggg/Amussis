@@ -60,6 +60,96 @@ def _clean_judgment(raw: dict[str, Any]) -> SubjectiveAssessmentJudgment | None:
     return result
 
 
+def _assessment_score_or_raise(dimension_name: Any, value: Any) -> float:
+    """Coerce an assessment value to a score or reject it with context."""
+    score = coerce_assessment_score(value)
+    if score is None:
+        raise ValueError(
+            f"assessment for dimension {dimension_name!r} has no usable numeric "
+            f"score: {value!r}; expected a number between 0 and 100 or an object "
+            "with a numeric 'score' (numeric strings are not accepted)"
+        )
+    return score
+
+
+def _clean_assessment_components(
+    value_obj: dict[str, Any],
+) -> tuple[list[str], dict[str, float]]:
+    """Clean component labels and bounded numeric component scores."""
+    cleaned_components: list[str] = []
+    components = value_obj.get("components")
+    if isinstance(components, list):
+        cleaned_components = [
+            str(item).strip()
+            for item in components
+            if isinstance(item, str) and item.strip()
+        ]
+
+    component_scores = value_obj.get("component_scores")
+    cleaned_scores: dict[str, float] = {}
+    if isinstance(component_scores, dict):
+        for key, raw in component_scores.items():
+            if not isinstance(key, str) or not key.strip():
+                continue
+            if not is_numeric(raw):
+                continue
+            cleaned_scores[key.strip()] = round(
+                max(0.0, min(100.0, float(raw))), 1
+            )
+    return cleaned_components, cleaned_scores
+
+
+def _clean_assessment_judgment(
+    judgments: dict[str, Any],
+    dimension_name: Any,
+    dimension_key: str,
+) -> SubjectiveAssessmentJudgment | None:
+    """Clean the optional judgment narrative for one dimension."""
+    judgment_raw = judgments.get(dimension_name) or judgments.get(dimension_key)
+    if isinstance(judgment_raw, dict):
+        return _clean_judgment(judgment_raw)
+    return None
+
+
+def _build_assessment_entry(
+    *,
+    score: float,
+    source: str,
+    now: str,
+    value_obj: dict[str, Any],
+    cleaned_judgment: SubjectiveAssessmentJudgment | None,
+    existing: object,
+) -> SubjectiveAssessment:
+    """Build one stored assessment, carrying prior-verdict delta metadata."""
+    cleaned_components, cleaned_scores = _clean_assessment_components(value_obj)
+    entry: SubjectiveAssessment = {
+        "score": score,
+        "source": source,
+        "assessed_at": now,
+    }
+    if cleaned_components:
+        entry["components"] = cleaned_components
+    if cleaned_scores:
+        entry["component_scores"] = cleaned_scores
+    if cleaned_judgment:
+        entry["judgment"] = cleaned_judgment
+    # Carry the replaced verdict forward as prev_* before
+    # overwrite. Read from the pre-write store (``existing`` above);
+    # a placeholder/reset prior carries no verdict, so prev_score
+    # stays absent and no delta is fabricated. A same-score re-store
+    # writes no prev_* keys: nothing changed, and re-stamping a
+    # zero delta on every identical import is pure churn.
+    if isinstance(existing, dict) and existing.get("placeholder") is not True:
+        prior_score = coerce_assessment_score(existing)
+        if prior_score is not None and prior_score != score:
+            entry["prev_score"] = prior_score
+            entry["delta"] = round(score - prior_score, 1)
+            prior_at = existing.get("assessed_at")
+            if isinstance(prior_at, str) and prior_at:
+                entry["prev_assessed_at"] = prior_at
+    return entry
+
+
 def store_assessments(
     state: StateModel,
     assessments: dict[str, Any],
@@ -103,72 +193,31 @@ def store_assessments(
 
     pending: list[tuple[str, SubjectiveAssessment]] = []
     for dimension_name, value in assessments.items():
-        score = coerce_assessment_score(value)
-        if score is None:
-            raise ValueError(
-                f"assessment for dimension {dimension_name!r} has no usable numeric "
-                f"score: {value!r}; expected a number between 0 and 100 or an object "
-                "with a numeric 'score' (numeric strings are not accepted)"
-            )
+        score = _assessment_score_or_raise(dimension_name, value)
         dimension_key = normalize_dimension_name(str(dimension_name))
         if not dimension_key:
             continue
 
         existing = store.get(dimension_key)
-        if isinstance(existing, dict) and existing.get("source") == "holistic" and source == "per_file":
+        if (
+            isinstance(existing, dict)
+            and existing.get("source") == "holistic"
+            and source == "per_file"
+        ):
             continue
 
         value_obj = value if isinstance(value, dict) else {}
-
-        cleaned_components: list[str] = []
-        components = value_obj.get("components")
-        if isinstance(components, list):
-            cleaned_components = [
-                str(item).strip()
-                for item in components
-                if isinstance(item, str) and item.strip()
-            ]
-
-        component_scores = value_obj.get("component_scores")
-        cleaned_scores: dict[str, float] = {}
-        if isinstance(component_scores, dict):
-            for key, raw in component_scores.items():
-                if not isinstance(key, str) or not key.strip():
-                    continue
-                if not is_numeric(raw):
-                    continue
-                cleaned_scores[key.strip()] = round(max(0.0, min(100.0, float(raw))), 1)
-
-        judgment_raw = judgments.get(dimension_name) or judgments.get(dimension_key)
-        cleaned_judgment: SubjectiveAssessmentJudgment | None = None
-        if isinstance(judgment_raw, dict):
-            cleaned_judgment = _clean_judgment(judgment_raw)
-
-        entry: SubjectiveAssessment = {
-            "score": score,
-            "source": source,
-            "assessed_at": now,
-        }
-        if cleaned_components:
-            entry["components"] = cleaned_components
-        if cleaned_scores:
-            entry["component_scores"] = cleaned_scores
-        if cleaned_judgment:
-            entry["judgment"] = cleaned_judgment
-        # Carry the replaced verdict forward as prev_* before
-        # overwrite. Read from the pre-write store (``existing`` above);
-        # a placeholder/reset prior carries no verdict, so prev_score
-        # stays absent and no delta is fabricated. A same-score re-store
-        # writes no prev_* keys: nothing changed, and re-stamping a
-        # zero delta on every identical import is pure churn.
-        if isinstance(existing, dict) and existing.get("placeholder") is not True:
-            prior_score = coerce_assessment_score(existing)
-            if prior_score is not None and prior_score != score:
-                entry["prev_score"] = prior_score
-                entry["delta"] = round(score - prior_score, 1)
-                prior_at = existing.get("assessed_at")
-                if isinstance(prior_at, str) and prior_at:
-                    entry["prev_assessed_at"] = prior_at
+        cleaned_judgment = _clean_assessment_judgment(
+            judgments, dimension_name, dimension_key
+        )
+        entry = _build_assessment_entry(
+            score=score,
+            source=source,
+            now=now,
+            value_obj=value_obj,
+            cleaned_judgment=cleaned_judgment,
+            existing=existing,
+        )
         pending.append((dimension_key, entry))
 
     deltas: dict[str, dict[str, Any]] = {}
@@ -191,6 +240,48 @@ def store_assessments(
     return deltas
 
 
+def _resolve_weight_map(weights: object, *, lang_name: str | None) -> dict[str, float]:
+    """Normalize configured weights, falling back to language metadata."""
+    weight_map: dict[str, float] = {}
+    if isinstance(weights, dict):
+        for key, value in weights.items():
+            if (
+                isinstance(key, str)
+                and isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            ):
+                weight_map[key.strip()] = float(value)
+    if not weight_map:
+        from amussis.engine.contracts.review_dimensions.metadata import (
+            dimension_weight,
+            load_subjective_dimension_metadata_for_lang,
+        )
+
+        weight_map = {
+            dim: dimension_weight(dim, lang_name=lang_name)
+            for dim in load_subjective_dimension_metadata_for_lang(lang_name)
+        }
+    return weight_map
+
+
+def _is_measured_assessment(payload: dict[str, Any]) -> bool:
+    """Return True when an assessment carries a current, usable verdict."""
+    if payload.get("placeholder") is True:
+        return False
+    if payload.get("source") == "scan_reset_subjective":
+        return False
+    if payload.get("reset_by") == "scan_reset_subjective":
+        return False
+    return coerce_assessment_score(payload) is not None
+
+
+def _is_stale_assessment(payload: dict[str, Any]) -> bool:
+    """Return True when an assessment is marked refresh-due."""
+    return payload.get("needs_review_refresh") is True or bool(
+        payload.get("stale_since")
+    )
+
+
 def stale_weighted_share(
     assessments: object,
     weights: object,
@@ -210,43 +301,107 @@ def stale_weighted_share(
     """
     if not isinstance(assessments, dict):
         return None
-    weight_map: dict[str, float] = {}
-    if isinstance(weights, dict):
-        for key, value in weights.items():
-            if isinstance(key, str) and isinstance(value, (int, float)) and not isinstance(value, bool):
-                weight_map[key.strip()] = float(value)
-    if not weight_map:
-        from amussis.engine.contracts.review_dimensions.metadata import (
-            dimension_weight,
-            load_subjective_dimension_metadata_for_lang,
-        )
-
-        weight_map = {
-            dim: dimension_weight(dim, lang_name=lang_name)
-            for dim in load_subjective_dimension_metadata_for_lang(lang_name)
-        }
+    weight_map = _resolve_weight_map(weights, lang_name=lang_name)
     total = 0.0
     stale = 0.0
     for dim, payload in assessments.items():
         if not isinstance(dim, str) or not isinstance(payload, dict):
             continue
-        if payload.get("placeholder") is True:
-            continue
-        if payload.get("source") == "scan_reset_subjective":
-            continue
-        if payload.get("reset_by") == "scan_reset_subjective":
-            continue
-        if coerce_assessment_score(payload) is None:
+        if not _is_measured_assessment(payload):
             continue
         weight = weight_map.get(dim.strip(), 0.0)
         if weight <= 0:
             continue
         total += weight
-        if payload.get("needs_review_refresh") is True or payload.get("stale_since"):
+        if _is_stale_assessment(payload):
             stale += weight
     if total <= 0:
         return None
     return stale / total
+
+
+def _index_insight_headers(insights: list[ContextInsight]) -> dict[str, int]:
+    """Map normalized insight headers to their current list indexes."""
+    return {
+        str(ins.get("header", "")).strip().lower(): i
+        for i, ins in enumerate(insights)
+    }
+
+
+def _apply_context_update_ops(
+    insights: list[ContextInsight],
+    updates: dict[str, Any],
+    *,
+    now: str,
+    source: str,
+) -> bool:
+    """Apply remove/add/settle/unsettle operations to insights in place."""
+    changed = False
+    header_index = _index_insight_headers(insights)
+
+    for header in updates.get("remove", []):
+        if not isinstance(header, str):
+            continue
+        key = header.strip().lower()
+        if key in header_index:
+            idx = header_index[key]
+            insights.pop(idx)
+            header_index = _index_insight_headers(insights)
+            changed = True
+
+    for item in updates.get("add", []):
+        if not isinstance(item, dict):
+            continue
+        header = str(item.get("header", "")).strip()
+        if not header:
+            continue
+        key = header.lower()
+        if key in header_index:
+            idx = header_index[key]
+            desc = str(item.get("description", "")).strip()
+            if desc and desc != str(insights[idx].get("description", "")).strip():
+                insights[idx]["description"] = desc
+                changed = True
+            if item.get("settled") is not None:
+                insights[idx]["settled"] = bool(item["settled"])
+                changed = True
+            if item.get("positive") is not None:
+                insights[idx]["positive"] = bool(item["positive"])
+                changed = True
+            continue
+        new_insight: ContextInsight = {
+            "header": header,
+            "description": str(item.get("description", "")).strip(),
+            "settled": bool(item.get("settled", False)),
+            "positive": bool(item.get("positive", False)),
+            "added_at": now,
+            "source": source,
+        }
+        insights.append(new_insight)
+        header_index[key] = len(insights) - 1
+        changed = True
+
+    for header in updates.get("settle", []):
+        if not isinstance(header, str):
+            continue
+        key = header.strip().lower()
+        if key in header_index:
+            idx = header_index[key]
+            if not insights[idx].get("settled"):
+                insights[idx]["settled"] = True
+                changed = True
+
+    for header in updates.get("unsettle", []):
+        if not isinstance(header, str):
+            continue
+        key = header.strip().lower()
+        if key in header_index:
+            idx = header_index[key]
+            if insights[idx].get("settled"):
+                insights[idx]["settled"] = False
+                changed = True
+
+    return changed
 
 
 def store_context_updates(
@@ -276,77 +431,9 @@ def store_context_updates(
         ctx: DimensionContext = all_contexts.get(dim_key, {})
         is_new = dim_key not in all_contexts
         insights: list[ContextInsight] = list(ctx.get("insights", []))
-        changed = False
-
-        header_index = {
-            str(ins.get("header", "")).strip().lower(): i
-            for i, ins in enumerate(insights)
-        }
-
-        for header in updates.get("remove", []):
-            if not isinstance(header, str):
-                continue
-            key = header.strip().lower()
-            if key in header_index:
-                idx = header_index[key]
-                insights.pop(idx)
-                header_index = {
-                    str(ins.get("header", "")).strip().lower(): i
-                    for i, ins in enumerate(insights)
-                }
-                changed = True
-
-        for item in updates.get("add", []):
-            if not isinstance(item, dict):
-                continue
-            header = str(item.get("header", "")).strip()
-            if not header:
-                continue
-            key = header.lower()
-            if key in header_index:
-                idx = header_index[key]
-                desc = str(item.get("description", "")).strip()
-                if desc and desc != str(insights[idx].get("description", "")).strip():
-                    insights[idx]["description"] = desc
-                    changed = True
-                if item.get("settled") is not None:
-                    insights[idx]["settled"] = bool(item["settled"])
-                    changed = True
-                if item.get("positive") is not None:
-                    insights[idx]["positive"] = bool(item["positive"])
-                    changed = True
-                continue
-            new_insight: ContextInsight = {
-                "header": header,
-                "description": str(item.get("description", "")).strip(),
-                "settled": bool(item.get("settled", False)),
-                "positive": bool(item.get("positive", False)),
-                "added_at": now,
-                "source": source,
-            }
-            insights.append(new_insight)
-            header_index[key] = len(insights) - 1
-            changed = True
-
-        for header in updates.get("settle", []):
-            if not isinstance(header, str):
-                continue
-            key = header.strip().lower()
-            if key in header_index:
-                idx = header_index[key]
-                if not insights[idx].get("settled"):
-                    insights[idx]["settled"] = True
-                    changed = True
-
-        for header in updates.get("unsettle", []):
-            if not isinstance(header, str):
-                continue
-            key = header.strip().lower()
-            if key in header_index:
-                idx = header_index[key]
-                if insights[idx].get("settled"):
-                    insights[idx]["settled"] = False
-                    changed = True
+        changed = _apply_context_update_ops(
+            insights, updates, now=now, source=source
+        )
 
         ctx["insights"] = insights
         if changed:

@@ -154,6 +154,26 @@ def _require_nonempty_trust_paths(opts: ReviewOptions) -> None:
             raise UsageError(f"{label} requires a non-empty FILE path.")
 
 
+def _explicit_mode_names(opts: ReviewOptions) -> list[str]:
+    """User-facing flag names for every explicit review mode selected."""
+    explicit_modes: list[str] = []
+    if opts.init_key:
+        explicit_modes.append("--init-key")
+    if opts.trust_dimensions is not None:
+        explicit_modes.append("--trust-dimensions")
+    if opts.untrust_dimensions is not None:
+        explicit_modes.append("--untrust-dimensions")
+    if opts.merge:
+        explicit_modes.append("--merge")
+    if opts.import_file:
+        explicit_modes.append("--import")
+    if opts.validate_import_file:
+        explicit_modes.append("--validate-import")
+    if opts.coverage:
+        explicit_modes.append("--coverage")
+    return explicit_modes
+
+
 def _validate_mode_selection(
     opts: ReviewOptions,
     *,
@@ -181,22 +201,7 @@ def _validate_mode_selection(
             "operator-attested score imports require fully valid issues payloads."
         )
     if opts.prepare and any(mode_flags):
-        explicit_modes = []
-        if opts.init_key:
-            explicit_modes.append("--init-key")
-        if opts.trust_dimensions is not None:
-            explicit_modes.append("--trust-dimensions")
-        if opts.untrust_dimensions is not None:
-            explicit_modes.append("--untrust-dimensions")
-        if opts.merge:
-            explicit_modes.append("--merge")
-        if opts.import_file:
-            explicit_modes.append("--import")
-        if opts.validate_import_file:
-            explicit_modes.append("--validate-import")
-        if opts.coverage:
-            explicit_modes.append("--coverage")
-        modes = ", ".join(explicit_modes)
+        modes = ", ".join(_explicit_mode_names(opts))
         raise UsageError(
             f"--prepare cannot be combined with {modes}. --prepare is "
             "the default review flow spelled out loud, not a step that feeds "

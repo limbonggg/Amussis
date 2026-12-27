@@ -17,13 +17,9 @@ from amussis.base.config import (
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.pluralize import pluralize
 from amussis.base.rounding import display_score
-from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine.contracts.issues import (
-    SYNTHETIC_TASK_ORIGIN,
     is_assessment_request,
     is_review_defect_work_item,
-    is_review_work_item,
-    normalized_work_item_origin,
 )
 from amussis.engine.contracts.state_reads import (
     last_scan_for_lang,
@@ -31,10 +27,20 @@ from amussis.engine.contracts.state_reads import (
     scan_path_of,
     work_items_of,
 )
-from amussis.engine.state_api import blocking_open_ids, detector_policy
+from amussis.engine.state_api import blocking_open_ids
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
-from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
 from amussis.intelligence.narrative.action_models import ActionItem
+from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
+from amussis.intelligence.narrative.signals_helpers import (
+    _badge_recommendation,
+    _count_uninvestigated_review,
+    _dimension_for_issue,
+    _ignore_suppression_flag,
+    _readme_mentions_scorecard,
+    _resolved_ids_since,
+    _temporality_message,
+    _wontfix_gap_flag,
+)
 from amussis.intelligence.narrative.types import (
     BadgeStatus,
     DebtAnalysis,
@@ -100,6 +106,24 @@ def _terminated_sentence(text: str) -> str:
     return f"{cleaned}."
 
 
+def _strict_target_warning(
+    warning: str | None,
+    state: Literal["below", "above", "at"],
+    blocking: int,
+) -> str | None:
+    """Join strict-target config and open-blocker warning sentences."""
+    warnings = [_terminated_sentence(warning)] if warning else []
+    if state in ("at", "above") and blocking > 0:
+        verb = "remains" if blocking == 1 else "remain"
+        warnings.append(
+            _terminated_sentence(
+                f"Target met, but {pluralize(blocking, 'open blocker')} {verb}; "
+                "resolve before stopping"
+            )
+        )
+    return " ".join(item for item in warnings if item) or None
+
+
 def compute_strict_target(
     strict_score: float | None,
     config: ConfigView | None,
@@ -135,22 +159,13 @@ def compute_strict_target(
         state = "above"
     else:
         state = "at"
-    warnings = [_terminated_sentence(warning)] if warning else []
-    if state in ("at", "above") and blocking > 0:
-        verb = "remains" if blocking == 1 else "remain"
-        warnings.append(
-            _terminated_sentence(
-                f"Target met, but {pluralize(blocking, 'open blocker')} {verb}; "
-                "resolve before stopping"
-            )
-        )
     return {
         "target": float(target),
         "current": current,
         "gap": gap,
         "state": state,
         "blocking_open": blocking,
-        "warning": " ".join(item for item in warnings if item) or None,
+        "warning": _strict_target_warning(warning, state, blocking),
     }
 
 
@@ -169,14 +184,7 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
         if is_assessment_request(issue):
             by_detector["assessment_request"] = by_detector.get("assessment_request", 0) + 1
     if by_detector.get("review", 0) > 0:
-        by_detector["review_uninvestigated"] = sum(
-            1
-            for issue in issues.values()
-            if issue.get("status") == "open"
-            and not issue.get("suppressed")
-            and is_review_defect_work_item(issue)
-            and not coerce_mapping(issue.get("detail")).get("investigation")
-        )
+        by_detector["review_uninvestigated"] = _count_uninvestigated_review(issues)
     return by_detector
 
 
@@ -197,19 +205,7 @@ def count_open_dimensions(issues: dict) -> int:
     for issue in issues.values():
         if issue["status"] != "open" or issue.get("suppressed"):
             continue
-        if is_assessment_request(issue) or (
-            normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
-        ):
-            continue
-        if is_review_work_item(issue):
-            raw_dimension = coerce_mapping(issue.get("detail")).get("dimension")
-        else:
-            raw_dimension = detector_policy(
-                str(issue.get("detector") or "unknown")
-            ).dimension
-        if not isinstance(raw_dimension, str):
-            continue
-        dimension = normalize_dimension_name(raw_dimension)
+        dimension = _dimension_for_issue(issue)
         if dimension:
             dimensions.add(dimension)
     return len(dimensions)
@@ -248,29 +244,14 @@ def compute_badge_status() -> BadgeStatus:
     project_root = get_project_root()
     scorecard_rel, scorecard_path = resolve_badge_path(project_root)
     generated = scorecard_path.exists()
-
-    in_readme = False
-    if generated:
-        for readme_name in ("README.md", "readme.md", "README.MD"):
-            readme_path = project_root / readme_name
-            if readme_path.exists():
-                try:
-                    in_readme = scorecard_rel in readme_path.read_text(
-                        encoding="utf-8", errors="replace"
-                    )
-                except OSError:
-                    in_readme = False
-                break
-
-    recommendation = None
-    if generated and not in_readme:
-        recommendation = f'Add to README: <img src="{scorecard_rel}" width="100%">'
-
+    in_readme = generated and _readme_mentions_scorecard(project_root, scorecard_rel)
     return {
         "generated": generated,
         "in_readme": in_readme,
         "path": scorecard_rel,
-        "recommendation": recommendation,
+        "recommendation": _badge_recommendation(
+            generated, in_readme, scorecard_rel
+        ),
     }
 
 
@@ -319,41 +300,14 @@ def compute_verification_step(_command: str | None) -> VerificationStep:
 
 def compute_risk_flags(state: StateModel, debt: DebtAnalysis) -> list[RiskFlag]:
     """Build ordered risk flags from suppression and wontfix debt signals."""
-    flags: list[RiskFlag] = []
-
-    ignore_integrity = coerce_mapping(state.get("ignore_integrity"))
-    suppressed_pct = float(ignore_integrity.get("suppressed_pct", 0.0) or 0.0)
-    ignored_count = int(ignore_integrity.get("ignored", 0) or 0)
-    if suppressed_pct >= _HIGH_IGNORE_SUPPRESSION_THRESHOLD or ignored_count >= 100:
-        severity = "high" if suppressed_pct >= 40.0 or ignored_count >= 200 else "medium"
-        message = (
-            f"{suppressed_pct:.1f}% issues hidden by ignore patterns"
-            if suppressed_pct > 0
-            else f"{ignored_count} issues hidden by ignore patterns"
+    flags = [
+        flag
+        for flag in (
+            _ignore_suppression_flag(state, _HIGH_IGNORE_SUPPRESSION_THRESHOLD),
+            _wontfix_gap_flag(debt, _WONTFIX_GAP_THRESHOLD),
         )
-        flags.append(
-            {
-                "type": "high_ignore_suppression",
-                "severity": severity,
-                "message": message,
-            }
-        )
-
-    wontfix_count = int(debt.get("wontfix_count", 0) or 0)
-    overall_gap = float(debt.get("overall_gap", 0.0) or 0.0)
-    if overall_gap >= _WONTFIX_GAP_THRESHOLD or wontfix_count > 0:
-        severity = "high" if overall_gap >= 5.0 or wontfix_count >= 50 else "medium"
-        flags.append(
-            {
-                "type": "wontfix_gap",
-                "severity": severity,
-                "message": (
-                    f"Strict/lenient gap is {overall_gap:.1f} pts with "
-                    f"{pluralize(wontfix_count, 'wontfix issue')}"
-                ),
-            }
-        )
-
+        if flag is not None
+    ]
     flags.sort(key=lambda flag: _RISK_SEVERITY_ORDER.get(flag.get("severity"), 99))
     return flags
 
@@ -391,58 +345,19 @@ def compute_score_temporality(
     measured_at = coerce_text(last_scan_for_lang(state) or None) or None
     measured_dt = parse_review_timestamp(measured_at)
     scan_count = scan_count_total(state) if measured_at else None
-
-    resolved_ids: set[str] = set()
-    if measured_dt is not None:
-        for issue_id, issue in issues.items():
-            if not isinstance(issue, Mapping):
-                continue
-            if issue.get("status") not in ("fixed", "auto_resolved"):
-                continue
-            resolved_dt = parse_review_timestamp(issue.get("resolved_at"))
-            if resolved_dt is not None and resolved_dt > measured_dt:
-                resolved_ids.add(str(issue_id))
-
-        if isinstance(plan, Mapping):
-            for entry in plan.get("execution_log") or []:
-                if not isinstance(entry, Mapping):
-                    continue
-                if entry.get("action") != "resolve":
-                    continue
-                detail = entry.get("detail")
-                if isinstance(detail, Mapping) and detail.get("status") not in (
-                    None,
-                    "fixed",
-                ):
-                    continue
-                stamp_dt = parse_review_timestamp(entry.get("timestamp"))
-                if stamp_dt is None or stamp_dt <= measured_dt:
-                    continue
-                for issue_id in entry.get("issue_ids") or []:
-                    if isinstance(issue_id, str) and issue_id:
-                        resolved_ids.add(issue_id)
-
+    resolved_ids = (
+        _resolved_ids_since(issues, plan, measured_dt)
+        if measured_dt is not None
+        else set()
+    )
     resolved_since = len(resolved_ids)
-    if measured_dt is None:
-        message = None
-    elif resolved_since:
-        fix_word = "fix" if resolved_since == 1 else "fixes"
-        message = (
-            f"Live estimate reflects {resolved_since} {fix_word} "
-            f"recorded since the scan at {measured_at}; "
-            "rescan recommended to verify they stay fixed."
-        )
-    else:
-        message = (
-            f"Live estimate reflects the scan at {measured_at}; "
-            "rescan verifies coverage and denominators."
-        )
+    bound_measured_at = measured_at if measured_dt is not None else None
     return {
-        "measured_at": measured_at if measured_dt is not None else None,
+        "measured_at": bound_measured_at,
         "scan_count": scan_count if measured_dt is not None else None,
         "resolved_since_scan": resolved_since,
         "rescan_recommended": resolved_since > 0,
-        "message": message,
+        "message": _temporality_message(bound_measured_at, resolved_since),
     }
 
 

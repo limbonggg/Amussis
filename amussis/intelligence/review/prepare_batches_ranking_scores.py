@@ -22,6 +22,52 @@ if TYPE_CHECKING:
     from amussis.intelligence.review._context.models import HolisticContext
 
 
+def _parent_directory(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else "."
+
+
+def _edge_endpoints(edge: object) -> tuple[str, str] | None:
+    if not isinstance(edge, str) or " → " not in edge:
+        return None
+    left, right = edge.split(" → ", 1)
+    return left, right
+
+
+def _cyclic_directory_roots(coupling: object) -> set[str]:
+    cyclic_dirs: set[str] = set()
+    if not isinstance(coupling, Mapping):
+        return cyclic_dirs
+    for edge in coupling:
+        endpoints = _edge_endpoints(edge)
+        if endpoints is None:
+            continue
+        left, right = endpoints
+        if f"{right} → {left}" in coupling:
+            cyclic_dirs.update((left, right))
+    return cyclic_dirs
+
+
+def _add_directory_profile_scores(
+    score: float, parent: str, profiles: object
+) -> float:
+    if not isinstance(profiles, Mapping):
+        return score
+    for dir_key in (parent, f"{parent}/"):
+        profile = profiles.get(dir_key)
+        if isinstance(profile, Mapping):
+            score += _num(profile.get("file_count")) * 0.1
+    return score
+
+
+def _add_peripheral_root_score(
+    score: float, path: str, structure: Mapping[str, Any]
+) -> float:
+    for entry in _items(structure, "root_files"):
+        if entry.get("file") == path and entry.get("role") == "peripheral":
+            score += 6.0
+    return score
+
+
 def _score_high_level_elegance(path: str, ctx: HolisticContext) -> float:
     """Rubric: top-level decomposition, predictable ownership boundaries,
     small consistent public surface. Coupling-cycle representatives first,
@@ -29,24 +75,56 @@ def _score_high_level_elegance(path: str, ctx: HolisticContext) -> float:
     score = 0.0
     profiles = ctx.structure.get("directory_profiles", {})
     coupling = ctx.structure.get("coupling_matrix", {})
-    cyclic_dirs: set[str] = set()
-    if isinstance(coupling, Mapping):
-        for edge in coupling:
-            if isinstance(edge, str) and " → " in edge:
-                left, right = edge.split(" → ", 1)
-                if f"{right} → {left}" in coupling:
-                    cyclic_dirs.update((left, right))
-    parent = path.rsplit("/", 1)[0] if "/" in path else "."
+    cyclic_dirs = _cyclic_directory_roots(coupling)
+    parent = _parent_directory(path)
     if parent in cyclic_dirs or f"{parent}/" in cyclic_dirs:
         score += 12.0
-    if isinstance(profiles, Mapping):
-        for dir_key in (parent, f"{parent}/"):
-            profile = profiles.get(dir_key)
-            if isinstance(profile, Mapping):
-                score += _num(profile.get("file_count")) * 0.1
-    for entry in _items(ctx.structure, "root_files"):
-        if entry.get("file") == path and entry.get("role") == "peripheral":
-            score += 6.0
+    score = _add_directory_profile_scores(score, parent, profiles)
+    return _add_peripheral_root_score(score, path, ctx.structure)
+
+
+def _add_flat_dir_scores(
+    score: float, path: str, structure: Mapping[str, Any]
+) -> float:
+    flat_issues = structure.get("flat_dir_issues", []) or []
+    parent = _parent_directory(path)
+    for entry in flat_issues:
+        if not isinstance(entry, Mapping):
+            continue
+        directory = str(entry.get("directory", ""))
+        if directory.rstrip("/") == parent or directory == path:
+            score += 12.0
+    return score
+
+
+def _add_root_file_scores(
+    score: float, path: str, structure: Mapping[str, Any]
+) -> float:
+    for entry in _items(structure, "root_files"):
+        if entry.get("file") == path:
+            score += 10.0 - _num(entry.get("fan_in")) * 0.5
+            if entry.get("role") == "peripheral":
+                score += 4.0
+    return score
+
+
+def _add_reciprocal_coupling_scores(
+    score: float, path: str, structure: Mapping[str, Any]
+) -> float:
+    coupling = structure.get("coupling_matrix", {})
+    if not isinstance(coupling, Mapping):
+        return score
+    parent = _parent_directory(path)
+    for edge in coupling:
+        endpoints = _edge_endpoints(edge)
+        if endpoints is None:
+            continue
+        left, right = endpoints
+        if parent not in (left, right) and f"{parent}/" not in (left, right):
+            continue
+        if f"{right} → {left}" in coupling:
+            score += 8.0
+            break
     return score
 
 
@@ -55,29 +133,9 @@ def _score_package_organization(path: str, ctx: HolisticContext) -> float:
     reciprocal coupling edges. Flat-dir membership outranks size; roots with
     low fan-in outrank core roots."""
     score = 0.0
-    for entry in ctx.structure.get("flat_dir_issues", []) or []:
-        if not isinstance(entry, Mapping):
-            continue
-        directory = str(entry.get("directory", ""))
-        parent = path.rsplit("/", 1)[0] if "/" in path else "."
-        if directory.rstrip("/") == parent or directory == path:
-            score += 12.0
-    for entry in _items(ctx.structure, "root_files"):
-        if entry.get("file") == path:
-            score += 10.0 - _num(entry.get("fan_in")) * 0.5
-            if entry.get("role") == "peripheral":
-                score += 4.0
-    coupling = ctx.structure.get("coupling_matrix", {})
-    if isinstance(coupling, Mapping):
-        parent = path.rsplit("/", 1)[0] if "/" in path else "."
-        for edge in coupling:
-            if isinstance(edge, str) and " → " in edge:
-                left, right = edge.split(" → ", 1)
-                if parent in (left, right) or f"{parent}/" in (left, right):
-                    if f"{right} → {left}" in coupling:
-                        score += 8.0
-                        break
-    return score
+    score = _add_flat_dir_scores(score, path, ctx.structure)
+    score = _add_root_file_scores(score, path, ctx.structure)
+    return _add_reciprocal_coupling_scores(score, path, ctx.structure)
 
 
 def _score_design_coherence(path: str, ctx: HolisticContext) -> float:
@@ -171,35 +229,93 @@ def _score_cross_module_architecture(path: str, ctx: HolisticContext) -> float:
     return score
 
 
-def _score_authorization_consistency(path: str, ctx: HolisticContext) -> float:
-    """Rubric: sibling inconsistency. Gap files (without_auth > 0) outrank
-    guarded siblings; RLS-gap files and service-role files next; files with
-    only incidental auth-pattern mentions last."""
-    score = 0.0
-    coverage = ctx.authorization.get("route_auth_coverage", {})
-    if isinstance(coverage, Mapping):
-        info = coverage.get(path)
-        if isinstance(info, Mapping):
-            if _num(info.get("without_auth")) > 0:
-                score += 20.0 + _num(info.get("without_auth")) * 2.0
-            elif _num(info.get("with_auth")) > 0:
-                score += 8.0
-    rls = ctx.authorization.get("rls_coverage", {})
-    if isinstance(rls, Mapping):
-        files = rls.get("files", {})
-        if isinstance(files, Mapping):
-            for table_files in files.values():
-                if isinstance(table_files, list) and path in table_files:
-                    score += 12.0
-    if path in (ctx.authorization.get("service_role_usage", []) or []):
-        score += 10.0
+def _add_route_auth_score(
+    score: float, path: str, authorization: Mapping[str, Any]
+) -> float:
+    coverage = authorization.get("route_auth_coverage", {})
+    if not isinstance(coverage, Mapping):
+        return score
+    info = coverage.get(path)
+    if not isinstance(info, Mapping):
+        return score
+    if _num(info.get("without_auth")) > 0:
+        score += 20.0 + _num(info.get("without_auth")) * 2.0
+    elif _num(info.get("with_auth")) > 0:
+        score += 8.0
+    return score
+
+
+def _add_rls_coverage_scores(
+    score: float, path: str, authorization: Mapping[str, Any]
+) -> float:
+    rls = authorization.get("rls_coverage", {})
+    if not isinstance(rls, Mapping):
+        return score
+    files = rls.get("files", {})
+    if not isinstance(files, Mapping):
+        return score
+    for table_files in files.values():
+        if isinstance(table_files, list) and path in table_files:
+            score += 12.0
+    return score
+
+
+def _add_auth_pattern_scores(
+    score: float, path: str, authorization: Mapping[str, Any]
+) -> float:
     for key in ("auth_guard_patterns", "auth_usage_patterns", "auth_patterns"):
-        patterns = ctx.authorization.get(key, {})
+        patterns = authorization.get(key, {})
         if isinstance(patterns, Mapping) and path in patterns:
             score += _num(patterns.get(path)) * 0.5
     return score
 
 
+def _score_authorization_consistency(path: str, ctx: HolisticContext) -> float:
+    """Rubric: sibling inconsistency. Gap files (without_auth > 0) outrank
+    guarded siblings; RLS-gap files and service-role files next; files with
+    only incidental auth-pattern mentions last."""
+    score = 0.0
+    score = _add_route_auth_score(score, path, ctx.authorization)
+    score = _add_rls_coverage_scores(score, path, ctx.authorization)
+    if path in (ctx.authorization.get("service_role_usage", []) or []):
+        score += 10.0
+    return _add_auth_pattern_scores(score, path, ctx.authorization)
+
+
+def _add_deferred_import_score(
+    score: float, path: str, dependencies: Mapping[str, Any]
+) -> float:
+    for entry in _items(dependencies, "deferred_import_density"):
+        if entry.get("file") == path:
+            score += 12.0 + _num(entry.get("count", entry.get("density")))
+    return score
+
+
+def _add_cycle_summary_score(
+    score: float, path: str, dependencies: Mapping[str, Any]
+) -> float:
+    for summary in dependencies.get("cycle_summaries", []) or []:
+        if isinstance(summary, str) and path in summary.split():
+            score += 12.0
+    return score
+
+
+def _add_god_module_score(
+    score: float, path: str, architecture: Mapping[str, Any]
+) -> float:
+    for entry in _items(architecture, "god_modules"):
+        if entry.get("file") == path:
+            score += _num(entry.get("importers"))
+    return score
+
+
+def _add_boundary_violation_score(
+    score: float, path: str, coupling: Mapping[str, Any]
+) -> float:
+    for entry in _items(coupling, "boundary_violations"):
+        if entry.get("file") == path:
+            score += 6.0
+    return score
 
 
 def _score_dependency_health(path: str, ctx: HolisticContext) -> float:
@@ -207,17 +323,8 @@ def _score_dependency_health(path: str, ctx: HolisticContext) -> float:
     hiding direction. Deferred-import density is the cycle proxy; god-module
     fan-in is the blast-radius signal."""
     score = 0.0
-    for entry in _items(ctx.dependencies, "deferred_import_density"):
-        if entry.get("file") == path:
-            score += 12.0 + _num(entry.get("count", entry.get("density")))
-    for summary in ctx.dependencies.get("cycle_summaries", []) or []:
-        if isinstance(summary, str) and path in summary.split():
-            score += 12.0
-    for entry in _items(ctx.architecture, "god_modules"):
-        if entry.get("file") == path:
-            score += _num(entry.get("importers"))
-    for entry in _items(ctx.coupling, "boundary_violations"):
-        if entry.get("file") == path:
-            score += 6.0
-    return score
+    score = _add_deferred_import_score(score, path, ctx.dependencies)
+    score = _add_cycle_summary_score(score, path, ctx.dependencies)
+    score = _add_god_module_score(score, path, ctx.architecture)
+    return _add_boundary_violation_score(score, path, ctx.coupling)
 

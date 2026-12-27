@@ -31,6 +31,17 @@ import os
 import subprocess
 import sys
 
+from amussis.base.exec_resolution_helpers import (
+    _apply_env_overrides,
+    _candidate_spellings,
+    _consume_token,
+    _is_bare_name,
+    _path_entry_outside_root,
+    _resolve_in_entry,
+    _resolve_scan_root,
+    _strip_scrub_keys,
+)
+
 __all__ = [
     "CHILD_ENV_SCRUB_KEYS",
     "CMD_META_CHARS",
@@ -84,24 +95,8 @@ def build_child_env(
     of it, to ``run_bounded``.
     """
     source: dict[str, str] = dict(os.environ if base is None else base)
-    if overrides:
-        override_ids = {key.upper() for key in overrides}
-        for existing in [
-            name for name in source if name.upper() in override_ids
-        ]:
-            source.pop(existing, None)
-        for key, value in overrides.items():
-            if value is None:
-                for existing in [
-                    name for name in source if name.upper() == key.upper()
-                ]:
-                    source.pop(existing, None)
-            else:
-                source[key] = value
-    for key in [
-        name for name in source if name.upper() in _CHILD_ENV_SCRUB_KEYS_UPPER
-    ]:
-        source.pop(key, None)
+    _apply_env_overrides(source, overrides)
+    _strip_scrub_keys(source, _CHILD_ENV_SCRUB_KEYS_UPPER)
     return source
 
 
@@ -160,78 +155,18 @@ def resolve_tool_path(
     """
     if not _is_bare_name(tool):
         return None
-    try:
-        if "\x00" in os.fspath(scan_root):
-            return None
-        root = os.path.realpath(scan_root)
-    except (OSError, TypeError, ValueError):
+    root = _resolve_scan_root(scan_root)
+    if root is None:
         return None
     search = path if path is not None else os.environ.get("PATH", os.defpath)
     spellings = _candidate_spellings(tool)
     for entry in search.split(os.pathsep):
-        if not entry or not os.path.isabs(entry):
+        if not _path_entry_outside_root(entry, root):
             continue
-        try:
-            entry_real = os.path.realpath(entry)
-        except (OSError, ValueError):
-            continue
-        if _at_or_inside(entry_real, root):
-            continue
-        for spelling in spellings:
-            candidate = os.path.join(entry, spelling)
-            try:
-                if not os.path.isfile(candidate):
-                    continue
-                if not os.access(candidate, os.X_OK):
-                    continue
-                resolved = os.path.realpath(candidate)
-            except (OSError, ValueError):
-                continue
-            if _at_or_inside(resolved, root):
-                continue
-            return os.path.abspath(candidate)
+        resolved = _resolve_in_entry(entry, spellings, root)
+        if resolved is not None:
+            return resolved
     return None
-
-
-def _is_bare_name(tool: str) -> bool:
-    """True when *tool* is a bare command name rather than a path."""
-    if not isinstance(tool, str) or not tool or tool in {".", ".."}:
-        return False
-    return not any(char in tool for char in ("\x00", "/", "\\", ":"))
-
-
-def _at_or_inside(candidate_real: str, root_real: str) -> bool:
-    """True when *candidate_real* is at/inside *root_real* (normcase + separator boundary)."""
-    candidate = os.path.normcase(candidate_real)
-    root = os.path.normcase(root_real)
-    if candidate == root:
-        return True
-    if root.endswith(os.sep):
-        return True
-    return candidate.startswith(root + os.sep)
-
-
-def _candidate_spellings(tool: str) -> list[str]:
-    """``PATHEXT`` spellings first on Windows, exact name first elsewhere.
-
-    POSIX executables are extensionless, so the bare name leads. On
-    Windows it is almost never a PE image (Node ships bare ``npx``
-    beside runnable ``npx.CMD``), so try ``PATHEXT`` spellings first
-    and keep the bare name as last resort (else WinError 193).
-    """
-    if "." in tool:
-        return [tool]
-    extensions = [
-        ext if ext.startswith(".") else f".{ext}"
-        for ext in (
-            part.strip() for part in os.environ.get("PATHEXT", "").split(";")
-        )
-        if ext and ext != "."
-    ]
-    spellings = [f"{tool}{ext}" for ext in extensions]
-    if os.name == "nt":
-        return [*spellings, tool]
-    return [tool, *spellings]
 
 
 #: ASCII controls a command line must never carry (tab is quoted whitespace).
@@ -418,63 +353,13 @@ def split_windows_command(cmd: str) -> list[str]:
       ``shlex.split``).
     """
     argv: list[str] = []
-    parts: list[str] = []
-    in_token = False
-    state: str | None = None  # None, '"', or "'"
     i = 0
     while i < len(cmd):
-        ch = cmd[i]
-        if state == "'":
-            if ch == "'":
-                state = None
-            else:
-                parts.append(ch)
+        if cmd[i] in " \t\r\n":
             i += 1
             continue
-        if ch == "\\":
-            j = i
-            while j < len(cmd) and cmd[j] == "\\":
-                j += 1
-            run = j - i
-            if j < len(cmd) and cmd[j] == '"':
-                parts.append("\\" * (run // 2))
-                in_token = True
-                if run % 2:
-                    parts.append('"')
-                else:
-                    state = None if state == '"' else '"'
-                i = j + 1
-            else:
-                parts.append("\\" * run)
-                in_token = True
-                i = j
-            continue
-        if state == '"':
-            if ch == '"':
-                state = None
-            else:
-                parts.append(ch)
-            i += 1
-            continue
-        if ch in " \t\r\n":
-            if in_token:
-                argv.append("".join(parts))
-                parts = []
-                in_token = False
-            i += 1
-            continue
-        if ch in "\"'":
-            state = ch
-            in_token = True
-            i += 1
-            continue
-        parts.append(ch)
-        in_token = True
-        i += 1
-    if state is not None:
-        raise ValueError("No closing quotation")
-    if in_token:
-        argv.append("".join(parts))
+        token, i = _consume_token(cmd, i)
+        argv.append(token)
     return argv
 
 

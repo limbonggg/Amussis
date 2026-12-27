@@ -21,6 +21,10 @@ from amussis.engine.contracts.state_types import (
     ScanMetadataModel,
     StateModel,
 )
+from amussis.engine._state.merge_history_steps import (
+    _history_timestamp_candidates,
+    _stamp_boundary_scan,
+)
 from amussis.engine.state_lang import resolve_state_lang
 
 
@@ -101,40 +105,14 @@ def _record_scan_metadata(
             else 1
         )
     else:
-        entry["last_scan"] = now
-        entry["deferred_scans_since_boundary"] = 0
-        entry["last_deferred_scan"] = None
-        # The effective profile is lifecycle presentation state: only a
-        # boundary scan stamps it, so a deferred scan leaves the profile
-        # governing the current cycle untouched.
-        if isinstance(scan_profile, str) and scan_profile.strip().lower() in {
-            "objective",
-            "full",
-            "ci",
-        }:
-            entry["scan_profile"] = scan_profile.strip().lower()
-            entry.pop("profile", None)
-        # The declared phase set is boundary-scan evidence too: only a
-        # boundary scan restamps it, so a deferred scan cannot shrink the
-        # coverage denominator mid-cycle. ``None`` (direct callers) keeps
-        # whatever a previous boundary scan recorded.
-        if declared_detectors is not None:
-            entry["declared_detectors"] = sorted(
-                {
-                    item.strip()
-                    for item in declared_detectors
-                    if isinstance(item, str) and item.strip()
-                }
-            )
-        metadata.pop("last_measurement_scan", None)
-        metadata.pop("measure_only_scans_since_baseline", None)
-        # The "unknown" bucket holds only pre-migration deferred history;
-        # no scan will ever stamp that language again, so this boundary
-        # absorbs it. Other languages' live counters count since their
-        # own last boundary and stay untouched.
-        unknown_entry = metadata.get("unknown")
-        if resolved_lang != "unknown" and isinstance(unknown_entry, dict):
-            unknown_entry["deferred_scans_since_boundary"] = 0
+        _stamp_boundary_scan(
+            entry,
+            metadata,
+            resolved_lang=resolved_lang,
+            now=now,
+            scan_profile=scan_profile,
+            declared_detectors=declared_detectors,
+        )
     metadata[resolved_lang] = entry
     state["scan_metadata"] = cast(ScanMetadataModel, metadata)
 
@@ -367,27 +345,8 @@ def refresh_scan_history_scores(state: StateModel) -> None:
     # boundary timestamps would silently no-op every deferred refresh — and
     # on a state whose first-ever scan is deferred there is none at all.
     metadata = coerce_mapping(state.get("scan_metadata"))
-    # Scope by the latest row's own language: another language's entry may
-    # carry the same timestamp string (second-resolution clocks collide),
-    # and its reconciliation must never rewrite this row's snapshot.
     latest = history[-1]
-    row_lang = latest.get("lang") if isinstance(latest, dict) else None
-    row_key = row_lang.strip().lower() if isinstance(row_lang, str) else ""
-    candidates = {
-        ts
-        for ts in (
-            metadata.get("last_measurement_scan"),
-            metadata.get("last_deferred_scan"),
-        )
-        if isinstance(ts, str) and ts
-    }
-    entry = metadata.get(row_key) if row_key else None
-    if isinstance(entry, dict):
-        candidates.update(
-            ts
-            for ts in (entry.get("last_scan"), entry.get("last_deferred_scan"))
-            if isinstance(ts, str) and ts
-        )
+    candidates = _history_timestamp_candidates(latest, metadata)
     if not candidates:
         return
     if isinstance(latest, dict) and latest.get("timestamp") in candidates:

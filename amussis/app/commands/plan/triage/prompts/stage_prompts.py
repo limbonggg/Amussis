@@ -13,7 +13,6 @@ names, prior stage reports (model output quoting source), observe dispositions
 from __future__ import annotations
 
 import argparse
-import json
 from collections import Counter
 from pathlib import Path
 
@@ -55,7 +54,15 @@ from .stage_prompts_sense import (
 )
 from .stage_prompts_strategist import build_strategist_prompt
 from .stage_prompts_validation import _validation_requirements
-from amussis.base.coercions import coerce_mapping, coerce_sequence
+from .stage_prompts_formatting import (
+    _extract_strategist_briefing,
+    _format_strategist_for_observe,
+    _format_strategist_for_organize,
+    _format_strategist_for_reflect,
+    _format_strategist_for_sense_check,
+    _relevant_prior_reports,
+)
+from amussis.base.coercions import coerce_mapping
 
 
 def _required_issue_tokens(triage_input: TriageInput) -> list[str]:
@@ -64,14 +71,28 @@ def _required_issue_tokens(triage_input: TriageInput) -> list[str]:
     return required_reflect_issue_tokens(set(review_issues))
 
 
-def _compact_issue_summary(triage_input: TriageInput) -> str:
-    """Return a compact issue summary for later triage stages."""
-    review_issues = triage_input.review_issues
+def _issue_dimension_summary(review_issues: dict) -> str:
     by_dim: Counter[str] = Counter()
     for issue in review_issues.values():
         detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
         by_dim[str(detail.get("dimension", "unknown"))] += 1
-    dims = ", ".join(f"{name} ({count})" for name, count in sorted(by_dim.items()))
+    return ", ".join(f"{name} ({count})" for name, count in sorted(by_dim.items()))
+
+
+def _cluster_summary_lines(existing: dict) -> list[str]:
+    cluster_lines: list[str] = []
+    for cname, cdata in existing.items():
+        desc = cdata.get("description") or ""
+        count = len(cdata.get("issue_ids", []))
+        desc_str = f" ({desc})" if desc else ""
+        cluster_lines.append(f"- {cname}: {count} issues{desc_str}")
+    return cluster_lines
+
+
+def _compact_issue_summary(triage_input: TriageInput) -> str:
+    """Return a compact issue summary for later triage stages."""
+    review_issues = triage_input.review_issues
+    dims = _issue_dimension_summary(review_issues)
     parts = [
         "## Issue Summary",
         f"Open review issues: {len(review_issues)}",
@@ -85,15 +106,8 @@ def _compact_issue_summary(triage_input: TriageInput) -> str:
 
     existing = triage_input.existing_clusters or {}
     if existing:
-        parts.append("")
-        parts.append("## Clusters")
-        cluster_lines: list[str] = []
-        for cname, cdata in existing.items():
-            desc = cdata.get("description") or ""
-            count = len(cdata.get("issue_ids", []))
-            desc_str = f" ({desc})" if desc else ""
-            cluster_lines.append(f"- {cname}: {count} issues{desc_str}")
-        parts.append(fence_lines(cluster_lines, origin="cluster_summary"))
+        parts.extend(["", "## Clusters"])
+        parts.append(fence_lines(_cluster_summary_lines(existing), origin="cluster_summary"))
 
     return "\n".join(parts)
 
@@ -202,298 +216,70 @@ def _issue_context_for_stage(
     return summary
 
 
-def _format_assessments_table(assessments: list[dict]) -> str:
-    """Format structured observe assessments as a readable table for downstream stages."""
-    if not assessments:
-        return ""
-    lines = ["### Structured Observe Assessments\n"]
-    rows: list[str] = [
-        "| Hash | Verdict | Recommendation |",
-        "|------|---------|----------------|",
-    ]
-    for a in assessments:
-        h = a.get("hash", "?")
-        v = a.get("verdict", "?")
-        r = a.get("recommendation", "")
-        if len(r) > 80:
-            r = r[:77] + "..."
-        rows.append(f"| {h} | {v} | {r} |")
-    lines.append(fence_lines(rows, origin="observe_assessments"))
-    return "\n".join(lines)
+_STRATEGIST_BRIEFING_FORMATTERS = {
+    "observe": _format_strategist_for_observe,
+    "reflect": _format_strategist_for_reflect,
+    "organize": _format_strategist_for_organize,
+    "sense-check": _format_strategist_for_sense_check,
+}
 
 
-def _format_disposition_table(
-    dispositions: dict[str, dict],
-    assessments: list[dict],
+def _strategize_stage_prompt(
+    stage: str,
+    *,
+    repo_root: Path,
+    plan: dict | None,
+    state: dict | None,
 ) -> str:
-    """Format the unified disposition map for downstream stages.
-
-    Partitions issues into:
-    - Pending observe-auto (false-positive/exaggerated)
-    - Genuine issues requiring disposition
-    - Actionability-flagged issues (over-engineering/not-worth-it)
-    """
-    if not dispositions and not assessments:
-        return ""
-
-    auto_skipped: list[dict] = []
-    genuine: list[dict] = []
-    actionability: list[dict] = []
-
-    for a in assessments:
-        h = a.get("hash", "?")
-        v = a.get("verdict", "?")
-        r = a.get("recommendation", "")
-        if len(r) > 80:
-            r = r[:77] + "..."
-        entry = {"hash": h, "verdict": v, "recommendation": r}
-
-        if v in ("false positive", "exaggerated"):
-            auto_skipped.append(entry)
-        elif v in ("over engineering", "not worth it"):
-            actionability.append(entry)
-        else:
-            genuine.append(entry)
-
-    lines = ["### Issue Disposition Summary\n"]
-
-    if auto_skipped:
-        lines.append(f"**Pending observe-auto ({len(auto_skipped)} issues)** — re-verify with an explicit skip at organize before completion:\n")
-        lines.append(fence_lines(_table_rows(auto_skipped), origin="observe_dispositions"))
-        lines.append("")
-
-    if genuine:
-        lines.append(f"**Genuine issues requiring disposition ({len(genuine)} issues):**\n")
-        lines.append(fence_lines(_table_rows(genuine), origin="observe_dispositions"))
-        lines.append("")
-
-    if actionability:
-        lines.append(
-            f"**Actionability-flagged issues ({len(actionability)} issues)** "
-            "— observe thinks these aren't worth it, reflect decides:\n"
-        )
-        lines.append(fence_lines(_table_rows(actionability), origin="observe_dispositions"))
-        lines.append("")
-
-    return "\n".join(lines)
-
-
-def _table_rows(entries: list[dict]) -> list[str]:
-    """Render hash/verdict/recommendation rows; all three are model output."""
-    rows = ["| Hash | Verdict | Recommendation |", "|------|---------|----------------|"]
-    rows.extend(
-        f"| {e['hash']} | {e['verdict']} | {e['recommendation']} |" for e in entries
+    if plan is None or state is None:
+        raise ValueError("build_stage_prompt(stage='strategize') requires plan and state")
+    strategist_input = collect_strategist_input(
+        state,
+        plan,
+        progression_events=load_progression(),
     )
-    return rows
+    prompt = build_strategist_prompt(
+        strategist_input,
+        repo_root=repo_root,
+        mode="output_only",
+    )
+    validation = _validation_requirements(stage)
+    return f"{prompt}\n\n{validation}" if validation else prompt
 
 
-def _format_assessment_file_evidence(assessments: list[dict]) -> str:
-    """Format file-level observe evidence for clustering-heavy downstream stages."""
-    if not assessments:
-        return ""
-    lines = ["### Observe File Evidence\n"]
-    evidence_lines: list[str] = []
-    for assessment in assessments:
-        issue_hash = str(assessment.get("hash", "?"))
-        files_read = [
-            str(path).strip()
-            for path in coerce_sequence(assessment.get("files_read"))
-            if str(path).strip()
-        ]
-        verdict = str(assessment.get("verdict", "?")).strip() or "?"
-        reasoning = str(assessment.get("verdict_reasoning", "")).strip()
-        recommendation = str(assessment.get("recommendation", "")).strip()
-        evidence_lines.append(f"- {issue_hash}: {verdict}")
-        if files_read:
-            evidence_lines.append(f"  files_read: {', '.join(files_read)}")
-        if reasoning:
-            evidence_lines.append(f"  verdict_reasoning: {reasoning}")
-        if recommendation:
-            evidence_lines.append(f"  recommendation: {recommendation}")
-    lines.append(fence_lines(evidence_lines, origin="observe_file_evidence"))
-    return "\n".join(lines)
-
-
-def _relevant_prior_reports(
+def _prior_reports_sections(
     stage: str,
     prior_reports: dict[str, str],
-    stages_data: dict | None = None,
-) -> list[tuple[str, str]]:
-    """Return the stage reports that matter for the current stage."""
-    wanted = {
-        "observe": ("strategize",),
-        "reflect": ("strategize", "observe"),
-        "organize": ("strategize", "reflect"),
-        "enrich": ("organize",),
-        "sense-check": ("strategize", "organize", "enrich"),
-    }.get(stage, tuple(prior_reports))
-    result = [(name, prior_reports[name]) for name in wanted if name in prior_reports]
-
-    if stage in {"reflect", "organize", "sense-check"} and stages_data:
-        observe_data = coerce_mapping(stages_data.get("observe"))
-        assessments = observe_data.get("assessments", [])
-
-        if assessments:
-            disp_table = _format_disposition_table({}, assessments)
-            if disp_table:
-                result.append(("observe-dispositions", disp_table))
-            else:
-                table = _format_assessments_table(assessments)
-                if table:
-                    result.append(("observe-assessments", table))
-        if stage == "organize":
-            evidence = _format_assessment_file_evidence(assessments)
-            if evidence:
-                result.append(("observe-evidence", evidence))
-
-    return result
-
-
-def _extract_strategist_briefing(
     stages_data: dict | None,
-    plan: dict | None = None,
-) -> dict | None:
-    if isinstance(plan, dict):
-        meta = coerce_mapping(plan.get("epic_triage_meta"))
-        if isinstance(meta, dict):
-            briefing = meta.get("strategist_briefing")
-            if isinstance(briefing, dict):
-                return briefing
-    if not isinstance(stages_data, dict):
-        return None
-    strategize = coerce_mapping(stages_data.get("strategize"))
-    report = strategize.get("report", "")
-    if not isinstance(report, str) or not report.strip():
-        return None
-    try:
-        parsed = json.loads(report)
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-def _format_strategize_focus_lines(briefing: dict) -> list[str]:
-    lines: list[str] = []
-    for entry in briefing.get("focus_dimensions", []) or []:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name", "")).strip()
-        if not name:
-            continue
-        reason = str(entry.get("reason", "")).strip()
-        trend = str(entry.get("trend", "")).strip()
-        headroom = entry.get("headroom")
-        suffix_parts = []
-        if trend:
-            suffix_parts.append(f"trend={trend}")
-        if headroom not in (None, ""):
-            suffix_parts.append(f"headroom={headroom}")
-        suffix = f" ({', '.join(suffix_parts)})" if suffix_parts else ""
-        lines.append(f"- {name}{suffix}: {reason}")
-    return lines
-
-
-def _format_strategize_avoid_lines(briefing: dict) -> list[str]:
-    lines: list[str] = []
-    for entry in briefing.get("avoid_areas", []) or []:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name", "")).strip()
-        reason = str(entry.get("reason", "")).strip()
-        area_type = str(entry.get("type", "")).strip()
-        prefix = f"- {name}"
-        if area_type:
-            prefix += f" [{area_type}]"
-        lines.append(f"{prefix}: {reason}")
-    return lines
-
-
-def _section(heading: str, data_lines: list[str], origin: str) -> list[str]:
-    """Return one of our headings followed by its data lines, fenced.
-
-    Every strategist-briefing field is model output derived from repository
-    history, so it is data. The heading stays outside the fence because it is
-    ours; the values cannot start a line of their own.
-    """
-    if not data_lines:
+) -> list[str]:
+    relevant = _relevant_prior_reports(stage, prior_reports, stages_data)
+    if not relevant:
         return []
-    return [heading, fence_lines(data_lines, origin=origin)]
-
-
-def _format_strategist_for_observe(briefing: dict) -> str:
-    sections: list[str] = ["## Strategic Context"]
-    guidance = str(briefing.get("observe_guidance", "")).strip()
-    sections.extend(_section("", guidance.splitlines(), "strategist_guidance"))
-    hotspot_lines: list[str] = []
-    for entry in (briefing.get("file_churn_hotspots", []) or [])[:5]:
-        if not isinstance(entry, dict):
-            continue
-        hotspot_lines.append(
-            f"- {entry.get('file', '?')}: {entry.get('count', entry.get('resolved_count', 0))} churn "
-            f"(detectors: {', '.join(entry.get('detectors', [])[:4])})"
+    sections = ["## Prior Stage Reports\n"]
+    for prior_stage, report in relevant:
+        sections.append(
+            f"### {single_line(prior_stage.upper())} Report\n"
+            + fence_lines(report.splitlines(), origin=f"prior_{prior_stage}_report")
+            + "\n"
         )
-    sections.extend(_section("### File Churn Hotspots", hotspot_lines, "churn_hotspots"))
-    return "\n".join(section for section in sections if section)
+    return sections
 
 
-def _format_strategist_for_reflect(briefing: dict) -> str:
-    sections: list[str] = ["## Strategic Constraints"]
-    guidance = str(briefing.get("reflect_guidance", "")).strip()
-    sections.extend(_section("", guidance.splitlines(), "strategist_guidance"))
-    sections.extend(
-        _section("### Focus Dimensions", _format_strategize_focus_lines(briefing), "focus_dimensions")
-    )
-    sections.extend(
-        _section("### Avoid Areas", _format_strategize_avoid_lines(briefing), "avoid_areas")
-    )
-    rework_lines: list[str] = []
-    for warning in briefing.get("rework_warnings", []) or []:
-        if not isinstance(warning, dict):
-            continue
-        rework_lines.append(
-            f"- {warning.get('dimension', '?')}: {warning.get('resolved', warning.get('resolved_count', 0))} resolved, "
-            f"{warning.get('new_open', warning.get('new_open_count', 0))} new open"
-        )
-    sections.extend(_section("### Rework Warnings", rework_lines, "rework_warnings"))
-    return "\n".join(section for section in sections if section)
+def _strategist_briefing_section(
+    stage: str,
+    stages_data: dict | None,
+    plan: dict | None,
+) -> str | None:
+    briefing = _extract_strategist_briefing(stages_data, plan)
+    if not briefing:
+        return None
+    formatter = _STRATEGIST_BRIEFING_FORMATTERS.get(stage)
+    return formatter(briefing) if formatter else None
 
 
-def _format_strategist_for_organize(briefing: dict) -> str:
-    sections: list[str] = ["## Strategic Priorities"]
-    guidance = str(briefing.get("organize_guidance", "")).strip()
-    sections.extend(_section("", guidance.splitlines(), "strategist_guidance"))
-    sections.extend(
-        _section("### Prioritize", _format_strategize_focus_lines(briefing), "focus_dimensions")
-    )
-    sections.extend(
-        _section("### Avoid", _format_strategize_avoid_lines(briefing), "avoid_areas")
-    )
-    return "\n".join(section for section in sections if section)
-
-
-def _format_strategist_for_sense_check(briefing: dict) -> str:
-    sections: list[str] = ["## Strategic Flags"]
-    guidance = str(briefing.get("sense_check_guidance", "")).strip()
-    sections.extend(_section("", guidance.splitlines(), "strategist_guidance"))
-    rework_lines: list[str] = []
-    for warning in briefing.get("rework_warnings", []) or []:
-        if not isinstance(warning, dict):
-            continue
-        rework_lines.append(
-            f"- Rework loop: {warning.get('dimension', '?')} "
-            f"({warning.get('resolved', warning.get('resolved_count', 0))} resolved, "
-            f"{warning.get('new_open', warning.get('new_open_count', 0))} new open)"
-        )
-    sections.extend(_section("", rework_lines, "rework_warnings"))
-    anti_pattern_lines: list[str] = []
-    for pattern in briefing.get("anti_patterns", []) or []:
-        if not isinstance(pattern, dict):
-            continue
-        description = str(pattern.get("description", "")).strip()
-        if description:
-            anti_pattern_lines.append(f"- {description}")
-    sections.extend(_section("", anti_pattern_lines, "anti_patterns"))
-    return "\n".join(section for section in sections if section)
+def _enrich_scope_section(plan: dict | None, state: dict | None) -> list[str]:
+    active_scope = _enrich_active_scope_block(plan, state)
+    return [active_scope] if active_scope else []
 
 
 def build_stage_prompt(
@@ -516,58 +302,32 @@ def build_stage_prompt(
     target: a single newline in an issue id used to add a line at column 0.
     """
     if stage == "strategize":
-        if plan is None or state is None:
-            raise ValueError("build_stage_prompt(stage='strategize') requires plan and state")
-        strategist_input = collect_strategist_input(
-            state,
-            plan,
-            progression_events=load_progression(),
-        )
-        prompt = build_strategist_prompt(
-            strategist_input,
+        return _strategize_stage_prompt(
+            stage,
             repo_root=repo_root,
-            mode="output_only",
+            plan=plan,
+            state=state,
         )
-        validation = _validation_requirements(stage)
-        return f"{prompt}\n\n{validation}" if validation else prompt
 
-    parts: list[str] = [format_untrusted_data_notice()]
-
-    parts.append(
+    parts: list[str] = [
+        format_untrusted_data_notice(),
         triage_prompt_preamble(mode).format(
             stage=single_line(stage.upper()),
             repo_root=single_line(repo_root),
             cli_command=single_line(cli_command),
-        )
-    )
+        ),
+    ]
 
-    relevant_prior_reports = _relevant_prior_reports(stage, prior_reports, stages_data)
-    if relevant_prior_reports:
-        parts.append("## Prior Stage Reports\n")
-        for prior_stage, report in relevant_prior_reports:
-            parts.append(
-                f"### {single_line(prior_stage.upper())} Report\n"
-                + fence_lines(report.splitlines(), origin=f"prior_{prior_stage}_report")
-                + "\n"
-            )
+    parts.extend(_prior_reports_sections(stage, prior_reports, stages_data))
 
-    briefing = _extract_strategist_briefing(stages_data, plan)
-    if briefing:
-        if stage == "observe":
-            parts.append(_format_strategist_for_observe(briefing))
-        elif stage == "reflect":
-            parts.append(_format_strategist_for_reflect(briefing))
-        elif stage == "organize":
-            parts.append(_format_strategist_for_organize(briefing))
-        elif stage == "sense-check":
-            parts.append(_format_strategist_for_sense_check(briefing))
+    strategist_section = _strategist_briefing_section(stage, stages_data, plan)
+    if strategist_section is not None:
+        parts.append(strategist_section)
 
     parts.append(_issue_context_for_stage(stage, triage_input, mode))
 
     if stage == "enrich":
-        active_scope = _enrich_active_scope_block(plan, state)
-        if active_scope:
-            parts.append(active_scope)
+        parts.extend(_enrich_scope_section(plan, state))
 
     instruction_fn = _STAGE_INSTRUCTIONS.get(stage)
     if instruction_fn:
@@ -581,15 +341,31 @@ def build_stage_prompt(
     return "\n\n".join(parts)
 
 
+def _resolve_stage_prompt_request(args: argparse.Namespace) -> tuple[str, bool]:
+    preview = getattr(args, "stage_prompt_preview", None) is not None
+    stage = getattr(args, "stage_prompt_preview" if preview else "stage_prompt", None)
+    assert isinstance(stage, str)
+    return stage, preview
+
+
+def _prior_reports_before_stage(stages: dict, stage: str) -> dict[str, str]:
+    prior_reports: dict[str, str] = {}
+    for prior_stage in _STAGES:
+        if prior_stage == stage:
+            break
+        report = coerce_mapping(stages.get(prior_stage)).get("report") or ""
+        if report:
+            prior_reports[prior_stage] = report
+    return prior_reports
+
+
 def cmd_stage_prompt(
     args: argparse.Namespace,
     *,
     services: TriageServices | None = None,
 ) -> None:
     """Print a raw agent prompt or a terminal-safe human preview."""
-    preview = getattr(args, "stage_prompt_preview", None) is not None
-    stage = getattr(args, "stage_prompt_preview" if preview else "stage_prompt", None)
-    assert isinstance(stage, str)
+    stage, preview = _resolve_stage_prompt_request(args)
     resolved_services = services or default_triage_services()
     plan = resolved_services.load_plan()
     runtime = resolved_services.command_runtime(args)
@@ -599,13 +375,7 @@ def cmd_stage_prompt(
 
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
-    prior_reports: dict[str, str] = {}
-    for prior_stage in _STAGES:
-        if prior_stage == stage:
-            break
-        report = coerce_mapping(stages.get(prior_stage)).get("report") or ""
-        if report:
-            prior_reports[prior_stage] = report
+    prior_reports = _prior_reports_before_stage(stages, stage)
 
     # `--stage-prompt-output-only` (parser registration is a
     # cross-owner dependency on cli_support/cli.py) switches the printed
